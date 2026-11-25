@@ -13,6 +13,99 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.5.6] - 2026-11-25
+
+### Upgrading
+
+**From 2.5.5:** replace the image and start it. Migration **1730** adds one
+column to `jobs`, empty for every job (schema v1730); runner protocol 14 is
+unchanged and no agent needs upgrading. **From an earlier release:** follow
+2.5.5's upgrade with the 2.5.6 image.
+
+**Name each job's Ansible Vault password before you upgrade to 2.5.7.** In
+2.5.7 the runner's own Vault password file is no longer read, and every
+Ansible job that declares `requires: [vault]` fails from its first run after
+that upgrade until it names the secret that holds its password. This release
+lets every job name it, in Git and in the composer, while the runner's file
+still decrypts; it stores the names and uses none of them. The notice
+`vault_password_unnamed` lists, per agency, the jobs still to do. Whether a
+named secret holds the right password is first tried at the job's first run
+after 2.5.7: run one play of each vaulted project then.
+
+**Going back to 2.5.5** drops the new column, and the names composed jobs gave
+with it (a Git job keeps its names in its file).
+
+### Added
+
+- **A job names its Ansible Vault password** (stored, used from 2.5.7).
+  `spec.vault_password_secret: <secret>` in Git YAML, or
+  `spec.vault_passwords: [{id, secret}]` for files encrypted under several
+  vault ids; not both. The composer's *Ansible Vault password (optional)*
+  takes one secret, or a row per vault id after *Several vault ids…*, and
+  says "Used from 2.5.7. Until then the runner's own password file
+  decrypts." The job's panel shows the names, or tells an Ansible job that
+  uses Vault and names none what 2.5.7 will do. The rules are the become
+  password's: Ansible jobs only, a name never a value, resolved for the job's
+  scope, Manage env vars on the secret's agency to set or change it.
+  `cronomicon validate` refuses a malformed list (both forms, an id twice, no
+  id among several, an id that is not a plain label); sync warns and stores
+  none, so a typo does not take a working job out of sync. Nothing on the run
+  path reads the names in 2.5.6, and a test fails if anything does.
+- **The notice `vault_password_unnamed`**, one per agency: its Ansible jobs
+  (not in the recycle bin) that require `vault` and name no password, counted
+  and named. It clears at none.
+- **The New agency form takes the administrators' AD group.** `adminGroup` on
+  `POST /agencies` lists the group on the agency and grants it `admin` there,
+  together, after the agency and its repository are written. Naming a group
+  needs Manage roles on every agency (`403` before anything is written). If
+  that last step fails the agency still stands, and the answer's
+  `adminGroupWarning` says so; the form offers to open the agency.
+  `POST /agencies/{agencyId}/admin-group` does the same for an agency that
+  exists (a global administrator's; it only adds).
+- **The allowed Git hosts list can be switched off.** Settings →
+  Repositories, working in the built-in agency: *Allow only the listed
+  hosts*, on by default for new and upgraded installations
+  (`gitAllowedHostsEnforced`; a change-log row). Off, only the host test is
+  skipped: a repository URL is still http or https with no user or password,
+  and every clone, fetch and push still goes through the egress guard. What
+  it gives up is the guard against an agency administrator aiming the
+  server's Git client at an internal service; the administrator manual (§5.6)
+  and the security review (GR-10) say so. With the switch on, the card names
+  the connected repositories the list as shown would stop, before you save
+  (`GET /settings/git-allowed-hosts/outside`). An agency's repository form
+  shows the list read-only, or "any host".
+
+### Changed
+
+- **A refused Git host names where to fix it**: "…on Settings → Repositories,
+  working in <the built-in agency's name>", not the setting key
+  `gitAllowedHosts`.
+- **An agency with no grants says where it is looking**: "No grants in
+  <agency>. Its people have no access until one exists; global administrators
+  reach it through their grant on every agency."
+
+### Fixed
+
+- **Naming an agency's administrators on a new installation left their grant
+  flagged at once.** *Name your agency* granted the group without listing it
+  on the agency, so the agency's first grant raised `grant_group_unlisted` and
+  its own administrators could delete it but not change it. The card now lists
+  and grants together (`POST /agencies/{agencyId}/admin-group`). The upgrade
+  changes no row: list the group under the agency's **Edit groups** to clear
+  an existing notice.
+- **Saving a job in the composer cleared its `requires`.** The form has no
+  control for requirement tokens and did not send them, and the save
+  replaces the job, so a composed job given `requires: [vault]` through the
+  API lost it on its first save in the composer, and its runs could then be
+  handed to a runner without the Vault password file. The composer now
+  resends what it loaded.
+- **On the repository form, Test and Connect each clear the other's
+  message**, so an old error is not shown beside a new success.
+- The become password's set-or-changed test addressed the job by name (a
+  404, which its "not 403" check took for a pass) as a person who passes the
+  gate either way; it now edits by id as a composer who may not bind a
+  secret, and checks the refusal too.
+
 ## [2.5.5] - 2026-11-06
 
 ### Upgrading
