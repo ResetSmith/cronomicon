@@ -110,16 +110,23 @@ func TestVP1_NamingAVaultPasswordIsGatedAsTheBecomePasswordIs(t *testing.T) {
 	if rec := reqAs(t, h, http.MethodPost, "/api/v1/jobs", "sec-admins", create); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body)
 	}
+	// The edits are made by a person who may compose prod's jobs and may not
+	// bind a secret (sec-admins hold Manage Env Vars and pass either way).
+	addProdComposer(t, pool)
 	same := `{"name":"j-keep","scriptRef":"play","scope":"prod","vaultPasswordSecret":"BECOME_PASSWORD","description":"edited"}`
 	keep := vpJobPath(t, pool, "j-keep")
-	if rec := reqAs(t, h, http.MethodPut, keep, "sec-admins", same); rec.Code != http.StatusOK {
+	if rec := reqAs(t, h, http.MethodPut, keep, "sec-composers", same); rec.Code != http.StatusOK {
 		t.Errorf("resending an unchanged password = %d %s, want 200", rec.Code, rec.Body)
 	}
 	cleared := `{"name":"j-keep","scriptRef":"play","scope":"prod"}`
-	if rec := reqAs(t, h, http.MethodPut, keep, "sec-admins", cleared); rec.Code != http.StatusOK {
+	if rec := reqAs(t, h, http.MethodPut, keep, "sec-composers", cleared); rec.Code != http.StatusOK {
 		t.Errorf("clearing it = %d %s, want 200", rec.Code, rec.Body)
 	}
 	if got := storedVaultPasswords(t, pool, "j-keep"); got != "[]" {
 		t.Errorf("after clearing, stored = %s, want []", got)
+	}
+	// Naming it again is a change this person may not make.
+	if rec := reqAs(t, h, http.MethodPut, keep, "sec-composers", same); rec.Code != http.StatusForbidden {
+		t.Errorf("naming a password without Manage Env Vars = %d %s, want 403", rec.Code, rec.Body)
 	}
 }
