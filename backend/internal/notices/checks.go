@@ -61,6 +61,7 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindProjectJobNoCheckoutAgent, checkProjectJobs},
 		{KindJobScriptGone, checkJobScriptGone},
 		{KindJobWithoutScope, checkJobWithoutScope},
+		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},
 	} {
 		if err := c.run(ctx, database); err != nil {

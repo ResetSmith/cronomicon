@@ -2994,6 +2994,28 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 					"job", j.Metadata.Name, "source_path", j.SourcePath, "become_password_secret", bp)
 			}
 		}
+		// 2.5.6 VP-3 — the Ansible Vault password's names, held to the become
+		// password's discipline: advisory here, and unused until 2.5.7. A
+		// malformed list is a warning and stores no names (nothing reads them in
+		// 2.5.6; from 2.5.7 the job's runs fail with the reason), never a
+		// refusal of the job: `cronomicon validate` is where it is an error.
+		vaultPasswords, vpErrs := NormalizeVaultPasswords(j.Spec.VaultPasswordSecret, j.Spec.VaultPasswords)
+		for _, e := range vpErrs {
+			s.logWarn("git sync: the job's Ansible Vault password is malformed; stored as none",
+				"job", j.Metadata.Name, "source_path", j.SourcePath, "field", e.Field, "problem", e.Message)
+		}
+		if len(vaultPasswords) > 0 && runType != "ansible" {
+			s.logWarn("git sync: vault_password_secret / vault_passwords apply only to ansible runs; stored but ignored for this job",
+				"job", j.Metadata.Name, "source_path", j.SourcePath, "run_type", runType)
+		}
+		for _, vp := range VaultPasswordSecrets(vaultPasswords) {
+			var one int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM secrets WHERE key = ?`+ownerArm+` LIMIT 1`,
+				append([]any{vp}, ownerArgs...)...).Scan(&one); err != nil {
+				s.logWarn("git sync: job names an Ansible Vault password secret that is not stored; from 2.5.7 its runs fail until it exists",
+					"job", j.Metadata.Name, "source_path", j.SourcePath, "secret", vp)
+			}
+		}
 		// ET-D — advisory-warn, like the deadline above: a malformed watch must not
 		// fail the sync for the whole repo (PP-B2), and a job whose watch was
 		// dropped simply is not file-triggered, which the eligibility report shows.
@@ -3069,8 +3091,8 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			                 project_root, requires_json, prompt_enforcement,
 			                 ssh_user, ssh_credential, become_password_secret,
 			                 warn_after_seconds, must_finish_by, watch_json, uid, script_uid, repo_id,
-			                 forbid_calendars, allow_calendars)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			                 forbid_calendars, allow_calendars, vault_passwords_json)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(repo_id, name) WHERE source = 'git' DO UPDATE SET
 				run_type=excluded.run_type,
 				description=excluded.description,
@@ -3104,7 +3126,8 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 				must_finish_by=excluded.must_finish_by,
 				watch_json=excluded.watch_json,
 				forbid_calendars=excluded.forbid_calendars,
-				allow_calendars=excluded.allow_calendars`,
+				allow_calendars=excluded.allow_calendars,
+				vault_passwords_json=excluded.vault_passwords_json`,
 			name, runType, j.Spec.Description, j.Spec.Scope, j.Spec.TargetHost,
 			nullStr(legacyMirror), enabled,
 			j.Spec.TimeoutSeconds, j.Spec.Retries, requestable,
@@ -3129,7 +3152,8 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			// at first sight and absent from DO UPDATE, like the uid.
 			s.repo(),
 			// Its own calendars (2.5.3, CA-30), validated above.
-			nullStr(calendar.MarshalNames(j.Spec.ForbidCalendars)), nullStr(calendar.MarshalNames(j.Spec.AllowCalendars)))
+			nullStr(calendar.MarshalNames(j.Spec.ForbidCalendars)), nullStr(calendar.MarshalNames(j.Spec.AllowCalendars)),
+			MarshalVaultPasswords(vaultPasswords))
 		if err != nil {
 			return fmt.Errorf("upsert job %q: %w", name, err)
 		}

@@ -593,6 +593,11 @@ func (st *assignState) addJob(row defRow, role string) error {
 	if n := strings.TrimSpace(spec.Spec.BecomePasswordSecret); n != "" {
 		st.secrets = append(st.secrets, n)
 	}
+	// 2.5.6 VP-1: a named Ansible Vault password is a secret the target may
+	// lack, listed as the become password is.
+	if vps, _ := NormalizeVaultPasswords(spec.Spec.VaultPasswordSecret, spec.Spec.VaultPasswords); len(vps) > 0 {
+		st.secrets = append(st.secrets, VaultPasswordSecrets(vps)...)
+	}
 	if n := strings.TrimSpace(spec.Spec.SSHCredential); n != "" {
 		st.keys = append(st.keys, n)
 	}

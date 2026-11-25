@@ -6397,6 +6397,14 @@ export interface components {
              */
             readonly becomePasswordSecret?: string | null;
             /**
+             * @description v2.5.6 (VP-1) — the secret(s) holding the job's Ansible Vault password,
+             *     by name (detail responses only). The one-entry form reads back as a list
+             *     of one with no id. Stored and used by nothing in v2.5.6: the runner's own
+             *     Vault password file still decrypts. From v2.5.7 a named password is
+             *     delivered to the run and the runner's file is gone.
+             */
+            readonly vaultPasswords?: components["schemas"]["JobVaultPassword"][];
+            /**
              * @description Job-level environment variables (JC10); present on detail responses.
              *     Merged into every run of this job as the BASE layer beneath schedule
              *     env and per-run override (JC11). Plaintext literals only — not redacted
@@ -6565,6 +6573,12 @@ export interface components {
              */
             readonly requires?: string[];
         };
+        JobVaultPassword: {
+            /** @description The Ansible vault id the password is for (`--vault-id <id>@<file>`). Empty for the one-entry form, Ansible's default vault id. Letters, digits, `.`, `-` and `_`. */
+            id?: string;
+            /** @description The bare key of a Secrets row. A name */
+            secret: string;
+        };
         /**
          * @description Request body for composing (POST) or editing (PUT) an cronomicon-source job (A11).
          *     An `executor` property was accepted here until v2.3.0. It is not part
@@ -6644,12 +6658,36 @@ export interface components {
              *     because failing the sync would take every other job in the repo down with
              *     it and the catalogue row is often created minutes later by a different
              *     person. Dispatch fails closed either way.
+             */
+            becomePasswordSecret?: string;
+            /**
+             * @description v2.5.6 (VP-1) — the bare key of the Secrets row holding this job's
+             *     Ansible Vault password: the one-entry form of `vaultPasswords`, with no
+             *     vault id. Not with `vaultPasswords` (422).
+             *
+             *     The become password's rules (VP-3): Ansible jobs only (422 otherwise); the
+             *     row must resolve for the job's scope (422 when missing or ambiguous);
+             *     setting or changing it needs manageEnvVars on the row's owning agency (403),
+             *     clearing it nothing.
+             *
+             *     Stored and used by nothing in v2.5.6: the runner's own Vault password
+             *     file still decrypts. From v2.5.7 it is delivered to the run, the runner's
+             *     file is gone, and a job that requires `vault` and names none fails.
+             */
+            vaultPasswordSecret?: string;
+            /**
+             * @description v2.5.6 (VP-1) — one Ansible Vault password per vault id, each by the name
+             *     of its Secrets row. With more than one, each names an id, and no id twice.
+             *     Same rules and the same v2.5.6 status as `vaultPasswordSecret`; not with
+             *     it. In Git YAML these are `spec.vault_password_secret` and
+             *     `spec.vault_passwords` ([{id, secret}]); there a malformed list is a
+             *     `cronomicon validate` error and a sync warning (stored as none).
              *
              *     Delivered as a FILE, not an environment value: an env var is readable from
              *     /proc, and piping one into `sudo -S` puts it in the target's process table
              *     where redaction cannot reach.
              */
-            becomePasswordSecret?: string;
+            vaultPasswords?: components["schemas"]["JobVaultPassword"][];
             /**
              * @description Job-level environment variables, merged into every run of this job as the BASE
              *     layer beneath schedule env and per-run override (schedule/override win on key
@@ -8802,6 +8840,15 @@ export interface components {
              *       give each a scope (editing one is compose on its agency); until
              *       then a person may run one on one of the agency's scopes. Subject: the agency's id. Filed under that
              *       agency. It clears when the agency has none.
+             *     - `vault_password_unnamed` — v2.5.6: an agency's Ansible jobs that
+             *       require `vault` and name no Cronomicon secret for their Ansible
+             *       Vault password (`spec.vault_password_secret`,
+             *       `spec.vault_passwords`, the composer's `vaultPasswords`). Nothing
+             *       changes for them in v2.5.6, where the runner's own password file
+             *       still decrypts; from v2.5.7 a runner keeps none, and such a job
+             *       fails until it names one. The detail names the jobs (the first
+             *       ten, and how many more). Subject: the agency's id. Filed under
+             *       that agency. It clears when the agency has none.
              *     - `grant_group_unlisted` — an access grant of an agency names a
              *       directory group that is not on the agency's group list (v2.5.0,
              *       GA-2). The lists started empty, so on the upgrade every agency
