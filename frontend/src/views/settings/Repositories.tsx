@@ -40,6 +40,15 @@ export function RepositoriesSection({ isGlobal }: { isGlobal: boolean }) {
   const [repos, setRepos] = useState<GitRepo[] | null>(null);
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  // 2.5.6 ON-5, question 221: the allowed hosts, read-only, beside an
+  // agency's repository URL. The general settings are every session's.
+  const [hosts, setHosts] = useState<HostsInForce | null>(null);
+  useEffect(() => {
+    api.GET("/settings/general").then(({ data }) => {
+      const d = data as { gitAllowedHosts?: string[]; gitAllowedHostsEnforced?: boolean } | undefined;
+      if (d) setHosts({ hosts: d.gitAllowedHosts ?? [], enforced: d.gitAllowedHostsEnforced !== false });
+    });
+  }, []);
 
   const load = useCallback(async () => {
     const [r, a] = await Promise.all([api.GET("/git-repos"), api.GET("/agencies")]);
@@ -84,16 +93,28 @@ export function RepositoriesSection({ isGlobal }: { isGlobal: boolean }) {
     <div>
       {err && <div role="alert" style={{ color: c.danger, fontSize: c.fontSm, marginBottom: 10 }}>{err}</div>}
       {repos == null && !err && <div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading…</div>}
-      {repos?.map((r) => <RepoCard key={r.id} repo={r} onSaved={load} />)}
+      {repos?.map((r) => <RepoCard key={r.id} repo={r} onSaved={load} hosts={hosts} />)}
       {unconnected.map((a) => (
-        <RepoCard key={`new-${a.id}`} repo={{ id: "", agencyId: a.id, agencyName: a.name, supplies: { jobs: 0, workflows: 0, scripts: 0, schedules: 0, scopes: 0 } } as GitRepo} onSaved={load} unconnected />
+        <RepoCard key={`new-${a.id}`} repo={{ id: "", agencyId: a.id, agencyName: a.name, supplies: { jobs: 0, workflows: 0, scripts: 0, schedules: 0, scopes: 0 } } as GitRepo} onSaved={load} hosts={hosts} unconnected />
       ))}
       {isGlobal && <AllowedHostsCard />}
     </div>
   );
 }
 
-function RepoCard({ repo, onSaved, unconnected }: { repo: GitRepo; onSaved: () => void; unconnected?: boolean }) {
+type HostsInForce = { hosts: string[]; enforced: boolean };
+
+// hostsHint is the sentence under an agency's repository URL: the hosts it
+// may be on, or that any host is allowed while the list is off (question 221).
+function hostsHint(h: HostsInForce | null): string {
+  if (!h) return "Its host must be on the allowed hosts.";
+  if (!h.enforced) return "Any host: the allowed hosts list is off for this installation.";
+  if (h.hosts.length === 0)
+    return `No host is allowed yet: a global administrator lists them on Settings → Repositories, working in ${globalAgencyName()}.`;
+  return `Allowed hosts: ${h.hosts.join(", ")}.`;
+}
+
+function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo; onSaved: () => void; unconnected?: boolean; hosts?: HostsInForce | null }) {
   const [open, setOpen] = useState(!!unconnected);
   const [form, setForm] = useState<GitlabConfig>(() => ({
     repoUrl: repo.repoUrl ?? "",
@@ -215,7 +236,7 @@ function RepoCard({ repo, onSaved, unconnected }: { repo: GitRepo; onSaved: () =
       </div>
       {open && (
         <div style={{ fontSize: c.fontSm, marginTop: 10 }}>
-          <SettingRow label="Repository URL" hint={repo.agencyId === "global" ? undefined : "Its host must be on the allowed hosts."}>
+          <SettingRow label="Repository URL" hint={repo.agencyId === "global" ? undefined : hostsHint(hosts)}>
             <input aria-label="Repository URL" value={form.repoUrl ?? ""} onChange={(e) => patch({ repoUrl: e.target.value })} style={wide()} />
           </SettingRow>
           <SettingRow label="Token" hint="It must be able to push. Stored masked; leave blank to keep the current token.">
@@ -399,30 +420,83 @@ function LeftoverRepoCard() {
 }
 
 // The hosts an agency's repository may be on (GR-10): a global
-// administrator's, in the general settings.
+// administrator's, in the general settings. Since 2.5.6 (ON-5, ON-6) the list
+// can be switched off, and the card says which connected repositories a save
+// would stop syncing, judged by the server on the list as it is on screen.
 function AllowedHostsCard() {
   const [general, setGeneral] = useState<Record<string, unknown> | null>(null);
   const [text, setText] = useState("");
+  const [enforced, setEnforced] = useState(true);
+  const [outside, setOutside] = useState<{ agencyName: string; host: string }[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     api.GET("/settings/general").then(({ data }) => {
       if (!data) return;
       setGeneral(data as Record<string, unknown>);
       setText(((data as { gitAllowedHosts?: string[] }).gitAllowedHosts ?? []).join("\n"));
+      setEnforced((data as { gitAllowedHostsEnforced?: boolean }).gitAllowedHostsEnforced !== false);
     });
   }, []);
+  const hosts = text.split("\n").map((h) => h.trim()).filter(Boolean);
+  const hostsKey = hosts.join("\n");
+  // ON-6: what this list would stop, asked only while it would be in force.
+  useEffect(() => {
+    if (!general || !enforced) {
+      setOutside([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api
+        .GET("/settings/git-allowed-hosts/outside", { params: { query: { host: hostsKey ? hostsKey.split("\n") : [] } } })
+        .then(({ data }) => {
+          // A bad entry is said by the save; nothing is listed until then.
+          if (!cancelled) setOutside(data?.items ?? []);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [general, enforced, hostsKey]);
   async function save() {
     if (!general) return;
-    const hosts = text.split("\n").map((h) => h.trim()).filter(Boolean);
-    const { error } = await api.PUT("/settings/general", { params: { header: csrfHeader }, body: { ...general, gitAllowedHosts: hosts } as never });
+    const { error } = await api.PUT("/settings/general", {
+      params: { header: csrfHeader },
+      body: { ...general, gitAllowedHosts: hosts, gitAllowedHostsEnforced: enforced } as never,
+    });
     setMsg(error ? { ok: false, text: errMsg(error) } : { ok: true, text: "Saved." });
+    if (!error) setGeneral({ ...general, gitAllowedHosts: hosts, gitAllowedHostsEnforced: enforced });
   }
   return (
     <Card title="Allowed hosts" action={<Btn small onClick={save} disabled={!general}>Save</Btn>}>
       <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 8 }}>
         The hosts an agency's repository may be on, one per line. A connection to any other is refused.
       </div>
-      <textarea aria-label="Allowed hosts" value={text} onChange={(e) => setText(e.target.value)} rows={4} style={{ ...inputStyle(), width: 300, fontFamily: c.mono }} />
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text, marginBottom: 8 }}>
+        <input type="checkbox" checked={enforced} onChange={(e) => setEnforced(e.target.checked)} disabled={!general} />
+        Allow only the listed hosts
+      </label>
+      {!enforced && (
+        <div role="note" style={{ fontSize: c.fontSm, color: c.warning, marginBottom: 8, maxWidth: 640 }}>
+          Off: an agency's administrator may point its repository at any host this server can reach, internal services
+          included; only loopback, link-local and cloud-metadata addresses stay refused. The list below is kept, and applies
+          again when this is turned on.
+        </div>
+      )}
+      <textarea
+        aria-label="Allowed hosts"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={4}
+        style={{ ...inputStyle(), width: 300, fontFamily: c.mono, opacity: enforced ? 1 : 0.55 }}
+      />
+      {enforced && outside.length > 0 && (
+        <div role="note" style={{ fontSize: c.fontSm, color: c.warning, marginTop: 8, maxWidth: 640 }}>
+          Saving this stops {outside.length === 1 ? "this repository" : "these repositories"} from syncing until {outside.length === 1 ? "its host is" : "their hosts are"} listed:{" "}
+          {outside.map((o) => `${o.agencyName}'s (${o.host})`).join(", ")}.
+        </div>
+      )}
       {msg && <div role={msg.ok ? "status" : "alert"} style={{ color: msg.ok ? c.success : c.danger }}>{msg.text}</div>}
     </Card>
   );

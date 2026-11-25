@@ -6524,6 +6524,53 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /settings/git-allowed-hosts/outside:
+    get:
+      tags: [Settings]
+      operationId: getGitAllowedHostsOutside
+      summary: The agencies' repositories a list of allowed hosts would stop (v2.5.6)
+      description: |
+        Judges the list given in `host` (repeated; none is the empty list), not
+        the stored one, and whether or not the list is in force: the connected
+        repositories of the agencies whose host it does not allow, which a save
+        of that list, or turning `gitAllowedHostsEnforced` on, would stop
+        syncing (ON-6). The same host test every sync asks. An entry the list
+        would refuse is 422. The built-in agency's leftover connection is
+        exempt, as it is from the list. A global administrator's: the URLs are
+        every agency's.
+      parameters:
+        - name: host
+          in: query
+          required: false
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: The repositories outside the list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [repoId, agencyId, agencyName, repoUrl, host]
+                      properties:
+                        repoId: { type: string }
+                        agencyId: { type: string }
+                        agencyName: { type: string }
+                        repoUrl: { type: string }
+                        host: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
   /settings/notifications:
     get:
       tags: [Settings]
@@ -15115,6 +15162,22 @@ components:
 
                 Always present when read. On a write, OMITTING the field leaves
                 the list as it is; an empty list empties it.
+
+                Not in force while `gitAllowedHostsEnforced` is false (v2.5.6).
+            gitAllowedHostsEnforced:
+              type: boolean
+              description: |
+                v2.5.6 (ON-5) — whether `gitAllowedHosts` is in force. True when
+                never set, on new and existing installations alike. False skips
+                the host test and nothing else: the URL must still be `https://`
+                (or `http://`) with no user or password, and every fetch and push
+                still goes through the outbound guard (loopback, link-local and
+                cloud-metadata addresses refused; private ones by
+                `CRONOMICON_OUTBOUND_ALLOW_PRIVATE`). The list is kept while off
+                and applies again when the switch is turned on, from the next
+                sync. A change is its own change-log row. `vaultAllowedHosts` is
+                not affected. Always present when read; omitted on a write, it is
+                left as it is.
             vaultAllowedHosts:
               type: array
               items: { type: string }

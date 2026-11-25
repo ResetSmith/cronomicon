@@ -9,6 +9,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 // says why. A global administrator also gets the allowed hosts.
 
 let repos: unknown[] = [];
+let general: Record<string, unknown> = {};
+let outside: unknown[] = [];
+const outsideAsked: unknown[] = [];
 let testAnswer: unknown = {};
 let putAnswer: { data?: unknown; error?: unknown; response: { status: number } } = { data: {}, response: { status: 200 } };
 const puts: { path: string; body: unknown }[] = [];
@@ -22,11 +25,15 @@ vi.mock("../../api/client", async (importOriginal) => {
   return {
     ...actual,
     api: {
-      GET: vi.fn(async (path: string) => {
+      GET: vi.fn(async (path: string, opts?: unknown) => {
         if (path === "/git-repos") return { data: { items: repos } };
         if (path === "/agencies") return { data: [{ id: "global", name: "Global" }, { id: "ag-fin", name: "Finance" }] };
         if (path === "/git-repos/{repoId}/problems") return { data: { repoId: "x", items: [] } };
-        if (path === "/settings/general") return { data: { gitAllowedHosts: ["gitlab.example.org"] } };
+        if (path === "/settings/general") return { data: general };
+        if (path === "/settings/git-allowed-hosts/outside") {
+          outsideAsked.push((opts as { params?: { query?: { host?: string[] } } } | undefined)?.params?.query?.host);
+          return { data: { items: outside } };
+        }
         return { data: [] };
       }),
       PUT: vi.fn(async (path: string, opts: { body: unknown }) => {
@@ -49,6 +56,9 @@ import { RepositoriesSection } from "./Repositories";
 
 beforeEach(() => {
   repos = [];
+  general = { appName: "Cronomicon", gitAllowedHosts: ["gitlab.example.org"], gitAllowedHostsEnforced: true };
+  outside = [];
+  outsideAsked.length = 0;
   puts.length = 0;
   testAnswer = {};
   putAnswer = { data: {}, response: { status: 200 } };
@@ -123,5 +133,54 @@ describe("Settings → Repositories", () => {
     fireEvent.click(screen.getByText("Save"));
     await waitFor(() => expect(screen.getByText("Saved.")).toBeTruthy());
     expect(screen.queryByText(/The token may push\./)).toBeNull();
+  });
+
+});
+
+// 2.5.6 ON-5, ON-6 and question 221.
+describe("Settings → Repositories → the allowed hosts switch", () => {
+  it("lets a global administrator switch the list off, says what that gives up, and saves it", async () => {
+    render(<RepositoriesSection isGlobal />);
+    const box = (await screen.findByLabelText("Allow only the listed hosts")) as HTMLInputElement;
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(screen.getByText(/any host this server can reach/)).toBeTruthy();
+    fireEvent.click(screen.getAllByText("Save").at(-1)!);
+    await waitFor(() => expect(puts.some((p) => p.path === "/settings/general")).toBe(true));
+    const body = puts.find((p) => p.path === "/settings/general")!.body as { gitAllowedHostsEnforced?: boolean; gitAllowedHosts?: string[] };
+    expect(body.gitAllowedHostsEnforced).toBe(false);
+    expect(body.gitAllowedHosts).toEqual(["gitlab.example.org"]);
+  });
+
+  it("says which repositories a list would stop syncing, asking the server about the list on screen", async () => {
+    general = { ...general, gitAllowedHostsEnforced: false };
+    outside = [{ repoId: "repo-gto", agencyId: "ag-gto", agencyName: "GTO", repoUrl: "https://siggitlab.state.nv.us/gto.git", host: "siggitlab.state.nv.us" }];
+    render(<RepositoriesSection isGlobal />);
+    const box = (await screen.findByLabelText("Allow only the listed hosts")) as HTMLInputElement;
+    await waitFor(() => expect(box.disabled).toBe(false));
+    // Off: nothing is asked, nothing is said about stopping.
+    expect(box.checked).toBe(false);
+    expect(screen.queryByText(/stops this repository/)).toBeNull();
+    // Turned on: the server is asked about the list as it is on screen.
+    fireEvent.click(box);
+    expect(await screen.findByText(/Saving this stops this repository from syncing until its host is listed: GTO's \(siggitlab\.state\.nv\.us\)/)).toBeTruthy();
+    expect(outsideAsked.at(-1)).toEqual(["gitlab.example.org"]);
+  });
+
+  it("shows an agency's administrator the allowed hosts beside the repository URL, and 'any host' while the list is off", async () => {
+    repos = [finRepo];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
+    fireEvent.click(screen.getByText("Edit"));
+    expect(await screen.findByText("Allowed hosts: gitlab.example.org.")).toBeTruthy();
+    expect(screen.queryByLabelText("Allow only the listed hosts")).toBeNull();
+    cleanup();
+
+    general = { ...general, gitAllowedHostsEnforced: false };
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
+    fireEvent.click(screen.getByText("Edit"));
+    expect(await screen.findByText(/Any host: the allowed hosts list is off/)).toBeTruthy();
   });
 });

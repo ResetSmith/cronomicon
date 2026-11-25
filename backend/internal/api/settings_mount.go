@@ -801,6 +801,10 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 	// expose connection config); other GETs stay session.
 	mux.Handle("GET /api/v1/settings/general", s.auth.RequireSession(http.HandlerFunc(s.handleGetGeneralSettings)))
 	mux.Handle("PUT /api/v1/settings/general", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleUpdateGeneralSettings)))
+	// 2.5.6 ON-6: the agencies' repositories a list of allowed hosts would stop
+	// syncing, for the card to say before it is saved or turned on. Their URLs
+	// are every agency's, so a global administrator's, as the list is.
+	mux.Handle("GET /api/v1/settings/git-allowed-hosts/outside", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleGitAllowedHostsOutside)))
 	mux.Handle("GET /api/v1/settings/notifications", s.auth.RequireSession(http.HandlerFunc(s.handleGetNotifications)))
 	mux.Handle("PUT /api/v1/settings/notifications", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleUpdateNotifications)))
 	// K-5: a test send. ConfigureApp because it delivers to real people using the
@@ -2580,6 +2584,26 @@ func (s *Server) handleTestBastion(w http.ResponseWriter, r *http.Request) {
 }
 
 // ── Global Settings handlers ─────────────────────────────────────────────────
+
+// handleGitAllowedHostsOutside answers which connected repositories the list
+// in `host` (repeated; none is the empty list) would not allow: what turning
+// the list on, or saving it, stops syncing (2.5.6 ON-6). It judges the list
+// it is given, not the stored one, so the card can say it about what is on
+// the screen.
+func (s *Server) handleGitAllowedHostsOutside(w http.ResponseWriter, r *http.Request) {
+	out, err := settings.ReposOutsideHosts(r.Context(), s.db, r.URL.Query()["host"])
+	if errors.Is(err, settings.ErrValidation) {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		return
+	}
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, struct {
+		Items []settings.RepoOutsideHosts `json:"items"`
+	}{out})
+}
 
 func (s *Server) handleGetGeneralSettings(w http.ResponseWriter, r *http.Request) {
 	gs, err := settings.GetGlobalSettings(r.Context(), s.db)

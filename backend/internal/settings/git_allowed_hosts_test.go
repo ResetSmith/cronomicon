@@ -162,3 +162,132 @@ func TestTheAllowedHostsRefusalNamesTheScreenAndTheAgency(t *testing.T) {
 	says("not listed", "https://elsewhere.example.net/fin.git",
 		"elsewhere.example.net is not on the list", "on Settings → Repositories, working in Central")
 }
+
+// 2.5.6 ON-5 to ON-7 (questions 219 to 221): a global administrator can
+// switch the list off. Absent is on, for new and existing installations
+// alike; off skips the host test and nothing else; the list is kept and
+// applies again when it is turned on; a change of the switch is its own
+// change-log row; the Vault allowed hosts are not affected.
+func TestTheAllowedHostsListCanBeSwitchedOff(t *testing.T) {
+	pool := membershipDB(t)
+	ctx := context.Background()
+	write := func(gs GlobalSettings) {
+		t.Helper()
+		if _, err := UpdateGlobalSettings(ctx, pool, gs, "root@example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() *GlobalSettings {
+		t.Helper()
+		gs, err := GetGlobalSettings(ctx, pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gs
+	}
+	changes := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(`SELECT COUNT(*) FROM change_log WHERE action = 'git-allowed-hosts'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	off, on := false, true
+	hosts := []string{"git.example.com"}
+
+	// Never set: on.
+	if gs := read(); gs.GitAllowedHostsEnforced == nil || !*gs.GitAllowedHostsEnforced {
+		t.Fatalf("a new installation's switch reads %v, want on", gs.GitAllowedHostsEnforced)
+	}
+	gs := read()
+	gs.GitAllowedHosts = &hosts
+	write(*gs)
+	if err := CheckRepoURL(ctx, pool, "repo-fin", "https://elsewhere.example/fin.git"); !errors.Is(err, ErrRepoURLNotAllowed) {
+		t.Fatalf("an unlisted host with the switch never set: %v, want refused", err)
+	}
+
+	// Off: the host test is skipped, the rest is not.
+	gs = read()
+	gs.GitAllowedHostsEnforced = &off
+	write(*gs)
+	if err := CheckRepoURL(ctx, pool, "repo-fin", "https://elsewhere.example/fin.git"); err != nil {
+		t.Errorf("an unlisted host with the list off: %v, want allowed", err)
+	}
+	for _, url := range []string{"ftp://elsewhere.example/fin.git", "https://user:pw@elsewhere.example/fin.git", "file:///etc"} {
+		if err := CheckRepoURL(ctx, pool, "repo-fin", url); !errors.Is(err, ErrRepoURLNotAllowed) {
+			t.Errorf("%s with the list off: %v, want refused", url, err)
+		}
+	}
+	if n := changes(); n != 1 {
+		t.Errorf("change-log rows for the switch after turning it off = %d, want 1", n)
+	}
+	// It survives a read from the store (a restart reads nothing else), and
+	// the list is kept.
+	if gs := read(); *gs.GitAllowedHostsEnforced || len(*gs.GitAllowedHosts) != 1 {
+		t.Fatalf("after turning it off: enforced %v, hosts %v", *gs.GitAllowedHostsEnforced, *gs.GitAllowedHosts)
+	}
+	// A write that does not carry it leaves it as it is, and writes no row.
+	gs = read()
+	gs.GitAllowedHostsEnforced = nil
+	write(*gs)
+	if gs := read(); *gs.GitAllowedHostsEnforced {
+		t.Errorf("a write without the switch turned it back on")
+	}
+	if n := changes(); n != 1 {
+		t.Errorf("change-log rows after a write without the switch = %d, want 1", n)
+	}
+	// The Vault allowed hosts are not affected (ON-7).
+	if err := CheckVaultURL(ctx, pool, "https://vault.elsewhere.example:8200"); err == nil {
+		t.Errorf("an unlisted Vault host is allowed with the Git list off")
+	}
+
+	// On again: the list applies again.
+	gs = read()
+	gs.GitAllowedHostsEnforced = &on
+	write(*gs)
+	if err := CheckRepoURL(ctx, pool, "repo-fin", "https://elsewhere.example/fin.git"); !errors.Is(err, ErrRepoURLNotAllowed) {
+		t.Errorf("an unlisted host with the list on again: %v, want refused", err)
+	}
+	if n := changes(); n != 2 {
+		t.Errorf("change-log rows after turning it on again = %d, want 2", n)
+	}
+	// An unreadable value is on: the switch fails closed.
+	if _, err := pool.Exec(`UPDATE settings SET value = 'nonsense' WHERE key = 'gitAllowedHostsEnforced'`); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := GitAllowedHostsEnforced(ctx, pool); err != nil || !on {
+		t.Errorf("an unreadable switch reads %v (%v), want on", on, err)
+	}
+}
+
+// ON-6: which connected repositories a list would stop, judged on the list
+// given, whether or not it is in force.
+func TestTheReposOutsideAListAreNamed(t *testing.T) {
+	pool := membershipDB(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-gto', 'GTO', 't'), ('ag-ops', 'Ops', 't'), ('ag-new', 'New', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES
+		   ('repo-gto', 'ag-gto', 'https://siggitlab.state.nv.us/gto/defs.git', 'main'),
+		   ('repo-ops', 'ag-ops', 'https://git.example.com/ops/defs.git', 'main'),
+		   ('repo-new', 'ag-new', '', 'main')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ReposOutsideHosts(ctx, pool, []string{"Git.Example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].RepoID != "repo-gto" || got[0].AgencyName != "GTO" || got[0].Host != "siggitlab.state.nv.us" {
+		t.Fatalf("outside [git.example.com] = %+v, want GTO's alone", got)
+	}
+	if got, _ := ReposOutsideHosts(ctx, pool, nil); len(got) != 2 {
+		t.Errorf("outside an empty list = %d repositories, want the two connected ones", len(got))
+	}
+	if _, err := ReposOutsideHosts(ctx, pool, []string{"https://x"}); !errors.Is(err, ErrValidation) {
+		t.Errorf("a bad entry = %v, want a validation error", err)
+	}
+}

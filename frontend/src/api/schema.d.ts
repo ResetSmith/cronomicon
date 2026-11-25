@@ -4055,6 +4055,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/git-allowed-hosts/outside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The agencies' repositories a list of allowed hosts would stop (v2.5.6)
+         * @description Judges the list given in `host` (repeated; none is the empty list), not
+         *     the stored one, and whether or not the list is in force: the connected
+         *     repositories of the agencies whose host it does not allow, which a save
+         *     of that list, or turning `gitAllowedHostsEnforced` on, would stop
+         *     syncing (ON-6). The same host test every sync asks. An entry the list
+         *     would refuse is 422. The built-in agency's leftover connection is
+         *     exempt, as it is from the list. A global administrator's: the URLs are
+         *     every agency's.
+         */
+        get: operations["getGitAllowedHostsOutside"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/notifications": {
         parameters: {
             query?: never;
@@ -10487,8 +10514,24 @@ export interface components {
              *
              *     Always present when read. On a write, OMITTING the field leaves
              *     the list as it is; an empty list empties it.
+             *
+             *     Not in force while `gitAllowedHostsEnforced` is false (v2.5.6).
              */
             gitAllowedHosts?: string[];
+            /**
+             * @description v2.5.6 (ON-5) — whether `gitAllowedHosts` is in force. True when
+             *     never set, on new and existing installations alike. False skips
+             *     the host test and nothing else: the URL must still be `https://`
+             *     (or `http://`) with no user or password, and every fetch and push
+             *     still goes through the outbound guard (loopback, link-local and
+             *     cloud-metadata addresses refused; private ones by
+             *     `CRONOMICON_OUTBOUND_ALLOW_PRIVATE`). The list is kept while off
+             *     and applies again when the switch is turned on, from the next
+             *     sync. A change is its own change-log row. `vaultAllowedHosts` is
+             *     not affected. Always present when read; omitted on a write, it is
+             *     left as it is.
+             */
+            gitAllowedHostsEnforced?: boolean;
             /**
              * @description v2.5.1 (SG-22) — the hosts an AGENCY's own Vault may be on
              *     (`PUT /agencies/{agencyId}/vault`). The address must be
@@ -18291,6 +18334,39 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getGitAllowedHostsOutside: {
+        parameters: {
+            query?: {
+                host?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repositories outside the list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            repoId: string;
+                            agencyId: string;
+                            agencyName: string;
+                            repoUrl: string;
+                            host: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
         };
     };
     getNotificationConfig: {
