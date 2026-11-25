@@ -20,6 +20,7 @@ import { ReactionsEditor, reactionsError, saveReactionsFor, useLoadedReactions }
 import { deleteBlockedNote, reactionsWatchingRefusal } from "./scheduling/reactions";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
+import { VAULT_PASSWORD_NOT_YET_USED, VaultPasswordsField, vaultPasswordsToWire, type VaultPassword } from "./jobs/VaultPasswords";
 import type { components } from "../api/schema";
 
 type Script = components["schemas"]["Script"];
@@ -270,6 +271,9 @@ export function JobComposer() {
   const [sshUser, setSshUser] = useState("");
   const [sshCredential, setSshCredential] = useState("");
   const [becomePasswordSecret, setBecomePasswordSecret] = useState("");
+  // 2.5.6 VP-1 — the Ansible Vault password(s), by secret name. Stored and
+  // unused until 2.5.7 (VP-2); the field says so.
+  const [vaultPasswords, setVaultPasswords] = useState<VaultPassword[]>([]);
   // EV-6 parity — the job's declared SSH-key bindings (labels only), promoted to
   // their own section exactly as job detail promoted JobKeyField.
   // Draft-until-save like every other composer field: loaded from
@@ -359,6 +363,7 @@ export function JobComposer() {
       setSshUser(j.sshUser ?? "");
       setSshCredential(j.sshCredential ?? "");
       setBecomePasswordSecret(j.becomePasswordSecret ?? "");
+      setVaultPasswords(j.vaultPasswords ?? []);
       // JC10 — prefill job-level env for an exact round-trip (full-state resend).
       setJobEnvRows(Object.entries(j.env ?? {}).map(([key, value]) => ({ key, value })));
       // UDV1 — prefill declared prompts for an exact round-trip (full-state resend).
@@ -702,6 +707,9 @@ export function JobComposer() {
       // it on any other run type, and a field left set while the run type changes
       // would turn an unrelated edit into a rejected save.
       becomePasswordSecret: runType === "ansible" ? becomePasswordSecret.trim() : "",
+      // VP-1 — the same rule as the become password: ansible only, always sent
+      // (an absent list is a cleared one on the full-replace PUT).
+      vaultPasswords: runType === "ansible" ? vaultPasswordsToWire(vaultPasswords) : [],
       // JC10 — job-level env; always sent (even {}) so the full-replace PUT preserves
       // it under the JC1 resend rather than stripping it. envRowsToMap trims empty keys.
       env: envRowsToMap(jobEnvRows),
@@ -1043,6 +1051,31 @@ export function JobComposer() {
           ansible-core&nbsp;&ge;&nbsp;2.12 rather than run without escalation.{" "}
           <strong>Passwordless sudo is still preferred</strong> where the target's policy allows it.
         </div>
+      )}
+      {/* 2.5.6 VP-1, VP-2 — the Ansible Vault password(s), named a release
+          before anything delivers them so every job can name its own before
+          2.5.7 removes the runner's file. Same rules as the become password:
+          a NAME, ansible only, Manage Env Vars to set or change. */}
+      {runType === "ansible" && (
+        <Field
+          label="Ansible Vault password (optional)"
+          info={
+            <>
+              The secret that holds this job's Ansible Vault password. A job whose files are encrypted under several
+              vault ids names one secret per id, as <code style={{ fontFamily: c.mono }}>vault_passwords:</code> does in
+              Git.
+            </>
+          }
+        >
+          <VaultPasswordsField
+            value={vaultPasswords}
+            onChange={setVaultPasswords}
+            secretKeys={secretKeys}
+            enabled={canManageEnv}
+            disabledReason="Naming an Ansible Vault password on a job requires the Manage Env Vars permission."
+          />
+          <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>{VAULT_PASSWORD_NOT_YET_USED}</div>
+        </Field>
       )}
 
       {identityCapable && (sshUser.trim() || sshCredential) && (

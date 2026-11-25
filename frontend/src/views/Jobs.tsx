@@ -33,6 +33,7 @@ import { calendarRollup } from "./scheduling/calendars";
 import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactions";
 import { ReactionPanels } from "./scheduling/ReactionPanels";
 import { useInCentral } from "../components/CentralRunsNothing";
+import { VaultPasswordsValue } from "./jobs/VaultPasswords";
 
 type Job = components["schemas"]["Job"];
 type Scope = components["schemas"]["Scope"];
@@ -1176,6 +1177,11 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // from the entries the detail already carries rather than fetching the whole
     // schedules inventory to look one definition up.
     { label: "Working calendars", value: calendarRollup(j.schedules ?? []), present: !!calendarRollup(j.schedules ?? []) },
+    // 2.5.6 VP-1, VP-2 — the Ansible Vault password(s) the job names. Shown
+    // when it names one, or when it uses Vault and names none (what the notice
+    // vault_password_unnamed counts); absent otherwise, so a job that has no
+    // use for one is not told it is "not recorded".
+    ...vaultPasswordEntry(j),
     { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
     { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
   ];
@@ -1349,6 +1355,30 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       </div>
     </div>
   );
+}
+
+// VP-1 — the panel's Vault password row, or none. Named → the names and VP-2's
+// sentence. An Ansible job that requires `vault` and names none → said so, in
+// the warning ink, since from 2.5.7 a run decrypts only with the job's own.
+function vaultPasswordEntry(j: Job): { label: string; value: React.ReactNode; present: boolean }[] {
+  const named = j.vaultPasswords ?? [];
+  if (named.length > 0) {
+    return [{ label: "Ansible Vault password", value: <VaultPasswordsValue passwords={named} />, present: true }];
+  }
+  if (j.type === "ansible" && (j.requires ?? []).includes("vault")) {
+    return [
+      {
+        label: "Ansible Vault password",
+        value: (
+          <span style={{ color: c.warning }}>
+            None named. This job uses Ansible Vault; from 2.5.7 its runs decrypt only with a password the job names.
+          </span>
+        ),
+        present: true,
+      },
+    ];
+  }
+  return [];
 }
 
 // A function, not a module-level const, so a theme toggle re-reads the active
