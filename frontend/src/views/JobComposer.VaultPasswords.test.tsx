@@ -116,6 +116,18 @@ describe("JobComposer — the Ansible Vault password (VP)", () => {
     expect(jobPut()[1].body?.vaultPasswords).toEqual([]);
   });
 
+  // The form has no control for `requires`, and until 2.5.6 it did not send
+  // it, so the full-replace PUT cleared it: a job that needed `vault` was
+  // handed to runners without it on the first save.
+  it("resends the job's requires, which the form does not show", async () => {
+    loadedJob = job({ requires: ["vault", "collection:community.general"], vaultPasswords: [] });
+    const q = renderEdit();
+    await waitFor(() => expect(q.getByLabelText("Ansible Vault password")).toBeTruthy());
+    fireEvent.click(q.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(jobPut()).toHaveLength(1));
+    expect(jobPut()[0].body?.requires).toEqual(["vault", "collection:community.general"]);
+  });
+
   it("shows no field on a job of another run type, and sends no password", async () => {
     scriptRunType = "bash";
     loadedJob = job({ vaultPasswords: [] });

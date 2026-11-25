@@ -61,6 +61,12 @@ interface Preserved {
   // full-replace PUT clears them when they are left out.
   forbidCalendars: string[];
   allowCalendars: string[];
+  // §5/RX.13 — requirement tokens (`vault`, `collection:<fqcn>`) that claim-gate
+  // the job's runs. The form has no control for them (they are set through the
+  // API), and until 2.5.6 it did not send them either, so the first save in the
+  // composer cleared them: a job that needed `vault` was then handed to runners
+  // without it, and left the vault_password_unnamed count.
+  requires: string[];
 }
 const DEFAULT_PRESERVED: Preserved = {
   timeoutSeconds: 0,
@@ -78,6 +84,7 @@ const DEFAULT_PRESERVED: Preserved = {
   promptEnforcement: "warn",
   forbidCalendars: [],
   allowCalendars: [],
+  requires: [],
 };
 
 // JC-P3 — an inline (job-local) schedule authored directly in the composer: name +
@@ -412,6 +419,7 @@ export function JobComposer() {
         envPassthrough: j.envPassthrough ?? [],
         forbidCalendars: j.forbidCalendars ?? [],
         allowCalendars: j.allowCalendars ?? [],
+        requires: j.requires ?? [],
       });
       setTagsInput((j.tags ?? []).join(", "));
       // EV-6 parity — prefill the declared key bindings (labels only; the derived
@@ -743,6 +751,8 @@ export function JobComposer() {
       // 2.5.3 CA-30 — always sent: one left out is cleared.
       forbidCalendars: preserved.forbidCalendars,
       allowCalendars: preserved.allowCalendars,
+      // 2.5.6 — always sent: one left out is cleared.
+      requires: preserved.requires,
     };
     setKeyErr(null);
     // PUT/DELETE /jobs/{jobId} declare `header?: never` — the csrf middleware
