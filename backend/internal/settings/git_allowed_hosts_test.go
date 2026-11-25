@@ -118,3 +118,47 @@ func TestAnAgencysRepositoryURLIsHeldToTheAllowedHosts(t *testing.T) {
 		t.Errorf("a refused write stored %v", got)
 	}
 }
+
+// 2.5.6 ON-3: the refusal names the screen and the agency it is on, by the
+// built-in agency's current name, and no longer the setting's key. An
+// agency's administrator is the one who meets it and cannot see the card.
+func TestTheAllowedHostsRefusalNamesTheScreenAndTheAgency(t *testing.T) {
+	pool := membershipDB(t)
+	ctx := context.Background()
+	says := func(what, url string, want ...string) {
+		t.Helper()
+		err := CheckRepoURL(ctx, pool, "repo-fin", url)
+		if err == nil {
+			t.Fatalf("%s: %q was not refused", what, url)
+		}
+		for _, w := range want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: the refusal %q does not say %q", what, err, w)
+			}
+		}
+		if strings.Contains(err.Error(), "gitAllowedHosts") {
+			t.Errorf("%s: the refusal still names the setting's key: %q", what, err)
+		}
+	}
+	if _, err := pool.Exec(`UPDATE agencies SET name = 'Administration' WHERE id = 'global'`); err != nil {
+		t.Fatal(err)
+	}
+	says("nothing listed", "https://git.example.com/fin.git",
+		"no host is allowed", "on Settings → Repositories, working in Administration")
+
+	gs, err := GetGlobalSettings(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := []string{"git.example.com"}
+	gs.GitAllowedHosts = &hosts
+	if _, err := UpdateGlobalSettings(ctx, pool, *gs, "root@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	// Renamed again: the sentence follows the name, read by id.
+	if _, err := pool.Exec(`UPDATE agencies SET name = 'Central' WHERE id = 'global'`); err != nil {
+		t.Fatal(err)
+	}
+	says("not listed", "https://elsewhere.example.net/fin.git",
+		"elsewhere.example.net is not on the list", "on Settings → Repositories, working in Central")
+}

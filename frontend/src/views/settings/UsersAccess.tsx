@@ -557,8 +557,20 @@ function AccessGrantsCard() {
           {!grantsQ.loading && grants.length === 0 && (
             <tr>
               <td style={tdStyle()} colSpan={4}>
-                No grants. <strong>Nobody has any access</strong> until one exists — a grant is the
-                only thing that confers it.
+                {ag && ag.agency !== "global" && !ag.onOverview ? (
+                  // 2.5.6 ON-2: the list is the agency in use's (2.4.4), so the
+                  // sentence is about it, and global administrators reach it
+                  // through their grant on every agency.
+                  <>
+                    No grants in {ag.agencyName || ag.agency}. Its people have no access until one exists; global
+                    administrators reach it through their grant on every agency.
+                  </>
+                ) : (
+                  <>
+                    No grants. <strong>Nobody has any access</strong> until one exists — a grant is the
+                    only thing that confers it.
+                  </>
+                )}
               </td>
             </tr>
           )}

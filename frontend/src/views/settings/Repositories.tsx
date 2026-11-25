@@ -128,6 +128,9 @@ function RepoCard({ repo, onSaved, unconnected }: { repo: GitRepo; onSaved: () =
   async function save() {
     setSaving(true);
     setMsg(null);
+    // 2.5.6 ON-4: what is on screen is the last action's answer; a Test's
+    // result does not stay under a Connect.
+    setTest(null);
     const { error, response } = await api.PUT("/agencies/{agencyId}/git-repo", { params: { path: { agencyId }, header: csrfHeader }, body: body() });
     setSaving(false);
     if (error) {
@@ -142,6 +145,9 @@ function RepoCard({ repo, onSaved, unconnected }: { repo: GitRepo; onSaved: () =
   async function runTest() {
     setTesting(true);
     setTest(null);
+    // ON-4: nor a Connect's refusal under a passing Test (the owner saw "no
+    // host is allowed" under a green Test after the host had been listed).
+    setMsg(null);
     const { data, error } = await api.POST("/agencies/{agencyId}/git-repo/test", { params: { path: { agencyId }, header: csrfHeader }, body: body() });
     setTesting(false);
     if (error) {

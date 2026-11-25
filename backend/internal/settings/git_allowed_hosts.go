@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 )
 
@@ -171,12 +172,17 @@ func CheckRepoURL(ctx context.Context, database *sql.DB, repoID, rawURL string) 
 			return nil
 		}
 	}
+	// 2.5.6 ON-3: the refusal names the screen and the agency it is on, not
+	// the setting's key. An agency's administrator is the one who meets it,
+	// and cannot see the card; the built-in agency's name is read by id (2.5.2
+	// GR), never written as a literal.
+	where := "on Settings → Repositories, working in " + agencyid.CurrentGlobalName(ctx, database)
 	if len(allowed) == 0 {
 		return fmt.Errorf("%w: no host is allowed for an agency's repository yet. A global administrator lists the "+
-			"allowed hosts in Settings (gitAllowedHosts)", ErrRepoURLNotAllowed)
+			"allowed hosts %s", ErrRepoURLNotAllowed, where)
 	}
 	return fmt.Errorf("%w: the host %s is not on the list of hosts an agency's repository may be on. A global "+
-		"administrator maintains it in Settings (gitAllowedHosts)", ErrRepoURLNotAllowed, u.Host)
+		"administrator lists it %s", ErrRepoURLNotAllowed, u.Host, where)
 }
 
 func defaultPort(scheme string) string {

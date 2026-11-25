@@ -102,4 +102,26 @@ describe("Settings → Repositories", () => {
     await waitFor(() => expect(screen.getByText("Allowed hosts")).toBeTruthy());
     expect((screen.getByLabelText("Allowed hosts") as HTMLTextAreaElement).value).toBe("gitlab.example.org");
   });
+
+  // 2.5.6 ON-4: what is on screen is the last action's answer. The owner saw
+  // "no host is allowed" under a green Test after the host had been listed.
+  it("shows only the last action's answer: a passing Test clears a refused save, and a save clears the Test", async () => {
+    repos = [finRepo];
+    putAnswer = { error: { code: "repo_url_not_allowed", message: "no host is allowed for an agency's repository yet" }, response: { status: 422 } };
+    testAnswer = { ok: true, branch: "main", branchFound: true, branches: ["main"], canPush: true };
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(screen.getByText(/no host is allowed/)).toBeTruthy());
+
+    fireEvent.click(screen.getByText("Test"));
+    await waitFor(() => expect(screen.getByText(/The token may push\./)).toBeTruthy());
+    expect(screen.queryByText(/no host is allowed/)).toBeNull();
+
+    putAnswer = { data: {}, response: { status: 200 } };
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(screen.getByText("Saved.")).toBeTruthy());
+    expect(screen.queryByText(/The token may push\./)).toBeNull();
+  });
 });
