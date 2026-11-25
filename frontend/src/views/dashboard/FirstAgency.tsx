@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AGENCY_REFRESH_EVENT, api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import { GLOBAL_AGENCY } from "../../api/access";
-import { grantAgencyAdmins } from "../../api/grants";
+import { setAgencyAdminGroup } from "../../api/grants";
 import { useAgencyOptional } from "../../agency";
 import { useGet, rows } from "../../hooks";
 import { Btn, Card } from "../../components/ui";
@@ -115,7 +115,7 @@ function NameYourAgency({ agency }: { agency: string }) {
       window.dispatchEvent(new Event(AGENCY_REFRESH_EVENT));
     }
     if (group.trim()) {
-      const refused = await grantAgencyAdmins(agency, group);
+      const refused = await setAgencyAdminGroup(agency, group);
       if (refused) {
         setBusy(false);
         setErr(`${said.join(" ")} The administrators' group was not added: ${refused}`.trim());
@@ -196,7 +196,7 @@ function CreateFirstAgency({ globalName, onCreated }: { globalName: string; onCr
       {open && (
         <AgencyFormModal
           initial={null}
-          withAdminGroup
+          rolesAdmin
           onClose={() => setOpen(false)}
           onSaved={() => setOpen(false)}
           onCreated={(id: string) => {

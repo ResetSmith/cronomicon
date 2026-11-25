@@ -36,6 +36,10 @@ import (
 func (s *Server) mountAgencies(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/agencies", s.auth.RequireSession(http.HandlerFunc(s.handleListAgencies)))
 	mux.Handle("POST /api/v1/agencies", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleCreateAgency)))
+	// 2.5.6 ON-1: an existing agency's administrators' group, listed and
+	// granted together (the first-agency card names the agency the first
+	// start made, which no create reaches).
+	mux.Handle("POST /api/v1/agencies/{agencyId}/admin-group", s.requireGlobal(auth.PermManageRoles)(http.HandlerFunc(s.handleSetAgencyAdminGroup)))
 	mux.Handle("PUT /api/v1/agencies/{agencyId}", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleUpdateAgency)))
 	mux.Handle("DELETE /api/v1/agencies/{agencyId}", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleDeleteAgency)))
 	mux.Handle("PUT /api/v1/scopes/{scopeId}/agency", s.requirePerm("configureApp", permConfigureApp)(http.HandlerFunc(s.handleSetScopeAgency)))
@@ -680,6 +684,11 @@ type agencyInputBody struct {
 	// (§0a, IN-2; Phase I3): an agency is created together with it. Not read
 	// by an update; PUT /agencies/{agencyId}/git-repo changes a connection.
 	Repository *settings.GitlabConfig `json:"repository,omitempty"`
+	// AdminGroup, on a create only, is the directory group that administers
+	// the new agency (2.5.6 ON-1, question 218): listed on it and granted
+	// `admin` there, together, once the agency and its repository are written
+	// (ON-1a). Trimmed; empty is none. Not read by an update.
+	AdminGroup string `json:"adminGroup,omitempty"`
 }
 
 // errSyncUnavailable is a delete's answer while the repositories' sync
@@ -691,6 +700,10 @@ var errSyncUnavailable = errors.New("the repositories' sync services are not run
 type agencyCreated struct {
 	*settings.Agency
 	Repository *settings.Repo `json:"repository"`
+	// AdminGroupWarning is set when the agency was created and its
+	// administrators' group could not be listed and granted (ON-1a): the
+	// agency stands, with no administrators but the global ones.
+	AdminGroupWarning string `json:"adminGroupWarning,omitempty"`
 }
 
 func (s *Server) handleCreateAgency(w http.ResponseWriter, r *http.Request) {
@@ -706,6 +719,19 @@ func (s *Server) handleCreateAgency(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(inp.Name) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "agency name is required")
+		return
+	}
+	// Naming the administrators' group is granting access: the route's
+	// configureApp is not enough, as POST /access-grants and the group list
+	// are manageRoles on every agency (ON-1). Refused before anything is
+	// written.
+	adminGroup := strings.TrimSpace(inp.AdminGroup)
+	if adminGroup != "" && !id.GlobalAdmin(auth.PermManageRoles) {
+		const msg = "naming the agency's administrators' group grants access: only an administrator whose manageRoles grant covers every agency may do it"
+		if s.auth != nil {
+			s.auth.AuditDenied(r, id.Email, "insufficient_permission", auth.PermManageRoles, auditDetails(r, msg))
+		}
+		httpx.Fail(w, http.StatusForbidden, "forbidden", msg)
 		return
 	}
 	// The name's own rule first: it needs no remote. Since 2.5.2 (GR) no name is
@@ -746,7 +772,7 @@ func (s *Server) handleCreateAgency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !withRepo {
-		httpx.JSON(w, http.StatusCreated, agencyCreated{Agency: a})
+		httpx.JSON(w, http.StatusCreated, agencyCreated{Agency: a, AdminGroupWarning: s.grantNewAgencyAdmins(r, a, adminGroup, id.Email)})
 		return
 	}
 	repo, _, err := settings.PutAgencyRepo(r.Context(), s.db, s.cfg, a.ID, *inp.Repository, id.Email)
@@ -787,7 +813,66 @@ func (s *Server) handleCreateAgency(w http.ResponseWriter, r *http.Request) {
 				"repo_id", repo.ID, "actor", id.Email, "error", err)
 		}
 	}
-	httpx.JSON(w, http.StatusCreated, agencyCreated{Agency: a, Repository: repo})
+	httpx.JSON(w, http.StatusCreated, agencyCreated{Agency: a, Repository: repo,
+		AdminGroupWarning: s.grantNewAgencyAdmins(r, a, adminGroup, id.Email)})
+}
+
+// grantNewAgencyAdmins is a create's last step (2.5.6 ON-1a): the
+// administrators' group listed and granted together, AFTER the agency and its
+// repository. Earlier, a repository that failed to write would have to take
+// back an agency holding a grant, which DeleteAgencyWith refuses. A failure
+// here leaves the agency without its administrators and is said in the answer
+// (the agency is created; a second create would make another).
+func (s *Server) grantNewAgencyAdmins(r *http.Request, a *settings.Agency, group, actor string) string {
+	if group == "" || a == nil {
+		return ""
+	}
+	if err := settings.SetAgencyAdmins(r.Context(), s.db, a.ID, group, actor); err != nil {
+		s.log.Error("an agency was created but its administrators' group could not be listed and granted",
+			"agency_id", a.ID, "group", group, "error", err)
+		return a.Name + " was created, but " + group + " was not made its administrators: add it in Settings → Users & Access, working in " + a.Name + "."
+	}
+	return ""
+}
+
+// handleSetAgencyAdminGroup makes a group an existing agency's administrators
+// (2.5.6 ON-1): listed on the agency and granted `admin` there, in one
+// transaction. Adds; nothing else on the list or among the grants changes.
+func (s *Server) handleSetAgencyAdminGroup(w http.ResponseWriter, r *http.Request) {
+	id, ok := auth.IdentityFrom(r.Context())
+	if !ok {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
+		return
+	}
+	agencyID := r.PathValue("agencyId")
+	var body struct {
+		AdminGroup string `json:"adminGroup"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
+		return
+	}
+	err := settings.SetAgencyAdmins(r.Context(), s.db, agencyID, body.AdminGroup, id.Email)
+	switch {
+	case errors.Is(err, settings.ErrUnknownAgency):
+		httpx.Fail(w, http.StatusNotFound, "not_found", "agency not found")
+		return
+	case errors.Is(err, settings.ErrGlobalHasNoGroups):
+		httpx.Fail(w, http.StatusUnprocessableEntity, "builtin_agency", err.Error())
+		return
+	case errors.Is(err, settings.ErrValidation):
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "adminGroup is required")
+		return
+	case err != nil:
+		httpx.Fail500(w, s.log, "update_failed", err)
+		return
+	}
+	groups, err := settings.ListAgencyGroups(r.Context(), s.db, agencyID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, agencyGroupsJSON{AgencyID: agencyID, Groups: groups})
 }
 
 func (s *Server) handleUpdateAgency(w http.ResponseWriter, r *http.Request) {

@@ -2382,6 +2382,15 @@ export interface paths {
          *     (422 `no_repository`) or be published to, and the notice
          *     `agency_no_repository` says so. A repository is changed afterwards,
          *     never disconnected.
+         *
+         *     **`adminGroup` (v2.5.6, ON-1)** names the directory group that
+         *     administers the new agency: it is put on the agency's group list
+         *     (`GET /agencies/{agencyId}/groups`) and granted the built-in `admin`
+         *     role there, together, after the agency and its repository are
+         *     written. Naming one grants access, so it also needs `manageRoles` on
+         *     every agency (403 before anything is written). If that last write
+         *     fails, the agency stands without its administrators and the answer
+         *     says so in `adminGroupWarning`.
          */
         post: operations["createAgency"];
         delete?: never;
@@ -5215,6 +5224,34 @@ export interface paths {
          */
         put: operations["setAgencyGroups"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/admin-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a directory group an agency's administrators (v2.5.6)
+         * @description Puts the group on the agency's group list and grants it the built-in
+         *     `admin` role there, in one write (ON-1). Until 2.5.6 the first-agency
+         *     card made the grant alone, which raised `grant_group_unlisted` at once
+         *     and left the agency's own administrators able to delete their grant
+         *     but not change it. Adds: other groups and grants are untouched, and a
+         *     group already listed or granted is not an error. A global
+         *     administrator's (`manageRoles` on every agency). The group is trimmed
+         *     and otherwise kept as typed (matched exactly). The built-in agency is
+         *     refused (422 `builtin_agency`). CSRF required.
+         */
+        post: operations["setAgencyAdminGroup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9234,6 +9271,8 @@ export interface components {
             description?: string | null;
             /** @description The agency's repository connection. Optional on create (v2.5.1, SG-40; required from v2.4.0); not read by an update. */
             repository?: components["schemas"]["GitlabConfig"];
+            /** @description On a create only (v2.5.6, ON-1), the directory group that administers the new agency, listed on it and granted `admin` there. Trimmed; empty is none. Needs `manageRoles` on every agency. Not read by an update. */
+            adminGroup?: string;
         };
         EnvSecret: components["schemas"]["RowFlags"] & {
             /**
@@ -15609,6 +15648,8 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Agency"] & {
                         repository: components["schemas"]["GitRepo"] | null;
+                        /** @description Set when the agency was created and its `adminGroup` could not be listed and granted (v2.5.6, ON-1a). */
+                        adminGroupWarning?: string;
                     };
                 };
             };
@@ -20225,6 +20266,42 @@ export interface operations {
         };
         responses: {
             /** @description The stored list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencyGroups"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    setAgencyAdminGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example SG-Cronomicon-GTO-Admins */
+                    adminGroup: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agency's group list after the write. */
             200: {
                 headers: {
                     [name: string]: unknown;
