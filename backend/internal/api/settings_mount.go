@@ -647,11 +647,11 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				return
 			}
 		}
-		s.mountWriteChangeLogID(r, settings.RowAgency(r.Context(), s.db, "ssh_credentials", "owner_agency", c.ID), "SSH Keys", "created", c.Label, id.Email, "id="+c.ID)
 		if len(inp.RunnerIDs) > 0 {
-			// After the membership: a key is assigned to its owner's runners, and
-			// the owner is settled now. A failure rolls the key back, as the
-			// membership's does, rather than leave a key nobody may be handed.
+			// After the membership (a key is assigned to its owner's runners, and
+			// the owner is settled now) and before the key is logged as created.
+			// A failure rolls the key back, as the membership's does, rather than
+			// leave a key nobody may be handed.
 			if _, err := settings.SetKeyRunners(r.Context(), s.db, c.ID, inp.RunnerIDs, id.Email); err != nil {
 				if _, derr := keys.Delete(r.Context(), c.ID, true); derr != nil {
 					s.log.Error("SSH key left without its runners: assignment failed and rollback failed",
@@ -661,6 +661,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				return
 			}
 		}
+		s.mountWriteChangeLogID(r, settings.RowAgency(r.Context(), s.db, "ssh_credentials", "owner_agency", c.ID), "SSH Keys", "created", c.Label, id.Email, "id="+c.ID)
 		s.raiseSecretAlert(r, notify.TriggerSecretChanged, "SSH key", c.Label, settings.RowAgency(r.Context(), s.db, "ssh_credentials", "owner_agency", c.ID), "created") // SG-17
 		httpx.JSON(w, http.StatusCreated, c)
 	})))

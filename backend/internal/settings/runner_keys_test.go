@@ -197,3 +197,27 @@ func TestDeletingAKeyDropsItsAssignments(t *testing.T) {
 		t.Fatalf("runner_keys after the key's delete: %d (%v), want 0", n, err)
 	}
 }
+
+// TestTheLocalRunnerIsAssignableWhileItIsTheAgencys: RK-3. The local runner
+// (kind 'server') may be assigned a key while it is the key's agency's (2.5.3
+// CA3), and not while it is unassigned (the built-in agency's).
+func TestTheLocalRunnerIsAssignableWhileItIsTheAgencys(t *testing.T) {
+	ctx := context.Background()
+	database := runnerKeysFixture(t)
+	localID, _, err := EnsureLocalRunner(ctx, database, true, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{localID}, "alice"); !errors.Is(err, ErrRunnerNotAssignable) {
+		t.Fatalf("unassigned local runner: err = %v, want ErrRunnerNotAssignable", err)
+	}
+	if _, err := database.Exec(`UPDATE runners SET owner_agency = 'ag-one' WHERE id = ?`, localID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{localID}, "alice"); err != nil {
+		t.Fatalf("the agency's local runner: %v", err)
+	}
+	if !mayHold(t, database, localID, "k-one") || mayHold(t, database, "rn-a", "k-one") {
+		t.Fatal("the key must reach the local runner and no agent")
+	}
+}

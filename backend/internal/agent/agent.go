@@ -745,12 +745,19 @@ func (a *Agent) executeRun(ctx context.Context, traceID string, liveLog bool) {
 		// failed because the agent was told to stop a second time (Abort) says
 		// that, not "context canceled".
 		buf := &logBuffer{}
+		reason := ""
 		if errors.Is(context.Cause(ctx), errAgentStopped) {
 			buf.writeLine("cronomicon: the runner agent was stopped before this run started. Nothing was executed; run it again.")
 		} else {
 			buf.writeLine("cronomicon: manifest fetch failed: " + err.Error())
+			// The server's refusal code is the run's status reason (2.5.7
+			// RK1): key_not_assigned, secret_injection_not_allowed, … are
+			// then on the run, not only in its log.
+			if mr, ok := errors.AsType[*manifestRefusal](err); ok {
+				reason = mr.code
+			}
 		}
-		buf.seal(makeEnvelope(1, time.Now(), time.Now(), ""))
+		buf.seal(makeEnvelope(1, time.Now(), time.Now(), reason))
 		a.flushTerminal(ctx, traceID, buf)
 		return
 	}

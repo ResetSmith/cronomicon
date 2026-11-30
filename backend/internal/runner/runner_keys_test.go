@@ -133,8 +133,8 @@ func TestManifestRefusesARestrictedKeyNotAssignedToTheRunner(t *testing.T) {
 
 // TestRunnerAgentE2ERestrictedKeyEndsTheRunWithTheReason: what an operator sees
 // when a run is refused at delivery. The real agent claims the run, its
-// manifest is refused, and the run ends failed with key_not_assigned and the
-// key's name in its log — not as a run that hangs or ran without its key.
+// manifest is refused, and the run ends in failure with key_not_assigned as its
+// status reason and the key's name in its log — not as a run that hangs or ran without its key.
 func TestRunnerAgentE2ERestrictedKeyEndsTheRunWithTheReason(t *testing.T) {
 	h := newE2EHarness(t, "irrelevant")
 	enableInjection(h.svc)
@@ -182,6 +182,12 @@ func TestRunnerAgentE2ERestrictedKeyEndsTheRunWithTheReason(t *testing.T) {
 	}) {
 		st, rid := h.runStatus(t, traceID)
 		t.Fatalf("run did not end in failure: status=%q runner_id=%q", st, rid)
+	}
+	// The refusal's code is the run's status reason, not only a line of its log.
+	var reason string
+	_ = h.svc.db.QueryRow(`SELECT COALESCE(queued_reason, '') FROM runs WHERE id = ?`, traceID).Scan(&reason)
+	if reason != "key_not_assigned" {
+		t.Errorf("run's status reason = %q, want key_not_assigned", reason)
 	}
 	lines, err := linesTo(mustLogPath(t, h.svc, traceID))
 	if err != nil {
