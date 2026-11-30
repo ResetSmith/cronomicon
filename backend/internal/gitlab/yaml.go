@@ -338,6 +338,12 @@ type JobYAML struct {
 		// Passwordless sudo remains the preferred arrangement for both run types;
 		// this is the exception path, not an endorsement.
 		BecomePasswordSecret string `yaml:"become_password_secret"`
+		// 2.5.6 VP-1 — the Cronomicon secret(s) holding this job's Ansible Vault
+		// password: one (vault_password_secret) or one per vault id
+		// (vault_passwords), never both (NormalizeVaultPasswords). Names, as the
+		// become password is. Stored and unused in 2.5.6; delivered from 2.5.7.
+		VaultPasswordSecret string          `yaml:"vault_password_secret"`
+		VaultPasswords      []VaultPassword `yaml:"vault_passwords"`
 	} `yaml:"spec"`
 	SourcePath string `yaml:"-"` // repo-relative path, set during recursive discovery (folder support)
 }
@@ -746,6 +752,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				}
 			}
 			errs = append(errs, definitionCalendarShape(file, j.Spec.ForbidCalendars, j.Spec.AllowCalendars)...)
+			// 2.5.6 VP-1: the Ansible Vault password's shape is NOT checked here,
+			// because sync drops a whole file this function finds an error in, and
+			// a typo in a field that does nothing until 2.5.7 must not take a
+			// working job out of sync. It is an error in `cronomicon validate`
+			// (ValidateRepoWith) and a warning at sync (upsertJobs).
 		}
 	}
 
@@ -1136,6 +1147,15 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 				}
 			}
 			jobScopes = append(jobScopes, [2]string{path, strings.TrimSpace(j.Spec.Scope)})
+			// 2.5.6 VP-1: a malformed Ansible Vault password is an error here, so
+			// CI catches it before merge; sync only warns and stores no names
+			// (validateYAMLBytes would drop the whole job).
+			if _, vpErrs := NormalizeVaultPasswords(j.Spec.VaultPasswordSecret, j.Spec.VaultPasswords); len(vpErrs) > 0 {
+				for _, e := range vpErrs {
+					e.File = path
+					errs = append(errs, e)
+				}
+			}
 			// TG-4 — an ansible job's target_host is passed verbatim to `ansible
 			// --limit`, which refuses any name carrying a pattern metacharacter. A
 			// refused pin means NO --limit, so the run would widen to the full

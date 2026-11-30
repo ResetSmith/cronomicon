@@ -9,6 +9,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 // nothing.
 
 const posts: Array<{ path: string; body: unknown }> = [];
+let createWarning = "";
 
 vi.mock("../../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/client")>();
@@ -27,7 +28,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       }),
       POST: vi.fn(async (path: string, opts?: { body?: unknown }) => {
         posts.push({ path, body: opts?.body });
-        return { data: { id: "ag-ops", name: "Ops" } };
+        return { data: { id: "ag-ops", name: "Ops", ...(createWarning ? { adminGroupWarning: createWarning } : {}) } };
       }),
       PUT: vi.fn(async () => ({ data: {} })),
       DELETE: vi.fn(async () => ({ data: {} })),
@@ -39,6 +40,7 @@ import { AgenciesTab } from "./AgenciesTab";
 
 beforeEach(() => {
   posts.length = 0;
+  createWarning = "";
 });
 afterEach(cleanup);
 
@@ -92,5 +94,45 @@ describe("Agencies → Add Agency", () => {
     expect(posts[0].path).toBe("/agencies");
     expect(body.name).toBe("Ops");
     expect(body.repository).toMatchObject({ repoUrl: "https://gitlab.example.org/ops/defs.git", pat: "glpat-ops", writeBranch: "main", webhookEnabled: true });
+  });
+});
+
+// 2.5.6 ON-1 (question 218): the New agency form names the agency's
+// administrators' AD group, and the server lists it on the agency and grants it
+// admin there. Naming who administers an agency is granting access, so the
+// field is a manageRoles global administrator's, and disabled with the reason
+// for anyone else.
+describe("Agencies → Add Agency → its administrators' group", () => {
+  const openForm = async (rolesAdmin: boolean) => {
+    render(<AgenciesTab canEdit globalAdmin rolesAdmin={rolesAdmin} />);
+    await waitFor(() => expect(screen.getAllByText(/Add Agency/).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText(/Add Agency/)[0]);
+    fireEvent.change(screen.getByPlaceholderText("e.g. agency-alpha"), { target: { value: "GTO" } });
+  };
+
+  it("sends the group, trimmed, with the create; and nothing else is written", async () => {
+    await openForm(true);
+    fireEvent.change(screen.getByLabelText("Administrators' AD group"), { target: { value: "  gto-admins " } });
+    fireEvent.click(screen.getByText("Save Agency"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({ path: "/agencies", body: { name: "GTO", description: null, adminGroup: "gto-admins" } });
+  });
+
+  it("is disabled, with the reason, for someone who cannot grant access, and sends no group", async () => {
+    await openForm(false);
+    const field = screen.getByLabelText("Administrators' AD group") as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    expect(screen.getByText(/can name who administers an agency/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Save Agency"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toEqual({ name: "GTO", description: null });
+  });
+
+  it("says so when the agency was created and the group could not be made its administrators", async () => {
+    createWarning = "GTO was created, but gto-admins was not made its administrators: add it in Settings → Users & Access, working in GTO.";
+    await openForm(true);
+    fireEvent.change(screen.getByLabelText("Administrators' AD group"), { target: { value: "gto-admins" } });
+    fireEvent.click(screen.getByText("Save Agency"));
+    expect(await screen.findByText(/gto-admins was not made its administrators/)).toBeTruthy();
   });
 });

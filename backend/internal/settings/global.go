@@ -51,6 +51,10 @@ type GlobalSettings struct {
 	// SG-22; agency_vaults.go). Same rules as GitAllowedHosts, absent on a
 	// write leaves it as it is.
 	VaultAllowedHosts *[]string `json:"vaultAllowedHosts,omitempty"`
+	// GitAllowedHostsEnforced is whether GitAllowedHosts is in force (2.5.6
+	// ON-5; git_allowed_hosts.go): always present when read, true when never
+	// set; absent on a write leaves it as it is.
+	GitAllowedHostsEnforced *bool `json:"gitAllowedHostsEnforced,omitempty"`
 }
 
 // SessionPolicy is a nested object within GeneralSettings.
@@ -132,6 +136,11 @@ func UpdateGlobalSettings(ctx context.Context, database *sql.DB, inp GlobalSetti
 			return nil, err
 		}
 	}
+	if inp.GitAllowedHostsEnforced != nil {
+		if err := writeGitAllowedHostsEnforced(ctx, database, *inp.GitAllowedHostsEnforced, actor, now); err != nil {
+			return nil, err
+		}
+	}
 	audit(ctx, database, agencyid.Global, actor, "Settings", "updated", "general", "")
 	return GetGlobalSettings(ctx, database)
 }
@@ -167,6 +176,11 @@ func assembleGlobalSettings(kv map[string]string) *GlobalSettings {
 	s.GitAllowedHosts = &hosts
 	vhosts := parseGitAllowedHosts(kv[vaultAllowedHostsKey])
 	s.VaultAllowedHosts = &vhosts
+	enforced := true
+	if raw, ok := kv[gitAllowedHostsEnforcedKey]; ok {
+		enforced = parseEnforced(raw)
+	}
+	s.GitAllowedHostsEnforced = &enforced
 	return s
 }
 

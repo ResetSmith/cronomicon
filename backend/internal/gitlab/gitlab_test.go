@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     owner_agency       TEXT, -- whose a job built in the app is (migration 1400)
     forbid_calendars   TEXT, -- a job's own calendars (migration 1710)
     allow_calendars    TEXT,
+    vault_passwords_json TEXT NOT NULL DEFAULT '[]', -- a job's Ansible Vault password names (migration 1730)
     PRIMARY KEY (source, name)
 );
 -- Mirrors migration 1400's jobs_born_owned: a row written with no owner is

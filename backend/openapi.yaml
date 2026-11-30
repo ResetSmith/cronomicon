@@ -4052,6 +4052,15 @@ paths:
         (422 `no_repository`) or be published to, and the notice
         `agency_no_repository` says so. A repository is changed afterwards,
         never disconnected.
+
+        **`adminGroup` (v2.5.6, ON-1)** names the directory group that
+        administers the new agency: it is put on the agency's group list
+        (`GET /agencies/{agencyId}/groups`) and granted the built-in `admin`
+        role there, together, after the agency and its repository are
+        written. Naming one grants access, so it also needs `manageRoles` on
+        every agency (403 before anything is written). If that last write
+        fails, the agency stands without its administrators and the answer
+        says so in `adminGroupWarning`.
       parameters: [{ $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: true
@@ -4073,6 +4082,9 @@ paths:
                         oneOf:
                           - $ref: '#/components/schemas/GitRepo'
                           - type: 'null'
+                      adminGroupWarning:
+                        type: string
+                        description: Set when the agency was created and its `adminGroup` could not be listed and granted (v2.5.6, ON-1a).
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
@@ -6512,6 +6524,53 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /settings/git-allowed-hosts/outside:
+    get:
+      tags: [Settings]
+      operationId: getGitAllowedHostsOutside
+      summary: The agencies' repositories a list of allowed hosts would stop (v2.5.6)
+      description: |
+        Judges the list given in `host` (repeated; none is the empty list), not
+        the stored one, and whether or not the list is in force: the connected
+        repositories of the agencies whose host it does not allow, which a save
+        of that list, or turning `gitAllowedHostsEnforced` on, would stop
+        syncing (ON-6). The same host test every sync asks. An entry the list
+        would refuse is 422. The built-in agency's leftover connection is
+        exempt, as it is from the list. A global administrator's: the URLs are
+        every agency's.
+      parameters:
+        - name: host
+          in: query
+          required: false
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: The repositories outside the list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [repoId, agencyId, agencyName, repoUrl, host]
+                      properties:
+                        repoId: { type: string }
+                        agencyId: { type: string }
+                        agencyName: { type: string }
+                        repoUrl: { type: string }
+                        host: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
   /settings/notifications:
     get:
       tags: [Settings]
@@ -8301,6 +8360,42 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
 
+  /agencies/{agencyId}/admin-group:
+    post:
+      tags: [Agencies]
+      operationId: setAgencyAdminGroup
+      summary: Make a directory group an agency's administrators (v2.5.6)
+      description: |
+        Puts the group on the agency's group list and grants it the built-in
+        `admin` role there, in one write (ON-1). Until 2.5.6 the first-agency
+        card made the grant alone, which raised `grant_group_unlisted` at once
+        and left the agency's own administrators able to delete their grant
+        but not change it. Adds: other groups and grants are untouched, and a
+        group already listed or granted is not an error. A global
+        administrator's (`manageRoles` on every agency). The group is trimmed
+        and otherwise kept as typed (matched exactly). The built-in agency is
+        refused (422 `builtin_agency`). CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adminGroup]
+              properties:
+                adminGroup: { type: string, examples: ['SG-Cronomicon-GTO-Admins'] }
+      responses:
+        '200':
+          description: The agency's group list after the write.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencyGroups' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
   /agencies/{agencyId}/members:
     put:
       tags: [Agencies]
@@ -10078,6 +10173,16 @@ components:
             A job carrying this automatically requires the `become-file` capability
             token, so its runs wait for a runner with ansible-core >= 2.12 rather than
             being assigned to one that cannot honour the flag.
+        vaultPasswords:
+          type: array
+          readOnly: true
+          items: { $ref: '#/components/schemas/JobVaultPassword' }
+          description: |
+            v2.5.6 (VP-1) — the secret(s) holding the job's Ansible Vault password,
+            by name (detail responses only). The one-entry form reads back as a list
+            of one with no id. Stored and used by nothing in v2.5.6: the runner's own
+            Vault password file still decrypts. From v2.5.7 a named password is
+            delivered to the run and the runner's file is gone.
         env:
           type: object
           additionalProperties: { type: string }
@@ -10358,6 +10463,15 @@ components:
             spec.requires); writable for cronomicon jobs via JobComposeInput. [] when none.
           items: { type: string }
 
+    JobVaultPassword:
+      type: object
+      required: [secret]
+      properties:
+        id:
+          type: string
+          description: The Ansible vault id the password is for (`--vault-id <id>@<file>`). Empty for the one-entry form, Ansible's default vault id. Letters, digits, `.`, `-` and `_`.
+        secret: { type: string, description: The bare key of a Secrets row. A name, never a value. }
+
     JobComposeInput:
       type: object
       description: |
@@ -10448,6 +10562,31 @@ components:
             because failing the sync would take every other job in the repo down with
             it and the catalogue row is often created minutes later by a different
             person. Dispatch fails closed either way.
+        vaultPasswordSecret:
+          type: string
+          description: |
+            v2.5.6 (VP-1) — the bare key of the Secrets row holding this job's
+            Ansible Vault password: the one-entry form of `vaultPasswords`, with no
+            vault id. Not with `vaultPasswords` (422).
+
+            The become password's rules (VP-3): Ansible jobs only (422 otherwise); the
+            row must resolve for the job's scope (422 when missing or ambiguous);
+            setting or changing it needs manageEnvVars on the row's owning agency (403),
+            clearing it nothing.
+
+            Stored and used by nothing in v2.5.6: the runner's own Vault password
+            file still decrypts. From v2.5.7 it is delivered to the run, the runner's
+            file is gone, and a job that requires `vault` and names none fails.
+        vaultPasswords:
+          type: array
+          items: { $ref: '#/components/schemas/JobVaultPassword' }
+          description: |
+            v2.5.6 (VP-1) — one Ansible Vault password per vault id, each by the name
+            of its Secrets row. With more than one, each names an id, and no id twice.
+            Same rules and the same v2.5.6 status as `vaultPasswordSecret`; not with
+            it. In Git YAML these are `spec.vault_password_secret` and
+            `spec.vault_passwords` ([{id, secret}]); there a malformed list is a
+            `cronomicon validate` error and a sync warning (stored as none).
 
             Delivered as a FILE, not an environment value: an env var is readable from
             /proc, and piping one into `sudo -S` puts it in the target's process table
@@ -12937,6 +13076,15 @@ components:
               give each a scope (editing one is compose on its agency); until
               then a person may run one on one of the agency's scopes. Subject: the agency's id. Filed under that
               agency. It clears when the agency has none.
+            - `vault_password_unnamed` — v2.5.6: an agency's Ansible jobs that
+              require `vault` and name no Cronomicon secret for their Ansible
+              Vault password (`spec.vault_password_secret`,
+              `spec.vault_passwords`, the composer's `vaultPasswords`). Nothing
+              changes for them in v2.5.6, where the runner's own password file
+              still decrypts; from v2.5.7 a runner keeps none, and such a job
+              fails until it names one. The detail names the jobs (the first
+              ten, and how many more). Subject: the agency's id. Filed under
+              that agency. It clears when the agency has none.
             - `grant_group_unlisted` — an access grant of an agency names a
               directory group that is not on the agency's group list (v2.5.0,
               GA-2). The lists started empty, so on the upgrade every agency
@@ -13604,6 +13752,9 @@ components:
         repository:
           allOf: [{ $ref: '#/components/schemas/GitlabConfig' }]
           description: The agency's repository connection. Optional on create (v2.5.1, SG-40; required from v2.4.0); not read by an update.
+        adminGroup:
+          type: string
+          description: On a create only (v2.5.6, ON-1), the directory group that administers the new agency, listed on it and granted `admin` there. Trimmed; empty is none. Needs `manageRoles` on every agency. Not read by an update.
 
     EnvSecret:
       allOf:
@@ -15064,6 +15215,22 @@ components:
 
                 Always present when read. On a write, OMITTING the field leaves
                 the list as it is; an empty list empties it.
+
+                Not in force while `gitAllowedHostsEnforced` is false (v2.5.6).
+            gitAllowedHostsEnforced:
+              type: boolean
+              description: |
+                v2.5.6 (ON-5) — whether `gitAllowedHosts` is in force. True when
+                never set, on new and existing installations alike. False skips
+                the host test and nothing else: the URL must still be `https://`
+                (or `http://`) with no user or password, and every fetch and push
+                still goes through the outbound guard (loopback, link-local and
+                cloud-metadata addresses refused; private ones by
+                `CRONOMICON_OUTBOUND_ALLOW_PRIVATE`). The list is kept while off
+                and applies again when the switch is turned on, from the next
+                sync. A change is its own change-log row. `vaultAllowedHosts` is
+                not affected. Always present when read; omitted on a write, it is
+                left as it is.
             vaultAllowedHosts:
               type: array
               items: { type: string }

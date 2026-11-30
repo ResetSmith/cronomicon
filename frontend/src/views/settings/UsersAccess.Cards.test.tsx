@@ -142,6 +142,38 @@ describe("Access Grants card (RB-20)", () => {
     await waitFor(() => expect(screen.getByText(/Nobody has any access/i)).toBeTruthy());
   });
 
+  // 2.5.6 ON-2: working in an agency the list is that agency's (2.4.4), so
+  // the empty state is about it: its people have no access, and global
+  // administrators still reach it through their grant on every agency.
+  // "Nobody has any access" there overstated it.
+  it("says where it is looking when the agency in use has no grants", async () => {
+    GRANTS = [];
+    inUse.current = { agency: "ag-tax", agencyName: "Tax", onOverview: false } as never;
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <UsersAccessSection />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByText(/No grants in Tax\./)).toBeTruthy());
+    expect(screen.getByText(/global administrators reach it through their grant on every agency/)).toBeTruthy();
+    expect(screen.queryByText(/Nobody has any access/i)).toBeNull();
+  });
+
+  it("keeps the whole-installation sentence while working in the administration", async () => {
+    GRANTS = [];
+    inUse.current = { agency: "global", agencyName: "Administration", onOverview: false } as never;
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <UsersAccessSection />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByText(/Nobody has any access/i)).toBeTruthy());
+  });
+
   it("warns that removing a grant revokes access and signs everyone out", async () => {
     await renderSection();
     const row = screen.getByText("SG-Tax").closest("tr")!;

@@ -84,6 +84,7 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/agencies/{agencyId}/vault/validate-ref":             {clsObject, "manageEnvVars or configureApp on the agency (2.5.5 SM-10); writes nothing, a POST for its body"},
 	"POST /api/v1/settings/vault/test":                                {clsGlobal, "the installation's Vault (2.5.1 SG3)"},
 	"PUT /api/v1/agencies/{agencyId}/groups":                          {clsGlobal, "which directory groups an agency's delegates may grant to (GA-1)"},
+	"POST /api/v1/agencies/{agencyId}/admin-group":                    {clsGlobal, "lists a group on an agency and grants it admin there (2.5.6 ON-1)"},
 	"POST /api/v1/agencies/{agencyId}/assign":                         {clsGlobal, "a definition given to an agency by one commit into its repository (IN-12)"},
 	"PUT /api/v1/agencies/{agencyId}/concurrency":                     {clsGlobal, "an agency's own concurrency cap (QT-1)"},
 	"PUT /api/v1/agencies/{agencyId}/contact":                         {clsObject, "configureApp on the agency, or a global administrator (2.5.2 OP-28)"},

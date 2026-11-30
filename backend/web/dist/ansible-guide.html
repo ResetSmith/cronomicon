@@ -2199,8 +2199,26 @@ The runner scans the inventory for <code>lookup('env',NAME)</code> names, and br
 <ul>
 <li><strong>Runner-local env (names-only).</strong> The play references <code>{{ lookup('env','NAME') }}</code>; the value sits in the runner's <code>secrets.env</code> — provisioned by you, or continuously rendered by the opt-in <strong>Vault Agent sidecar</strong> (the runner never holds a Vault token; the value never crosses the control-plane channel). Zero server involvement, works on any agent.</li>
 <li><strong>Reference bindings with per-runner injection.</strong> Declare the Secrets / Variables / SSH keys a job consumes as <a href="user-manual.html#refbindings">reference bindings (§11.6)</a>; they arrive as <code>CRONOMICON_SECRET_&lt;name&gt;</code> / <code>CRONOMICON_VAR_&lt;name&gt;</code> env vars, and a bound key's material as a private <code>/dev/shm</code> file, <em>only</em> on a runner an operator has flagged with the <strong>Secret injection</strong> toggle. Everything is fail-closed — an unresolvable binding or an un-flagged runner leaves the run <strong>queued</strong>, never partially supplied — injected values join the run's redaction dictionary, and every dispatch writes a value-free audit row. This is the door that lets Vault-backed secrets reach a play with no runner-side file at all.</li>
-<li><strong>ansible-vault (checkout projects).</strong> The job declares <code>requires: [vault]</code>; a runner provisioned with <code>--vault-pass-file</code> supplies <code>--vault-password-file</code> itself (the password never travels, and the token claim-gates the run to vault-capable runners). Register that vault password as an Cronomicon stored secret too, so any accidental echo of it is masked.</li>
+<li><strong>ansible-vault (checkout projects).</strong> The job declares <code>requires: [vault]</code>; a runner provisioned with <code>--vault-pass-file</code> supplies <code>--vault-password-file</code> itself (the password never travels, and the token claim-gates the run to vault-capable runners). Register that vault password as an Cronomicon stored secret too, so any accidental echo of it is masked. <strong>2.5.6 is the last release that works this way</strong>: name the password on the job now (below).</li>
 </ul>
+
+<h3>Naming the Ansible Vault password (2.5.6, used from 2.5.7)</h3>
+
+<p>A job names the Secret that holds its Vault password, as it names a become password:</p>
+
+<div class="codeblock"><pre><code>spec:
+  requires: [vault]
+  vault_password_secret: ANSIBLE_VAULT_PASS   # a NAME, never a value</code></pre></div>
+
+<p>Files encrypted under several vault ids name one Secret per id instead (not both forms):</p>
+
+<div class="codeblock"><pre><code>spec:
+  requires: [vault]
+  vault_passwords:
+    - { id: dev,  secret: VAULT_DEV }
+    - { id: prod, secret: VAULT_PROD }</code></pre></div>
+
+<p>An id is letters, digits, <code>.</code>, <code>-</code> and <code>_</code>; each id once; with several entries each has one. The Composer has the same field, <em>Ansible Vault password</em>. <strong>In 2.5.6 nothing reads it</strong>: the runner's own password file still decrypts. From 2.5.7 the server delivers the named Secret to the run as a private file, on every Ansible run that names one (a checkout project, or a body-only play with inline <code>!vault</code> values), the runner-local file is ignored, and a run that requires <code>vault</code> and names no password fails with <code>vault_password_required</code>. The notice <code>vault_password_unnamed</code> lists each agency's jobs still to do. A malformed list fails <code>cronomicon validate</code>, and at sync it is a warning and stored as none, so your CI is where it is caught. Whether the Secret holds the <em>right</em> password is first tried at the job's first run after 2.5.7: run one play of each vaulted project then.</p>
 
 <h3>One playbook, every department's credential</h3>
 
@@ -2230,7 +2248,7 @@ The runner scans the inventory for <code>lookup('env',NAME)</code> names, and br
 <ul>
 <li><strong>Stay on Path A until roles force Path B.</strong> A self-contained play needs zero runner setup and composes best in-app.</li>
 <li><strong>Pin everything in Path B.</strong> Exact collection versions in <code>requirements.yml</code>, SHA-pinned git roles — the validators enforce it, CI (<code>cronomicon validate .</code>) catches it at merge time.</li>
-<li><strong>Names, never values.</strong> <code>lookup('env','NAME')</code> for keys; <code>spec.become_password_secret</code> for a become password; reference bindings or the sidecar for delivery; nothing secret in inventory, vars files, schedule env, or run overrides.</li>
+<li><strong>Names, never values.</strong> <code>lookup('env','NAME')</code> for keys; <code>spec.become_password_secret</code> for a become password; <code>spec.vault_password_secret</code> for an Ansible Vault password; reference bindings or the sidecar for delivery; nothing secret in inventory, vars files, schedule env, or run overrides.</li>
 <li><strong>Passwordless sudo first.</strong> A <code>NOPASSWD</code> rule scoped to what the play needs beats every password-delivery mechanism here. Use §5's become password when a target's policy forbids that — not as the default.</li>
 <li><strong>Let the scope pick the department's credential.</strong> One playbook asking for one name, with each department owning its own row, beats a naming convention per team (§6). Keep scopes mapped one-to-one onto departments and the ambiguity refusal can never fire.</li>
 <li><strong>Replace <code>vars_prompt</code> with run inputs</strong> (<code>spec.prompts</code>), and mark truly unskippable ones <code>prompt_enforcement: block</code>.</li>
@@ -2259,6 +2277,7 @@ The runner scans the inventory for <code>lookup('env',NAME)</code> names, and br
 <tr><td><code>422 scope_required</code> “this job consumes credentials its run cannot use — … is not one its agency can use when the run has no scope”</td><td>An <strong>unbound</strong> run (no scope on the job, none supplied at trigger) declaring a binding to a row its agency does not hold: another agency's, one left with Administration from before 2.5.3, or one of a scope the run is not on. A run with no scope is its job's agency's, and resolves that agency's rows only. Create the row in the job's agency (a leftover of Administration's is moved there: Env Vars, the row's <strong>Repair: move to another agency…</strong>, with a reason), or bind the job to the scope it belongs to. A scheduled or automatic start is skipped and recorded instead.</td></tr>
 <tr><td><code>409</code> reference is <strong>ambiguous</strong></td><td>Two departments own a row under this name and the run's scope belongs to both, so there is no defensible pick (§6). The run is refused rather than escalating with somebody's credential. Check <strong>Env Vars</strong> for the same-key rows and their owner chips, or run under a scope belonging to one department. Note this says <em>ambiguous</em>, not <em>unavailable</em> — the row is there twice, not missing.</td></tr>
 <tr><td><code>403</code> binding a become password</td><td>Setting <code>become_password_secret</code> in the Composer needs <strong>Manage Env Vars</strong> on the department that owns the row. You cannot bind another department's password.</td></tr>
+<tr><td><code>403</code> naming an Ansible Vault password</td><td>The same rule as the become password: naming or changing <code>vault_password_secret</code> / <code>vault_passwords</code> in the Composer needs <strong>Manage Env Vars</strong> on the department that owns the Secret. Resending an unchanged job, or clearing the field, needs nothing.</td></tr>
 <tr><td><code>422 ansible_only</code></td><td>A raw <code>--limit</code> or another Ansible-only run option (check, diff, tags, verbosity, become, extra-vars) was sent for a job that is not an Ansible job. Those options apply to Ansible runs only.</td></tr>
 <tr><td><code>cronomicon validate</code> or the sync log warns that <code>executor</code> is no longer used; a notice lists the jobs</td><td>A job or script file still carries <code>executor:</code>. It is ignored — a play runs on an agent whatever the line says. Remove the line; to decide which agents take a scope's plays, bind the scope to them.</td></tr>
 <tr><td><code>409 no_inventory</code></td><td>The run's scope has no managed inventory — none was ever synced or saved for it, or its inventory was rejected at ingest for carrying a secret. Use an inventory-backed scope.</td></tr>

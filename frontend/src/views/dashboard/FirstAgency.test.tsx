@@ -8,6 +8,9 @@ import { MemoryRouter } from "react-router-dom";
 // for it and, optionally, its administrators' AD group (question 210), until it
 // has a name of its own or a grant names it. With every agency deleted, the
 // All-agencies Dashboard offers to create one, with the same optional group.
+// Since 2.5.6 (ON-1) the server lists the group on the agency and grants it
+// admin in one write: the card calls POST /agencies/{agencyId}/admin-group,
+// and the create sends adminGroup; neither makes a grant of its own.
 
 type Ctx = { agency: string; agencyName: string; onOverview: boolean; globalName: string; choices: unknown[] };
 const { inUse } = vi.hoisted(() => ({ inUse: { current: null as null | Ctx } }));
@@ -20,6 +23,7 @@ let CAPS: Record<string, boolean> = {};
 let AGENCIES: Record<string, unknown>[] = [];
 let GRANTS: Record<string, unknown>[] = [];
 let grantError: unknown = null;
+let createWarning = "";
 const writes: { method: string; path: string; body: unknown; headers?: unknown }[] = [];
 
 vi.mock("../../api/client", async (importOriginal) => {
@@ -43,8 +47,9 @@ vi.mock("../../api/client", async (importOriginal) => {
       }),
       POST: vi.fn(async (path: string, init: { body: unknown; headers?: unknown }) => {
         writes.push({ method: "POST", path, body: init.body, headers: init.headers });
-        if (path === "/access-grants" && grantError) return { error: grantError };
-        if (path === "/agencies") return { data: { id: "ag-new", name: (init.body as { name: string }).name } };
+        if (path === "/agencies/{agencyId}/admin-group" && grantError) return { error: grantError };
+        if (path === "/agencies")
+          return { data: { id: "ag-new", name: (init.body as { name: string }).name, ...(createWarning ? { adminGroupWarning: createWarning } : {}) } };
         return { data: {} };
       }),
     } as unknown as typeof actual.api,
@@ -52,7 +57,6 @@ vi.mock("../../api/client", async (importOriginal) => {
 });
 
 import { CreateFirstAgencyCard, NameYourAgencyCard } from "./FirstAgency";
-import { AGENCY_HEADER, NO_AGENCY } from "../../api/client";
 
 const OPS = { id: "ag-ops", name: "Operations", description: null, createdBy: "system (first start)" };
 const inOps = (): Ctx => ({ agency: "ag-ops", agencyName: "Operations", onOverview: false, globalName: "Central", choices: [] });
@@ -62,6 +66,7 @@ beforeEach(() => {
   AGENCIES = [{ id: "global", name: "Central" }, OPS];
   GRANTS = [];
   grantError = null;
+  createWarning = "";
   writes.length = 0;
   inUse.current = inOps();
   window.localStorage.clear();
@@ -76,19 +81,15 @@ const showName = () =>
   );
 
 describe("Name your agency", () => {
-  it("names the first agency and grants its administrators' group, the grant naming no agency in the request", async () => {
+  it("names the first agency and makes its administrators' group, listed and granted by the server in one write", async () => {
     showName();
     fireEvent.change(await screen.findByLabelText("Agency name"), { target: { value: "Platform" } });
     fireEvent.change(screen.getByLabelText("Administrators' AD group"), { target: { value: " platform-admins " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[0]).toMatchObject({ method: "PUT", path: "/agencies/{agencyId}", body: { name: "Platform", description: null } });
-    expect(writes[1]).toMatchObject({
-      method: "POST",
-      path: "/access-grants",
-      body: { adGroup: "platform-admins", role: "admin", agencyId: "ag-ops" },
-      headers: { [AGENCY_HEADER]: NO_AGENCY },
-    });
+    expect(writes[1]).toMatchObject({ method: "POST", path: "/agencies/{agencyId}/admin-group", body: { adminGroup: "platform-admins" } });
+    expect(writes.some((w) => w.path === "/access-grants")).toBe(false);
     expect(await screen.findByText(/It is called Platform now\. platform-admins administers it\./)).toBeTruthy();
   });
 
@@ -97,7 +98,7 @@ describe("Name your agency", () => {
     fireEvent.change(await screen.findByLabelText("Administrators' AD group"), { target: { value: "ops-admins" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ method: "POST", path: "/access-grants" });
+    expect(writes[0]).toMatchObject({ method: "POST", path: "/agencies/{agencyId}/admin-group", body: { adminGroup: "ops-admins" } });
   });
 
   it("says the group was not added when the grant is refused, and keeps the rename", async () => {
@@ -156,18 +157,19 @@ describe("Create your first agency", () => {
     fireEvent.change(screen.getByLabelText("Administrators' AD group"), { target: { value: "platform-admins" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Agency" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/?agency=ag-new"));
-    expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual(["POST /agencies", "POST /access-grants"]);
-    expect(writes[1]).toMatchObject({ body: { adGroup: "platform-admins", role: "admin", agencyId: "ag-new" }, headers: { [AGENCY_HEADER]: NO_AGENCY } });
+    // One write: the server lists and grants the group with the create.
+    expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual(["POST /agencies"]);
+    expect(writes[0]).toMatchObject({ body: { name: "Platform", adminGroup: "platform-admins" } });
   });
 
-  it("keeps the agency and says so when the group is refused", async () => {
-    grantError = { code: "validation_failed", message: "unknown group" };
+  it("keeps the agency and says so when the server could not make the group its administrators", async () => {
+    createWarning = "Platform was created, but nope was not made its administrators: add it in Settings → Users & Access, working in Platform.";
     showCreate();
     fireEvent.click(await screen.findByRole("button", { name: "Create your first agency" }));
     fireEvent.change(screen.getByPlaceholderText("e.g. agency-alpha"), { target: { value: "Platform" } });
     fireEvent.change(screen.getByLabelText("Administrators' AD group"), { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Agency" }));
-    expect(await screen.findByText(/Platform was created, but the administrators' group was not added: unknown group/)).toBeTruthy();
+    expect(await screen.findByText(/Platform was created, but nope was not made its administrators/)).toBeTruthy();
     expect(assign).not.toHaveBeenCalled();
     // Created: no second Save (it would create it again), only the way in.
     expect(screen.queryByRole("button", { name: "Save Agency" })).toBeNull();

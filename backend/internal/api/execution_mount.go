@@ -279,6 +279,10 @@ type jobRow struct {
 	// local-toolchain child process (RX.9). Detail-only, mirrors
 	// JobComposeInput.envPassthrough so the composer round-trips it.
 	EnvPassthrough []string `json:"envPassthrough,omitempty"`
+	// 2.5.6 VP-1 — the secret(s) holding the job's Ansible Vault password, by
+	// name. Detail-only; mirrors JobComposeInput.vaultPasswords (the one-entry
+	// form reads back as a list of one with no id).
+	VaultPasswords []gitlab.VaultPassword `json:"vaultPasswords,omitempty"`
 }
 
 // scopeWhereFragment returns a WHERE fragment (and its args) restricting the
@@ -711,6 +715,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		uid                                   sql.NullString
 		ownerAgency                           string
 		forbidCals, allowCals                 sql.NullString
+		vaultPasswordsJSON                    string
 	}
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT rowid, name, source, run_type, description, target_host, scope, schedule, enabled,
@@ -722,7 +727,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		       COALESCE(prompt_enforcement,'warn'), ssh_user, ssh_credential, env_passthrough,
 		       COALESCE(requestable,0), deleted_at, warn_after_seconds, must_finish_by, watch_json,
 		       uid, COALESCE(`+agencyid.JobSQL("jobs")+`, '`+agencyid.Global+`'), repo_id,
-		       forbid_calendars, allow_calendars
+		       forbid_calendars, allow_calendars, COALESCE(vault_passwords_json, '[]')
 		FROM jobs WHERE `+whereCol+` = ?
 	`, arg).Scan(&j.rowid, &j.name, &j.source, &j.runType, &j.description, &j.targetHost, &j.scope, &j.schedule,
 		&j.enabled, &j.concPolicy, &j.concKey, &j.tags,
@@ -732,7 +737,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		&j.createdAt, &j.lastModifiedAt, &j.envJSON, &j.sourcePath, &j.promptsJSON, &j.requiresJSON,
 		&j.promptEnforcement, &j.sshUser, &j.sshCredential, &j.envPassthroughJSON,
 		&j.requestable, &j.deletedAt, &j.warnAfterSeconds, &j.mustFinishBy, &j.watchJSON,
-		&j.uid, &j.ownerAgency, &j.repoID, &j.forbidCals, &j.allowCals)
+		&j.uid, &j.ownerAgency, &j.repoID, &j.forbidCals, &j.allowCals, &j.vaultPasswordsJSON)
 	if err != nil {
 		return nil
 	}
@@ -824,6 +829,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	if j.sshCredential.Valid && j.sshCredential.String != "" {
 		jr.SSHCredential = &j.sshCredential.String
 	}
+	jr.VaultPasswords = gitlab.UnmarshalVaultPasswords(j.vaultPasswordsJSON)
 	if j.createdAt.Valid {
 		jr.CreatedAt = &j.createdAt.String
 	}

@@ -1,9 +1,12 @@
 package api_test
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"testing"
+
+	"github.com/ResetSmith/cronomicon/internal/auth"
 )
 
 // RA-21 — the authorization gate on the Composer's `becomePasswordSecret` field
@@ -55,6 +58,31 @@ func becomeGateServer(t *testing.T) (http.Handler, *sql.DB) {
 	exec(`INSERT INTO secret_agencies(secret_id,agency_id) VALUES('sec-fin','ag-fin')`)
 	agenciesGetTheirOwnRepository(t, pool)
 	return h, pool
+}
+
+// addProdComposer grants the group 'sec-composers' a role holding compose and
+// nothing else on prod's agency: a person who may edit prod's jobs but may not
+// bind a secret to one. The set-or-changed rule is only visible through such a
+// person; sec-admins hold Manage Env Vars and pass the gate either way.
+func addProdComposer(t *testing.T, pool *sql.DB) {
+	t.Helper()
+	for _, q := range []string{
+		`INSERT INTO roles (name, description, builtin, rank,
+		                    trigger_jobs, kill_jobs, manage_env_vars,
+		                    publish_schedule, configure_app, manage_roles, compose)
+		 VALUES ('composer-only','Authors jobs, binds no secret.',0,2, 0,0,0, 0,0,0, 1)`,
+		`INSERT INTO access_grants (id, ad_group, role, agency_id, all_scopes, created_at)
+		 VALUES ('g:sec-composers:composer-only','sec-composers','composer-only','ag:prod',0,'2026-01-01T00:00:00Z')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("seed: %v\n%s", err, q)
+		}
+	}
+	// Roles are a registry loaded at boot; this one is added after it.
+	if err := auth.RefreshRoles(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	auth.GrantsChanged()
 }
 
 // TestBecomePasswordIsDepartmental is THE fence: the restricted admin may bind
@@ -140,16 +168,35 @@ func TestBecomePasswordUnchangedJobIsNotLockedOut(t *testing.T) {
 		t.Fatalf("stored become_password_secret = %q, want BECOME_PASSWORD", stored.String)
 	}
 
-	// Re-send unchanged, with an unrelated edit. Must not be refused.
+	// The job is addressed by its row id. These requests went to /jobs/j-keep
+	// until 2.5.6 and were answered 404, which the "not 403" checks then took
+	// for a pass: the rule below had no test at all.
+	addProdComposer(t, pool)
+	keep := vpJobPath(t, pool, "j-keep")
+
+	// Re-send unchanged, with an unrelated edit, by an editor who may NOT bind
+	// the secret. Must succeed.
 	same := `{"name":"j-keep","scriptRef":"play","scope":"prod","becomePasswordSecret":"BECOME_PASSWORD","description":"edited"}`
-	if rec := reqAs(t, h, http.MethodPut, "/api/v1/jobs/j-keep", "sec-admins", same); rec.Code == http.StatusForbidden {
-		t.Errorf("full-replace PUT of an UNCHANGED become password = 403; the gate must fire on "+
-			"set-or-changed, not on presence (%s)", rec.Body.String())
+	if rec := reqAs(t, h, http.MethodPut, keep, "sec-composers", same); rec.Code != http.StatusOK {
+		t.Errorf("full-replace PUT of an UNCHANGED become password = %d, want 200; the gate must fire on "+
+			"set-or-changed, not on presence (%s)", rec.Code, rec.Body.String())
 	}
 
 	// Clearing shrinks the grant and needs nothing extra.
 	cleared := `{"name":"j-keep","scriptRef":"play","scope":"prod"}`
-	if rec := reqAs(t, h, http.MethodPut, "/api/v1/jobs/j-keep", "sec-admins", cleared); rec.Code == http.StatusForbidden {
-		t.Errorf("clearing the become password = 403, want it allowed (%s)", rec.Body.String())
+	if rec := reqAs(t, h, http.MethodPut, keep, "sec-composers", cleared); rec.Code != http.StatusOK {
+		t.Errorf("clearing the become password = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if err := pool.QueryRow(`SELECT become_password_secret FROM jobs WHERE source='cronomicon' AND name='j-keep'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.String != "" {
+		t.Errorf("after clearing, stored become_password_secret = %q, want none", stored.String)
+	}
+
+	// Setting it again IS a change, and this editor may not make it: the 200s
+	// above are the rule, not a gate that never fires.
+	if rec := reqAs(t, h, http.MethodPut, keep, "sec-composers", same); rec.Code != http.StatusForbidden {
+		t.Errorf("setting a become password without Manage Env Vars = %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}
 }
