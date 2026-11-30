@@ -373,6 +373,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	s.mountJobCompose(mux)           // A11: POST/PUT/DELETE /jobs (in-app cronomicon-source Job composition; Compose RBAC)
 	s.mountWorkflowCompose(mux)      // A11/Phase 4: POST/PUT/DELETE /workflows (in-app cronomicon-source Workflow composition)
 	s.mountSettings(mux)             // B6: /env-vars, /secrets, /scopes, /alerts, /ssh-hosts, /settings, /audit/export
+	s.mountRunnerKeys(mux)          // 2.5.7 RK1: /ssh/credentials/{id}/runners, /runners/{id}/keys (keys by runner)
 	s.mountBindings(mux)             // vault-integration.md P1.1: /{job,script}-reference-bindings/*, /script-reference-scan (explicit reference bindings)
 	s.mountAccess(mux)               // LB3: /roles, /ad-group-mappings/*, /scope-restrictions
 	s.mountAccessGrants(mux)         // RB-18: /access-grants (INERT — nothing authorizes on it yet)

@@ -15,13 +15,20 @@ import (
 )
 
 // createCred seals pemBody into a stored ssh_credentials row via the real service
-// (validate-on-save + envelope-seal) and returns its id.
+// (validate-on-save + envelope-seal), unrestricted, and returns its id.
 func createCred(t *testing.T, svc *Service, label, pemBody string) string {
 	t.Helper()
 	c, err := sshkeys.New(svc.db, svc.cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		Create(context.Background(), sshkeys.CreateInput{Label: label, Source: "stored", Material: pemBody}, "test")
 	if err != nil {
 		t.Fatalf("create credential: %v", err)
+	}
+	// A key created from 2.5.7 on is restricted to the runners it is assigned
+	// (RK-2). These tests are about loading a key, not about who it is assigned
+	// to, so the key is made unrestricted, as every key from before 2.5.7 is;
+	// restriction on this path is runner_keys_test.go's.
+	if _, err := svc.db.Exec(`UPDATE ssh_credentials SET runner_restricted = 0 WHERE id = ?`, c.ID); err != nil {
+		t.Fatal(err)
 	}
 	return c.ID
 }

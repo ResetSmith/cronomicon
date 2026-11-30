@@ -215,6 +215,7 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/ssh/credentials":                                    {clsObject, "requireCreationAgencies; requireVaultPath for a Vault-backed key (LR-80)"},
 	"PUT /api/v1/ssh/credentials/{credentialId}":                      {clsObject, "requireRowOwner (2.5.1 SG-42); requireVaultPath for a Vault-backed key (LR-80)"},
 	"DELETE /api/v1/ssh/credentials/{credentialId}":                   {clsObject, "requireRowOwner (2.5.1 SG-42)"},
+	"PUT /api/v1/ssh/credentials/{credentialId}/runners":              {clsObject, "requireRowOwner, then configureApp on every agency the key is shared with (2.5.7 RK-4)"},
 	"PUT /api/v1/ssh-credential-tags/{credentialId}":                  {clsObject, "requireRowOwner (2.5.1 SG-42)"},
 	"PUT /api/v1/settings/general":                                    {clsGlobal, "install-wide setting"},
 	"PUT /api/v1/settings/notifications":                              {clsGlobal, "install-wide setting"},

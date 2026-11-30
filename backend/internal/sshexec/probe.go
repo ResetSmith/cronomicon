@@ -382,6 +382,11 @@ func credMsg(err error) string {
 	if errors.Is(err, errKeyNotUsable) {
 		return errKeyNotUsable.Error()
 	}
+	// Nor is a restricted key the server is not assigned (2.5.7 RK-5): the
+	// error names the key and where to assign it.
+	if errors.Is(err, execspec.ErrKeyNotAssigned) {
+		return strings.TrimPrefix(err.Error(), execspec.ErrKeyNotAssigned.Error()+": ")
+	}
 	es := err.Error()
 	switch {
 	case strings.Contains(es, "no key material"):

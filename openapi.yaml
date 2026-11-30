@@ -7305,6 +7305,99 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /ssh/credentials/{credentialId}/runners:
+    get:
+      tags: [Settings]
+      operationId: getSshCredentialRunners
+      summary: The runners an SSH key is assigned to
+      description: |
+        v2.5.7 (keys by runner, RK1). A restricted key reaches only the runners
+        listed here; an unrestricted one (every key from before 2.5.7) any
+        runner of its agency. A runner that has gone keeps its row (`gone`),
+        and keeps the key closed to every other runner. Read by the key's
+        agency's people (404 to anyone else, as the key's own GET).
+      parameters: [{ $ref: '#/components/parameters/credentialId' }]
+      responses:
+        '200':
+          description: The key's restriction and assignments.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SshCredentialRunners' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Settings]
+      operationId: setSshCredentialRunners
+      summary: Assign an SSH key to runners
+      description: |
+        v2.5.7 (RK-1 to RK-4). Replaces the key's assignments with
+        `runnerIds` (required; `[]` assigns none). Naming any runner makes the
+        key restricted, and nothing makes it unrestricted again: an empty list
+        closes a restricted key to every runner and leaves an unrestricted one
+        as it is. Each runner must be the key's owner agency's, the local
+        runner included while it is that agency's (422 `runner_other_agency`,
+        also for a runner that does not exist). A key the built-in agency
+        holds is assigned by nobody (422 `key_held_by_administration`).
+        Needs `configureApp` on the key's owner and on every agency a key from
+        before 2.3.0 is still shared with. Assignments that stay keep who
+        granted them and when; the change is logged under the key's agency.
+        A run is refused at delivery (409 `key_not_assigned` on its manifest)
+        when it would hand a restricted key to a runner not assigned it.
+      parameters: [{ $ref: '#/components/parameters/credentialId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runnerIds]
+              properties:
+                runnerIds:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: The key's restriction and assignments after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SshCredentialRunners' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /runners/{id}/keys:
+    get:
+      tags: [Runners]
+      operationId: getRunnerKeys
+      summary: The SSH keys assigned to a runner
+      description: |
+        v2.5.7 (RK1). The keys this runner is assigned (`PUT
+        /ssh/credentials/{credentialId}/runners`), by label. Its agency's
+        unrestricted keys, which it may also be handed, are not listed.
+        `configureApp` on the runner's owner, as its host-key ledger.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The runner's assigned keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runnerId, keys]
+                properties:
+                  runnerId: { type: string }
+                  keys:
+                    type: array
+                    items: { $ref: '#/components/schemas/RunnerAssignedKey' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /ssh-credential-tags/{credentialId}:
     put:
       tags: [Settings]
@@ -16045,6 +16138,62 @@ components:
             row they just created. Unrestricted creators may omit it, which is the
             deliberate way to mint shared infrastructure (it is Global's). The row
             is moved to another agency afterwards via PUT /ssh-credential-agencies.
+        runnerIds:
+          type: array
+          items: { type: string }
+          writeOnly: true
+          description: >-
+            v2.5.7 (RK1, question 234): the runners a NEW key is assigned to,
+            each the owning agency's (422 `runner_other_agency`), judged before
+            anything is written. A key created from 2.5.7 on is restricted, so
+            one created with none reaches no runner until it is assigned (PUT
+            /ssh/credentials/{credentialId}/runners). Ignored on update.
+
+    SshCredentialRunners:
+      type: object
+      required: [credentialId, restricted, runners, canAssign]
+      properties:
+        credentialId: { type: string }
+        restricted:
+          type: boolean
+          description: The key reaches its assigned runners only (one-way).
+        runners:
+          type: array
+          items:
+            type: object
+            required: [runnerId, runnerName, grantedBy, grantedAt, gone]
+            properties:
+              runnerId: { type: string }
+              runnerName:
+                type: string
+                description: The runner's name now, or when granted if it has gone.
+              grantedBy: { type: string }
+              grantedAt: { type: string, format: date-time }
+              gone:
+                type: boolean
+                description: The runner no longer exists; its row keeps the key closed to others.
+        canAssign:
+          type: boolean
+          description: Whether the caller may change the assignments.
+        added:
+          type: array
+          items: { type: string }
+          description: On a PUT, the runner ids assigned by it.
+        removed:
+          type: array
+          items: { type: string }
+          description: On a PUT, the runner ids it removed.
+
+    RunnerAssignedKey:
+      type: object
+      required: [credentialId, label, fingerprint, ownerAgency, grantedBy, grantedAt]
+      properties:
+        credentialId: { type: string }
+        label: { type: string }
+        fingerprint: { type: string }
+        ownerAgency: { type: string, description: The owning agency's id. }
+        grantedBy: { type: string }
+        grantedAt: { type: string, format: date-time }
 
     SshCredential:
       allOf:
@@ -16100,6 +16249,21 @@ components:
                 on the Membership matrix, which also refuses to remove an owner from its own
                 row's membership. The column stores the agency id so a rename cannot orphan
                 it; this field is the resolved name, for display.
+            runnerRestricted:
+              type: boolean
+              readOnly: true
+              description: |
+                v2.5.7 (RK-2): the key reaches only the runners it is assigned to
+                (GET/PUT /ssh/credentials/{credentialId}/runners). False for a key from
+                before 2.5.7, which any runner of its agency may be handed. Never goes
+                back to false.
+            canAssign:
+              type: boolean
+              readOnly: true
+              description: |
+                v2.5.7 (RK-4), on the list's rows only: whether the caller may change
+                the key's runners (configureApp on its owner and on every agency it is
+                still shared with; never for a key the built-in agency holds).
         - $ref: '#/components/schemas/AuditFields'
 
     SshCredentialRef:

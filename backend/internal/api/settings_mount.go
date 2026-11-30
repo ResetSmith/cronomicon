@@ -549,7 +549,22 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			list = kept
 		}
 		id, _ := auth.IdentityFrom(r.Context())
-		rows, err := withRowFlags(list, func(c sshkeys.Credential) (rowFlags, error) {
+		// canAssign (2.5.7 RK-4) rides the keys list only, beside the row's
+		// own fields: no other catalogue has it.
+		type keyRow struct {
+			sshkeys.Credential
+			CanAssign bool `json:"canAssign"`
+		}
+		withAssign := make([]keyRow, 0, len(list))
+		for _, c := range list {
+			can, cerr := s.canAssignKey(r.Context(), id, c.ID)
+			if cerr != nil {
+				httpx.Fail500(w, s.log, "db_error", cerr)
+				return
+			}
+			withAssign = append(withAssign, keyRow{Credential: c, CanAssign: can})
+		}
+		rows, err := withRowFlags(withAssign, func(c keyRow) (rowFlags, error) {
 			return s.flagsByOwner(r.Context(), id, auth.PermConfigureApp, "ssh_credentials", c.ID)
 		})
 		if err != nil {
@@ -581,6 +596,13 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			return
 		}
 		inp.OwnerAgency = ownerAgencyFor(agencyIDs) // RA-19 — see the secret create site
+		// 2.5.7 RK-2, question 234: the key is born restricted, reaching the
+		// runners named here and no other (none named: nobody yet). They are
+		// judged BEFORE anything is written, against the owner the key will have.
+		inp.RunnerIDs = settings.NormalizeRunnerIDs(inp.RunnerIDs)
+		if len(inp.RunnerIDs) > 0 && !s.failKeyRunners(w, settings.CheckKeyRunners(r.Context(), s.db, inp.OwnerAgency, inp.RunnerIDs)) {
+			return
+		}
 		// LR-80: as a Vault-backed secret — what Vault returns for the path is
 		// shipped to a runner as key material.
 		if credentialNamesVault(inp.Source, inp.VaultRef) &&
@@ -626,6 +648,19 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			}
 		}
 		s.mountWriteChangeLogID(r, settings.RowAgency(r.Context(), s.db, "ssh_credentials", "owner_agency", c.ID), "SSH Keys", "created", c.Label, id.Email, "id="+c.ID)
+		if len(inp.RunnerIDs) > 0 {
+			// After the membership: a key is assigned to its owner's runners, and
+			// the owner is settled now. A failure rolls the key back, as the
+			// membership's does, rather than leave a key nobody may be handed.
+			if _, err := settings.SetKeyRunners(r.Context(), s.db, c.ID, inp.RunnerIDs, id.Email); err != nil {
+				if _, derr := keys.Delete(r.Context(), c.ID, true); derr != nil {
+					s.log.Error("SSH key left without its runners: assignment failed and rollback failed",
+						"credentialId", c.ID, "assignError", err, "rollbackError", derr)
+				}
+				s.failKeyRunners(w, err)
+				return
+			}
+		}
 		s.raiseSecretAlert(r, notify.TriggerSecretChanged, "SSH key", c.Label, settings.RowAgency(r.Context(), s.db, "ssh_credentials", "owner_agency", c.ID), "created") // SG-17
 		httpx.JSON(w, http.StatusCreated, c)
 	})))
@@ -2537,6 +2572,7 @@ func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, err
 		Material    string   `json:"material"`
 		VaultRef    string   `json:"vaultRef"`
 		AgencyIDs   []string `json:"agencyIds"`
+		RunnerIDs   []string `json:"runnerIds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		return nil, nil, err
@@ -2546,7 +2582,7 @@ func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, err
 	}
 	return &sshkeys.CreateInput{
 		Label: body.Label, Description: body.Description, Source: body.Source,
-		Material: body.Material, VaultRef: body.VaultRef,
+		Material: body.Material, VaultRef: body.VaultRef, RunnerIDs: body.RunnerIDs,
 	}, body.AgencyIDs, nil
 }
 

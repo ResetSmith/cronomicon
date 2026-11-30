@@ -4541,6 +4541,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ssh/credentials/{credentialId}/runners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The runners an SSH key is assigned to
+         * @description v2.5.7 (keys by runner, RK1). A restricted key reaches only the runners
+         *     listed here; an unrestricted one (every key from before 2.5.7) any
+         *     runner of its agency. A runner that has gone keeps its row (`gone`),
+         *     and keeps the key closed to every other runner. Read by the key's
+         *     agency's people (404 to anyone else, as the key's own GET).
+         */
+        get: operations["getSshCredentialRunners"];
+        /**
+         * Assign an SSH key to runners
+         * @description v2.5.7 (RK-1 to RK-4). Replaces the key's assignments with
+         *     `runnerIds` (required; `[]` assigns none). Naming any runner makes the
+         *     key restricted, and nothing makes it unrestricted again: an empty list
+         *     closes a restricted key to every runner and leaves an unrestricted one
+         *     as it is. Each runner must be the key's owner agency's, the local
+         *     runner included while it is that agency's (422 `runner_other_agency`,
+         *     also for a runner that does not exist). A key the built-in agency
+         *     holds is assigned by nobody (422 `key_held_by_administration`).
+         *     Needs `configureApp` on the key's owner and on every agency a key from
+         *     before 2.3.0 is still shared with. Assignments that stay keep who
+         *     granted them and when; the change is logged under the key's agency.
+         *     A run is refused at delivery (409 `key_not_assigned` on its manifest)
+         *     when it would hand a restricted key to a runner not assigned it.
+         */
+        put: operations["setSshCredentialRunners"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{id}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The SSH keys assigned to a runner
+         * @description v2.5.7 (RK1). The keys this runner is assigned (`PUT
+         *     /ssh/credentials/{credentialId}/runners`), by label. Its agency's
+         *     unrestricted keys, which it may also be handed, are not listed.
+         *     `configureApp` on the runner's owner, as its host-key ledger.
+         */
+        get: operations["getRunnerKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ssh-credential-tags/{credentialId}": {
         parameters: {
             query?: never;
@@ -11079,6 +11142,39 @@ export interface components {
             vaultRef?: string;
             /** @description The ONE agency that owns the new SSH key, applied at CREATE only (a list for compatibility; more than one id is 422 `one_agency` since v2.3.0, LR-54). A scope-RESTRICTED creator who omits it INHERITS their own department (RA-9) when they hold the permission on exactly one; holding it on several is 422 `agency_required` naming the candidates, because "their department" then has no single answer and enrolling the row in all of them would widen it past what they meant. This matters because an entity that is Global's is shared infrastructure and is a global administrator's for writes and reveal (RB-Q14), so a restricted creator would otherwise be locked out of the row they just created. Unrestricted creators may omit it, which is the deliberate way to mint shared infrastructure (it is Global's). The row is moved to another agency afterwards via PUT /ssh-credential-agencies. */
             agencyIds?: string[];
+            /** @description v2.5.7 (RK1, question 234): the runners a NEW key is assigned to, each the owning agency's (422 `runner_other_agency`), judged before anything is written. A key created from 2.5.7 on is restricted, so one created with none reaches no runner until it is assigned (PUT /ssh/credentials/{credentialId}/runners). Ignored on update. */
+            runnerIds?: string[];
+        };
+        SshCredentialRunners: {
+            credentialId: string;
+            /** @description The key reaches its assigned runners only (one-way). */
+            restricted: boolean;
+            runners: {
+                runnerId: string;
+                /** @description The runner's name now, or when granted if it has gone. */
+                runnerName: string;
+                grantedBy: string;
+                /** Format: date-time */
+                grantedAt: string;
+                /** @description The runner no longer exists; its row keeps the key closed to others. */
+                gone: boolean;
+            }[];
+            /** @description Whether the caller may change the assignments. */
+            canAssign: boolean;
+            /** @description On a PUT, the runner ids assigned by it. */
+            added?: string[];
+            /** @description On a PUT, the runner ids it removed. */
+            removed?: string[];
+        };
+        RunnerAssignedKey: {
+            credentialId: string;
+            label: string;
+            fingerprint: string;
+            /** @description The owning agency's id. */
+            ownerAgency: string;
+            grantedBy: string;
+            /** Format: date-time */
+            grantedAt: string;
         };
         SshCredential: components["schemas"]["RowFlags"] & {
             readonly id: string;
@@ -11117,6 +11213,19 @@ export interface components {
              *     it; this field is the resolved name, for display.
              */
             readonly ownerAgency?: string;
+            /**
+             * @description v2.5.7 (RK-2): the key reaches only the runners it is assigned to
+             *     (GET/PUT /ssh/credentials/{credentialId}/runners). False for a key from
+             *     before 2.5.7, which any runner of its agency may be handed. Never goes
+             *     back to false.
+             */
+            readonly runnerRestricted?: boolean;
+            /**
+             * @description v2.5.7 (RK-4), on the list's rows only: whether the caller may change
+             *     the key's runners (configureApp on its owner and on every agency it is
+             *     still shared with; never for a key the built-in agency holds).
+             */
+            readonly canAssign?: boolean;
         } & components["schemas"]["AuditFields"];
         /** @description A host or bastion referencing a credential. */
         SshCredentialRef: {
@@ -19400,6 +19509,93 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSshCredentialRunners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credentialId: components["parameters"]["credentialId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key's restriction and assignments. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshCredentialRunners"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSshCredentialRunners: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                credentialId: components["parameters"]["credentialId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    runnerIds: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The key's restriction and assignments after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshCredentialRunners"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getRunnerKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runner's assigned keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        runnerId: string;
+                        keys: components["schemas"]["RunnerAssignedKey"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };

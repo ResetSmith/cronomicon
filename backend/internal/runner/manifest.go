@@ -464,6 +464,33 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 2.5.7 RK-5 — keys by runner. Delivery is the authoritative check: every
+	// SSH key this run would be handed (a declared binding, a per-run reference,
+	// connect-as), resolved to its row, must be one THIS runner may hold. A
+	// restricted key not assigned to it ends the run here, before the injection
+	// audit and secret_uses are written and before anything is sent. The claim
+	// narrows towards this from RK2; until then a restricted key's run may be
+	// claimed by the wrong agent and fail here, which is the safe direction.
+	for _, ref := range resolved.Refs {
+		if ref.Kind != runref.KindKey || ref.RowID == "" {
+			continue
+		}
+		ok, kerr := execspec.RunnerMayHoldKey(r.Context(), s.db, runnerID.String, ref.RowID)
+		if kerr != nil {
+			s.log.Error("manifest key assignment check", "trace_id", traceID, "error", kerr)
+			httpx.Fail500(w, s.log, "db_error", kerr)
+			return
+		}
+		if !ok {
+			s.log.Warn("manifest refused: key not assigned to this runner",
+				"trace_id", traceID, "runner_id", runnerID.String, "key", ref.Name)
+			httpx.Fail(w, http.StatusConflict, "key_not_assigned",
+				"the SSH key "+ref.Name+" is restricted to the runners it is assigned to, and this runner is not one of them: "+
+					"assign it to this runner under Secrets → SSH keys, or bind the job's scope to a runner it is assigned to")
+			return
+		}
+	}
+
 	// D8: key MATERIAL is as sensitive as a secret value, so the same gates cover it —
 	// a run that ships secret values OR key material must go only to a flagged, v6+
 	// runner.

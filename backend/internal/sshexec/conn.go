@@ -14,6 +14,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/sshkeys"
 	"golang.org/x/crypto/ssh"
 )
@@ -65,6 +66,9 @@ func loadSigner(ctx context.Context, db *sql.DB, cfg *config.Config, sec *secret
 				return nil, errKeyNotUsable
 			}
 		}
+		if err := localRunnerMayHold(ctx, db, credID, ""); err != nil {
+			return nil, err
+		}
 		signer, err := sshkeys.ResolveSigner(ctx, db, cfg, vault, credID)
 		if err != nil {
 			return nil, err
@@ -93,6 +97,9 @@ func loadSigner(ctx context.Context, db *sql.DB, cfg *config.Config, sec *secret
 			if err := db.QueryRowContext(ctx,
 				`SELECT id FROM ssh_credentials WHERE label = ? LIMIT 1`, bare).Scan(&id); err != nil {
 				return nil, fmt.Errorf("no ssh credential labelled %q (from reference %s)", bare, key)
+			}
+			if err := localRunnerMayHold(ctx, db, id, bare); err != nil {
+				return nil, err
 			}
 			return sshkeys.ResolveSigner(ctx, db, cfg, vault, id)
 		case envref.SectionSecret: // Secrets section → secrets table by key.
@@ -155,6 +162,32 @@ type keyGuard struct {
 var errKeyNotUsable = errors.New("the SSH key this record names is not one its agency may use " +
 	"(it belongs to another agency, or no longer exists) — use a key of the agency's own")
 
+// localRunnerMayHold is 2.5.7 RK-5 on the server's side: the local runner is a
+// runner, and a RESTRICTED key reaches it only when it is assigned to it. Asked
+// for every ssh_credentials row this package loads, by id, BEFORE the material
+// is opened or its use recorded: a run's target and connect-as key, a host
+// record's and a bastion's key, and "Test connection" alike. Keys kept as a
+// secret or a variable are not ssh_credentials rows and have no assignments.
+func localRunnerMayHold(ctx context.Context, db *sql.DB, credentialID, label string) error {
+	runnerID, err := settings.LocalRunnerID(ctx, db)
+	if err != nil {
+		return fmt.Errorf("read the local runner: %w", err)
+	}
+	ok, err := execspec.RunnerMayHoldKey(ctx, db, runnerID, credentialID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		name := label
+		if name == "" {
+			_ = db.QueryRowContext(ctx, `SELECT label FROM ssh_credentials WHERE id = ?`, credentialID).Scan(&name)
+		}
+		return fmt.Errorf("%w: the SSH key %s is restricted to the runners it is assigned to, and the local runner "+
+			"(the server) is not one of them — assign it to the local runner under Secrets → SSH keys", execspec.ErrKeyNotAssigned, name)
+	}
+	return nil
+}
+
 // loadSignerChecked is loadSigner's name path under a checked guard: the same
 // routing by prefix, with each lookup made by runref.LookupEntityID — the row
 // dispatch would inject for this run's scope and agencies, an agency's own row
@@ -206,6 +239,9 @@ func loadSignerChecked(ctx context.Context, db *sql.DB, cfg *config.Config, sec 
 			}
 			if !found {
 				return nil, errKeyNotUsable
+			}
+			if err := localRunnerMayHold(ctx, db, id, bare); err != nil {
+				return nil, err
 			}
 			signer, err := sshkeys.ResolveSigner(ctx, db, cfg, vault, id)
 			if err != nil {

@@ -41,6 +41,10 @@ type Credential struct {
 	// the key material or selectCols' deliberate envelope exclusion. Always
 	// serialized ([] when none).
 	Tags []string `json:"tags"`
+	// RunnerRestricted says the key reaches only the runners it is assigned to
+	// (2.5.7 RK-2, migration 1740); false is a key from before 2.5.7, which any
+	// runner of its agency may be handed. Assignments are settings.SetKeyRunners'.
+	RunnerRestricted bool `json:"runnerRestricted"`
 }
 
 // parseTags decodes the ssh_credentials.tags JSON-array column into a non-nil
@@ -69,6 +73,11 @@ type CreateInput struct {
 	// which means a department may hold a key labelled the same as a GLOBAL one, and
 	// RA-17's owned-beats-shared tier decides which a run gets.
 	OwnerAgency string
+	// RunnerIDs are the runners a new key is assigned to (2.5.7 RK1). Create
+	// does not write them: the create route judges them against the owner and
+	// hands them to settings.SetKeyRunners once the owner is settled. Update
+	// ignores them; assignments change through PUT …/runners.
+	RunnerIDs []string
 }
 
 // UpdateInput mirrors CreateInput. For stored source an empty Material means a
@@ -135,7 +144,7 @@ func New(database *sql.DB, cfg *config.Config, log *slog.Logger) *Service {
 // dropdown) are unusable if the two are indistinguishable in a list.
 const selectCols = `c.id, c.label, c.description, c.source, c.key_type, c.fingerprint, c.public_key, c.vault_ref,
                     c.created_by, c.created_at, c.last_modified_by, c.last_modified_at, c.tags,
-                    COALESCE(ag.name,'')`
+                    COALESCE(ag.name,''), c.runner_restricted`
 
 // selectFrom joins the owner for selectCols. Kept beside it so the two cannot drift.
 const selectFrom = ` FROM ssh_credentials c LEFT JOIN agencies ag ON ag.id = c.owner_agency`
@@ -175,7 +184,7 @@ func scanCredential(rows *sql.Rows) (*Credential, error) {
 	var c Credential
 	var desc, keyType, fp, pub, vaultRef, tags sql.NullString
 	if err := rows.Scan(&c.ID, &c.Label, &desc, &c.Source, &keyType, &fp, &pub, &vaultRef,
-		&c.CreatedBy, &c.CreatedAt, &c.LastModifiedBy, &c.LastModifiedAt, &tags, &c.OwnerAgency); err != nil {
+		&c.CreatedBy, &c.CreatedAt, &c.LastModifiedBy, &c.LastModifiedAt, &tags, &c.OwnerAgency, &c.RunnerRestricted); err != nil {
 		return nil, err
 	}
 	c.Tags = parseTags(tags.String)
@@ -199,7 +208,9 @@ func scanCredential(rows *sql.Rows) (*Credential, error) {
 }
 
 // Create inserts a new credential. Stored source is validated on save (SK.4) and
-// sealed (SK.2); vault source stores only the reference.
+// sealed (SK.2); vault source stores only the reference. Either is born
+// RESTRICTED (2.5.7 RK-2, question 234): it reaches no runner until one is
+// assigned (settings.SetKeyRunners; the create route takes runnerIds).
 func (s *Service) Create(ctx context.Context, inp CreateInput, actor string) (*Credential, error) {
 	if inp.Label == "" {
 		return nil, ErrLabelRequired
@@ -218,8 +229,8 @@ func (s *Service) Create(ctx context.Context, inp CreateInput, actor string) (*C
 		}
 		if _, err := s.db.ExecContext(ctx,
 			`INSERT INTO ssh_credentials (id, label, description, source, vault_ref,
-			                              created_by, created_at, last_modified_by, last_modified_at, owner_agency)
-			 VALUES (?, ?, ?, 'vault', ?, ?, ?, ?, ?, ?)`,
+			                              created_by, created_at, last_modified_by, last_modified_at, owner_agency, runner_restricted)
+			 VALUES (?, ?, ?, 'vault', ?, ?, ?, ?, ?, ?, 1)`,
 			id, inp.Label, inp.Description, inp.VaultRef, actor, now, actor, now, inp.OwnerAgency); err != nil {
 			return nil, fmt.Errorf("insert ssh credential: %w", err)
 		}
@@ -237,8 +248,8 @@ func (s *Service) Create(ctx context.Context, inp CreateInput, actor string) (*C
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO ssh_credentials (id, label, description, source, ciphertext, nonce, wrapped_dek, kek_version, seal_format,
 		                              key_type, fingerprint, public_key,
-		                              created_by, created_at, last_modified_by, last_modified_at, owner_agency)
-		 VALUES (?, ?, ?, 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                              created_by, created_at, last_modified_by, last_modified_at, owner_agency, runner_restricted)
+		 VALUES (?, ?, ?, 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		id, inp.Label, inp.Description, sealed.Ciphertext, sealed.Nonce, sealed.WrappedDEK, sealed.KEKVersion, sealed.Format,
 		keyType, fingerprint, publicKey, actor, now, actor, now, inp.OwnerAgency); err != nil {
 		return nil, fmt.Errorf("insert ssh credential: %w", err)
