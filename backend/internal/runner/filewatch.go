@@ -416,7 +416,7 @@ func (s *Service) recordAndFireSighting(ctx context.Context, runnerID string, sg
 		return false, nil
 	}
 	if len(keys) > 0 {
-		s.refuseSighting(ctx, sightingID, runref.ReasonKeyBindingNeedsAgent)
+		s.refuseSighting(ctx, sightingID, runref.KeyBindingReason(keys))
 		return false, nil
 	}
 	// Present defect 44 — nor an arrival for a project job with no agent that

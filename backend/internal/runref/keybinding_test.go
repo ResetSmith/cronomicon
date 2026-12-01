@@ -140,3 +140,51 @@ func TestKeyBindingRefusalNamesTheReferenceAndTheWayOut(t *testing.T) {
 		t.Errorf("stored reason must follow the 'Skipped: …' sentence convention: %q", ReasonKeyBindingNeedsAgent)
 	}
 }
+
+// TestKeyBindingsNeedAgentAsksForAnAssignedAgent: 2.5.7 RK-7. A restricted key
+// needs an agent of the scope that is assigned it; agents that are not are a
+// refusal of its own, which names the assignment. An unrestricted key, and a
+// restricted one assigned to an agent, wait for the agent as before.
+func TestKeyBindingsNeedAgentAsksForAnAssignedAgent(t *testing.T) {
+	f := newOwnerFixture(t) // agencies ag-a (TeamA), ag-b (TeamB)
+	ctx := context.Background()
+	job := Owner{Kind: "job", Source: "git", Name: "deploy"}
+	const now = "2026-01-01T00:00:00Z"
+	f.exec(`INSERT INTO scopes (id, name, source, created_at) VALUES ('sc-a', 'a-open', 'cronomicon', ?)`, now)
+	f.exec(`INSERT INTO scope_agencies (scope_id, agency_id) VALUES ('sc-a', 'ag-a')`)
+	f.exec(`INSERT INTO runners (id, name, kind, status, registered_at, created_at, owner_agency) VALUES ('r-a', 'r-a', 'agent', 'online', ?, ?, 'ag-a')`, now, now)
+	f.exec(`INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-a', 'deploy_key', 'stored', ?, 'ag-a')`, now)
+	bind(t, f, job, Binding{Kind: KindKey, Name: "deploy_key"})
+	ask := func() []Binding {
+		t.Helper()
+		got, err := KeyBindingsNeedAgent(ctx, f.pool, []Owner{job}, nil, "bash", "ag-a", "a-open")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := ask(); got != nil {
+		t.Fatalf("an unrestricted key with an agent: %+v, want nil", got)
+	}
+	f.exec(`UPDATE ssh_credentials SET runner_restricted = 1 WHERE id = 'k-a'`)
+	got := ask()
+	if len(got) != 1 || !got[0].NotAssigned {
+		t.Fatalf("a restricted key no agent is assigned: %+v, want deploy_key marked NotAssigned", got)
+	}
+	if msg := KeyBindingRefusal(got); !strings.Contains(msg, "restricted") || !strings.Contains(msg, "CRONOMICON_KEY_deploy_key") {
+		t.Errorf("refusal must name the key and the restriction: %q", msg)
+	}
+	if KeyBindingReason(got) != ReasonKeyNotAssigned || !strings.HasPrefix(ReasonKeyNotAssigned, "Skipped: ") {
+		t.Errorf("stored reason = %q, want ReasonKeyNotAssigned (a 'Skipped: …' sentence)", KeyBindingReason(got))
+	}
+	f.exec(`INSERT INTO runner_keys (credential_id, runner_id, granted_at) VALUES ('k-a', 'r-a', ?)`, now)
+	if got := ask(); got != nil {
+		t.Fatalf("a restricted key assigned to the agent: %+v, want nil", got)
+	}
+	// No agent at all is still the older refusal, whatever the key.
+	f.exec(`DELETE FROM runners`)
+	got = ask()
+	if len(got) != 1 || got[0].NotAssigned || KeyBindingReason(got) != ReasonKeyBindingNeedsAgent {
+		t.Fatalf("no agent: %+v, want the no-agent refusal", got)
+	}
+}

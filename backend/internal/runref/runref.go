@@ -113,6 +113,10 @@ type Binding struct {
 	// or its script declares), OriginBecome, OriginOverride or OriginConnectAs.
 	// Set where the run's bindings are put together; never stored or sent.
 	Origin string `json:"-"`
+	// NotAssigned marks a key KeyBindingsNeedAgent refused because it is
+	// restricted and no agent the run could wait for is assigned it (2.5.7
+	// RK-7). Never stored or sent.
+	NotAssigned bool `json:"-"`
 }
 
 // The origins of a binding that is not one a job or script declares (SG2.2).

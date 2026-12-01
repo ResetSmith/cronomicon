@@ -119,7 +119,30 @@ import (
 // taken on a quiet host was 370,000 for the predicate now called Disjoint; the
 // comparison that counts is the same-run one above.
 //
+// RK2 RE-MEASUREMENT (2.5.7, migration 1750, the delivery rule). The claim
+// gains the shared delivery rule (execspec.DeliveryRuleSQL: the keys a run names
+// against runner_keys, its files against the storage switches) and the injection
+// gate's wider "delivers material". The hand-held copy above cannot carry it, so
+// BenchmarkClaimStatement times the REAL Claim (with its run-start activity row
+// and load update) on the same fixture. Three samples of 300 claims each, one
+// host, back to back:
+//
+//	  before RK2 (f25776f), text handed over each poll    1,320,000 ns/op
+//	  with the rule, text handed over each poll           2,090,000 ns/op   +58%
+//	  with the rule's text, nothing in it evaluated       1,720,000 ns/op
+//	  with the rule, statement PREPARED once                 810,000 ns/op   -39%
+//	  prepared, the rule replaced by a constant              780,000 ns/op
+//
+// Most of the +58% was SQLite planning a longer statement on every poll, which
+// SB-1's note above had already measured as two thirds of a claim. RK2 therefore
+// prepares the claim once per database and kill-switch state
+// (claimStatement), and the rule itself then costs about 4%. The fixture's runs
+// bind nothing, which is the fleet's common case; the rule's subqueries are keyed
+// seeks (reference_bindings by owner, ssh_credentials by label, runner_keys by
+// its primary key) that run only for candidate rows.
+//
 //	go test ./internal/runner/ -run '^$' -bench BenchmarkClaimPredicate -benchtime 300x
+//	go test ./internal/runner/ -run '^$' -bench 'BenchmarkClaimStatement$' -benchtime 300x
 
 const (
 	benchRuns     = 10000
@@ -620,5 +643,45 @@ func TestClaimQueryPlan(t *testing.T) {
 	}
 	if !strings.Contains(joined, "idx_runs_claimable") {
 		t.Errorf("claim query does not reference idx_runs_claimable:\n%s", joined)
+	}
+}
+
+// BenchmarkClaimStatement times the REAL claim (Claim, as an agent's poll calls
+// it) on the fixture above, where every benchmark before it times a hand-held
+// copy of the statement with one clause swapped. Added for 2.5.7 RK2, whose
+// delivery rule (assignments, storage, the material a run delivers) is shared
+// SQL inside Claim and cannot be swapped into the copy; see the RK2
+// RE-MEASUREMENT at the top of this file for the before and after.
+//
+// Each runner is given an owner (the first agency it serves), as every agent has
+// since 2.3.0, so the real statement's owner rule passes.
+func BenchmarkClaimStatement(b *testing.B) {
+	svc, runnerIDs := benchClaimDB(b, false)
+	if _, err := svc.db.Exec(`UPDATE runners SET owner_agency =
+		(SELECT MIN(agency_id) FROM runner_agencies ra WHERE ra.runner_id = runners.id)`); err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	caps := []string{"bash", "ansible"}
+	i := 0
+	for b.Loop() {
+		rid := runnerIDs[i%len(runnerIDs)]
+		c, err := Claim(ctx, svc.db, svc.log, ClaimRequest{RunnerID: rid, Caps: caps, InjectionOK: true, Actor: "bench"})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if c == nil {
+			b.Fatalf("iteration %d claimed nothing — the fixture must always have a claimable run", i)
+		}
+		b.StopTimer()
+		if _, err := svc.db.ExecContext(ctx,
+			`UPDATE runs SET status='queued', runner_id=NULL, runner_name=NULL, started_at=NULL WHERE id=?`, c.TraceID); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := svc.db.ExecContext(ctx, `UPDATE runners SET load = 0 WHERE id = ?`, rid); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		i++
 	}
 }

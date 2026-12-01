@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
@@ -352,6 +353,14 @@ func (s *Service) HandlePoll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// The injection flag is re-read on each pass too (2.5.7 RK2): read once
+		// per poll, a runner an operator flags while its poll is held took no
+		// run that needs the flag until the hold ran out (30s). Since RK2 that is
+		// every run carrying a per-run reference or a become password as well.
+		// An unreadable flag keeps the value the poll started with.
+		_ = s.db.QueryRowContext(r.Context(),
+			`SELECT allow_secret_injection FROM runners WHERE id = ?`, runnerID).Scan(&allowSecretInjection)
+
 		run, err := s.claimRun(r.Context(), runnerID, caps, allowSecretInjection)
 		if err != nil {
 			s.log.Error("claim run", "runner_id", runnerID, "error", err)
@@ -514,6 +523,7 @@ func (s *Service) claimRun(ctx context.Context, runnerID string, caps []string, 
 		// The injection fence is DISARMED when the global kill switch is off
 		// (see Claim): any runner may then take a binding-bearing run.
 		InjectionOK: !s.cfg.SecretsInjectionEnabled || allowSecretInjection,
+		Disarmed:    !s.cfg.SecretsInjectionEnabled,
 		Actor:       "runner:" + runnerID,
 	})
 	if err != nil || c == nil {
@@ -550,6 +560,23 @@ type ClaimRequest struct {
 	// Actor is the activity row's actor: "runner:<id>" for an agent,
 	// "local-runner" for the server (LR-53).
 	Actor string
+	// Disarmed is the secret-injection kill switch off
+	// (SecretsInjectionEnabled=false): an agent is then handed nothing, and
+	// the delivery rule asks nothing of it (execspec.DeliveryRuleSQL). The zero
+	// value is the switch on, the stricter answer.
+	Disarmed bool
+}
+
+// claimStatementArgs is the claim statement's parameters in their order: the runner
+// (id, name stamp), the start time, the caps (run type, requires), the runner
+// (agency, binding), the injection and local flags, the runner once per
+// occurrence in the delivery rule, and the installation's cap.
+func claimStatementArgs(runnerID, ts, caps string, injectFlag, localFlag, deliveryIDs int, capMax any) []any {
+	args := []any{runnerID, runnerID, ts, caps, caps, runnerID, runnerID, injectFlag, localFlag}
+	for range deliveryIDs {
+		args = append(args, runnerID)
+	}
+	return append(args, capMax)
 }
 
 // Claimed is the run a Claim moved from queued to running.
@@ -620,7 +647,82 @@ func Claim(ctx context.Context, database *sql.DB, log *slog.Logger, req ClaimReq
 		runType string
 		scope   sql.NullString
 	)
-	err = database.QueryRowContext(ctx, `
+	stmt, err := claimStatement(ctx, database, req.Disarmed)
+	if err != nil {
+		return nil, err
+	}
+	err = stmt.QueryRowContext(ctx,
+		claimStatementArgs(runnerID, ts, string(capsJSON), injectFlag, localFlag, execspec.RunnerIDPlaceholders(execspec.DeliveryRuleSQL("runs", "?", !req.Disarmed)), runcap.Max(ctx, database))...,
+	).Scan(&traceID, &jobName, &runType, &scope)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Increment runner load counter.
+	if _, err := database.ExecContext(ctx,
+		`UPDATE runners SET load = load + 1 WHERE id = ?`, runnerID); err != nil {
+		log.Error("increment runner load", "runner_id", runnerID, "error", err)
+	}
+
+	// Emit run-start activity (B4 seam: B4 owns queued→running transition).
+	scopeVal := scope.String
+	var runnerName string
+	_ = database.QueryRowContext(ctx, `SELECT name FROM runners WHERE id = ?`, runnerID).Scan(&runnerName)
+	// At is the claim ts also written to runs.started_at — a fresh stamp here
+	// could order the run-start after its own run row.
+	_ = auditlog.WriteActivity(ctx, database, auditlog.ActivityParams{
+		At:         ts,
+		Kind:       "run-start",
+		Actor:      req.Actor,
+		RunnerName: runnerName,
+		JobName:    jobName,
+		Scope:      scopeVal,
+		TraceID:    traceID,
+	})
+
+	return &Claimed{TraceID: traceID, JobName: jobName, RunType: runType, Scope: scopeVal, StartedAt: ts}, nil
+}
+
+// claimStatements holds the claim, prepared once per database and kill-switch
+// state (2.5.7 RK2). Until then claimRun handed database/sql the statement's
+// text on every poll, and SQLite planned it every time: two thirds of a claim
+// (poll_claim_bench_test.go, SB-1's note), and more once RK2's delivery rule
+// made the text longer. database/sql re-prepares a Stmt on each pooled
+// connection as needed, and SQLite re-plans on a schema change itself.
+var claimStatements sync.Map // claimStmtKey → *sql.Stmt
+
+type claimStmtKey struct {
+	db       *sql.DB
+	disarmed bool
+}
+
+func claimStatement(ctx context.Context, database *sql.DB, disarmed bool) (*sql.Stmt, error) {
+	k := claimStmtKey{database, disarmed}
+	if v, ok := claimStatements.Load(k); ok {
+		return v.(*sql.Stmt), nil
+	}
+	st, err := database.PrepareContext(ctx, claimSQLText(disarmed))
+	if err != nil {
+		return nil, err
+	}
+	if v, loaded := claimStatements.LoadOrStore(k, st); loaded {
+		_ = st.Close()
+		return v.(*sql.Stmt), nil
+	}
+	return st, nil
+}
+
+// claimSQLText is THE claim statement. Placeholders in order: runner_id,
+// runner_id (the name stamp), started-at ts, caps (run_type), caps
+// (requires⊆), agency runnerID, binding runnerID, injectFlag, localFlag, the
+// runner's id once per occurrence in the delivery rule, the installation's cap
+// (runcap.ClaimSQL): claimStatementArgs.
+func claimSQLText(disarmed bool) string {
+	return `
 		UPDATE runs
 		-- queued_reason is the "why is this waiting" sentence; it stops being
 		-- true here. Left in place it would follow a run that waited and then
@@ -638,9 +740,11 @@ func Claim(ctx context.Context, database *sql.DB, log *slog.Logger, req ClaimReq
 			  -- run_type ∈ the runner's EFFECTIVE (mask-narrowed) capability tokens
 			  AND run_type IN (SELECT value FROM json_each(?))
 			  -- requires ⊆ effective caps: no required token is absent from caps
+			  -- (a retired token — vault, RK-21 — is asked of nobody)
 			  AND NOT EXISTS (
 			    SELECT 1 FROM json_each(COALESCE(runs.requires_json, '[]')) je
-			    WHERE je.value NOT IN (SELECT value FROM json_each(?)))
+			    WHERE je.value NOT IN (SELECT value FROM json_each(?))
+			      AND ` + execspec.RequirementCountsSQL("je.value") + `)
 			  -- Agency eligibility as a SET INTERSECTION (agencies plan T3.2 /
 			  -- AG-Q2b): a scope may belong to several agencies, so "the run's
 			  -- agency" is no longer a scalar. The run's set is snapshotted at
@@ -697,41 +801,28 @@ func Claim(ctx context.Context, database *sql.DB, log *slog.Logger, req ClaimReq
 			  AND (runs.scope IS NULL
 			       OR NOT EXISTS (SELECT 1 FROM scope_runners sr
 			                        JOIN scopes sc ON sc.id = sr.scope_id
-			                       WHERE sc.name = runs.scope AND sc.owner_agency = `+agencyid.RunScopeOwnerSQL("runs.agencies_json")+`)
+			                       WHERE sc.name = runs.scope AND sc.owner_agency = ` + agencyid.RunScopeOwnerSQL("runs.agencies_json") + `)
 			       OR EXISTS (SELECT 1 FROM scope_runners sr
 			                    JOIN scopes sc ON sc.id = sr.scope_id
-			                   WHERE sc.name = runs.scope AND sc.owner_agency = `+agencyid.RunScopeOwnerSQL("runs.agencies_json")+` AND sr.runner_id = ?))
-			  -- secret-injection gate: a run whose job/script declares reference
-			  -- bindings — or that carries a per-run ssh_credential (CA-3b, an
-			  -- implicit key binding whose material ships in the manifest) — is
-			  -- claimable only by an allow_secret_injection runner
-			  AND (
-			    ? = 1
-			    OR (
-			      COALESCE(runs.ssh_credential, '') = ''
-			      AND NOT EXISTS (
-			        SELECT 1 FROM reference_bindings rb
-			        -- R2F-1: by the run's frozen job identity when it has one, so a
-			        -- same-named sibling's bindings cannot decide this run's gate.
-			        -- The name arm serves pre-R2-1 runs, whose job_uid is NULL.
-			        WHERE (rb.owner_kind = 'job'
-			                AND CASE WHEN COALESCE(runs.job_uid, '') != ''
-			                         THEN rb.owner_uid = runs.job_uid
-			                         ELSE rb.owner_source = COALESCE(NULLIF(runs.job_source, ''), 'git')
-			                              AND rb.owner_name = runs.job_name END)
-			           -- The script by the run's frozen script_uid, never by its
-			           -- name (1290): a name is a script in every repository that
-			           -- has one. NULL matches nothing.
-			           OR (rb.owner_kind = 'script' AND rb.owner_uid = runs.script_uid))
-			    )
-			  )
+			                   WHERE sc.name = runs.scope AND sc.owner_agency = ` + agencyid.RunScopeOwnerSQL("runs.agencies_json") + ` AND sr.runner_id = ?))
+			  -- secret-injection gate: a run that delivers material (a declared
+			  -- binding, a per-run reference, connect-as, a become password:
+			  -- execspec.RunDeliversMaterialSQL, one spelling for the claim and
+			  -- both mirrors since 2.5.7) is claimable only by an
+			  -- allow_secret_injection runner
+			  AND (? = 1 OR NOT ` + execspec.RunDeliversMaterialSQL("runs") + `)
 			  -- LR-47: the local runner does not take a run that binds an SSH key
-			  AND (? = 0 OR NOT `+execspec.RunBindsKeySQL("runs")+`)
+			  AND (? = 0 OR NOT ` + execspec.RunBindsKeySQL("runs") + `)
+			  -- 2.5.7 RK-6, RK-10: the delivery rule — every restricted key the
+			  -- run names is assigned to this runner, and its files go to
+			  -- memory-backed storage when its agency refuses disk. Binds the
+			  -- runner's id once per occurrence (execspec.RunnerIDPlaceholders).
+			  AND ` + execspec.DeliveryRuleSQL("runs", "?", !disarmed) + `
 			  -- 2.5.0 C6 (question 17): the concurrency cap at the claim. Every
 			  -- agency's running runs against the installation's cap, and the run's
 			  -- agency's against its own; waiting runs are not counted here, so an
 			  -- agent that comes back takes its backlog a slot at a time.
-			  `+runcap.ClaimSQL+`
+			  ` + runcap.ClaimSQL + `
 			-- QP: highest priority first, then oldest. The index
 			-- idx_runs_claimable is cut (status, executor, priority DESC,
 			-- created_at ASC) to match this mixed-direction sort exactly; a
@@ -741,39 +832,5 @@ func Claim(ctx context.Context, database *sql.DB, log *slog.Logger, req ClaimReq
 			ORDER BY priority DESC, created_at ASC
 			LIMIT 1
 		)
-		RETURNING id, job_name, run_type, scope`,
-		runnerID, runnerID, ts, string(capsJSON), string(capsJSON), runnerID, runnerID, injectFlag, localFlag,
-		runcap.Max(ctx, database),
-	).Scan(&traceID, &jobName, &runType, &scope)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	// Increment runner load counter.
-	if _, err := database.ExecContext(ctx,
-		`UPDATE runners SET load = load + 1 WHERE id = ?`, runnerID); err != nil {
-		log.Error("increment runner load", "runner_id", runnerID, "error", err)
-	}
-
-	// Emit run-start activity (B4 seam: B4 owns queued→running transition).
-	scopeVal := scope.String
-	var runnerName string
-	_ = database.QueryRowContext(ctx, `SELECT name FROM runners WHERE id = ?`, runnerID).Scan(&runnerName)
-	// At is the claim ts also written to runs.started_at — a fresh stamp here
-	// could order the run-start after its own run row.
-	_ = auditlog.WriteActivity(ctx, database, auditlog.ActivityParams{
-		At:         ts,
-		Kind:       "run-start",
-		Actor:      req.Actor,
-		RunnerName: runnerName,
-		JobName:    jobName,
-		Scope:      scopeVal,
-		TraceID:    traceID,
-	})
-
-	return &Claimed{TraceID: traceID, JobName: jobName, RunType: runType, Scope: scopeVal, StartedAt: ts}, nil
+		RETURNING id, job_name, run_type, scope`
 }

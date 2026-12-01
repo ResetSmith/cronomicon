@@ -3,6 +3,7 @@ package runref
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strconv"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
@@ -39,6 +40,12 @@ import (
 // them counts like a declared one, as it does in the claim.
 //
 // agency is whose the run would be: its scope is looked for there (I2).
+//
+// Since 2.5.7 (RK-7) the agent waited for must also be assigned every
+// RESTRICTED key the run binds (the agency's own key of that label: keys are
+// unique per label and owner). When agents exist and none holds them, the
+// refused keys come back marked NotAssigned, and KeyBindingRefusal and
+// KeyBindingReason say so.
 func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner, perRun []Binding, runType, agency, scope string) ([]Binding, error) {
 	if !execspec.SupportedRunType(runType) {
 		return nil, nil
@@ -74,8 +81,28 @@ func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner,
 	// agent that lacks one is an agent an operator can fix, and the run that
 	// waits for it carries the reason; what is refused here is a run with
 	// nobody to wait for at all.
-	var agent bool
-	err := database.QueryRowContext(ctx, `
+	labels := make([]string, 0, len(keys))
+	for _, k := range keys {
+		labels = append(labels, k.Name)
+	}
+	labelsJSON, err := json.Marshal(labels)
+	if err != nil {
+		return nil, err
+	}
+	agentWith := func(assigned bool) (bool, error) {
+		clause := `
+			   AND ?3 IS NOT NULL` // binds the labels either way: the driver counts parameters
+		if assigned {
+			// Every restricted key of these labels the agency owns is assigned
+			// to the agent (the claim's assignment rule, asked before the run
+			// exists; execspec.AssignmentRuleSQL once it does).
+			clause = `
+			   AND NOT EXISTS (SELECT 1 FROM json_each(?3) l JOIN ssh_credentials c ON c.label = l.value
+			                    WHERE c.owner_agency = ?2 AND c.runner_restricted = 1
+			                      AND NOT EXISTS (SELECT 1 FROM runner_keys rk WHERE rk.credential_id = c.id AND rk.runner_id = rn.id))`
+		}
+		var agent bool
+		err := database.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM runners rn
 			 WHERE rn.kind <> 'server'
@@ -89,14 +116,48 @@ func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner,
 			   AND (NOT EXISTS (SELECT 1 FROM scope_runners sr JOIN scopes sc ON sc.id = sr.scope_id
 			                     WHERE sc.name = ?1 AND sc.owner_agency = ?2)
 			        OR EXISTS (SELECT 1 FROM scope_runners sr JOIN scopes sc ON sc.id = sr.scope_id
-			                    WHERE sc.name = ?1 AND sc.owner_agency = ?2 AND sr.runner_id = rn.id)))`, scope, scopeAgencyOr(agency)).Scan(&agent)
+			                    WHERE sc.name = ?1 AND sc.owner_agency = ?2 AND sr.runner_id = rn.id))`+clause+`)`,
+			scope, scopeAgencyOr(agency), string(labelsJSON)).Scan(&agent)
+		return agent, err
+	}
+	ok, err := agentWith(true)
+	if err != nil || ok {
+		return nil, err
+	}
+	some, err := agentWith(false)
 	if err != nil {
 		return nil, err
 	}
-	if agent {
-		return nil, nil
+	if !some {
+		return keys, nil
 	}
-	return keys, nil
+	// Agents there are; none is assigned the restricted keys. Return those.
+	rows, err := database.QueryContext(ctx, `
+		SELECT c.label FROM json_each(?1) l JOIN ssh_credentials c ON c.label = l.value
+		 WHERE c.owner_agency = ?2 AND c.runner_restricted = 1`, string(labelsJSON), scopeAgencyOr(agency))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	restricted := map[string]bool{}
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			return nil, err
+		}
+		restricted[l] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []Binding
+	for _, k := range keys {
+		if restricted[k.Name] {
+			k.NotAssigned = true
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 // ReasonKeyBindingNeedsAgent is the stored queued_reason for a fire refused by
@@ -104,6 +165,18 @@ func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner,
 // (reasonJobPaused, reasonConcurrencyCap): History shows queued_reason
 // verbatim, there is no token→text map on the frontend.
 const ReasonKeyBindingNeedsAgent = "Skipped: this job binds an SSH key, which only an agent can deliver, and no agent serves this job's scope"
+
+// ReasonKeyNotAssigned is ReasonKeyBindingNeedsAgent for RK-7's case: agents
+// serve the scope, and none is assigned the restricted key the job binds.
+const ReasonKeyNotAssigned = "Skipped: this job binds an SSH key that is restricted to the runners it is assigned to, and no agent that serves this job's scope is assigned it"
+
+// KeyBindingReason is the stored reason for a KeyBindingsNeedAgent refusal.
+func KeyBindingReason(keys []Binding) string {
+	if len(keys) > 0 && keys[0].NotAssigned {
+		return ReasonKeyNotAssigned
+	}
+	return ReasonKeyBindingNeedsAgent
+}
 
 // CodeKeyBindingNeedsAgent is the API error code (422) the manual and token
 // triggers return for the same refusal. The value predates 2.3.0, when the
@@ -120,6 +193,11 @@ func KeyBindingRefusal(keys []Binding) string {
 	more := ""
 	if len(keys) > 1 {
 		more = " (and " + strconv.Itoa(len(keys)-1) + " more)"
+	}
+	if keys[0].NotAssigned {
+		return "this job binds SSH key " + keys[0].InjectReference() + more +
+			", which is restricted to the runners it is assigned to, and no agent that serves this job's scope is assigned it — " +
+			"assign the key to one of them (Secrets → SSH keys)"
 	}
 	return "this job binds SSH key " + keys[0].InjectReference() + more +
 		", which only an agent can deliver as a file, and no agent serves this job's scope " +
