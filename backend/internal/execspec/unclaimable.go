@@ -310,7 +310,7 @@ func unassignedKeysReason(ctx context.Context, database *sql.DB, runID string) (
 		                  WHERE rk.credential_id = kc.id), '')
 		  FROM runs r JOIN ssh_credentials kc
 		 WHERE r.id = ? AND kc.runner_restricted = 1
-		   AND kc.label IN (SELECT ab.ref_name FROM reference_bindings ab WHERE ab.ref_kind = 'key' AND `+runOwnsBindingSQL("ab", "r")+`
+		   AND kc.label IN (`+runBindingNamesSQL("ab", "r", "ab.ref_kind = 'key'")+`
 		                    UNION SELECT json_extract(ar.value, '$.name') FROM `+runReferencesSQL("r")+` ar WHERE json_extract(ar.value, '$.kind') = 'key'
 		                    UNION SELECT r.ssh_credential WHERE COALESCE(r.ssh_credential, '') <> '')
 		   AND `+keyCandidateSQL("kc", "r")+`

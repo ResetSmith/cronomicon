@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/runref"
 )
 
 // deliveryCase is one thing a run can carry that the delivery rule (2.5.7 RK2)
@@ -272,5 +273,114 @@ func TestUnclaimableReasonNamesTheKeyAndTheStorage(t *testing.T) {
 	}
 	if reason != execspec.ReasonStorageRefused {
 		t.Errorf("storage reason = %q, want ReasonStorageRefused", reason)
+	}
+}
+
+// TestTheClaimStatementSeeksEveryTable reads the REAL claim's query plan
+// (claimSQLText; TestClaimQueryPlan explains the benchmark's hand-held copy)
+// and fails on a SCAN of any table: a scan here is per candidate run, per
+// claim, per poll. RK2 found two the empty benchmark fixture hid — the job arm
+// of a binding match written as a CASE (it sought reference_bindings by
+// owner_kind alone) and the become-password lookup (it scanned jobs) — and
+// split each into indexable arms. Scans of json_each (a run's own JSON) and the
+// one-row constant are not table scans.
+func TestTheClaimStatementSeeksEveryTable(t *testing.T) {
+	svc := newTestService(t)
+	for _, disarmed := range []bool{false, true} {
+		text := claimSQLText(disarmed)
+		args := claimStatementArgs("rn", "t", `["bash"]`, 1, 0, execspec.RunnerIDPlaceholders(execspec.DeliveryRuleSQL("runs", "?", !disarmed)), 5)
+		rows, err := svc.db.Query("EXPLAIN QUERY PLAN "+text, args...)
+		if err != nil {
+			t.Fatalf("explain: %v", err)
+		}
+		var scans []string
+		for rows.Next() {
+			var a, b, c int
+			var detail string
+			if err := rows.Scan(&a, &b, &c, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(detail, "SCAN ") && !strings.Contains(detail, "VIRTUAL TABLE") && !strings.Contains(detail, "CONSTANT ROW") {
+				scans = append(scans, detail)
+			}
+		}
+		rows.Close()
+		if len(scans) > 0 {
+			t.Errorf("disarmed=%v: the claim scans %v", disarmed, scans)
+		}
+	}
+}
+
+// TestTheEnqueueRefusalAgreesWithTheClaim holds RK-7's question asked before a
+// run exists (runref.KeyBindingsNeedAgent, its own SQL) to the claim's: a shell
+// run that binds a key is refused at enqueue exactly when no registered agent
+// of its scope could claim it, for each state of the key and both states of the
+// kill switch. Two agents of the agency, one of which may be offline: an
+// offline agent assigned the key is someone to wait for.
+func TestTheEnqueueRefusalAgreesWithTheClaim(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	t.Cleanup(func() { execspec.SetInjectionGateArmed(true) })
+	insertAgencyRow(t, svc, "a1", "alpha")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := svc.db.Exec(q, args...); err != nil {
+			t.Fatalf("seed: %v\n%s", err, q)
+		}
+	}
+	exec(`INSERT INTO scopes (id, name, source, created_at) VALUES ('sc1', 's1', 'cronomicon', 't')`)
+	exec(`INSERT INTO scope_agencies (scope_id, agency_id) VALUES ('sc1', 'a1')`)
+	job := runref.Owner{Kind: "job", Source: "cronomicon", Name: "twin", UID: "uid-j"}
+
+	for _, armed := range []bool{true, false} {
+		execspec.SetInjectionGateArmed(armed)
+		for _, keyState := range []string{"unrestricted", "restricted, unassigned", "restricted, assigned to r1", "restricted, assigned to r2"} {
+			for _, q := range []string{`DELETE FROM runs`, `DELETE FROM runner_keys`, `DELETE FROM reference_bindings`,
+				`DELETE FROM ssh_credential_agencies`, `DELETE FROM ssh_credentials`, `DELETE FROM runners`} {
+				exec(q)
+			}
+			for _, r := range []string{"r1", "r2"} {
+				insertRunner(t, svc, r, r, "online", []string{"bash"})
+				addRunnerAgency(t, svc, r, "a1")
+				exec(`UPDATE runners SET allow_secret_injection = 1 WHERE id = ?`, r)
+			}
+			exec(`UPDATE runners SET status = 'offline' WHERE id = 'r2'`)
+			restricted := 0
+			if keyState != "unrestricted" {
+				restricted = 1
+			}
+			exec(`INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency, runner_restricted) VALUES ('k1', 'deploy', 'stored', 't', 'a1', ?)`, restricted)
+			exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES ('k1', 'a1')`)
+			switch keyState {
+			case "restricted, assigned to r1":
+				exec(`INSERT INTO runner_keys (credential_id, runner_id, granted_at) VALUES ('k1', 'r1', 't')`)
+			case "restricted, assigned to r2":
+				exec(`INSERT INTO runner_keys (credential_id, runner_id, granted_at) VALUES ('k1', 'r2', 't')`)
+			}
+			exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, created_at)
+			      VALUES ('job', 'cronomicon', 'twin', 'uid-j', 'key', 'deploy', 't')`)
+
+			refused, err := runref.KeyBindingsNeedAgent(ctx, svc.db, []runref.Owner{job}, nil, "bash", "a1", "s1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			exec(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, scope, agencies_json, status, triggered_by, trigger_kind, executor, created_at)
+			      VALUES ('run', 'twin', 'cronomicon', 'uid-j', 'bash', 's1', '["alpha"]', 'queued', 'test', 'manual', 'runner', 't')`)
+			exec(`INSERT INTO run_agencies (run_id, agency) VALUES ('run', 'alpha')`)
+			claimable := false
+			for _, r := range []string{"r1", "r2"} {
+				got, err := Claim(ctx, svc.db, svc.log, ClaimRequest{RunnerID: r, Caps: []string{"bash"}, InjectionOK: true, Disarmed: !armed, Actor: "test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != nil {
+					claimable = true
+					exec(`UPDATE runs SET status = 'queued', runner_id = NULL, started_at = NULL WHERE id = 'run'`)
+				}
+			}
+			if (len(refused) == 0) != claimable {
+				t.Errorf("armed=%v %s: enqueue refused=%v (%v), some agent could claim=%v", armed, keyState, len(refused) > 0, refused, claimable)
+			}
+		}
 	}
 }

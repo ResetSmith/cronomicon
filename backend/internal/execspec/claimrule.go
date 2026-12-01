@@ -84,15 +84,7 @@ func RunBindsKeySQL(alias string) string {
 	       SELECT 1 FROM json_each(CASE WHEN json_valid(` + alias + `.override_json)
 	                                    THEN ` + alias + `.override_json ELSE '{}' END, '$.references') pr
 	        WHERE json_extract(pr.value, '$.kind') = 'key')
-	    OR EXISTS (
-	       SELECT 1 FROM reference_bindings kb
-	        WHERE kb.ref_kind = 'key'
-	          AND ((kb.owner_kind = 'job'
-	                AND CASE WHEN COALESCE(` + alias + `.job_uid, '') <> ''
-	                         THEN kb.owner_uid = ` + alias + `.job_uid
-	                         ELSE kb.owner_source = COALESCE(NULLIF(` + alias + `.job_source, ''), 'git')
-	                              AND kb.owner_name = ` + alias + `.job_name END)
-	            OR (kb.owner_kind = 'script' AND kb.owner_uid = ` + alias + `.script_uid))))`
+	    OR ` + runBindingExistsSQL("kb", alias, "kb.ref_kind = 'key'") + `)`
 }
 
 // runBindsKey is RunBindsKeySQL for one run.
@@ -124,6 +116,11 @@ func init() { injectionGateArmed.Store(true) }
 // fencing), and a mirror that still applied the gate would report such a run
 // as waiting for an injection-flagged runner while an ordinary one claimed it.
 func SetInjectionGateArmed(armed bool) { injectionGateArmed.Store(armed) }
+
+// InjectionGateArmed reports the secret-injection kill switch as the mirrors
+// see it: for a question asked outside the claim that must agree with it
+// (runref.KeyBindingsNeedAgent's assignment clause, 2.5.7 RK-7).
+func InjectionGateArmed() bool { return injectionGateArmed.Load() }
 
 // runNeedsInjectionRunner reports whether the claim query's injection gate
 // applies to this run: the kill switch is on, and the run delivers material
@@ -167,16 +164,41 @@ func runNeedsInjectionRunner(ctx context.Context, database *sql.DB, runID string
 // for every agency, whatever its own switch says.
 const RefuseDiskStorageKey = "runners.refuseDiskStorage"
 
-// runOwnsBindingSQL: the reference_bindings row aliased b is the run's job's
-// (by its frozen uid; by source and name for a run from before the uid) or its
-// script's (by its frozen script_uid only, 1290).
-func runOwnsBindingSQL(b, r string) string {
-	return `((` + b + `.owner_kind = 'job'
-	          AND CASE WHEN COALESCE(` + r + `.job_uid, '') <> ''
-	                   THEN ` + b + `.owner_uid = ` + r + `.job_uid
-	                   ELSE ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git')
-	                        AND ` + b + `.owner_name = ` + r + `.job_name END)
-	       OR (` + b + `.owner_kind = 'script' AND ` + b + `.owner_uid = ` + r + `.script_uid))`
+// bindingArmsSQL is "the reference_bindings row aliased b is the run's" as
+// three arms, each a condition SQLite answers with a keyed seek: the run's job
+// by its frozen uid (uq_reference_bindings_job), a run from before the uid by
+// source and name (idx_reference_bindings_owner), and its script by its frozen
+// script_uid only (1290). Written as one CASE (as until 2.5.7) the job arm
+// sought by owner_kind alone and walked every job binding for every candidate
+// run of every claim (RK2's query plan).
+func bindingArmsSQL(b, r string) []string {
+	return []string{
+		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') <> '' AND ` + b + `.owner_uid = ` + r + `.job_uid`,
+		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') = '' AND ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND ` + b + `.owner_name = ` + r + `.job_name`,
+		b + `.owner_kind = 'script' AND ` + b + `.owner_uid = ` + r + `.script_uid`,
+	}
+}
+
+// runBindingExistsSQL: some binding of the run's job or script, aliased b,
+// satisfies cond (a condition over b; "1" for any).
+func runBindingExistsSQL(b, r, cond string) string {
+	arms := bindingArmsSQL(b, r)
+	out := make([]string, len(arms))
+	for i, arm := range arms {
+		out[i] = `EXISTS (SELECT 1 FROM reference_bindings ` + b + ` WHERE ` + arm + ` AND ` + cond + `)`
+	}
+	return `(` + strings.Join(out, ` OR `) + `)`
+}
+
+// runBindingNamesSQL is the ref_name of every binding of the run's job or
+// script that satisfies cond, as a compound SELECT (for a cold path).
+func runBindingNamesSQL(b, r, cond string) string {
+	arms := bindingArmsSQL(b, r)
+	out := make([]string, len(arms))
+	for i, arm := range arms {
+		out[i] = `SELECT ` + b + `.ref_name FROM reference_bindings ` + b + ` WHERE ` + arm + ` AND ` + cond
+	}
+	return strings.Join(out, ` UNION `)
 }
 
 // runReferencesSQL is the run's own references (the Run dialog's, in its
@@ -187,12 +209,14 @@ func runReferencesSQL(r string) string {
 
 // runHasBecomeSQL: the run's job names a become-password secret (RA-12, an
 // implicit file-delivered secret), found as the manifest's becomeSecretFor
-// finds it.
+// finds it: by the run's frozen uid, else by source and name. Two arms, each a
+// keyed seek (idx_jobs_uid, idx_jobs_source_name); one CASE scanned jobs.
 func runHasBecomeSQL(r string) string {
-	return `EXISTS (SELECT 1 FROM jobs bj
-	         WHERE CASE WHEN COALESCE(` + r + `.job_uid, '') <> '' THEN bj.uid = ` + r + `.job_uid
-	                    ELSE bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name END
-	           AND COALESCE(bj.become_password_secret, '') <> '')`
+	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
+	                  AND COALESCE(bj.become_password_secret, '') <> '')
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
+	                  AND COALESCE(bj.become_password_secret, '') <> ''))`
 }
 
 // RunDeliversMaterialSQL: the manifest would hand this run secret material or
@@ -201,7 +225,7 @@ func runHasBecomeSQL(r string) string {
 // per-run SSH credential (connect-as, CA-3b) or a become password.
 func RunDeliversMaterialSQL(r string) string {
 	return `(COALESCE(` + r + `.ssh_credential, '') <> ''
-	    OR EXISTS (SELECT 1 FROM reference_bindings mb WHERE ` + runOwnsBindingSQL("mb", r) + `)
+	    OR ` + runBindingExistsSQL("mb", r, "1") + `
 	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` mr
 	                WHERE json_extract(mr.value, '$.kind') IN ('secret', 'var', 'key')
 	                  AND COALESCE(json_extract(mr.value, '$.name'), '') <> '')
@@ -216,8 +240,7 @@ func RunDeliversFileSQL(r string) string {
 	return `(` + RunBindsKeySQL(r) + `
 	    OR COALESCE(` + r + `.ssh_credential, '') <> ''
 	    OR ` + runHasBecomeSQL(r) + `
-	    OR EXISTS (SELECT 1 FROM reference_bindings fb
-	                WHERE fb.ref_kind = 'secret' AND fb.delivery = 'file' AND ` + runOwnsBindingSQL("fb", r) + `)
+	    OR ` + runBindingExistsSQL("fb", r, "fb.ref_kind = 'secret' AND fb.delivery = 'file'") + `
 	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` fr
 	                WHERE json_extract(fr.value, '$.kind') = 'secret' AND json_extract(fr.value, '$.delivery') = 'file'))`
 }
@@ -277,9 +300,7 @@ func keyMissingSQL(label, r, runnerID string) string {
 // restricted key the runner is not assigned. execspec.RunnerMayHoldKey is the
 // same question asked of one row at delivery.
 func AssignmentRuleSQL(r, runnerID string) string {
-	return `(NOT EXISTS (SELECT 1 FROM reference_bindings ab
-	                      WHERE ab.ref_kind = 'key' AND ` + runOwnsBindingSQL("ab", r) + `
-	                        AND ` + keyMissingSQL("ab.ref_name", r, runnerID) + `)
+	return `(NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+keyMissingSQL("ab.ref_name", r, runnerID)) + `
 	    AND NOT EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` ar
 	                     WHERE json_extract(ar.value, '$.kind') = 'key'
 	                       AND ` + keyMissingSQL("json_extract(ar.value, '$.name')", r, runnerID) + `)

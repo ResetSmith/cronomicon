@@ -136,10 +136,25 @@ import (
 // Most of the +58% was SQLite planning a longer statement on every poll, which
 // SB-1's note above had already measured as two thirds of a claim. RK2 therefore
 // prepares the claim once per database and kill-switch state
-// (claimStatement), and the rule itself then costs about 4%. The fixture's runs
-// bind nothing, which is the fleet's common case; the rule's subqueries are keyed
-// seeks (reference_bindings by owner, ssh_credentials by label, runner_keys by
-// its primary key) that run only for candidate rows.
+// (claimStatement), and the rule itself then costs about 4% on this fixture,
+// whose runs bind nothing.
+//
+// That fixture's empty tables hid two scans, found by reading the real
+// statement's plan: a binding match written as one CASE sought
+// reference_bindings by owner_kind alone (every job binding, per candidate run;
+// this predates RK2, in RunBindsKeySQL and the old injection gate), and the
+// become-password lookup scanned jobs. Each is now separate indexable arms
+// (execspec.bindingArmsSQL, runHasBecomeSQL), and TestTheClaimStatementSeeksEveryTable
+// fails on any table scan in the real statement. BenchmarkClaimStatementWithBindings
+// then fills the tables (2,000 jobs binding a secret, a variable and a
+// restricted key each, keys assigned per agency, a tenth of runs with a per-run
+// key, a tenth connecting as it, a tenth of jobs with a become password):
+//
+//	  filled tables, prepared, the rule replaced by a constant    800,000 ns/op
+//	  filled tables, prepared, with the rule                    1,230,000 ns/op   +54%
+//
+// That is the worst case the rule has (every run names a restricted key it must
+// resolve), and it is still below the 1,320,000 a claim cost before RK2.
 //
 //	go test ./internal/runner/ -run '^$' -bench BenchmarkClaimPredicate -benchtime 300x
 //	go test ./internal/runner/ -run '^$' -bench 'BenchmarkClaimStatement$' -benchtime 300x
@@ -660,6 +675,63 @@ func BenchmarkClaimStatement(b *testing.B) {
 	if _, err := svc.db.Exec(`UPDATE runners SET owner_agency =
 		(SELECT MIN(agency_id) FROM runner_agencies ra WHERE ra.runner_id = runners.id)`); err != nil {
 		b.Fatal(err)
+	}
+	ctx := context.Background()
+	caps := []string{"bash", "ansible"}
+	i := 0
+	for b.Loop() {
+		rid := runnerIDs[i%len(runnerIDs)]
+		c, err := Claim(ctx, svc.db, svc.log, ClaimRequest{RunnerID: rid, Caps: caps, InjectionOK: true, Actor: "bench"})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if c == nil {
+			b.Fatalf("iteration %d claimed nothing — the fixture must always have a claimable run", i)
+		}
+		b.StopTimer()
+		if _, err := svc.db.ExecContext(ctx,
+			`UPDATE runs SET status='queued', runner_id=NULL, runner_name=NULL, started_at=NULL WHERE id=?`, c.TraceID); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := svc.db.ExecContext(ctx, `UPDATE runners SET load = 0 WHERE id = ?`, rid); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		i++
+	}
+}
+
+// BenchmarkClaimStatementWithBindings is BenchmarkClaimStatement with the
+// tables the delivery rule reads filled in, so its seeks are measured rather
+// than assumed: 2,000 jobs (every run is one of its own agency's), each binding
+// a secret, a variable and the SSH key `deploy`; one restricted `deploy` key per
+// agency, assigned to every runner of that agency; a tenth of the jobs naming a
+// become password, a tenth of the runs adding the key as a per-run reference
+// and another tenth connecting as it. Every run stays claimable.
+func BenchmarkClaimStatementWithBindings(b *testing.B) {
+	svc, runnerIDs := benchClaimDB(b, false)
+	for _, q := range []string{
+		`UPDATE runners SET owner_agency = (SELECT MIN(agency_id) FROM runner_agencies ra WHERE ra.runner_id = runners.id)`,
+		`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1999)
+		 INSERT INTO jobs (uid, name, source, run_type, command, concurrency_policy, synced_at, owner_agency, become_password_secret)
+		 SELECT printf('j-%04d', i), printf('bench-job-%04d', i), 'cronomicon', 'bash', 'echo', 'Allow', 't',
+		        printf('ag-%02d', i % 20), CASE WHEN i % 10 = 0 THEN 'BECOME_PW' END FROM n`,
+		`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, created_at)
+		 SELECT 'job', 'cronomicon', j.name, j.uid, k.kind, k.name, 't'
+		   FROM jobs j, (SELECT 'secret' AS kind, 'TOKEN' AS name UNION ALL SELECT 'var', 'X' UNION ALL SELECT 'key', 'deploy') k`,
+		`INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency, runner_restricted)
+		 SELECT 'key-' || id, 'deploy', 'stored', 't', id, 1 FROM agencies WHERE id LIKE 'ag-%'`,
+		`INSERT INTO ssh_credential_agencies (credential_id, agency_id) SELECT id, owner_agency FROM ssh_credentials WHERE id LIKE 'key-%'`,
+		`INSERT INTO runner_keys (credential_id, runner_id, granted_at)
+		 SELECT c.id, r.id, 't' FROM ssh_credentials c JOIN runners r ON r.owner_agency = c.owner_agency WHERE c.id LIKE 'key-%'`,
+		`UPDATE runs SET job_uid = printf('j-%04d', (CAST(substr(id, 5) AS INTEGER) % 20) + 20 * ((CAST(substr(id, 5) AS INTEGER) / 20) % 100))`,
+		`UPDATE runs SET job_name = (SELECT name FROM jobs WHERE uid = runs.job_uid), job_source = 'cronomicon'`,
+		`UPDATE runs SET override_json = '{"references":[{"kind":"key","name":"deploy"}]}' WHERE CAST(substr(id, 5) AS INTEGER) % 10 = 1`,
+		`UPDATE runs SET ssh_credential = 'deploy' WHERE CAST(substr(id, 5) AS INTEGER) % 10 = 2`,
+	} {
+		if _, err := svc.db.Exec(q); err != nil {
+			b.Fatalf("%s: %v", q, err)
+		}
 	}
 	ctx := context.Background()
 	caps := []string{"bash", "ansible"}

@@ -120,9 +120,15 @@ func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner,
 			scope, scopeAgencyOr(agency), string(labelsJSON)).Scan(&agent)
 		return agent, err
 	}
-	ok, err := agentWith(true)
+	// With the kill switch off an agent is handed no key, and the claim asks
+	// nothing of it (execspec.DeliveryRuleSQL): neither does this.
+	armed := execspec.InjectionGateArmed()
+	ok, err := agentWith(armed)
 	if err != nil || ok {
 		return nil, err
+	}
+	if !armed {
+		return keys, nil // no agent at all
 	}
 	some, err := agentWith(false)
 	if err != nil {
