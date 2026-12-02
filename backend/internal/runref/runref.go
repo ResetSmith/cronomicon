@@ -129,6 +129,9 @@ const (
 	OriginBecome    = "become"     // the job's become password (RA-12)
 	OriginOverride  = "override"   // an operator's per-run reference (V2-11)
 	OriginConnectAs = "connect_as" // a run's connect-as SSH key (CA-3b)
+	// OriginVaultPassword is a job's Ansible Vault password (2.5.7 RK-20): a
+	// secret delivered as a file, passed to ansible-playbook by path.
+	OriginVaultPassword = "vault_password"
 )
 
 // InjectName is the bare name this binding's value is injected under: the alias

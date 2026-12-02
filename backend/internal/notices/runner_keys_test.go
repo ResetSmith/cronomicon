@@ -169,3 +169,28 @@ func TestALocalKeysNoticeSaysWhenTheSwitchIsOff(t *testing.T) {
 	got := check(`UPDATE runners SET managed_settings = '{"localKeys":false}' WHERE id = 'rn-disk'`)
 	wantDetail(t, got, "runner_local_keys|rn-disk", "ag-fin", []string{"still has 2 SSH keys", "is off, so no run uses them"}, nil)
 }
+
+// TestAnIgnoredVaultPasswordFileIsNoticed: 2.5.7 RK-21. An agent still
+// configured with its own Vault password file reports it, and is noticed under
+// its owner until the report says otherwise.
+func TestAnIgnoredVaultPasswordFileIsNoticed(t *testing.T) {
+	pool := open(t)
+	mustExec(t, pool, `INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't')`)
+	mustExec(t, pool, `INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency, toolchains)
+	                   VALUES ('rn-v', 'fin-vault', 'online', 't', 't', 'ag-fin', '{"legacyVaultFile":true}'),
+	                          ('rn-n', 'fin-none', 'online', 't', 't', 'ag-fin', '{}')`)
+	if err := notices.RunChecks(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	got := openOf(t, pool, notices.KindRunnerVaultFileIgnored)
+	if n, ok := got["rn-v"]; len(got) != 1 || !ok || n.AgencyID != "ag-fin" || !strings.Contains(n.Detail, "delete the file") {
+		t.Fatalf("notices: %+v", got)
+	}
+	mustExec(t, pool, `UPDATE runners SET toolchains = '{}' WHERE id = 'rn-v'`)
+	if err := notices.RunChecks(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	if got := openOf(t, pool, notices.KindRunnerVaultFileIgnored); len(got) != 0 {
+		t.Errorf("after the file went: %v", got)
+	}
+}

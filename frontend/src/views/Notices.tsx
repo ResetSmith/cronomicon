@@ -78,6 +78,7 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   key_runner_gone: { title: "An SSH key is assigned to a runner that is gone", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
   runner_storage_on_disk: { title: "A runner writes delivered keys and secret files to disk", to: "/runners", toLabel: "Runners" },
   runner_local_keys: { title: "A runner keeps SSH keys of its own", to: "/runners", toLabel: "Runners" },
+  runner_vault_file_ignored: { title: "A runner's own Ansible Vault password file is ignored", to: "/runners", toLabel: "Runners" },
   // 2.5.3 (CA-17): one finding per kind of row Central still holds; its way
   // out is on the page of that kind (see HELD).
   central_holds_work: { title: "The administration still holds work that no longer runs" },

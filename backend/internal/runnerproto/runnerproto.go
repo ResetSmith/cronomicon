@@ -183,7 +183,10 @@ import (
 //	      older protocol is answered with re-register rather than 426 when the
 //	      agent itself is current. A real bump: an agent that dropped the two
 //	      fields would use a key it was told not to, or write to disk where
-//	      its agency forbids it. The "test-connection" op (RK-8) hands an
+//	      its agency forbids it. ManifestResponse.VaultPasswords (RK-20)
+//	      carries a job's Ansible Vault passwords by reference, delivered as
+//	      secret files; Checkout.UsesVault and the agent's own password file
+//	      are gone (RK-21). The "test-connection" op (RK-8) hands an
 //	      agent a connection test's id only; it fetches the host and the key
 //	      itself (ConnectionTestMaterial) and answers (ConnectionTestResult).
 //	      From 15 a new ABILITY is a feature name, not a version; the version
@@ -237,6 +240,9 @@ const (
 	FeatureStorageReport   = "storage-report"    // reports secretStorage (RK-10)
 	FeatureLocalKeysSwitch = "local-keys-switch" // honours PollSettingsValues.LocalKeys (RK-11)
 	FeatureTestConnection  = "test-connection"   // runs the test-connection op (RK-8)
+	// FeatureVaultPasswordDelivery: passes ManifestResponse.VaultPasswords
+	// (RK-20). Declared, not asked for: every agent that polls 2.5.7 has it.
+	FeatureVaultPasswordDelivery = "vault-password-delivery"
 )
 
 // Where an agent writes delivered keys and secret files (RK-10): memory is a
@@ -627,6 +633,10 @@ type ManifestResponse struct {
 	// since does not put them on disk. Per run, not a managed setting: it is
 	// the run's agency's, and a runner placed before 2.3.0 may serve several.
 	RequireMemoryStorage bool `json:"requireMemoryStorage,omitempty"`
+	// VaultPasswords (15, RK-20) are the Ansible Vault passwords the job names,
+	// each delivered as a secret file. The agent passes each by path; it keeps
+	// no Vault password of its own (RK-21).
+	VaultPasswords []ManifestVaultPassword `json:"vaultPasswords,omitempty"`
 	// BecomePasswordRef is the DERIVED REFERENCE (e.g. CRONOMICON_SECRET_BECOME_PASSWORD)
 	// whose materialized file path the agent passes to
 	// `ansible-playbook --become-password-file` (RA-12). Empty ⇒ no become password,
@@ -678,10 +688,19 @@ type ManifestCheckout struct {
 	// ReqPath is the repo-relative requirements.yml the agent installs per run
 	// into the ephemeral workdir (RX.4). Populated in Phase 3; empty ⇒ none.
 	ReqPath string `json:"requirementsPath,omitempty"`
-	// UsesVault derives from the job's `vault` requirement token (RX.13, Phase
-	// 3): when true the agent passes --vault-password-file from ITS OWN config —
-	// the password never travels (D1). Empty until Phase 3 ships vault opt-in.
-	UsesVault bool `json:"usesVault,omitempty"`
+	// (UsesVault, the runner-local Vault password's switch since RX.13, is gone
+	// with that file in 2.5.7, RK-21: the password is ManifestResponse's
+	// VaultPasswords, on every Ansible run that names one, checkout or not.)
+}
+
+// ManifestVaultPassword is one Ansible Vault password a run is given (15,
+// RK-20): the vault id ("" for Ansible's default, `--vault-password-file`;
+// else `--vault-id <id>@<file>`) and the derived reference whose delivered
+// file (ManifestResponse.SecretFiles) holds it. Names only; the value rides
+// SecretFiles, under every gate a secret file has.
+type ManifestVaultPassword struct {
+	ID        string `json:"id,omitempty"`
+	Reference string `json:"reference"`
 }
 
 // ManifestAnsibleOptions is the per-run advanced ansible option set (protocol

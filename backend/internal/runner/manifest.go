@@ -434,12 +434,27 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		if projectRoot.Valid && projectRoot.String != "" {
 			checkout.ReqPath = projectRoot.String + "/requirements.yml"
 		}
-		// Vault opt-in (RX.13): the run's `vault` requirement token sets UsesVault
-		// so the agent passes --vault-password-file from ITS OWN config. The
-		// password never travels (D1).
-		if requiresContains(requiresJSON.String, "vault") {
-			checkout.UsesVault = true
-		}
+	}
+
+	// 2.5.7 RK-20/RK-21: the Ansible Vault password is a secret the job names,
+	// delivered as a file (collectReferenceBindings adds it as a binding, so
+	// it is resolved, recorded and masked as any secret is). A runner keeps no
+	// password of its own any more, so a run that requires `vault` (the token
+	// is retired) and names none cannot decrypt: it ends here, with the reason,
+	// which also covers runs queued across the upgrade. And with the
+	// installation's injection switch off nothing is delivered, so a run that
+	// names one cannot be given it.
+	vaultPasswords := vaultPasswordsFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String)
+	if runType == "ansible" && len(vaultPasswords) == 0 && requiresContains(requiresJSON.String, "vault") {
+		httpx.Fail(w, http.StatusConflict, "vault_password_required",
+			"this job uses Ansible Vault and names no password: from 2.5.7 a runner keeps no Vault password of its own; "+
+				"name the Cronomicon secret that holds it on the job (spec.vault_password_secret, or the composer)")
+		return
+	}
+	if len(vaultPasswords) > 0 && !s.cfg.SecretsInjectionEnabled {
+		httpx.Fail(w, http.StatusConflict, "secrets_injection_disabled",
+			"this job names its Ansible Vault password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
+		return
 	}
 
 	// Dispatch-time reference injection (P1.4, D1 = 1C). Resolve the run's declared
@@ -618,6 +633,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		Checkout:          checkout,
 
 		RequireMemoryStorage: requireMemory,
+		VaultPasswords:       manifestVaultPasswords(vaultPasswords),
 	}
 	httpx.JSON(w, http.StatusOK, manifest)
 }
@@ -748,6 +764,12 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	if bs := becomeSecretFor(ctx, s.db, jobName, js, jobUID.String); bs != "" {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: bs, File: true, Origin: runref.OriginBecome}})
 	}
+	// 2.5.7 RK-20 — the job's Ansible Vault passwords, the same way: implicit
+	// FILE-delivered secret bindings, so each is resolved under the run's
+	// agency and scope, recorded (via vault_password) and masked in the log.
+	for _, vp := range vaultPasswordsFor(ctx, s.db, jobName, js, jobUID.String) {
+		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: vp.Secret, File: true, Origin: runref.OriginVaultPassword}})
+	}
 	sets = append(sets, runref.OverrideBindings(overrideJSON.String))
 	// CA-3b — a per-run "connect as" credential is an implicit key binding: going
 	// through the normal binding path buys the agency check, the fail-closed
@@ -860,6 +882,50 @@ func becomeSecretFor(ctx context.Context, database *sql.DB, jobName, jobSource, 
 		return ""
 	}
 	return name.String
+}
+
+// vaultPassword is one entry of jobs.vault_passwords_json (2.5.6 VP-1).
+type vaultPassword struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+}
+
+// vaultPasswordsFor is the Ansible Vault passwords an Ansible job names
+// (2.5.7 RK-20), found as becomeSecretFor finds the become password: by the
+// run's frozen uid, else by source and name. None for another run type (the
+// names are an Ansible job's only) or a list that does not parse.
+func vaultPasswordsFor(ctx context.Context, database *sql.DB, jobName, jobSource, jobUID string) []vaultPassword {
+	var raw sql.NullString
+	if err := database.QueryRowContext(ctx,
+		`SELECT vault_passwords_json FROM jobs
+		  WHERE run_type = 'ansible' AND CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
+		jobUID, jobUID, jobSource, jobName).Scan(&raw); err != nil || raw.String == "" {
+		return nil
+	}
+	var out []vaultPassword
+	if json.Unmarshal([]byte(raw.String), &out) != nil {
+		return nil
+	}
+	kept := out[:0]
+	for _, vp := range out {
+		if vp.Secret != "" {
+			kept = append(kept, vp)
+		}
+	}
+	return kept
+}
+
+// manifestVaultPasswords is the wire form: each id with its secret's derived
+// reference, whose delivered file the agent passes by path.
+func manifestVaultPasswords(vps []vaultPassword) []runnerproto.ManifestVaultPassword {
+	if len(vps) == 0 {
+		return nil
+	}
+	out := make([]runnerproto.ManifestVaultPassword, 0, len(vps))
+	for _, vp := range vps {
+		out = append(out, runnerproto.ManifestVaultPassword{ID: vp.ID, Reference: envref.SecretReference(vp.Secret)})
+	}
+	return out
 }
 
 // jobSourceOrGit normalizes a run's job_source the way every owner lookup in this

@@ -385,3 +385,39 @@ func checkRunnerLocalKeys(ctx context.Context, database *sql.DB) error {
 	}
 	return Reconcile(ctx, database, KindRunnerLocalKeys, found)
 }
+
+// KindRunnerVaultFileIgnored — an agent is still configured with a runner-local
+// Ansible Vault password file (2.5.7 RK-21). The agent ignores it and says so at
+// every start; the file is unused and still on the host's disk, unsealed, to be
+// deleted. Under its owner, one per runner. Subject: the runner's id.
+const KindRunnerVaultFileIgnored = "runner_vault_file_ignored"
+
+func checkRunnerVaultFileIgnored(ctx context.Context, database *sql.DB) error {
+	rows, err := database.QueryContext(ctx, `
+		SELECT id, name, owner_agency FROM runners
+		 WHERE kind <> 'server' AND COALESCE(owner_agency, '') <> '' AND json_valid(toolchains)
+		   AND json_extract(toolchains, '$.legacyVaultFile') = 1
+		 ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var found []Finding
+	for rows.Next() {
+		var id, name, owner string
+		if err := rows.Scan(&id, &name, &owner); err != nil {
+			rows.Close()
+			return err
+		}
+		found = append(found, Finding{AgencyID: owner, Subject: id, Detail: "Runner " + name + " is still configured with an " +
+			"Ansible Vault password file of its own (-vault-password-file, CRONOMICON_RUNNER_VAULT_PASSWORD_FILE or " +
+			"vaultPasswordFile). Since 2.5.7 it is ignored: a job names the Cronomicon secret that holds its Vault " +
+			"password, delivered for each run. The file is unused and still on the runner's disk: remove the setting " +
+			"and delete the file."})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	return Reconcile(ctx, database, KindRunnerVaultFileIgnored, found)
+}

@@ -9084,12 +9084,17 @@ export interface components {
              *     - `vault_password_unnamed` — v2.5.6: an agency's Ansible jobs that
              *       require `vault` and name no Cronomicon secret for their Ansible
              *       Vault password (`spec.vault_password_secret`,
-             *       `spec.vault_passwords`, the composer's `vaultPasswords`). Nothing
-             *       changes for them in v2.5.6, where the runner's own password file
-             *       still decrypts; from v2.5.7 a runner keeps none, and such a job
-             *       fails until it names one. The detail names the jobs (the first
-             *       ten, and how many more). Subject: the agency's id. Filed under
-             *       that agency. It clears when the agency has none.
+             *       `spec.vault_passwords`, the composer's `vaultPasswords`). Since
+             *       v2.5.7 a runner keeps no password of its own, so each run of such
+             *       a job fails (`vault_password_required`) until it names one. The
+             *       detail names the jobs (the first ten, and how many more). Subject:
+             *       the agency's id. Filed under that agency. It clears when the
+             *       agency has none.
+             *     - `runner_vault_file_ignored` — v2.5.7: an agent is still
+             *       configured with an Ansible Vault password file of its own, which
+             *       it ignores (it says so at every start). The file is unused and
+             *       still on the host: remove the setting and delete it. Subject: the
+             *       runner's id. Filed under its owner.
              *     - `grant_group_unlisted` — an access grant of an agency names a
              *       directory group that is not on the agency's group list (v2.5.0,
              *       GA-2). The lists started empty, so on the upgrade every agency
@@ -9767,9 +9772,10 @@ export interface components {
             /**
              * @description Flat capability tokens (ansible-update.md RX.7). Includes the
              *     run-type names (bash, ansible, …) AND, on a checkout-capable
-             *     runner, tokens like `checkout`, `vault`, and
-             *     `collection:<fqcn>`. claimRun gates a run's requires against this
-             *     set.
+             *     runner, tokens like `checkout` and `collection:<fqcn>`. claimRun
+             *     gates a run's requires against this set. (`vault`, a runner-local
+             *     Ansible Vault password file, is no longer advertised or asked for
+             *     since v2.5.7.)
              */
             capabilities?: string[];
             /**
@@ -10786,6 +10792,21 @@ export interface components {
              */
             keys?: components["schemas"]["ManifestKey"][];
             /**
+             * @description Protocol 15 (v2.5.7, RK-20): the Ansible Vault passwords the job
+             *     names, each by vault id (absent: Ansible's default, passed as
+             *     `--vault-password-file`; else `--vault-id <id>@<file>`) and the
+             *     reference of the secret file that holds it (`secretFiles`). On
+             *     every Ansible run that names one, checkout or body-only. A runner
+             *     keeps no Vault password of its own any more (its
+             *     `-vault-password-file` is ignored), so a run that requires `vault`
+             *     and names none is refused at its manifest (409
+             *     `vault_password_required`).
+             */
+            vaultPasswords?: {
+                id?: string;
+                reference: string;
+            }[];
+            /**
              * @description Protocol 15 (v2.5.7): the run's agency, or the installation,
              *     refuses runners without memory-backed storage. The agent writes
              *     `keys` and secret files to memory-backed storage or not at all,
@@ -10842,13 +10863,6 @@ export interface components {
             entry: string;
             /** @description RX.4 — repo-relative requirements.yml the agent installs per run into the ephemeral workdir; empty ⇒ none. */
             requirementsPath?: string;
-            /**
-             * @description RX.13 — derived from the job's `vault` requirement token. When true the
-             *     agent passes --vault-password-file from its OWN config; the password
-             *     never travels (D1). A run requiring vault on a runner with no password
-             *     file configured fails loudly rather than silently unencrypted.
-             */
-            usesVault?: boolean;
         };
         /**
          * @description One delivered SSH private key (D8). Carries MATERIAL — the sole exception

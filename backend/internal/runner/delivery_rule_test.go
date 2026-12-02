@@ -39,6 +39,10 @@ func deliveryCases() []deliveryCase {
 		{name: "a become password", seed: func(e func(string, ...any)) {
 			e(`UPDATE jobs SET become_password_secret = 'BECOME_PW' WHERE uid = 'uid-j'`)
 		}},
+		// 2.5.7 RK-20: an Ansible job's named Vault password, a secret file.
+		{name: "an Ansible Vault password", seed: func(e func(string, ...any)) {
+			e(`UPDATE jobs SET run_type = 'ansible', vault_passwords_json = '[{"id":"","secret":"VAULT_PW"}]' WHERE uid = 'uid-j'`)
+		}},
 		{name: "connect-as, an unrestricted key", seed: func(e func(string, ...any)) {
 			key(e, "k1", "deploy", "a1", 0)
 			e(`UPDATE runs SET ssh_credential = 'deploy' WHERE id = 'run'`)
@@ -200,6 +204,11 @@ func TestDeliveryRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 		`armed=true agent injection=false storage="" refuse=off requires=[] | a per-run secret`:  false,
 		`armed=true agent injection=false storage="" refuse=off requires=[] | a become password`: false,
 		`armed=true agent injection=true storage="" refuse=off requires=[] | a become password`:  true,
+		// RK-20: a Vault password is material, and a file.
+		`armed=true agent injection=false storage="" refuse=off requires=[] | an Ansible Vault password`:         false,
+		`armed=true agent injection=true storage="" refuse=off requires=[] | an Ansible Vault password`:          true,
+		`armed=true agent injection=true storage="" refuse=agency requires=[] | an Ansible Vault password`:       false,
+		`armed=true agent injection=true storage="memory" refuse=agency requires=[] | an Ansible Vault password`: true,
 		// RK-6: a restricted key goes to its assigned runner only, by every source.
 		`armed=true agent injection=true storage="" refuse=off requires=[] | connect-as, restricted, unassigned`:              false,
 		`armed=true agent injection=true storage="" refuse=off requires=[] | connect-as, restricted, assigned to this runner`: true,

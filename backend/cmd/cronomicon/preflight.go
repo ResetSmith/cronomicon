@@ -112,6 +112,21 @@ key. Read-only; safe to run against a live database.`)
 		}
 		rep230.Write(os.Stdout, sshExecutor)
 	}
+	fmt.Println()
+	switch {
+	case schema >= firstSchema257:
+		fmt.Println("Cronomicon 2.5.7 — this database is already on the 2.5.7 schema.")
+		fmt.Println("What the upgrade found is in the app under Notices.")
+	case schema < firstSchema230:
+		fmt.Println("Cronomicon 2.5.7 — not reported: upgrade to 2.5.6 first, then run `cronomicon preflight` again.")
+	default:
+		rep257, err := preflight.Build257(ctx, pool, schema)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "preflight:", err)
+			return 1
+		}
+		rep257.Write(os.Stdout)
+	}
 	if !rep.HasGlobalAdmin() {
 		return 3
 	}
@@ -121,6 +136,10 @@ key. Read-only; safe to run against a live database.`)
 // firstSchema230 is the first migration of 2.3.0 (1220_global_agency). A
 // database below it holds the 2.2 tables the 2.3.0 preflight section reads.
 const firstSchema230 = 1220
+
+// firstSchema257 is the first migration of 2.5.7 (1740_runner_keys). A
+// database below it is what the 2.5.7 section reads.
+const firstSchema257 = 1740
 
 // lastSchema22 is the schema of the 2.2 line (1210_runner_known_hosts), the
 // oldest the 2.3.0 section can read.

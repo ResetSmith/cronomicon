@@ -192,6 +192,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	// BEFORE the call they describe.
 	a.log.Info("runner agent starting",
 		"version", agentVersion, "server", a.cfg.ServerURL, "name", a.cfg.Name)
+	if a.cfg.VaultPasswordFile != "" {
+		// 2.5.7 RK-21: starts anyway (refusing would take every other run of
+		// this agent offline), and says so every start until it is removed.
+		a.log.Error("a runner-local Ansible Vault password file is configured and IGNORED: since 2.5.7 a job names the "+
+			"Cronomicon secret that holds its Vault password, which is delivered for each run. Remove "+
+			"-vault-password-file / CRONOMICON_RUNNER_VAULT_PASSWORD_FILE / vaultPasswordFile, and delete the file from this host",
+			"file", a.cfg.VaultPasswordFile)
+	}
 
 	// Tier 2 sandbox availability probe (§6.3), once at startup. Skipped when the
 	// sandbox is disabled (no point probing). Propagate to both the agent's cfg

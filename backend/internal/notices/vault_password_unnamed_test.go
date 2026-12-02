@@ -43,7 +43,7 @@ func TestAnAgencysVaultJobsWithNoPasswordAreListed(t *testing.T) {
 	if len(got) != 1 || !ok || n.AgencyID != "ag-gto" {
 		t.Fatalf("notices: %+v; want one, GTO's", got)
 	}
-	for _, want := range []string{"2 of GTO's Ansible jobs", "gto-app, gto-git", "2.5.7", "spec.vault_password_secret"} {
+	for _, want := range []string{"2 of GTO's Ansible jobs", "gto-app, gto-git", "vault_password_required", "spec.vault_password_secret"} {
 		if !strings.Contains(n.Detail, want) {
 			t.Errorf("the detail does not say %q: %s", want, n.Detail)
 		}

@@ -187,12 +187,13 @@ type Config struct {
 	// off the public internet.
 	GalaxyServer string
 
-	// VaultPasswordFile is a runner-local file holding the Ansible Vault
-	// password (RX.13). Provisioned like secrets.env; NEVER shipped by the
-	// server. When a checkout manifest arrives with UsesVault, the agent passes
-	// `--vault-password-file <this>` to ansible-playbook; if UsesVault arrives and
-	// this is unset, the run is refused loudly. Its value should also be
-	// registered as an Cronomicon stored secret so the log redactor masks it.
+	// VaultPasswordFile was a runner-local file holding the Ansible Vault
+	// password (RX.13). Since 2.5.7 (RK-21, question 253) it is IGNORED: a job
+	// names the Cronomicon secret that holds its password, delivered as a
+	// file. The setting is still read (flag, environment, config file) so an
+	// agent configured with one starts, says so at start, and reports it
+	// (Toolchains.LegacyVaultFile, the runner_vault_file_ignored notice); the
+	// file is unused and still on the host, to be deleted.
 	VaultPasswordFile string
 
 	// ── Tier 2 sandbox (ansible-update.md Phase 5, RX.10/§6.3) ──────────────────
@@ -295,7 +296,7 @@ func Resolve(args []string, getenv func(string) string) (Config, error) {
 		checkoutToken     = fs.String("checkout-token", cfg.CheckoutToken, "read-only deploy token for fetching the playbooks repo (prefer -checkout-token-file)")
 		checkoutTokenFile = fs.String("checkout-token-file", cfg.CheckoutTokenFile, "file holding the read-only deploy token")
 		galaxyServer      = fs.String("galaxy-server", cfg.GalaxyServer, "ansible-galaxy source URL for per-run requirements installs (empty ⇒ public galaxy.ansible.com)")
-		vaultPasswordFile = fs.String("vault-password-file", cfg.VaultPasswordFile, "runner-local Ansible Vault password file (enables vault-encrypted checkout runs)")
+		vaultPasswordFile = fs.String("vault-password-file", cfg.VaultPasswordFile, "IGNORED since 2.5.7: a job names its Ansible Vault password as a Cronomicon secret; delete the file")
 		noSandbox         = fs.Bool("no-sandbox", cfg.NoSandbox, "disable the per-run systemd-run scope wrapper even when available")
 		sandboxMemoryMax  = fs.String("sandbox-memory-max", cfg.SandboxMemoryMax, "per-run cgroup MemoryMax (e.g. 2G); empty ⇒ uncapped")
 		sandboxCPUQuota   = fs.String("sandbox-cpu-quota", cfg.SandboxCPUQuota, "per-run cgroup CPUQuota (e.g. 150%); empty ⇒ uncapped")

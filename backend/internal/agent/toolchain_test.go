@@ -196,7 +196,7 @@ func TestDetectCapabilities(t *testing.T) {
 
 	want := map[string]bool{
 		"ansible": true, "terraform": true, // configured run-types preserved
-		"checkout": true, "vault": true, // flags → tokens
+		"checkout":                    true, // flags → tokens (2.5.7: no `vault`, RK-21)
 		"collection:community.vmware": true, "collection:ansible.posix": true,
 	}
 	got := map[string]bool{}
@@ -211,8 +211,11 @@ func TestDetectCapabilities(t *testing.T) {
 	if tc.AnsibleCore != "2.16.3" {
 		t.Errorf("ansibleCore = %q, want 2.16.3", tc.AnsibleCore)
 	}
-	if !tc.Checkout || !tc.Vault {
-		t.Errorf("toolchain flags: checkout=%v vault=%v, want both true", tc.Checkout, tc.Vault)
+	if !tc.Checkout || !tc.LegacyVaultFile {
+		t.Errorf("toolchain flags: checkout=%v legacyVaultFile=%v, want both true", tc.Checkout, tc.LegacyVaultFile)
+	}
+	if got["vault"] {
+		t.Errorf("an ignored Vault password file still advertises `vault`: %v", caps)
 	}
 	if tc.Collections["community.vmware"] != "3.5.0" {
 		t.Errorf("collections detail missing version: %+v", tc.Collections)

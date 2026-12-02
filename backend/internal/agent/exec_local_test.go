@@ -260,11 +260,13 @@ func TestLocalCommandPrivateKeyCheckout(t *testing.T) {
 	// flag ordering preserved.
 	dir, keyPath := keyDirWith(t, "DEPLOY")
 	m := &runnerproto.ManifestResponse{
-		RunType:  "ansible",
-		Checkout: &runnerproto.ManifestCheckout{Entry: "site.yml", UsesVault: true},
-		Targets:  []runnerproto.ManifestTarget{{Name: "h1", AuthKeyEnvVar: "DEPLOY"}},
+		RunType:        "ansible",
+		Checkout:       &runnerproto.ManifestCheckout{Entry: "site.yml"},
+		Targets:        []runnerproto.ManifestTarget{{Name: "h1", AuthKeyEnvVar: "DEPLOY"}},
+		VaultPasswords: []runnerproto.ManifestVaultPassword{{Reference: "CRONOMICON_SECRET_VP"}},
+		Secrets:        map[string]string{"CRONOMICON_SECRET_VP": "/run/delivered/vp"},
 	}
-	cfg := Config{KeyDir: dir, VaultPasswordFile: "/etc/cronomicon/vault.pw"}
+	cfg := Config{KeyDir: dir}
 	argv, stdin, _, err := localCommand(m, cfg, t.TempDir())
 	if err != nil {
 		t.Fatal(err)

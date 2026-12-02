@@ -23,7 +23,6 @@ type Toolchains struct {
 	AnsibleCore string            `json:"ansibleCore,omitempty"` // e.g. "2.16.3"
 	Collections map[string]string `json:"collections,omitempty"` // fqcn → version
 	Checkout    bool              `json:"checkout"`              // -allow-checkout enabled
-	Vault       bool              `json:"vault"`                 // -vault-password-file configured
 	Sandboxed   bool              `json:"sandboxed"`             // a usable systemd-run scope is available (§6.3)
 	// BecomeFile reports whether this runner can honor a server-delivered become
 	// password (RA-12): ansible-core >= 2.12, where --become-password-file landed.
@@ -48,6 +47,10 @@ type Toolchains struct {
 	// the keys this agent keeps, by fingerprint; Features the abilities it
 	// has. Recomputed every reportCheckInterval, and re-declared when one
 	// changed (Agent.recheckReport).
+	// LegacyVaultFile (RK-21): a -vault-password-file is still configured on
+	// this host, and ignored. The file is unused and still on the disk.
+	LegacyVaultFile bool `json:"legacyVaultFile,omitempty"`
+
 	SecretStorage string                 `json:"secretStorage"`
 	LocalKeys     []runnerproto.LocalKey `json:"localKeys"`
 	Features      []string               `json:"features"`
@@ -55,7 +58,8 @@ type Toolchains struct {
 
 // agentFeatures are the abilities this build declares (runnerproto.Feature*).
 // 2.5.7's later phases add theirs as they are built.
-var agentFeatures = []string{runnerproto.FeatureLocalKeysSwitch, runnerproto.FeatureStorageReport, runnerproto.FeatureTestConnection}
+var agentFeatures = []string{runnerproto.FeatureLocalKeysSwitch, runnerproto.FeatureStorageReport, runnerproto.FeatureTestConnection,
+	runnerproto.FeatureVaultPasswordDelivery}
 
 // hostReport is the part of the report that can change while the agent runs
 // without a restart: the storage and the keys kept on the host.
@@ -183,7 +187,6 @@ const lookupHint = "on systemd 239 (RHEL 8) the unit needs SystemCallErrorNumber
 // display detail. Tokens added on top of the configured run-types:
 //   - "ansible"          iff an ansible toolchain is present
 //   - "checkout"         iff -allow-checkout (RX.6)
-//   - "vault"            iff -vault-password-file is configured (RX.13)
 //   - "collection:<fqcn>" per installed collection (skip-if-satisfied + gating)
 //
 // Empty configured capabilities means auto-detect (D1: 1B): detectRunTypes
@@ -242,10 +245,11 @@ func detectCapabilities(ctx context.Context, cfg Config) ([]string, Toolchains) 
 	if cfg.AllowWatch && len(cfg.WatchPaths) > 0 {
 		set["watch"] = true
 	}
-	if cfg.VaultPasswordFile != "" {
-		set["vault"] = true
-		tc.Vault = true
-	}
+	// 2.5.7 RK-21: a runner keeps no Ansible Vault password of its own. One
+	// still configured is ignored (the agent says so at start), reported here
+	// so the server can raise runner_vault_file_ignored, and the `vault` token
+	// is no longer advertised.
+	tc.LegacyVaultFile = cfg.VaultPasswordFile != ""
 	if cfg.SandboxAvailable {
 		// A job may claim-gate to a sandboxed runner via requires:[sandboxed]
 		// (§6.3) — this reuses the Phase 4 capability/claim machinery for free.

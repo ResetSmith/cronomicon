@@ -219,27 +219,44 @@ func runHasBecomeSQL(r string) string {
 	                  AND COALESCE(bj.become_password_secret, '') <> ''))`
 }
 
+// runHasVaultPasswordSQL: the run's Ansible job names an Ansible Vault password
+// (2.5.7 RK-20, implicit file-delivered secrets), found as the manifest's
+// vaultPasswordsFor finds them: by the frozen uid, else by source and name.
+// The become password's two keyed arms.
+func runHasVaultPasswordSQL(r string) string {
+	has := `bj.run_type = 'ansible' AND COALESCE(bj.vault_passwords_json, '[]') NOT IN ('', '[]')`
+	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
+	                  AND ` + has + `)
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
+	                  AND ` + has + `))`
+}
+
 // RunDeliversMaterialSQL: the manifest would hand this run secret material or
 // key material, so only a runner flagged allow_secret_injection may take it: a
 // declared binding of the job or script (any kind), a per-run reference, a
-// per-run SSH credential (connect-as, CA-3b) or a become password.
+// per-run SSH credential (connect-as, CA-3b), a become password, or (2.5.7) an
+// Ansible Vault password.
 func RunDeliversMaterialSQL(r string) string {
 	return `(COALESCE(` + r + `.ssh_credential, '') <> ''
 	    OR ` + runBindingExistsSQL("mb", r, "1") + `
 	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` mr
 	                WHERE json_extract(mr.value, '$.kind') IN ('secret', 'var', 'key')
 	                  AND COALESCE(json_extract(mr.value, '$.name'), '') <> '')
-	    OR ` + runHasBecomeSQL(r) + `)`
+	    OR ` + runHasBecomeSQL(r) + `
+	    OR ` + runHasVaultPasswordSQL(r) + `)`
 }
 
 // RunDeliversFileSQL: the run writes key or secret FILES on the runner: an SSH
-// key (declared, per-run or connect-as), a become password, or a secret bound
+// key (declared, per-run or connect-as), a become password, an Ansible Vault
+// password (2.5.7), or a secret bound
 // for file delivery (reference_bindings.delivery, or "delivery": "file" on a
 // per-run reference; written from RK5).
 func RunDeliversFileSQL(r string) string {
 	return `(` + RunBindsKeySQL(r) + `
 	    OR COALESCE(` + r + `.ssh_credential, '') <> ''
 	    OR ` + runHasBecomeSQL(r) + `
+	    OR ` + runHasVaultPasswordSQL(r) + `
 	    OR ` + runBindingExistsSQL("fb", r, "fb.ref_kind = 'secret' AND fb.delivery = 'file'") + `
 	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` fr
 	                WHERE json_extract(fr.value, '$.kind') = 'secret' AND json_extract(fr.value, '$.delivery') = 'file'))`

@@ -254,7 +254,7 @@ func TestTheReportIsDeclaredWithStorageAndFeatures(t *testing.T) {
 		t.Errorf("secretStorage = %q", tc.SecretStorage)
 	}
 	body := string(declareBody(Config{Name: "n"}, []string{"bash"}, tc))
-	for _, want := range []string{`"secretStorage":"memory"`, `"features":["local-keys-switch","storage-report","test-connection"]`, `"protocolVersion":15`} {
+	for _, want := range []string{`"secretStorage":"memory"`, `"features":["local-keys-switch","storage-report","test-connection","vault-password-delivery"]`, `"protocolVersion":15`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("declared body lacks %s: %s", want, body)
 		}

@@ -220,36 +220,51 @@ func TestRunLocalToolchainVaultRefusedNoFile(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
 	emit := func(l string) { mu.Lock(); got = append(got, l); mu.Unlock() }
+	// 2.5.7 RK-20: the run names a Vault password and its delivered file did
+	// not arrive. The runner's own file (ignored since RK-21) does not stand in.
 	m := &runnerproto.ManifestResponse{
-		RunType:  "ansible",
-		Checkout: &runnerproto.ManifestCheckout{Repo: repo, SHA: sha, Entry: "site.yml", UsesVault: true},
+		RunType:        "ansible",
+		Checkout:       &runnerproto.ManifestCheckout{Repo: repo, SHA: sha, Entry: "site.yml"},
+		VaultPasswords: []runnerproto.ManifestVaultPassword{{Reference: "CRONOMICON_SECRET_VP"}},
 	}
-	// AllowCheckout set so we pass the checkout gates and reach the vault check;
-	// no VaultPasswordFile ⇒ loud refusal.
-	cfg := Config{AllowCheckout: true, CheckoutRepos: []string{repo}, StateDir: stateDir}
+	cfg := Config{AllowCheckout: true, CheckoutRepos: []string{repo}, StateDir: stateDir, VaultPasswordFile: "/etc/cronomicon/vault.pw"}
 	code := runLocalToolchain(context.Background(), m, cfg, emit)
 	if code != -1 {
 		t.Fatalf("exit = %d, want -1 (vault refusal)", code)
 	}
-	if !strings.Contains(strings.Join(got, "\n"), "no -vault-password-file") {
-		t.Errorf("refusal should name the missing vault password file: %v", got)
+	if !strings.Contains(strings.Join(got, "\n"), "received no such secret file") {
+		t.Errorf("refusal should name the missing delivered file: %v", got)
 	}
 }
 
+// TestLocalCommandVaultFlag: 2.5.7 RK-20. Each delivered Vault password is
+// passed by path: the default vault id as --vault-password-file, a named one
+// as --vault-id <id>@<path>; a body-only run (inline !vault) as well as a
+// checkout; the runner's own file is not passed (RK-21).
 func TestLocalCommandVaultFlag(t *testing.T) {
-	m := &runnerproto.ManifestResponse{
-		RunType:  "ansible",
-		Checkout: &runnerproto.ManifestCheckout{Entry: "site.yml", UsesVault: true},
-	}
-	argv, _, _, err := localCommand(m, Config{VaultPasswordFile: "/etc/cronomicon/vault.pw"}, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(argv, " ")
-	if !strings.Contains(joined, "--vault-password-file /etc/cronomicon/vault.pw") {
-		t.Errorf("expected --vault-password-file in argv, got %v", argv)
-	}
-	if argv[len(argv)-1] != "site.yml" {
-		t.Errorf("entry should be the last arg, got %v", argv)
+	for _, checkout := range []*runnerproto.ManifestCheckout{nil, {Entry: "site.yml"}} {
+		m := &runnerproto.ManifestResponse{
+			RunType:  "ansible",
+			Body:     "- hosts: all\n",
+			Checkout: checkout,
+			VaultPasswords: []runnerproto.ManifestVaultPassword{
+				{Reference: "CRONOMICON_SECRET_VP_DEFAULT"}, {ID: "prod", Reference: "CRONOMICON_SECRET_VP_PROD"},
+			},
+			Secrets: map[string]string{"CRONOMICON_SECRET_VP_DEFAULT": "/run/d/0", "CRONOMICON_SECRET_VP_PROD": "/run/d/1"},
+		}
+		argv, _, _, err := localCommand(m, Config{VaultPasswordFile: "/etc/cronomicon/vault.pw"}, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(argv, " ")
+		if !strings.Contains(joined, "--vault-password-file /run/d/0") || !strings.Contains(joined, "--vault-id prod@/run/d/1") {
+			t.Errorf("checkout %v: argv %v", checkout != nil, argv)
+		}
+		if strings.Contains(joined, "/etc/cronomicon/vault.pw") {
+			t.Errorf("the runner's own file was passed: %v", argv)
+		}
+		if checkout != nil && argv[len(argv)-1] != "site.yml" {
+			t.Errorf("entry should be the last arg, got %v", argv)
+		}
 	}
 }

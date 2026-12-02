@@ -271,17 +271,26 @@ func localCommand(m *runnerproto.ManifestResponse, cfg Config, workdir string) (
 			}
 			argv = append(argv, "--become-password-file", path)
 		}
-		if m.Checkout != nil {
-			// Vault opt-in (RX.13): a run that requested vault must find a
-			// runner-local password file. If UsesVault arrives without one, refuse
-			// loudly — same defense-in-depth shape as the checkout refusal gates.
-			// The password never travels (D1); the agent supplies it from ITS config.
-			if m.Checkout.UsesVault {
-				if cfg.VaultPasswordFile == "" {
-					return nil, "", nil, fmt.Errorf("run requires Ansible Vault but this runner has no -vault-password-file configured")
-				}
-				argv = append(argv, "--vault-password-file", cfg.VaultPasswordFile)
+		// 2.5.7 RK-20 — the Ansible Vault passwords the job names, each a
+		// delivered secret file, on every Ansible run that names one, checkout or
+		// body-only (inline !vault values, question 251). Refused loudly when one
+		// did not arrive, as the become password is: a play that cannot decrypt
+		// fails anyway, and says less. The runner keeps no password of its own
+		// any more (RK-21, cfg.VaultPasswordFile is ignored).
+		for _, vp := range m.VaultPasswords {
+			path := m.Secrets[vp.Reference]
+			if path == "" {
+				return nil, "", nil, fmt.Errorf("run names an Ansible Vault password (%s) but the runner received no such secret file; "+
+					"the runner may not be flagged for secret injection", vp.Reference)
 			}
+			if vp.ID == "" {
+				argv = append(argv, "--vault-password-file", path)
+			} else {
+				argv = append(argv, "--vault-id", vp.ID+"@"+path)
+			}
+			provenance = append(provenance, "cronomicon: ansible: Ansible Vault password "+vaultIDLabel(vp.ID)+" ← "+vp.Reference+" (delivered file)")
+		}
+		if m.Checkout != nil {
 			// Checkout mode (§7): the tree was materialized into workdir (the cwd);
 			// run the entry playbook FROM it. Body is ignored — no /dev/stdin.
 			argv = append(argv, m.Checkout.Entry)
@@ -397,6 +406,14 @@ func identityArgs(m *runnerproto.ManifestResponse, cfg Config) (args []string, p
 		provenance = append(provenance, fmt.Sprintf("cronomicon: auth: -e ansible_ssh_private_key_file %s → %s (%s, overrides inventory)", m.SSHKeyRef, path, src))
 	}
 	return args, provenance, nil
+}
+
+// vaultIDLabel names a vault id in a log line ("default" for Ansible's own).
+func vaultIDLabel(id string) string {
+	if id == "" {
+		return "(default vault id)"
+	}
+	return "for vault id " + id
 }
 
 // noInventoryNote is the log line of an Ansible run that was given no

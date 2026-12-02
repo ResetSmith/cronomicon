@@ -27,7 +27,7 @@ echo "PATH_WAS=$CRONOMICON_SECRET_DBPASS"
 	buf := &logBuffer{}
 	m := &runnerproto.ManifestResponse{
 		TraceID: "t-file", RunType: "ansible", Body: "- hosts: all\n",
-		SecretFiles: []runnerproto.ManifestSecretFile{{Name: "DBPASS", Reference: "CRONOMICON_SECRET_DBPASS", Value: value}},
+		SecretFiles:    []runnerproto.ManifestSecretFile{{Name: "DBPASS", Reference: "CRONOMICON_SECRET_DBPASS", Value: value}},
 		EnvPassthrough: []string{},
 	}
 	if code := e.run(context.Background(), m, buf); code != 0 {
