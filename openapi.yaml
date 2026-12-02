@@ -4444,10 +4444,14 @@ paths:
         All or nothing: the replacement must be registered (422
         code=unknown_runner) and eligible for every affected scope (422
         code=runner_not_eligible, naming the scopes it is not eligible for). 409
-        (code=no_bindings) when `fromRunnerId` is bound to nothing. The caller
+        (code=no_bindings) when `fromRunnerId` is bound to nothing and holds
+        no key assignment of the replacement's agency. The caller
         needs configureApp on the agency of every scope the old runner is bound
         to, else 403; no authority over either runner is asked for (v2.3.0,
-        LR-62).
+        LR-62) — except that since v2.5.7 (RK-15) the old runner's SSH key
+        assignments of the replacement's agency move with the bindings (each
+        logged), and then configureApp on the replacement's owner is asked
+        for too. Another agency's assignments stay.
 
         CSRF required.
       parameters: [{ $ref: '#/components/parameters/csrf' }]
@@ -7366,6 +7370,81 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /ssh/credentials/{credentialId}/revoke:
+    post:
+      tags: [Settings]
+      operationId: revokeSshCredential
+      summary: Close an SSH key to every runner (v2.5.7)
+      description: |
+        v2.5.7 (RK-14). One act: the key becomes restricted (for good) and
+        every runner assignment is deleted, so no runner is handed it from now
+        on; logged (`revoked`) and alerted (secret changed). What it cannot do
+        is said in the answer: it does not take back a copy a runner was
+        handed, nor remove the public key from any host's authorized_keys. The
+        answer lists the runs in flight that were handed the key (from its
+        recorded uses) and the scopes it was used in; with `stopRuns: true`
+        each of those runs is stopped as a person's stop is, where the caller
+        holds killJobs (question 229; off by default). The gate is the
+        assignment's: configureApp on the key's owner and on every agency it
+        is still shared with; another agency's key is 404; the
+        administration's key has no runners (422 `key_held_by_administration`).
+        CSRF required.
+      parameters:
+        - { name: credentialId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stopRuns: { type: boolean, description: Stop the runs in flight that were handed the key. }
+      responses:
+        '200':
+          description: Revoked, with what is left to a person.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credentialId, label, wasRestricted, removed, runsInFlight, usedInScopes, note]
+                properties:
+                  credentialId: { type: string }
+                  label: { type: string }
+                  wasRestricted: { type: boolean, description: False when every runner of its agency could be handed it until now. }
+                  removed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        runnerId: { type: string }
+                        runnerName: { type: string }
+                        grantedBy: { type: string }
+                        grantedAt: { type: string }
+                        gone: { type: boolean }
+                  runsInFlight:
+                    type: array
+                    items:
+                      type: object
+                      required: [traceId, jobName, stopped]
+                      properties:
+                        traceId: { type: string }
+                        jobName: { type: string }
+                        scope: { type: string }
+                        runnerName: { type: string }
+                        stopped: { type: boolean }
+                        notStopped: { type: string, description: Why a run asked to be stopped was not. }
+                  publicKey: { type: string, description: The line to remove from authorized_keys. }
+                  fingerprint: { type: string }
+                  usedInScopes:
+                    type: array
+                    items: { type: string }
+                    description: The scopes it was used in, from uses recorded since v2.5.7.
+                  note: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
   /ssh/credentials/{credentialId}/runners:
     get:
       tags: [Settings]
@@ -14277,11 +14356,20 @@ components:
             Names of the scopes of this runner's agency still bound to the
             previous runner id. A scope binding outlives its runner, so these
             scopes are closed — nothing can claim their runs — until accepting
-            the offer re-points them at this runner. Never empty: with none
-            there is no offer.
+            the offer re-points them at this runner. With `keys`, never both
+            empty: with neither there is no offer.
 
             A runner that served only Global has no agencies to restore, so for
             one the offer may carry scopes and an empty `agencies` list.
+        keys:
+          type: array
+          items: { type: string }
+          description: |
+            v2.5.7 (RK-15): the labels of this runner's agency's SSH keys still
+            assigned to the previous runner id. A restricted key reaches only
+            its assigned runners, so each is closed to this runner until
+            accepting the offer moves the assignment (logged per key). Another
+            agency's keys stay with the previous id.
         deregisteredAt: { type: string, format: date-time }
         deregisteredVia:
           type: string

@@ -248,3 +248,85 @@ func SetKeyRunners(ctx context.Context, database *sql.DB, credentialID string, r
 	}
 	return ch, nil
 }
+
+// KeyRevocation is what RevokeKey did and what it cannot do (2.5.7 RK-14).
+type KeyRevocation struct {
+	Label string
+	Owner string
+	// Removed are the runners the key was assigned to, every one of them gone.
+	Removed []KeyRunner
+	// WasRestricted is false for a key every runner of its agency could be
+	// handed until now: it is restricted from this revoke on, for good.
+	WasRestricted bool
+	PublicKey     string
+	Fingerprint   string
+	// Scopes are the scopes the key was used in, as its uses recorded them
+	// (secret_uses.scope, written from 2.5.7: a use from before then names its
+	// run only).
+	Scopes []string
+}
+
+// RevokeKey closes a key to every runner in one act (RK-14): it is restricted
+// (never unrestricted again, question 231) and every assignment is deleted, so
+// no runner is handed it from now on. It cannot take back what a runner was
+// already handed, nor remove the public key from a target's authorized_keys:
+// the answer says where the key was used, for the person who must. Change log
+// under the key's agency.
+func RevokeKey(ctx context.Context, database *sql.DB, credentialID, actor string) (*KeyRevocation, error) {
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	out := &KeyRevocation{}
+	var restricted int
+	var pub, fp sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT owner_agency, label, runner_restricted, public_key, fingerprint FROM ssh_credentials WHERE id = ?`,
+		credentialID).Scan(&out.Owner, &out.Label, &restricted, &pub, &fp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrKeyNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if HeldByAdministration(out.Owner) {
+		return nil, ErrKeyHeldByAdministration
+	}
+	out.WasRestricted, out.PublicKey, out.Fingerprint = restricted == 1, pub.String, fp.String
+	if _, out.Removed, err = KeyRunners(ctx, tx, credentialID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_keys WHERE credential_id = ?`, credentialID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE ssh_credentials SET runner_restricted = 1 WHERE id = ?`, credentialID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT scope FROM secret_uses
+		WHERE kind = 'key' AND row_id = ? AND COALESCE(scope, '') <> '' ORDER BY scope`, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var sc string
+		if err := rows.Scan(&sc); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Scopes = append(out.Scopes, sc)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(out.Removed))
+	for _, r := range out.Removed {
+		names = append(names, r.RunnerName)
+	}
+	audit(ctx, database, out.Owner, actor, "SSH Keys", "revoked", out.Label,
+		fmt.Sprintf("id=%s was_restricted=%t removed=%s", credentialID, out.WasRestricted, strings.Join(names, ",")))
+	return out, nil
+}

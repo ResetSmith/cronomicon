@@ -212,3 +212,122 @@ func TestAConnectionTestIsTheRunnersManagers(t *testing.T) {
 		http.StatusUnprocessableEntity, "local_runner")
 	wantCode(t, "TAX admin reads a FIN runner's test", gateReq(t, h, http.MethodGet, path+"/nope", gTaxAdmin, ""), http.StatusForbidden, "")
 }
+
+// TestRevokingAKey: 2.5.7 RK-14 at the route. FIN's administrator revokes
+// FIN's key: it is restricted, no runner holds it, the change log and the
+// answer say so, and the run in flight that was handed it is listed and, when
+// asked, stopped as a person's stop does. Another agency's administrator is
+// answered 404, a viewer 403, and the administration's key has no runners.
+func TestRevokingAKey(t *testing.T) {
+	h, count := keysByRunnerServer(t)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/k-fin/runners", gFinAdmin, `{"runnerIds":["rn-fin1","rn-fin2"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("assign: %d %s", rec.Code, rec.Body.String())
+	}
+	path := "/api/v1/ssh/credentials/k-fin/revoke"
+	wantCode(t, "TAX admin", gateReq(t, h, http.MethodPost, path, gTaxAdmin, `{}`), http.StatusNotFound, "")
+	wantCode(t, "FIN viewer", gateReq(t, h, http.MethodPost, path, gFinViewer, `{}`), http.StatusForbidden, "")
+	wantCode(t, "the administration's key", gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/k-admin/revoke", gRoot, `{}`),
+		http.StatusUnprocessableEntity, "key_held_by_administration")
+	if n := count(`SELECT COUNT(*) FROM runner_keys WHERE credential_id = 'k-fin'`); n != 2 {
+		t.Fatalf("refused revokes changed the assignments: %d", n)
+	}
+
+	rec := gateReq(t, h, http.MethodPost, path, gFinAdmin, `{"stopRuns":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("FIN admin revokes: %d %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Removed      []struct{ RunnerName string }
+		RunsInFlight []struct{ TraceID string }
+		Note         string
+		UsedInScopes []string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Removed) != 2 || !strings.Contains(got.Note, "authorized_keys") || got.UsedInScopes == nil {
+		t.Errorf("answer: %s", rec.Body.String())
+	}
+	if n := count(`SELECT COUNT(*) FROM runner_keys WHERE credential_id = 'k-fin'`); n != 0 {
+		t.Errorf("%d assignments left", n)
+	}
+	if n := count(`SELECT runner_restricted FROM ssh_credentials WHERE id = 'k-fin'`); n != 1 {
+		t.Error("the revoked key is not restricted")
+	}
+	if n := count(`SELECT COUNT(*) FROM change_log WHERE category = 'SSH Keys' AND action = 'revoked' AND agency_id = 'ag:FIN' AND details LIKE 'id=k-fin %'`); n != 1 {
+		t.Errorf("change-log rows = %d, want 1", n)
+	}
+}
+
+// TestARevokeStopsTheRunsThatWereHandedTheKey: RK-14's optional stop (question
+// 229): listed either way, stopped only when asked, through the stop path.
+func TestARevokeStopsTheRunsThatWereHandedTheKey(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		hp, pool := gateServerSeeded(t, nil, func(exec func(string, ...any)) {
+			ts := "2026-11-30T00:00:00Z"
+			exec(`INSERT INTO ssh_credentials (id, label, source, created_by, created_at, last_modified_by, last_modified_at, owner_agency)
+			      VALUES ('k-run', 'runkey', 'stored', 'seed', ?, 'seed', ?, 'ag:FIN')`, ts, ts)
+			exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES ('k-run', 'ag:FIN')`)
+			exec(`INSERT INTO runs (id, job_name, job_source, run_type, scope, status, executor, triggered_by, trigger_kind, started_at, created_at, agencies_json)
+			      VALUES ('run-live', 'deploy', 'git', 'bash', 'fin-hosts', 'running', 'runner', 'ops', 'manual', ?, ?, '["FIN"]')`, ts, ts)
+			exec(`UPDATE runs SET owner_agency = 'ag:FIN' WHERE id = 'run-live'`)
+			exec(`INSERT INTO secret_uses (at, trace_id, kind, row_id, owner_agency, via, ref_name, scope)
+			      VALUES (?, 'run-live', 'key', 'k-run', 'ag:FIN', 'binding', 'runkey', 'fin-hosts')`, ts)
+		})
+		body := `{"stopRuns":false}`
+		if stop {
+			body = `{"stopRuns":true}`
+		}
+		rec := gateReq(t, hp, http.MethodPost, "/api/v1/ssh/credentials/k-run/revoke", gFinAdmin, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("stop=%v: %d %s", stop, rec.Code, rec.Body.String())
+		}
+		var got struct {
+			RunsInFlight []struct {
+				TraceID string
+				Stopped bool
+			}
+			UsedInScopes []string
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		if len(got.RunsInFlight) != 1 || got.RunsInFlight[0].TraceID != "run-live" || got.RunsInFlight[0].Stopped != stop {
+			t.Errorf("stop=%v: runs in flight %+v", stop, got.RunsInFlight)
+		}
+		if len(got.UsedInScopes) != 1 || got.UsedInScopes[0] != "fin-hosts" {
+			t.Errorf("stop=%v: used in %v", stop, got.UsedInScopes)
+		}
+		var status string
+		var kills int
+		_ = pool.QueryRow(`SELECT status FROM runs WHERE id = 'run-live'`).Scan(&status)
+		_ = pool.QueryRow(`SELECT COUNT(*) FROM action_queue WHERE run_id = 'run-live' AND op = 'kill'`).Scan(&kills)
+		if stop && (status != "killed" || kills != 1) {
+			t.Errorf("asked to stop: status %s, kills queued %d", status, kills)
+		}
+		if !stop && (status != "running" || kills != 0) {
+			t.Errorf("not asked: status %s, kills queued %d", status, kills)
+		}
+	}
+}
+
+// TestReplacingARunnerThatHoldsKeysIsItsAgencysAct: 2.5.7 RK-15 at the
+// route. The assignments that move are the replacement's agency's keys, so
+// another agency's administrator may not move them, even with no scope bound.
+func TestReplacingARunnerThatHoldsKeysIsItsAgencysAct(t *testing.T) {
+	h, count := keysByRunnerServer(t)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/k-fin/runners", gFinAdmin, `{"runnerIds":["rn-fin1"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("assign: %d %s", rec.Code, rec.Body.String())
+	}
+	body := `{"fromRunnerId":"rn-fin1","toRunnerId":"rn-fin2"}`
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scope-runners/replace", gTaxAdmin, body); rec.Code < 400 {
+		t.Errorf("TAX admin moved FIN's key assignment: %d %s", rec.Code, rec.Body.String())
+	}
+	if n := count(`SELECT COUNT(*) FROM runner_keys WHERE runner_id = 'rn-fin1'`); n != 1 {
+		t.Fatalf("a refused replace moved the assignment")
+	}
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scope-runners/replace", gFinAdmin, body); rec.Code != http.StatusOK {
+		t.Fatalf("FIN admin replaces: %d %s", rec.Code, rec.Body.String())
+	}
+	if n := count(`SELECT COUNT(*) FROM runner_keys WHERE runner_id = 'rn-fin2' AND credential_id = 'k-fin'`); n != 1 {
+		t.Errorf("the assignment did not move")
+	}
+}

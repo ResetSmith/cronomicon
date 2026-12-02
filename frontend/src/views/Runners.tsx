@@ -100,6 +100,9 @@ interface Runner {
     // runner id. A binding outlives its runner, so these are closed until
     // accepting re-points them here.
     scopes?: string[];
+    // 2.5.7 RK-15 — this runner's agency's SSH keys still assigned to the
+    // previous id: closed to this runner until accepting moves them.
+    keys?: string[];
     deregisteredAt: string;
     deregisteredVia: "operator" | "reaper";
     previousClientIp?: string | null;
@@ -295,6 +298,14 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
           <strong>{(sugg.scopes ?? []).join(", ")}</strong> {(sugg.scopes ?? []).length === 1 ? "is" : "are"} still bound to it,
           so {(sugg.scopes ?? []).length === 1 ? "its" : "their"} runs are waiting. Restoring re-points{" "}
           {(sugg.scopes ?? []).length === 1 ? "it" : "them"} at this runner.
+        </p>
+      )}
+      {(sugg.keys ?? []).length > 0 && (
+        <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
+          {(sugg.keys ?? []).length === 1 ? "SSH key " : "SSH keys "}
+          <strong>{(sugg.keys ?? []).join(", ")}</strong> {(sugg.keys ?? []).length === 1 ? "is" : "are"} still assigned to it,
+          so this runner is not handed {(sugg.keys ?? []).length === 1 ? "it" : "them"}. Restoring moves{" "}
+          {(sugg.keys ?? []).length === 1 ? "the assignment" : "the assignments"} here.
         </p>
       )}
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 8, lineHeight: 1.6 }}>

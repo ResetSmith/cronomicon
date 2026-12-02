@@ -2643,10 +2643,14 @@ export interface paths {
          *     All or nothing: the replacement must be registered (422
          *     code=unknown_runner) and eligible for every affected scope (422
          *     code=runner_not_eligible, naming the scopes it is not eligible for). 409
-         *     (code=no_bindings) when `fromRunnerId` is bound to nothing. The caller
+         *     (code=no_bindings) when `fromRunnerId` is bound to nothing and holds
+         *     no key assignment of the replacement's agency. The caller
          *     needs configureApp on the agency of every scope the old runner is bound
          *     to, else 403; no authority over either runner is asked for (v2.3.0,
-         *     LR-62).
+         *     LR-62) — except that since v2.5.7 (RK-15) the old runner's SSH key
+         *     assignments of the replacement's agency move with the bindings (each
+         *     logged), and then configureApp on the replacement's owner is asked
+         *     for too. Another agency's assignments stay.
          *
          *     CSRF required.
          */
@@ -4565,6 +4569,38 @@ export interface paths {
         get: operations["sshCredentialUsage"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ssh/credentials/{credentialId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close an SSH key to every runner (v2.5.7)
+         * @description v2.5.7 (RK-14). One act: the key becomes restricted (for good) and
+         *     every runner assignment is deleted, so no runner is handed it from now
+         *     on; logged (`revoked`) and alerted (secret changed). What it cannot do
+         *     is said in the answer: it does not take back a copy a runner was
+         *     handed, nor remove the public key from any host's authorized_keys. The
+         *     answer lists the runs in flight that were handed the key (from its
+         *     recorded uses) and the scopes it was used in; with `stopRuns: true`
+         *     each of those runs is stopped as a person's stop is, where the caller
+         *     holds killJobs (question 229; off by default). The gate is the
+         *     assignment's: configureApp on the key's owner and on every agency it
+         *     is still shared with; another agency's key is 404; the
+         *     administration's key has no runners (422 `key_held_by_administration`).
+         *     CSRF required.
+         */
+        post: operations["revokeSshCredential"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9729,13 +9765,21 @@ export interface components {
              * @description Names of the scopes of this runner's agency still bound to the
              *     previous runner id. A scope binding outlives its runner, so these
              *     scopes are closed — nothing can claim their runs — until accepting
-             *     the offer re-points them at this runner. Never empty: with none
-             *     there is no offer.
+             *     the offer re-points them at this runner. With `keys`, never both
+             *     empty: with neither there is no offer.
              *
              *     A runner that served only Global has no agencies to restore, so for
              *     one the offer may carry scopes and an empty `agencies` list.
              */
             scopes?: string[];
+            /**
+             * @description v2.5.7 (RK-15): the labels of this runner's agency's SSH keys still
+             *     assigned to the previous runner id. A restricted key reaches only
+             *     its assigned runners, so each is closed to this runner until
+             *     accepting the offer moves the assignment (logged per key). Another
+             *     agency's keys stay with the previous id.
+             */
+            keys?: string[];
             /** Format: date-time */
             deregisteredAt?: string;
             /**
@@ -19930,6 +19974,69 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    revokeSshCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                credentialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Stop the runs in flight that were handed the key. */
+                    stopRuns?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Revoked, with what is left to a person. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        credentialId: string;
+                        label: string;
+                        /** @description False when every runner of its agency could be handed it until now. */
+                        wasRestricted: boolean;
+                        removed: {
+                            runnerId?: string;
+                            runnerName?: string;
+                            grantedBy?: string;
+                            grantedAt?: string;
+                            gone?: boolean;
+                        }[];
+                        runsInFlight: {
+                            traceId: string;
+                            jobName: string;
+                            scope?: string;
+                            runnerName?: string;
+                            stopped: boolean;
+                            /** @description Why a run asked to be stopped was not. */
+                            notStopped?: string;
+                        }[];
+                        /** @description The line to remove from authorized_keys. */
+                        publicKey?: string;
+                        fingerprint?: string;
+                        /** @description The scopes it was used in, from uses recorded since v2.5.7. */
+                        usedInScopes: string[];
+                        note: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
         };
     };
     getSshCredentialRunners: {
