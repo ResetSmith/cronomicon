@@ -92,9 +92,9 @@ func TestAnUpgradedAgentOnAnOldRowIsToldToRedeclare(t *testing.T) {
 	setProtocol(t, svc, id, runnerproto.MinProtocolVersion-1)
 	poll := func(protocol string) *httptest.ResponseRecorder {
 		h := authSvc(t, svc).RequireRunner(http.HandlerFunc(svc.HandlePoll))
-		target := "/api/v1/runners/" + id + "/poll"
+		target := "/api/v1/runners/" + id + "/poll?" + runnerproto.PollParamStarted + "=1"
 		if protocol != "" {
-			target += "?" + runnerproto.PollParamProtocol + "=" + protocol
+			target += "&" + runnerproto.PollParamProtocol + "=" + protocol
 		}
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		req.SetPathValue("id", id)
@@ -103,6 +103,12 @@ func TestAnUpgradedAgentOnAnOldRowIsToldToRedeclare(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
+	// A run the previous process held: the first answered poll of the new one
+	// (started=1) closes it, the stale row's answer included, or it would stay
+	// running for good, since the agent stops sending started=1 once answered.
+	held := db.NewTraceID()
+	mustExec(t, svc, `INSERT INTO runs(id, job_name, job_source, run_type, status, runner_id, executor, triggered_by, trigger_kind, started_at, created_at)
+		VALUES(?, 'jk', 'cronomicon', 'bash', 'running', ?, 'runner', 'ops@x', 'manual', ?, ?)`, held, id, now(), now())
 	for _, p := range []string{"", strconv.Itoa(runnerproto.MinProtocolVersion - 1), "x"} {
 		if rec := poll(p); rec.Code != http.StatusUpgradeRequired {
 			t.Errorf("an agent declaring %q on an old row: %d, want 426", p, rec.Code)
@@ -116,6 +122,11 @@ func TestAnUpgradedAgentOnAnOldRowIsToldToRedeclare(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &pr)
 	if pr.Assignment != nil {
 		t.Error("an agent on an old row was handed a run before it re-declared")
+	}
+	var status string
+	_ = svc.db.QueryRow(`SELECT status FROM runs WHERE id = ?`, held).Scan(&status)
+	if status == "running" {
+		t.Error("the previous process's run is still running after the new process's first answered poll")
 	}
 }
 

@@ -114,21 +114,20 @@ func (s *Service) HandlePoll(w http.ResponseWriter, r *http.Request) {
 	// the handshake reads as 1 and is refused here too — which is correct: it
 	// declared nothing, and "declared nothing" is exactly what the register
 	// handler also refuses.
+	//
+	// Unless the binary polling is current and only the row is old (15,
+	// runnerproto.PollParamProtocol): an agent upgraded with its server
+	// resumes its identity without registering, so nothing else would move the
+	// row. It is told to re-declare (below, once its start has been dealt
+	// with), which judges the protocol it declares and writes it; it is handed
+	// nothing else until then.
+	staleRow := false
 	if protocolVersion < runnerproto.MinProtocolVersion {
-		// Unless the binary polling is current and only the row is old (15,
-		// runnerproto.PollParamProtocol): an agent upgraded with its server
-		// resumes its identity without registering, so nothing else would move
-		// the row. It is told to re-declare, which judges the protocol it
-		// declares and writes it; it is handed nothing else until then.
 		if p, err := strconv.Atoi(r.URL.Query().Get(runnerproto.PollParamProtocol)); err == nil && p >= runnerproto.MinProtocolVersion {
-			s.log.Info("runner row is at an older protocol than the agent polling — asking it to re-declare",
-				"runner_id", runnerID, "row", protocolVersion, "agent", p)
-			httpx.JSON(w, http.StatusOK, runnerproto.PollResponse{
-				Control:     []runnerproto.PollControl{{Op: "re-register"}},
-				PollAfterMs: 0,
-			})
-			return
+			staleRow = true
 		}
+	}
+	if protocolVersion < runnerproto.MinProtocolVersion && !staleRow {
 		httpx.Fail(w, http.StatusUpgradeRequired, "protocol_too_old",
 			fmt.Sprintf("runner speaks protocol version %d; this server requires %d — upgrade the cronomicon-runner binary and restart it (the runner keeps its identity; no deregistration needed)",
 				protocolVersion, runnerproto.MinProtocolVersion))
@@ -161,6 +160,19 @@ func (s *Service) HandlePoll(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("runner restarted with runs still marked running — closed them as runner_lost",
 				"runner_id", runnerID, "runs", n)
 		}
+	}
+
+	// The stale row's answer comes AFTER the start above: the agent counts any
+	// 200 as answered and stops sending started=1, so answering first would
+	// leave the runs of the process before it running for good (2.3.2's class).
+	if staleRow {
+		s.log.Info("runner row is at an older protocol than the agent polling — asking it to re-declare",
+			"runner_id", runnerID, "row", protocolVersion)
+		httpx.JSON(w, http.StatusOK, runnerproto.PollResponse{
+			Control:     []runnerproto.PollControl{{Op: "re-register"}},
+			PollAfterMs: 0,
+		})
+		return
 	}
 
 	// ET-D — the file-arrival specs this agent should poll. Resolved once, HERE,

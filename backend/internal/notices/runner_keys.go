@@ -141,7 +141,10 @@ func checkKeyUnrestricted(ctx context.Context, database *sql.DB) error {
 func checkKeyUnassignedInUse(ctx context.Context, database *sql.DB) error {
 	// Why each key is in use: queued runs that wait for it (the claim's own
 	// resolution, execspec.RunNamesUnheldKeySQL), the agency's jobs that bind
-	// its label, and the host records and bastions that log in with it.
+	// its label (by uid, or by source and name for a binding from before the
+	// uid), and the host records and bastions that log in with it. A script's
+	// binding is not counted here: scripts are their repository's, and a run of
+	// a job on the script shows as a waiting run.
 	rows, err := database.QueryContext(ctx, `
 		WITH unheld AS (
 		  SELECT c.id, c.label, c.owner_agency FROM ssh_credentials c
@@ -151,7 +154,9 @@ func checkKeyUnassignedInUse(ctx context.Context, database *sql.DB) error {
 		SELECT u.owner_agency, COALESCE(a.name, u.owner_agency), u.label,
 		       (SELECT COUNT(*) FROM runs r JOIN ssh_credentials wc ON wc.id = u.id
 		         WHERE r.status = 'queued' AND `+execspec.RunNamesUnheldKeySQL("wc", "r")+`),
-		       EXISTS (SELECT 1 FROM reference_bindings b JOIN jobs j ON b.owner_kind = 'job' AND b.owner_uid = j.uid
+		       EXISTS (SELECT 1 FROM reference_bindings b JOIN jobs j ON b.owner_kind = 'job'
+		                      AND (b.owner_uid = j.uid
+		                           OR (COALESCE(b.owner_uid, '') = '' AND b.owner_source = j.source AND b.owner_name = j.name))
 		                WHERE b.ref_kind = 'key' AND b.ref_name = u.label
 		                  AND j.owner_agency = u.owner_agency AND j.deleted_at IS NULL),
 		       EXISTS (SELECT 1 FROM ssh_hosts h WHERE h.auth_credential_id = u.id)

@@ -766,6 +766,18 @@ func TestBuildChildEnvExcludeSSHAuthSock(t *testing.T) {
 	if _, present := envNames(env)["SSH_AUTH_SOCK"]; present {
 		t.Errorf("ExcludeSSHAuthSock must drop SSH_AUTH_SOCK: %v", env)
 	}
+	// 2.5.7 RK-11: with keys kept on this runner switched off, so does it.
+	env, _, err = buildChildEnv(m, withoutLocalKeys(Config{}), environ, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := envNames(env)["SSH_AUTH_SOCK"]; present {
+		t.Errorf("local keys off must drop SSH_AUTH_SOCK: %v", env)
+	}
+	env, _, _ = buildChildEnv(m, Config{}, environ, nil)
+	if _, present := envNames(env)["SSH_AUTH_SOCK"]; !present {
+		t.Errorf("by default SSH_AUTH_SOCK is passed: %v", env)
+	}
 }
 
 // ── per-run workdir + end-to-end scoped exec ─────────────────────────────────

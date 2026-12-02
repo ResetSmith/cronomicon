@@ -48,6 +48,11 @@ func keysFixture(t *testing.T) func(...string) map[string]notices.Notice {
 	mustExec(t, pool, `INSERT INTO jobs (name, source, run_type, scope, synced_at, owner_agency, uid) VALUES ('deploy', 'git', 'ansible', 'hosts', 't', 'ag-fin', 'uid-deploy')`)
 	mustExec(t, pool, `INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, created_at)
 	                   VALUES ('job', 'git', 'deploy', 'uid-deploy', 'key', 'orphan', 't')`)
+	// A binding from before the uid, found by source and name.
+	mustExec(t, pool, `INSERT INTO jobs (name, source, run_type, scope, synced_at, owner_agency, uid) VALUES ('old', 'cronomicon', 'bash', 'hosts', 't', 'ag-fin', 'uid-old')`)
+	mustExec(t, pool, `INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at)
+	                   VALUES ('job', 'cronomicon', 'old', 'key', 'idle2', 't')`)
+	key("k-idle2", "idle2", "ag-fin", 1, "", "ag-fin")
 	mustExec(t, pool, `INSERT INTO runs (id, job_name, job_source, run_type, agencies_json, status, triggered_by, trigger_kind, executor, created_at, ssh_credential, owner_agency)
 	                   VALUES ('run1', 'other', 'git', 'bash', '["FIN"]', 'queued', 't', 'manual', 'runner', 't', 'orphan', 'ag-fin'),
 	                          ('run2', 'other', 'git', 'bash', '["FIN"]', 'queued', 't', 'manual', 'runner', 't', 'held', 'ag-fin')`)
@@ -114,7 +119,7 @@ func TestKeysByRunnerNoticesFindAndResolveTheirConditions(t *testing.T) {
 	// key_unassigned_in_use: orphan (a run waits, a job binds it); not held
 	// (assigned), not idle (in no use), not the run waiting on held.
 	wantDetail(t, got, "key_unassigned_in_use|ag-fin", "ag-fin",
-		[]string{"orphan (a run waits for it; jobs bind it)", "moves to another agency"}, []string{"idle", "held"})
+		[]string{"orphan (a run waits for it; jobs bind it)", "idle2 (jobs bind it)", "moves to another agency"}, []string{"idle,", "idle (", "held"})
 
 	// key_runner_gone: ghost → fin-old.
 	wantDetail(t, got, "key_runner_gone|ag-fin", "ag-fin", []string{"ghost → fin-old"}, nil)
@@ -143,7 +148,7 @@ func TestKeysByRunnerNoticesFindAndResolveTheirConditions(t *testing.T) {
 	// Each condition put right resolves its notice.
 	got = check(
 		`UPDATE ssh_credentials SET runner_restricted = 1 WHERE id IN ('k-open1', 'k-open2', 'k-legacy')`,
-		`INSERT INTO runner_keys (credential_id, runner_id, granted_at) VALUES ('k-orphan', 'rn-mem', 't')`,
+		`INSERT INTO runner_keys (credential_id, runner_id, granted_at) VALUES ('k-orphan', 'rn-mem', 't'), ('k-idle2', 'rn-mem', 't')`,
 		`DELETE FROM runner_keys WHERE runner_id = 'rn-old'`,
 		`UPDATE runners SET secret_storage = 'memory'`,
 		`UPDATE runners SET toolchains = '{"localKeys":[]}' WHERE id = 'rn-disk'`,

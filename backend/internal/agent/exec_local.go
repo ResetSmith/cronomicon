@@ -543,7 +543,9 @@ func buildChildEnv(m *runnerproto.ManifestResponse, cfg Config, environ []string
 		}
 		base[n] = true
 	}
-	if !cfg.ExcludeSSHAuthSock {
+	// With "Allow keys kept on this runner" off (2.5.7 RK-11) the socket goes
+	// too: the keys an ssh-agent on this host holds are keys kept on it.
+	if !cfg.ExcludeSSHAuthSock && !cfg.localKeysOff {
 		base["SSH_AUTH_SOCK"] = true
 	}
 	for _, n := range refusedBase {
