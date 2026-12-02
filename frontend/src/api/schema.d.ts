@@ -9289,6 +9289,18 @@ export interface components {
             as?: string;
             /** @description Derived CRONOMICON_<SECTION>_<name> reference for the ROW — the binding's identity. Read-only; server-derived from kind + name. When `as` is set the value actually lands on CRONOMICON_<SECTION>_<as> instead. */
             readonly reference: string;
+            /**
+             * @description v2.5.7 (RK-12). `file`: the secret is written to a 0600 file on the
+             *     runner for the run, removed when it ends, and its reference holds the
+             *     file's PATH, never the value. Secrets only, and Ansible and Terraform
+             *     runs only: a shell job's script runs on its target, where the runner's
+             *     path means nothing (422 `file_delivery_local_only` when saved for a
+             *     shell job or script, and when a shell run is started with one; a
+             *     shell run that reaches its runner with one ends with that reason).
+             *     Absent or `env`: an environment value.
+             * @enum {string}
+             */
+            delivery?: "env" | "file";
         };
         ReferenceBindingList: {
             bindings: components["schemas"]["ReferenceBinding"][];
@@ -9309,6 +9321,11 @@ export interface components {
                 name: string;
                 /** @description Optional alias — the bare destination name the value is injected under. See ReferenceBinding.as. */
                 as?: string;
+                /**
+                 * @description v2.5.7: see ReferenceBinding.delivery.
+                 * @enum {string}
+                 */
+                delivery?: "env" | "file";
             }[];
         };
         /**
@@ -10392,6 +10409,11 @@ export interface components {
                 kind: "secret" | "var" | "key";
                 name: string;
                 as?: string;
+                /**
+                 * @description v2.5.7: present when the origin delivers it as a file.
+                 * @enum {string}
+                 */
+                delivery?: "file";
             }[];
             /** @description The agency's sync was started; the job appears when it finishes. */
             syncStarted: boolean;
@@ -12532,6 +12554,13 @@ export interface operations {
                          *     name of that kind; a violation is 422 invalid_binding.
                          */
                         as?: string;
+                        /**
+                         * @description v2.5.7: `file` delivers a secret to this run as a file
+                         *     (see ReferenceBinding.delivery); refused 422
+                         *     `file_delivery_local_only` for a shell job.
+                         * @enum {string}
+                         */
+                        delivery?: "env" | "file";
                     }[];
                     /**
                      * Format: date-time

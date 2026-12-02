@@ -22,6 +22,7 @@
 package runref
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -107,12 +108,16 @@ type Binding struct {
 	// visible in /proc on the target for anything that can read the process env, and
 	// an operator who echoes it into `sudo -S` puts it in the process table. A file
 	// the agent wipes at run end is a materially smaller window.
-	File bool `json:"file,omitempty"`
+	File bool `json:"-"`
 	// Origin is how the run came to carry this binding, for the record of
 	// which runs used which secret and key (2.5.1 SG2.2): "" (a binding the job
 	// or its script declares), OriginBecome, OriginOverride or OriginConnectAs.
 	// Set where the run's bindings are put together; never stored or sent.
 	Origin string `json:"-"`
+	// FileOnShell marks a binding KeyBindingsNeedAgent refuses because a shell
+	// run cannot use a file delivered to the runner (2.5.7 RK-12): its script
+	// runs on the target, where the runner's path means nothing. Never stored.
+	FileOnShell bool `json:"-"`
 	// NotAssigned marks a key KeyBindingsNeedAgent refused because it is
 	// restricted and no agent the run could wait for is assigned it (2.5.7
 	// RK-7). Never stored or sent.
@@ -166,6 +171,11 @@ func ValidateBinding(b Binding) error {
 	if !ValidKind(b.Kind) {
 		return &envref.Error{Msg: fmt.Sprintf("invalid reference kind %q: must be secret, var, or key", b.Kind)}
 	}
+	if b.File && b.Kind != KindSecret {
+		// RK-12: a variable is log-safe and gains nothing, and a key is always
+		// delivered as a file already.
+		return &envref.Error{Msg: fmt.Sprintf("only a secret may be delivered as a file (%s %s is a %s)", b.Kind, b.Name, b.Kind)}
+	}
 	if err := ValidateName(b.Kind, b.Name); err != nil {
 		return err
 	}
@@ -175,6 +185,49 @@ func ValidateBinding(b Binding) error {
 		}
 	}
 	return nil
+}
+
+// Delivery is how the binding reaches the run: "file" (2.5.7 RK-12, a secret
+// written to a 0600 file on the runner, its reference holding the path) or
+// "env" (an environment value).
+func (b Binding) Delivery() string {
+	if b.File {
+		return DeliveryFile
+	}
+	return DeliveryEnv
+}
+
+// The two deliveries, as the API, the run's override envelope and
+// reference_bindings.delivery spell them.
+const (
+	DeliveryEnv  = "env"
+	DeliveryFile = "file"
+)
+
+// ParseDelivery reads a delivery from the API ("" is env). ok is false for a
+// value that is neither.
+func ParseDelivery(s string) (file, ok bool) {
+	switch s {
+	case "", DeliveryEnv:
+		return false, true
+	case DeliveryFile:
+		return true, true
+	}
+	return false, false
+}
+
+// MarshalJSON writes File as "delivery": "file" (absent for env), the API's
+// and the envelope's spelling.
+func (b Binding) MarshalJSON() ([]byte, error) {
+	type plain Binding
+	out := struct {
+		plain
+		Delivery string `json:"delivery,omitempty"`
+	}{plain: plain(b)}
+	if b.File {
+		out.Delivery = DeliveryFile
+	}
+	return json.Marshal(out)
 }
 
 // DedupeKey is the identity of a binding for de-duplication: kind + row name +

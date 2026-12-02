@@ -46,9 +46,39 @@ import (
 // unique per label and owner). When agents exist and none holds them, the
 // refused keys come back marked NotAssigned, and KeyBindingRefusal and
 // KeyBindingReason say so.
+//
+// Since 2.5.7 (RK-12) it is also where a shell run that would be handed a
+// secret FILE is refused, at every producer: the file is written on the runner,
+// and a shell run's script runs on the target, where that path means nothing.
+// Those come back first, marked FileOnShell; KeyBindingReason, KeyBindingCode
+// and KeyBindingRefusal say so. The binding was refused when it was saved, but a
+// job's run type can change after (Git sync), and a run's own references are
+// judged only here.
 func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner, perRun []Binding, runType, agency, scope string) ([]Binding, error) {
 	if !execspec.SupportedRunType(runType) {
 		return nil, nil
+	}
+	var files []Binding
+	for _, b := range perRun {
+		if b.File {
+			b.FileOnShell = true
+			files = append(files, b)
+		}
+	}
+	for _, o := range owners {
+		bs, err := ListBindings(ctx, database, o)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range bs {
+			if b.File {
+				b.FileOnShell = true
+				files = append(files, b)
+			}
+		}
+	}
+	if len(files) > 0 {
+		return files, nil
 	}
 	var keys []Binding
 	for _, b := range perRun {
@@ -176,8 +206,34 @@ const ReasonKeyBindingNeedsAgent = "Skipped: this job binds an SSH key, which on
 // serve the scope, and none is assigned the restricted key the job binds.
 const ReasonKeyNotAssigned = "Skipped: this job binds an SSH key that is restricted to the runners it is assigned to, and no agent that serves this job's scope is assigned it"
 
+// ReasonFileDeliveryLocalOnly is the stored reason for RK-12's refusal: a
+// shell run bound to a secret delivered as a file.
+const ReasonFileDeliveryLocalOnly = "Skipped: this job binds a secret delivered as a file, which only an Ansible or Terraform run can use (a shell job's script runs on its target, not on the runner where the file is written)"
+
+// CodeFileDeliveryLocalOnly is the API error code (422) for the same refusal,
+// at the trigger and when such a binding is saved for a shell job or script.
+const CodeFileDeliveryLocalOnly = "file_delivery_local_only"
+
+// KeyBindingCode is the API error code for a KeyBindingsNeedAgent refusal.
+func KeyBindingCode(keys []Binding) string {
+	if len(keys) > 0 && keys[0].FileOnShell {
+		return CodeFileDeliveryLocalOnly
+	}
+	return CodeKeyBindingNeedsAgent
+}
+
+// FileDeliveryRefusal is the message for a secret bound as a file on a shell
+// job or run.
+func FileDeliveryRefusal(b Binding) string {
+	return "the secret " + b.Name + " is bound to be delivered as a file, which only an Ansible or Terraform run can use: " +
+		"a shell job's script runs on its target, not on the runner where the file is written. Bind it as a value instead"
+}
+
 // KeyBindingReason is the stored reason for a KeyBindingsNeedAgent refusal.
 func KeyBindingReason(keys []Binding) string {
+	if len(keys) > 0 && keys[0].FileOnShell {
+		return ReasonFileDeliveryLocalOnly
+	}
 	if len(keys) > 0 && keys[0].NotAssigned {
 		return ReasonKeyNotAssigned
 	}
@@ -199,6 +255,9 @@ func KeyBindingRefusal(keys []Binding) string {
 	more := ""
 	if len(keys) > 1 {
 		more = " (and " + strconv.Itoa(len(keys)-1) + " more)"
+	}
+	if keys[0].FileOnShell {
+		return FileDeliveryRefusal(keys[0])
 	}
 	if keys[0].NotAssigned {
 		return "this job binds SSH key " + keys[0].InjectReference() + more +

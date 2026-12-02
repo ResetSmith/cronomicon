@@ -496,6 +496,17 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// runner.
 	hasSecrets := len(resolved.Env) > 0 || len(resolved.Keys) > 0 || len(resolved.Files) > 0
 
+	// 2.5.7 RK-12, the backstop: a shell run handed a secret FILE. Every
+	// producer refuses one (runref.KeyBindingsNeedAgent) and the binding was
+	// refused when it was saved; this is for a run queued before either could
+	// see it. The file would be written on the runner, and the script runs on
+	// its target. Nothing is sent; the run ends with the code as its reason.
+	if execspec.SupportedRunType(runType) && len(resolved.Files) > 0 {
+		httpx.Fail(w, http.StatusConflict, runref.CodeFileDeliveryLocalOnly,
+			"this shell run binds a secret delivered as a file, which only an Ansible or Terraform run can use")
+		return
+	}
+
 	// Defense-in-depth: never ship resolved secret values / key material to a runner
 	// the operator has NOT flagged for secret injection. The claim gate (poll.go)
 	// should already keep a binding-bearing run away from such a runner; this refuses

@@ -1056,6 +1056,9 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			Kind string `json:"kind"`
 			Name string `json:"name"`
 			As   string `json:"as"`
+			// Delivery "file" delivers a secret as a 0600 file on the runner
+			// (2.5.7 RK-12; Ansible and Terraform runs only).
+			Delivery string `json:"delivery"`
 		} `json:"references"`
 		// AR — "When to run": an optional RFC3339 instant deferring this run.
 		// Everything else in the body is validated and frozen NOW; at runAt the
@@ -1306,7 +1309,12 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			// for secret names, the base POSIX-identifier charset for vars/keys — and
 			// the same charset applied to the alias, which mints an env key just as a
 			// row name does.
-			binding := runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As)}
+			file, okDelivery := runref.ParseDelivery(b.Delivery)
+			if !okDelivery {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_binding", "delivery must be env or file")
+				return
+			}
+			binding := runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As), File: file}
 			if verr := runref.ValidateBinding(binding); verr != nil {
 				httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_binding", verr.Error())
 				return
@@ -1517,7 +1525,7 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			return
 		}
 		if len(keys) > 0 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, runref.CodeKeyBindingNeedsAgent, runref.KeyBindingRefusal(keys))
+			httpx.Fail(w, http.StatusUnprocessableEntity, runref.KeyBindingCode(keys), runref.KeyBindingRefusal(keys))
 			return
 		}
 	}
@@ -1797,6 +1805,9 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			entry := map[string]string{"kind": string(b.Kind), "name": b.Name}
 			if b.As != "" {
 				entry["as"] = b.As
+			}
+			if b.File {
+				entry["delivery"] = runref.DeliveryFile // RK-12; the claim reads it (execspec.RunDeliversFileSQL)
 			}
 			refs = append(refs, entry)
 		}
