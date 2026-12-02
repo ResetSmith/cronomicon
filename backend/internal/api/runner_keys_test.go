@@ -186,3 +186,29 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// TestAConnectionTestIsTheRunnersManagers: 2.5.7 RK-8 at the routes. Another
+// agency's administrator and a viewer may not ask a runner for one; the local
+// runner has none (it tests a host record from the server); a test is read by
+// the runner's managers only.
+func TestAConnectionTestIsTheRunnersManagers(t *testing.T) {
+	h, count := keysByRunnerServer(t)
+	body := `{"credentialId":"k-fin","host":"web01"}`
+	path := "/api/v1/runners/rn-fin1/connection-tests"
+	if rec := gateReq(t, h, http.MethodPost, path, gTaxAdmin, body); rec.Code == http.StatusAccepted || rec.Code < 400 {
+		t.Errorf("TAX admin asked FIN's runner: %d %s", rec.Code, rec.Body.String())
+	}
+	wantCode(t, "FIN viewer", gateReq(t, h, http.MethodPost, path, gFinViewer, body), http.StatusForbidden, "")
+	if n := count(`SELECT COUNT(*) FROM runner_tests`); n != 0 {
+		t.Errorf("refused requests queued %d tests", n)
+	}
+	var local string
+	h2, pool := gateServer(t)
+	_ = pool.QueryRow(`SELECT id FROM runners WHERE kind = 'server'`).Scan(&local)
+	if local == "" {
+		t.Skip("no local runner in this database")
+	}
+	wantCode(t, "the local runner", gateReq(t, h2, http.MethodPost, "/api/v1/runners/"+local+"/connection-tests", gRoot, body),
+		http.StatusUnprocessableEntity, "local_runner")
+	wantCode(t, "TAX admin reads a FIN runner's test", gateReq(t, h, http.MethodGet, path+"/nope", gTaxAdmin, ""), http.StatusForbidden, "")
+}

@@ -183,8 +183,11 @@ import (
 //	      older protocol is answered with re-register rather than 426 when the
 //	      agent itself is current. A real bump: an agent that dropped the two
 //	      fields would use a key it was told not to, or write to disk where
-//	      its agency forbids it. From 15 a new ABILITY is a feature name, not a
-//	      version; the version still moves for a change of wire shape.
+//	      its agency forbids it. The "test-connection" op (RK-8) hands an
+//	      agent a connection test's id only; it fetches the host and the key
+//	      itself (ConnectionTestMaterial) and answers (ConnectionTestResult).
+//	      From 15 a new ABILITY is a feature name, not a version; the version
+//	      still moves for a change of wire shape.
 const ProtocolVersion = 15
 
 // Poll query params (2.3.2, and process in 2.5.0), beside configDigest and
@@ -233,6 +236,7 @@ const (
 const (
 	FeatureStorageReport   = "storage-report"    // reports secretStorage (RK-10)
 	FeatureLocalKeysSwitch = "local-keys-switch" // honours PollSettingsValues.LocalKeys (RK-11)
+	FeatureTestConnection  = "test-connection"   // runs the test-connection op (RK-8)
 )
 
 // Where an agent writes delivered keys and secret files (RK-10): memory is a
@@ -439,7 +443,7 @@ type PollAssignment struct {
 // v5 host-key ops). The extra payload fields are omitempty, so an op that
 // doesn't use them stays wire-clean.
 type PollControl struct {
-	Op      string  `json:"op"` // "kill" | "drain" | "re-register" (v4) | "keyscan" | "trust-hosts" (v5) | "untrust-hosts" | "known-hosts-report" (v14)
+	Op      string  `json:"op"` // "kill" | "drain" | "re-register" (v4) | "keyscan" | "trust-hosts" (v5) | "untrust-hosts" | "known-hosts-report" (v14) | "test-connection" (v15)
 	TraceID *string `json:"traceId,omitempty"`
 	// Hosts is the target list for a "keyscan" op — the agent scans each from
 	// its own vantage and uploads the presented host keys (v5).
@@ -448,7 +452,50 @@ type PollControl struct {
 	// appends each to its known_hosts file, v5) or an "untrust-hosts" op (the
 	// agent removes each, v14).
 	Entries []string `json:"entries,omitempty"`
+	// TestID names a connection test for a "test-connection" op (15, RK-8):
+	// an id only. The agent fetches the test's material itself, once, with its
+	// own key (GET /runners/{id}/connection-tests/{testId}/material), and
+	// answers on POST …/{testId}/result.
+	TestID string `json:"testId,omitempty"`
 }
+
+// ConnectionTestMaterial is what an agent fetches for a connection test (15,
+// RK-8): the host to log in to, as a run's target is resolved, and the key to
+// log in with. Handed over once; the agent holds the key in memory only.
+type ConnectionTestMaterial struct {
+	TestID string         `json:"testId"`
+	Target ManifestTarget `json:"target"`
+	Key    ManifestKey    `json:"key"`
+}
+
+// The answers of a connection test (RK-8). TestTimedOut is also the server's,
+// for a test not answered within ConnectionTestTimeout.
+const (
+	TestConnected        = "connected"
+	TestHostKeyUntrusted = "host_key_untrusted"
+	TestAuthRefused      = "auth_refused"
+	TestUnreachable      = "unreachable"
+	TestTimedOut         = "timed_out"
+)
+
+// ConnectionTestResult is an agent's answer to a connection test.
+type ConnectionTestResult struct {
+	Result string `json:"result"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// ConnectionTestTimeout is how long a connection test may take from the
+// agent hearing of it (the poll that hands it the id) to its answer (RK-8).
+// The agent bounds its own attempt well inside it. Counted from delivery, not
+// from the request: an idle agent hears of a test only when it next polls,
+// which at the slowest managed interval (90 s, its last 30 held) can be a
+// minute away.
+const ConnectionTestTimeout = 60 * time.Second
+
+// ConnectionTestQueueTimeout is how long a test may wait for its runner to
+// poll at all: two minutes, after which the Runners view shows a runner that
+// has not polled as degraded. A test not picked up by then is timed out.
+const ConnectionTestQueueTimeout = 2 * time.Minute
 
 // TrailingEnvelope is the JSON object the runner appends as the last line of the
 // log stream (§6.3). exitCode -1 means the field was absent.

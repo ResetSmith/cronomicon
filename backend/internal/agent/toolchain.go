@@ -55,7 +55,7 @@ type Toolchains struct {
 
 // agentFeatures are the abilities this build declares (runnerproto.Feature*).
 // 2.5.7's later phases add theirs as they are built.
-var agentFeatures = []string{runnerproto.FeatureLocalKeysSwitch, runnerproto.FeatureStorageReport}
+var agentFeatures = []string{runnerproto.FeatureLocalKeysSwitch, runnerproto.FeatureStorageReport, runnerproto.FeatureTestConnection}
 
 // hostReport is the part of the report that can change while the agent runs
 // without a restart: the storage and the keys kept on the host.

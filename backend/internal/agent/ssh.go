@@ -488,11 +488,18 @@ func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.
 	if err != nil {
 		return nil, err
 	}
+	// The handshake does not read ctx: a host that accepts the connection and
+	// never speaks would hold it for ever. Bounded by ctx's deadline when it
+	// has one (a connection test's, a job's timeout), and cleared after.
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		conn.Close()
 		return nil, err
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
 }
 

@@ -76,6 +76,11 @@ type Config struct {
 	// precedence over KeyDir. Parsed from a "NAME=path,NAME2=path2" string.
 	KeyMap map[string]string
 
+	// ConnectionTestTimeout bounds a connection test's login attempt (2.5.7
+	// RK-8). Zero is 30 seconds, well inside the server's minute. Not a flag:
+	// tests shorten it.
+	ConnectionTestTimeout time.Duration
+
 	// localKeysOff is a per-run config with "Allow keys kept on this runner"
 	// off (2.5.7 RK-11, withoutLocalKeys): KeyMap then holds only the keys
 	// delivered for the run, and offKeyMap/offKeyDir the runner's own, kept

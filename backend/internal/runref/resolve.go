@@ -149,6 +149,20 @@ type Resolver struct {
 	log *slog.Logger
 }
 
+// KeyMaterialByID is a stored or external key's private material, by row
+// (2.5.7 RK-8, a connection test's key, chosen by id rather than resolved by
+// label), through the same secrets service a run's keys are read with.
+func (r *Resolver) KeyMaterialByID(ctx context.Context, id string) (string, error) {
+	m, found, err := sshkeys.ResolveMaterialByID(ctx, r.db, r.cfg, r.sec.Vault(), id)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("ssh credential %q not found", id)
+	}
+	return m, nil
+}
+
 // NewResolver builds a Resolver. sec must be the app's secrets.Service (already
 // wired with a real Vault client when Vault is configured) so vault-source rows
 // resolve through the same seam.

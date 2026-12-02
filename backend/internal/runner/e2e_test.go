@@ -201,6 +201,11 @@ func newE2EHarness(t *testing.T, sensitiveStdout string) *e2eHarness {
 		as.RequireRunner(http.HandlerFunc(svc.HandleRedeclare)))
 	mux.Handle("GET /api/v1/runs/{traceId}/manifest",
 		as.RequireRunner(http.HandlerFunc(svc.HandleGetManifest)))
+	// 2.5.7 RK-8: a connection test's material and answer.
+	mux.Handle("GET /api/v1/runners/{id}/connection-tests/{testId}/material",
+		as.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestMaterial)))
+	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/result",
+		as.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestResult)))
 	mux.Handle("POST /api/v1/runs/{traceId}/log",
 		as.RequireRunner(http.HandlerFunc(svc.HandleIngestLog)))
 

@@ -163,6 +163,8 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/runners/{id}/file-sightings":                        {clsAgent, "the runner's own bearer token"},
 	"POST /api/v1/runners/{id}/hostkeys":                              {clsAgent, "the runner's own bearer token"},
 	"POST /api/v1/runners/{id}/known-hosts":                           {clsAgent, "the runner's own bearer token"},
+	"POST /api/v1/runners/{id}/connection-tests":                      {clsObject, "requireRunnerAgency, agents only (2.5.7 RK-8)"},
+	"POST /api/v1/runners/{id}/connection-tests/{testId}/result":      {clsAgent, "the runner's own bearer token (2.5.7 RK-8)"},
 	"POST /api/v1/runners/{id}/redeclare":                             {clsAgent, "the runner's own bearer token"},
 	"POST /api/v1/runners/{id}/placement":                             {clsObject, "requireRunnerOwner — a restore reaches only the owner agency's scope bindings (MA-32)"},
 	"POST /api/v1/runners/{id}/placement/dismiss":                     {clsObject, "the same gate as accepting the placement"},

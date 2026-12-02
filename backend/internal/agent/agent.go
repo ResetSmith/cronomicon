@@ -671,6 +671,9 @@ func (a *Agent) handleControl(ctx context.Context, control []runnerproto.PollCon
 			a.handleUntrustHosts(c.Entries)
 		case "trust-hosts":
 			a.handleTrustHosts(c.Entries)
+		case "test-connection":
+			// 2.5.7 RK-8: an id only; the material is fetched by the handler.
+			go a.handleConnectionTest(a.outlivingPoll(ctx), c.TestID) //nolint:contextcheck // deliberate: see outlivingPoll
 		case "known-hosts-report":
 			// The server sends this AFTER any untrust/trust ops in the same
 			// poll, and those two are applied synchronously above, so the file

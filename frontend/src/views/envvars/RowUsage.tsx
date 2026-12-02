@@ -28,6 +28,7 @@ const VIA: Record<string, string> = {
   connect_as: "connect-as",
   host_auth: "host connection",
   bastion_auth: "bastion connection",
+  test: "connection test",
 };
 
 const RELATION: Record<string, string | undefined> = {
@@ -182,11 +183,20 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
               {u.recent.map((r) => (
                 <li key={`${r.traceId}:${r.via}`}>
                   <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtDate(r.at)}</span>{" "}
-                  <Link to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName || r.traceId}</Link>
+                  {r.via === "test" ? (
+                    // 2.5.7 RK-8: a connection test, not a run — History knows no such trace.
+                    <span>
+                      Connection test{r.testedBy ? ` by ${r.testedBy}` : ""} on <Link to="/runners">{r.runnerName || "a runner"}</Link>
+                      {r.testResult ? ` — ${r.testResult.replace(/_/g, " ")}` : ""}
+                    </span>
+                  ) : (
+                    <Link to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName || r.traceId}</Link>
+                  )}
                   <span style={{ color: c.textMuted }}>
                     {" "}
                     ({VIA[r.via] ?? r.via}
-                    {r.runnerName ? `, on ${r.runnerName}` : ""})
+                    {r.runnerName && r.via !== "test" ? `, on ${r.runnerName}` : ""}
+                    {r.scope ? `, scope ${r.scope}` : ""})
                   </span>
                 </li>
               ))}

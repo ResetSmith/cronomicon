@@ -76,6 +76,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/runners/registration-tokens":            {"one-agency", ""},
 	"/api/v1/runners/{id}/host-keys":                 {"one-agency", ""},
 	"/api/v1/runners/{id}/keys":                      {"one-agency", ""},
+	"/api/v1/runners/{id}/connection-tests/{testId}": {"one-agency", ""}, // 2.5.7 RK-8, the runner's managers
 	"/api/v1/runners/{id}/host-keys/pending":         {"one-agency", ""},
 	"/api/v1/runs":                                   {"one-agency", ""},
 	"/api/v1/runs/{traceId}":                         {"one-agency", ""},
@@ -160,8 +161,9 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/auth/dev-login": {"public", ""},
 
 	// ── runner ──
-	"/api/v1/runners/{id}/poll":       {"runner", ""},
-	"/api/v1/runs/{traceId}/manifest": {"runner", ""},
+	"/api/v1/runners/{id}/poll":                               {"runner", ""},
+	"/api/v1/runs/{traceId}/manifest":                         {"runner", ""},
+	"/api/v1/runners/{id}/connection-tests/{testId}/material": {"runner", ""}, // 2.5.7 RK-8
 }
 
 // routeRegistration is a GET registration on the mux: its pattern is the

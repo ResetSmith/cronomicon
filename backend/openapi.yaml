@@ -7420,6 +7420,142 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
 
+  /runners/{id}/connection-tests:
+    post:
+      tags: [Runners]
+      operationId: requestConnectionTest
+      summary: Ask an agent to log in to a host with a key (v2.5.7)
+      description: |
+        v2.5.7 (RK-8). The agent logs in to the host, as a run's target is
+        resolved (the runner's agency's own host record of that name, or the
+        scope's host when `scope` is given), with the key, through the same
+        known_hosts and bastion hop a run uses, runs nothing, and answers:
+        `connected`, `host_key_untrusted`, `auth_refused`, `unreachable` or
+        `timed_out`. The poll hands the agent the test's id only; it fetches
+        the host and the key itself, once, and that handover is recorded in
+        the key's uses (`via: test`) and the change log (`connection test`).
+        The agent hears of the test on its next poll, which for an idle agent
+        can be a minute away; a test no poll picks up within two minutes, or
+        not answered within a minute of the poll that did, is `timed_out`. One
+        runner has one test in flight (409 `test_in_flight`).
+
+        `configureApp` on the runner's owner; agents only (422 `local_runner`:
+        the server tests a host record itself, `POST /ssh/hosts/{hostId}/test`).
+        The key must be the runner's agency's (422 `unknown_credential`) and one
+        it may hold (422 `key_not_assigned`); the runner must be allowed to
+        receive secrets (409 `secret_injection_not_allowed`), the installation
+        must hand them out (409 `secrets_injection_disabled`), and the agent
+        must have the `test-connection` feature (409 `runner_feature_missing`:
+        upgrade it). An unknown host, or one not of the scope, is 422
+        `unknown_host`. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/runnerId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credentialId, host]
+              properties:
+                credentialId: { type: string }
+                host: { type: string, description: A host record's name. }
+                scope: { type: string, description: "Take the host from this scope of the runner's agency; absent: a host record the agency wrote by hand." }
+                user: { type: string, description: Log in as this user instead of the record's. }
+      responses:
+        '202':
+          description: Asked; the agent hears of it on its next poll.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionTest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /runners/{id}/connection-tests/{testId}:
+    get:
+      tags: [Runners]
+      operationId: getConnectionTest
+      summary: A connection test and its answer (v2.5.7)
+      description: |
+        v2.5.7 (RK-8). Read by the runner's managers (`configureApp` on its
+        owner). A test no poll picked up within two minutes, or not answered
+        within a minute of being picked up, reads `timed_out`, with how far it
+        got in `detail`.
+      parameters:
+        - { $ref: '#/components/parameters/runnerId' }
+        - { name: testId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The test.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionTest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /runners/{id}/connection-tests/{testId}/material:
+    get:
+      tags: [Runners]
+      operationId: getConnectionTestMaterial
+      summary: An agent fetches its connection test's host and key, once (runner-only, v2.5.7)
+      description: |
+        v2.5.7 (RK-8, protocol 15). The runner the test is for, with its own
+        key, after the poll handed it the id. Everything the request checked
+        is checked again here (the installation's switch, the runner's flag,
+        the key's assignment); a refusal ends the test `refused` (409 with the
+        reason). Handed over once (409 `test_not_available` after). The key
+        is the one place this route carries material; its use and the change
+        log are written in the same transaction, before it is sent.
+      security:
+        - runnerBearer: []
+      parameters:
+        - { $ref: '#/components/parameters/runnerId' }
+        - { name: testId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The host, as a manifest's target, and the key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [testId, target, key]
+                properties:
+                  testId: { type: string }
+                  target: { $ref: '#/components/schemas/ManifestTarget' }
+                  key: { $ref: '#/components/schemas/ManifestKey' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /runners/{id}/connection-tests/{testId}/result:
+    post:
+      tags: [Runners]
+      operationId: postConnectionTestResult
+      summary: An agent answers its connection test (runner-only, v2.5.7)
+      description: |
+        v2.5.7 (RK-8, protocol 15). Taken once, for a test whose material was
+        handed over, within a minute of the poll that told the agent (409
+        `test_closed` otherwise).
+        `detail` is kept to 500 characters.
+      security:
+        - runnerBearer: []
+      parameters:
+        - { $ref: '#/components/parameters/runnerId' }
+        - { name: testId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [result]
+              properties:
+                result: { type: string, enum: [connected, host_key_untrusted, auth_refused, unreachable, timed_out] }
+                detail: { type: string }
+      responses:
+        '204': { description: Taken. }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /runners/{id}/keys:
     get:
       tags: [Runners]
@@ -14225,9 +14361,10 @@ components:
               items: { type: string }
               readOnly: true
               description: |
-                v2.5.7: the abilities the agent declared (protocol 15), e.g.
-                `storage-report`, `local-keys-switch`. Nothing is gated on them
-                in v2.5.7. Absent for none.
+                v2.5.7: the abilities the agent declared (protocol 15):
+                `storage-report`, `local-keys-switch`, `test-connection`. A
+                connection test asks for `test-connection` (409
+                `runner_feature_missing`). Absent for none.
             inventory:
               type: string
               enum: [cronomicon, local]
@@ -14362,6 +14499,34 @@ components:
                 ack). settingsVersion > settingsAckedVersion ⇒ a change is still
                 propagating (pending-ack).
         - $ref: '#/components/schemas/AuditFields'
+
+    ConnectionTest:
+      type: object
+      description: v2.5.7 (RK-8). An agent's login attempt to one host with one key.
+      required: [id, runnerId, runnerName, credentialId, credentialLabel, host, status, requestedBy, requestedAt]
+      properties:
+        id: { type: string }
+        runnerId: { type: string }
+        runnerName: { type: string }
+        credentialId: { type: string }
+        credentialLabel: { type: string }
+        scope: { type: string }
+        host: { type: string }
+        user: { type: string }
+        status:
+          type: string
+          enum: [queued, delivered, handed, refused, connected, host_key_untrusted, auth_refused, unreachable, timed_out]
+          description: |
+            `queued` until the agent's next poll, `delivered` once it was told,
+            `handed` once it has the key; then its answer, `refused` when the
+            server would not hand the key over, or `timed_out` (no poll within
+            two minutes, or no answer within a minute of one).
+        detail: { type: string }
+        requestedBy: { type: string }
+        requestedAt: { type: string, format: date-time }
+        deliveredAt: { type: string, format: date-time }
+        handedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
 
     RunnerStorageSwitch:
       type: object
@@ -15171,7 +15336,7 @@ components:
             properties:
               op:
                 type: string
-                enum: [kill, drain, re-register, keyscan, trust-hosts, untrust-hosts, known-hosts-report]
+                enum: [kill, drain, re-register, keyscan, trust-hosts, untrust-hosts, known-hosts-report, test-connection]
                 description: |
                   re-register (added in protocol v4): the agent must re-declare
                   its current local config in place via
@@ -15187,6 +15352,10 @@ components:
                   POST /runners/{runnerId}/known-hosts. The server sends
                   untrust-hosts before trust-hosts and the report last, and the
                   agent applies ops in order.
+                  test-connection (added in protocol v15, v2.5.7): a connection
+                  test's id (`testId`) only; the agent fetches its host and key
+                  from GET /runners/{runnerId}/connection-tests/{testId}/material
+                  and answers on …/result.
               traceId:
                 type: [string, 'null']
                 format: uuid
@@ -15199,6 +15368,9 @@ components:
                 type: array
                 items: { type: string }
                 description: known_hosts lines to append (trust-hosts op, v5) or remove (untrust-hosts op, v14).
+              testId:
+                type: string
+                description: The connection test (test-connection op, v15).
         pollAfterMs:
           type: integer
           description: Suggested delay before the next poll.
@@ -16520,10 +16692,21 @@ components:
             properties:
               at: { type: string, format: date-time }
               traceId: { type: string }
-              via: { type: string, enum: [binding, become, override, connect_as, host_auth, bastion_auth] }
+              via:
+                type: string
+                enum: [binding, become, override, connect_as, host_auth, bastion_auth, test]
+                description: |
+                  How the run came to carry it; `test` (v2.5.7) is a connection
+                  test, not a run: its `traceId` is `test:<id>`, which History
+                  does not know, and `testedBy`/`testResult` say who asked and
+                  how it ended.
               jobUid: { type: string }
               jobName: { type: string }
               runnerName: { type: string }
+              runnerId: { type: string }
+              scope: { type: string, description: "v2.5.7: the run's scope when it used the row (a test's, when its host was taken from one). Absent on a use from before v2.5.7." }
+              testedBy: { type: string, description: v2.5.7, a connection test's — who asked for it. }
+              testResult: { type: string, description: "v2.5.7, a connection test's — its status (`connected`, `host_key_untrusted`, `auth_refused`, `unreachable`, `timed_out`, `refused`, or still open)." }
         changes:
           type: array
           description: The latest 100 change-log rows about it, newest first (a run's injection is in `recent`).
