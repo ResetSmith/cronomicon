@@ -156,6 +156,19 @@ import (
 // That is the worst case the rule has (every run names a restricted key it must
 // resolve), and it is still below the 1,320,000 a claim cost before RK2.
 //
+// RK5 RE-MEASUREMENT (2.5.7, af435f3: the Ansible Vault password counted as
+// material and as a file, two more keyed arms on jobs in each fragment, as the
+// become password has). Same machine, -benchtime 3s, three runs each:
+//
+//	  BenchmarkClaimStatement (runs that bind nothing)           ~906,000 ns/op   (RK2: 810,000)
+//	  BenchmarkClaimStatementWithBindings (filled tables)      ~1,190,000 ns/op   (RK2: 1,230,000)
+//
+// The empty-table figure is above RK2's 810,000, but not because of the arms:
+// the same statement with them taken out measured 906,000 to 1,011,000 in the
+// same session, so the difference is the machine on the day. The filled case
+// is within its noise of RK2's. Both stay below the 1,320,000 of a claim
+// before RK2.
+//
 //	go test ./internal/runner/ -run '^$' -bench BenchmarkClaimPredicate -benchtime 300x
 //	go test ./internal/runner/ -run '^$' -bench 'BenchmarkClaimStatement$' -benchtime 300x
 

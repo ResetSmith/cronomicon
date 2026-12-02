@@ -11651,13 +11651,14 @@ export interface components {
                 at: string;
                 traceId: string;
                 /**
-                 * @description How the run came to carry it; `test` (v2.5.7) is a connection
+                 * @description How the run came to carry it (`vault_password`, v2.5.7: the
+                 *     job's Ansible Vault password); `test` (v2.5.7) is a connection
                  *     test, not a run: its `traceId` is `test:<id>`, which History
                  *     does not know, and `testedBy`/`testResult` say who asked and
                  *     how it ended.
                  * @enum {string}
                  */
-                via: "binding" | "become" | "override" | "connect_as" | "host_auth" | "bastion_auth" | "test";
+                via: "binding" | "become" | "override" | "connect_as" | "host_auth" | "bastion_auth" | "test" | "vault_password";
                 jobUid?: string;
                 jobName?: string;
                 runnerName?: string;

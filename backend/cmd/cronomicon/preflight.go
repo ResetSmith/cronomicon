@@ -117,7 +117,7 @@ key. Read-only; safe to run against a live database.`)
 	case schema >= firstSchema257:
 		fmt.Println("Cronomicon 2.5.7 — this database is already on the 2.5.7 schema.")
 		fmt.Println("What the upgrade found is in the app under Notices.")
-	case schema < firstSchema230:
+	case schema < preflight.MinSchema257:
 		fmt.Println("Cronomicon 2.5.7 — not reported: upgrade to 2.5.6 first, then run `cronomicon preflight` again.")
 	default:
 		rep257, err := preflight.Build257(ctx, pool, schema)
@@ -125,7 +125,11 @@ key. Read-only; safe to run against a live database.`)
 			fmt.Fprintln(os.Stderr, "preflight:", err)
 			return 1
 		}
-		rep257.Write(os.Stdout)
+		var injectionOn *bool
+		if cfgErr == nil {
+			injectionOn = &cfg.SecretsInjectionEnabled
+		}
+		rep257.Write(os.Stdout, injectionOn)
 	}
 	if !rep.HasGlobalAdmin() {
 		return 3

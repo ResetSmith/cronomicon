@@ -26,12 +26,25 @@ type Report257 struct {
 	// have named its password yet.
 	NamesStored bool
 	// JobsWithoutPassword are the Ansible jobs that require `vault` and name no
-	// password: exactly the ones that will fail.
+	// password: each run fails. (Not the only ones: a job that names one also
+	// needs the injection switch, a flagged agent and the secret; below.)
 	JobsWithoutPassword []AgencyJob
 	// RunnersWithVaultFile are the agents still advertising `vault`: a
 	// runner-local password file, which 2.5.7 ignores.
 	RunnersWithVaultFile []AgencyRunner
+	// AgenciesWithNoFlaggedAgent are the agencies with Ansible Vault jobs and no
+	// agent allowed to receive secrets (allow_secret_injection): the password is
+	// delivered material from 2.5.7, and an agent that only ever used its own
+	// file never needed the flag. Their Vault runs wait until one is flagged.
+	AgenciesWithNoFlaggedAgent []string
+	// MissingSecrets are named passwords no secret of the job's agency (or of
+	// the built-in agency) holds: those runs fail at their manifest.
+	MissingSecrets []AgencyJob // Job is "job: secret"
 }
+
+// MinSchema257 is the oldest schema the section reads: jobs.owner_agency is
+// 1400's (2.4.0).
+const MinSchema257 = 1400
 
 // schemaVaultNames is 2.5.6's migration that stores the names.
 const schemaVaultNames = 1730
@@ -64,6 +77,45 @@ func Build257(ctx context.Context, db *sql.DB, schema int) (Report257, error) {
 	if err := rows.Err(); err != nil {
 		return rep, err
 	}
+	// Jobs that use Ansible Vault at all: require `vault`, or name a password.
+	vaultJob := `j.run_type = 'ansible' AND j.deleted_at IS NULL
+		AND (EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(j.requires_json) THEN j.requires_json ELSE '[]' END) r
+		              WHERE r.value = 'vault')`
+	if rep.NamesStored {
+		vaultJob += ` OR COALESCE(j.vault_passwords_json, '[]') NOT IN ('', '[]')`
+	}
+	vaultJob += `)`
+	if rep.AgenciesWithNoFlaggedAgent, err = names(ctx, db, `
+		SELECT DISTINCT COALESCE(a.name, j.owner_agency) FROM jobs j LEFT JOIN agencies a ON a.id = j.owner_agency
+		 WHERE `+vaultJob+`
+		   AND NOT EXISTS (SELECT 1 FROM runners rn WHERE rn.kind <> 'server' AND rn.owner_agency = j.owner_agency
+		                    AND rn.allow_secret_injection = 1)
+		 ORDER BY 1`); err != nil {
+		return rep, fmt.Errorf("read flagged agents: %w", err)
+	}
+	if rep.NamesStored {
+		mrows, err := db.QueryContext(ctx, `
+			SELECT COALESCE(a.name, j.owner_agency, ''), j.name || ': ' || json_extract(p.value, '$.secret')
+			  FROM jobs j JOIN json_each(CASE WHEN json_valid(j.vault_passwords_json) THEN j.vault_passwords_json ELSE '[]' END) p
+			  LEFT JOIN agencies a ON a.id = j.owner_agency
+			 WHERE j.run_type = 'ansible' AND j.deleted_at IS NULL
+			   AND NOT EXISTS (SELECT 1 FROM secrets sc WHERE sc.key = json_extract(p.value, '$.secret')
+			                    AND COALESCE(sc.owner_agency, 'global') IN (j.owner_agency, 'global'))
+			 ORDER BY 1, 2`)
+		if err != nil {
+			return rep, fmt.Errorf("read named secrets: %w", err)
+		}
+		for mrows.Next() {
+			var j AgencyJob
+			if err := mrows.Scan(&j.Agency, &j.Job); err != nil {
+				mrows.Close()
+				return rep, err
+			}
+			rep.MissingSecrets = append(rep.MissingSecrets, j)
+		}
+		mrows.Close()
+	}
+
 	rows, err = db.QueryContext(ctx, `
 		SELECT COALESCE(a.name, r.owner_agency, ''), r.name FROM runners r LEFT JOIN agencies a ON a.id = r.owner_agency
 		 WHERE r.kind <> 'server'
@@ -84,8 +136,10 @@ func Build257(ctx context.Context, db *sql.DB, schema int) (Report257, error) {
 	return rep, rows.Err()
 }
 
-// Write prints the section.
-func (r Report257) Write(w io.Writer) {
+// Write prints the section. injectionOn is the server's
+// CRONOMICON_SECRETS_INJECTION as configured, nil when the configuration
+// could not be read.
+func (r Report257) Write(w io.Writer, injectionOn *bool) {
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }
 	p("Cronomicon 2.5.7 — the Ansible Vault password")
 	p("")
@@ -106,6 +160,34 @@ func (r Report257) Write(w io.Writer) {
 		}
 		for _, j := range r.JobsWithoutPassword {
 			p("     %s — %s", j.Agency, j.Job)
+		}
+	}
+	p("")
+	p("A job that names its password needs, from 2.5.7, what any run handed a secret needs:")
+	switch {
+	case injectionOn == nil:
+		p("  - the installation must hand secrets to runners (CRONOMICON_SECRETS_INJECTION); the configuration")
+		p("    could not be read here, so check it. With it off, every such run is refused.")
+	case !*injectionOn:
+		p("  !! CRONOMICON_SECRETS_INJECTION is off: every run of a job that names its Vault password is refused")
+		p("     until it is turned on.")
+	default:
+		p("  - the installation hands secrets to runners (CRONOMICON_SECRETS_INJECTION is on).")
+	}
+	if len(r.AgenciesWithNoFlaggedAgent) == 0 {
+		p("  - every agency with Ansible Vault jobs has an agent allowed to receive secrets.")
+	} else {
+		p("  !! These agencies have Ansible Vault jobs and no agent allowed to receive secrets (%d); their Vault runs", len(r.AgenciesWithNoFlaggedAgent))
+		p("     wait until one is allowed (Runners → the runner's row). An agent that used its own password file")
+		p("     never needed it:")
+		for _, a := range r.AgenciesWithNoFlaggedAgent {
+			p("       %s", a)
+		}
+	}
+	if len(r.MissingSecrets) > 0 {
+		p("  !! These jobs name a password that no secret of their agency holds (%d); their runs fail:", len(r.MissingSecrets))
+		for _, m := range r.MissingSecrets {
+			p("       %s — %s", m.Agency, m.Job)
 		}
 	}
 	p("")

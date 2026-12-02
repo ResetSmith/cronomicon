@@ -29,6 +29,7 @@ const VIA: Record<string, string> = {
   host_auth: "host connection",
   bastion_auth: "bastion connection",
   test: "connection test",
+  vault_password: "Ansible Vault password",
 };
 
 const RELATION: Record<string, string | undefined> = {

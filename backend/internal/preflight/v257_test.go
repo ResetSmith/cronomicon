@@ -35,6 +35,14 @@ func TestThe257SectionListsTheJobsThatWillFail(t *testing.T) {
 		`INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency, capabilities) VALUES
 		   ('r1', 'gto-vault', 'online', 't', 't', 'ag-gto', '["ansible","vault"]'),
 		   ('r2', 'gto-plain', 'online', 't', 't', 'ag-gto', '["ansible"]')`,
+		// TAX: a job that names its password, whose secret TAX does not have,
+		// and an agent allowed to receive secrets; GTO has none so allowed.
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-tax', 'TAX', 't')`,
+		`INSERT INTO jobs (name, source, run_type, scope, synced_at, owner_agency, requires_json, vault_passwords_json) VALUES
+		   ('tax-named', 'git', 'ansible', 's', 't', 'ag-tax', '[]', '[{"id":"","secret":"TAX_VP"},{"id":"prod","secret":"GTO_ONLY"}]')`,
+		`INSERT INTO secrets (id, key, source, created_at, owner_agency) VALUES ('s1', 'TAX_VP', 'stored', 't', 'ag-tax'), ('s2', 'GTO_ONLY', 'stored', 't', 'ag-gto'), ('s3', 'VP', 'stored', 't', 'ag-gto')`,
+		`INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency, capabilities, allow_secret_injection) VALUES
+		   ('r3', 'tax-1', 'online', 't', 't', 'ag-tax', '["ansible"]', 1)`,
 	} {
 		if _, err := pool.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -50,9 +58,17 @@ func TestThe257SectionListsTheJobsThatWillFail(t *testing.T) {
 	if len(rep.RunnersWithVaultFile) != 1 || rep.RunnersWithVaultFile[0].Runner != "gto-vault" {
 		t.Errorf("runners: %+v", rep.RunnersWithVaultFile)
 	}
+	if len(rep.AgenciesWithNoFlaggedAgent) != 1 || rep.AgenciesWithNoFlaggedAgent[0] != "GTO" {
+		t.Errorf("agencies with no flagged agent: %v, want GTO", rep.AgenciesWithNoFlaggedAgent)
+	}
+	if len(rep.MissingSecrets) != 1 || rep.MissingSecrets[0] != (AgencyJob{"TAX", "tax-named: GTO_ONLY"}) {
+		t.Errorf("missing secrets: %+v", rep.MissingSecrets)
+	}
 	var out bytes.Buffer
-	rep.Write(&out)
-	for _, want := range []string{"GTO — unnamed", "FAILS from its first run", "GTO — gto-vault", "protocol 15"} {
+	off := false
+	rep.Write(&out, &off)
+	for _, want := range []string{"GTO — unnamed", "FAILS from its first run", "GTO — gto-vault", "protocol 15",
+		"CRONOMICON_SECRETS_INJECTION is off", "no agent allowed to receive secrets", "TAX — tax-named: GTO_ONLY"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
 		}

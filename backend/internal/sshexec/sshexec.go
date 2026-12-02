@@ -621,6 +621,24 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 		return
 	}
 
+	// 2.5.7 RK-12 — a secret bound for FILE delivery that reached the local
+	// runner. Every producer refuses a shell run with one and the binding is
+	// refused when saved, so this is a run queued before either could see it.
+	// The local runner writes no files (its script runs on the target), and
+	// running without the secret would be a silent wrong run: it fails here,
+	// before connecting, as a key binding does.
+	if resolved != nil && len(resolved.Files) > 0 {
+		names := make([]string, 0, len(resolved.Files))
+		for _, f := range resolved.Files {
+			names = append(names, f.Reference)
+		}
+		sink.line("", "cronomicon: this run binds secret "+strings.Join(names, ", ")+
+			" to be delivered as a file, which only an Ansible or Terraform run on an agent can use (file_delivery_local_only); "+
+			"bind it as a value instead")
+		s.finalize(ctx, r, "failure", nil)
+		return
+	}
+
 	// No pin: the local runner runs a body, read at its repository's last
 	// synced commit. (It has never honoured a checkout pin: "Read, and not
 	// changed" in the plan's R5 record.)
