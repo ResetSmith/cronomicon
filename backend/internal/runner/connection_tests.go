@@ -289,8 +289,12 @@ func (s *Service) HandleGetConnectionTest(w http.ResponseWriter, r *http.Request
 // HandleConnectionTestMaterial hands an agent its test's host and key, once.
 // The agent's own key authenticates it, and only the runner the test is for
 // may ask. Everything the request checked is asked again here, where the key
-// leaves: the kill switch, the runner's flag and the key's assignment may have
-// changed since. A refusal closes the test (refused, with the reason).
+// leaves: the kill switch, the runner's flag, the key's owner and its
+// assignment may have changed since. A refusal closes the test (refused, with
+// the reason). The checks and the read of the key (a network call for a key
+// in an external store) come first; the handover itself, its use and its
+// change-log row are one short transaction after them, so a slow store never
+// holds the database's write lock.
 // GET /api/v1/runners/{id}/connection-tests/{testId}/material
 func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Request) {
 	runnerID := r.PathValue("id")
@@ -301,24 +305,20 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	testID := r.PathValue("testId")
 	ctx := r.Context()
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
-		return
-	}
-	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
-
-	var credID, label, owner, host, requestedBy, runnerName string
-	var scope, user, relation sql.NullString
-	err = tx.QueryRowContext(ctx, `
-		UPDATE runner_tests SET status = 'handed', handed_at = ?
-		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND delivered_at >= ?
-		RETURNING credential_id, credential_label, owner_agency, host, scope, login_user, requested_by, runner_name, actor_relation`,
-		now(), testID, runnerID, testCutoff()).
-		Scan(&credID, &label, &owner, &host, &scope, &user, &requestedBy, &runnerName, &relation)
-	if errors.Is(err, sql.ErrNoRows) {
+	notAvailable := func() {
 		httpx.Fail(w, http.StatusConflict, "test_not_available",
 			"this connection test is not waiting for its material: it was handed over already, has timed out, or is not this runner's")
+	}
+	var credID, label, owner, host, requestedBy, runnerName string
+	var scope, user, relation sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+		SELECT credential_id, credential_label, owner_agency, host, scope, login_user, requested_by, runner_name, actor_relation
+		  FROM runner_tests
+		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND delivered_at >= ?`,
+		testID, runnerID, testCutoff()).
+		Scan(&credID, &label, &owner, &host, &scope, &user, &requestedBy, &runnerName, &relation)
+	if errors.Is(err, sql.ErrNoRows) {
+		notAvailable()
 		return
 	}
 	if err != nil {
@@ -326,16 +326,21 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// refuse closes the test, if it is still the one read above.
 	refuse := func(code, why string) {
-		if _, err := tx.ExecContext(ctx, `UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ?`,
-			why, now(), testID); err != nil || tx.Commit() != nil {
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND status = 'delivered'`,
+			why, now(), testID); err != nil {
 			httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 			return
 		}
 		httpx.Fail(w, http.StatusConflict, code, why)
 	}
 	var allowInjection bool
-	if err := tx.QueryRowContext(ctx, `SELECT allow_secret_injection FROM runners WHERE id = ?`, runnerID).Scan(&allowInjection); err != nil {
+	var keyOwner sql.NullString
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT rn.allow_secret_injection, (SELECT COALESCE(owner_agency, '') FROM ssh_credentials WHERE id = ?)
+		  FROM runners rn WHERE rn.id = ?`, credID, runnerID).Scan(&allowInjection, &keyOwner); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
 	}
@@ -346,8 +351,11 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	case !allowInjection:
 		refuse("secret_injection_not_allowed", "this runner is no longer allowed to receive secrets and keys")
 		return
+	case !keyOwner.Valid || keyOwner.String != owner:
+		refuse("unknown_credential", "the SSH key "+label+" is no longer this runner's agency's")
+		return
 	}
-	may, err := execspec.RunnerMayHoldKey(ctx, tx, runnerID, credID)
+	may, err := execspec.RunnerMayHoldKey(ctx, s.db, runnerID, credID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
@@ -356,7 +364,6 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 		refuse("key_not_assigned", fmt.Sprintf("the SSH key %q is not assigned to this runner, so it is not handed to it", label))
 		return
 	}
-
 	targets, err := execspec.ResolveTargets(ctx, s.db, owner, scope.String, host, nil)
 	if err != nil || len(targets) != 1 || targets[0].ResolveErr != "" {
 		why := "the host " + host + " no longer resolves for this runner's agency"
@@ -373,8 +380,26 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// The use and the change log, in the handover's transaction: the key is
-	// not handed over unrecorded.
+	// The handover: the test moves to handed only if it is still the one read
+	// above, and its use and its change-log row go with it, or nothing does.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	res, err := tx.ExecContext(ctx, `
+		UPDATE runner_tests SET status = 'handed', handed_at = ?
+		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND delivered_at >= ?`,
+		now(), testID, runnerID, testCutoff())
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		notAvailable()
+		return
+	}
 	if err := runref.RecordTestUse(ctx, tx, runref.TestUse{
 		TestID: testID, CredentialID: credID, Label: label, Owner: owner,
 		RunnerID: runnerID, RunnerName: runnerName, Scope: scope.String,
@@ -387,9 +412,9 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	if scope.String != "" {
 		where += " (scope " + scope.String + ")"
 	}
-	auditCtx := auditlog.WithActorRelation(ctx, func(string) string { return relation.String })
 	// "id=<key>" first, as every change-log row about a key since 2.5.1, so the
 	// key's Usage view lists it.
+	auditCtx := auditlog.WithActorRelation(ctx, func(string) string { return relation.String })
 	if err := auditlog.WriteChangeLog(auditCtx, tx, owner, requestedBy, "SSH Keys", "connection test", label,
 		"id="+credID+" runner "+runnerName+" was handed the key to log in to "+where); err != nil {
 		s.log.Error("connection test: change log — withholding the key", "test_id", testID, "error", err)

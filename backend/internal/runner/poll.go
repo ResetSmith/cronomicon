@@ -317,7 +317,7 @@ func (s *Service) HandlePoll(w http.ResponseWriter, r *http.Request) {
 		var curStatus string
 		var resyncPending int
 		var hostKeyWork bool
-		if err := s.db.QueryRowContext(r.Context(), hostKeyWorkProbe, runnerID).
+		if err := s.db.QueryRowContext(r.Context(), hostKeyWorkProbe, runnerID, queueCutoff()).
 			Scan(&curStatus, &resyncPending, &hostKeyWork); err != nil {
 			// Runner vanished (deregistered/reaped) mid-poll: stop claiming.
 			break

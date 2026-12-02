@@ -538,7 +538,9 @@ func (s *Service) HandleResolveHostKey(w http.ResponseWriter, r *http.Request) {
 // hostKeyWorkProbe is the long-poll loop's per-iteration read of the runner row,
 // widened to say whether any host-key op is waiting for this runner: a scan
 // request, a report request, a key to deliver, or a key to take away; and,
-// from 2.5.7, a connection test (its partial index, migration 1760). It reads
+// from 2.5.7, a connection test young enough to be delivered (its partial
+// index, migration 1760; the cutoff is takeConnectionTests', ?2, so a stale
+// test does not have the held poll write on every pass for nothing). It reads
 // only; the take* functions do the consuming. The two ledger probes are written
 // to match the partial indexes of migration 1200 term for term, so each is an
 // index lookup that finds nothing on an idle runner however many keys it trusts.
@@ -552,8 +554,8 @@ const hostKeyWorkProbe = `
 	       OR EXISTS (SELECT 1 FROM host_key_ledger
 	                   WHERE runner_id = runners.id AND decision = 'approved'
 	                     AND superseded_at IS NOT NULL AND untrusted_at IS NULL)
-	       OR EXISTS (SELECT 1 FROM runner_tests WHERE runner_id = runners.id AND status = 'queued')
-	  FROM runners WHERE id = ?`
+	       OR EXISTS (SELECT 1 FROM runner_tests WHERE runner_id = runners.id AND status = 'queued' AND requested_at >= ?2)
+	  FROM runners WHERE id = ?1`
 
 // appendHostKeyControl appends any pending host-key ops for this runner to the
 // poll's control slice (deliver-once). Called at the top of the poll, and again

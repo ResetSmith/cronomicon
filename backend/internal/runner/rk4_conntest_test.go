@@ -122,6 +122,18 @@ func TestAConnectionTestsMaterialIsHandedOverOnce(t *testing.T) {
 	if code, _ := fetchMaterial(t, svc, "runner-other", "crn_run_other", ct.ID); code != http.StatusConflict {
 		t.Errorf("another runner fetched it: %d, want 409", code)
 	}
+	// A key moved to another agency after the request is not handed over (the
+	// key is unrestricted, so its assignment alone would not stop it).
+	mustExec(t, svc, `INSERT INTO agencies (id, name, created_at) VALUES ('ag-moved', 'Moved', ?)`, now())
+	mustExec(t, svc, `UPDATE ssh_credentials SET owner_agency = 'ag-moved' WHERE id = ?`, keyID)
+	if code, b := fetchMaterial(t, svc, runnerID, tok, ct.ID); code != http.StatusConflict || !strings.Contains(b, "unknown_credential") {
+		t.Errorf("a key moved away since the request: %d %s, want 409 unknown_credential", code, b)
+	}
+	mustExec(t, svc, `UPDATE ssh_credentials SET owner_agency = ? WHERE id = ?`, opsAgencyID, keyID)
+	_, ct, _ = requestTest(t, svc, runnerID, `{"credentialId":"`+keyID+`","host":"web01","user":"deployer"}`)
+	if ids := svc.takeConnectionTests(context.Background(), runnerID); len(ids) != 1 {
+		t.Fatalf("delivered %v", ids)
+	}
 	code, b := fetchMaterial(t, svc, runnerID, tok, ct.ID)
 	if code != http.StatusOK || !strings.Contains(b, "PEM-CONNTEST-MATERIAL") || !strings.Contains(b, `"user":"deployer"`) ||
 		!strings.Contains(b, `"authKeyEnvVar":"CRONOMICON_KEY_deploy_key"`) {
