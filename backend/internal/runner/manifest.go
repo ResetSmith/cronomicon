@@ -507,6 +507,20 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			"this run injects secrets but the assigned runner is not permitted to receive them")
 		return
 	}
+	// RK-10: the run's agency, or the installation, refuses runners without
+	// memory-backed storage. The claim gave the run to a runner that reported
+	// memory when it delivers files; the agent is told too, so a report gone
+	// stale since does not put a key on disk. Fail closed: an unreadable
+	// answer withholds the manifest.
+	var requireMemory bool
+	if hasSecrets {
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT `+execspec.RunRefusesDiskSQL("runs")+` FROM runs WHERE id = ?`, traceID).Scan(&requireMemory); err != nil {
+			s.log.Error("manifest: read the storage refusal — withholding manifest", "trace_id", traceID, "error", err)
+			httpx.Fail(w, http.StatusInternalServerError, "internal", "could not read the run's storage rule; manifest withheld")
+			return
+		}
+	}
 	// (The v6/v9 agent_too_old backstops — an old agent dropping Secrets/Keys or
 	// SecretFiles/BecomePasswordRef — went with the protocol floor; the
 	// `become-file` requirement token (RA-20a) remains the claim-time control.)
@@ -591,6 +605,8 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		Limit:             limit,
 		EnvPassthrough:    envPassthrough,
 		Checkout:          checkout,
+
+		RequireMemoryStorage: requireMemory,
 	}
 	httpx.JSON(w, http.StatusOK, manifest)
 }

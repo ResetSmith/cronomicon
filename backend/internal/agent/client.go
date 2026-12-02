@@ -291,6 +291,9 @@ func (c *Client) Poll(ctx context.Context, id Identity, configDigest string, set
 	if st.process != "" {
 		q.Set(runnerproto.PollParamProcess, st.process)
 	}
+	// The protocol this binary speaks (15): a row a server upgrade left at an
+	// older number is then answered with re-register, not refused.
+	q.Set(runnerproto.PollParamProtocol, strconv.Itoa(runnerproto.ProtocolVersion))
 	// Always present (even "0") so the server can tell a Phase-4 agent from an
 	// older one and only then include managed settings in the response.
 	q.Set("settingsVersion", strconv.Itoa(settingsVersion))

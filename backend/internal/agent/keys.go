@@ -27,13 +27,21 @@ import (
 // tree so a checkout/archive can't sweep it up); nothing but the PATH ever enters
 // the run env. The server redacts the material in logs (resolved.Redact), so a job
 // that cats the file has its bytes masked at ingest.
-func materializeKeys(keys []runnerproto.ManifestKey) (keyMap, keyEnv map[string]string, cleanup func(), err error) {
+//
+// requireMemory is the agency's refusal of runners without memory-backed
+// storage (2.5.7 RK-10): with it, nothing is written unless the directory is
+// memory (deliveryDir), and the error is a *storageRefusedError.
+func materializeKeys(keys []runnerproto.ManifestKey, requireMemory bool) (keyMap, keyEnv map[string]string, cleanup func(), err error) {
 	cleanup = func() {}
 	if len(keys) == 0 {
 		return nil, nil, cleanup, nil
 	}
 
-	dir, err := os.MkdirTemp(keyBaseDir(), "cronomicon-keys-")
+	base, err := deliveryDir(requireMemory)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	dir, err := os.MkdirTemp(base, "cronomicon-keys-")
 	if err != nil {
 		return nil, nil, cleanup, fmt.Errorf("create key dir: %w", err)
 	}

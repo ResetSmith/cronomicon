@@ -18,6 +18,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
+	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 )
 
 // Seed inserts demo data when the database is empty. It is a no-op when the
@@ -557,6 +558,7 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 		{"runner-linux-03", "draining", "Linux", `["bash","terraform"]`, 1, 5, 2 * minute, "", agencies[0].id},
 		{"runner-linux-04", "offline", "Linux", `["bash"]`, 0, 5, 3 * hour, "", agencies[1].id},
 	}
+	runnerIDs := map[string]string{}
 	for _, r := range runners {
 		var drain any
 		if r.status == "draining" {
@@ -573,9 +575,16 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 		}
 		// The one serve row is written by the trigger that reads the owner, as it
 		// is for a registering agent.
-		exec(`INSERT INTO runners (id, name, status, capabilities, load, last_seen_at, drain_deadline_at, registered_at, created_at, os, version, max_concurrent, toolchains, owner_agency)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1.4.0', ?, ?, ?)`,
-			rid, r.name, r.status, r.caps, r.load, ago(r.lastSeen), drain, ago(15*day), ago(15*day), r.os, r.maxConc, toolchains, owner)
+		// 2.5.7: at the current protocol, and reporting memory-backed storage,
+		// as an installed agent does (its unit gives it a tmpfs at /dev/shm). A
+		// real Windows agent reports disk; the demo's says memory so that a
+		// fresh demo starts with an empty inbox.
+		exec(`INSERT INTO runners (id, name, status, capabilities, load, last_seen_at, drain_deadline_at, registered_at, created_at, os, version, max_concurrent, toolchains, owner_agency,
+		                          protocol_version, secret_storage, features)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1.4.0', ?, ?, ?, ?, 'memory', ?)`,
+			rid, r.name, r.status, r.caps, r.load, ago(r.lastSeen), drain, ago(15*day), ago(15*day), r.os, r.maxConc, toolchains, owner,
+			runnerproto.ProtocolVersion, `["`+runnerproto.FeatureLocalKeysSwitch+`","`+runnerproto.FeatureStorageReport+`"]`)
+		runnerIDs[r.name] = rid
 	}
 
 	// ── Env vars ───────────────────────────────────────────────────────────────
@@ -677,6 +686,14 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 		dev, ago(16*day), dev, ago(4*day), agencies[1].id)
 	exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES (?, ?)`, sshCredID, agencies[0].id)
 	exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES (?, ?)`, stagingCredID, agencies[1].id)
+	// 2.5.7 (keys by runner): a key created from 2.5.7 on is restricted and
+	// reaches only the runners it is assigned to. Each demo key is its agency's
+	// main Linux runner's.
+	for _, a := range []struct{ cred, runner string }{{sshCredID, "runner-linux-01"}, {stagingCredID, "runner-linux-02"}} {
+		exec(`UPDATE ssh_credentials SET runner_restricted = 1 WHERE id = ?`, a.cred)
+		exec(`INSERT INTO runner_keys (credential_id, runner_id, runner_name, granted_by, granted_at) VALUES (?, ?, ?, ?, ?)`,
+			a.cred, runnerIDs[a.runner], a.runner, dev, ago(4*day))
+	}
 
 	// ── SSH bastions + hosts ───────────────────────────────────────────────────
 	// Seeded as 'verified' with a recent last_checked_at so the SSH Targets UI is

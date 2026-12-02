@@ -85,7 +85,7 @@ func validateAndNormalize(v runnerproto.PollSettingsValues) (string, error) {
 	// All-nil ⇒ no opinion; store NULL.
 	if v.MaxConcurrent == nil && v.SandboxMemoryMax == nil && v.SandboxCPUQuota == nil &&
 		v.SandboxTasksMax == nil && v.AllowCheckout == nil && v.CheckoutRepos == nil &&
-		len(v.CapabilityMask) == 0 && v.PollIntervalSeconds == nil {
+		len(v.CapabilityMask) == 0 && v.PollIntervalSeconds == nil && v.LocalKeys == nil {
 		return "", nil
 	}
 	b, err := json.Marshal(v)

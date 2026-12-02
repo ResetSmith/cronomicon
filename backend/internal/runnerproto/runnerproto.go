@@ -170,7 +170,22 @@ import (
 //	      is one an agent of this build never meets: the upgrade command moves
 //	      the agents after the server, and the agent drops an assignment it is
 //	      handed while stopping, as it always has.
-const ProtocolVersion = 14
+//	v15 — keys by runner (2.5.7 RK). The toolchains report becomes more than
+//	      display: secretStorage ("memory" | "disk", where the agent writes
+//	      delivered keys and secret files) is read by the claim, localKeys
+//	      lists the keys the agent keeps itself by fingerprint, and features
+//	      lists the abilities the agent has (Feature* below). A managed
+//	      setting, LocalKeys (false: use no key kept on this runner), and a
+//	      manifest field, RequireMemoryStorage (the run's agency, or the
+//	      installation, refuses runners without memory-backed storage). The
+//	      agent sends
+//	      PollParamProtocol on every poll, so a row a server upgrade left at an
+//	      older protocol is answered with re-register rather than 426 when the
+//	      agent itself is current. A real bump: an agent that dropped the two
+//	      fields would use a key it was told not to, or write to disk where
+//	      its agency forbids it. From 15 a new ABILITY is a feature name, not a
+//	      version; the version still moves for a change of wire shape.
+const ProtocolVersion = 15
 
 // Poll query params (2.3.2, and process in 2.5.0), beside configDigest and
 // settingsVersion.
@@ -203,7 +218,45 @@ const (
 	// closing the other's runs. Additive within v14, like the two above: an
 	// agent that sends none is treated as 2.3.2 treated every agent.
 	PollParamProcess = "process"
+	// PollParamProtocol ("protocol=<n>", 15) is the protocol the polling
+	// binary speaks. The floor is judged on the row, which only a register or
+	// redeclare writes, and an agent resumes its identity without either: so an
+	// agent upgraded with its server would be refused (426) on a row still at
+	// the old number, for ever. A poll that names a current protocol on such a
+	// row is answered with re-register instead, and the redeclare moves the row.
+	PollParamProtocol = "protocol"
 )
+
+// Features an agent declares in its toolchains report (15, RK-9). 2.5.7 gates
+// nothing on them: every agent that polls speaks 15. A later release adds an
+// ability by adding a name here and asking for it at the claim or a route.
+const (
+	FeatureStorageReport   = "storage-report"    // reports secretStorage (RK-10)
+	FeatureLocalKeysSwitch = "local-keys-switch" // honours PollSettingsValues.LocalKeys (RK-11)
+)
+
+// Where an agent writes delivered keys and secret files (RK-10): memory is a
+// tmpfs or ramfs, disk anything else. The server stores what the agent says,
+// and reads an agent that said nothing as disk.
+const (
+	StorageMemory = "memory"
+	StorageDisk   = "disk"
+)
+
+// LocalKey is one key the agent keeps on its own host (RK-11): from its
+// key-map, its key-dir or an environment variable holding a PEM. The name the
+// resolver matches, where it came from, and the public half's SHA-256
+// fingerprint ("unreadable" when the agent could not derive it, as for a
+// passphrase-protected key with no .pub beside it). Never a path or material.
+type LocalKey struct {
+	Name        string `json:"name"`
+	Source      string `json:"source"` // "key-map" | "key-dir" | "env"
+	Fingerprint string `json:"fingerprint"`
+}
+
+// LocalKeyUnreadable is LocalKey.Fingerprint for a key whose public half the
+// agent could not derive.
+const LocalKeyUnreadable = "unreadable"
 
 // BusyHeartbeat is the longest an agent holding a run waits between the
 // answer to one poll and its next (2.3.2). The server adds its own hold to
@@ -350,6 +403,10 @@ type PollSettingsValues struct {
 	// agent older than 2.3.2 drops the field and keeps its local interval.
 	// The server holds it within Min/MaxManagedPollIntervalSeconds.
 	PollIntervalSeconds *int `json:"pollIntervalSeconds,omitempty"`
+	// LocalKeys (15, RK-11) is "Allow keys kept on this runner": false makes
+	// the agent refuse its key-map, its key-dir and a PEM in its environment,
+	// so only delivered keys are used. Nil or true: allowed (question 230).
+	LocalKeys *bool `json:"localKeys,omitempty"`
 }
 
 // Bounds of a server-managed poll interval. The interval is how often a poll
@@ -516,6 +573,13 @@ type ManifestResponse struct {
 	// (RA-12, protocol v9). nil when none, keeping a file-free manifest wire-
 	// identical to v8.
 	SecretFiles []ManifestSecretFile `json:"secretFiles,omitempty"`
+	// RequireMemoryStorage (15, RK-10): the run's agency, or the installation,
+	// refuses runners without memory-backed storage. The claim already gave
+	// the run only to a runner that reported memory; the agent still writes
+	// Keys and SecretFiles to memory or not at all, so a report gone stale
+	// since does not put them on disk. Per run, not a managed setting: it is
+	// the run's agency's, and a runner placed before 2.3.0 may serve several.
+	RequireMemoryStorage bool `json:"requireMemoryStorage,omitempty"`
 	// BecomePasswordRef is the DERIVED REFERENCE (e.g. CRONOMICON_SECRET_BECOME_PASSWORD)
 	// whose materialized file path the agent passes to
 	// `ansible-playbook --become-password-file` (RA-12). Empty ⇒ no become password,

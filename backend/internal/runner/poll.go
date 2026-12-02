@@ -115,6 +115,20 @@ func (s *Service) HandlePoll(w http.ResponseWriter, r *http.Request) {
 	// declared nothing, and "declared nothing" is exactly what the register
 	// handler also refuses.
 	if protocolVersion < runnerproto.MinProtocolVersion {
+		// Unless the binary polling is current and only the row is old (15,
+		// runnerproto.PollParamProtocol): an agent upgraded with its server
+		// resumes its identity without registering, so nothing else would move
+		// the row. It is told to re-declare, which judges the protocol it
+		// declares and writes it; it is handed nothing else until then.
+		if p, err := strconv.Atoi(r.URL.Query().Get(runnerproto.PollParamProtocol)); err == nil && p >= runnerproto.MinProtocolVersion {
+			s.log.Info("runner row is at an older protocol than the agent polling — asking it to re-declare",
+				"runner_id", runnerID, "row", protocolVersion, "agent", p)
+			httpx.JSON(w, http.StatusOK, runnerproto.PollResponse{
+				Control:     []runnerproto.PollControl{{Op: "re-register"}},
+				PollAfterMs: 0,
+			})
+			return
+		}
 		httpx.Fail(w, http.StatusUpgradeRequired, "protocol_too_old",
 			fmt.Sprintf("runner speaks protocol version %d; this server requires %d — upgrade the cronomicon-runner binary and restart it (the runner keeps its identity; no deregistration needed)",
 				protocolVersion, runnerproto.MinProtocolVersion))

@@ -195,6 +195,10 @@ func newE2EHarness(t *testing.T, sensitiveStdout string) *e2eHarness {
 	// poll / manifest / log: real RequireRunner (bearer = the per-runner apiKey).
 	mux.Handle("GET /api/v1/runners/{id}/poll",
 		as.RequireRunner(http.HandlerFunc(svc.HandlePoll)))
+	// 2.5.7: a resumed agent re-declares at start (its report is read by the
+	// claim), and a current agent on an old row is told to.
+	mux.Handle("POST /api/v1/runners/{id}/redeclare",
+		as.RequireRunner(http.HandlerFunc(svc.HandleRedeclare)))
 	mux.Handle("GET /api/v1/runs/{traceId}/manifest",
 		as.RequireRunner(http.HandlerFunc(svc.HandleGetManifest)))
 	mux.Handle("POST /api/v1/runs/{traceId}/log",

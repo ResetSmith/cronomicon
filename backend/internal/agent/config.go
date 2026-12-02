@@ -76,6 +76,14 @@ type Config struct {
 	// precedence over KeyDir. Parsed from a "NAME=path,NAME2=path2" string.
 	KeyMap map[string]string
 
+	// localKeysOff is a per-run config with "Allow keys kept on this runner"
+	// off (2.5.7 RK-11, withoutLocalKeys): KeyMap then holds only the keys
+	// delivered for the run, and offKeyMap/offKeyDir the runner's own, kept
+	// only to say that a key was refused rather than missing.
+	localKeysOff bool
+	offKeyMap    map[string]string
+	offKeyDir    string
+
 	// KnownHostsFile is an optional OpenSSH known_hosts file used for strict
 	// host-key verification when the manifest does not pin a host key
 	// (documented onboarding mode). Empty ⇒ trust-on-first-use against this file

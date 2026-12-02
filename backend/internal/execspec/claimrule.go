@@ -245,9 +245,9 @@ func RunDeliversFileSQL(r string) string {
 	                WHERE json_extract(fr.value, '$.kind') = 'secret' AND json_extract(fr.value, '$.delivery') = 'file'))`
 }
 
-// runRefusesDiskSQL: the installation's override, or the run's agency's own
+// RunRefusesDiskSQL: the installation's override, or the run's agency's own
 // switch, refuses runners without memory-backed storage for this run.
-func runRefusesDiskSQL(r string) string {
+func RunRefusesDiskSQL(r string) string {
 	return `(COALESCE((SELECT value FROM settings WHERE key = '` + RefuseDiskStorageKey + `'), '') = 'true'
 	    OR EXISTS (SELECT 1 FROM agencies da WHERE da.id = ` + r + `.owner_agency AND da.refuse_disk_storage = 1))`
 }
@@ -260,7 +260,7 @@ func runRefusesDiskSQL(r string) string {
 func StorageRuleSQL(r, runnerID string) string {
 	return `(NOT EXISTS (SELECT 1 FROM runners sr WHERE sr.id = ` + runnerID + `
 	                       AND sr.kind <> 'server' AND COALESCE(sr.secret_storage, '') <> 'memory')
-	    OR NOT (` + runRefusesDiskSQL(r) + ` AND ` + RunDeliversFileSQL(r) + `))`
+	    OR NOT (` + RunRefusesDiskSQL(r) + ` AND ` + RunDeliversFileSQL(r) + `))`
 }
 
 // runNamesSQL is the run's agency NAMES as the resolver reads them
@@ -300,11 +300,33 @@ func keyMissingSQL(label, r, runnerID string) string {
 // restricted key the runner is not assigned. execspec.RunnerMayHoldKey is the
 // same question asked of one row at delivery.
 func AssignmentRuleSQL(r, runnerID string) string {
-	return `(NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+keyMissingSQL("ab.ref_name", r, runnerID)) + `
+	return noKeyNamedSQL(r, func(label string) string { return keyMissingSQL(label, r, runnerID) })
+}
+
+// noKeyNamedSQL: none of the keys the run names — a declared binding of its
+// job or script, a per-run reference, or connect-as — is one that missing
+// says is missing. The three ways a run names a key, written once.
+func noKeyNamedSQL(r string, missing func(label string) string) string {
+	return `(NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+missing("ab.ref_name")) + `
 	    AND NOT EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` ar
 	                     WHERE json_extract(ar.value, '$.kind') = 'key'
-	                       AND ` + keyMissingSQL("json_extract(ar.value, '$.name')", r, runnerID) + `)
-	    AND NOT (COALESCE(` + r + `.ssh_credential, '') <> '' AND ` + keyMissingSQL(r+".ssh_credential", r, runnerID) + `))`
+	                       AND ` + missing("json_extract(ar.value, '$.name')") + `)
+	    AND NOT (COALESCE(` + r + `.ssh_credential, '') <> '' AND ` + missing(r+".ssh_credential") + `))`
+}
+
+// RunNamesUnheldKeySQL: the run aliased r names the key aliased c (a binding,
+// a per-run reference or connect-as), its label resolves for the run to that
+// one key as the claim resolves it, and c is restricted and assigned to no
+// runner that exists. No runner can claim such a run (RK-7's notice,
+// key_unassigned_in_use). Selected as unassignedKeysReason selects.
+func RunNamesUnheldKeySQL(c, r string) string {
+	return c + `.runner_restricted = 1
+	   AND NOT EXISTS (SELECT 1 FROM runner_keys rk JOIN runners hr ON hr.id = rk.runner_id WHERE rk.credential_id = ` + c + `.id)
+	   AND ` + c + `.label IN (` + runBindingNamesSQL("ab", r, "ab.ref_kind = 'key'") + `
+	                    UNION SELECT json_extract(ar.value, '$.name') FROM ` + runReferencesSQL(r) + ` ar WHERE json_extract(ar.value, '$.kind') = 'key'
+	                    UNION SELECT ` + r + `.ssh_credential WHERE COALESCE(` + r + `.ssh_credential, '') <> '')
+	   AND ` + keyCandidateSQL(c, r) + `
+	   AND (SELECT COUNT(*) FROM ssh_credentials k2 WHERE k2.label = ` + c + `.label AND ` + keyCandidateSQL("k2", r) + `) = 1`
 }
 
 // DeliveryRuleSQL is the whole rule. With the injection kill switch off an

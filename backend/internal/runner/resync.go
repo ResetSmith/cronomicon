@@ -162,6 +162,7 @@ func (s *Service) HandleRedeclare(w http.ResponseWriter, r *http.Request) {
 	if len(req.Toolchains) > 0 && string(req.Toolchains) != "null" {
 		toolchainsVal = string(req.Toolchains)
 	}
+	storage, features := reportColumns(req.Toolchains) // RK-9
 	ts := now()
 
 	// The refreshed declared-config digest (Phase 5) — stored alongside the
@@ -177,10 +178,11 @@ func (s *Service) HandleRedeclare(w http.ResponseWriter, r *http.Request) {
 		UPDATE runners
 		SET name = ?, os = ?, capabilities = ?, max_concurrent = ?, version = ?,
 		    inventory = ?, toolchains = ?, protocol_version = ?, config_digest = ?,
-		    registered_at = ?, last_seen_at = ?, resync_requested = 0
+		    registered_at = ?, last_seen_at = ?, resync_requested = 0,
+		    secret_storage = ?, features = ?
 		WHERE id = ?`,
 		req.Name, req.OS, string(capsJSON), req.MaxConcurrent, req.Version,
-		req.Inventory, toolchainsVal, req.ProtocolVersion, configDigest, ts, ts, runnerID)
+		req.Inventory, toolchainsVal, req.ProtocolVersion, configDigest, ts, ts, storage, features, runnerID)
 	if err != nil {
 		s.log.Error("redeclare runner", "runner_id", runnerID, "error", err)
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
@@ -204,7 +206,7 @@ func (s *Service) HandleRedeclare(w http.ResponseWriter, r *http.Request) {
 		Actor:      "runner:" + runnerID,
 		Target:     "runner:" + req.Name,
 		RunnerName: req.Name,
-		Summary:    "re-declared configuration (resync)",
+		Summary:    "re-declared configuration",
 	})
 
 	var caps []string

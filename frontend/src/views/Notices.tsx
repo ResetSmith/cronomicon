@@ -72,6 +72,12 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   job_without_scope: { title: "Jobs built in the app have no scope", to: "/jobs", toLabel: "Jobs" },
   // 2.5.6 VP-4: Ansible Vault jobs that name no password, before 2.5.7 needs one.
   vault_password_unnamed: { title: "Ansible Vault jobs name no password", to: "/jobs", toLabel: "Jobs" },
+  // 2.5.7 RK3: keys by runner.
+  key_unrestricted: { title: "SSH keys can be handed to any of the agency's runners", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
+  key_unassigned_in_use: { title: "An SSH key in use is assigned to no runner", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
+  key_runner_gone: { title: "An SSH key is assigned to a runner that is gone", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
+  runner_storage_on_disk: { title: "A runner writes delivered keys and secret files to disk", to: "/runners", toLabel: "Runners" },
+  runner_local_keys: { title: "A runner keeps SSH keys of its own", to: "/runners", toLabel: "Runners" },
   // 2.5.3 (CA-17): one finding per kind of row Central still holds; its way
   // out is on the page of that kind (see HELD).
   central_holds_work: { title: "The administration still holds work that no longer runs" },

@@ -137,7 +137,7 @@ func TestClaimResolvesKeysAsTheResolverDoes(t *testing.T) {
 					wantPass = may
 				}
 				var gotPass bool
-				if err := svc.db.QueryRow(`SELECT `+rule+` FROM runs r WHERE r.id = 'run'`).Scan(&gotPass); err != nil {
+				if err := svc.db.QueryRow(`SELECT ` + rule + ` FROM runs r WHERE r.id = 'run'`).Scan(&gotPass); err != nil {
 					t.Fatalf("claim fragment: %v", err)
 				}
 				checked++

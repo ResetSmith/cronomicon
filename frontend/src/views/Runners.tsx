@@ -166,6 +166,8 @@ interface ManagedSettings {
   allowCheckout?: boolean;
   checkoutRepos?: string[];
   capabilityMask?: RunTypeName[];
+  // 2.5.7 RK-11, "Allow keys kept on this runner" (false: only delivered keys).
+  localKeys?: boolean;
 }
 
 // capabilityHint explains a NON-run-type capability token (RA-20d). Run types
@@ -2756,6 +2758,10 @@ function RunnerSettingsDrawer({
     if (checkout !== "inherit") body.allowCheckout = checkout === "on";
     if (repos.length) body.checkoutRepos = repos;
     if (mask.length) body.capabilityMask = mask;
+    // The PATCH replaces the whole set: a setting this drawer has no control
+    // for yet is sent back as it is, so a save does not clear it (2.5.7 RK-11;
+    // its switch arrives with the Runners view's keys section).
+    if (ms.localKeys != null) body.localKeys = ms.localKeys;
     return body;
   };
 

@@ -4055,6 +4055,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/runner-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether every agency refuses runners without memory-backed storage (v2.5.7)
+         * @description v2.5.7 (RK-10, question 233). The installation's override: when on,
+         *     every agency's runs are treated as its switch says "refuse", whatever
+         *     the agency set. A global administrator's.
+         */
+        get: operations["getInstallationRunnerStorage"];
+        /**
+         * Refuse runners without memory-backed storage for every agency (v2.5.7)
+         * @description v2.5.7 (RK-10, question 233). A global administrator's. On, it refuses
+         *     for every agency; off, each agency's own switch decides. Nothing
+         *     forces an agency to accept such runners. The field is required. A
+         *     change is in the installation's change log (`storage-refusal-set`).
+         *     CSRF required.
+         */
+        put: operations["setInstallationRunnerStorage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/git-allowed-hosts/outside": {
         parameters: {
             query?: never;
@@ -5008,6 +5038,41 @@ export interface paths {
          *     (`contact-set`). CSRF required.
          */
         put: operations["setAgencyContact"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/runner-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether an agency refuses runners without memory-backed storage (v2.5.7)
+         * @description v2.5.7 (RK-10). The agency's own switch, the installation's override,
+         *     and what holds for its runs (`effective`: either). Read by the agency's
+         *     people and by those who read every agency; 404 to anyone else.
+         */
+        get: operations["getAgencyRunnerStorage"];
+        /**
+         * Refuse runners without memory-backed storage for an agency's runs (v2.5.7)
+         * @description v2.5.7 (RK-10, question 233). "Refuse runners without memory-backed
+         *     storage": when on, a run of the agency that delivers an SSH key or a
+         *     secret file goes only to a runner that reports memory-backed storage
+         *     (`Runner.secretStorage`), and the agent writes them to memory or not at
+         *     all. A runner that reports disk, or has not reported, still takes the
+         *     agency's other runs. The agency's administrators (`configureApp` on
+         *     it) or a global administrator. The built-in administration agency runs
+         *     nothing and has no switch (422 `central_runs_nothing`). The field is
+         *     required. A change is in the agency's change log
+         *     (`storage-refusal-set`). CSRF required.
+         */
+        put: operations["setAgencyRunnerStorage"];
         post?: never;
         delete?: never;
         options?: never;
@@ -8920,6 +8985,35 @@ export interface components {
              *       administrators may delete it but not change it. Subject: the
              *       grant's id. Filed under the grant's agency. It clears when the
              *       group is listed or the grant is deleted.
+             *     - `key_unrestricted` — v2.5.7: an agency has SSH keys any of
+             *       its runners may be handed (every key from before v2.5.7, until
+             *       it is first assigned). One per agency with a count and the
+             *       labels (the first ten). A key still shared by several agencies
+             *       since before v2.3.0 is counted in one notice under the built-in
+             *       agency (subject `shared`): only a global administrator assigns
+             *       its runners. Subject: the agency's id. It clears when the agency
+             *       has none.
+             *     - `key_unassigned_in_use` — v2.5.7: a restricted key that no
+             *       runner that exists is assigned, and that is in use: a queued run
+             *       waits for it (no runner can take the run), the agency's jobs
+             *       bind it, or a host record or bastion logs in with it. A key's
+             *       assignments are removed when it moves to another agency and when
+             *       a runner changes owner; this is where that shows. One per
+             *       agency, naming the keys and why each is in use. Subject: the
+             *       agency's id.
+             *     - `key_runner_gone` — v2.5.7: a key is assigned to a runner that
+             *       no longer exists. The assignment is kept, so the key does not
+             *       reach the runner that took its place. One per agency. Subject:
+             *       the agency's id.
+             *     - `runner_storage_on_disk` — v2.5.7: an agent writes delivered
+             *       keys and secret files to disk, or has not said where (counted as
+             *       disk). The detail says when its agency refuses such runners.
+             *       Subject: the runner's id. Filed under its owner.
+             *     - `runner_local_keys` — v2.5.7: an agent keeps SSH keys of its own
+             *       (key-map, key-dir, environment), named with the stored key of
+             *       its agency each matches by fingerprint, and whether "Allow keys
+             *       kept on this runner" is off. Subject: the runner's id. Filed
+             *       under its owner.
              *     - `agency_vault_unreachable` — an agency's own Vault did not
              *       answer `sys/health` within three seconds, or answered that it
              *       cannot serve (sealed, not initialized) (v2.5.1, SG-28; the check
@@ -9571,10 +9665,40 @@ export interface components {
              *     key (names only, never paths or key material; R6). Reported by the
              *     agent at registration; null for a pre-Phase-4 agent, and keyNames
              *     is absent until the agent re-declares on a post-Phase-4 upgrade.
+             *
+             *     From protocol 15 (v2.5.7) the report also carries
+             *     `secretStorage` (`memory` | `disk`: where the agent writes
+             *     delivered keys and secret files), `localKeys` (the keys the
+             *     agent keeps on its host, each `{name, source, fingerprint}` with
+             *     `source` one of `key-map`, `key-dir`, `env`, and the public
+             *     half's SHA-256 fingerprint or `unreadable`; never a path or key
+             *     material) and `features` (the abilities the agent has). The
+             *     agent sends it when it registers, again when it starts on a
+             *     saved identity, and whenever its storage or kept keys change
+             *     (it looks every ten minutes). `secretStorage` and `features` are
+             *     also the row's own fields below.
              */
             readonly toolchains?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description v2.5.7: where the agent writes the SSH keys and secret files it
+             *     is delivered, as it last reported (`registeredAt` is when):
+             *     `memory` (a tmpfs or ramfs) or `disk`. Absent when it has not
+             *     reported, which the claim counts as disk, and on the local
+             *     runner, which writes none. When the run's agency, or the
+             *     installation, refuses runners without memory-backed storage
+             *     (`/agencies/{agencyId}/runner-storage`), a run that delivers a
+             *     key or a secret file goes only to a runner that says `memory`.
+             * @enum {string}
+             */
+            readonly secretStorage?: "memory" | "disk";
+            /**
+             * @description v2.5.7: the abilities the agent declared (protocol 15), e.g.
+             *     `storage-report`, `local-keys-switch`. Nothing is gated on them
+             *     in v2.5.7. Absent for none.
+             */
+            readonly features?: string[];
             /**
              * @description Per-runner inventory canonicality (D8). cronomicon — Cronomicon
              *     resolves targets into the manifest. local — the agent resolves
@@ -9693,6 +9817,18 @@ export interface components {
              */
             readonly settingsAckedVersion?: number;
         } & components["schemas"]["AuditFields"];
+        RunnerStorageSwitch: {
+            /** @description Refuse runners without memory-backed storage. */
+            refuseDiskStorage: boolean;
+        };
+        RunnerStorage: {
+            /** @description The agency's own switch. */
+            refuseDiskStorage: boolean;
+            /** @description The installation's override (a global administrator's). */
+            installationRefuses: boolean;
+            /** @description What holds for the agency's runs: either. */
+            effective: boolean;
+        };
         /**
          * @description Tri-state server-managed runner overrides (Phase 4). A present field
          *     overrides the agent's local (declared) value; an absent field means "no
@@ -9726,6 +9862,15 @@ export interface components {
              *     shown as degraded. An agent older than 2.3.2 ignores the field.
              */
             pollIntervalSeconds?: number;
+            /**
+             * @description v2.5.7, "Allow keys kept on this runner". `false`: the agent uses
+             *     no SSH key it keeps itself (its key-map, its key-dir, a PEM in its
+             *     environment) and only keys Cronomicon delivers; a run that needed
+             *     one ends with the reason `local_keys_disallowed`. Absent or `true`:
+             *     allowed. The keys the agent keeps are listed in its toolchains
+             *     report (`localKeys`) and by the `runner_local_keys` notice.
+             */
+            localKeys?: boolean;
         };
         /**
          * @description A scanned target host key awaiting operator approval (Phase 5, D4). The
@@ -10469,6 +10614,14 @@ export interface components {
              *     registered for lockstep log redaction before delivery.
              */
             keys?: components["schemas"]["ManifestKey"][];
+            /**
+             * @description Protocol 15 (v2.5.7): the run's agency, or the installation,
+             *     refuses runners without memory-backed storage. The agent writes
+             *     `keys` and secret files to memory-backed storage or not at all,
+             *     whatever it last reported, and a run it cannot write ends with the
+             *     reason `storage_refused`. Absent: false.
+             */
+            requireMemoryStorage?: boolean;
         };
         /**
          * @description Per-run advanced ansible options (protocol v8). Absent when the operator
@@ -16894,6 +17047,16 @@ export interface operations {
                  */
                 configDigest?: string;
                 /**
+                 * @description Protocol 15 (v2.5.7): the protocol the polling binary speaks, sent
+                 *     on every poll. The floor is judged on the runner's row, which only
+                 *     a registration or a redeclare writes, and an agent resumes its
+                 *     identity without either. So when the row is below the floor and
+                 *     this names a current protocol, the answer is 200 with the
+                 *     `re-register` control op and nothing else (no run), and the
+                 *     redeclare moves the row; otherwise it is 426 as before.
+                 */
+                protocol?: number;
+                /**
                  * @description The managed-settings version the agent has APPLIED (Phase 4). A
                  *     settings-capable agent always sends it (even 0); its presence is
                  *     how the server knows it may include the settings object in the
@@ -18490,6 +18653,58 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getInstallationRunnerStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The override. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorageSwitch"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setInstallationRunnerStorage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerStorageSwitch"];
+            };
+        };
+        responses: {
+            /** @description The override as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorageSwitch"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
         };
     };
     getGitAllowedHostsOutside: {
@@ -20171,6 +20386,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Agency"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getAgencyRunnerStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agency's rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setAgencyRunnerStorage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerStorageSwitch"];
+            };
+        };
+        responses: {
+            /** @description The agency's rule as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorage"];
                 };
             };
             401: components["responses"]["Unauthorized"];
