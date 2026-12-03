@@ -43,6 +43,8 @@ func TestThe257SectionListsTheJobsThatWillFail(t *testing.T) {
 		`INSERT INTO secrets (id, key, source, created_at, owner_agency) VALUES ('s1', 'TAX_VP', 'stored', 't', 'ag-tax'), ('s2', 'GTO_ONLY', 'stored', 't', 'ag-gto'), ('s3', 'VP', 'stored', 't', 'ag-gto')`,
 		`INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency, capabilities, allow_secret_injection) VALUES
 		   ('r3', 'tax-1', 'online', 't', 't', 'ag-tax', '["ansible"]', 1)`,
+		`INSERT INTO jobs (name, source, run_type, scope, synced_at, owner_agency, become_password_secret) VALUES
+		   ('tax-become', 'git', 'ansible', 's', 't', 'ag-tax', 'SUDO_PW')`,
 	} {
 		if _, err := pool.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -68,9 +70,17 @@ func TestThe257SectionListsTheJobsThatWillFail(t *testing.T) {
 	off := false
 	rep.Write(&out, &off)
 	for _, want := range []string{"GTO — unnamed", "FAILS from its first run", "GTO — gto-vault", "protocol 15",
-		"CRONOMICON_SECRETS_INJECTION is off", "no agent allowed to receive secrets", "TAX — tax-named: GTO_ONLY"} {
+		"CRONOMICON_SECRETS_INJECTION is off", "no agent allowed to receive secrets", "TAX — tax-named: GTO_ONLY",
+		"name a become password (1)", "TAX — tax-become"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
 		}
+	}
+	// RK-22: with the switch on, the become-password jobs change nothing and are not listed.
+	out.Reset()
+	on := true
+	rep.Write(&out, &on)
+	if strings.Contains(out.String(), "tax-become") {
+		t.Errorf("listed with the switch on:\n%s", out.String())
 	}
 }

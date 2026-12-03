@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
 // TestASecretFileAtTheRoutes: 2.5.7 RK-12 (question 232). A secret may be
@@ -93,6 +95,29 @@ func TestAShellRunsOwnSecretFileIsRefusedAtTheTrigger(t *testing.T) {
 	}
 	var n int
 	_ = pool.QueryRow(`SELECT COUNT(*) FROM runs WHERE job_name = 'deploy'`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d runs written", n)
+	}
+}
+
+// TestARunThatWouldStartWithoutItsPasswordIsRefusedAtTheTrigger: 2.5.7 RK-22
+// at the manual trigger. With the injection switch off, a job that names its
+// become password is 422 secrets_injection_disabled and writes no run.
+func TestARunThatWouldStartWithoutItsPasswordIsRefusedAtTheTrigger(t *testing.T) {
+	h, pool := secretRBACServer(t, map[string]string{"operator": "tax"})
+	if _, err := pool.Exec(`INSERT INTO jobs (name, source, run_type, scope, executor, enabled, become_password_secret) VALUES ('esc','git','ansible','tax','runner',1,'SUDO_PW')`); err != nil {
+		t.Fatal(err)
+	}
+	execspec.SetInjectionGateArmed(false)
+	t.Cleanup(func() { execspec.SetInjectionGateArmed(true) })
+	rec := reqAs(t, h, http.MethodPost, runPath(t, pool, "esc"), "sec-operators", "")
+	var e struct{ Code string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if rec.Code != http.StatusUnprocessableEntity || e.Code != "secrets_injection_disabled" {
+		t.Errorf("the switch off: %d %s", rec.Code, rec.Body.String())
+	}
+	var n int
+	_ = pool.QueryRow(`SELECT COUNT(*) FROM runs WHERE job_name = 'esc'`).Scan(&n)
 	if n != 0 {
 		t.Errorf("%d runs written", n)
 	}

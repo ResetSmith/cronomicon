@@ -452,8 +452,19 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(vaultPasswords) > 0 && !s.cfg.SecretsInjectionEnabled {
-		httpx.Fail(w, http.StatusConflict, "secrets_injection_disabled",
+		httpx.Fail(w, http.StatusConflict, runref.CodeSecretsInjectionOff,
 			"this job names its Ansible Vault password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
+		return
+	}
+	// 2.5.7 RK-22: the become password the same way. Until 2.5.7 the run
+	// started without it (no becomePasswordRef), and `become: true` then hung on
+	// a sudo prompt or escalated by whatever rule the target had, while the
+	// run's record said it used the job's password. Every producer refuses
+	// such a run (runref.KeyBindingsNeedAgent); this is the backstop for a run
+	// queued before the switch was turned off.
+	if bs := becomeSecretFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && !s.cfg.SecretsInjectionEnabled {
+		httpx.Fail(w, http.StatusConflict, runref.CodeSecretsInjectionOff,
+			"this job names its become password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
 		return
 	}
 

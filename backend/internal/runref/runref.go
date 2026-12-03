@@ -118,6 +118,10 @@ type Binding struct {
 	// run cannot use a file delivered to the runner (2.5.7 RK-12): its script
 	// runs on the target, where the runner's path means nothing. Never stored.
 	FileOnShell bool `json:"-"`
+	// InjectionOff marks a password the job names (become, Ansible Vault) that
+	// KeyBindingsNeedAgent refuses because the installation hands no secret to
+	// any runner (2.5.7 RK-22). Never stored.
+	InjectionOff bool `json:"-"`
 	// NotAssigned marks a key KeyBindingsNeedAgent refused because it is
 	// restricted and no agent the run could wait for is assigned it (2.5.7
 	// RK-7). Never stored or sent.

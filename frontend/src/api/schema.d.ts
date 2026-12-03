@@ -12693,6 +12693,14 @@ export interface operations {
              *     Scheduled, workflow, reaction and file-arrival fires of such a job
              *     record the same refusal as a skipped or failed run. Ansible and
              *     terraform runs are not refused: they wait for a capable agent.
+             *     `file_delivery_local_only` (v2.5.7) — a shell job, its script or a
+             *     `references` entry binds a secret delivered as a file, which only an
+             *     Ansible or Terraform run can use. `secrets_injection_disabled`
+             *     (v2.5.7) — the job names a become password or an Ansible Vault
+             *     password and this installation hands no secret to any runner
+             *     (`CRONOMICON_SECRETS_INJECTION` off): until v2.5.7 such a run started
+             *     without the password. Both are recorded by the other producers as a
+             *     skipped or failed run, as the key binding's refusal is.
              *     `repo_scope_mismatch` (v2.4.0) — the job comes from an AGENCY's
              *     repository and the run's effective scope does not belong to that
              *     agency: it is another agency's, Global's, no scope at all, or the

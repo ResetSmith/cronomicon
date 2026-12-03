@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
@@ -54,7 +55,19 @@ import (
 // and KeyBindingRefusal say so. The binding was refused when it was saved, but a
 // job's run type can change after (Git sync), and a run's own references are
 // judged only here.
+//
+// Since 2.5.7 (RK-22) it is also where a job that names a password it cannot be
+// given is refused: a become password or an Ansible Vault password while the
+// installation hands no secret to any runner (the injection kill switch off).
+// Such a run would start without the password it names; it is refused instead,
+// marked InjectionOff, before anything else is asked.
 func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner, perRun []Binding, runType, agency, scope string) ([]Binding, error) {
+	if !execspec.InjectionGateArmed() {
+		named, err := jobNamedPasswords(ctx, database, owners)
+		if err != nil || len(named) > 0 {
+			return named, err
+		}
+	}
 	if !execspec.SupportedRunType(runType) {
 		return nil, nil
 	}
@@ -206,6 +219,58 @@ const ReasonKeyBindingNeedsAgent = "Skipped: this job binds an SSH key, which on
 // serve the scope, and none is assigned the restricted key the job binds.
 const ReasonKeyNotAssigned = "Skipped: this job binds an SSH key that is restricted to the runners it is assigned to, and no agent that serves this job's scope is assigned it"
 
+// jobNamedPasswords is the become password and the Ansible Vault passwords the
+// owners' job names (RK-22), each as a file-delivered secret binding marked
+// InjectionOff; found as the manifest finds them (by uid, else by source and
+// name; the Vault passwords an Ansible job's only).
+func jobNamedPasswords(ctx context.Context, database *sql.DB, owners []Owner) ([]Binding, error) {
+	for _, o := range owners {
+		if o.Kind != "job" {
+			continue
+		}
+		src := o.Source
+		if src == "" {
+			src = "git"
+		}
+		var become, vault sql.NullString
+		var runType string
+		err := database.QueryRowContext(ctx, `
+			SELECT become_password_secret, vault_passwords_json, run_type FROM jobs
+			 WHERE CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
+			o.UID, o.UID, src, o.Name).Scan(&become, &vault, &runType)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var out []Binding
+		if become.String != "" {
+			out = append(out, Binding{Kind: KindSecret, Name: become.String, File: true, Origin: OriginBecome, InjectionOff: true})
+		}
+		if runType == "ansible" && vault.String != "" {
+			var vps []struct {
+				Secret string `json:"secret"`
+			}
+			_ = json.Unmarshal([]byte(vault.String), &vps)
+			for _, vp := range vps {
+				if vp.Secret != "" {
+					out = append(out, Binding{Kind: KindSecret, Name: vp.Secret, File: true, Origin: OriginVaultPassword, InjectionOff: true})
+				}
+			}
+		}
+		return out, nil
+	}
+	return nil, nil
+}
+
+// ReasonSecretsInjectionOff is the stored reason for RK-22's refusal.
+const ReasonSecretsInjectionOff = "Skipped: this job names a become or Ansible Vault password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION is off), so the run would start without it"
+
+// CodeSecretsInjectionOff is the API error code (422 at the triggers; 409 at
+// the manifest, the backstop) for the same refusal.
+const CodeSecretsInjectionOff = "secrets_injection_disabled"
+
 // ReasonFileDeliveryLocalOnly is the stored reason for RK-12's refusal: a
 // shell run bound to a secret delivered as a file.
 const ReasonFileDeliveryLocalOnly = "Skipped: this job binds a secret delivered as a file, which only an Ansible or Terraform run can use (a shell job's script runs on its target, not on the runner where the file is written)"
@@ -216,6 +281,9 @@ const CodeFileDeliveryLocalOnly = "file_delivery_local_only"
 
 // KeyBindingCode is the API error code for a KeyBindingsNeedAgent refusal.
 func KeyBindingCode(keys []Binding) string {
+	if len(keys) > 0 && keys[0].InjectionOff {
+		return CodeSecretsInjectionOff
+	}
 	if len(keys) > 0 && keys[0].FileOnShell {
 		return CodeFileDeliveryLocalOnly
 	}
@@ -231,6 +299,9 @@ func FileDeliveryRefusal(b Binding) string {
 
 // KeyBindingReason is the stored reason for a KeyBindingsNeedAgent refusal.
 func KeyBindingReason(keys []Binding) string {
+	if len(keys) > 0 && keys[0].InjectionOff {
+		return ReasonSecretsInjectionOff
+	}
 	if len(keys) > 0 && keys[0].FileOnShell {
 		return ReasonFileDeliveryLocalOnly
 	}
@@ -255,6 +326,14 @@ func KeyBindingRefusal(keys []Binding) string {
 	more := ""
 	if len(keys) > 1 {
 		more = " (and " + strconv.Itoa(len(keys)-1) + " more)"
+	}
+	if keys[0].InjectionOff {
+		what := "become password"
+		if keys[0].Origin == OriginVaultPassword {
+			what = "Ansible Vault password"
+		}
+		return "this job names its " + what + " (the secret " + keys[0].Name + "), and this installation hands no secret to any runner " +
+			"(CRONOMICON_SECRETS_INJECTION is off): the run would start without it. Turn secret delivery on, or remove the password from the job"
 	}
 	if keys[0].FileOnShell {
 		return FileDeliveryRefusal(keys[0])

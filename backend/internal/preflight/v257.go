@@ -40,6 +40,10 @@ type Report257 struct {
 	// MissingSecrets are named passwords no secret of the job's agency (or of
 	// the built-in agency) holds: those runs fail at their manifest.
 	MissingSecrets []AgencyJob // Job is "job: secret"
+	// BecomeJobs name a become password (RK-22). From 2.5.7 a run of one is
+	// refused while the installation hands no secret to any runner; until now
+	// it started without the password. Reported when the switch is off.
+	BecomeJobs []AgencyJob
 }
 
 // MinSchema257 is the oldest schema the section reads: jobs.owner_agency is
@@ -116,6 +120,23 @@ func Build257(ctx context.Context, db *sql.DB, schema int) (Report257, error) {
 		mrows.Close()
 	}
 
+	brows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(a.name, j.owner_agency, ''), j.name FROM jobs j LEFT JOIN agencies a ON a.id = j.owner_agency
+		 WHERE j.deleted_at IS NULL AND COALESCE(j.become_password_secret, '') <> ''
+		 ORDER BY 1, 2`)
+	if err != nil {
+		return rep, fmt.Errorf("read become passwords: %w", err)
+	}
+	for brows.Next() {
+		var j AgencyJob
+		if err := brows.Scan(&j.Agency, &j.Job); err != nil {
+			brows.Close()
+			return rep, err
+		}
+		rep.BecomeJobs = append(rep.BecomeJobs, j)
+	}
+	brows.Close()
+
 	rows, err = db.QueryContext(ctx, `
 		SELECT COALESCE(a.name, r.owner_agency, ''), r.name FROM runners r LEFT JOIN agencies a ON a.id = r.owner_agency
 		 WHERE r.kind <> 'server'
@@ -168,9 +189,11 @@ func (r Report257) Write(w io.Writer, injectionOn *bool) {
 	case injectionOn == nil:
 		p("  - the installation must hand secrets to runners (CRONOMICON_SECRETS_INJECTION); the configuration")
 		p("    could not be read here, so check it. With it off, every such run is refused.")
+		r.writeBecome(p, " if CRONOMICON_SECRETS_INJECTION is off")
 	case !*injectionOn:
 		p("  !! CRONOMICON_SECRETS_INJECTION is off: every run of a job that names its Vault password is refused")
 		p("     until it is turned on.")
+		r.writeBecome(p, "")
 	default:
 		p("  - the installation hands secrets to runners (CRONOMICON_SECRETS_INJECTION is on).")
 	}
@@ -202,5 +225,18 @@ func (r Report257) Write(w io.Writer, injectionOn *bool) {
 	p("delete the file from each host after the upgrade:")
 	for _, a := range r.RunnersWithVaultFile {
 		p("     %s — %s", a.Agency, a.Runner)
+	}
+}
+
+// writeBecome lists the become-password jobs whose runs 2.5.7 refuses while
+// the injection switch is off (RK-22).
+func (r Report257) writeBecome(p func(string, ...any), when string) {
+	if len(r.BecomeJobs) == 0 {
+		return
+	}
+	p("  !! These jobs name a become password (%d). Until 2.5.7 their runs started without it while secret", len(r.BecomeJobs))
+	p("     delivery was off; from 2.5.7 they are refused%s, until it is turned on or the job names none:", when)
+	for _, j := range r.BecomeJobs {
+		p("       %s — %s", j.Agency, j.Job)
 	}
 }
