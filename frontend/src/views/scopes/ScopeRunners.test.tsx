@@ -390,7 +390,7 @@ describe("RunsOn — the job detail's answer", () => {
     expect(shell.container.textContent).toBe("Any runner that serves its scope");
     // The finer print — the server may be that runner; a key binding makes it
     // an agent's only — is the tooltip's, since it is not true of every job.
-    expect(shell.container.querySelector("span")?.title).toMatch(/local runner \(this server\) where it is switched on and belongs to the agency.*binds an SSH key is taken by an agent only/);
+    expect(shell.container.querySelector("span")?.title).toMatch(/local runner \(this server\) where it is switched on and belongs to the agency.*binds an SSH key is taken by an agent only, and only by one that may be handed the key/);
     cleanup();
     const ansible = render(<RunsOn bound={[]} scope="dmz-web" runType="ansible" />);
     expect(ansible.container.textContent).toBe("Any agent that serves its scope");

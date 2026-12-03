@@ -49,7 +49,6 @@ function layout(instance?: string) {
     caCert: `${confDir}/ca.pem`,
     localInventory: `${confDir}/inventory.json`,
     checkoutTokenFile: `${confDir}/checkout-token`,
-    vaultPasswordFile: `${confDir}/vault-pass`,
   } as const;
 }
 // The container artifacts: a container is a machine of its own and has only
@@ -97,7 +96,6 @@ export interface ProvisionOptions {
   checkout: boolean;
   checkoutRepos?: string; // comma-separated clone URLs
   checkoutTokenFile?: string;
-  vaultPasswordFile?: string;
   sandboxMemoryMax?: string;
   sandboxCpuQuota?: string;
   sandboxTasksMax?: string;
@@ -211,9 +209,6 @@ export function generateRunnerEnv(exampleText: string, o: ProvisionOptions): str
     if (o.checkoutRepos) t = setVar(t, "CRONOMICON_RUNNER_CHECKOUT_REPOS", o.checkoutRepos);
     t = setVar(t, "CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE", o.checkoutTokenFile || DEST.checkoutTokenFile);
   }
-  if (o.vaultPasswordFile) {
-    t = setVar(t, "CRONOMICON_RUNNER_VAULT_PASSWORD_FILE", o.vaultPasswordFile);
-  }
   if (o.sandboxMemoryMax) t = setVar(t, "CRONOMICON_RUNNER_SANDBOX_MEMORY_MAX", o.sandboxMemoryMax);
   if (o.sandboxCpuQuota) t = setVar(t, "CRONOMICON_RUNNER_SANDBOX_CPU_QUOTA", o.sandboxCpuQuota);
   if (o.sandboxTasksMax) t = setVar(t, "CRONOMICON_RUNNER_SANDBOX_TASKS_MAX", o.sandboxTasksMax);
@@ -237,10 +232,10 @@ const LIMIT_INSTALL_FLAG = { memoryMax: "--memory-max", cpuQuota: "--cpu-quota",
 
 // provisionOneLiner emits the runner-install.sh invocation matching the same
 // choices, using the script's flags so the install completes in one pass. As of
-// Phase 3 that includes checkout + vault: --allow-checkout / --checkout-repos
-// carry the opt-in and allowlist, and --checkout-token-file / --vault-pass-file
-// install the secret files the operator staged (the bytes never transit the
-// server). Only sandbox caps + max jobs remain env-only (Phase 4 kills those).
+// Phase 3 that includes checkout: --allow-checkout / --checkout-repos carry the
+// opt-in and allowlist, and --checkout-token-file installs the token file the
+// operator staged (the bytes never transit the server). No Vault password file
+// since 2.5.7 (RK-21): a job names its password and each run is given it. Only sandbox caps + max jobs remain env-only (Phase 4 kills those).
 export function provisionOneLiner(o: ProvisionOptions): string {
   if (instanceInvalid(o.instance)) return INVALID_INSTANCE_COMMAND;
   if (limitsInvalid(o.limits)) return INVALID_LIMITS_COMMAND;
@@ -272,9 +267,8 @@ export function provisionOneLiner(o: ProvisionOptions): string {
   if (o.checkout) parts.push(`--allow-checkout`);
   if (o.checkoutRepos) parts.push(`--checkout-repos ${shellArg(o.checkoutRepos)}`);
   // The *-file flags take a SOURCE path on the installing host; the installer
-  // copies it to the install's config directory ({checkout-token,vault-pass}).
+  // copies it to the install's config directory (checkout-token).
   if (o.checkoutTokenFile) parts.push(`--checkout-token-file ${shellArg(o.checkoutTokenFile)}`);
-  if (o.vaultPasswordFile) parts.push(`--vault-pass-file ${shellArg(o.vaultPasswordFile)}`);
   return parts.join(" ");
 }
 
@@ -359,7 +353,6 @@ export function provisionDockerRun(o: ProvisionOptions, serverVersion?: string):
     if (o.checkoutRepos) env.push(`CRONOMICON_RUNNER_CHECKOUT_REPOS=${o.checkoutRepos}`);
     env.push(`CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE=${STATE_DIR}/checkout-token`);
   }
-  if (o.vaultPasswordFile) env.push(`CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=${STATE_DIR}/vault-pass`);
   if (o.sandboxMemoryMax) env.push(`CRONOMICON_RUNNER_SANDBOX_MEMORY_MAX=${o.sandboxMemoryMax}`);
   if (o.sandboxCpuQuota) env.push(`CRONOMICON_RUNNER_SANDBOX_CPU_QUOTA=${o.sandboxCpuQuota}`);
   if (o.sandboxTasksMax) env.push(`CRONOMICON_RUNNER_SANDBOX_TASKS_MAX=${o.sandboxTasksMax}`);
@@ -388,7 +381,8 @@ export function provisionDockerRun(o: ProvisionOptions, serverVersion?: string):
       : []),
     `docker volume create cronomicon-runner-data`,
     ``,
-    `docker run -d --name ${shellArg(name)} --restart unless-stopped --stop-timeout ${CONTAINER_STOP_SECONDS} \\`,
+    // 2.5.7 RK-16: no core file, which could hold a key or secret the agent was handed.
+    `docker run -d --name ${shellArg(name)} --restart unless-stopped --stop-timeout ${CONTAINER_STOP_SECONDS} --ulimit core=0 \\`,
     ...(limitFlags.length > 0 ? [`  ${limitFlags.join(" ")} \\`] : []),
     ...env.map((e) => `  -e ${shellArg(e)} \\`),
     `  -v cronomicon-runner-data:${STATE_DIR} \\`,

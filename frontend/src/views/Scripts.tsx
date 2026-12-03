@@ -548,7 +548,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
 
       <div>
         <SectionLabel>References</SectionLabel>
-        <ReferenceBindingsEditor owner={{ script: name }} scope="" />
+        <ReferenceBindingsEditor owner={{ script: name }} scope="" runType={s.runType} />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           The Env Vars references (Secrets, Variables, SSH Keys) this script consumes; only declared references are
           injected at dispatch. Use “Suggest from body” to prefill from the script text — editing needs the Manage

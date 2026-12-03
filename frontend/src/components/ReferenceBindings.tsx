@@ -15,7 +15,8 @@ import { isRunnerOnly } from "../runtypes";
 // there is none. Ansible and terraform runs were always an agent's.
 const KEY_NEEDS_AGENT =
   "An SSH key is delivered as a file by an agent only. The local runner (this server) does not take a run that binds one: " +
-  "a run of this job waits for an agent that serves its scope, and is refused if there is none. " +
+  "a run of this job waits for an agent that serves its scope and may be handed the key (a restricted key's assigned runners, " +
+  "Env Vars → SSH Keys), and is refused if there is none. " +
   "To use the key from the server, bind it as a Secret and write the file in the job body.";
 
 // Reference-binding UI (vault-integration.md P1.8). A job or script declares which
@@ -276,6 +277,11 @@ function ReferenceRow({
           {aliasDestination(b)}
         </span>
       )}
+      {b.delivery === "file" && (
+        <span title="Written to a file on the runner for the run; the variable holds its path." style={{ fontSize: c.fontXs, color: c.textSec, flexShrink: 0 }}>
+          as a file
+        </span>
+      )}
       {st && (
         <span aria-hidden style={{ color: st.color, fontWeight: 700, lineHeight: 1, flexShrink: 0 }}>
           {st.glyph}
@@ -354,6 +360,41 @@ function ReferenceRow({
 // keys. What is refused (422, server-side) is two DIFFERENT rows aliased to ONE
 // destination, which is a collision rather than a duplicate.
 const bkey = (b: { kind: string; name: string; as?: string }) => `${b.kind} ${b.name} ${b.as ?? ""}`;
+/** bkey and how the value is delivered (2.5.7 RK-12): a change of delivery
+ * alone is a change to save. */
+export const bkeyDelivery = (b: { kind: string; name: string; as?: string; delivery?: string }) =>
+  `${bkey(b)} ${b.delivery === "file" ? "file" : "env"}`;
+
+/** 2.5.7 RK-12, question 232: why a shell job's secret has no "Deliver as". */
+export const FILE_DELIVERY_LOCAL_ONLY =
+  "A secret reaches a shell job as an environment variable only: a file would be written on the runner, and a shell " +
+  "script runs on the target host. Ansible and Terraform jobs can take a secret as a file.";
+
+/**
+ * "Deliver as" for a secret being added (RK-12): an environment variable, or a
+ * file written on the runner for the run and removed when it ends (its path in
+ * the variable). Offered for the run types that run on the runner, Ansible and
+ * Terraform; for a shell type the reason is said instead, and for an unknown
+ * type nothing is.
+ */
+function DeliverAs({ kind, runType, value, onChange }: { kind: string; runType?: string | null; value: "env" | "file"; onChange: (v: "env" | "file") => void }) {
+  if (kind !== "secret" || !runType) return null;
+  if (!isRunnerOnly(runType)) {
+    return <span style={{ fontSize: c.fontXs, color: c.textMuted, flexBasis: "100%" }}>{FILE_DELIVERY_LOCAL_ONLY}</span>;
+  }
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value as "env" | "file")}
+      aria-label="Deliver as"
+      title="An environment variable holds the value. A file is written on the runner for the run, and removed when it ends; the variable holds its path."
+      style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
+    >
+      <option value="env">as a variable</option>
+      <option value="file">as a file</option>
+    </select>
+  );
+}
 
 // Owner discriminates the endpoint: a job (by numeric id) or a script (by name).
 type Owner = { job: number } | { script: string };
@@ -398,7 +439,11 @@ export async function putBindings(
   // read would delete them.
   if (fresh.error) return fresh.error;
   const merged = [...fresh.bindings.filter((b) => !isMine(b)), ...mine];
-  const body = { bindings: merged.map((b) => ({ kind: b.kind, name: b.name, as: b.as || undefined })) };
+  // delivery rides along (2.5.7 RK-12): a PUT replaces the whole set, so a
+  // binding sent without it would be saved back as a variable.
+  const body = {
+    bindings: merged.map((b) => ({ kind: b.kind, name: b.name, as: b.as || undefined, ...(b.delivery === "file" ? { delivery: "file" as const } : {}) })),
+  };
   const { error } =
     "job" in owner
       ? await api.PUT("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job }, header: csrfHeader }, body })
@@ -441,10 +486,13 @@ export function ReferenceBindingsEditor({
   owner,
   scope,
   kinds = KINDS,
+  runType,
 }: {
   owner: Owner;
   scope?: string | null;
   kinds?: Kind[];
+  /** The owner's run type, for "Deliver as" (2.5.7 RK-12). */
+  runType?: string | null;
 }) {
   const isJob = "job" in owner;
   const ownsKind = (k: string) => kinds.includes(k as Kind);
@@ -500,6 +548,7 @@ export function ReferenceBindingsEditor({
   const [addKind, setAddKind] = useState<Kind>(kinds[0] ?? "secret");
   const [addName, setAddName] = useState("");
   const [addAs, setAddAs] = useState("");
+  const [addDelivery, setAddDelivery] = useState<"env" | "file">("env");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [scanLint, setScanLint] = useState<ReferenceBinding[] | null>(null);
@@ -512,8 +561,8 @@ export function ReferenceBindingsEditor({
   // bkey carries the alias, so changing ONLY a destination reads as dirty — which it
   // is: the value lands on a different key.
   const dirty = useMemo(() => {
-    const a = draft.map(bkey).sort();
-    const b = serverBindings.map(bkey).sort();
+    const a = draft.map(bkeyDelivery).sort();
+    const b = serverBindings.map(bkeyDelivery).sort();
     return a.length !== b.length || a.some((x, i) => x !== b[i]);
   }, [draft, serverBindings]);
 
@@ -523,9 +572,11 @@ export function ReferenceBindingsEditor({
     const a = (as ?? "").trim();
     // Dedupe on the FULL identity: the same row under two aliases is two bindings.
     if (draft.some((b) => b.kind === kind && b.name === n && (b.as ?? "") === a)) return;
-    setDraft([...draft, { kind, name: n, as: a || undefined, reference: derived(kind, n) }]);
+    const file = kind === "secret" && addDelivery === "file" && isRunnerOnly(runType);
+    setDraft([...draft, { kind, name: n, as: a || undefined, reference: derived(kind, n), ...(file ? { delivery: "file" as const } : {}) }]);
     setAddName("");
     setAddAs("");
+    setAddDelivery("env");
   };
   const removeBinding = (b: ReferenceBinding) =>
     setDraft(draft.filter((x) => !(x.kind === b.kind && x.name === b.name && (x.as ?? "") === (b.as ?? ""))));
@@ -657,6 +708,7 @@ export function ReferenceBindingsEditor({
               &rarr; {derived(addKind, addAs.trim())}
             </span>
           )}
+          <DeliverAs kind={addKind} runType={runType} value={addDelivery} onChange={setAddDelivery} />
           <Btn small onClick={() => addBinding(addKind, addName, addAs)}>
             Add
           </Btn>
@@ -955,16 +1007,20 @@ export function ComposeReferencePicker({
   onChange,
   scope,
   canManage,
+  runType,
 }: {
   bindings: ReferenceBinding[];
   onChange: (bindings: ReferenceBinding[]) => void;
   scope?: string | null;
   canManage: boolean;
+  /** The chosen script's run type, for "Deliver as" (2.5.7 RK-12). */
+  runType?: string | null;
 }) {
   const KINDS_HERE: Kind[] = ["secret", "var"];
   const [addKind, setAddKind] = useState<Kind>("secret");
   const [addName, setAddName] = useState("");
   const [addAs, setAddAs] = useState("");
+  const [addDelivery, setAddDelivery] = useState<"env" | "file">("env");
 
   // Known names by kind, so a mistyped reference is caught while authoring rather
   // than at dispatch — the same two sources the editor uses.
@@ -987,10 +1043,15 @@ export function ComposeReferencePicker({
     // Dedupe on the FULL identity (kind+name+alias): the same row under two
     // destinations is two legitimate bindings, matching dispatch's dedupe key.
     if (bindings.some((b) => b.kind === kind && b.name === n && (b.as ?? "") === a)) return;
-    onChange([...bindings, { kind, name: n, as: a || undefined, reference: derived(kind, n) }]);
+    const file = kind === "secret" && addDelivery === "file" && isRunnerOnly(runType);
+    onChange([...bindings, { kind, name: n, as: a || undefined, reference: derived(kind, n), ...(file ? { delivery: "file" as const } : {}) }]);
     setAddName("");
     setAddAs("");
+    setAddDelivery("env");
   };
+  // A file binding kept while the script changed to a shell type: the server
+  // refuses the save (422 file_delivery_local_only), so it is said here first.
+  const fileOnShell = !!runType && !isRunnerOnly(runType) && bindings.some((b) => b.delivery === "file");
   const remove = (b: ReferenceBinding) =>
     onChange(bindings.filter((x) => !(x.kind === b.kind && x.name === b.name && (x.as ?? "") === (b.as ?? ""))));
   const unknown = (b: ReferenceBinding): boolean => !(known[b.kind] ?? []).includes(b.name);
@@ -1073,9 +1134,15 @@ export function ComposeReferencePicker({
               &rarr; {derived(addKind, addAs.trim())}
             </span>
           )}
+          <DeliverAs kind={addKind} runType={runType} value={addDelivery} onChange={setAddDelivery} />
           <Btn small onClick={() => add(addKind, addName, addAs)}>
             Add
           </Btn>
+        </div>
+      )}
+      {fileOnShell && (
+        <div role="alert" style={{ fontSize: c.fontXs, color: c.danger, maxWidth: "70ch" }}>
+          A secret here is delivered as a file, which a {runType} job cannot take. Remove it and add it again as a variable. {FILE_DELIVERY_LOCAL_ONLY}
         </div>
       )}
     </div>
@@ -1445,8 +1512,9 @@ export function ReferencePreflightPanel({
       )}
       {keyCaveat && (
         <div style={{ fontSize: c.fontXs, color: c.warning, marginTop: 4, maxWidth: "70ch" }}>
-          This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope, and
-          is refused if there is none; the local runner (this server) will not take it. To use the key from the server, bind
+          This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and
+          may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the
+          local runner (this server) will not take it. To use the key from the server, bind
           it as a Secret and write the file in the job body.
         </div>
       )}

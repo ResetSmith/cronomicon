@@ -2011,9 +2011,18 @@ export function RunDialog({
   // agent takes what only an agent can: ansible and terraform (the toolchain)
   // and any run that binds an SSH key, declared on the job or added here
   // (LR-47 — the local runner never takes one). Anything else is any runner's.
-  const bindsKey = preflight.refs.some((b) => b.kind === "key");
+  // 2.5.7 RK-17: and of those, only one that may be handed every key the run
+  // binds (a restricted key's assigned runners; any of the agency's agents for
+  // an unrestricted one), so the key is named.
+  const boundKeys = preflight.refs.filter((b) => b.kind === "key").map((b) => b.name);
+  const bindsKey = boundKeys.length > 0;
   const agentOnly = runnerOnly || bindsKey;
-  const runsOnWord = scopeBound ? boundRunners.map((b) => b.name).join(", ") : agentOnly ? "an agent" : "any runner";
+  const mayBeHanded = bindsKey ? ` that may be handed ${boundKeys.join(", ")}` : "";
+  const runsOnWord = scopeBound
+    ? boundRunners.map((b) => b.name).join(", ") + (bindsKey ? ` (one${mayBeHanded})` : "")
+    : agentOnly
+      ? `an agent${mayBeHanded}`
+      : "any runner";
   useEffect(() => {
     if (unresolvedRefs > 0) setVarsOpen(true);
   }, [unresolvedRefs]);
@@ -2211,6 +2220,7 @@ export function RunDialog({
     jobSshUser: jobDetail.sshUser ?? "",
     jobSshCredential: jobDetail.sshCredential ?? "",
     identityCapable,
+    vaultPasswords: job.type === "ansible" ? (jobDetail.vaultPasswords ?? []) : [],
     scopeBound,
     whenPhrase,
     deferred: !!runAt,
@@ -2863,8 +2873,9 @@ export function RunDialog({
           ) : bindsKey ? (
             <>
               This run binds an SSH key, which only an agent delivers as a file, so an agent that serves{" "}
-              {effScope ? <>scope <strong>{effScope}</strong></> : jobAgency} takes it. The local runner (this
-              server) does not take a run that binds one.
+              {effScope ? <>scope <strong>{effScope}</strong></> : jobAgency} and may be handed{" "}
+              <strong>{boundKeys.join(", ")}</strong> takes it: a restricted key goes only to the runners it is assigned to
+              (Env Vars → SSH Keys). The local runner (this server) does not take a run that binds one.
             </>
           ) : (
             <>
@@ -2879,7 +2890,7 @@ export function RunDialog({
           {scopeBound ? (
             <RunsOn bound={boundRunners} scope={scope} runType={job.type} />
           ) : (
-            `Any ${agentOnly ? "agent" : "runner"} that serves ${effScope ? "this scope" : jobAgency}`
+            `Any ${agentOnly ? "agent" : "runner"} that serves ${effScope ? "this scope" : jobAgency}${mayBeHanded}`
           )}
         </div>
       </FormField>

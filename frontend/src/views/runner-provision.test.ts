@@ -39,7 +39,6 @@ function fullOpts(): ProvisionOptions {
     maxConcurrent: 8,
     checkout: true,
     checkoutRepos: "https://gitlab.example.com/infra/playbooks.git",
-    vaultPasswordFile: "/etc/cronomicon-runner/vault-pass",
     sandboxMemoryMax: "2G",
     sandboxCpuQuota: "150%",
     sandboxTasksMax: "512",
@@ -81,7 +80,8 @@ describe("generateRunnerEnv", () => {
     expect(env).toContain("CRONOMICON_RUNNER_ALLOW_CHECKOUT=true");
     expect(env).toContain("CRONOMICON_RUNNER_CHECKOUT_REPOS=https://gitlab.example.com/infra/playbooks.git");
     expect(env).toContain("CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE=/etc/cronomicon-runner/checkout-token");
-    expect(env).toContain("CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=/etc/cronomicon-runner/vault-pass");
+    // 2.5.7 RK-21: no Vault password file; a job names its password.
+    expect(env).not.toMatch(/^CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=/m);
     expect(env).toContain("CRONOMICON_RUNNER_SANDBOX_MEMORY_MAX=2G");
     expect(env).toContain("CRONOMICON_RUNNER_SANDBOX_CPU_QUOTA=150%");
     expect(env).toContain("CRONOMICON_RUNNER_SANDBOX_TASKS_MAX=512");
@@ -104,10 +104,11 @@ describe("generateRunnerEnv", () => {
     const env = generateRunnerEnv(example, {
       ...defaultProvisionOptions(ORIGIN),
       name: "a$&b",
-      vaultPasswordFile: "/etc/keys/a$$b$'c",
+      checkout: true,
+      checkoutRepos: "https://h/a$$b$'c.git",
     });
     expect(env).toContain("CRONOMICON_RUNNER_NAME=a$&b");
-    expect(env).toContain("CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=/etc/keys/a$$b$'c");
+    expect(env).toContain("CRONOMICON_RUNNER_CHECKOUT_REPOS=https://h/a$$b$'c.git");
   });
 
   it("an explicit capability override activates the var", () => {
@@ -152,10 +153,11 @@ describe("provisionOneLiner", () => {
     expect(cmd).toContain("--key-map PROD_KEY=/home/op/prod.pem,DB_KEY=/home/op/db.pem");
     expect(cmd).toContain("--ca-cert /home/op/internal-ca.pem");
     expect(cmd).not.toContain("--key-dir"); // mutually exclusive with --key-map
-    // Phase 3: checkout + vault ride the one-liner instead of an env merge.
+    // Phase 3: checkout rides the one-liner instead of an env merge; no Vault
+    // password file since 2.5.7 (RK-21).
     expect(cmd).toContain("--allow-checkout");
     expect(cmd).toContain("--checkout-repos https://gitlab.example.com/infra/playbooks.git");
-    expect(cmd).toContain("--vault-pass-file /etc/cronomicon-runner/vault-pass");
+    expect(cmd).not.toContain("--vault-pass-file");
   });
 
   it("emits --checkout-token-file when a token source path is given", () => {
@@ -219,7 +221,9 @@ describe("provisionDockerRun", () => {
     expect(cmd).toContain("-e CRONOMICON_RUNNER_LOCAL_INVENTORY=/var/lib/cronomicon-runner/inventory.json");
     expect(cmd).toContain("-e CRONOMICON_RUNNER_CA_CERT=/var/lib/cronomicon-runner/ca.pem");
     expect(cmd).toContain("-e CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE=/var/lib/cronomicon-runner/checkout-token");
-    expect(cmd).toContain("-e CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=/var/lib/cronomicon-runner/vault-pass");
+    expect(cmd).not.toContain("VAULT_PASSWORD_FILE");
+    // 2.5.7 RK-16: no core file.
+    expect(cmd).toContain("--ulimit core=0");
     expect(cmd).toContain("-e CRONOMICON_RUNNER_SANDBOX_MEMORY_MAX=2G");
   });
 });
@@ -350,7 +354,7 @@ describe("resource limits", () => {
       "--pids-limit 1024",
     ]);
     const cmd = provisionDockerRun(withLimits());
-    expect(cmd).toContain("--restart unless-stopped --stop-timeout 300 \\\n  --memory 4g --memory-swap 4g --cpus 2 --pids-limit 1024 \\\n  -e ");
+    expect(cmd).toContain("--restart unless-stopped --stop-timeout 300 --ulimit core=0 \\\n  --memory 4g --memory-swap 4g --cpus 2 --pids-limit 1024 \\\n  -e ");
     // The installer's flags are not docker's.
     expect(cmd).not.toMatch(/--(memory-max|cpu-quota|tasks-max)/);
   });

@@ -126,7 +126,8 @@ interface Runner {
     ansibleCore?: string;
     collections?: Record<string, string>;
     checkout?: boolean;
-    vault?: boolean;
+    // 2.5.7 RK-21: a vault password file is still configured, and ignored.
+    legacyVaultFile?: boolean;
     sandboxed?: boolean;
     // Credential NAMES the runner can resolve to a local key (R6/Phase 4);
     // display-only, names only. Absent until a post-Phase-4 agent re-declares.
@@ -191,8 +192,6 @@ function capabilityHint(cap: string): string | undefined {
   switch (cap) {
     case "become-file":
       return "Supports --become-password-file (ansible-core ≥ 2.12), so this runner can claim a job that names a become password. A runner without it makes those runs wait rather than run without escalation.";
-    case "vault":
-      return "A vault password file is configured, so this runner can claim a job declaring requires: [vault].";
     case "checkout":
       return "Checkout projects are enabled (-allow-checkout), so this runner can materialize a playbook repo at a pinned commit.";
     default:
@@ -201,7 +200,7 @@ function capabilityHint(cap: string): string | undefined {
 }
 
 // toolchainSummary renders the compact detail line under a runner's capability
-// badges (ansible-core version, collection count, checkout/vault flags).
+// badges (ansible-core version, collection count, checkout, an ignored vault file).
 function toolchainSummary(tc: Runner["toolchains"]): string {
   if (!tc) return "";
   const parts: string[] = [];
@@ -209,7 +208,7 @@ function toolchainSummary(tc: Runner["toolchains"]): string {
   const n = tc.collections ? Object.keys(tc.collections).length : 0;
   if (n > 0) parts.push(`${n} collection${n === 1 ? "" : "s"}`);
   if (tc.checkout) parts.push("checkout");
-  if (tc.vault) parts.push("vault");
+  if (tc.legacyVaultFile) parts.push("vault password file ignored (a job names its password)");
   if (tc.checkout) parts.push(tc.sandboxed ? "sandboxed" : "unsandboxed");
   return parts.join(" · ");
 }
@@ -3118,7 +3117,6 @@ function ProvisionPanel({
   // Max jobs, sandbox caps, and checkout policy moved to the per-runner Settings
   // drawer (Phase 4). The helper keeps only the install-time secret-file inputs.
   const [checkoutTokenFile, setCheckoutTokenFile] = useState("");
-  const [vaultPasswordFile, setVaultPasswordFile] = useState("");
 
   // The verbatim env skeleton, fetched once on first expand (same bytes the
   // manuals plugin publishes into dist from backend/deploy).
@@ -3149,7 +3147,6 @@ function ProvisionPanel({
     // Only the secret-file installs remain here (Phase 3).
     checkout: false,
     checkoutTokenFile: checkoutTokenFile.trim() || undefined,
-    vaultPasswordFile: vaultPasswordFile.trim() || undefined,
   };
 
   // An override with nothing picked is the only invalid capability state —
@@ -3493,20 +3490,15 @@ function ProvisionPanel({
                 onChange={(e) => setCheckoutTokenFile(e.target.value)}
                 placeholder="deploy-token file to install (path on this host)"
               />
-              <input
-                style={{ ...inputStyle, width: 250 }}
-                value={vaultPasswordFile}
-                onChange={(e) => setVaultPasswordFile(e.target.value)}
-                placeholder="vault password file to install (path on this host)"
-              />
             </div>
             <div style={hintStyle}>
               Leave blank for non-ansible runners. These are <strong>source files on this host</strong> the
               installer copies to <code>/etc/cronomicon-runner/</code> at <code>0640</code> — the server never ships
               secret bytes. The checkout <strong>policy</strong> (allow-checkout + the repo allowlist), max jobs,
               and sandbox caps are no longer set here: enable and tune them on the runner's row (
-              <strong>⚙ Settings</strong>) once it registers, and they apply on the next poll (v0.47.12). Register
-              the vault password as an Cronomicon stored secret too, so log redaction masks it.
+              <strong>⚙ Settings</strong>) once it registers, and they apply on the next poll (v0.47.12). An
+              Ansible Vault password is not installed on the runner: a job names the secret that holds it, and
+              each run is given it (2.5.7).
             </div>
           </div>
           )}
@@ -3538,7 +3530,7 @@ function ProvisionPanel({
                 <>
                   Run as root on the runner host: downloads the agent binary from this server, creates the
                   service user and <code>cronomicon-runner</code> systemd unit, installs any referenced files
-                  (known_hosts, keys, inventory, checkout token, vault password) into the standard paths, writes
+                  (known_hosts, keys, inventory, checkout token) into the standard paths, writes
                   the env, and starts the agent. Max jobs, sandbox caps, and checkout policy are then tuned on the
                   runner's row — no env merge, no restart.
                 </>,
