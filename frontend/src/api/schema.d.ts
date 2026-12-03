@@ -4647,7 +4647,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/runners/{id}/connection-tests": {
+    "/runners/{runnerId}/connection-tests": {
         parameters: {
             query?: never;
             header?: never;
@@ -4688,7 +4688,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/runners/{id}/connection-tests/{testId}": {
+    "/runners/{runnerId}/connection-tests/{testId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4711,7 +4711,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/runners/{id}/connection-tests/{testId}/material": {
+    "/runners/{runnerId}/connection-tests/{testId}/material": {
         parameters: {
             query?: never;
             header?: never;
@@ -4737,7 +4737,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/runners/{id}/connection-tests/{testId}/result": {
+    "/runners/{runnerId}/connection-tests/{testId}/result": {
         parameters: {
             query?: never;
             header?: never;
@@ -11540,6 +11540,17 @@ export interface components {
                 grantedAt: string;
                 /** @description The runner no longer exists; its row keeps the key closed to others. */
                 gone: boolean;
+                /**
+                 * Format: date-time
+                 * @description v2.5.7 (RK-19): the last run on this runner that was handed the key.
+                 */
+                lastUsedAt?: string;
+                /** @description That run's trace id. */
+                lastTraceId?: string;
+                /** @description The last connection test of the key on this runner: its status (see ConnectionTest.status). */
+                lastTestStatus?: string;
+                /** Format: date-time */
+                lastTestAt?: string;
             }[];
             /** @description Whether the caller may change the assignments. */
             canAssign: boolean;
@@ -11608,6 +11619,13 @@ export interface components {
              *     still shared with; never for a key the built-in agency holds).
              */
             readonly canAssign?: boolean;
+            /**
+             * @description v2.5.7, on the list's rows only: the names of the runners the key is
+             *     assigned to (a runner that has gone carries " (gone)"). Empty for an
+             *     unrestricted key (any runner of its agency) and for a restricted key
+             *     assigned to none (no runner).
+             */
+            readonly runners?: string[];
         } & components["schemas"]["AuditFields"];
         /** @description A host or bastion referencing a credential. */
         SshCredentialRef: {

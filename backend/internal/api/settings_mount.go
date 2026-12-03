@@ -554,6 +554,14 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		type keyRow struct {
 			sshkeys.Credential
 			CanAssign bool `json:"canAssign"`
+			// Runners are the names of the runners a key is assigned to (2.5.7
+			// RK6; a runner that has gone carries " (gone)"). Always present.
+			Runners []string `json:"runners"`
+		}
+		assigned, aerr := keyRunnerNames(r.Context(), s.db)
+		if aerr != nil {
+			httpx.Fail500(w, s.log, "db_error", aerr)
+			return
 		}
 		withAssign := make([]keyRow, 0, len(list))
 		for _, c := range list {
@@ -562,7 +570,11 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				httpx.Fail500(w, s.log, "db_error", cerr)
 				return
 			}
-			withAssign = append(withAssign, keyRow{Credential: c, CanAssign: can})
+			names := assigned[c.ID]
+			if names == nil {
+				names = []string{}
+			}
+			withAssign = append(withAssign, keyRow{Credential: c, CanAssign: can, Runners: names})
 		}
 		rows, err := withRowFlags(withAssign, func(c keyRow) (rowFlags, error) {
 			return s.flagsByOwner(r.Context(), id, auth.PermConfigureApp, "ssh_credentials", c.ID)

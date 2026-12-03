@@ -100,6 +100,12 @@ func TestAssigningAKeysRunners(t *testing.T) {
 	}
 	wantCode(t, "TAX admin reads FIN's key", gateReq(t, h, http.MethodGet, path, gTaxAdmin, ""), http.StatusNotFound, "")
 
+	// The keys list names each key's runners (2.5.7 RK6), and the key's page
+	// each runner's last use and last test (RK-19).
+	if rec := gateReq(t, h, http.MethodGet, "/api/v1/ssh/credentials", gFinAdmin, ""); !strings.Contains(rec.Body.String(), `"runners":["fin-1"]`) {
+		t.Errorf("keys list: %s", rec.Body.String())
+	}
+
 	// A runner's assigned keys: its owner's administrators'.
 	rec = gateReq(t, h, http.MethodGet, "/api/v1/runners/rn-fin1/keys", gFinAdmin, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"label":"finkey"`) {

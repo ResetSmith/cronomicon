@@ -40,6 +40,13 @@ type KeyRunner struct {
 	GrantedBy  string `json:"grantedBy"`
 	GrantedAt  string `json:"grantedAt"`
 	Gone       bool   `json:"gone"`
+	// RK-19, the key's page: the last run on this runner that was handed the
+	// key (from its recorded uses) and the last connection test of the key on
+	// it. Empty when there is none.
+	LastUsedAt     string `json:"lastUsedAt,omitempty"`
+	LastTraceID    string `json:"lastTraceId,omitempty"`
+	LastTestStatus string `json:"lastTestStatus,omitempty"`
+	LastTestAt     string `json:"lastTestAt,omitempty"`
 }
 
 // KeyRunnersChange is what SetKeyRunners did.
@@ -65,7 +72,13 @@ func KeyRunners(ctx context.Context, q keyRunnerQueryer, credentialID string) (r
 		return false, nil, err
 	}
 	rows, err := q.QueryContext(ctx, `
-		SELECT rk.runner_id, COALESCE(rn.name, rk.runner_name), rk.granted_by, rk.granted_at, rn.id IS NULL
+		SELECT rk.runner_id, COALESCE(rn.name, rk.runner_name), rk.granted_by, rk.granted_at, rn.id IS NULL,
+		       COALESCE((SELECT su.at || char(9) || su.trace_id FROM secret_uses su
+		                  WHERE su.kind = 'key' AND su.row_id = rk.credential_id AND su.runner_id = rk.runner_id AND su.via <> 'test'
+		                  ORDER BY su.at DESC, su.id DESC LIMIT 1), ''),
+		       COALESCE((SELECT rt.status || char(9) || rt.requested_at FROM runner_tests rt
+		                  WHERE rt.credential_id = rk.credential_id AND rt.runner_id = rk.runner_id
+		                  ORDER BY rt.requested_at DESC LIMIT 1), '')
 		  FROM runner_keys rk
 		  LEFT JOIN runners rn ON rn.id = rk.runner_id
 		 WHERE rk.credential_id = ?
@@ -77,9 +90,12 @@ func KeyRunners(ctx context.Context, q keyRunnerQueryer, credentialID string) (r
 	list = []KeyRunner{}
 	for rows.Next() {
 		var k KeyRunner
-		if err := rows.Scan(&k.RunnerID, &k.RunnerName, &k.GrantedBy, &k.GrantedAt, &k.Gone); err != nil {
+		var use, test string
+		if err := rows.Scan(&k.RunnerID, &k.RunnerName, &k.GrantedBy, &k.GrantedAt, &k.Gone, &use, &test); err != nil {
 			return false, nil, err
 		}
+		k.LastUsedAt, k.LastTraceID, _ = strings.Cut(use, "\t")
+		k.LastTestStatus, k.LastTestAt, _ = strings.Cut(test, "\t")
 		list = append(list, k)
 	}
 	return r == 1, list, rows.Err()

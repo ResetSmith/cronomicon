@@ -221,3 +221,40 @@ func TestTheLocalRunnerIsAssignableWhileItIsTheAgencys(t *testing.T) {
 		t.Fatal("the key must reach the local runner and no agent")
 	}
 }
+
+// TestAKeysRunnersCarryTheirLastUseAndTest: 2.5.7 RK-19, the key's page. Each
+// assignment says the last run on that runner that was handed the key and the
+// last connection test of it there; a connection test's own use is not a run.
+func TestAKeysRunnersCarryTheirLastUseAndTest(t *testing.T) {
+	database := runnerKeysFixture(t)
+	ctx := context.Background()
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{"rn-a", "rn-b"}, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO secret_uses (at, trace_id, kind, row_id, owner_agency, via, ref_name, runner_id) VALUES
+		   ('2026-12-01T00:00:00Z', 'run-old', 'key', 'k-one', 'ag-one', 'binding', 'deploy', 'rn-a'),
+		   ('2026-12-02T00:00:00Z', 'run-new', 'key', 'k-one', 'ag-one', 'binding', 'deploy', 'rn-a'),
+		   ('2026-12-03T00:00:00Z', 'test:t1', 'key', 'k-one', 'ag-one', 'test', 'deploy', 'rn-a')`,
+		`INSERT INTO runner_tests (id, runner_id, runner_name, owner_agency, credential_id, credential_label, host, status, requested_by, requested_at)
+		   VALUES ('t1', 'rn-a', 'one-a', 'ag-one', 'k-one', 'deploy', 'web01', 'auth_refused', 'ops', '2026-12-03T00:00:00Z')`,
+	} {
+		if _, err := database.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, list, err := KeyRunners(ctx, database, "k-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]KeyRunner{}
+	for _, k := range list {
+		by[k.RunnerID] = k
+	}
+	if a := by["rn-a"]; a.LastTraceID != "run-new" || a.LastUsedAt != "2026-12-02T00:00:00Z" || a.LastTestStatus != "auth_refused" {
+		t.Errorf("rn-a: %+v", a)
+	}
+	if b := by["rn-b"]; b.LastUsedAt != "" || b.LastTestStatus != "" {
+		t.Errorf("rn-b, never used: %+v", b)
+	}
+}

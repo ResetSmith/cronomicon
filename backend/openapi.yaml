@@ -7514,7 +7514,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
 
-  /runners/{id}/connection-tests:
+  /runners/{runnerId}/connection-tests:
     post:
       tags: [Runners]
       operationId: requestConnectionTest
@@ -7566,7 +7566,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
-  /runners/{id}/connection-tests/{testId}:
+  /runners/{runnerId}/connection-tests/{testId}:
     get:
       tags: [Runners]
       operationId: getConnectionTest
@@ -7588,7 +7588,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-  /runners/{id}/connection-tests/{testId}/material:
+  /runners/{runnerId}/connection-tests/{testId}/material:
     get:
       tags: [Runners]
       operationId: getConnectionTestMaterial
@@ -7620,7 +7620,7 @@ paths:
                   key: { $ref: '#/components/schemas/ManifestKey' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-  /runners/{id}/connection-tests/{testId}/result:
+  /runners/{runnerId}/connection-tests/{testId}/result:
     post:
       tags: [Runners]
       operationId: postConnectionTestResult
@@ -16677,6 +16677,10 @@ components:
               gone:
                 type: boolean
                 description: The runner no longer exists; its row keeps the key closed to others.
+              lastUsedAt: { type: string, format: date-time, description: 'v2.5.7 (RK-19): the last run on this runner that was handed the key.' }
+              lastTraceId: { type: string, description: That run's trace id. }
+              lastTestStatus: { type: string, description: 'The last connection test of the key on this runner: its status (see ConnectionTest.status).' }
+              lastTestAt: { type: string, format: date-time }
         canAssign:
           type: boolean
           description: Whether the caller may change the assignments.
@@ -16769,6 +16773,15 @@ components:
                 v2.5.7 (RK-4), on the list's rows only: whether the caller may change
                 the key's runners (configureApp on its owner and on every agency it is
                 still shared with; never for a key the built-in agency holds).
+            runners:
+              type: array
+              readOnly: true
+              items: { type: string }
+              description: |
+                v2.5.7, on the list's rows only: the names of the runners the key is
+                assigned to (a runner that has gone carries " (gone)"). Empty for an
+                unrestricted key (any runner of its agency) and for a restricted key
+                assigned to none (no runner).
         - $ref: '#/components/schemas/AuditFields'
 
     SshCredentialRef:

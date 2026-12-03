@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -328,4 +329,26 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.raiseSecretAlert(r, notify.TriggerSecretChanged, "SSH key", rev.Label, owner, "revoked")
 	httpx.JSON(w, http.StatusOK, out)
+}
+
+// keyRunnerNames is every key's assigned runners by name, in one read for the
+// keys list (a runner that has gone keeps its row, RK-1, and says so).
+func keyRunnerNames(ctx context.Context, db *sql.DB) (map[string][]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT rk.credential_id, COALESCE(rn.name, NULLIF(rk.runner_name, ''), rk.runner_id) || CASE WHEN rn.id IS NULL THEN ' (gone)' ELSE '' END
+		  FROM runner_keys rk LEFT JOIN runners rn ON rn.id = rk.runner_id
+		 ORDER BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], name)
+	}
+	return out, rows.Err()
 }
