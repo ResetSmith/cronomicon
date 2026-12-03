@@ -13,6 +13,8 @@ import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
 import { HostKeysDialog, PendingKeysBanner, TrustedHostKeys, type KeyRunner } from "./runners/HostKeys";
+import { LOCAL_KEYS_LIMIT, RunnerKeysSection } from "./runners/RunnerKeys";
+import { ConnectionTestDialog } from "./envvars/KeyRunners";
 import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
@@ -73,6 +75,10 @@ interface Runner {
   // one. It has no agent: nothing to deregister, drain, re-declare, test or
   // upgrade, and it is turned on and off under Settings → Local runner.
   kind?: "agent" | "server" | string;
+  // 2.5.7 RK-9/RK-10 — where the agent writes delivered keys and secret files
+  // (absent: not reported, counted as disk), and the abilities it declared.
+  secretStorage?: "memory" | "disk" | null;
+  features?: string[];
   // What the runner SERVES: the agencies whose runs it claims. For an agent this
   // is exactly its owner (v2.3.0).
   agencies?: { id: string; name: string }[];
@@ -827,6 +833,7 @@ function RunnerDetail({
   onEditSettings,
   onScrollToToken,
   onSaved,
+  onTestConnection,
 }: {
   runner: Runner;
   serverVersion?: string | null;
@@ -843,6 +850,9 @@ function RunnerDetail({
   onEditSettings: () => void;
   onScrollToToken: (tokenId: string) => void;
   onSaved: () => void;
+  /** 2.5.7 RK-8: opens the connection test, whose state is the view's (the
+   * Runners view's remount gotcha: a refetch unmounts this detail). */
+  onTestConnection: (runner: { id: string; name: string }, keys: { id: string; label: string }[]) => void;
 }) {
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so the runner's full job history stays reachable past the former
@@ -1039,6 +1049,7 @@ function RunnerDetail({
                   value={[ms.sandboxMemoryMax && `mem ${ms.sandboxMemoryMax}`, ms.sandboxCpuQuota && `cpu ${ms.sandboxCpuQuota}`, ms.sandboxTasksMax && `tasks ${ms.sandboxTasksMax}`].filter(Boolean).join(" · ") || "—"}
                   mono
                 />
+                <Field label="Keys kept on runner" value={ms.localKeys === false ? "not used" : "allowed"} />
                 <Field
                   label="Checkout policy"
                   value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${ms.checkoutRepos.length === 1 ? "" : "s"})` : "allowed") : "denied"}
@@ -1131,6 +1142,9 @@ function RunnerDetail({
               </div>
             )}
           </Section>
+
+          {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
+          <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
         </div>
 
         {/* Activity column — what has this runner been doing. */}
@@ -1659,6 +1673,10 @@ export function Runners() {
   // SB — a completed "Replace this runner": who handed over, and to whom. It
   // lives here because the hand-over reloads the list, which remounts the row.
   const [handover, setHandover] = useState<{ from: string; to: KeyRunner } | null>(null);
+  // 2.5.7 RK-8 — the connection test dialog, here and not in the runner's
+  // detail: a list refetch unmounts the detail, and a test in flight must not
+  // vanish with it.
+  const [connTest, setConnTest] = useState<{ runner: { id: string; name: string }; keys: { id: string; label: string }[] } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const tokenOwnerSelect = (
     <select
@@ -1995,6 +2013,7 @@ export function Runners() {
                                 onEditSettings={() => setSettingsTarget(r)}
                                 onScrollToToken={scrollToToken}
                                 onSaved={refetchList}
+                                onTestConnection={(runner, keys) => setConnTest({ runner, keys })}
                                 actions={
                                   // Nothing here is for the local runner: there is no
                                   // agent to resync, drain or upgrade. (Its host keys
@@ -2562,6 +2581,7 @@ export function Runners() {
           onCancel={() => setDeregTarget(null)}
         />
       )}
+      {connTest && <ConnectionTestDialog runner={connTest.runner} keys={connTest.keys} onClose={() => setConnTest(null)} />}
       {settingsTarget && (
         <RunnerSettingsDrawer
           runner={settingsTarget}
@@ -2734,6 +2754,7 @@ function RunnerSettingsDrawer({
   const [sbMem, setSbMem] = useState(ms.sandboxMemoryMax ?? "");
   const [sbCpu, setSbCpu] = useState(ms.sandboxCpuQuota ?? "");
   const [sbTasks, setSbTasks] = useState(ms.sandboxTasksMax ?? "");
+  const [allowLocalKeys, setAllowLocalKeys] = useState(ms.localKeys !== false);
   const [checkout, setCheckout] = useState<"inherit" | "on" | "off">(
     ms.allowCheckout == null ? "inherit" : ms.allowCheckout ? "on" : "off",
   );
@@ -2769,10 +2790,9 @@ function RunnerSettingsDrawer({
     if (checkout !== "inherit") body.allowCheckout = checkout === "on";
     if (repos.length) body.checkoutRepos = repos;
     if (mask.length) body.capabilityMask = mask;
-    // The PATCH replaces the whole set: a setting this drawer has no control
-    // for yet is sent back as it is, so a save does not clear it (2.5.7 RK-11;
-    // its switch arrives with the Runners view's keys section).
-    if (ms.localKeys != null) body.localKeys = ms.localKeys;
+    // 2.5.7 RK-11 — "Allow keys kept on this runner": allowed unless said
+    // otherwise (question 230), so only "off" is sent.
+    if (!allowLocalKeys) body.localKeys = false;
     return body;
   };
 
@@ -2926,6 +2946,18 @@ function RunnerSettingsDrawer({
               <strong>Unit limits</strong>, below.
             </>
           )}
+        </>,
+      )}
+
+      {row(
+        "Keys kept on this runner",
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, color: c.text }}>
+          <input type="checkbox" checked={allowLocalKeys} onChange={(e) => setAllowLocalKeys(e.target.checked)} aria-label="Allow keys kept on this runner" />
+          Allow keys kept on this runner
+        </label>,
+        <>
+          Off: the agent uses no key from its own key-map, key-dir, environment or ssh-agent, only the keys Cronomicon delivers;
+          a run that needed one ends with <code>local_keys_disallowed</code>. {LOCAL_KEYS_LIMIT}
         </>,
       )}
 

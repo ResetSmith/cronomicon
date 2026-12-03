@@ -258,3 +258,37 @@ func TestAKeysRunnersCarryTheirLastUseAndTest(t *testing.T) {
 		t.Errorf("rn-b, never used: %+v", b)
 	}
 }
+
+// TestAGoneRunnersAssignmentIsKeptByAListThatNamesIt: RK-1, RK-15. A runner
+// that is deleted leaves its row, which Restore placement hands on. A list that
+// keeps it (the screen sends every assignment it shows ticked) is not refused
+// for naming a runner that no longer exists; a list that leaves it out removes
+// it; and a gone runner is never ADDED, by its id or another's.
+func TestAGoneRunnersAssignmentIsKeptByAListThatNamesIt(t *testing.T) {
+	ctx := context.Background()
+	database := runnerKeysFixture(t)
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{"rn-a", "rn-b"}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`DELETE FROM runners WHERE id = 'rn-a'`); err != nil {
+		t.Fatal(err)
+	}
+	// Adding a runner while keeping the gone one: accepted, and the row stays.
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{"rn-a", "rn-b", "rn-b"}, "bob"); err != nil {
+		t.Fatalf("keeping a gone runner's row: %v", err)
+	}
+	if got := assigned(t, database, "k-one"); len(got) != 2 || got["rn-a"] == "" {
+		t.Fatalf("assignments = %v, want rn-a kept beside rn-b", got)
+	}
+	// A gone id this key never had is still refused.
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{"rn-a", "rn-b", "rn-nope"}, "bob"); !errors.Is(err, ErrRunnerNotAssignable) {
+		t.Errorf("an unknown runner added: err = %v, want ErrRunnerNotAssignable", err)
+	}
+	// Left out, it goes.
+	if _, err := SetKeyRunners(ctx, database, "k-one", []string{"rn-b"}, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if got := assigned(t, database, "k-one"); len(got) != 1 || got["rn-b"] == "" {
+		t.Fatalf("assignments = %v, want rn-b only", got)
+	}
+}

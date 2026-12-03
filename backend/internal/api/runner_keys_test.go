@@ -251,7 +251,7 @@ func TestRevokingAKey(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Removed) != 2 || !strings.Contains(got.Note, "authorized_keys") || got.UsedInScopes == nil {
+	if len(got.Removed) != 2 || !strings.Contains(got.Note, "authorized_keys") || !strings.Contains(got.Note, "not every host it is on") || got.UsedInScopes == nil {
 		t.Errorf("answer: %s", rec.Body.String())
 	}
 	if n := count(`SELECT COUNT(*) FROM runner_keys WHERE credential_id = 'k-fin'`); n != 0 {

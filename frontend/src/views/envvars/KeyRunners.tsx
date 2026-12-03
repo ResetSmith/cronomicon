@@ -220,7 +220,11 @@ export function AssignKeyRunnersDialog({
   onSaved: (text: string) => void;
 }) {
   const { runners, loading } = useAgencyRunners(cred.ownerAgency);
-  const [picked, setPicked] = useState<string[]>(current.filter((r) => !r.gone).map((r) => r.runnerId));
+  // Every current assignment starts ticked, a gone runner's too: its row is
+  // what Restore placement hands to the runner that replaces it (RK-15), so a
+  // save made to add one runner must not drop it. A person removes it by
+  // unticking.
+  const [picked, setPicked] = useState<string[]>(current.map((r) => r.runnerId));
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -238,9 +242,8 @@ export function AssignKeyRunnersDialog({
     setErr("");
     const { error } = await api.PUT("/ssh/credentials/{credentialId}/runners", {
       params: { path: { credentialId: cred.id }, header: csrfHeader },
-      // Runners that have gone keep their rows (they keep the key closed to
-      // the runner that took their place); a person removes one by unticking.
-      body: { runnerIds: [...picked, ...gone.filter((g) => picked.includes(g.runnerId)).map((g) => g.runnerId)] },
+      // The ticked list, once each: a gone runner kept is in it already.
+      body: { runnerIds: [...new Set(picked)] },
     });
     setBusy(false);
     if (error) {
@@ -284,7 +287,7 @@ export function AssignKeyRunnersDialog({
         {gone.map((g) => (
           <label key={g.runnerId} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: c.fontSm, color: c.textSec }}>
             <input type="checkbox" checked={picked.includes(g.runnerId)} onChange={() => toggle(g.runnerId)} aria-label={`Keep ${g.runnerName}, which has gone`} />
-            {g.runnerName} <span>(gone: the runner no longer exists)</span>
+            {g.runnerName} <span>(gone: the runner no longer exists; kept, Restore placement hands its keys to the runner that replaces it)</span>
           </label>
         ))}
         {confirming && (
@@ -378,11 +381,14 @@ export function RevokeKeyDialog({ cred, onClose, onRevoked }: { cred: Credential
             </div>
           )}
           <div>
-            <DetailLabel>Used in</DetailLabel>
+            <DetailLabel>Used in (not a complete list)</DetailLabel>
             <div style={{ color: c.textSec }}>
               {result.usedInScopes.length > 0
-                ? `Scopes ${result.usedInScopes.join(", ")}: remove the line on their hosts, or replace the key.`
-                : "No use with a scope is recorded (uses are recorded with their scope from 2.5.7 on)."}
+                ? `Scopes ${result.usedInScopes.join(", ")}: remove the line on their hosts.`
+                : "No use with a scope is recorded."}{" "}
+              <strong>This is not every host the key is on.</strong> Uses are recorded with their scope only since the upgrade
+              to 2.5.7, older records are deleted after the retention window, and a key can be in authorized_keys on hosts no run
+              ever reached. Check every host the key may have been put on, or replace the key, which ends access everywhere.
             </div>
           </div>
         </div>
@@ -415,7 +421,8 @@ export function RevokeKeyDialog({ cred, onClose, onRevoked }: { cred: Credential
         </div>
         <div style={{ color: c.textSec }}>
           It cannot take back a copy a runner was already handed, and it does not remove the public key from any host. The answer
-          lists the runs that were handed it and the scopes it was used in, and shows the line to remove from authorized_keys.
+          lists the runs that were handed it and the scopes it was used in, and shows the line to remove from authorized_keys;
+          that list of scopes is not complete (uses carry their scope only since 2.5.7, and old records are deleted).
           Replacing the key (a new private key) ends access everywhere.
         </div>
         <label style={{ display: "flex", gap: 8, alignItems: "center" }}>

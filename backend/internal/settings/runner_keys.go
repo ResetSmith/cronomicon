@@ -200,10 +200,6 @@ func SetKeyRunners(ctx context.Context, database *sql.DB, credentialID string, r
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckKeyRunners(ctx, tx, owner, runnerIDs); err != nil {
-		return nil, err
-	}
-
 	current := map[string]bool{}
 	rows, err := tx.QueryContext(ctx, `SELECT runner_id FROM runner_keys WHERE credential_id = ?`, credentialID)
 	if err != nil {
@@ -219,6 +215,21 @@ func SetKeyRunners(ctx context.Context, database *sql.DB, credentialID string, r
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Only an addition is judged. An assignment the key already has is kept as
+	// it is, a gone runner's included: its row has no runner to check (the
+	// record outlives its runner, RK-1) and is what Restore placement hands to
+	// the runner that replaces it (RK-15), so a list that keeps it must not be
+	// refused for naming it. A change of a runner's owner deletes its rows
+	// (RK-3), so a kept row is never another agency's.
+	var additions []string
+	for _, id := range runnerIDs {
+		if !current[id] {
+			additions = append(additions, id)
+		}
+	}
+	if err := CheckKeyRunners(ctx, tx, owner, additions); err != nil {
 		return nil, err
 	}
 

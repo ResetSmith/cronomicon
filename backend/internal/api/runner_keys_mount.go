@@ -216,7 +216,9 @@ type keyRevocationAnswer struct {
 // revokeNote is the part of a revoke a person must do: what Cronomicon cannot.
 const revokeNote = "No runner is handed this key any more. A revoke cannot take back a copy a runner was already handed, " +
 	"or stop a run already using it unless you asked to, and it does not remove the public key from any host: remove that line " +
-	"from authorized_keys on the hosts of the scopes it was used in, or replace the key (a new private key and public key) to end access."
+	"from authorized_keys on every host it was put on, or replace the key (a new private key and public key) to end access. " +
+	"The scopes listed are those its recorded uses name, not every host it is on: a use carries its scope only since 2.5.7, " +
+	"and older records are deleted after the retention window."
 
 // handleRevokeKey closes a key to every runner (RK-14). The assignment's gate:
 // configureApp on the key's owner and on every agency it is still shared with;

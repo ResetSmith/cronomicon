@@ -71,21 +71,26 @@ describe("AssignKeyRunnersDialog", () => {
     expect(init.body.runnerIds).toEqual(["rn-1"]);
   });
 
-  it("saves a restricted key's runners without the confirmation, and keeps a gone runner only when ticked", async () => {
+  it("keeps a gone runner's assignment unless it is unticked, and sends each runner once", async () => {
+    const current = [{ runnerId: "rn-old", runnerName: "fin-old", gone: true }, { runnerId: "rn-1", runnerName: "fin-1" }];
+    // Opened to add one runner: the gone runner's row (Restore placement's) survives the save.
     const onSaved = vi.fn();
-    render(
-      <AssignKeyRunnersDialog
-        cred={cred({ runnerRestricted: true })}
-        current={[{ runnerId: "rn-old", runnerName: "fin-old", gone: true }, { runnerId: "rn-1", runnerName: "fin-1" }]}
-        onClose={() => {}}
-        onSaved={onSaved}
-      />,
-    );
-    await screen.findByLabelText("Assign fin-1");
-    expect(screen.getByText(/gone: the runner no longer exists/)).toBeTruthy();
+    render(<AssignKeyRunnersDialog cred={cred({ runnerRestricted: true })} current={current} onClose={() => {}} onSaved={onSaved} />);
+    fireEvent.click(await screen.findByLabelText("Assign fin-2"));
+    expect((screen.getByLabelText("Keep fin-old, which has gone") as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const [, init] = PUT.mock.calls[0] as unknown as [string, { body: { runnerIds: string[] } }];
+    let [, init] = PUT.mock.calls[0] as unknown as [string, { body: { runnerIds: string[] } }];
+    expect([...init.body.runnerIds].sort()).toEqual(["rn-1", "rn-2", "rn-old"]);
+    cleanup();
+
+    // Unticked, it goes.
+    const onSaved2 = vi.fn();
+    render(<AssignKeyRunnersDialog cred={cred({ runnerRestricted: true })} current={current} onClose={() => {}} onSaved={onSaved2} />);
+    fireEvent.click(await screen.findByLabelText("Keep fin-old, which has gone"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSaved2).toHaveBeenCalled());
+    [, init] = PUT.mock.calls[1] as unknown as [string, { body: { runnerIds: string[] } }];
     expect(init.body.runnerIds).toEqual(["rn-1"]);
   });
 });
@@ -120,6 +125,9 @@ describe("RevokeKeyDialog", () => {
     expect(screen.getByText(/— stopped/)).toBeTruthy();
     expect(screen.getByText("ssh-ed25519 AAAA deploy")).toBeTruthy();
     expect(screen.getByText(/Scopes fin-hosts/)).toBeTruthy();
+    // The scope list is the key's recorded uses, never every host it is on.
+    expect(screen.getByText("This is not every host the key is on.")).toBeTruthy();
+    expect(screen.getByText(/Used in \(not a complete list\)/)).toBeTruthy();
   });
 });
 

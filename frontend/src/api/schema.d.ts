@@ -20054,7 +20054,12 @@ export interface operations {
                         /** @description The line to remove from authorized_keys. */
                         publicKey?: string;
                         fingerprint?: string;
-                        /** @description The scopes it was used in, from uses recorded since v2.5.7. */
+                        /**
+                         * @description The scopes it was used in, from its recorded uses. NOT a complete
+                         *     list of the hosts the key is on: a use carries its scope only since
+                         *     v2.5.7, records older than the secretUses retention window are
+                         *     deleted, and a key can be in authorized_keys on hosts no run reached.
+                         */
                         usedInScopes: string[];
                         note: string;
                     };
