@@ -60,7 +60,7 @@ describe("generateRunnerEnv", () => {
     // Untouched optionals stay commented; the example's annotations survive.
     expect(env).toMatch(/^# CRONOMICON_RUNNER_MAX_CONCURRENT=/m);
     expect(env).toMatch(/^# CRONOMICON_RUNNER_ALLOW_CHECKOUT=/m);
-    expect(env).toContain("credential model b");
+    expect(env).toContain("Keys kept on this runner (the agent holds its OWN keys)");
     // No key custody chosen → known_hosts line deactivated, not deleted.
     expect(env).toMatch(/^# CRONOMICON_RUNNER_KNOWN_HOSTS=/m);
   });

@@ -1,6 +1,6 @@
 # Security review
 
-As of 2.5.5. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
+As of 2.5.7. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
 that fails `make test` if the control regresses. "Operator" = a check you run
 against your live deployment from outside the trust boundary; the probes are in
 the administrator manual, section 8.4 ("Health, persistence & verification").
@@ -337,10 +337,13 @@ go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
   from the UI; they ride the poll channel and apply in-memory. This follows the
   server→runner authority direction resync already has: the
   server decides *which jobs* a runner receives, so naming *which repos*
-  it may clone is not a materially larger grant — and the credentials that make
-  checkout dangerous (the deploy token, the vault password) remain **runner-local
-  custody** (installed via the installer's file / stdin flags, below), never server-managed,
-  so a compromised server still cannot exfiltrate or inject secret bytes. A
+  it may clone is not a materially larger grant — and the credential that makes
+  checkout dangerous (the deploy token) remains **runner-local custody**
+  (installed via the installer's file / stdin flags, below), never server-managed,
+  so a compromised server still cannot exfiltrate it. (Since 2.5.7 the Ansible
+  Vault password is no longer runner-local: a job names it and each run is
+  handed it as a secret, under the delivery gates of *Keys by runner (2.5.7)*
+  below.) A
   checkout run's manifest names the repository its run was pinned to at
   enqueue (`runs.checkout_repo`; since 2.4.0 the job's own agency's
   repository, and an agent serves only its own agency), and the agent refuses
@@ -357,15 +360,16 @@ go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
   insists.
 - **Runner secrets are never accepted as installer flag VALUES.**
   `runner-install.sh` can place the checkout deploy
-  token and the Ansible vault password, but only via a file path
-  (`--checkout-token-file` / `--vault-pass-file`) or a hidden stdin prompt
-  (`--checkout-token -` / `--vault-pass -`, echo off) — passing the secret as a
+  token, but only via a file path (`--checkout-token-file`) or a hidden stdin
+  prompt (`--checkout-token -`, echo off) — passing the secret as a
   flag value is explicitly refused, because it would leak via `ps(1)` and shell
   history. The installed files get `0640 root:<the install's group>` — `cronomicon-runner`, or
   `cronomicon-runner-<name>` for an agent installed with `--instance` — (same custody as
   `runner.env`); the bytes never transit the Cronomicon server. A stdin prompt requires a TTY, so a piped
   `curl … | sudo bash` install (script on stdin) is rejected with a pointer to
-  the file flag rather than silently reading the wrong stream.
+  the file flag rather than silently reading the wrong stream. The Vault
+  password flags (`--vault-pass-file`, `--vault-pass`) were removed in 2.5.7 and
+  are refused by name ("removed in 2.5.7"), echoing nothing after them.
 - **Unauthenticated agent/installer serving is by design.** `GET /agents/{filename}` (allowlisted: the two linux
   `cronomicon-runner` binaries + `SHA256SUMS`, from `CRONOMICON_AGENT_DIR`) and
   `/runner-install.sh` are served without auth: neither artifact is a secret
@@ -912,3 +916,82 @@ Accepted notes:
   documented, not engineered): see the host-key bullet under *Residual risks*.
   Between a committed change of the local runner's agency and the engine
   being told there is a window of one claim.
+
+## Keys by runner (2.5.7)
+
+What a runner is handed for a run, which runners may be handed a key, and what
+a runner keeps of its own (RK-1 to RK-22 in the plan). Protocol 15: every agent
+is upgraded with the server.
+
+**The local-keys switch has a limit, stated first.** Turning off a runner's
+**Allow keys kept on this runner** does not stop an Ansible or Terraform run's
+`ssh` from offering the agent account's own default keys in `~/.ssh`, which
+`ssh` tries when nothing names a key. For an installed agent that directory is
+its state directory, `/var/lib/cronomicon-runner/.ssh` (or
+`/var/lib/cronomicon-runner-<instance>/.ssh`); in a container, the image user's
+home. A runner is covered by the switch only when that directory holds no
+private key. Check each agent: `sudo ls -la /var/lib/cronomicon-runner/.ssh`,
+and the same for each instance; `runner-isolation-check.sh` warns when it finds
+a private key there (and about a Vault password file left from before 2.5.7).
+The agent cannot block these files without also taking the key files an
+inventory names on purpose.
+
+**What is promised: what Cronomicon itself does, and no more.**
+
+- On a runner that reports memory-backed storage, Cronomicon writes the keys and
+  secret files it delivers for a run (a bound key, a connect-as key, a become
+  password, a named Ansible Vault password, a secret bound for file delivery)
+  to that storage only, `0600`, off the run tree, and overwrites and removes
+  them when the run ends.
+- With **Refuse runners without memory-backed storage** on (an agency's, or the
+  installation's for every agency), it delivers such material to no other
+  runner: the claim passes such a runner over, and the agent itself writes
+  nothing to disk for the run (`storage_refused`) if its report has gone stale.
+- A restricted key is delivered only to the runners it is assigned to, checked
+  where the material leaves the server, by the key's row. The claim is a
+  narrowing that keeps such a run waiting for an assigned runner; it is not the
+  check.
+- With the switch off (and the limit above), the agent itself uses no key kept
+  on its host: no key-map, no key-dir, no PEM in its environment, no ssh-agent
+  socket for an Ansible run.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| RK-a | **A restricted key reaches its assigned runners only** — a key created from 2.5.7 is restricted (one created with no runner reaches nobody); a key from before stays unrestricted until its first assignment, which is one-way; assignments are to runners of the key's own agency, by `configureApp` on it (on every agency of a key shared since before 2.3.0), and a key move or a runner's change of owner deletes them (triggers). The manifest refuses a restricted key the claiming runner is not assigned (409 `key_not_assigned`, nothing sent, the run's reason); the local runner asks the same before it loads a key, in a run and in Test connection | `execspec.RunnerMayHoldKey`, `runner/manifest.go`, `sshexec` (`localRunnerMayHold`), `settings.SetKeyRunners`/`CheckKeyRunners`, triggers `ssh_credentials_moved_drops_runner_keys`, `runners_owner_changed_drops_runner_keys` | **Automated:** `runner.TestManifestRefusesARestrictedKeyNotAssignedToTheRunner`, `sshexec.TestTheLocalRunnerLoadsARestrictedKeyOnlyWhenAssigned`, `sshexec.TestTestConnectionRefusesARestrictedKeyTheServerIsNotAssigned`, `api.TestAssigningAKeysRunners`, `api.TestAKeyIsBornRestricted`, `api.TestAKeySharedSinceBefore230NeedsEveryAgency` |
+| RK-b | **The claim and its mirrors narrow to it** — one statement of "this run delivers material" (declared bindings, per-run references, connect-as, a become password, Vault password names) for the injection, assignment and storage parts, in the claim and both mirrors; a label the claim cannot resolve to one key passes it and fails at the manifest | `execspec/claimrule.go` (`RunDeliversMaterialSQL`, `AssignmentRuleSQL`, `StorageRuleSQL`, `DeliveryRuleSQL`) | **Automated:** `runner.TestDeliveryRuleMirrorsAgreeWithTheClaim`, `runner.TestClaimResolvesKeysAsTheResolverDoes`, `runner.TestTheClaimStatementSeeksEveryTable` |
+| RK-c | **Storage is reported and refusable** — the agent reports `memory` or `disk` for the directory it would write to (statfs: tmpfs or ramfs), at every start and when it changes; not reported counts as disk (`runner_storage_on_disk`); the refusal is the run's agency's switch OR the installation's, sent per run in the manifest | `agent/storage*.go`, `runner/report.go`, `execspec.RunRefusesDiskSQL`, `settings/runner_storage.go` | **Automated:** `agent.TestDevShmIsMemory`, `agent.TestAnAgentToldToRequireMemoryStorageRefusesToWriteWhenItHasNone`, `runner.TestTheManifestCarriesTheRunsStorageRule`, `runner.TestRunnerAgentE2ETheReportIsCurrentFromTheStart` |
+| RK-d | **Keys kept on a runner are reported and switchable** — reported by fingerprint (`runner_local_keys`, matched to the agency's stored keys); with **Allow keys kept on this runner** off, the agent refuses key-map, key-dir, an environment PEM and an env-passthrough PEM, gives an Ansible run no `SSH_AUTH_SOCK`, and ends a run that needed one (`local_keys_disallowed`). Not covered: `~/.ssh` (above), a key file an inventory or play names by path | `agent/localkeys.go`, `withoutLocalKeys`, `errLocalKeysOff` | **Automated:** `agent.TestTheReportListsKeptKeysByFingerprint`, `agent.TestLocalKeysOffRefusesAKeyKeptOnTheRunner`, `agent.TestAnExecutorToldToRefuseLocalKeysFailsARunThatNeedsOne`, `runner.TestLocalKeysOffIsAnOpinionOfItsOwn`. **Operator:** the `~/.ssh` check above |
+| RK-e | **A connection test hands over an id, then the key once** — the poll carries the test's id only; the agent fetches the material once with its runner key, every check asked again at the handover (assignment, the key's owner, the flag, the kill switch), and the handover, a `secret_uses` row (`via = test`) and a change-log row are one transaction; the agent keeps the key in memory, runs nothing, and answers one of five results; one in flight per runner; a minute from delivery | `runner/connection_tests.go`, `agent/conntest.go`, `runref.RecordTestUse` | **Automated:** `runner.TestConnectionTestRefusesAKeyTheRunnerMayNotHold`, `runner.TestAConnectionTestsMaterialIsHandedOverOnce`, `runner.TestAConnectionTestIsAskedForOnlyWhenItCanBeHandedOver`, `api.TestAConnectionTestIsTheRunnersManagers` |
+| RK-f | **Revoke closes a key and says what it cannot do** — restricted for good, every assignment deleted, change log and the secret-changed alert; the answer lists the runs in flight that were handed it (stopped only when asked, where the caller holds killJobs), the scopes its recorded uses name, and its public key to remove from targets | `settings.RevokeKey`, `api` `stopRun` | **Automated:** `api.TestRevokingAKey`, `api.TestARevokeStopsTheRunsThatWereHandedTheKey` |
+| RK-g | **Placement carries assignments within an agency** — a restore re-points the previous runner's assignments of keys its own agency owns; Replace this runner hands them over behind `configureApp` on the replacement's owner | `restorableKeysSQL`, `settings.ReplaceScopeRunner` | **Automated:** `runner.TestARestoreCarriesTheAgencysKeyAssignments`, `runner.TestARunnerThatHeldOnlyKeysIsOfferedAndReplaced`, `api.TestReplacingARunnerThatHoldsKeysIsItsAgencysAct` |
+| RK-h | **The Ansible Vault password is a delivered secret; the runner keeps none** — a job's named password rides as a file-delivered secret (`secret_uses.via = vault_password`), passed as `--vault-password-file` / `--vault-id`; the agent ignores a configured password file (error log, `runner_vault_file_ignored`); a run requiring the retired `vault` token with no password ends `vault_password_required` | `runner/manifest.go` (`vaultPasswordsFor`), `agent/exec_local.go` | **Automated:** `runner.TestTheVaultPasswordIsDeliveredAsASecretFile`, `runner.TestAVaultRunThatNamesNoPasswordIsRefused` |
+| RK-i | **No run starts without a password it names** — while `CRONOMICON_SECRETS_INJECTION` is off, a run of a job that names a become password or a Vault password is refused at every producer (422 `secrets_injection_disabled` at a trigger, a recorded skip elsewhere) and at the manifest; before 2.5.7 the become password's run went ahead without it | `runref.KeyBindingsNeedAgent` (`InjectionOff`), `runner/manifest.go` | **Automated:** `runref.TestANamedPasswordIsRefusedWhileSecretsAreNotDelivered`, `runner.TestABecomeRunIsRefusedWhileSecretsAreNotDelivered`, `api.TestARunThatWouldStartWithoutItsPasswordIsRefusedAtTheTrigger` |
+| RK-j | **No core dumps; the agent undumpable** — `LimitCORE=0` in the installer's unit, the reference unit and the upgrade command's drop-in `40-no-coredump.conf` (the docker-run helper: `--ulimit core=0`); the agent calls `prctl(PR_SET_DUMPABLE, 0)` at start, which closes its `/proc/<pid>/environ` and memory to processes of its own user and stops its core (a warning if refused) | `deploy/runner-install.sh`, `deploy/cronomicon-runner.service`, `agent.MakeUndumpable` (`cmd/cronomicon-runner`) | **Automated:** `runner-install-check.sh` (in `make verify`), `agent.TestMakeUndumpable`. **Operator:** `systemctl show -p LimitCORE <unit>` is `0` |
+
+**Not promised, and why:**
+
+- **Files Ansible, Terraform or the job write** — temporary files, a plan, a
+  state file, a checkout tree (under the state directory, on disk). Cronomicon
+  removes what it wrote; it cannot know what a tool wrote.
+- **Swap.** The unit sets no `MemorySwapMax` (systemd applies it on cgroup v2
+  only, not on cgroup v1, RHEL 8's default): on a host with swap, the agent and what it holds for a run
+  can be paged out to disk. Turn swap off, or encrypt it, where that matters.
+- **A runner that misreports its storage.** The report is the agent's own word;
+  a compromised agent can say `memory`.
+- **The undumpable flag does not reach children.** The kernel makes Ansible,
+  `ssh` and a job's own processes dumpable again when they are executed;
+  `LimitCORE=0` still stops their cores, but a process of the agent's user can
+  read their environment and memory.
+- **A person who can write a job that uses a key can take the key.** A play
+  runs on the agent and can read the key file while the run lasts; redaction
+  stops accidents, not intent. The reveal lock is a control on the screens.
+- **A key may linger in the agent's memory** after the run (Go does not promise
+  to clear it).
+- **A revoke stops delivery; it does not take back a copy** a run already holds,
+  and it cannot remove the public key from the targets. Rotating the key (or
+  removing its public half) is what ends access.
+- **The revoke screen's scope list is not every host.** It names the scopes
+  the key's recorded uses carry: a use records its scope only since 2.5.7, older
+  records are deleted after the retention window, and for an agent the server
+  knows the scope, not the hosts a play or script reached.
+- **The switch and `~/.ssh`** (above).
