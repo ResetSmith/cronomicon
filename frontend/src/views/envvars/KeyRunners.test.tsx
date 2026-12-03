@@ -11,6 +11,7 @@ const RUNNERS = [
   { id: "rn-1", name: "fin-1", kind: "agent", ownerAgency: { id: "ag:FIN", name: "Finance" } },
   { id: "rn-2", name: "fin-2", kind: "agent", ownerAgency: { id: "ag:FIN", name: "Finance" } },
   { id: "rn-t", name: "tax-1", kind: "agent", ownerAgency: { id: "ag:TAX", name: "Tax" } },
+  { id: "rn-local", name: "local", kind: "server", ownerAgency: { id: "ag:FIN", name: "Finance" } },
 ];
 
 const { GET, PUT, POST } = vi.hoisted(() => ({
@@ -24,7 +25,7 @@ vi.mock("../../api/client", async (importOriginal) => {
   return { ...actual, api: { GET, PUT, POST } as unknown as typeof actual.api };
 });
 
-import { AssignKeyRunnersDialog, ConnectionTestDialog, KeyRunnersCell, NewKeyRunnersPicker, RevokeKeyDialog } from "./KeyRunners";
+import { AssignKeyRunnersDialog, ConnectionTestDialog, KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker, RevokeKeyDialog } from "./KeyRunners";
 
 const cred = (over: object) => ({ id: "k-1", label: "deploy", ownerAgency: "Finance", ...over }) as never;
 
@@ -63,7 +64,7 @@ describe("AssignKeyRunnersDialog", () => {
     expect(PUT).not.toHaveBeenCalled();
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toMatch(/restricts deploy for good/);
-    expect(alert.textContent).toMatch(/fin-2.*loses it/);
+    expect(alert.textContent).toMatch(/fin-2, local.*lose it/);
     fireEvent.click(screen.getByRole("button", { name: "Restrict the key" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     const [path, init] = PUT.mock.calls[0] as unknown as [string, { body: { runnerIds: string[] } }];
@@ -173,5 +174,89 @@ describe("NewKeyRunnersPicker", () => {
     expect(onChange).toHaveBeenCalledWith(["rn-2"]);
     expect(screen.queryByLabelText("Hand it to tax-1")).toBeNull();
     expect(screen.getByText(/with none picked, no runner is handed it/)).toBeTruthy();
+  });
+});
+
+describe("after a revoke (RK-14)", () => {
+  const answer = { label: "deploy", wasRestricted: true, removed: [], runsInFlight: [], usedInScopes: [], note: "n" };
+
+  it("offers to replace a stored key", async () => {
+    POST.mockResolvedValue({ data: answer });
+    const onReplace = vi.fn();
+    const onRevoked = vi.fn();
+    render(
+      <MemoryRouter>
+        <RevokeKeyDialog cred={cred({ source: "stored" })} onClose={() => {}} onRevoked={onRevoked} onReplace={onReplace} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Replace the key…" }));
+    expect(onRevoked).toHaveBeenCalled();
+    expect(onReplace).toHaveBeenCalled();
+  });
+
+  it("points an external key to its agency's store", async () => {
+    POST.mockResolvedValue({ data: answer });
+    render(
+      <MemoryRouter>
+        <RevokeKeyDialog cred={cred({ source: "vault" })} onClose={() => {}} onRevoked={() => {}} onReplace={() => {}} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(await screen.findByText(/read from its agency's secret store: replace it there/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Replace the key…" })).toBeNull();
+  });
+});
+
+describe("the key's runners panel", () => {
+  it("offers a connection test on an agent, not on the local runner", async () => {
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/runners") return { data: { items: RUNNERS } };
+      if (path === "/ssh/credentials/{credentialId}/runners")
+        return {
+          data: {
+            restricted: true,
+            canAssign: true,
+            runners: [
+              { runnerId: "rn-1", runnerName: "fin-1" },
+              { runnerId: "rn-local", runnerName: "local" },
+            ],
+          },
+        };
+      return { data: {} };
+    });
+    render(
+      <MemoryRouter>
+        <KeyRunnersPanel cred={cred({ runnerRestricted: true })} onChanged={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("button", { name: "Test a connection from fin-1 with deploy" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Test a connection from local with deploy" })).toBeNull());
+  });
+});
+
+describe("the connection test, when reading stops", () => {
+  it("says so and lets the person test again", async () => {
+    POST.mockResolvedValue({ data: { id: "t-1", status: "queued" } });
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/runners/{runnerId}/connection-tests/{testId}") return { error: { message: "server unavailable" } };
+      return { data: {} };
+    });
+    render(<ConnectionTestDialog runner={{ id: "rn-1", name: "fin-1" }} keys={[{ id: "k-1", label: "deploy" }]} onClose={() => {}} pollMs={5} />);
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "web01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText(/Could not read the test: server unavailable/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Test again" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("the create form's runners, when the agency changes", () => {
+  it("clears the picks", async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<NewKeyRunnersPicker agencyName="Finance" picked={["rn-1"]} onChange={onChange} />);
+    await screen.findByLabelText("Hand it to fin-1");
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(<NewKeyRunnersPicker agencyName="Tax" picked={["rn-1"]} onChange={onChange} />);
+    expect(onChange).toHaveBeenCalledWith([]);
   });
 });

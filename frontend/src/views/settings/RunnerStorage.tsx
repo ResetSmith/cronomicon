@@ -45,7 +45,10 @@ export function RunnerStorageSection({ isGlobal }: { isGlobal: boolean }) {
 
   const [bump, setBump] = useState(0);
   const q = useGet<{ refuseDiskStorage?: boolean; installationRefuses?: boolean; effective?: boolean }>(
-    () => api.GET("/agencies/{agencyId}/runner-storage", { params: { path: { agencyId: agency } } }),
+    () =>
+      agency && agency !== GLOBAL_AGENCY
+        ? api.GET("/agencies/{agencyId}/runner-storage", { params: { path: { agencyId: agency } } })
+        : Promise.resolve({ data: undefined }),
     [agency, bump],
   );
   const stored = !!q.data?.refuseDiskStorage;

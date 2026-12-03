@@ -461,6 +461,14 @@ describe("RunDialog — the recap line", () => {
     expect(recap(q)).toContain("on an agent");
   });
 
+  // 2.5.7 RK-17: the claim counts the run's connect-as key too (a restricted
+  // one goes only to its assigned runners), without making the run an agent's.
+  it("names the connect-as key a runner must be able to be handed", () => {
+    const job = { ...makeJob([]), sshCredential: "deploy" } as unknown as Job;
+    const { q } = renderDialog(job);
+    expect(recap(q)).toContain("on any runner that may be handed deploy");
+  });
+
   it("carries the missing-answer count", () => {
     const { q } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 

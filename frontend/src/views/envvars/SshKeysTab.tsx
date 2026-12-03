@@ -459,6 +459,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                           {v.id && (
                             <KeyRunnersPanel
                               cred={v}
+                              onReplace={() => setEditing(v)}
                               onChanged={(text) => {
                                 setNotice({ kind: "info", text });
                                 reloadList();

@@ -71,6 +71,9 @@ const TEST_WORDS: Record<string, string> = {
   timed_out: "No answer in time.",
   refused: "The server did not hand the key to the runner.",
 };
+/** How long the dialog reads a test: past the server's limits (RK4: two
+ * minutes queued, one minute after delivery). */
+export const TEST_READ_MS = 4 * 60 * 1000;
 const TEST_FINAL = new Set(["connected", "host_key_untrusted", "auth_refused", "unreachable", "timed_out", "refused"]);
 
 /** A test's status in words, for the key's runner list. */
@@ -103,6 +106,10 @@ export function ConnectionTestDialog({
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<{ id: string; status: string; detail?: string | null } | null>(null);
+  // False once the dialog stops reading the test (an error, or no final answer
+  // by the deadline): the test is then no longer "in flight" here, and the
+  // person may ask again.
+  const [reading, setReading] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
@@ -114,12 +121,20 @@ export function ConnectionTestDialog({
         params: { path: { runnerId: runner.id, testId } },
       });
       if (error) {
-        setErr(errMsg(error));
+        setErr(`Could not read the test: ${errMsg(error)}`);
+        setReading(false);
         return;
       }
       const t = data as { id: string; status: string; detail?: string | null };
       setTest(t);
-      if (!TEST_FINAL.has(t.status) && Date.now() < deadline) poll(testId, deadline);
+      if (TEST_FINAL.has(t.status)) {
+        setReading(false);
+      } else if (Date.now() < deadline) {
+        poll(testId, deadline);
+      } else {
+        setErr("No answer in time: the runner may be offline, or slow to ask for its work. Its last state is shown above.");
+        setReading(false);
+      }
     }, pollMs);
   };
 
@@ -142,10 +157,13 @@ export function ConnectionTestDialog({
     }
     const t = data as { id: string; status: string };
     setTest(t);
-    poll(t.id, Date.now() + 3 * 60 * 1000);
+    setReading(true);
+    // Past the server's own limits (two minutes waiting to be picked up, one
+    // to log in), so the server's timed_out is what the dialog shows.
+    poll(t.id, Date.now() + TEST_READ_MS);
   };
 
-  const done = test && TEST_FINAL.has(test.status);
+  const done = test && (TEST_FINAL.has(test.status) || !reading);
   const good = test?.status === "connected";
   return (
     <Modal
@@ -194,7 +212,7 @@ export function ConnectionTestDialog({
         </div>
         {test && (
           <div role="status" style={{ ...detailBoxStyle(), borderLeft: `3px solid ${done ? (good ? c.success : c.danger) : c.border}` }}>
-            <div style={{ fontWeight: 600, fontSize: c.fontSm, color: done ? (good ? c.success : c.danger) : c.text }}>{testWords(test.status)}</div>
+            <div style={{ fontWeight: 600, fontSize: c.fontSm, color: TEST_FINAL.has(test.status) ? (good ? c.success : c.danger) : c.text }}>{testWords(test.status)}</div>
             <div style={{ fontSize: c.fontSm, color: c.textSec, marginTop: 4 }}>{TEST_WORDS[test.status] ?? ""}</div>
             {test.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6, fontFamily: c.mono }}>{test.detail}</div>}
           </div>
@@ -319,7 +337,19 @@ interface Revocation {
 
 /** Revoke (RK-14): one act that closes the key to every runner, and an answer
  * that says what it could not do. */
-export function RevokeKeyDialog({ cred, onClose, onRevoked }: { cred: Credential; onClose: () => void; onRevoked: (text: string) => void }) {
+export function RevokeKeyDialog({
+  cred,
+  onClose,
+  onRevoked,
+  onReplace,
+}: {
+  cred: Credential;
+  onClose: () => void;
+  onRevoked: (text: string) => void;
+  /** Opens the key's edit form, where a stored key's material is replaced (RK-14). */
+  onReplace?: () => void;
+}) {
+  const external = cred.source === "vault";
   const [stopRuns, setStopRuns] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -346,7 +376,17 @@ export function RevokeKeyDialog({ cred, onClose, onRevoked }: { cred: Credential
         title={`${result.label} revoked`}
         onClose={() => onRevoked(`SSH key revoked: ${result.label}`)}
         footer={
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            {!external && onReplace && (
+              <Btn
+                onClick={() => {
+                  onRevoked(`SSH key revoked: ${result.label}`);
+                  onReplace();
+                }}
+              >
+                Replace the key…
+              </Btn>
+            )}
             <Btn primary onClick={() => onRevoked(`SSH key revoked: ${result.label}`)}>
               Done
             </Btn>
@@ -373,6 +413,11 @@ export function RevokeKeyDialog({ cred, onClose, onRevoked }: { cred: Credential
           )}
           <div role="note" style={{ ...detailBoxStyle(), borderLeft: `3px solid ${c.warning}` }}>
             {result.note}
+          </div>
+          <div style={{ color: c.textSec }}>
+            {external
+              ? `${result.label} is read from its agency's secret store: replace it there, and the next run reads the new key. Its runners can then be assigned again.`
+              : `Replace the key (a new private key) to end access everywhere: its runners can then be assigned again.`}
           </div>
           {result.publicKey && (
             <div>
@@ -439,12 +484,15 @@ export function RevokeKeyDialog({ cred, onClose, onRevoked }: { cred: Credential
  * was handed it and the last connection test there; and, for whoever may
  * assign it, assigning, revoking and testing.
  */
-export function KeyRunnersPanel({ cred, onChanged }: { cred: Credential; onChanged: (text: string) => void }) {
+export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credential; onChanged: (text: string) => void; onReplace?: () => void }) {
   const [dep, setDep] = useState(0);
   const q = useGet<unknown>(() => api.GET("/ssh/credentials/{credentialId}/runners", { params: { path: { credentialId: cred.id } } }), [dep, cred.id]);
   const answer = q.data as { restricted?: boolean; canAssign?: boolean; runners?: KeyRunner[] } | undefined;
   const list = answer?.runners ?? [];
   const canAssign = !!answer?.canAssign;
+  // A connection test is an agent's (RK-8): the local runner has none.
+  const { runners: agencyRunners } = useAgencyRunners(cred.ownerAgency, dep);
+  const isLocal = (id: string) => agencyRunners.some((r) => r.id === id && r.kind === "server");
   const [assigning, setAssigning] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [testing, setTesting] = useState<KeyRunner | null>(null);
@@ -503,7 +551,7 @@ export function KeyRunnersPanel({ cred, onChanged }: { cred: Credential; onChang
                   <td>{r.lastTraceId ? <Link to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}>{fmtDate(r.lastUsedAt)}</Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td>{r.lastTestStatus ? `${testWords(r.lastTestStatus)} · ${fmtDate(r.lastTestAt)}` : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td style={{ textAlign: "right" }}>
-                    {canAssign && !r.gone && (
+                    {canAssign && !r.gone && !isLocal(r.runnerId) && (
                       <Btn small onClick={() => setTesting(r)} ariaLabel={`Test a connection from ${r.runnerName} with ${cred.label}`}>
                         Test…
                       </Btn>
@@ -516,7 +564,7 @@ export function KeyRunnersPanel({ cred, onChanged }: { cred: Credential; onChang
         )}
       </div>
       {assigning && <AssignKeyRunnersDialog cred={cred} current={list} onClose={() => setAssigning(false)} onSaved={done} />}
-      {revoking && <RevokeKeyDialog cred={cred} onClose={() => setRevoking(false)} onRevoked={done} />}
+      {revoking && <RevokeKeyDialog cred={cred} onClose={() => setRevoking(false)} onRevoked={done} onReplace={onReplace} />}
       {testing && (
         <ConnectionTestDialog
           runner={{ id: testing.runnerId, name: testing.runnerName }}
@@ -543,6 +591,17 @@ export function NewKeyRunnersPicker({
   onChange: (ids: string[]) => void;
 }) {
   const { runners, loading } = useAgencyRunners(agencyName);
+  // A change of the creating agency clears the picks: another agency's runners
+  // are not offered, so they could not be unticked, and the server refuses them.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    onChange([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyName]);
   if (!agencyName) return null;
   return (
     <div>

@@ -2017,12 +2017,17 @@ export function RunDialog({
   const boundKeys = preflight.refs.filter((b) => b.kind === "key").map((b) => b.name);
   const bindsKey = boundKeys.length > 0;
   const agentOnly = runnerOnly || bindsKey;
-  const mayBeHanded = bindsKey ? ` that may be handed ${boundKeys.join(", ")}` : "";
+  // The connect-as key counts too (the claim's own rule reads runs.ssh_credential),
+  // but does not make the run an agent's: the local runner loads it itself,
+  // when it is assigned it.
+  const connectAsKey = identityCapable ? sshCredential || jobDetail.sshCredential || "" : "";
+  const handedKeys = [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
+  const mayBeHanded = handedKeys.length > 0 ? ` that may be handed ${handedKeys.join(", ")}` : "";
   const runsOnWord = scopeBound
-    ? boundRunners.map((b) => b.name).join(", ") + (bindsKey ? ` (one${mayBeHanded})` : "")
+    ? boundRunners.map((b) => b.name).join(", ") + (mayBeHanded ? ` (one${mayBeHanded})` : "")
     : agentOnly
       ? `an agent${mayBeHanded}`
-      : "any runner";
+      : `any runner${mayBeHanded}`;
   useEffect(() => {
     if (unresolvedRefs > 0) setVarsOpen(true);
   }, [unresolvedRefs]);
@@ -2874,14 +2879,21 @@ export function RunDialog({
             <>
               This run binds an SSH key, which only an agent delivers as a file, so an agent that serves{" "}
               {effScope ? <>scope <strong>{effScope}</strong></> : jobAgency} and may be handed{" "}
-              <strong>{boundKeys.join(", ")}</strong> takes it: a restricted key goes only to the runners it is assigned to
+              <strong>{handedKeys.join(", ")}</strong> takes it: a restricted key goes only to the runners it is assigned to
               (Env Vars → SSH Keys). The local runner (this server) does not take a run that binds one.
             </>
           ) : (
             <>
               Whichever runner that serves {effScope ? <>scope <strong>{effScope}</strong></> : jobAgency} asks
               first takes the run: an agent, or the local runner (this server, over SSH) where it is switched on and
-              serves that agency. To keep a scope&rsquo;s jobs on particular runners, bind them on Scopes → Runners.
+              serves that agency.
+              {connectAsKey && (
+                <>
+                  {" "}It must also be one that may be handed the connect-as key <strong>{connectAsKey}</strong>: a
+                  restricted key goes only to the runners it is assigned to (Env Vars → SSH Keys).
+                </>
+              )}{" "}
+              To keep a scope&rsquo;s jobs on particular runners, bind them on Scopes → Runners.
             </>
           )
         }
