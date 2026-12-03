@@ -13,6 +13,164 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.5.7] - 2026-12-03
+
+### Upgrading
+
+**Run `cronomicon preflight` with the new image first, and upgrade every
+runner with the server.** The runner wire protocol is **15**: a 2.5.6 agent is
+refused (`426`) on its next poll and claims nothing until it is upgraded
+(**Copy upgrade command** on its row, or the runner image of this release).
+Migrations **1740** to **1770** (schema v1770).
+
+**Ansible Vault: the runner's own password file is no longer read.** A run is
+given the password its job names (`spec.vault_password_secret`,
+`spec.vault_passwords`, or the composer's *Ansible Vault password*), and only
+that. For each vaulted job, before you upgrade: it names its password (2.5.6's
+notice `vault_password_unnamed` lists those that do not); the installation's
+`CRONOMICON_SECRETS_INJECTION_ENABLED` is on; an agent of its agency has
+**Secret injection** on (an agent that decrypted with its own file never
+needed it); and the named secret exists in the job's agency. `preflight`'s
+2.5.7 section reports all of these for this installation. **A job that
+requires `vault` and names no password fails from its first run after the
+upgrade** (`vault_password_required`). An installation upgraded straight from
+2.5.5 or earlier has had no chance to name any. 2.5.6 stored the names and
+delivered nothing, so a wrong password shows only now: run one play of each
+vaulted project after upgrading.
+
+**No run without the password it names.** With
+`CRONOMICON_SECRETS_INJECTION_ENABLED` off, a run of a job that names a become
+password or a Vault password is now refused (`secrets_injection_disabled`)
+instead of running without it. `preflight` lists those jobs.
+
+**A key created through the API with no `runnerIds` reaches no runner.** Keys
+created from 2.5.7 on are restricted to the runners they are assigned to (the
+form asks for them). A script that creates keys must name runners, or assign
+them afterwards. Existing keys stay unrestricted and work as before.
+
+**After the agents are back**, read the Notices inbox: `runner_vault_file_ignored`
+names each agent still configured with a Vault password file (delete the file
+and the line; `runner-install.sh` now refuses `--vault-pass-file`), and
+`runner_storage_on_disk` and `runner_local_keys` what agents report about what
+they hold. The administrator manual's *From 2.5.6 to 2.5.7* has the steps.
+
+**Going back to 2.5.6** is lossy: key assignments are dropped (every restricted
+key reopens to its agency's runners), storage reports, storage switches and
+file delivery on bindings go, and connection tests and the uses of tests and
+Vault passwords are deleted. The agents go back with the server.
+
+### Added
+
+- **Keys by runner.** A stored SSH key can be restricted to the runners it is
+  assigned to (`runner_keys`, `ssh_credentials.runner_restricted`). Env Vars →
+  SSH Keys has a *Runners* column (the names, *No runner*, or *Any runner*),
+  a runner picker in the create form, and **Assign runners…** on each key
+  (`GET/PUT /ssh/credentials/{credentialId}/runners`, Configure app on the
+  key's agency; a runner of another agency is `422 runner_other_agency`). The
+  first assignment of an unrestricted key asks first and names the runners
+  that lose it: restriction is one-way. The check that holds is where the key
+  is handed over: the manifest (`409 key_not_assigned`, the run's reason) and
+  the local runner's connection, by the key's row. The claim narrows to it
+  (in the claim and both mirrors, with a property test against the resolver
+  and the benchmark re-run), so a run waits for an assigned runner and its
+  queued reason names the key and its runners; a shell run that binds a key
+  and has no assigned agent is refused when it is queued. A key moved to
+  another agency, or a runner whose owner changes, loses its assignments; a
+  gone runner keeps its own, so the key stays closed. Restore placement and
+  Replace this runner carry the agency's assignments to the new runner.
+- **A key's runners and a runner's keys.** Expanding a key shows each runner's
+  last run with the key and last connection test; expanding a runner shows
+  its **SSH keys**: assigned keys, its agency's unrestricted keys, the keys
+  kept on it matched by fingerprint, its storage and its switch
+  (`GET /runners/{id}/keys`). Each use of a secret or key now records the
+  run's scope.
+- **The connection test.** **Test…** on a key's runner, or **Test a
+  connection…** on a runner, has an agent log in to one host with one key and
+  run nothing: *connected*, *host key not trusted*, *authentication refused*,
+  *unreachable* or *timed out* (`POST /runners/{id}/connection-tests`). The
+  poll carries only the test's id; the agent fetches the key once, keeps it in
+  memory and dials as a run does. The handover is recorded as a use of the key
+  and in the change log. A key the runner may not hold is refused before
+  anything is queued and again at the handover.
+- **Revoke.** **Revoke…** on a key closes it to every runner at once
+  (`POST /ssh/credentials/{credentialId}/revoke`): restricted for good, every
+  assignment removed, the secret-changed alert. The answer lists the runners
+  it was removed from, the runs still running that were handed it (stopped
+  only when asked), the public key line to remove from your hosts, and the
+  scopes it was used in, which is not every host it is on; **Replace the
+  key…** rotates it.
+- **Storage is reported, and can be required.** Each agent reports whether it
+  writes what it is handed to memory or disk; a runner on disk is the notice
+  `runner_storage_on_disk`. Settings → **Runner storage**: *Refuse runners
+  without memory-backed storage* for an agency, and for every agency in the
+  Installation group (`/agencies/{agencyId}/runner-storage`,
+  `/settings/runner-storage`). With it on, such a run is not taken by a disk
+  runner and the agent writes nothing to disk for it (`storage_refused`).
+- **Keys kept on a runner are reported, and can be refused.** The agent
+  reports its key map, key directory and environment keys by fingerprint
+  (notice `runner_local_keys`). The managed setting **Allow keys kept on this
+  runner**, off, makes it use only delivered keys (`local_keys_disallowed`).
+  It does not reach the agent account's own `~/.ssh` keys, which an Ansible or
+  Terraform run's `ssh` can still offer: the screen, the manuals and the
+  security review say so, and `runner-isolation-check.sh` warns when it finds
+  one.
+- **A secret can be delivered as a file.** *Deliver as: as a file* on a secret
+  bound to an Ansible or Terraform job or script: the run's environment holds
+  the path, never the value. Refused for a shell job (`422
+  file_delivery_local_only`), at save, at enqueue and at the manifest.
+- **The Ansible Vault password is delivered.** The password a job names is
+  handed to each Ansible run as a secret file, checkout or body-only, and
+  passed as `--vault-password-file` or `--vault-id <id>@<path>`; masked,
+  recorded (`vault_password`), and named on the Run dialog's *This run* rail.
+- **Notices:** `key_unrestricted` (one per agency, with a count),
+  `key_unassigned_in_use`, `key_runner_gone`, `runner_storage_on_disk`,
+  `runner_local_keys`, `runner_vault_file_ignored`.
+- **Protocol 15** carries the connection test, the agent's report (storage,
+  kept keys, an ignored Vault file), the local-keys setting, the run's storage
+  rule and Vault passwords in the manifest, and a list of **features** an
+  agent declares; a later release adds an ability as a feature, within 15.
+- **No core dumps.** `LimitCORE=0` in the installed unit and the reference
+  unit, and in a fourth upgrade drop-in (`40-no-coredump.conf`) for older
+  units; the docker-run helper passes `--ulimit core=0`. The agent makes
+  itself undumpable at start (`prctl(PR_SET_DUMPABLE, 0)`), so a job's
+  processes cannot read its memory or environment; that does not carry to the
+  processes it starts. Swap is not covered, and the documents say so.
+- **`SECURITY.md`**: how to report a vulnerability, and what the published
+  images and their attestations are.
+
+### Changed
+
+- **The runner's Vault password file is removed.** `-vault-password-file`,
+  `CRONOMICON_RUNNER_VAULT_PASSWORD_FILE` and `vaultPasswordFile` are read
+  and ignored (an error at every start, reported to the server); the `vault`
+  capability is no longer advertised; `runner-install.sh` refuses
+  `--vault-pass-file` and `--vault-pass`; provisioning no longer offers one. A
+  job's `requires: [vault]` is a warning in sync and `cronomicon validate`.
+- **The Run dialog's *Runs on* names the keys a run is handed** ("an agent
+  that may be handed deploy"), as does the scope's Runs on tooltip.
+- **A run that carries any material needs a runner flagged for Secret
+  injection** — a per-run reference or a become password too, not only a
+  declared binding. Such a run used to be claimed by an unflagged runner and
+  then fail at its manifest; it now waits for a flagged one.
+- The refusals that told an operator to assign a key name the screen as it
+  is: Env Vars → SSH Keys.
+
+### Fixed
+
+- **A become-password run went ahead without its password** while the
+  installation delivered no secrets, escalating by whatever passwordless rule
+  the target had (or hanging on a prompt) while its record said it used the
+  job's password. It is refused now, as above.
+- **An upgraded agent on an old runner row was refused for good**: the
+  protocol floor was judged on the row, which only a registration writes. The
+  poll now tells such an agent to re-declare, and a resumed agent re-declares
+  before its first poll.
+- **An agent's SSH handshake ignored the deadline**: a host that accepted the
+  connection and never spoke held the dial for ever. It now ends at the run's
+  timeout, or the connection test's.
+- **Replace this runner** with keys and no scope bindings needed Configure app
+  anywhere; it now needs it on the replacement's agency.
+
 ## [2.5.6] - 2026-11-25
 
 ### Upgrading
