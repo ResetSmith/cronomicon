@@ -337,7 +337,7 @@ func unassignedKeysReason(ctx context.Context, database *sql.DB, runID string) (
 	}
 	return "this run hands over the SSH key " + strings.Join(parts, "; ") +
 		", which is restricted to the runners it is assigned to, and none of them can take this run — " +
-		"assign the key to a runner that serves the scope (Secrets → SSH keys)", nil
+		"assign the key to a runner that serves the scope (Env Vars → SSH Keys)", nil
 }
 
 // ReasonStorageRefused is RK-10's gate, as a sentence.

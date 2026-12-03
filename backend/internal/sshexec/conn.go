@@ -183,7 +183,7 @@ func localRunnerMayHold(ctx context.Context, db *sql.DB, credentialID, label str
 			_ = db.QueryRowContext(ctx, `SELECT label FROM ssh_credentials WHERE id = ?`, credentialID).Scan(&name)
 		}
 		return fmt.Errorf("%w: the SSH key %s is restricted to the runners it is assigned to, and the local runner "+
-			"(the server) is not one of them — assign it to the local runner under Secrets → SSH keys", execspec.ErrKeyNotAssigned, name)
+			"(the server) is not one of them — assign it to the local runner under Env Vars → SSH Keys", execspec.ErrKeyNotAssigned, name)
 	}
 	return nil
 }

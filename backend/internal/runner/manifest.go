@@ -512,7 +512,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 				"trace_id", traceID, "runner_id", runnerID.String, "key", ref.Name)
 			httpx.Fail(w, http.StatusConflict, "key_not_assigned",
 				"the SSH key "+ref.Name+" is restricted to the runners it is assigned to, and this runner is not one of them: "+
-					"assign it to this runner under Secrets → SSH keys, or bind the job's scope to a runner it is assigned to")
+					"assign it to this runner under Env Vars → SSH Keys, or bind the job's scope to a runner it is assigned to")
 			return
 		}
 	}

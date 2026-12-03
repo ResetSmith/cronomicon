@@ -341,7 +341,7 @@ func KeyBindingRefusal(keys []Binding) string {
 	if keys[0].NotAssigned {
 		return "this job binds SSH key " + keys[0].InjectReference() + more +
 			", which is restricted to the runners it is assigned to, and no agent that serves this job's scope is assigned it — " +
-			"assign the key to one of them (Secrets → SSH keys)"
+			"assign the key to one of them (Env Vars → SSH Keys)"
 	}
 	return "this job binds SSH key " + keys[0].InjectReference() + more +
 		", which only an agent can deliver as a file, and no agent serves this job's scope " +

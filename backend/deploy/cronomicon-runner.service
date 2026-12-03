@@ -69,6 +69,15 @@ TimeoutStopSec=300
 Restart=on-failure
 RestartSec=10s
 
+# No core dumps, by the agent or anything it runs (2.5.7): a dump would write
+# the keys and secrets a run was handed to disk. With the hard limit at 0 no
+# process of the unit can raise its own. The agent also makes itself
+# undumpable at start, which keeps a job's processes (the same user) from
+# reading its memory or environment; that does not carry to the processes it
+# starts. An agent installed before 2.5.7 gets this line from the upgrade
+# command, as the drop-in 40-no-coredump.conf.
+LimitCORE=0
+
 # ── Hardening ────────────────────────────────────────────────────────────────
 NoNewPrivileges=true
 ProtectSystem=strict
