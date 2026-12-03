@@ -4646,8 +4646,8 @@ cronomicon validate .                # any checkout, without the -agency checks
                 <p><strong>No run without the password it names (2.5.7).</strong> While the installation hands no
                     secret to any runner (<code>CRONOMICON_SECRETS_INJECTION_ENABLED</code> off), a run of a job that
                     names a become password is refused: when it is queued (<code>422
-                        secrets_injection_disabled</code> at the Run dialog and the trigger API; a skipped row, with
-                    the reason, for a schedule, a workflow step, a reaction or a file arrival) and again at its
+                        secrets_injection_disabled</code> at the Run dialog and the trigger API; refused with the reason
+                    stored for a schedule, a workflow step, a reaction or a file arrival) and again at its
                     manifest, for a run queued before the switch changed. Before 2.5.7 such a run went ahead with no
                     password, and <code>become: true</code> then waited on a sudo prompt or escalated by whatever
                     passwordless rule the target had, while the run's record said it used the job's password. The
@@ -11169,7 +11169,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                     <em>plural</em>, so it sits outside the reserved <code>CRONOMICON_SECRET_</code>
                                     prefix. When <code>false</code>, the resolver injects nothing, on the local runner
                                     or to an agent. A run already dispatched with a secret stays fail-closed for redaction
-                                    and ingest for its full life</td>
+                                    and ingest for its full life. Since 2.5.7 a run of a job that names a become
+                                    password or an Ansible Vault password is refused while it is
+                                    <code>false</code> (<code>secrets_injection_disabled</code>)</td>
                             </tr>
                             <tr>
                                 <td><code>CRONOMICON_MAX_RUN_LOG_BYTES</code></td>

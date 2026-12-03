@@ -6676,9 +6676,8 @@ export interface components {
             /**
              * @description v2.5.6 (VP-1) — the secret(s) holding the job's Ansible Vault password,
              *     by name (detail responses only). The one-entry form reads back as a list
-             *     of one with no id. Stored and used by nothing in v2.5.6: the runner's own
-             *     Vault password file still decrypts. From v2.5.7 a named password is
-             *     delivered to the run and the runner's file is gone.
+             *     of one with no id. Since v2.5.7 each named password is delivered to the
+             *     job's Ansible runs as a secret file; the runner keeps none of its own.
              */
             readonly vaultPasswords?: components["schemas"]["JobVaultPassword"][];
             /**
@@ -6947,9 +6946,9 @@ export interface components {
              *     setting or changing it needs manageEnvVars on the row's owning agency (403),
              *     clearing it nothing.
              *
-             *     Stored and used by nothing in v2.5.6: the runner's own Vault password
-             *     file still decrypts. From v2.5.7 it is delivered to the run, the runner's
-             *     file is gone, and a job that requires `vault` and names none fails.
+             *     Since v2.5.7 it is delivered to each Ansible run as a secret file (the
+             *     runner keeps no password of its own), and a job that requires `vault` and
+             *     names none fails (`vault_password_required`).
              */
             vaultPasswordSecret?: string;
             /**
