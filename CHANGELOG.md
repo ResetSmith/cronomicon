@@ -170,6 +170,16 @@ Vault passwords are deleted. The agents go back with the server.
   timeout, or the connection test's.
 - **Replace this runner** with keys and no scope bindings needed Configure app
   anywhere; it now needs it on the replacement's agency.
+- **An Ansible play could log in on another run's connection.** Ansible keeps
+  an SSH connection open for a minute after a play (`ControlPersist`) and names
+  it by host, port and user only, in the agent account's `~/.ansible/cp`, so a
+  play of a second run to the same host and user within that minute reused the
+  first run's login and presented no key of its own (seen on RHEL 8 with a key
+  the target refuses). Each Ansible run now has a control-path directory of its
+  own inside its run directory (`ANSIBLE_SSH_CONTROL_PATH_DIR`, replacing any
+  other value, and `ANSIBLE_SSH_CONTROL_PATH` dropped), and its connections are
+  closed when it ends. A `ControlPath` an operator or a project sets in
+  `ansible.cfg` or in the SSH arguments is still theirs.
 
 ## [2.5.6] - 2026-11-25
 

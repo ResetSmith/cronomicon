@@ -111,6 +111,25 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 		emit(line)
 	}
 
+	// The run's own Ansible connections (2.5.7, ansible_controlpath.go): a
+	// control-path directory of its own, its masters ended when it ends. The
+	// defer is registered after the workdir's, so it runs before the removal.
+	if m.RunType == "ansible" {
+		cpDir, removeAfter, cerr := ansibleControlPathDir(workdir)
+		if cerr != nil {
+			emit("cronomicon: create the run's SSH control-path directory: " + cerr.Error())
+			return -1, ""
+		}
+		defer func() {
+			endControlMasters(cpDir)
+			if removeAfter != "" {
+				_ = os.RemoveAll(removeAfter)
+			}
+		}()
+		childEnv = ansibleControlPathEnv(childEnv, cpDir)
+		emit("cronomicon: ssh: this run's Ansible connections are its own (" + envControlPathDir + "=" + cpDir + "), closed when it ends")
+	}
+
 	// Tier 2 sandbox (§6.3): wrap the process in a per-run systemd-run scope when
 	// available. The wrapped command stays an ordinary descendant of the agent,
 	// so the cwd/env/stdio/kill machinery below is unchanged. Emit the sandbox
