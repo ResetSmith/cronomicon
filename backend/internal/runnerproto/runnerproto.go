@@ -578,6 +578,11 @@ type ManifestResponse struct {
 	// certificate (the review of SC3d, finding 2: an agent on a local
 	// inventory has no targets to read it from). Absent is keys, as before.
 	SSHAuth string `json:"sshAuth,omitempty"`
+	// SSHKeyType (2.5.8 SC-13) is the per-run key the agent makes for a
+	// certificate run: ed25519, ecdsa-p256 or rsa-3072, following the CA that
+	// signs (the agency's active slot). Set with SSHAuth; the certificate
+	// route refuses a public key of another type (wrong_key_type).
+	SSHKeyType string `json:"sshKeyType,omitempty"`
 	// AnsibleOptions carries the per-run advanced ansible flags (protocol v8).
 	// nil ⇒ the operator set none, which is the overwhelmingly common case and is
 	// byte-identical on the wire to a pre-v8 manifest. Values are flags, NAMES and
@@ -761,4 +766,35 @@ type ManifestTarget struct {
 	// key, as before. Additive within protocol 15; asked for by the feature
 	// ssh-certificates, which the claim of such a run requires.
 	Auth string `json:"auth,omitempty"`
+}
+
+// RunCertificateRequest is an agent's request for its run's SSH certificate
+// (2.5.8 SC-10, POST /api/v1/runs/{traceId}/ssh-certificate): the per-run
+// public key, in the one-line authorized_keys form, of the type the manifest
+// named (SSHKeyType). Asking again while the run runs is a renewal.
+type RunCertificateRequest struct {
+	PublicKey string `json:"publicKey"`
+}
+
+// RunCertificateResponse is the certificate signed for the run.
+type RunCertificateResponse struct {
+	// Certificate is the one-line form ssh reads
+	// ("ssh-ed25519-cert-v01@openssh.com AAAA…").
+	Certificate string   `json:"certificate"`
+	KeyID       string   `json:"keyId"`
+	Serial      string   `json:"serial"` // decimal, as sshd logs it
+	Principals  []string `json:"principals"`
+	ValidAfter  string   `json:"validAfter"`  // RFC 3339
+	ValidBefore string   `json:"validBefore"` // RFC 3339
+	// Purpose is "run" for the run's first certificate, "renewal" after.
+	Purpose string `json:"purpose"`
+}
+
+// WrongKeyTypeResponse is the 422 wrong_key_type answer: the type the
+// signing CA wants (a CA of another type may have become active since the
+// manifest), so the agent makes a key of that type and asks again.
+type WrongKeyTypeResponse struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	KeyType string `json:"keyType"`
 }

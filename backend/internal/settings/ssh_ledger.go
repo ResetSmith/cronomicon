@@ -102,3 +102,30 @@ func recordSSHIssuance(ctx context.Context, database *sql.DB, sl *SSHIssuerSlot,
 	}
 	return nil
 }
+
+// RevokeSSHIssuance stamps one recorded certificate revoked, found by its key
+// id and serial (SC-15): for a certificate signed while what allowed it was
+// taken away (a grant removed during a store's signature), which the
+// removal's own stamp ran too early to see.
+func RevokeSSHIssuance(ctx context.Context, database *sql.DB, keyID string, serial uint64, actor string) error {
+	_, err := database.ExecContext(ctx, `
+		UPDATE ssh_cert_issuances SET revoked_at = ?, revoked_by = ?
+		 WHERE key_id = ? AND serial = ? AND revoked_at IS NULL`,
+		time.Now().UTC().Format(time.RFC3339), actor, keyID, strconv.FormatUint(serial, 10))
+	return err
+}
+
+// StampRunnerCertificatesRevoked stamps every unexpired certificate issued to
+// the runner revoked, on every scope (SC-15): a deregister (by the operator,
+// or the reaper as "system") does it in the transaction that deletes the
+// runner. The ledger has no foreign key, so the stamped rows outlive it.
+func StampRunnerCertificatesRevoked(ctx context.Context, tx *sql.Tx, runnerID, actor string) (int64, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := tx.ExecContext(ctx, `
+		UPDATE ssh_cert_issuances SET revoked_at = ?, revoked_by = ?
+		 WHERE runner_id = ? AND revoked_at IS NULL AND valid_before > ?`, now, actor, runnerID, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

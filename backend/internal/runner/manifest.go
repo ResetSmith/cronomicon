@@ -244,6 +244,16 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", cerr)
 		return
 	}
+	// SC-13: the per-run key's type, the active CA's. An agency with no
+	// issuer leaves it empty: the certificate route then says why.
+	certKeyType := ""
+	if certScope {
+		if t, kerr := settings.SSHPerRunKeyType(r.Context(), s.db, scopeOwner, "active"); kerr == nil {
+			certKeyType = t
+		} else if !errors.Is(kerr, settings.ErrNoSSHIssuer) {
+			s.log.Error("manifest: the CA's per-run key type", "trace_id", traceID, "error", kerr)
+		}
+	}
 	if inventoryMode == "cronomicon" {
 		// F2 host subset + M3 group expansion (override_json.hosts/groups): enforced
 		// here for cronomicon-inventory runners since the server resolves their targets.
@@ -663,6 +673,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		SSHUser:           manifestSSHUser,                 // RP-8 — ansible identity override (names only)
 		SSHKeyRef:         manifestSSHKeyRef,               // RP-8 — derived CRONOMICON_KEY_<label>, resolved agent-side
 		SSHAuth:           sshAuthOf(certScope),            // 2.5.8 SC-8: every host logs in with the run's certificate
+		SSHKeyType:        certKeyType,                     // 2.5.8 SC-13: the per-run key the active CA signs
 		AnsibleOptions:    manifestAnsibleOptions(ansOpts), // RP-17 — advanced ansible flags (nil when none)
 		Limit:             limit,
 		EnvPassthrough:    envPassthrough,

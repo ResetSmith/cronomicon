@@ -2697,6 +2697,82 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /runs/{traceId}/ssh-certificate:
+    post:
+      tags: [Runners]
+      operationId: postRunSSHCertificate
+      summary: An agent asks for its run's SSH certificate (runner-only, v2.5.8)
+      description: |
+        v2.5.8 (SC-10). The run must be this runner's (404 otherwise) and
+        running (409 `run_not_running`), of a scope that logs in with SSH
+        certificates (409 `scope_not_certificate`). Asking again while the run
+        runs is a renewal (`purpose: renewal`), honoured after the scope is
+        switched back to keys for a run that already had a certificate. Each
+        request is judged against the runner's certificate grants afresh: none
+        covering the run's scope and login is 403 `no_certificate_grant`. The
+        public key must be of the type the agency's active CA signs (the
+        manifest's `sshKeyType`): 422 `wrong_key_type` names the type wanted.
+        A Terraform run is 422 `run_takes_no_certificate`; a run past its
+        timeout 409 `run_past_timeout`; an agency with no issuer 409
+        `no_ssh_issuer`; an issuer that does not sign 502 `issuer_failed`.
+        The certificate lasts to the run's timeout, capped by the agency's
+        maximum validity; it names the run in its key id
+        (`crn:<trace>:<runner>:<job uid>`) and is recorded in the issuance
+        ledger before it is returned.
+      security:
+        - runnerBearer: []
+      parameters:
+        - { name: traceId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              properties:
+                publicKey:
+                  type: string
+                  description: The per-run public key, one line in the authorized_keys form.
+      responses:
+        '200':
+          description: The certificate.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [certificate, keyId, serial, principals, validAfter, validBefore, purpose]
+                properties:
+                  certificate: { type: string, description: 'The one-line form ssh reads.' }
+                  keyId: { type: string }
+                  serial: { type: string, description: 'Decimal, as sshd logs it.' }
+                  principals: { type: array, items: { type: string } }
+                  validAfter: { type: string, format: date-time }
+                  validBefore: { type: string, format: date-time }
+                  purpose: { type: string, enum: [run, renewal] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: |
+            Not one public key (`validation_failed`), a Terraform run
+            (`run_takes_no_certificate`), or a key of another type than the CA
+            signs (`wrong_key_type`, with `keyType`: ed25519, ecdsa-p256 or
+            rsa-3072).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  keyType: { type: string, enum: [ed25519, ecdsa-p256, rsa-3072] }
+        '502':
+          description: The agency's issuer did not sign (`issuer_failed`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /runs/{traceId}/manifest:
     get:
       tags: [Runs, Runners]
@@ -16092,6 +16168,13 @@ components:
             `-e ansible_ssh_private_key_file=<path>`. The material itself travels
             only in `keys`; if it did not arrive, the agent fails the run closed
             rather than falling back to the inventory's key.
+        sshKeyType:
+          type: string
+          enum: [ed25519, ecdsa-p256, rsa-3072]
+          description: |
+            v2.5.8 (SC-13) — with `sshAuth`, the per-run key the agent makes: of
+            the type the agency's active CA signs. The certificate route refuses
+            another (422 `wrong_key_type`, naming the type wanted).
         sshAuth:
           type: string
           enum: [certificate]

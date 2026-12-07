@@ -549,3 +549,26 @@ func CheckSSHIssuers(ctx context.Context, database *sql.DB) error {
 	}
 	return notices.Reconcile(ctx, database, KindAgencySSHIssuerFailing, found)
 }
+
+// SSHPerRunKeyType is the type of per-run key the agency's CA in slot signs
+// (SC-13): read from the CA the slot RECORDS, as SC-6 judges a certificate.
+// ErrNoSSHIssuer when the slot is empty.
+func SSHPerRunKeyType(ctx context.Context, database *sql.DB, agency, slot string) (string, error) {
+	sl, err := scanSSHIssuerSlot(database.QueryRowContext(ctx,
+		`SELECT `+sshIssuerColumns+` FROM agency_ssh_issuers WHERE agency_id = ? AND slot = ?`, agency, slot))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoSSHIssuer
+	}
+	if err != nil {
+		return "", err
+	}
+	ca, err := recordedSSHCA(ctx, database, &sl)
+	if err != nil {
+		return "", err
+	}
+	alg, err := sshca.AlgorithmOf(ca)
+	if err != nil {
+		return "", err
+	}
+	return sshca.PerRunKeyType(alg)
+}

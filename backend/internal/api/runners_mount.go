@@ -592,6 +592,10 @@ func (s *Server) mountRunners(mux *http.ServeMux) {
 	// Fetched after claim. Authorized by run ownership inside the handler (R1.4).
 	mux.Handle("GET /api/v1/runs/{traceId}/manifest",
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleGetManifest)))
+	// ── Runner: its run's SSH certificate (2.5.8 SC-10) ───────────────────
+	// Run ownership and the runner's grants are judged inside the handler.
+	mux.Handle("POST /api/v1/runs/{traceId}/ssh-certificate",
+		s.auth.RequireRunner(http.HandlerFunc(svc.HandleRunCertificate)))
 
 	// ── Log ingest (runner) + Log read (operator) ─────────────────────────
 	// POST = runner bearer (T6 chunked ingest); GET = operator session (S7 redacted read).

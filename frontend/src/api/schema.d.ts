@@ -1584,6 +1584,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{traceId}/ssh-certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An agent asks for its run's SSH certificate (runner-only, v2.5.8)
+         * @description v2.5.8 (SC-10). The run must be this runner's (404 otherwise) and
+         *     running (409 `run_not_running`), of a scope that logs in with SSH
+         *     certificates (409 `scope_not_certificate`). Asking again while the run
+         *     runs is a renewal (`purpose: renewal`), honoured after the scope is
+         *     switched back to keys for a run that already had a certificate. Each
+         *     request is judged against the runner's certificate grants afresh: none
+         *     covering the run's scope and login is 403 `no_certificate_grant`. The
+         *     public key must be of the type the agency's active CA signs (the
+         *     manifest's `sshKeyType`): 422 `wrong_key_type` names the type wanted.
+         *     A Terraform run is 422 `run_takes_no_certificate`; a run past its
+         *     timeout 409 `run_past_timeout`; an agency with no issuer 409
+         *     `no_ssh_issuer`; an issuer that does not sign 502 `issuer_failed`.
+         *     The certificate lasts to the run's timeout, capped by the agency's
+         *     maximum validity; it names the run in its key id
+         *     (`crn:<trace>:<runner>:<job uid>`) and is recorded in the issuance
+         *     ledger before it is returned.
+         */
+        post: operations["postRunSSHCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{traceId}/manifest": {
         parameters: {
             query?: never;
@@ -11232,6 +11267,13 @@ export interface components {
              */
             sshKeyRef?: string;
             /**
+             * @description v2.5.8 (SC-13) — with `sshAuth`, the per-run key the agent makes: of
+             *     the type the agency's active CA signs. The certificate route refuses
+             *     another (422 `wrong_key_type`, naming the type wanted).
+             * @enum {string}
+             */
+            sshKeyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
+            /**
              * @description v2.5.8 (SC-8) — `certificate` when the run's scope logs in with SSH
              *     certificates: every host the run reaches, from `targets` or from the
              *     agent's own inventory, logs in with the run's certificate, and no SSH
@@ -15400,6 +15442,79 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    postRunSSHCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                traceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The per-run public key, one line in the authorized_keys form. */
+                    publicKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The certificate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The one-line form ssh reads. */
+                        certificate: string;
+                        keyId: string;
+                        /** @description Decimal, as sshd logs it. */
+                        serial: string;
+                        principals: string[];
+                        /** Format: date-time */
+                        validAfter: string;
+                        /** Format: date-time */
+                        validBefore: string;
+                        /** @enum {string} */
+                        purpose: "run" | "renewal";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /**
+             * @description Not one public key (`validation_failed`), a Terraform run
+             *     (`run_takes_no_certificate`), or a key of another type than the CA
+             *     signs (`wrong_key_type`, with `keyType`: ed25519, ecdsa-p256 or
+             *     rsa-3072).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        /** @enum {string} */
+                        keyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
+                    };
+                };
+            };
+            /** @description The agency's issuer did not sign (`issuer_failed`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getRunManifest: {

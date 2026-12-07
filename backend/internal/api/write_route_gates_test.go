@@ -177,6 +177,7 @@ var writeRouteGates = map[string]routeGate{
 	"DELETE /api/v1/runners/{id}":                                     {clsObject, "requireRunnerAgency"},
 	"POST /api/v1/runners/{id}/test":                                  {clsObject, "requireRunnerAgency"},
 	"POST /api/v1/runs/{traceId}/log":                                 {clsAgent, "the runner's own bearer token"},
+	"POST /api/v1/runs/{traceId}/ssh-certificate":                     {clsAgent, "the runner's own bearer token; its run and its grants (2.5.8 SC-10)"},
 	"POST /api/v1/schedule-defs":                                      {clsObject, "compose on the schedule's owner (ownerAgency; §0a, question 32)"},
 	"PUT /api/v1/schedule-defs/{name}":                                {clsObject, "compose on the schedule's owner (§0a, question 32)"},
 	"DELETE /api/v1/schedule-defs/{name}":                             {clsObject, "compose on the schedule's owner (§0a, question 32)"},

@@ -121,18 +121,66 @@ func RunScopeIsCertificateSQL(r string) string {
 // finding 6).
 // Binds the runner's id twice.
 func CertificateRuleSQL(r, runnerID string) string {
-	owner := agencyid.RunScopeOwnerSQL(r + ".agencies_json")
 	return `(NOT ` + RunScopeIsCertificateSQL(r) + `
 	    OR ` + r + `.run_type = 'terraform'
 	    OR (EXISTS (SELECT 1 FROM runners ckr WHERE ckr.id = ` + runnerID + ` AND ckr.kind <> 'server'
 	                 AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(ckr.features) THEN ckr.features ELSE '[]' END) ckf
 	                              WHERE ckf.value = '` + FeatureSSHCertificatesName + `'))
-	        AND EXISTS (SELECT 1 FROM runner_cert_grants cg
-	                      JOIN scopes cgs ON cgs.name = ` + r + `.scope AND cgs.owner_agency = ` + owner + `
-	                     WHERE cg.runner_id = ` + runnerID + `
-	                       AND (cg.scope_id = '' OR cg.scope_id = cgs.id)
-	                       AND EXISTS (SELECT 1 FROM scope_agencies cga WHERE cga.scope_id = cgs.id AND cga.agency_id = cg.agency_id)
-	                       AND (COALESCE(` + r + `.ssh_user, '') = '' OR cg.principal = ` + r + `.ssh_user))))`
+	        AND EXISTS (SELECT 1 FROM ` + runCertGrantsSQL(r, runnerID) + `)))`
+}
+
+// runCertGrantsSQL is the FROM and WHERE of a runner's grants that cover a
+// run (2.5.8 SC-9, SC-12): the run's scope, in the agency its runs look for it
+// in, a grant of the scope's CURRENT agency on that scope or on every scope of
+// the agency, and the run's login where it is known. Written once, for the
+// claim (CertificateRuleSQL) and for the principals a run's certificate names
+// (RunCertPrincipalsSQL), so what the claim let through always has a
+// principal to sign. Binds the runner's id once; aliases cg (the grant) and
+// cgs (the scope).
+func runCertGrantsSQL(r, runnerID string) string {
+	owner := agencyid.RunScopeOwnerSQL(r + ".agencies_json")
+	return `runner_cert_grants cg
+	          JOIN scopes cgs ON cgs.name = ` + r + `.scope AND cgs.owner_agency = ` + owner + `
+	         WHERE cg.runner_id = ` + runnerID + `
+	           AND (cg.scope_id = '' OR cg.scope_id = cgs.id)
+	           AND EXISTS (SELECT 1 FROM scope_agencies cga WHERE cga.scope_id = cgs.id AND cga.agency_id = cg.agency_id)
+	           AND (COALESCE(` + r + `.ssh_user, '') = '' OR cg.principal = ` + r + `.ssh_user)`
+}
+
+// RunCertGrant is one principal a runner is granted for a run, with the scope
+// it was found on (SC-10, SC-11).
+type RunCertGrant struct {
+	Principal string
+	ScopeID   string
+	ScopeName string
+	AgencyID  string
+}
+
+// RunCertGrants are the principals runnerID is granted for the run (the
+// claim's own arm, runCertGrantsSQL), sorted and each once: a certificate's
+// principals (SC-9, narrowed to the run's login where the server knows it).
+// None means the runner may not be certified for the run.
+func RunCertGrants(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, runID, runnerID string) ([]RunCertGrant, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT cg.principal, cgs.id, cgs.name, cgs.owner_agency
+		  FROM runs r, `+runCertGrantsSQL("r", "?")+`
+		   AND r.id = ?
+		 ORDER BY cg.principal`, runnerID, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunCertGrant
+	for rows.Next() {
+		var g RunCertGrant
+		if err := rows.Scan(&g.Principal, &g.ScopeID, &g.ScopeName, &g.AgencyID); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
 // RunScopeIsCertificate is RunScopeIsCertificateSQL for one run.

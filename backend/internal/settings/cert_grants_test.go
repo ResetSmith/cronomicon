@@ -230,7 +230,6 @@ func TestSC3_TheSourceAddressNotice(t *testing.T) {
 	}
 }
 
-
 // The review of SC3b: Replace from a live runner revokes its certificates of
 // the agency and is logged (finding 2); a grant whose scope has gone is
 // listed as such and does not block an edit that keeps it (finding 5); the

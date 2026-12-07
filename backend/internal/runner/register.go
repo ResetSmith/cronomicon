@@ -756,6 +756,15 @@ func (s *Service) HandleDeregisterRunner(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// 2.5.8 SC-15: every unexpired certificate issued to the runner is
+	// revoked, on every scope, with the deregistering actor, in the same
+	// transaction as the delete.
+	if _, err := settings.StampRunnerCertificatesRevoked(r.Context(), tx, runnerID, sessionActor(r)); err != nil {
+		s.log.Error("revoke a deregistered runner's certificates", "runner_id", runnerID, "error", err)
+		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
+		return
+	}
+
 	// DR-7: snapshot the operator-owned placement BEFORE the delete — the
 	// runner_agencies rows cascade away with the runner row, so afterwards there
 	// is nothing left to record. A failure here aborts the whole deregistration

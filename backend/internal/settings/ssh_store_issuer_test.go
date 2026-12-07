@@ -575,4 +575,3 @@ func TestSC3_OffAndTheStorePath(t *testing.T) {
 		t.Errorf("a raise over a replaced CA: %v %+v", err, res)
 	}
 }
-

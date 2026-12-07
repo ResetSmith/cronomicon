@@ -112,6 +112,13 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 								if auth == "certificate" && !claimed && reason != execspec.ReasonNoCertificateRunner {
 									t.Errorf("%s\n  reason %q, want the certificate reason", label, reason)
 								}
+								// SC-10: a certificate run the claim hands out always has
+								// a principal to sign (one arm, runCertGrantsSQL).
+								if auth == "certificate" && claimed {
+									if gs, err := execspec.RunCertGrants(ctx, svc.db, "run", "r1"); err != nil || len(gs) == 0 {
+										t.Errorf("%s\n  claimed, and no principal to sign (%v)", label, err)
+									}
+								}
 							}
 						}
 					}
