@@ -576,23 +576,3 @@ func TestSC3_OffAndTheStorePath(t *testing.T) {
 	}
 }
 
-// The review of SC3a, finding 1: the new-installation steps run while the
-// mark stands, and once cleared they are not owed again.
-func TestSC3_TheNewInstallationMark(t *testing.T) {
-	f := newSSHCAFix(t)
-	if pending, _ := NewInstallationPending(f.ctx, f.pool); pending {
-		t.Fatal("pending on a database nobody marked")
-	}
-	if err := MarkNewInstallationPending(f.ctx, f.pool); err != nil {
-		t.Fatal(err)
-	}
-	if pending, _ := NewInstallationPending(f.ctx, f.pool); !pending {
-		t.Fatal("not pending after the mark")
-	}
-	if err := FinishNewInstallation(f.ctx, f.pool); err != nil {
-		t.Fatal(err)
-	}
-	if pending, _ := NewInstallationPending(f.ctx, f.pool); pending {
-		t.Error("still pending after finishing")
-	}
-}

@@ -1272,6 +1272,8 @@ func failAgencyRule(w http.ResponseWriter, err error) bool {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "one_agency", err.Error())
 	case errors.Is(err, settings.ErrScopeAgencyFixed):
 		httpx.Fail(w, http.StatusConflict, "scope_agency_fixed", err.Error())
+	case errors.Is(err, settings.ErrCertificateScopeFixed): // 2.5.8 SC-8
+		httpx.Fail(w, http.StatusConflict, "certificate_scope_fixed", err.Error())
 	case errors.Is(err, settings.ErrOwnerConflict):
 		httpx.Fail(w, http.StatusConflict, "owner_conflict", err.Error()+
 			": rename or remove one of the two before moving this one")

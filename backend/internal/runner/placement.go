@@ -146,8 +146,12 @@ type placementSuggestion struct {
 	// runner (SC-24, SC-25): its "Allow keys kept on this runner" (absent when
 	// it had no setting) and its source addresses, to confirm or change, since
 	// a different machine would have every certificate refused.
-	Grants              []string `json:"grants"`
-	LocalKeys           *bool    `json:"localKeys,omitempty"`
+	Grants    []string `json:"grants"`
+	LocalKeys *bool    `json:"localKeys,omitempty"`
+	// CarriesLocalKeys says whether accepting sets the runner's "Allow keys
+	// kept on this runner" at all: false for a snapshot from before 2.5.8,
+	// which did not record it (the runner's own value is then kept).
+	CarriesLocalKeys    bool     `json:"carriesLocalKeys"`
 	CertSourceAddresses []string `json:"certSourceAddresses"`
 	DeregisteredAt      string   `json:"deregisteredAt"`
 	DeregisteredVia     string   `json:"deregisteredVia"`
@@ -314,7 +318,7 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 	type snap struct {
 		s                  placementSuggestion
 		tags               string
-		localKeys, sources string
+		localKeys, sources sql.NullString
 	}
 	byName := map[string][]snap{}
 	rows, err = q.QueryContext(ctx, `
@@ -390,8 +394,9 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 			if s.Grants == nil {
 				s.Grants = []string{}
 			}
-			s.LocalKeys = carriedLocalKeys(sn.localKeys)
-			s.CertSourceAddresses = carriedSources(sn.sources)
+			s.CarriesLocalKeys = sn.localKeys.Valid
+			s.LocalKeys = carriedLocalKeys(sn.localKeys.String)
+			s.CertSourceAddresses = carriedSources(sn.sources.String)
 			if s.Scopes == nil {
 				s.Scopes = []string{}
 			}
@@ -436,28 +441,36 @@ type queryer interface {
 }
 
 // carryRunnerValues gives the accepting runner the previous one's "Allow keys
-// kept on this runner" and certificate source addresses (SC-24, SC-25),
-// replacing what a fresh enrolment wrote. The managed setting is rewritten
-// through its own normalisation and its version bumped, so the next poll
-// delivers it.
-func carryRunnerValues(ctx context.Context, tx *sql.Tx, runnerID, localKeys, sources string) error {
-	var managed sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT managed_settings FROM runners WHERE id = ?`, runnerID).Scan(&managed); err != nil {
-		return fmt.Errorf("read managed settings: %w", err)
+// kept on this runner" and certificate source addresses (SC-24, SC-25), over
+// what a fresh enrolment wrote. A value the snapshot did not record (NULL: a
+// snapshot from before 2.5.8) leaves the runner's own, and an empty address
+// list never replaces one the runner has (the review of SC3b, finding 3). The
+// managed setting is rewritten through its own normalisation and its version
+// bumped, so the next poll delivers it.
+func carryRunnerValues(ctx context.Context, tx *sql.Tx, runnerID string, localKeys, sources sql.NullString) error {
+	if localKeys.Valid {
+		var managed sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT managed_settings FROM runners WHERE id = ?`, runnerID).Scan(&managed); err != nil {
+			return fmt.Errorf("read managed settings: %w", err)
+		}
+		ms, err := parseManagedSettings(managed.String)
+		if err != nil {
+			return fmt.Errorf("read managed settings: %w", err)
+		}
+		ms.LocalKeys = carriedLocalKeys(localKeys.String)
+		norm, err := validateAndNormalize(ms)
+		if err != nil {
+			return fmt.Errorf("carry managed settings: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE runners SET managed_settings = ?, settings_version = settings_version + 1 WHERE id = ?`,
+			nullStrOrNil(norm), runnerID); err != nil {
+			return fmt.Errorf("carry runner settings: %w", err)
+		}
 	}
-	ms, err := parseManagedSettings(managed.String)
-	if err != nil {
-		return fmt.Errorf("read managed settings: %w", err)
-	}
-	ms.LocalKeys = carriedLocalKeys(localKeys)
-	norm, err := validateAndNormalize(ms)
-	if err != nil {
-		return fmt.Errorf("carry managed settings: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE runners SET managed_settings = ?, settings_version = settings_version + 1, cert_source_addresses = ?
-		 WHERE id = ?`, nullStrOrNil(norm), sources, runnerID); err != nil {
-		return fmt.Errorf("carry runner settings: %w", err)
+	if len(carriedSources(sources.String)) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE runners SET cert_source_addresses = ? WHERE id = ?`, sources.String, runnerID); err != nil {
+			return fmt.Errorf("carry runner settings: %w", err)
+		}
 	}
 	return nil
 }
@@ -513,8 +526,8 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 		return err
 	}
 
-	var tagsJSON, snapName, prevRunnerID, snapLocalKeys, snapSources string
-	var dismissed sql.NullString
+	var tagsJSON, snapName, prevRunnerID string
+	var dismissed, snapLocalKeys, snapSources sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT tags, name, runner_id, dismissed_at, local_keys, cert_source_addresses FROM runner_placement_history WHERE id = ?`, historyID,
 	).Scan(&tagsJSON, &snapName, &prevRunnerID, &dismissed, &snapLocalKeys, &snapSources); err != nil {

@@ -370,6 +370,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	s.mountAgencyVaults(mux)         // 2.5.1 SG3: a Vault per agency
 	s.mountAgencySSHCA(mux)          // 2.5.8 SC3: an agency's SSH certificate issuer
 	s.mountCertGrants(mux)           // 2.5.8 SC3b: a runner's certificate grants and source addresses
+	s.mountScopeSSHAuth(mux)         // 2.5.8 SC3c: a scope's keys or certificates
 	s.mountReactions(mux)            // RX-12: /reactions/* (a definition runs when another definition finishes)
 	s.mountFileSightings(mux)        // FX-E1: GET /jobs/{jobId}/file-sightings (the arrival ledger's read surface)
 	s.mountJobCompose(mux)           // A11: POST/PUT/DELETE /jobs (in-app cronomicon-source Job composition; Compose RBAC)

@@ -184,15 +184,17 @@ func run() error {
 		// (2.5.8 SC-18), which an upgraded one must not get.
 		return fmt.Errorf("read the schema version: %w", err)
 	}
+	if startVersion == 0 {
+		// The new-installation steps below run while this mark stands. It is
+		// written in the file's header BEFORE the migrations, so a start that
+		// dies during them, or before the steps finish, runs the steps at the
+		// next start (the review of SC3b, finding 4).
+		if err := db.MarkNewDatabase(pool); err != nil {
+			return fmt.Errorf("mark the new database: %w", err)
+		}
+	}
 	if err := db.Migrate(pool); err != nil {
 		return fmt.Errorf("migrate db: %w", err)
-	}
-	if startVersion == 0 {
-		// The steps below run while this mark stands, so a start that dies
-		// before they finish runs them at the next start.
-		if err := settings.MarkNewInstallationPending(context.Background(), pool); err != nil {
-			return err
-		}
 	}
 	schemaVersion, _, _ := db.Status(pool)
 	logger.Info("database ready", "path", cfg.DBPath, "schema_version", schemaVersion)
@@ -210,7 +212,7 @@ func run() error {
 	// existing one keeps its name until a global administrator renames it.
 	// After the masker (the rename is audited) and before the seed (whose runs
 	// carry the agency's name).
-	newInstallation, err := settings.NewInstallationPending(context.Background(), pool)
+	newInstallation, err := db.NewDatabasePending(pool)
 	if err != nil {
 		return err
 	}
@@ -224,7 +226,7 @@ func run() error {
 		if err := settings.EnableSSHCertificatesOnNewInstallation(context.Background(), pool); err != nil {
 			return err
 		}
-		if err := settings.FinishNewInstallation(context.Background(), pool); err != nil {
+		if err := db.FinishNewDatabase(pool); err != nil {
 			return err
 		}
 	}

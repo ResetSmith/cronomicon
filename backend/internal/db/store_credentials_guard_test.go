@@ -153,3 +153,44 @@ func TestSC2_Migration1790DropsAndRestores(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The review of SC3b, finding 4: the new-installation mark is in the file's
+// header, written before the migrations and kept through them, so a start
+// that dies part-way finds it at the next start; cleared, it is not owed.
+func TestTheNewDatabaseMark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.db")
+	pool, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := db.NewDatabasePending(pool); pending {
+		t.Fatal("pending before any mark")
+	}
+	if err := db.MarkNewDatabase(pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateTo(pool, 1500); err != nil { // a start that dies part-way
+		t.Fatal(err)
+	}
+	pool.Close()
+	pool, err = db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if pending, _ := db.NewDatabasePending(pool); !pending {
+		t.Fatal("the mark did not survive the migrations and a restart")
+	}
+	if err := db.Migrate(pool); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := db.NewDatabasePending(pool); !pending {
+		t.Fatal("the mark did not survive the rest of the migrations")
+	}
+	if err := db.FinishNewDatabase(pool); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := db.NewDatabasePending(pool); pending {
+		t.Error("still pending after finishing")
+	}
+}

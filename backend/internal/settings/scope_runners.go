@@ -55,9 +55,9 @@ type ErrBoundScopeBusy struct {
 }
 
 func (e *ErrBoundScopeBusy) Error() string {
-	return fmt.Sprintf("scope %s is bound to runners and has %d queued and %d scheduled run(s) waiting under "+
-		"this name; they would become claimable by any runner in the agency. Let them finish or cancel them, "+
-		"or unbind the scope first", e.Scope, e.Queued, e.Pending)
+	return fmt.Sprintf("scope %s is bound to runners or logs in with certificates, and has %d queued and %d scheduled run(s) "+
+		"waiting under this name; they would no longer be held to its runners and its way in. Let them finish or cancel "+
+		"them first", e.Scope, e.Queued, e.Pending)
 }
 
 // BoundScopeBusySQL is a predicate over a `scopes` row (aliased by the caller as
@@ -70,7 +70,7 @@ func (e *ErrBoundScopeBusy) Error() string {
 // snapshot says (agencyid.RunScopeOwnerSQL), a pending one whose definition is
 // the agency's.
 var BoundScopeBusySQL = `(
-	EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = scopes.id)
+	(EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = scopes.id) OR scopes.ssh_auth = 'certificate')
 	AND (EXISTS (SELECT 1 FROM runs r
 	              WHERE r.scope = scopes.name AND r.status = 'queued' AND r.executor = 'runner'
 	                AND ` + agencyid.RunScopeOwnerSQL("r.agencies_json") + ` = scopes.owner_agency)
@@ -83,12 +83,16 @@ var BoundScopeBusySQL = `(
 func boundScopeBusy(ctx context.Context, q interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }, scopeID, scopeName string) (*ErrBoundScopeBusy, error) {
+	// 2.5.8 SC-8: a certificate scope is held like a bound one: its waiting
+	// runs carry its name, and renamed or deleted under them they would be
+	// neither its runs nor certificate runs.
 	var bound, queued, pending int
 	if err := q.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM scope_runners WHERE scope_id = ?),
+		SELECT (SELECT COUNT(*) FROM scope_runners WHERE scope_id = ?)
+		       + (SELECT COUNT(*) FROM scopes WHERE id = ? AND ssh_auth = 'certificate'),
 		       (SELECT COUNT(*) FROM runs WHERE scope = ? AND status = 'queued' AND executor = 'runner'),
 		       (SELECT COUNT(*) FROM pending_runs WHERE scope = ? AND status = 'pending')`,
-		scopeID, scopeName, scopeName).Scan(&bound, &queued, &pending); err != nil {
+		scopeID, scopeID, scopeName, scopeName).Scan(&bound, &queued, &pending); err != nil {
 		return nil, fmt.Errorf("check bound scope: %w", err)
 	}
 	if bound == 0 || queued+pending == 0 {
@@ -377,14 +381,29 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE runners SET cert_source_addresses = COALESCE(
 			         (SELECT cert_source_addresses FROM runners WHERE id = ?),
-			         (SELECT h.cert_source_addresses FROM runner_placement_history h WHERE h.runner_id = ? ORDER BY h.id DESC LIMIT 1),
+			         (SELECT h.cert_source_addresses FROM runner_placement_history h
+			           WHERE h.runner_id = ? AND h.cert_source_addresses IS NOT NULL ORDER BY h.id DESC LIMIT 1),
 			         '[]')
 			 WHERE id = ? AND cert_source_addresses IN ('', '[]')`, fromRunnerID, fromRunnerID, toRunnerID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		// SC-15: the replaced runner keeps no grant of this agency now, so its
+		// unexpired certificates of the agency are revoked, as a removed grant's
+		// are (the review of SC3b, finding 2: a live runner kept them).
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE ssh_cert_issuances SET revoked_at = ?, revoked_by = ?
+			 WHERE runner_id = ? AND agency_id = (SELECT owner_agency FROM runners WHERE id = ?)
+			   AND revoked_at IS NULL AND valid_before > ?`, now, actor, fromRunnerID, toRunnerID, now); err != nil {
 			return nil, fmt.Errorf("replace scope runner: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if grants > 0 {
+		audit(ctx, database, RowAgency(ctx, database, "runners", "owner_agency", toRunnerID), actor, "Runners", "certificate grants", toName,
+			fmt.Sprintf("runner=%s %d grant(s) handed over from runner %s (replaced); its unexpired certificates of the agency revoked",
+				toRunnerID, grants, fromRunnerID))
 	}
 	fromName := ""
 	if len(affected) > 0 {

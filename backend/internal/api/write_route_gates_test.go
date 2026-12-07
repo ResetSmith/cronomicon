@@ -207,6 +207,7 @@ var writeRouteGates = map[string]routeGate{
 	"PATCH /api/v1/scopes/{scopeId}":                                  {clsObject, "requireScopeAgency"},
 	"DELETE /api/v1/scopes/{scopeId}":                                 {clsObject, "requireScopeAgency"},
 	"PUT /api/v1/scope-tags/{scopeId}":                                {clsObject, "requireScopeAgency"},
+	"PUT /api/v1/scopes/{scopeId}/ssh-auth":                           {clsObject, "requireScopeAgency (2.5.8 SC-8)"},
 	"POST /api/v1/alert-targets":                                      {clsObject, "AL-3: requireRecordOwnerChoice — the agency administered, Global for a global admin"},
 	"PUT /api/v1/alert-targets/{targetId}":                            {clsObject, "AL-3: configureApp on the target's agency (alertTargetFor)"},
 	"DELETE /api/v1/alert-targets/{targetId}":                         {clsObject, "AL-3: configureApp on the target's agency (alertTargetFor)"},

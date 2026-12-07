@@ -94,33 +94,3 @@ func requireSSHCertificatesForFirstIssuer(ctx context.Context, q rowQuerier, age
 	}
 	return nil
 }
-
-// newInstallationPendingKey marks a database whose first start has not yet
-// finished the new-installation steps (naming the built-in agency, SC-18's
-// switch on). Written right after the migrations of a start that created the
-// database, removed once every step has run, so a start that died between
-// the two runs them again (the review of SC3a, finding 1: the steps were
-// keyed on the schema version the start found, which a second start no
-// longer sees as 0).
-const newInstallationPendingKey = "newInstallation.pending"
-
-// MarkNewInstallationPending records that this database is new.
-func MarkNewInstallationPending(ctx context.Context, database *sql.DB) error {
-	_, err := database.ExecContext(ctx, `
-		INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, 'true', 'system (new installation)', ?)
-		ON CONFLICT(key) DO NOTHING`, newInstallationPendingKey, time.Now().UTC().Format(time.RFC3339))
-	return err
-}
-
-// NewInstallationPending reports whether the new-installation steps are owed.
-func NewInstallationPending(ctx context.Context, database *sql.DB) (bool, error) {
-	var n int
-	err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings WHERE key = ?`, newInstallationPendingKey).Scan(&n)
-	return n > 0, err
-}
-
-// FinishNewInstallation clears the mark, once every step has run.
-func FinishNewInstallation(ctx context.Context, database *sql.DB) error {
-	_, err := database.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, newInstallationPendingKey)
-	return err
-}

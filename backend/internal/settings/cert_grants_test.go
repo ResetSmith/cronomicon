@@ -230,3 +230,42 @@ func TestSC3_TheSourceAddressNotice(t *testing.T) {
 	}
 }
 
+
+// The review of SC3b: Replace from a live runner revokes its certificates of
+// the agency and is logged (finding 2); a grant whose scope has gone is
+// listed as such and does not block an edit that keeps it (finding 5); the
+// local runner takes no source addresses (finding 8).
+func TestSC3_TheReviewOfSC3b(t *testing.T) {
+	f := newGrantFix(t)
+	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	f.seedIssued(t, "c1", "rn-1", "sc-a", `["deploy"]`, time.Now().Add(time.Hour))
+	if _, err := ReplaceScopeRunner(f.ctx, f.pool, "rn-1", "rn-2", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if f.revoked(t) != "c1" {
+		t.Errorf("revoked after Replace: %q", f.revoked(t))
+	}
+	var n int
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM change_log WHERE action = 'certificate grants' AND details LIKE '%handed over%'`).Scan(&n)
+	if n != 1 {
+		t.Errorf("%d change-log rows for the hand-over", n)
+	}
+
+	// rn-2 now holds deploy@web-a. The scope goes: the grant is shown gone,
+	// and an edit that keeps it and adds another passes.
+	if _, err := f.pool.ExecContext(f.ctx, `DELETE FROM scopes WHERE id = 'sc-a'`); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := ListRunnerCertGrants(f.ctx, f.pool, "rn-2")
+	if len(got) != 1 || !got[0].ScopeGone {
+		t.Fatalf("grants %+v", got)
+	}
+	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-2", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}, {ScopeID: "", Principal: "ops"}}, "alice"); err != nil {
+		t.Errorf("an edit keeping a gone scope's grant: %v", err)
+	}
+	if _, err := SetRunnerCertSourceAddresses(f.ctx, f.pool, localRunnerIDForTest(t, f), []string{"10.0.0.0/8"}, "alice"); !errors.Is(err, ErrLocalRunnerNoCertificates) {
+		t.Errorf("the local runner's addresses: %v", err)
+	}
+}

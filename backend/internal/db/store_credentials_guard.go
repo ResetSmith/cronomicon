@@ -99,3 +99,31 @@ func refuseUnconvertedStoreCredentials(pool *sql.DB) error {
 		"pass fail. Nothing was changed. `cronomicon preflight` lists the same connections",
 		ErrUnconvertedStoreCredentials, strings.Join(names, ", "))
 }
+
+// newDatabaseMark is the SQLite header's user_version while a database this
+// start created has not finished its new-installation steps (naming the
+// built-in agency, SSH certificates on: 2.5.2 GR, 2.5.8 SC-18). It is written
+// BEFORE the migrations run, in the file's header, so a start that dies
+// during or after them leaves it for the next (the review of SC3b, finding 4:
+// a mark in the settings table could only be written after the migrations).
+// Nothing else in Cronomicon or golang-migrate uses user_version.
+const newDatabaseMark = 25802
+
+// MarkNewDatabase marks a database the start found at schema 0.
+func MarkNewDatabase(pool *sql.DB) error {
+	_, err := pool.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, newDatabaseMark))
+	return err
+}
+
+// NewDatabasePending reports whether the new-installation steps are owed.
+func NewDatabasePending(pool *sql.DB) (bool, error) {
+	var v int
+	err := pool.QueryRow(`PRAGMA user_version`).Scan(&v)
+	return v == newDatabaseMark, err
+}
+
+// FinishNewDatabase clears the mark once every step has run.
+func FinishNewDatabase(pool *sql.DB) error {
+	_, err := pool.Exec(`PRAGMA user_version = 0`)
+	return err
+}

@@ -4303,7 +4303,9 @@ paths:
 
         A scope whose inventory is in a repository belongs to that repository's
         agency and cannot be moved: 409 `scope_agency_fixed` (an agency's
-        repository since v2.4.0, Global's too since v2.4.3). It leaves the agency
+        repository since v2.4.0, Global's too since v2.4.3). A scope that logs in
+        with SSH certificates stays in its agency: 409 `certificate_scope_fixed`
+        (v2.5.8). It leaves the agency
         when its file leaves the repository. Another agency gets its hosts by
         POST /scopes/{scopeId}/clone. Until v2.4.3 a scope from Global's
         repository was repaired into an agency here; migration 1470 made each
@@ -4334,6 +4336,52 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /scopes/{scopeId}/ssh-auth:
+    put:
+      tags: [Scopes]
+      operationId: setScopeSSHAuth
+      summary: Switch a scope between SSH keys and certificates (v2.5.8)
+      description: |
+        `key` (the default) or `certificate`: every host of a certificate
+        scope logs in with a run's certificate, signed by the scope's agency's
+        issuer (SC-8). An operator overlay, never from Git. `configureApp` on
+        the scope's agency. CSRF required.
+
+        The switch to `certificate` is refused: 409 `ssh_certificates_off`
+        while the installation has certificates off (SC-18); 409
+        `no_ssh_issuer` while the agency has no active issuer; 422
+        `scope_lists_no_hosts` when the scope lists no hosts; 422
+        `bastion_host_needs_key` (with `hosts`) when a host is reached through
+        a bastion (bastions are removed in 2.6.0); 422
+        `bound_runner_without_grant` (with `runners`) when a runner bound to
+        the scope holds no certificate grant for it. Switching back to `key` is
+        allowed at any time. A certificate scope is not moved to another
+        agency (409 `certificate_scope_fixed`), and is not renamed or deleted
+        while runs wait under its name (409 `scope_bound_busy`). Logged as
+        `ssh-auth`.
+      parameters:
+        - { name: scopeId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sshAuth]
+              properties:
+                sshAuth: { type: string, enum: [key, certificate] }
+      responses:
+        '200':
+          description: The scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Scope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /scopes/{scopeId}/runners:
     put:
       tags: [Scopes]
@@ -9202,8 +9250,8 @@ paths:
           description: |
             A move would take a Vault-backed row to an owner on another Vault
             (`vault_changes`, v2.5.1 SG6.2). Nothing is written; send
-            `confirmVaultChange: true` to move it anyway. Also `owner_conflict`
-            and `scope_agency_fixed`.
+            `confirmVaultChange: true` to move it anyway. Also `owner_conflict`,
+            `scope_agency_fixed` and `certificate_scope_fixed` (v2.5.8).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/VaultChanges' }
@@ -13389,6 +13437,14 @@ components:
                 restricts the scope, so nothing can claim its runs until the
                 binding is replaced or the runner's placement is restored.
               items: { $ref: '#/components/schemas/BoundRunner' }
+            sshAuth:
+              type: string
+              enum: [key, certificate]
+              readOnly: true
+              description: |
+                v2.5.8 (SC-8): how the scope's hosts are reached, set via
+                PUT /scopes/{scopeId}/ssh-auth. An operator overlay, never
+                synced.
             lastChangedAt: { type: [string, 'null'], format: date-time, readOnly: true }
         - $ref: '#/components/schemas/AuditFields'
 
@@ -13869,6 +13925,17 @@ components:
               CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
               under that agency. It clears when the slot next signs, or when
               the slot is gone.
+            - `bastion_in_use` — v2.5.8: an agency still uses a bastion (a
+              bastion record it owns, or a host record that names one). Bastions
+              are removed in 2.6.0; an agent placed inside the network replaces
+              the hop. One per agency, naming them. Subject: the agency's id.
+              Filed under the owning agency (the built-in agency for its own
+              records). It clears when none is left.
+            - `key_binding_unused` — v2.5.8: jobs on a scope that logs in with
+              SSH certificates still bind an SSH key (by themselves or through
+              their script); the key is not delivered for their runs. One per
+              agency, naming them. Subject: the agency's id. Filed under that
+              agency.
             - `cert_source_address_unset` — v2.5.8: an agency's runners hold
               SSH certificate grants and have no source addresses, so their
               certificates are good from any address. One per agency, naming
@@ -13976,6 +14043,7 @@ components:
         runnerName: { type: string }
         scopeId: { type: string }
         scopeName: { type: string, description: '"" for every scope of the agency.' }
+        scopeGone: { type: boolean, description: "The scope is gone or no longer the grant's agency's: the grant grants nothing and is shown so it can be removed." }
         principal: { type: string }
         agencyId: { type: string }
         grantedBy: { type: string }
@@ -14807,8 +14875,16 @@ components:
           type: boolean
           description: |
             v2.5.8 (SC-24): the previous runner's "Allow keys kept on this
-            runner", which accepting carries over (absent: it had no setting,
-            and accepting clears the new runner's refusal).
+            runner", which accepting carries over when `carriesLocalKeys`
+            (absent then: it had no setting, and accepting clears the new
+            runner's refusal).
+        carriesLocalKeys:
+          type: boolean
+          description: |
+            v2.5.8: whether accepting sets "Allow keys kept on this runner" at
+            all. False for a snapshot from before 2.5.8, which did not record
+            it: the runner's own value is kept. An empty `certSourceAddresses`
+            likewise leaves the runner's own addresses.
         certSourceAddresses:
           type: array
           items: { type: string }

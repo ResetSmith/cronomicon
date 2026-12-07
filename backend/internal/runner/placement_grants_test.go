@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -140,5 +141,40 @@ func TestARegistrationRefusesKeptKeys(t *testing.T) {
 	}
 	if managed != `{"localKeys":false}` || version != 1 {
 		t.Errorf("a new runner: managed %q version %d, want localKeys false at version 1", managed, version)
+	}
+	// Its first poll delivers it (the review of SC3b, finding 9).
+	bindRunnerToken(t, svc, "crn_run_fresh", runnerID)
+	pr, code := pollDecode(t, svc, authSvc(t, svc), runnerID, "crn_run_fresh", "settingsVersion=0")
+	if code != http.StatusOK || pr == nil {
+		t.Fatalf("first poll: %d", code)
+	}
+	if pr.Settings == nil || pr.Settings.Values.LocalKeys == nil || *pr.Settings.Values.LocalKeys {
+		t.Errorf("first poll's settings: %+v", pr.Settings)
+	}
+}
+
+// The review of SC3b, finding 3: a snapshot from before 2.5.8 recorded
+// neither value, so accepting it leaves the runner's own (the enrolment's
+// refusal of kept keys stands); an empty address list never replaces one the
+// runner has.
+func TestARestoreOfAnOldSnapshotKeepsTheRunnersValues(t *testing.T) {
+	svc := newTestService(t)
+	seedPlacedRunner(t, svc, "old", "ansible-rh8")
+	seedGrantsOn(t, svc, "old")
+	svc.deregisterRunner(context.Background(), "old", "ansible-rh8")
+	mustExec(t, svc, `UPDATE runner_placement_history SET local_keys = NULL, cert_source_addresses = NULL`)
+	reRegister(t, svc, "new", "ansible-rh8", "10.142.11.7")
+	mustExec(t, svc, `UPDATE runners SET managed_settings = '{"localKeys":false}', settings_version = 1, cert_source_addresses = '["10.9.0.0/16"]' WHERE id = 'new'`)
+	got, _ := suggestionsFor(context.Background(), svc.db)
+	if s := got["new"]; s == nil || s.CarriesLocalKeys {
+		t.Fatalf("offer: %+v", s)
+	}
+	if err := svc.ApplyPlacement(context.Background(), "new", historyID(t, svc, "old"), "ops@example"); err != nil {
+		t.Fatal(err)
+	}
+	var managed, sources string
+	_ = svc.db.QueryRow(`SELECT COALESCE(managed_settings, ''), cert_source_addresses FROM runners WHERE id = 'new'`).Scan(&managed, &sources)
+	if managed != `{"localKeys":false}` || sources != `["10.9.0.0/16"]` {
+		t.Errorf("after accepting an old snapshot: managed %q sources %s", managed, sources)
 	}
 }

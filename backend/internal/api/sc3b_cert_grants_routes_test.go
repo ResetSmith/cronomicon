@@ -41,3 +41,26 @@ func TestSC3_TheGrantRoutes(t *testing.T) {
 		t.Errorf("addresses = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The review of SC3b, finding 1: "Replace this runner" hands certificate
+// grants over, so it needs authority over the replacement's agency even when
+// the runner held nothing else. TAX's administrator may not move FIN's grants.
+func TestSC3_ReplaceNeedsTheGrantsAgency(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	exec(`INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency) VALUES
+		('rn-fin', 'fin-1', 'online', 't', 't', 'ag:FIN'), ('rn-fin2', 'fin-2', 'online', 't', 't', 'ag:FIN')`)
+	exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ('rn-fin', '', 'deploy', 'ag:FIN', 't', 't')`)
+	body := `{"fromRunnerId":"rn-fin","toRunnerId":"rn-fin2"}`
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scope-runners/replace", gTaxAdmin, body); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Errorf("TAX's administrator replacing FIN's runner = %d %s", rec.Code, rec.Body)
+	}
+	var on string
+	_ = pool.QueryRow(`SELECT runner_id FROM runner_cert_grants`).Scan(&on)
+	if on != "rn-fin" {
+		t.Fatalf("the grant moved to %s", on)
+	}
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scope-runners/replace", gFinAdmin, body); rec.Code != http.StatusOK {
+		t.Errorf("FIN's administrator = %d %s", rec.Code, rec.Body)
+	}
+}

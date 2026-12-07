@@ -183,6 +183,9 @@ func SetAgencyMembership(ctx context.Context, database *sql.DB, kind MemberKind,
 			} else if fixed != "" && fixed != ids[0] {
 				return fmt.Errorf("%w (scope %s)", ErrScopeAgencyFixed, a.ID)
 			}
+			if err := certificateScopeMoving(ctx, database, a.ID, ids[0]); err != nil {
+				return fmt.Errorf("%w (scope %s)", err, a.ID)
+			}
 		}
 	}
 	tx, err := database.BeginTx(ctx, nil)

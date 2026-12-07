@@ -839,6 +839,9 @@ func SetScopeAgency(ctx context.Context, database *sql.DB, scopeID string, agenc
 	} else if fixed != "" && val != fixed {
 		return nil, ErrScopeAgencyFixed
 	}
+	if err := certificateScopeMoving(ctx, database, scopeID, fmt.Sprint(val)); err != nil {
+		return nil, err
+	}
 	// T3.9 — scopes.agency_id is GONE (migration 700); scope_agencies is the only
 	// binding now. This endpoint is kept because it is the 1:1 affordance the Scopes
 	// tab has always used, and a scope with one agency is still the common case; it

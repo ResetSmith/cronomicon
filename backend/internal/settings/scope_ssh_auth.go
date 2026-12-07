@@ -1,0 +1,168 @@
+package settings
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/execspec"
+)
+
+// A scope's choice of how its hosts are reached (2.5.8 SC-8): "key", the
+// default, or "certificate". An operator overlay like its runners and tags,
+// changed by configureApp on the scope's agency.
+//
+// The switch to certificates is refused while the installation has them off
+// (SC-18), while the scope's agency has no active issuer, when the scope lists
+// no hosts (every host being ready would hold with nothing tested), when a
+// host names a bastion (bastions go in 2.6.0, and a hop is offered what the
+// target is offered, SC-22), and when a runner bound to the scope holds no
+// grant for it (its runs would wait for ever). That every host is READY is
+// SC5's (the readiness table). Switching back to "key" is allowed at any time.
+// A certificate scope stays in its agency, and is not renamed while runs wait
+// under its name (a run carries its scope by name).
+
+const (
+	SSHAuthKey         = "key"
+	SSHAuthCertificate = "certificate"
+)
+
+var (
+	// ErrScopeListsNoHosts: 422 scope_lists_no_hosts.
+	ErrScopeListsNoHosts = errors.New("the scope lists no hosts: a scope switches to certificates once its hosts are listed and ready")
+	// ErrCertificateScopeFixed: 409 certificate_scope_fixed.
+	ErrCertificateScopeFixed = errors.New("a scope that logs in with certificates stays in its agency (its CA and grants are the agency's): switch it back to keys before moving it")
+)
+
+// ErrBastionHostNeedsKey names the scope's hosts behind a bastion: 422
+// bastion_host_needs_key (SC-22).
+type ErrBastionHostNeedsKey struct{ Hosts []string }
+
+func (e *ErrBastionHostNeedsKey) Error() string {
+	return fmt.Sprintf("hosts %s are reached through a bastion, which is never offered a certificate (bastions are removed in 2.6.0): "+
+		"move them to a scope that logs in with keys, or place an agent inside their network", strings.Join(e.Hosts, ", "))
+}
+
+// ErrBoundRunnerWithoutGrant names the scope's bound runners that hold no
+// grant for it: 422 bound_runner_without_grant.
+type ErrBoundRunnerWithoutGrant struct{ Runners []string }
+
+func (e *ErrBoundRunnerWithoutGrant) Error() string {
+	return fmt.Sprintf("runners %s are bound to the scope and hold no certificate grant for it: its runs would wait for ever. "+
+		"Grant them a login on the scope first, or unbind them", strings.Join(e.Runners, ", "))
+}
+
+// SetScopeSSHAuth switches a scope between keys and certificates (SC-8). The
+// caller has authorized configureApp on the scope's agency.
+func SetScopeSSHAuth(ctx context.Context, database *sql.DB, scopeID, auth, actor string) (*Scope, error) {
+	if auth != SSHAuthKey && auth != SSHAuthCertificate {
+		return nil, fmt.Errorf("%w: sshAuth is %q or %q", ErrValidation, SSHAuthKey, SSHAuthCertificate)
+	}
+	var name, owner, current string
+	err := database.QueryRowContext(ctx, `SELECT name, owner_agency, ssh_auth FROM scopes WHERE id = ?`, scopeID).Scan(&name, &owner, &current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read scope: %w", err)
+	}
+	if current == auth {
+		return GetScope(ctx, database, scopeID)
+	}
+	if auth == SSHAuthCertificate {
+		if err := certificateSwitchAllowed(ctx, database, scopeID, name, owner); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := database.ExecContext(ctx, `UPDATE scopes SET ssh_auth = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
+		auth, actor, time.Now().UTC().Format(time.RFC3339), scopeID); err != nil {
+		return nil, fmt.Errorf("set the scope's SSH authentication: %w", err)
+	}
+	audit(ctx, database, owner, actor, "Scopes", "ssh-auth", name, "from="+current+" to="+auth)
+	return GetScope(ctx, database, scopeID)
+}
+
+// certificateSwitchAllowed holds the switch's refusals, in the order a person
+// fixes them: the installation, the agency's issuer, the hosts, the runners.
+func certificateSwitchAllowed(ctx context.Context, database *sql.DB, scopeID, name, owner string) error {
+	on, err := SSHCertificatesEnabled(ctx, database)
+	if err != nil {
+		return err
+	}
+	if !on {
+		return ErrSSHCertificatesOff
+	}
+	var issuers int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_issuers WHERE agency_id = ? AND slot = 'active'`, owner).
+		Scan(&issuers); err != nil {
+		return err
+	}
+	if issuers == 0 {
+		return ErrNoSSHIssuer
+	}
+	hosts, err := execspec.ScopeHosts(ctx, database, owner, name)
+	if err != nil {
+		return err
+	}
+	if len(hosts) == 0 {
+		return ErrScopeListsNoHosts
+	}
+	var behind []string
+	for _, h := range hosts {
+		t, err := execspec.HostByName(ctx, database, owner, name, h)
+		if err != nil {
+			return err
+		}
+		if t != nil && strings.TrimSpace(t.Via) != "" {
+			behind = append(behind, h)
+		}
+	}
+	if len(behind) > 0 {
+		return &ErrBastionHostNeedsKey{Hosts: behind}
+	}
+	rows, err := database.QueryContext(ctx, `
+		SELECT COALESCE(NULLIF(rn.name, ''), NULLIF(sr.runner_name, ''), sr.runner_id)
+		  FROM scope_runners sr LEFT JOIN runners rn ON rn.id = sr.runner_id
+		 WHERE sr.scope_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM runner_cert_grants g
+		                    WHERE g.runner_id = sr.runner_id AND g.agency_id = ? AND (g.scope_id = sr.scope_id OR g.scope_id = ''))
+		 ORDER BY 1`, scopeID, owner)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ungranted []string
+	for rows.Next() {
+		var r string
+		if err := rows.Scan(&r); err != nil {
+			return err
+		}
+		ungranted = append(ungranted, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(ungranted) > 0 {
+		return &ErrBoundRunnerWithoutGrant{Runners: ungranted}
+	}
+	return nil
+}
+
+// certificateScopeMoving refuses moving a certificate scope to another agency.
+func certificateScopeMoving(ctx context.Context, q rowQuerier, scopeID, target string) error {
+	var owner, auth string
+	err := q.QueryRowContext(ctx, `SELECT owner_agency, ssh_auth FROM scopes WHERE id = ?`, scopeID).Scan(&owner, &auth)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if auth == SSHAuthCertificate && owner != target {
+		return ErrCertificateScopeFixed
+	}
+	return nil
+}

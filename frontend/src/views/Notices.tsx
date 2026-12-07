@@ -62,6 +62,9 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   ssh_ca_in_plain_backups: { title: "An agency's SSH CA is in unencrypted backups", to: "/settings?tab=backups", toLabel: "Backups" },
   // 2.5.8 SC-25: runners with a certificate grant and no source addresses.
   cert_source_address_unset: { title: "Runners hold SSH certificate grants with no source addresses", to: "/runners", toLabel: "Runners" },
+  // 2.5.8 SC-22, SC-23.
+  bastion_in_use: { title: "An agency still uses a bastion, which 2.6.0 removes", to: "/settings?tab=targets", toLabel: "SSH Targets" },
+  key_binding_unused: { title: "Jobs on a certificate scope still bind an SSH key", to: "/jobs", toLabel: "Jobs" },
   global_script_job: { get title() { return `A job is built on a script of ${globalAgencyName()}'s repository`; }, to: "/jobs", toLabel: "Jobs" },
   global_schedule_bound: { get title() { return `A job or workflow is bound to a schedule of ${globalAgencyName()}'s`; }, to: "/schedules", toLabel: "Schedules" },
   schedule_entry_no_owner: { title: "A schedule entry with no owner no longer fires", to: "/schedules", toLabel: "Schedules" },

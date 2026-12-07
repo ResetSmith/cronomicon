@@ -44,6 +44,8 @@ ALTER TABLE runners ADD COLUMN cert_source_addresses TEXT NOT NULL DEFAULT '[]';
 
 -- SC-24, SC-25: Restore placement carries the previous runner's "Allow keys
 -- kept on this runner" ('true', 'false', or '' for no setting) and its
--- source addresses, so the snapshot keeps them.
-ALTER TABLE runner_placement_history ADD COLUMN local_keys TEXT NOT NULL DEFAULT '';
-ALTER TABLE runner_placement_history ADD COLUMN cert_source_addresses TEXT NOT NULL DEFAULT '[]';
+-- source addresses, so the snapshot keeps them. NULL is "not recorded" (a
+-- snapshot from before 2.5.8): an accept then leaves the runner's own
+-- values as they are.
+ALTER TABLE runner_placement_history ADD COLUMN local_keys TEXT;
+ALTER TABLE runner_placement_history ADD COLUMN cert_source_addresses TEXT;

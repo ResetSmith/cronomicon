@@ -54,10 +54,14 @@ type CertGrant struct {
 	RunnerName string `json:"runnerName"`
 	ScopeID    string `json:"scopeId"`
 	ScopeName  string `json:"scopeName"` // "" for every scope of the agency
-	Principal  string `json:"principal"`
-	AgencyID   string `json:"agencyId"`
-	GrantedBy  string `json:"grantedBy"`
-	GrantedAt  string `json:"grantedAt"`
+	// ScopeGone: the scope is gone, or no longer the grant's agency's (a
+	// prune, a move). The grant grants nothing; it is shown so it can be
+	// removed (the review of SC3b, finding 5).
+	ScopeGone bool   `json:"scopeGone,omitempty"`
+	Principal string `json:"principal"`
+	AgencyID  string `json:"agencyId"`
+	GrantedBy string `json:"grantedBy"`
+	GrantedAt string `json:"grantedAt"`
 }
 
 // CertGrantInput is one grant asked for: a scope id ("" for every scope of
@@ -91,7 +95,8 @@ func readRunnerFacts(ctx context.Context, q rowQuerier, runnerID string) (runner
 // by scope name and principal.
 func ListRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string) ([]CertGrant, error) {
 	rows, err := database.QueryContext(ctx, `
-		SELECT g.runner_id, g.runner_name, g.scope_id, COALESCE(sc.name, ''), g.principal, g.agency_id, g.granted_by, g.granted_at
+		SELECT g.runner_id, g.runner_name, g.scope_id, COALESCE(sc.name, ''), g.principal, g.agency_id, g.granted_by, g.granted_at,
+		       g.scope_id <> '' AND NOT EXISTS (SELECT 1 FROM scope_agencies sa WHERE sa.scope_id = g.scope_id AND sa.agency_id = g.agency_id)
 		  FROM runner_cert_grants g LEFT JOIN scopes sc ON sc.id = g.scope_id AND g.scope_id <> ''
 		 WHERE g.runner_id = ?
 		 ORDER BY g.scope_id <> '', COALESCE(sc.name, ''), g.principal`, runnerID)
@@ -102,7 +107,7 @@ func ListRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string
 	out := []CertGrant{}
 	for rows.Next() {
 		var g CertGrant
-		if err := rows.Scan(&g.RunnerID, &g.RunnerName, &g.ScopeID, &g.ScopeName, &g.Principal, &g.AgencyID, &g.GrantedBy, &g.GrantedAt); err != nil {
+		if err := rows.Scan(&g.RunnerID, &g.RunnerName, &g.ScopeID, &g.ScopeName, &g.Principal, &g.AgencyID, &g.GrantedBy, &g.GrantedAt, &g.ScopeGone); err != nil {
 			return nil, fmt.Errorf("list certificate grants: %w", err)
 		}
 		out = append(out, g)
@@ -143,24 +148,6 @@ func SetRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string,
 	if f.owner == "" || f.owner == agencyid.Global {
 		return nil, fmt.Errorf("%w: the built-in agency runs nothing; give the runner to an agency first", ErrValidation)
 	}
-	scopeNames := map[string]string{"": ""}
-	for _, g := range want {
-		if _, ok := scopeNames[g.ScopeID]; ok {
-			continue
-		}
-		var name string
-		err := tx.QueryRowContext(ctx, `
-			SELECT sc.name FROM scopes sc JOIN scope_agencies sa ON sa.scope_id = sc.id
-			 WHERE sc.id = ? AND sa.agency_id = ?`, g.ScopeID, f.owner).Scan(&name)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("%w: scope %q is not a scope of the runner's agency", ErrValidation, g.ScopeID)
-		}
-		if err != nil {
-			return nil, err
-		}
-		scopeNames[g.ScopeID] = name
-	}
-
 	have := map[CertGrantInput]bool{}
 	rows, err := tx.QueryContext(ctx, `SELECT scope_id, principal FROM runner_cert_grants WHERE runner_id = ?`, runnerID)
 	if err != nil {
@@ -177,6 +164,27 @@ func SetRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string,
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+
+	scopeNames := map[string]string{"": ""}
+	// Only a grant being added is held to its scope: one already held whose
+	// scope has since gone or moved is shown as such, and must not block
+	// every later edit of the list (the review of SC3b, finding 5).
+	for _, g := range want {
+		if _, ok := scopeNames[g.ScopeID]; ok || have[g] {
+			continue
+		}
+		var name string
+		err := tx.QueryRowContext(ctx, `
+			SELECT sc.name FROM scopes sc JOIN scope_agencies sa ON sa.scope_id = sc.id
+			 WHERE sc.id = ? AND sa.agency_id = ?`, g.ScopeID, f.owner).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: scope %q is not a scope of the runner's agency", ErrValidation, g.ScopeID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		scopeNames[g.ScopeID] = name
 	}
 
 	ch := &CertGrantsChange{Added: []CertGrantInput{}, Removed: []CertGrantInput{}}
@@ -268,6 +276,7 @@ func stampRevokedByGrantRemoval(ctx context.Context, tx *sql.Tx, runnerID string
 	type issued struct {
 		id, scopeID string
 		principals  []string
+		unreadable  bool
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, COALESCE(scope_id, ''), principals FROM ssh_cert_issuances
@@ -283,7 +292,12 @@ func stampRevokedByGrantRemoval(ctx context.Context, tx *sql.Tx, runnerID string
 			rows.Close()
 			return 0, err
 		}
-		_ = json.Unmarshal([]byte(pj), &c.principals)
+		if err := json.Unmarshal([]byte(pj), &c.principals); err != nil {
+			// Unreadable: taken as under the removed grant and covered by
+			// nothing kept, so it is stamped (fails closed; finding 7).
+			c.principals = nil
+			c.unreadable = true
+		}
 		todo = append(todo, c)
 	}
 	rows.Close()
@@ -292,7 +306,7 @@ func stampRevokedByGrantRemoval(ctx context.Context, tx *sql.Tx, runnerID string
 	}
 	n := 0
 	for _, c := range todo {
-		under, stillCovered := false, true
+		under, stillCovered := c.unreadable, !c.unreadable
 		for _, p := range c.principals {
 			if covers(removed, c.scopeID, p) {
 				under = true
@@ -377,6 +391,9 @@ func SetRunnerCertSourceAddresses(ctx context.Context, database *sql.DB, runnerI
 	f, err := readRunnerFacts(ctx, database, runnerID)
 	if err != nil {
 		return nil, err
+	}
+	if f.kind == "server" {
+		return nil, ErrLocalRunnerNoCertificates // finding 8
 	}
 	b, _ := json.Marshal(norm)
 	if _, err := database.ExecContext(ctx, `UPDATE runners SET cert_source_addresses = ? WHERE id = ?`, string(b), runnerID); err != nil {
