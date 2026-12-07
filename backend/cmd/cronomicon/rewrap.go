@@ -224,6 +224,11 @@ func survey(ctx context.Context, pool *sql.DB, active int) (*surveyReport, error
 
 	for _, es := range envelopeStores {
 		table := es.table
+		if ok, err := tableExists(ctx, pool, table); err != nil {
+			return nil, fmt.Errorf("survey %s: %w", table, err)
+		} else if !ok {
+			continue // a schema from before the store (agency_ssh_cas is 2.5.8's)
+		}
 		c := storeCount{store: table, byVer: map[int]int{}}
 		rows, err := pool.QueryContext(ctx, fmt.Sprintf(
 			`SELECT COALESCE(kek_version,1), COUNT(*) FROM %s
@@ -314,6 +319,12 @@ const (
 
 func rewrapEnvelopeTable(ctx context.Context, pool *sql.DB, sealer *secrets.Sealer, es envelopeStore, active int) (moved, failed int) {
 	table := es.table
+	if ok, err := tableExists(ctx, pool, table); err != nil {
+		fmt.Fprintf(os.Stderr, "rewrap %s: %v\n", table, err)
+		return 0, 1
+	} else if !ok {
+		return 0, 0
+	}
 	type row struct {
 		id         string
 		ct, nonce  []byte
@@ -373,6 +384,14 @@ func rewrapEnvelopeTable(ctx context.Context, pool *sql.DB, sealer *secrets.Seal
 		}
 	}
 	return moved, failed
+}
+
+// tableExists reports whether the database has the table: the command may
+// run before the first start of the release that added it.
+func tableExists(ctx context.Context, pool *sql.DB, name string) (bool, error) {
+	var n int
+	err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n)
+	return n > 0, err
 }
 
 // rewrapToken moves ONE stored token of a settings column: the singleton's, or

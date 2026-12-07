@@ -37,7 +37,7 @@ func (r Report258) Write(w io.Writer) {
 		return
 	}
 	p("!! 2.5.8 will REFUSE TO START on this database, and change nothing, because these agencies'")
-	p("   connections still hold their AppRole credential only in the columns 2.5.8 removes (%d):", len(r.Unconverted))
+	p("   connections are still held only in the columns 2.5.8 removes (%d):", len(r.Unconverted))
 	for _, c := range r.Unconverted {
 		p("     %s (%s)", c.AgencyName, c.AgencyID)
 	}

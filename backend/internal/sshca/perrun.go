@@ -39,6 +39,11 @@ func PerRunKeyType(caAlg string) (string, error) {
 
 // KeyTypeOf names a per-run public key's type, "" for any other.
 func KeyTypeOf(pub ssh.PublicKey) string {
+	switch pub.Type() {
+	case ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoRSA:
+	default:
+		return "" // a FIDO sk- key among them
+	}
 	cpk, ok := pub.(ssh.CryptoPublicKey)
 	if !ok {
 		return ""

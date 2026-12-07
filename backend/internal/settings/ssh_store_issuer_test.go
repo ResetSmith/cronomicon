@@ -250,8 +250,11 @@ func TestSC2_SaveSignAndACAReplacedUnderneath(t *testing.T) {
 		t.Errorf("notices %v", got)
 	}
 
-	// Test signing again records the new CA; the old one is retired.
-	res2, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice")
+	// Test signing again, confirmed, records the new CA; the old one is
+	// retired.
+	again := storeIn(sshca.SlotActive, "ssh-a")
+	again.ReplaceCA = true
+	res2, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", again, "alice")
 	if err != nil || res2.Fingerprint == res.Fingerprint {
 		t.Fatalf("save again: %v %+v", err, res2)
 	}
@@ -271,7 +274,7 @@ func TestSC2_SaveSignAndACAReplacedUnderneath(t *testing.T) {
 
 	// A failing save writes nothing and returns its findings.
 	f.role("ssh-a", func(r *fakessh.Role) { r.AllowUserKeyIDs = false })
-	res3, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice")
+	res3, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", again, "alice")
 	if !errors.Is(err, ErrSSHIssuerTestFailed) || res3 == nil || len(res3.Findings) == 0 {
 		t.Errorf("a failing save: %v %+v", err, res3)
 	}
@@ -325,5 +328,121 @@ func TestSC2_AStoreSlotWithoutItsConnectionFails(t *testing.T) {
 	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); !errors.Is(err, sshca.ErrIssuerUnusable) ||
 		!errors.Is(err, ErrIssuerNeedsOwnVault) {
 		t.Errorf("no connection: %v", err)
+	}
+}
+
+// The review of 2026-12-07, finding 2: each refusal SC0 item 7 recorded, in
+// the stores' own words (Vault 1.21.4 and 2.2.2, OpenBao 2.7.3;
+// cronomicon-dev/scratch/item7-*-2026-12-05.txt), becomes its own finding,
+// not the generic one. Fed verbatim, as the client wraps them.
+func TestSC2_TheStoresRecordedWordsAreFindings(t *testing.T) {
+	in := storeIn(sshca.SlotActive, "ssh-a")
+	for store, want := range map[string]string{
+		"ttl is larger than maximum allowed 3600":                                            "max_ttl is below",
+		"setting key_id is not allowed by role":                                              "allow_user_key_ids=true",
+		"cert_type 'user' is not allowed by role":                                            "allow_user_certificates=true",
+		"crn-target is not a valid value for valid_principals":                               "allowed_users does not include",
+		"empty valid principals not allowed by role":                                         "Check the role's allowed_users",
+		"public_key failed to meet the key requirements: key of type ed25519 is not allowed": "allowed_user_key_lengths refuses the ed25519 key",
+		"extensions [permit-pty] are not on allowed list":                                    "Add permit-pty to the role's allowed_extensions",
+		"critical options not on allowed list: [source-address]":                             "allowed_critical_options",
+		"1 error occurred:\n\t* permission denied":                                           "create and update on ssh-a/sign/cronomicon",
+		"Unknown role: cronomicon":                                                           `has no role "cronomicon"`,
+	} {
+		err := errors.New(`the store refused: vault POST /v1/ssh-a/sign/cronomicon: status 400: {"errors":["` + store + `"]}`)
+		got := describeSigningFailure(err, in, time.Hour, sshca.KeyEd25519)
+		if !strings.Contains(got, want) {
+			t.Errorf("%q → %q, want it to say %q", store, got, want)
+		}
+	}
+}
+
+// Finding 3: a save that would put another CA in a slot needs the
+// confirmation; Test signing says so first. Finding 8: a CA that is the other
+// slot's is a finding, in Test signing, before any save.
+func TestSC2_AnotherCAInASlotNeedsConfirmation(t *testing.T) {
+	f := newStoreFix(t)
+	first, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.CA = edCA(t) })
+	if res := f.test(t, storeIn(sshca.SlotActive, "ssh-a")); !res.OK || !res.ReplacesCA {
+		t.Errorf("test signing over a replaced CA: %+v", res)
+	}
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); !errors.Is(err, ErrSSHIssuerCAChange) {
+		t.Fatalf("unconfirmed: %v", err)
+	}
+	cas, _ := ListAgencySSHCAs(f.ctx, f.pool, "ag-a")
+	if len(cas) != 1 || cas[0].Fingerprint != first.Fingerprint {
+		t.Errorf("an unconfirmed save changed the CAs: %+v", cas)
+	}
+	in := storeIn(sshca.SlotActive, "ssh-a")
+	in.ReplaceCA = true
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", in, "alice"); err != nil {
+		t.Errorf("confirmed: %v", err)
+	}
+	// The same CA again needs no confirmation.
+	if res := f.test(t, storeIn(sshca.SlotActive, "ssh-a")); res.ReplacesCA {
+		t.Error("the recorded CA reported as a replacement")
+	}
+
+	// The next slot on ssh-a-next; then a mount publishing the active CA is
+	// a finding for the next slot, and the next's CA one for the active.
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotNext, "ssh-a-next"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	var activeCA, nextCA ssh.Signer
+	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { activeCA = m.CA })
+	f.store.Mutate("ssh-a-next", func(m *fakessh.Mount) { nextCA = m.CA })
+	f.store.SetMount("ssh-copy-of-active", &fakessh.Mount{CA: activeCA, Roles: map[string]fakessh.Role{"cronomicon": fakessh.GoodRole("deploy")}})
+	f.store.SetMount("ssh-copy-of-next", &fakessh.Mount{CA: nextCA, Roles: map[string]fakessh.Role{"cronomicon": fakessh.GoodRole("deploy")}})
+	if _, err := f.pool.ExecContext(f.ctx, `DELETE FROM agency_ssh_issuers WHERE agency_id = 'ag-a' AND slot = 'next'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.ExecContext(f.ctx, `UPDATE agency_ssh_cas SET state = 'retired' WHERE fingerprint = ?`, ssh.FingerprintSHA256(nextCA.PublicKey())); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotNext, "ssh-a-next"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	for slot, mount := range map[string]string{sshca.SlotNext: "ssh-copy-of-active", sshca.SlotActive: "ssh-copy-of-next"} {
+		in := storeIn(slot, mount)
+		in.ReplaceCA = true
+		res := f.test(t, in)
+		if res.OK || !strings.Contains(strings.Join(res.Findings, "\n"), "already the agency's other issuer's") {
+			t.Errorf("%s on %s: %+v", slot, mount, res)
+		}
+	}
+	// And the active slot may not move onto the next's mount.
+	if _, err := TestStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a-next")); !errors.Is(err, ErrValidation) {
+		t.Errorf("the active onto the next's mount: %v", err)
+	}
+}
+
+// Finding 10: a failing save writes nothing.
+func TestSC2_AFailingSaveWritesNothing(t *testing.T) {
+	f := newStoreFix(t)
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		var s string
+		if err := f.pool.QueryRowContext(f.ctx, `SELECT
+			(SELECT group_concat(agency_id||slot||issuer||ca_id||settings_json||last_modified_at, ';') FROM agency_ssh_issuers) || '|' ||
+			(SELECT group_concat(id||state||fingerprint, ';') FROM agency_ssh_cas)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := snapshot()
+	f.store.SetMount("ssh-b", &fakessh.Mount{CA: edCA(t), Roles: map[string]fakessh.Role{"cronomicon": fakessh.GoodRole("root")}})
+	in := storeIn(sshca.SlotActive, "ssh-b")
+	in.ReplaceCA = true
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", in, "alice"); !errors.Is(err, ErrSSHIssuerTestFailed) {
+		t.Fatalf("a role that refuses the login: %v", err)
+	}
+	if after := snapshot(); after != before {
+		t.Errorf("a failing save wrote:\nbefore %s\nafter  %s", before, after)
 	}
 }

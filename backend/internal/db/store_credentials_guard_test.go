@@ -37,6 +37,10 @@ func TestSC2_TheUpgradeGuardsUnconvertedConnections(t *testing.T) {
 		// 2.5.7 where the pass failed for the row: its tokens are still the old ones.
 		"2.5.7, the pass failed for it": {1770, agency + `INSERT INTO agency_vaults (agency_id, addr, namespace, role_id_enc, secret_id_enc, ca_pem,
 			created_by, created_at, last_modified_by, last_modified_at) VALUES ('ag-fin', 'https://v', '', 'tok-role', 'tok-secret', '', 't', 't', 't', 't')`, true},
+		// A row with neither tokens nor a credential (the review of
+		// 2026-12-07, finding 12): its address would go with the columns.
+		"2.5.7, a row with no credential at all": {1770, agency + `INSERT INTO agency_vaults (agency_id, addr, namespace, role_id_enc, secret_id_enc, ca_pem,
+			created_by, created_at, last_modified_by, last_modified_at) VALUES ('ag-fin', 'https://v', '', '', '', '', 't', 't', 't', 't')`, true},
 		// Below 1630 there is no agency_vaults at all.
 		"2.4.4, no table": {1510, agency, false},
 	} {
@@ -61,6 +65,10 @@ func TestSC2_TheUpgradeGuardsUnconvertedConnections(t *testing.T) {
 			}
 			rep, err := preflight.Build258(context.Background(), pool)
 			if err != nil {
+				t.Fatal(err)
+			}
+			// As the server's start does: Status, then Migrate.
+			if _, _, err := db.Status(pool); err != nil {
 				t.Fatal(err)
 			}
 			err = db.Migrate(pool)

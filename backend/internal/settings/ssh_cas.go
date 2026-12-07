@@ -43,6 +43,11 @@ const sshCATable = "agency_ssh_cas"
 // the agency. It clears when the slot next signs, or when the slot is gone.
 const KindAgencySSHIssuerFailing = "agency_ssh_issuer_failing"
 
+// errSSHIssuerRead marks a failure to read Cronomicon's own database while
+// resolving or judging an issuer: that is not the issuer failing, and raises
+// no agency_ssh_issuer_failing (the review of 2026-12-07, finding 1).
+var errSSHIssuerRead = errors.New("the SSH issuer's records could not be read")
+
 var (
 	// ErrNoSSHIssuer: the agency has no issuer in that slot (no active one
 	// means certificates are off for it).
@@ -295,19 +300,21 @@ func getSSHCA(ctx context.Context, database *sql.DB, id string) (*SSHCA, error) 
 	return &c, nil
 }
 
-// SSHIssuerFor builds the issuer in an agency's slot. It answers
+// sshIssuerFor builds the issuer in an agency's slot. Unexported on purpose:
+// an issuer's Sign is unchecked, and IssueSSHCertificate (which checks it)
+// and Test signing (which checks it too) are its only callers. It answers
 // ErrNoSSHIssuer when the slot is empty; otherwise it always returns an
 // issuer, and one that cannot be built (its row unreadable, its CA's key not
 // opening, its kind not known to this build) is a failing issuer, never
 // another agency's or the built-in CA in its place (SC-7).
-func SSHIssuerFor(ctx context.Context, database *sql.DB, cfg *config.Config, agency, slot string) (sshca.Issuer, *SSHIssuerSlot, error) {
+func sshIssuerFor(ctx context.Context, database *sql.DB, cfg *config.Config, agency, slot string) (sshca.Issuer, *SSHIssuerSlot, error) {
 	sl, err := scanSSHIssuerSlot(database.QueryRowContext(ctx,
 		`SELECT `+sshIssuerColumns+` FROM agency_ssh_issuers WHERE agency_id = ? AND slot = ?`, agency, slot))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNoSSHIssuer
 	}
 	if err != nil {
-		return sshca.Failing("", fmt.Errorf("its issuer row cannot be read: %w", err)), nil, nil
+		return sshca.Failing("", fmt.Errorf("%w: its issuer row: %w", errSSHIssuerRead, err)), nil, nil
 	}
 	iss, err := buildSSHIssuer(ctx, database, cfg, sl)
 	if err != nil {
@@ -330,7 +337,7 @@ func buildSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, s
 		SELECT public_key, ciphertext, nonce, wrapped_dek, kek_version, seal_format
 		  FROM agency_ssh_cas WHERE id = ? AND agency_id = ?`, sl.CAID, sl.AgencyID).
 		Scan(&pubText, &ct, &nonce, &wrap, &kekVer, &format); err != nil {
-		return nil, fmt.Errorf("its CA cannot be read: %w", err)
+		return nil, fmt.Errorf("%w: its CA: %w", errSSHIssuerRead, err)
 	}
 	ca, err := parseSSHCAKey(pubText)
 	if err != nil {
@@ -375,7 +382,7 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 	if err := r.Validate(now); err != nil {
 		return sshca.Certificate{}, nil, err
 	}
-	iss, sl, err := SSHIssuerFor(ctx, database, cfg, agency, slot)
+	iss, sl, err := sshIssuerFor(ctx, database, cfg, agency, slot)
 	if err != nil {
 		return sshca.Certificate{}, nil, err
 	}
@@ -383,14 +390,16 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 	// slots (SC-2, SC-10, question 238): no caller signs past it.
 	maxValidity, err := agencySSHMaxValidity(ctx, database, agency)
 	if err != nil {
-		rememberSSHIssuerFailure(agency, slot, err)
-		return sshca.Certificate{}, sl, fmt.Errorf("%w: %w", sshca.ErrIssuerUnusable, err)
+		return sshca.Certificate{}, sl, fmt.Errorf("%w: %w: %w", sshca.ErrIssuerUnusable, errSSHIssuerRead, err)
 	}
 	if limit := now.Add(maxValidity); r.ValidBefore.After(limit) {
 		r.ValidBefore = limit
 	}
+	// Only the issuer's own failures are remembered for the notice: not a
+	// bad request, not a read of Cronomicon's database, not a caller that
+	// went away (the review of 2026-12-07, finding 1).
 	fail := func(err error) (sshca.Certificate, *SSHIssuerSlot, error) {
-		if !errors.Is(err, sshca.ErrInvalidRequest) {
+		if !errors.Is(err, sshca.ErrInvalidRequest) && !errors.Is(err, errSSHIssuerRead) && ctx.Err() == nil {
 			rememberSSHIssuerFailure(agency, slot, err)
 		}
 		return sshca.Certificate{}, sl, err
@@ -426,12 +435,12 @@ func agencySSHMaxValidity(ctx context.Context, database *sql.DB, agency string) 
 // recordedSSHCA is the CA public key a slot names (agency_ssh_cas).
 func recordedSSHCA(ctx context.Context, database *sql.DB, sl *SSHIssuerSlot) (ssh.PublicKey, error) {
 	if sl == nil {
-		return nil, errors.New("the slot cannot be read")
+		return nil, fmt.Errorf("%w: the slot", errSSHIssuerRead)
 	}
 	var pubText string
 	if err := database.QueryRowContext(ctx, `SELECT public_key FROM agency_ssh_cas WHERE id = ? AND agency_id = ?`,
 		sl.CAID, sl.AgencyID).Scan(&pubText); err != nil {
-		return nil, fmt.Errorf("its CA cannot be read: %w", err)
+		return nil, fmt.Errorf("%w: its CA: %w", errSSHIssuerRead, err)
 	}
 	return parseSSHCAKey(pubText)
 }

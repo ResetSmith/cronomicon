@@ -84,3 +84,30 @@ func TestRewrapCarriesBuiltinSSHCAs(t *testing.T) {
 		t.Errorf("signed by %s, want %s", ssh.FingerprintSHA256(cert.Cert.SignatureKey), ca.Fingerprint)
 	}
 }
+
+// The review of 2026-12-07, finding 11: run before the first start of 2.5.8
+// (no agency_ssh_cas yet), the command surveys and rewraps what there is.
+func TestRewrapOnASchemaBeforeTheCATable(t *testing.T) {
+	_, k1b64 := newKEK(t)
+	cfgV1 := &config.Config{SecretKEKEnv: k1b64, SecretKEKVersion: 1}
+	pool, _ := seedV1(t, cfgV1)
+	defer pool.Close()
+	if _, err := pool.Exec(`DROP TABLE agency_ssh_issuers; DROP TABLE agency_ssh_cas`); err != nil {
+		t.Fatal(err)
+	}
+	_, k2b64 := newKEK(t)
+	cfgV2 := &config.Config{SecretKEKEnv: k2b64, SecretKEKVersion: 2}
+	t.Setenv("CRONOMICON_KEK_1", k1b64)
+	ctx := context.Background()
+	rep, err := survey(ctx, pool, 2)
+	if err != nil {
+		t.Fatalf("survey: %v", err)
+	}
+	// The secret, the SSH key and Global's repository token.
+	if rep.outstanding() != 3 {
+		t.Errorf("outstanding = %d, want 3", rep.outstanding())
+	}
+	if moved, failed := rewrapAll(ctx, pool, cfgV2, secrets.NewSealer(cfgV2), 2); moved != 3 || failed != 0 {
+		t.Errorf("moved %d failed %d, want 3 and 0", moved, failed)
+	}
+}

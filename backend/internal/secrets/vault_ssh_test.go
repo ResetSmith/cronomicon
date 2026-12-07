@@ -21,7 +21,10 @@ import (
 // say, fails here and is a decision, not a convenience), and driving every
 // one of them sends no request but a GET, except the AppRole login and
 // <mount>/sign/<role> for the mounts asked (an agency has two issuer rows at
-// most). A sign is sent once, never retried.
+// most). A sign is sent once, never retried. The client is built as an
+// agency's connection builds it (AppRole, no wrapped secret id): the one other
+// write the type can send, sys/wrapping/unwrap, is the installation's client's
+// alone (SecretIDWrapped), never an agency's.
 func TestTheStoreClientsWritesAreTheLoginAndTheSigns(t *testing.T) {
 	var (
 		mu    sync.Mutex

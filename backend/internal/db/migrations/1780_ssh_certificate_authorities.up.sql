@@ -104,3 +104,16 @@ WHEN NOT EXISTS (SELECT 1 FROM agency_ssh_cas c
 BEGIN
     SELECT RAISE(ABORT, 'ssh_issuer_ca_mismatch: an issuer slot must name a CA of its own agency, kind and state');
 END;
+
+-- The same rule from the CA's side (the review of 2026-12-07, finding 9): a
+-- CA a slot names keeps the slot's agency, kind and state. So a switch (SC5)
+-- runs in this order: delete the next row, set the next CA active, point the
+-- active row at it, then retire the old CA (no longer named by then).
+CREATE TRIGGER agency_ssh_cas_named_stays_matched
+BEFORE UPDATE OF state, agency_id, issuer ON agency_ssh_cas
+WHEN EXISTS (SELECT 1 FROM agency_ssh_issuers i
+              WHERE i.ca_id = NEW.id
+                AND (i.agency_id <> NEW.agency_id OR i.issuer <> NEW.issuer OR i.slot <> NEW.state))
+BEGIN
+    SELECT RAISE(ABORT, 'ssh_issuer_ca_mismatch: a CA an issuer slot names keeps that slot''s agency, kind and state');
+END;

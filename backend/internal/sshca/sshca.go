@@ -97,8 +97,11 @@ func (r Request) Validate(now time.Time) error {
 	}
 	seen := map[string]bool{}
 	for _, p := range r.Principals {
-		if strings.TrimSpace(p) == "" || p != strings.TrimSpace(p) {
-			return fmt.Errorf("%w: principal %q", ErrInvalidRequest, p)
+		// A login name: no spaces, and no comma, which a store reads as a
+		// list separator (it would sign for two names, the review of
+		// 2026-12-07, finding 7).
+		if p == "" || strings.ContainsAny(p, ", \t\r\n") {
+			return fmt.Errorf("%w: principal %q is not one login name", ErrInvalidRequest, p)
 		}
 		if seen[p] {
 			return fmt.Errorf("%w: principal %q asked twice", ErrInvalidRequest, p)

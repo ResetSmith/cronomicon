@@ -285,6 +285,34 @@ func TestRequestValidate(t *testing.T) {
 	if err := baseRequest(t, now).Validate(now); err != nil {
 		t.Fatalf("a good request: %v", err)
 	}
+	// A comma is a list separator to a store: one principal of "a,b" would
+	// be signed as two (the review of 2026-12-07, finding 7).
+	for _, p := range []string{"a,b", "a b", "a\tb", ""} {
+		r := baseRequest(t, now)
+		r.Principals = []string{p}
+		if err := r.Validate(now); !errors.Is(err, sshca.ErrInvalidRequest) {
+			t.Errorf("principal %q: %v", p, err)
+		}
+	}
+}
+
+// Finding 6: a FIDO key carries an ed25519 or P-256 key inside and is
+// neither, as a CA or as a per-run key.
+func TestFIDOKeysAreNotTheirInnerType(t *testing.T) {
+	for _, line := range []string{
+		"sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIE5vbmVPZlRoZXNlQnl0ZXNNYXR0ZXJGb3JUaGVUZXN0AAAABHNzaDo=",
+	} {
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if _, err := sshca.AlgorithmOf(pub); !errors.Is(err, sshca.ErrUnsupportedCA) {
+			t.Errorf("%s as a CA: %v", pub.Type(), err)
+		}
+		if kt := sshca.KeyTypeOf(pub); kt != "" {
+			t.Errorf("%s as a per-run key: %q", pub.Type(), kt)
+		}
+	}
 }
 
 func TestFailingIssuer(t *testing.T) {

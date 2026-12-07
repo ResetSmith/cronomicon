@@ -36,6 +36,13 @@ var (
 	// `issuer_needs_own_vault`.
 	ErrIssuerNeedsOwnVault = errors.New("the Vault / OpenBao issuer needs the agency's own HashiCorp Vault / OpenBao connection: " +
 		"an agency on the installation's Vault, or on another kind of store, uses the Cronomicon-managed CA")
+	// ErrSSHIssuerCAChange refuses a save that would put another CA in a
+	// slot without the confirmation (the review of 2026-12-07, finding 3):
+	// hosts that trust only the slot's current CA refuse every certificate the
+	// new one signs. Handlers answer 409 `ssh_ca_change_unconfirmed`; the way
+	// that keeps runs working is a next slot and a switch (SC-16).
+	ErrSSHIssuerCAChange = errors.New("the store's CA is not the one this slot records: hosts that trust only the recorded CA " +
+		"will refuse every certificate the new one signs. Confirm the change, or rotate through the next slot")
 	// ErrSSHIssuerTestFailed refuses to save an issuer whose Test signing
 	// found something. Handlers answer 422 `issuer_test_failed` with the
 	// findings.
@@ -49,6 +56,9 @@ type StoreSSHIssuerInput struct {
 	Mount     string `json:"mount"`
 	Role      string `json:"role"`
 	Principal string `json:"principal"`
+	// ReplaceCA confirms that the slot is to record another CA than it
+	// does now (SaveStoreSSHIssuer).
+	ReplaceCA bool `json:"replaceCA"`
 }
 
 // SSHIssuerTest is what Test signing found.
@@ -60,7 +70,10 @@ type SSHIssuerTest struct {
 	Fingerprint string   `json:"fingerprint,omitempty"`
 	Algorithm   string   `json:"algorithm,omitempty"`
 	// PerRunKey is the type of key a run makes under this CA (SC-13).
-	PerRunKey   string        `json:"perRunKey,omitempty"`
+	PerRunKey string `json:"perRunKey,omitempty"`
+	// ReplacesCA is true when the slot records another CA now: saving needs
+	// ReplaceCA.
+	ReplacesCA  bool          `json:"replacesCA,omitempty"`
 	MaxValidity time.Duration `json:"-"`
 
 	ca ssh.PublicKey
@@ -80,7 +93,7 @@ func ownHashicorpClient(ctx context.Context, database *sql.DB, cfg *config.Confi
 	// is refused for that, not for whatever its credential holds.
 	provider, exists, err := agencyVaultProvider(ctx, database, agency)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: the agency's connection: %w", errSSHIssuerRead, err)
 	}
 	if !exists || provider != hashicorp.ID {
 		return nil, ErrIssuerNeedsOwnVault
@@ -136,22 +149,27 @@ func storeSlotRules(ctx context.Context, q rowQuerier, agency string, in StoreSS
 	if kind.Valid && kind.String != sshca.KindHashicorp {
 		return fmt.Errorf("%w (%s, the Cronomicon-managed CA): a change of issuer goes through the next slot", ErrSSHIssuerSlotTaken, in.Slot)
 	}
-	if in.Slot == sshca.SlotNext {
-		var activeKind, activeSettings sql.NullString
-		err := q.QueryRowContext(ctx, `SELECT issuer, settings_json FROM agency_ssh_issuers WHERE agency_id = ? AND slot = 'active'`, agency).
-			Scan(&activeKind, &activeSettings)
-		if errors.Is(err, sql.ErrNoRows) {
+	// The other slot: a next needs an active one, and the two never share a
+	// mount, in either direction (SC-2, SC-5).
+	other := sshca.SlotActive
+	if in.Slot == sshca.SlotActive {
+		other = sshca.SlotNext
+	}
+	var otherKind, otherSettings sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT issuer, settings_json FROM agency_ssh_issuers WHERE agency_id = ? AND slot = ?`, agency, other).
+		Scan(&otherKind, &otherSettings)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if in.Slot == sshca.SlotNext {
 			return fmt.Errorf("%w: a next issuer needs an active one", ErrValidation)
 		}
-		if err != nil {
-			return fmt.Errorf("read SSH issuers: %w", err)
-		}
-		if activeKind.String == sshca.KindHashicorp {
-			var set map[string]string
-			_ = json.Unmarshal([]byte(activeSettings.String), &set)
-			if set[sshcahc.SettingMount] == in.Mount {
-				return fmt.Errorf("%w: the next CA is a second mount; %s is the active issuer's", ErrValidation, in.Mount)
-			}
+	case err != nil:
+		return fmt.Errorf("read SSH issuers: %w", err)
+	case otherKind.String == sshca.KindHashicorp:
+		var set map[string]string
+		_ = json.Unmarshal([]byte(otherSettings.String), &set)
+		if set[sshcahc.SettingMount] == in.Mount {
+			return fmt.Errorf("%w: the active and next CAs are two mounts; %s is the %s issuer's", ErrValidation, in.Mount, other)
 		}
 	}
 	return nil
@@ -204,10 +222,11 @@ func TestStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 		t.find("%v.", err)
 		return t, nil
 	}
-	if (in.Slot == sshca.SlotNext) && sameAsActiveCA(ctx, database, agency, t.Fingerprint) {
-		t.find("The CA at %s is the active issuer's own CA (%s): a next CA is another key.", in.Mount, t.Fingerprint)
+	if otherSlotHoldsCA(ctx, database, agency, in.Slot, t.Fingerprint) {
+		t.find("The CA at %s (%s) is already the agency's other issuer's: the active and next CAs are two keys.", in.Mount, t.Fingerprint)
 		return t, nil
 	}
+	t.ReplacesCA = slotRecordsAnotherCA(ctx, database, agency, in.Slot, t.Fingerprint)
 
 	kind, err := sshca.Lookup(sshca.KindHashicorp)
 	if err != nil {
@@ -234,25 +253,38 @@ func TestStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 			err = sshca.Check(r, ca, cert.Cert, time.Now())
 		}
 		if err != nil {
-			t.find("For %s: %s", c.what, describeSigningFailure(err, in, t.MaxValidity))
+			t.find("For %s: %s", c.what, describeSigningFailure(err, in, t.MaxValidity, t.PerRunKey))
 		}
 	}
 	t.OK = len(t.Findings) == 0
 	return t, nil
 }
 
-func sameAsActiveCA(ctx context.Context, database *sql.DB, agency, fingerprint string) bool {
+// otherSlotHoldsCA reports whether the agency's other slot names the CA.
+func otherSlotHoldsCA(ctx context.Context, q rowQuerier, agency, slot, fingerprint string) bool {
 	var n int
-	_ = database.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_issuers i JOIN agency_ssh_cas c ON c.id = i.ca_id
-		WHERE i.agency_id = ? AND i.slot = 'active' AND c.fingerprint = ?`, agency, fingerprint).Scan(&n)
+	_ = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_issuers i JOIN agency_ssh_cas c ON c.id = i.ca_id
+		WHERE i.agency_id = ? AND i.slot <> ? AND c.fingerprint = ?`, agency, slot, fingerprint).Scan(&n)
+	return n > 0
+}
+
+// slotRecordsAnotherCA reports whether the slot exists and names another CA.
+func slotRecordsAnotherCA(ctx context.Context, q rowQuerier, agency, slot, fingerprint string) bool {
+	var n int
+	_ = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_issuers i JOIN agency_ssh_cas c ON c.id = i.ca_id
+		WHERE i.agency_id = ? AND i.slot = ? AND c.fingerprint <> ?`, agency, slot, fingerprint).Scan(&n)
 	return n > 0
 }
 
 // describeSigningFailure says, in words, which of the role's limits refused a
 // signature or made its answer wider than asked (SC0 item 7), and the fix.
-func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.Duration) string {
+//
+// The stores' words are matched without regard to case, in the forms SC0
+// item 7 recorded on Vault 1.21.4 and 2.2.2 and OpenBao 2.7.3.
+func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.Duration, perRunKey string) string {
 	msg := err.Error()
-	has := func(s string) bool { return strings.Contains(msg, s) }
+	lower := strings.ToLower(msg)
+	has := func(s string) bool { return strings.Contains(lower, strings.ToLower(s)) }
 	switch {
 	case has("ttl is larger than maximum allowed"):
 		return fmt.Sprintf("the role's max_ttl is below the agency's maximum validity (%s), and the store refuses a longer "+
@@ -260,7 +292,7 @@ func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.
 	case has("key_id is not allowed"):
 		return "the role does not let Cronomicon set the key id (allow_user_key_ids is false), and the key id is what " +
 			"names the run in the target's log. Set allow_user_key_ids=true on the role."
-	case has("user certificates are not allowed"):
+	case has("cert_type 'user' is not allowed"), has("user certificates are not allowed"):
 		return "the role does not sign user certificates. Set allow_user_certificates=true on the role."
 	case has("is not a valid value for valid_principals"):
 		return fmt.Sprintf("the role's allowed_users does not include %q. Add the agency's login names to allowed_users.", in.Principal)
@@ -268,6 +300,9 @@ func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.
 		return "the store refused the principals asked. Check the role's allowed_users."
 	case has("extensions") && has("allowed list"):
 		return "the role does not allow the permit-pty extension, which an Ansible run needs. Add permit-pty to the role's allowed_extensions."
+	case has("failed to meet the key requirements"):
+		return fmt.Sprintf("the role's allowed_user_key_lengths refuses the %s key a run makes under this CA (the per-run key follows "+
+			"the CA's type). Allow that key type on the role.", perRunKey)
 	case has("critical options") && has("allowed list"):
 		return "the role does not allow the source-address critical option. Add source-address to the role's allowed_critical_options."
 	case has("permission denied"):
@@ -328,6 +363,12 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err := storeSlotRules(ctx, tx, agency, in); err != nil {
 		return nil, nil, err
 	}
+	if otherSlotHoldsCA(ctx, tx, agency, in.Slot, t.Fingerprint) {
+		return t, nil, fmt.Errorf("%w: that CA is the agency's other issuer's", ErrValidation)
+	}
+	if !in.ReplaceCA && slotRecordsAnotherCA(ctx, tx, agency, in.Slot, t.Fingerprint) {
+		return t, nil, ErrSSHIssuerCAChange
+	}
 
 	// The CA's row: one per key per agency. A key already recorded is that
 	// row (a retired CA coming back, or the same CA tested again).
@@ -351,10 +392,6 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 		return nil, nil, fmt.Errorf("save SSH issuer: %w", err)
 	case caIssuer != sshca.KindHashicorp:
 		return nil, nil, fmt.Errorf("%w: the store's CA %s is the agency's Cronomicon-managed CA", ErrValidation, t.Fingerprint)
-	case caState == sshca.SlotActive && in.Slot == sshca.SlotNext:
-		return nil, nil, fmt.Errorf("%w: the next CA is the active issuer's own CA", ErrValidation)
-	case caState == sshca.SlotNext && in.Slot == sshca.SlotActive && (!prevCA.Valid || prevCA.String != caID):
-		return nil, nil, fmt.Errorf("%w: that CA is the next issuer's; the switch makes it active", ErrValidation)
 	default:
 		if _, err := tx.ExecContext(ctx, `UPDATE agency_ssh_cas SET state = ?, retired_by = NULL, retired_at = NULL WHERE id = ?`,
 			in.Slot, caID); err != nil {

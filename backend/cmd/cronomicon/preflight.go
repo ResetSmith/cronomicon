@@ -22,8 +22,10 @@ import (
 // is already in.
 //
 // Exit status: 0 when the report was produced, 3 when it found that no global
-// administrator exists (the one finding that makes the upgrade unsafe to take
-// unattended), 1 on an error, 2 on bad usage.
+// administrator exists (a finding that makes the upgrade unsafe to take
+// unattended), 4 when the new release will refuse to start on this database
+// (2.5.8: an agency connection 2.5.5's pass never converted; it takes
+// precedence over 3), 1 on an error, 2 on bad usage.
 func runPreflight(args []string) int {
 	fs := flag.NewFlagSet("preflight", flag.ContinueOnError)
 	dbPath := fs.String("db", "", "database path (default: CRONOMICON_DB_PATH from config)")
@@ -132,8 +134,9 @@ key. Read-only; safe to run against a live database.`)
 		rep257.Write(os.Stdout, injectionOn)
 	}
 	fmt.Println()
-	if schema >= firstSchema258 {
-		fmt.Println("Cronomicon 2.5.8 — this database is already on the 2.5.8 schema.")
+	refused := false
+	if schema >= db.SchemaDropsAppRoleColumns {
+		fmt.Println("Cronomicon 2.5.8 — this database is already past the 2.5.8 upgrade of the secret store connections.")
 	} else {
 		rep258, err := preflight.Build258(ctx, pool)
 		if err != nil {
@@ -141,6 +144,10 @@ key. Read-only; safe to run against a live database.`)
 			return 1
 		}
 		rep258.Write(os.Stdout)
+		refused = len(rep258.Unconverted) > 0
+	}
+	if refused {
+		return 4
 	}
 	if !rep.HasGlobalAdmin() {
 		return 3
@@ -155,9 +162,6 @@ const firstSchema230 = 1220
 // firstSchema257 is the first migration of 2.5.7 (1740_runner_keys). A
 // database below it is what the 2.5.7 section reads.
 const firstSchema257 = 1740
-
-// firstSchema258 is the first migration of 2.5.8 (1780_ssh_certificate_authorities).
-const firstSchema258 = 1780
 
 // lastSchema22 is the schema of the 2.2 line (1210_runner_known_hosts), the
 // oldest the 2.3.0 section can read.

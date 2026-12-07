@@ -2,7 +2,9 @@
 // engine, for tests (as secretstore/aws/fakeaws is for AWS Secrets Manager).
 // It answers over TLS: an AppRole login, a mount's public_key, and
 // <mount>/sign/<role> bounded by the role's fields as SC0 item 7 saw both
-// products apply them on 2026-12-04/05, refusing with their words: a ttl over
+// products apply them on 2026-12-04/05, refusing with their words, copied
+// from the session's records (cronomicon-dev/scratch/item7-*-2026-12-05.txt;
+// the unknown role's from Vault's source, which the session did not ask): a ttl over
 // max_ttl is refused, not cut; a key id asked of a role without
 // allow_user_key_ids is refused; default_extensions are added whenever the
 // request names none; algorithm_signer chooses an RSA CA's signature.
@@ -38,6 +40,9 @@ type Role struct {
 	AlgorithmSigner       string // ssh-rsa, rsa-sha2-256, rsa-sha2-512; "" is rsa-sha2-256
 	NotBeforeDuration     time.Duration
 	AllowEmptyPrincipals  bool
+	// RefusedKeyTypes are the user key types allowed_user_key_lengths leaves
+	// out ("ed25519", "ec", "rsa").
+	RefusedKeyTypes []string
 	// ClockAhead makes the store's clock run ahead of the caller's.
 	ClockAhead time.Duration
 }
@@ -150,7 +155,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		role, ok := m.Roles[path[i+len("/sign/"):]]
 		if !ok {
-			fail(w, http.StatusBadRequest, "unknown role: "+path[i+len("/sign/"):])
+			fail(w, http.StatusBadRequest, "Unknown role: "+path[i+len("/sign/"):])
 			return
 		}
 		s.sign(w, r, m, role)
@@ -176,12 +181,18 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request, m *Mount, role Rol
 		return
 	}
 	if b.CertType != "" && b.CertType != "user" || !role.AllowUserCertificates {
-		fail(w, http.StatusBadRequest, "either cert_type is invalid or user certificates are not allowed by role")
+		fail(w, http.StatusBadRequest, "cert_type 'user' is not allowed by role")
 		return
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(b.PublicKey))
 	if err != nil {
 		fail(w, http.StatusBadRequest, "failed to parse public_key as SSH key")
+		return
+	}
+	keyType := map[string]string{ssh.KeyAlgoED25519: "ed25519", ssh.KeyAlgoECDSA256: "ec", ssh.KeyAlgoECDSA384: "ec",
+		ssh.KeyAlgoECDSA521: "ec", ssh.KeyAlgoRSA: "rsa"}[pub.Type()]
+	if slices.Contains(role.RefusedKeyTypes, keyType) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("public_key failed to meet the key requirements: key of type %s is not allowed", keyType))
 		return
 	}
 	ttl, err := time.ParseDuration(b.TTL)
@@ -237,7 +248,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request, m *Mount, role Rol
 	} else {
 		for k, v := range b.CriticalOptions {
 			if len(role.AllowedCriticalOpts) > 0 && !slices.Contains(role.AllowedCriticalOpts, k) {
-				fail(w, http.StatusBadRequest, fmt.Sprintf("critical options [%s] are not on allowed list", k))
+				fail(w, http.StatusBadRequest, fmt.Sprintf("critical options not on allowed list: [%s]", k))
 				return
 			}
 			crit[k] = v

@@ -35,6 +35,14 @@ func AlgorithmOf(pub ssh.PublicKey) (string, error) {
 	if _, isCert := pub.(*ssh.Certificate); isCert {
 		return "", fmt.Errorf("%w: a certificate cannot be a CA", ErrUnsupportedCA)
 	}
+	// The SSH type first: a FIDO key (sk-ssh-ed25519@openssh.com,
+	// sk-ecdsa-sha2-nistp256@openssh.com) carries an ed25519 or P-256 key
+	// inside and is none of these (the review of 2026-12-07, finding 6).
+	switch pub.Type() {
+	case ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSA:
+	default:
+		return "", fmt.Errorf("%w: %s", ErrUnsupportedCA, pub.Type())
+	}
 	cpk, ok := pub.(ssh.CryptoPublicKey)
 	if !ok {
 		return "", fmt.Errorf("%w: %s", ErrUnsupportedCA, pub.Type())

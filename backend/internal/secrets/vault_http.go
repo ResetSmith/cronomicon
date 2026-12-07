@@ -358,11 +358,17 @@ func (v *httpVaultClient) do(method, path, token string, reqBody, respOut any) e
 // doOnce issues a single request. retry reports whether err (when non-nil) is a
 // transient condition worth retrying.
 func (v *httpVaultClient) doOnce(method, path, token string, payload []byte, hasBody bool, respOut any) (retry bool, err error) {
+	return v.doOnceCtx(context.Background(), method, path, token, payload, hasBody, respOut)
+}
+
+// doOnceCtx is doOnce under the caller's context (SignSSH: a cancelled
+// issuance is not sent), still bounded to ten seconds.
+func (v *httpVaultClient) doOnceCtx(parent context.Context, method, path, token string, payload []byte, hasBody bool, respOut any) (retry bool, err error) {
 	var rdr io.Reader
 	if hasBody {
 		rdr = bytes.NewReader(payload)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, v.addr+path, rdr)
 	if err != nil {

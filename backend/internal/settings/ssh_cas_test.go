@@ -350,3 +350,43 @@ func TestSC1_TheSchemaHoldsTheSlots(t *testing.T) {
 		t.Errorf("%d rows left after the agency went", n)
 	}
 }
+
+// The review of 2026-12-07, finding 1: a caller that went away is not the
+// issuer failing, and raises no notice.
+func TestSC1_ACancelledCallerRaisesNoNotice(t *testing.T) {
+	f := newSSHCAFix(t)
+	f.create(t, "ag-a", sshca.SlotActive, "")
+	ctx, cancel := context.WithCancel(f.ctx)
+	cancel()
+	if _, _, err := IssueSSHCertificate(ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); err == nil {
+		t.Fatal("signed under a cancelled context")
+	}
+	if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.openNotices(t, "ag-a"); len(got) != 0 {
+		t.Errorf("a cancelled caller raised %v", got)
+	}
+}
+
+// Finding 9: a CA a slot names cannot be retired, moved or re-kinded under it.
+func TestSC1_ANamedCAStaysMatched(t *testing.T) {
+	f := newSSHCAFix(t)
+	ca := f.create(t, "ag-a", sshca.SlotActive, "")
+	for name, q := range map[string]string{
+		"retired": `UPDATE agency_ssh_cas SET state = 'retired', retired_at = 't' WHERE id = ?`,
+		"next":    `UPDATE agency_ssh_cas SET state = 'next' WHERE id = ?`,
+		"moved":   `UPDATE agency_ssh_cas SET agency_id = 'ag-b' WHERE id = ?`,
+	} {
+		if _, err := f.pool.ExecContext(f.ctx, q, ca.ID); err == nil || !strings.Contains(err.Error(), "ssh_issuer_ca_mismatch") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The switch's order passes: the slot gone, then the CA.
+	if _, err := f.pool.ExecContext(f.ctx, `DELETE FROM agency_ssh_issuers WHERE agency_id = 'ag-a'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.ExecContext(f.ctx, `UPDATE agency_ssh_cas SET state = 'retired', retired_at = 't' WHERE id = ?`, ca.ID); err != nil {
+		t.Errorf("retiring a CA no slot names: %v", err)
+	}
+}

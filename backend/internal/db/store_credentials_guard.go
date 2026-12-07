@@ -12,19 +12,21 @@ import (
 // connection's AppRole token columns (1790, 2.5.8 SC2).
 const SchemaDropsAppRoleColumns = 1790
 
-// UnconvertedConnection is an agency whose connection still holds its
-// AppRole credential only in the columns 1790 drops.
+// UnconvertedConnection is an agency whose connection is still held only in
+// the columns 1790 drops.
 type UnconvertedConnection struct{ AgencyID, AgencyName string }
 
 // ErrUnconvertedStoreCredentials refuses to migrate a database that would
 // lose those credentials (2.5.8 SC2, the review of 2026-11-25, item 1).
 var ErrUnconvertedStoreCredentials = errors.New("refusing to upgrade the database")
 
-// UnconvertedStoreCredentials lists the agencies whose connection still holds
-// its AppRole credential only in role_id_enc / secret_id_enc: 2.5.5's start-up
-// pass, which moved it into credential_enc, has not converted them (an
-// installation brought here straight from 2.5.4 or earlier, or a pass that
-// failed for the row). Empty when the schema is at or past 1790, when the
+// UnconvertedStoreCredentials lists the agencies whose connection has no
+// credential_enc: its AppRole credential, address, namespace and CA bundle
+// are only in the columns 1790 drops, because 2.5.5's start-up pass, which
+// moved them, has not converted it: an installation brought here straight
+// from 2.5.4 or earlier, or a pass that failed for the row. A row with no
+// tokens at all is listed too, since its address would go (the review of
+// 2026-12-07, finding 12). Empty when the schema is at or past 1790, when the
 // database has no agency_vaults table (new, or below 1630), and when every
 // row is converted. It reads and writes nothing else: no migrator is built,
 // so a database it refuses is left exactly as it was.
@@ -59,7 +61,7 @@ func UnconvertedStoreCredentials(ctx context.Context, pool *sql.DB) ([]Unconvert
 	rows, err := pool.QueryContext(ctx, `
 		SELECT v.agency_id, COALESCE(a.name, v.agency_id)
 		  FROM agency_vaults v LEFT JOIN agencies a ON a.id = v.agency_id
-		 WHERE NOT (`+converted+`) AND (COALESCE(v.role_id_enc, '') <> '' OR COALESCE(v.secret_id_enc, '') <> '')
+		 WHERE NOT (`+converted+`)
 		 ORDER BY v.agency_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read agency_vaults: %w", err)
@@ -90,8 +92,9 @@ func refuseUnconvertedStoreCredentials(pool *sql.DB) error {
 	for i, c := range found {
 		names[i] = fmt.Sprintf("%s (%s)", c.AgencyName, c.AgencyID)
 	}
-	return fmt.Errorf("%w: the secret store connections of %s still hold their AppRole credential in the columns "+
-		"this release removes, and only the start-up pass of 2.5.5 to 2.5.7 moves it. Start 2.5.6 or 2.5.7 on this "+
+	return fmt.Errorf("%w: the secret store connections of %s are still held only in the columns "+
+		"this release removes (their AppRole credential, address and CA), and only the start-up pass of "+
+		"2.5.5 to 2.5.7 moves them. Start 2.5.6 or 2.5.7 on this "+
 		"database once first (its log names any connection it could not convert, and why), or fix what made that "+
 		"pass fail. Nothing was changed. `cronomicon preflight` lists the same connections",
 		ErrUnconvertedStoreCredentials, strings.Join(names, ", "))

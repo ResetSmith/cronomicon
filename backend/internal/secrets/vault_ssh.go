@@ -82,7 +82,7 @@ func ValidSSHRole(role string) error {
 
 // SignSSH signs through the engine. It is sent once, never retried: a retry
 // after a lost answer would sign a second certificate the server never sees.
-func (v *httpVaultClient) SignSSH(_ context.Context, mount, role string, req SSHSignRequest) (SSHSignResponse, error) {
+func (v *httpVaultClient) SignSSH(ctx context.Context, mount, role string, req SSHSignRequest) (SSHSignResponse, error) {
 	if err := ValidSSHMount(mount); err != nil {
 		return SSHSignResponse{}, err
 	}
@@ -124,7 +124,10 @@ func (v *httpVaultClient) SignSSH(_ context.Context, mount, role string, req SSH
 	if err != nil {
 		return SSHSignResponse{}, err
 	}
-	if _, err := v.doOnce(http.MethodPost, path, token, payload, true, &out); err != nil {
+	if err := ctx.Err(); err != nil {
+		return SSHSignResponse{}, err
+	}
+	if _, err := v.doOnceCtx(ctx, http.MethodPost, path, token, payload, true, &out); err != nil {
 		if isClientRefusal(err) {
 			return SSHSignResponse{}, fmt.Errorf("%w: %w", ErrStoreRefused, err)
 		}
