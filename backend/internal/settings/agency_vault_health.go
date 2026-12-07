@@ -34,7 +34,7 @@ func CheckAgencyVaults(ctx context.Context, database *sql.DB, appCfg *config.Con
 	rows, err := database.QueryContext(ctx, `
 		SELECT v.agency_id, COALESCE(a.name, v.agency_id),
 		       CASE v.provider WHEN 'aws' THEN 'AWS Secrets Manager in ' || COALESCE(json_extract(v.settings_json, '$.region'), '?')
-		                       ELSE v.addr END
+		                       ELSE COALESCE(json_extract(v.settings_json, '$.addr'), '') END
 		  FROM agency_vaults v LEFT JOIN agencies a ON a.id = v.agency_id
 		 ORDER BY v.agency_id`)
 	if err != nil {

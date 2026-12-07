@@ -131,6 +131,17 @@ key. Read-only; safe to run against a live database.`)
 		}
 		rep257.Write(os.Stdout, injectionOn)
 	}
+	fmt.Println()
+	if schema >= firstSchema258 {
+		fmt.Println("Cronomicon 2.5.8 — this database is already on the 2.5.8 schema.")
+	} else {
+		rep258, err := preflight.Build258(ctx, pool)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "preflight:", err)
+			return 1
+		}
+		rep258.Write(os.Stdout)
+	}
 	if !rep.HasGlobalAdmin() {
 		return 3
 	}
@@ -144,6 +155,9 @@ const firstSchema230 = 1220
 // firstSchema257 is the first migration of 2.5.7 (1740_runner_keys). A
 // database below it is what the 2.5.7 section reads.
 const firstSchema257 = 1740
+
+// firstSchema258 is the first migration of 2.5.8 (1780_ssh_certificate_authorities).
+const firstSchema258 = 1780
 
 // lastSchema22 is the schema of the 2.2 line (1210_runner_known_hosts), the
 // oldest the 2.3.0 section can read.

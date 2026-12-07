@@ -216,19 +216,18 @@ func openStoreCredential(cfg *config.Config, agency, tok string) (map[string]str
 // GetAgencyVault reads an agency's connection; nil when it has none.
 func GetAgencyVault(ctx context.Context, database *sql.DB, agency string) (*AgencyVault, error) {
 	var v AgencyVault
-	var roleEnc, secretEnc, ca, credEnc, settingsJSON string
+	var credEnc, settingsJSON string
 	err := database.QueryRowContext(ctx, `
-		SELECT agency_id, provider, addr, namespace, role_id_enc, secret_id_enc, ca_pem, COALESCE(credential_enc, ''), settings_json,
-		       last_modified_by, last_modified_at
+		SELECT agency_id, provider, COALESCE(credential_enc, ''), settings_json, last_modified_by, last_modified_at
 		  FROM agency_vaults WHERE agency_id = ?`, agency).
-		Scan(&v.AgencyID, &v.Provider, &v.Addr, &v.Namespace, &roleEnc, &secretEnc, &ca, &credEnc, &settingsJSON, &v.LastModifiedBy, &v.LastModifiedAt)
+		Scan(&v.AgencyID, &v.Provider, &credEnc, &settingsJSON, &v.LastModifiedBy, &v.LastModifiedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read agency vault: %w", err)
 	}
-	v.CAPresent, v.RoleIDSet, v.SecretIDSet = ca != "", roleEnc != "" || credEnc != "", secretEnc != "" || credEnc != ""
+	v.RoleIDSet, v.SecretIDSet = credEnc != "", credEnc != ""
 	var set map[string]string
 	_ = json.Unmarshal([]byte(settingsJSON), &set)
 	v.Settings = map[string]string{}
@@ -239,6 +238,9 @@ func GetAgencyVault(ctx context.Context, database *sql.DB, agency string) (*Agen
 		}
 		v.Settings[k] = val
 	}
+	if v.Provider == hashicorp.ID {
+		v.Addr, v.Namespace = set[hashicorp.SettingAddr], set[hashicorp.SettingNamespace]
+	}
 	if p, err := secretstore.Lookup(v.Provider); err == nil {
 		v.ProviderLabel = p.Label()
 	}
@@ -246,7 +248,7 @@ func GetAgencyVault(ctx context.Context, database *sql.DB, agency string) (*Agen
 	// connection is saved only when its provider's Validate passed, so every
 	// field the provider requires is set. The optional ones are not reported.
 	v.CredentialSet = map[string]bool{}
-	if credEnc != "" || roleEnc != "" {
+	if credEnc != "" {
 		if p, err := secretstore.Lookup(v.Provider); err == nil {
 			for _, k := range p.RequiredCredential() {
 				v.CredentialSet[k] = true
@@ -261,43 +263,35 @@ func GetAgencyVault(ctx context.Context, database *sql.DB, agency string) (*Agen
 // be read, which a caller must not answer with the installation's Vault.
 func ReadAgencyVaultRuntime(ctx context.Context, database *sql.DB, cfg *config.Config, agency string) (AgencyVaultRuntime, bool, error) {
 	rt := AgencyVaultRuntime{Agency: agency}
-	var roleEnc, secretEnc, ca, credEnc, settingsJSON string
+	var credEnc, settingsJSON string
 	err := database.QueryRowContext(ctx, `
-		SELECT provider, addr, namespace, role_id_enc, secret_id_enc, ca_pem, COALESCE(credential_enc, ''), settings_json
-		  FROM agency_vaults WHERE agency_id = ?`, agency).
-		Scan(&rt.Provider, &rt.Addr, &rt.Namespace, &roleEnc, &secretEnc, &ca, &credEnc, &settingsJSON)
+		SELECT provider, COALESCE(credential_enc, ''), settings_json FROM agency_vaults WHERE agency_id = ?`, agency).
+		Scan(&rt.Provider, &credEnc, &settingsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rt, false, nil
 	}
 	if err != nil {
 		return rt, true, fmt.Errorf("read agency vault: %w", err)
 	}
-	if credEnc != "" {
-		// 2.5.5 SM-3: the provider's credential and settings.
-		cred, err := openStoreCredential(cfg, agency, credEnc)
-		if err != nil {
-			return rt, true, fmt.Errorf("open the agency's secret store credential: %w", err)
-		}
-		var set map[string]string
-		if err := json.Unmarshal([]byte(settingsJSON), &set); err != nil {
-			return rt, true, fmt.Errorf("read the agency's secret store settings: %w", err)
-		}
-		rt.Settings, rt.Credential = set, cred
-		if rt.provider() == hashicorp.ID {
-			rt.Addr, rt.Namespace, rt.CAPEM = set[hashicorp.SettingAddr], set[hashicorp.SettingNamespace], []byte(set[hashicorp.SettingCAPEM])
-			rt.RoleID, rt.SecretID = cred[hashicorp.CredRoleID], cred[hashicorp.CredSecretID]
-		}
-		return rt, true, nil
+	if credEnc == "" {
+		// Every connection holds its credential here since 2.5.5; the columns
+		// before it are gone (migration 1790), and the upgrade refuses a
+		// database with a row left behind.
+		return rt, true, errors.New("the agency's secret store connection has no credential: enter it again")
 	}
-	// A row the boot pass has not converted yet (it runs before any request;
-	// this is for the pass itself and a pass that could not finish).
-	if rt.RoleID, err = secrets.DecryptSetting(cfg, secrets.SettingsBinding(secrets.LabelAgencyVaultRoleID, agency), roleEnc); err != nil {
-		return rt, true, fmt.Errorf("open the agency's Vault role id: %w", err)
+	cred, err := openStoreCredential(cfg, agency, credEnc)
+	if err != nil {
+		return rt, true, fmt.Errorf("open the agency's secret store credential: %w", err)
 	}
-	if rt.SecretID, err = secrets.DecryptSetting(cfg, secrets.SettingsBinding(secrets.LabelAgencyVaultSecretID, agency), secretEnc); err != nil {
-		return rt, true, fmt.Errorf("open the agency's Vault secret id: %w", err)
+	var set map[string]string
+	if err := json.Unmarshal([]byte(settingsJSON), &set); err != nil {
+		return rt, true, fmt.Errorf("read the agency's secret store settings: %w", err)
 	}
-	rt.CAPEM = []byte(ca)
+	rt.Settings, rt.Credential = set, cred
+	if rt.provider() == hashicorp.ID {
+		rt.Addr, rt.Namespace, rt.CAPEM = set[hashicorp.SettingAddr], set[hashicorp.SettingNamespace], []byte(set[hashicorp.SettingCAPEM])
+		rt.RoleID, rt.SecretID = cred[hashicorp.CredRoleID], cred[hashicorp.CredSecretID]
+	}
 	return rt, true, nil
 }
 
@@ -339,6 +333,11 @@ func PrepareAgencyVault(ctx context.Context, database *sql.DB, cfg *config.Confi
 		}
 		if n > 0 {
 			return AgencyVaultRuntime{}, fmt.Errorf("%w (%d)", ErrStoreProviderInUse, n)
+		}
+		if k, err := countStoreSSHIssuers(ctx, database, agency); err != nil {
+			return AgencyVaultRuntime{}, err
+		} else if k > 0 {
+			return AgencyVaultRuntime{}, fmt.Errorf("%w (%d)", ErrStoreSignsSSHCertificates, k)
 		}
 	}
 	same := found && cur.provider() == provider
@@ -413,6 +412,20 @@ func runtimeOf(c secretstore.Connection) AgencyVaultRuntime {
 	return rt
 }
 
+// ErrStoreSignsSSHCertificates refuses disconnecting an agency's store, or
+// changing its kind, while a Vault / OpenBao SSH certificate issuer of the
+// agency signs through it (2.5.8 SC-5): its hosts trust that CA alone, and
+// nothing falls back to another (SC-7). 409 vault_in_use.
+var ErrStoreSignsSSHCertificates = errors.New("the agency's SSH certificates are signed through this store (Settings → SSH certificates)")
+
+// countStoreSSHIssuers counts the agency's issuer rows that sign through its
+// own store.
+func countStoreSSHIssuers(ctx context.Context, q rowQuerier, agency string) (int, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_issuers WHERE agency_id = ? AND issuer = 'hashicorp'`, agency).Scan(&n)
+	return n, err
+}
+
 // ErrStoreProviderInUse refuses changing an agency's provider while it owns
 // external secrets or keys (2.5.5 SM-9, decision 5): 409 vault_in_use.
 var ErrStoreProviderInUse = errors.New("the agency's external secrets and SSH keys name references in its current kind of store")
@@ -460,14 +473,13 @@ func PutAgencyVault(ctx context.Context, database *sql.DB, cfg *config.Config, a
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := database.ExecContext(ctx, `
-		INSERT INTO agency_vaults (agency_id, provider, credential_enc, settings_json, addr, namespace, role_id_enc, secret_id_enc, ca_pem,
+		INSERT INTO agency_vaults (agency_id, provider, credential_enc, settings_json,
 		                           created_by, created_at, last_modified_by, last_modified_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(agency_id) DO UPDATE SET provider = excluded.provider, credential_enc = excluded.credential_enc,
-		  settings_json = excluded.settings_json, addr = excluded.addr, namespace = excluded.namespace,
-		  role_id_enc = '', secret_id_enc = '', ca_pem = excluded.ca_pem,
+		  settings_json = excluded.settings_json,
 		  last_modified_by = excluded.last_modified_by, last_modified_at = excluded.last_modified_at`,
-		agency, rt.provider(), credTok, string(settingsJSON), rt.Addr, rt.Namespace, string(rt.CAPEM), actor, now, actor, now); err != nil {
+		agency, rt.provider(), credTok, string(settingsJSON), actor, now, actor, now); err != nil {
 		return nil, fmt.Errorf("write agency vault: %w", err)
 	}
 	secrets.RedactionSourceChanged()
@@ -503,6 +515,11 @@ func DeleteAgencyVault(ctx context.Context, database *sql.DB, agency, actor stri
 	}
 	if n > 0 {
 		return false, fmt.Errorf("%w (%d)", ErrAgencyVaultInUse, n)
+	}
+	if k, err := countStoreSSHIssuers(ctx, tx, agency); err != nil {
+		return false, err
+	} else if k > 0 {
+		return false, fmt.Errorf("%w (%d)", ErrStoreSignsSSHCertificates, k)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM agency_vaults WHERE agency_id = ?`, agency)
 	if err != nil {

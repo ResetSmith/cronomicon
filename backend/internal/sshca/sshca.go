@@ -156,6 +156,9 @@ type Config struct {
 	CA ssh.PublicKey
 	// Private is the built-in CA's opened private key; nil for a store.
 	Private crypto.Signer
+	// Store is the agency's own store client, for a store issuer (SC2: a
+	// secrets.SSHSigner); nil for the built-in CA.
+	Store any
 	// SerialTaken reports whether a serial was already issued (the issuance
 	// ledger, SC-6, from SC3); nil when nothing is recorded yet.
 	SerialTaken func(ctx context.Context, serial uint64) (bool, error)

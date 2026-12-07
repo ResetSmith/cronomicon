@@ -352,6 +352,15 @@ func buildSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, s
 		}
 		c.Private = priv
 	}
+	if sl.Issuer == sshca.KindHashicorp {
+		// The agency's OWN connection, never the installation's (O7): an
+		// agency without one gets a failing issuer, not another CA (SC-7).
+		store, err := ownHashicorpClient(ctx, database, cfg, sl.AgencyID)
+		if err != nil {
+			return nil, err
+		}
+		c.Store = store
+	}
 	return kind.New(c)
 }
 

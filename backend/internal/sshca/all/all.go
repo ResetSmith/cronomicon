@@ -4,4 +4,5 @@ package all
 
 import (
 	_ "github.com/ResetSmith/cronomicon/internal/sshca/builtin"
+	_ "github.com/ResetSmith/cronomicon/internal/sshca/hashicorp"
 )

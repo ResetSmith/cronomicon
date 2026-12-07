@@ -69,12 +69,9 @@ var EncryptedSettingsColumns = []SettingsColumn{
 	// write and by settings.SealAlertTargetURLs at start; a plain URL from
 	// before (or with no KEK) is not a token, and is skipped by both consumers.
 	{Label: LabelAlertTargetURL, Table: "alert_targets", Column: "url", Where: "1=1", Key: "id"},
-	// 2.5.1 SG3: an agency's own Vault's AppRole credentials, one row per agency.
-	{Label: LabelAgencyVaultRoleID, Table: "agency_vaults", Column: "role_id_enc", Where: "1=1", Key: "agency_id"},
-	{Label: LabelAgencyVaultSecretID, Table: "agency_vaults", Column: "secret_id_enc", Where: "1=1", Key: "agency_id"},
 	// 2.5.5 SM-3: an agency's secret store credential, one JSON object per
-	// connection. The two AppRole columns above are emptied by the boot pass and
-	// stay listed until they are dropped.
+	// connection. (Its two AppRole columns of 2.5.1 were dropped by migration
+	// 1790, 2.5.8 SC2.)
 	{Label: LabelAgencyStoreCredential, Table: "agency_vaults", Column: "credential_enc", Where: "1=1", Key: "agency_id", JSON: true},
 }
 

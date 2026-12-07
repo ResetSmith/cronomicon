@@ -5396,8 +5396,10 @@ export interface paths {
          *     answer is 422 `example_ref_required`, and a read the store refuses is
          *     422 `vault_login_failed`. Changing the provider while the agency owns
          *     external secrets or SSH keys is 409 `vault_in_use` with their count:
-         *     their references are in the old kind's grammar. The same provider with
-         *     new settings or credentials is an ordinary save.
+         *     their references are in the old kind's grammar. So is changing it while
+         *     a Vault / OpenBao SSH certificate issuer of the agency signs through
+         *     the store (v2.5.8 SC-5). The same provider with new settings or
+         *     credentials is an ordinary save.
          */
         put: operations["putAgencyVault"];
         post?: never;
@@ -5405,7 +5407,10 @@ export interface paths {
          * Disconnect an agency's own Vault (v2.5.1)
          * @description `configureApp` on the agency. Refused while the agency owns any
          *     Vault-backed secret or SSH key (409 `vault_in_use`, SG-27): they would
-         *     all move to the installation's Vault at once. Deleting the agency
+         *     all move to the installation's Vault at once. Refused too while a
+         *     Vault / OpenBao SSH certificate issuer of the agency signs through it
+         *     (409 `vault_in_use`, v2.5.8 SC-5): nothing falls back to another CA.
+         *     Deleting the agency
          *     deletes its connection. Logged as `vault-disconnected`. CSRF required.
          *
          *     The agency's Vault path prefixes are cleared with the connection
@@ -21165,7 +21170,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The agency still has Vault-backed rows (`vault_in_use`). */
+            /** @description The agency still has Vault-backed rows, or an SSH certificate issuer signing through its Vault (`vault_in_use`). */
             409: {
                 headers: {
                     [name: string]: unknown;
