@@ -4783,6 +4783,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runners/{id}/cert-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A runner's SSH certificate grants and source addresses (v2.5.8)
+         * @description A grant says which login name (a principal) the runner may be
+         *     certified for, on one scope of its agency or on every scope of it
+         *     (`scopeId` ""). `certSourceAddresses` are the addresses every
+         *     certificate issued to it is held to (`source-address`; empty is none).
+         *     `configureApp` on the runner's owner.
+         */
+        get: operations["getRunnerCertGrants"];
+        /**
+         * Replace a runner's SSH certificate grants (v2.5.8)
+         * @description Replaces the list (`grants` is required; an empty list removes every
+         *     grant). Each scope must be one of the runner's owner agency; a
+         *     principal is one login name. The local runner and a runner of the
+         *     built-in agency take none (422). **Removing a grant is the revoke**
+         *     (SC-15): the runner's unexpired certificates it covered are stamped
+         *     revoked in the ledger, unless a grant it keeps still covers them;
+         *     `revoked` counts them. Logged as `certificate grants`. CSRF required.
+         */
+        put: operations["putRunnerCertGrants"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{id}/cert-source-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a runner's certificate source addresses (v2.5.8)
+         * @description The addresses and CIDR blocks the runner reaches its hosts from, as
+         *     the hosts see them (through any NAT). Every certificate issued to it
+         *     carries them as `source-address` (SC-25). No host names; at most 32;
+         *     an empty list removes them. `configureApp` on the runner's owner.
+         *     CSRF required.
+         */
+        put: operations["putRunnerCertSourceAddresses"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ssh-credential-tags/{credentialId}": {
         parameters: {
             query?: never;
@@ -9330,6 +9388,11 @@ export interface components {
              *       CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
              *       under that agency. It clears when the slot next signs, or when
              *       the slot is gone.
+             *     - `cert_source_address_unset` — v2.5.8: an agency's runners hold
+             *       SSH certificate grants and have no source addresses, so their
+             *       certificates are good from any address. One per agency, naming
+             *       them. Subject: the agency's id. Filed under that agency. It clears
+             *       as addresses are entered or the grants removed.
              *     - `ssh_ca_in_plain_backups` — v2.5.8: an agency holds a
              *       Cronomicon-managed SSH CA's private key while backups are written
              *       unencrypted. A backup and the KEK together would sign as the
@@ -9421,6 +9484,14 @@ export interface components {
             /** @description Confirms that the slot is to record another CA than it does now. */
             replaceCA?: boolean;
         };
+        /** @description 422 `issuer_test_failed` — Test signing found what would fail a run. */
+        SSHIssuerTestFailed: {
+            /** @enum {string} */
+            code: "issuer_test_failed";
+            message: string;
+            findings: string[];
+            test?: components["schemas"]["SSHIssuerTest"];
+        };
         /** @description What Test signing found. */
         SSHIssuerTest: {
             ok?: boolean;
@@ -9433,6 +9504,32 @@ export interface components {
             perRunKey?: string;
             /** @description The slot records another CA now; saving needs `replaceCA`. */
             replacesCA?: boolean;
+        };
+        CertGrantInput: {
+            /** @description A scope of the runner's agency, or "" for every scope of it. */
+            scopeId: string;
+            /** @description A login name. */
+            principal: string;
+        };
+        CertGrant: {
+            runnerId?: string;
+            runnerName?: string;
+            scopeId?: string;
+            /** @description "" for every scope of the agency. */
+            scopeName?: string;
+            principal?: string;
+            agencyId?: string;
+            grantedBy?: string;
+            grantedAt?: string;
+        };
+        RunnerCertGrants: {
+            runnerId: string;
+            grants: components["schemas"]["CertGrant"][];
+            certSourceAddresses: string[];
+            added?: components["schemas"]["CertGrantInput"][];
+            removed?: components["schemas"]["CertGrantInput"][];
+            /** @description How many unexpired certificates the removals stamped revoked. */
+            revoked?: number;
         };
         /** @description A runner-tag pin that could not be turned into a scope binding. */
         RetiredRunnerPin: {
@@ -10020,6 +10117,24 @@ export interface components {
              *     agency's keys stay with the previous id.
              */
             keys?: string[];
+            /**
+             * @description v2.5.8 (SC-9): this runner's agency's SSH certificate grants still
+             *     held by the previous runner id, as "login on scope" ("on every
+             *     scope"). Accepting moves them.
+             */
+            grants?: string[];
+            /**
+             * @description v2.5.8 (SC-24): the previous runner's "Allow keys kept on this
+             *     runner", which accepting carries over (absent: it had no setting,
+             *     and accepting clears the new runner's refusal).
+             */
+            localKeys?: boolean;
+            /**
+             * @description v2.5.8 (SC-25): the previous runner's certificate source addresses,
+             *     which accepting carries over. Confirm them: a different machine
+             *     would have every certificate refused.
+             */
+            certSourceAddresses?: string[];
             /** Format: date-time */
             deregisteredAt?: string;
             /**
@@ -15513,8 +15628,11 @@ export interface operations {
                  *     action is its purpose (`run`, `renewal`, `test`), the target
                  *     `runner:<name>`, `traceId` the run's; `details` folds in `issuer=…
                  *     slot=… ca=… serial=… storeSerial=… keyId=… principals=… extensions=…
-                 *     sourceAddresses=… validAfter=… validBefore=… job=… scope=… test=…
-                 *     revokedBy=…`; `status` is `revoked` when a revoke stamped it.
+                 *     sourceAddresses=… validAfter=… validBefore=… key=… runnerId=… job=…
+                 *     jobUid=… scope=… scopeId=… test=… revokedAt=… revokedBy=…` (`key` is
+                 *     the certified public key's fingerprint; runner names are the agent's
+                 *     own and not unique, so `runnerId` says which); `status` is `revoked`
+                 *     when a revoke stamped it.
                  */
                 eventTypes?: ("executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys" | "sshCertificates")[];
                 format: "csv" | "json";
@@ -20556,6 +20674,101 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getRunnerCertGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grants and the addresses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCertGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putRunnerCertGrants: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    grants: components["schemas"]["CertGrantInput"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The grants as they now are, with what changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCertGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    putRunnerCertSourceAddresses: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    addresses: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The grants and the addresses as they now are. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCertGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
     updateSshCredentialTags: {
         parameters: {
             query?: never;
@@ -21601,7 +21814,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
-            422: components["responses"]["Validation"];
+            /**
+             * @description Invalid (`validation_failed`), or Test signing did not pass
+             *     (`issuer_test_failed`, with its findings).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"] | components["schemas"]["SSHIssuerTestFailed"];
+                };
+            };
         };
     };
     setSSHMaxValidity: {
@@ -21639,7 +21863,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
-            422: components["responses"]["Validation"];
+            /**
+             * @description Invalid (`validation_failed`), or Test signing did not pass
+             *     (`issuer_test_failed`, with its findings).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"] | components["schemas"]["SSHIssuerTestFailed"];
+                };
+            };
         };
     };
     previewAgencyVault: {

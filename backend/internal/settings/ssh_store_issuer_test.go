@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -480,5 +481,118 @@ func TestSC3_TheMaximumValidity(t *testing.T) {
 	// Lowering tests nothing, and needs no login.
 	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 10*time.Minute, "", "alice"); err != nil {
 		t.Errorf("lowering: %v", err)
+	}
+}
+
+// The review of SC3a: the ledger on a store issuer. Its hexadecimal serial is
+// recorded beside the decimal; a certificate SC-6 discards is not recorded; a
+// certificate the ledger cannot record is not returned; a serial above 2^63 is
+// found as taken.
+func TestSC3_TheLedgerWithAStoreIssuer(t *testing.T) {
+	f := newStoreFix(t)
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serial, store string
+	if err := f.pool.QueryRowContext(f.ctx, `SELECT serial, store_serial FROM ssh_cert_issuances`).Scan(&serial, &store); err != nil {
+		t.Fatal(err)
+	}
+	if serial != strconv.FormatUint(cert.Cert.Serial, 10) || store != cert.StoreSerial || store == "" {
+		t.Errorf("serial %s store %s, certificate %d %s", serial, store, cert.Cert.Serial, cert.StoreSerial)
+	}
+
+	count := func() int {
+		var n int
+		_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM ssh_cert_issuances`).Scan(&n)
+		return n
+	}
+	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.SerialOverride = "1" })
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, sshca.ErrIssued) {
+		t.Fatalf("a serial that disagrees: %v", err)
+	}
+	if n := count(); n != 1 {
+		t.Errorf("a discarded certificate was recorded: %d rows", n)
+	}
+	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.SerialOverride = "" })
+
+	if _, err := f.pool.ExecContext(f.ctx, `CREATE TRIGGER refuse_ledger BEFORE INSERT ON ssh_cert_issuances BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor)
+	if err == nil || got.Cert != nil {
+		t.Errorf("a certificate the ledger could not record was returned: %v %v", got.Cert, err)
+	}
+	if _, err := f.pool.ExecContext(f.ctx, `DROP TRIGGER refuse_ledger`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.pool.ExecContext(f.ctx, `UPDATE ssh_cert_issuances SET serial = '18446744073709551615'`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := sshSerialTaken(f.pool)(f.ctx, ^uint64(0)); err != nil || !ok {
+		t.Errorf("2^64-1 is not taken: %v %v", ok, err)
+	}
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), SSHIssuanceFor{Purpose: "other"}); !errors.Is(err, sshca.ErrInvalidRequest) {
+		t.Errorf("an unknown purpose: %v", err)
+	}
+}
+
+// SC-18 on the store path: a first store issuer is refused while off (before
+// Test signing signs anything); saving the slot again goes on; and a raise of
+// the maximum is refused on a slot whose store CA was replaced.
+func TestSC3_OffAndTheStorePath(t *testing.T) {
+	f := newStoreFix(t)
+	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, false, "root", "t"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.store.Calls())
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); !errors.Is(err, ErrSSHCertificatesOff) {
+		t.Fatalf("a first store issuer while off: %v", err)
+	}
+	if after := len(f.store.Calls()); after != before {
+		t.Errorf("the store was asked %d times before the refusal", after-before)
+	}
+	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, true, "root", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, false, "root", "t"); err != nil {
+		t.Fatal(err)
+	}
+	f.role("ssh-a", func(r *fakessh.Role) { r.MaxTTL = 3 * time.Hour })
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+		t.Errorf("saving the slot again while off: %v", err)
+	}
+	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.CA = edCA(t) })
+	res, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 2*time.Hour, "deploy", "alice")
+	if !errors.Is(err, ErrSSHIssuerTestFailed) || res == nil || !strings.Contains(strings.Join(res.Findings, "\n"), "another CA") {
+		t.Errorf("a raise over a replaced CA: %v %+v", err, res)
+	}
+}
+
+// The review of SC3a, finding 1: the new-installation steps run while the
+// mark stands, and once cleared they are not owed again.
+func TestSC3_TheNewInstallationMark(t *testing.T) {
+	f := newSSHCAFix(t)
+	if pending, _ := NewInstallationPending(f.ctx, f.pool); pending {
+		t.Fatal("pending on a database nobody marked")
+	}
+	if err := MarkNewInstallationPending(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := NewInstallationPending(f.ctx, f.pool); !pending {
+		t.Fatal("not pending after the mark")
+	}
+	if err := FinishNewInstallation(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := NewInstallationPending(f.ctx, f.pool); pending {
+		t.Error("still pending after finishing")
 	}
 }

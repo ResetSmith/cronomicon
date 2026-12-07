@@ -22,8 +22,15 @@ func TestSC3_TheIssuerRoutes(t *testing.T) {
 		if rec := gateReq(t, h, http.MethodGet, fin, g, ""); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
 			t.Errorf("%s reading FIN's CAs = %d", who, rec.Code)
 		}
-		if rec := gateReq(t, h, http.MethodPost, fin+"/builtin", g, `{"slot":"active","acknowledgeCustody":true}`); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-			t.Errorf("%s making FIN's CA = %d", who, rec.Code)
+		for _, w := range []struct{ method, path, body string }{
+			{http.MethodPost, fin + "/builtin", `{"slot":"active","acknowledgeCustody":true}`},
+			{http.MethodPost, fin + "/store/test", `{"slot":"active","mount":"ssh","role":"r","principal":"deploy"}`},
+			{http.MethodPut, fin + "/store", `{"slot":"active","mount":"ssh","role":"r","principal":"deploy"}`},
+			{http.MethodPut, fin + "/max-validity", `{"seconds":7200}`},
+		} {
+			if rec := gateReq(t, h, w.method, w.path, g, w.body); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+				t.Errorf("%s: %s %s = %d", who, w.method, w.path, rec.Code)
+			}
 		}
 	}
 	if rec := gateReq(t, h, http.MethodGet, "/api/v1/agencies/global/ssh-ca", gRoot, ""); rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "no_installation_ca" {
@@ -71,12 +78,15 @@ func TestSC3_TheIssuerRoutes(t *testing.T) {
 	}
 
 	// The maximum validity: 5 minutes to 24 hours.
-	for _, secs := range []string{"299", "86401"} {
+	// 36028797018964268 seconds wraps to exactly five minutes as a Duration
+	// (the review of SC3a, finding 2): refused as the integer it is.
+	for _, secs := range []string{"299", "86401", "36028797018964268"} {
 		if rec := gateReq(t, h, http.MethodPut, fin+"/max-validity", gFinAdmin, `{"seconds":`+secs+`}`); rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s seconds = %d", secs, rec.Code)
 		}
 	}
-	if rec := gateReq(t, h, http.MethodPut, fin+"/max-validity", gFinAdmin, `{"seconds":7200}`); rec.Code != http.StatusOK {
+	if rec := gateReq(t, h, http.MethodPut, fin+"/max-validity", gFinAdmin, `{"seconds":7200}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"maxValiditySeconds":7200`) {
 		t.Errorf("two hours = %d %s", rec.Code, rec.Body)
 	}
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/agencies/ag:TAX/ssh-ca/max-validity", gTaxAdmin, `{"seconds":7200}`); rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "no_ssh_issuer" {

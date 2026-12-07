@@ -70,6 +70,10 @@ func (s *Server) mountNotices(mux *http.ServeMux) {
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckSSHCAPlainBackups(ctx, s.db)
 	})
+	// 2.5.8 SC-25: runners with a certificate grant and no source addresses.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckCertSourceAddresses(ctx, s.db)
+	})
 	mux.Handle("GET /api/v1/notices", s.auth.RequireSession(http.HandlerFunc(s.handleListNotices)))
 	// The outer gate is "configureApp held somewhere" — the floor every write
 	// route has, so a session that administers nothing is refused outright

@@ -216,7 +216,7 @@ func CreateBuiltinSSHCA(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err := sshSlotFree(ctx, database, agency, in.Slot); err != nil {
 		return nil, err
 	}
-	if err := requireSSHCertificatesForFirstIssuer(ctx, database, database, agency, in.Slot); err != nil {
+	if err := requireSSHCertificatesForFirstIssuer(ctx, database, agency, in.Slot); err != nil {
 		return nil, err
 	}
 
@@ -246,7 +246,7 @@ func CreateBuiltinSSHCA(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err := sshSlotFree(ctx, tx, agency, in.Slot); err != nil {
 		return nil, err
 	}
-	if err := requireSSHCertificatesForFirstIssuer(ctx, tx, database, agency, in.Slot); err != nil {
+	if err := requireSSHCertificatesForFirstIssuer(ctx, tx, agency, in.Slot); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -389,6 +389,11 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 	if err := r.Validate(now); err != nil {
 		return sshca.Certificate{}, nil, err
 	}
+	// Before anything is signed: a certificate that could not be recorded
+	// would be signed and thrown away (the review of SC3a, finding 7).
+	if !validIssuancePurpose(f.Purpose) {
+		return sshca.Certificate{}, nil, fmt.Errorf("%w: purpose %q", sshca.ErrInvalidRequest, f.Purpose)
+	}
 	iss, sl, err := sshIssuerFor(ctx, database, cfg, agency, slot)
 	if err != nil {
 		return sshca.Certificate{}, nil, err
@@ -431,6 +436,11 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 		return sshca.Certificate{}, sl, err
 	}
 	return cert, sl, nil
+}
+
+// AgencySSHMaxValidity is agencySSHMaxValidity for the routes.
+func AgencySSHMaxValidity(ctx context.Context, database *sql.DB, agency string) (time.Duration, error) {
+	return agencySSHMaxValidity(ctx, database, agency)
 }
 
 // agencySSHMaxValidity is the agency's maximum validity, kept on its active

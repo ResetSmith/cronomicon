@@ -178,9 +178,21 @@ func run() error {
 	// 2.5.2 GR: the schema version this start found. 0 is a database this start
 	// creates — a new installation, whose built-in agency is named "Administration"
 	// below — which a migration cannot tell from an existing empty one.
-	startVersion, _, _ := db.Status(pool)
+	startVersion, _, err := db.Status(pool)
+	if err != nil {
+		// Never read as "new": a new installation's steps turn things on
+		// (2.5.8 SC-18), which an upgraded one must not get.
+		return fmt.Errorf("read the schema version: %w", err)
+	}
 	if err := db.Migrate(pool); err != nil {
 		return fmt.Errorf("migrate db: %w", err)
+	}
+	if startVersion == 0 {
+		// The steps below run while this mark stands, so a start that dies
+		// before they finish runs them at the next start.
+		if err := settings.MarkNewInstallationPending(context.Background(), pool); err != nil {
+			return err
+		}
 	}
 	schemaVersion, _, _ := db.Status(pool)
 	logger.Info("database ready", "path", cfg.DBPath, "schema_version", schemaVersion)
@@ -198,7 +210,11 @@ func run() error {
 	// existing one keeps its name until a global administrator renames it.
 	// After the masker (the rename is audited) and before the seed (whose runs
 	// carry the agency's name).
-	if startVersion == 0 {
+	newInstallation, err := settings.NewInstallationPending(context.Background(), pool)
+	if err != nil {
+		return err
+	}
+	if newInstallation {
 		if err := settings.NameNewInstallationAgency(context.Background(), pool); err != nil {
 			return err
 		}
@@ -206,6 +222,9 @@ func run() error {
 		// 2.5.8 SC-18: certificates are on for a new installation (an upgraded
 		// one starts with them off).
 		if err := settings.EnableSSHCertificatesOnNewInstallation(context.Background(), pool); err != nil {
+			return err
+		}
+		if err := settings.FinishNewInstallation(context.Background(), pool); err != nil {
 			return err
 		}
 	}

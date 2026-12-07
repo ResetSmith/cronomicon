@@ -30,7 +30,7 @@ var ErrSSHCertificatesOff = errors.New("SSH certificates are off for this instal
 
 // SSHCertificatesEnabled reports the switch. Absent, or any value but
 // "true", is off.
-func SSHCertificatesEnabled(ctx context.Context, database *sql.DB) (bool, error) {
+func SSHCertificatesEnabled(ctx context.Context, database rowQuerier) (bool, error) {
 	var raw string
 	err := database.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, sshCertificatesEnabledKey).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -74,7 +74,7 @@ func EnableSSHCertificatesOnNewInstallation(ctx context.Context, database *sql.D
 
 // requireSSHCertificatesForFirstIssuer refuses an agency's first issuer while
 // the switch is off: the active slot when the agency has none.
-func requireSSHCertificatesForFirstIssuer(ctx context.Context, q rowQuerier, database *sql.DB, agency, slot string) error {
+func requireSSHCertificatesForFirstIssuer(ctx context.Context, q rowQuerier, agency, slot string) error {
 	if slot != "active" {
 		return nil
 	}
@@ -85,7 +85,7 @@ func requireSSHCertificatesForFirstIssuer(ctx context.Context, q rowQuerier, dat
 	if n > 0 {
 		return nil
 	}
-	on, err := SSHCertificatesEnabled(ctx, database)
+	on, err := SSHCertificatesEnabled(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -93,4 +93,34 @@ func requireSSHCertificatesForFirstIssuer(ctx context.Context, q rowQuerier, dat
 		return ErrSSHCertificatesOff
 	}
 	return nil
+}
+
+// newInstallationPendingKey marks a database whose first start has not yet
+// finished the new-installation steps (naming the built-in agency, SC-18's
+// switch on). Written right after the migrations of a start that created the
+// database, removed once every step has run, so a start that died between
+// the two runs them again (the review of SC3a, finding 1: the steps were
+// keyed on the schema version the start found, which a second start no
+// longer sees as 0).
+const newInstallationPendingKey = "newInstallation.pending"
+
+// MarkNewInstallationPending records that this database is new.
+func MarkNewInstallationPending(ctx context.Context, database *sql.DB) error {
+	_, err := database.ExecContext(ctx, `
+		INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, 'true', 'system (new installation)', ?)
+		ON CONFLICT(key) DO NOTHING`, newInstallationPendingKey, time.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
+// NewInstallationPending reports whether the new-installation steps are owed.
+func NewInstallationPending(ctx context.Context, database *sql.DB) (bool, error) {
+	var n int
+	err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings WHERE key = ?`, newInstallationPendingKey).Scan(&n)
+	return n > 0, err
+}
+
+// FinishNewInstallation clears the mark, once every step has run.
+func FinishNewInstallation(ctx context.Context, database *sql.DB) error {
+	_, err := database.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, newInstallationPendingKey)
+	return err
 }

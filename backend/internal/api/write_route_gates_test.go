@@ -156,6 +156,8 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/runners/{id}/resync":                                {clsObject, "requireRunnerAgency"},
 	"PATCH /api/v1/runners/{id}/settings":                             {clsObject, "requireRunnerAgency"},
 	"PUT /api/v1/runners/{id}/secret-injection":                       {clsObject, "requireRunnerAgency"},
+	"PUT /api/v1/runners/{id}/cert-grants":                            {clsObject, "requireRunnerAgency (2.5.8 SC-9); each scope the runner's owner's, checked by the writer"},
+	"PUT /api/v1/runners/{id}/cert-source-addresses":                  {clsObject, "requireRunnerAgency (2.5.8 SC-25)"},
 	"POST /api/v1/runners/{id}/keyscan":                               {clsObject, "requireRunnerOwnerOrHostKeyGuest — the owner, or LR-63 for a scope of the caller's own agency"},
 	"POST /api/v1/runners/host-keys/{keyId}/resolve":                  {clsObject, "requireHostKeyRunnerAgency"},
 	"POST /api/v1/runners/{id}/host-keys/resolve-batch":               {clsObject, "requireRunnerOwnerOrHostKeyGuest — the owner, or LR-63 for keys scanned for the caller's own scopes"},

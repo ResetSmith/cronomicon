@@ -315,7 +315,7 @@ func (h *e2eHarness) agentConfig(t *testing.T, name, authKeyEnvVar string) agent
 	t.Helper()
 	return agent.Config{
 		ServerURL:         h.server.URL,
-		RegistrationToken: opsToken(t, h.svc), // a fresh token minted in the fixtures' agency
+		RegistrationToken: e2eAgentToken(t, h.svc), // a fresh token minted in the fixtures' agency
 		Name:              name,
 		OS:                "Linux",
 		Capabilities:      []string{"bash"},
@@ -638,7 +638,7 @@ func TestRunnerAgentE2EKill(t *testing.T) {
 
 	cfg := agent.Config{
 		ServerURL:         srv.URL,
-		RegistrationToken: opsToken(t, svc),
+		RegistrationToken: e2eAgentToken(t, svc),
 		Name:              "kill-runner",
 		OS:                "Linux",
 		Capabilities:      []string{"bash"},

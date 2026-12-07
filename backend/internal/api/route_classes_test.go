@@ -77,6 +77,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/runners/registration-tokens":            {"one-agency", ""},
 	"/api/v1/runners/{id}/host-keys":                 {"one-agency", ""},
 	"/api/v1/runners/{id}/keys":                      {"one-agency", ""},
+	"/api/v1/runners/{id}/cert-grants":               {"one-agency", ""},
 	"/api/v1/runners/{id}/connection-tests/{testId}": {"one-agency", ""}, // 2.5.7 RK-8, the runner's managers
 	"/api/v1/runners/{id}/host-keys/pending":         {"one-agency", ""},
 	"/api/v1/runs":                                   {"one-agency", ""},

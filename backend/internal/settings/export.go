@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"strings"
 
@@ -336,16 +337,22 @@ func streamHostKeyLedger(ctx context.Context, database *sql.DB, from, to string,
 // was; Status is "revoked" when a revoke stamped it.
 func streamSSHIssuances(ctx context.Context, database *sql.DB, from, to string, scope ExportScope, emit func(AuditRow) error) error {
 	return streamTable(ctx, database, "ssh_cert_issuances", "at",
-		`at, purpose, issuer, slot, ca_fingerprint, serial, COALESCE(store_serial, ''), key_id, principals, extensions,
-		 source_addresses, valid_after, valid_before, COALESCE(trace_id, ''), COALESCE(runner_name, ''),
-		 COALESCE(job_name, ''), COALESCE(scope_name, ''), COALESCE(test_id, ''), COALESCE(revoked_at, ''), COALESCE(revoked_by, '')`,
+		`at, purpose, issuer, slot, ca_fingerprint, serial, COALESCE(store_serial, ''), key_id, public_key, principals, extensions,
+		 source_addresses, valid_after, valid_before, COALESCE(trace_id, ''), COALESCE(runner_id, ''), COALESCE(runner_name, ''),
+		 COALESCE(job_uid, ''), COALESCE(job_name, ''), COALESCE(scope_id, ''), COALESCE(scope_name, ''), COALESCE(test_id, ''),
+		 COALESCE(revoked_at, ''), COALESCE(revoked_by, '')`,
 		func(rows *sql.Rows) (AuditRow, error) {
 			var r AuditRow
-			var issuer, slot, ca, serial, storeSerial, keyID, principals, ext, sources, after, before string
-			var runner, job, scopeName, test, revokedAt, revokedBy string
-			if err := rows.Scan(&r.At, &r.Action, &issuer, &slot, &ca, &serial, &storeSerial, &keyID, &principals, &ext,
-				&sources, &after, &before, &r.TraceID, &runner, &job, &scopeName, &test, &revokedAt, &revokedBy, &r.Agency); err != nil {
+			var issuer, slot, ca, serial, storeSerial, keyID, pubKey, principals, ext, sources, after, before string
+			var runnerID, runner, jobUID, job, scopeID, scopeName, test, revokedAt, revokedBy string
+			if err := rows.Scan(&r.At, &r.Action, &issuer, &slot, &ca, &serial, &storeSerial, &keyID, &pubKey, &principals, &ext,
+				&sources, &after, &before, &r.TraceID, &runnerID, &runner, &jobUID, &job, &scopeID, &scopeName, &test,
+				&revokedAt, &revokedBy, &r.Agency); err != nil {
 				return r, err
+			}
+			keyFP := ""
+			if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pubKey)); err == nil {
+				keyFP = ssh.FingerprintSHA256(k)
 			}
 			r.Source = "ssh_cert_issuances"
 			r.Category = "sshCertificates"
@@ -354,8 +361,9 @@ func streamSSHIssuances(ctx context.Context, database *sql.DB, from, to string, 
 			r.Details = joinDetails(
 				kv("issuer", issuer), kv("slot", slot), kv("ca", ca), kv("serial", serial), kv("storeSerial", storeSerial),
 				kv("keyId", keyID), kv("principals", principals), kv("extensions", ext), kv("sourceAddresses", sources),
-				kv("validAfter", after), kv("validBefore", before), kv("job", job), kv("scope", scopeName), kv("test", test),
-				kv("revokedBy", revokedBy),
+				kv("validAfter", after), kv("validBefore", before), kv("key", keyFP), kv("runnerId", runnerID),
+				kv("job", job), kv("jobUid", jobUID), kv("scope", scopeName), kv("scopeId", scopeID), kv("test", test),
+				kv("revokedAt", revokedAt), kv("revokedBy", revokedBy),
 			)
 			if revokedAt != "" {
 				r.Status = "revoked"

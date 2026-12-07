@@ -353,6 +353,11 @@ func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.
 // issuer goes through the next slot, SC-16). The test's findings come back
 // with ErrSSHIssuerTestFailed when it does not pass.
 func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, agency string, in StoreSSHIssuerInput, actor string) (*SSHIssuerTest, *SSHIssuerSlot, error) {
+	// Before Test signing signs in the agency's store (the review of SC3a,
+	// finding 5); asked again inside the transaction.
+	if err := requireSSHCertificatesForFirstIssuer(ctx, database, agency, in.Slot); err != nil {
+		return nil, nil, err
+	}
 	t, err := TestStoreSSHIssuer(ctx, database, cfg, agency, in)
 	if err != nil {
 		return nil, nil, err
@@ -373,7 +378,7 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err := storeSlotRules(ctx, tx, agency, in); err != nil {
 		return nil, nil, err
 	}
-	if err := requireSSHCertificatesForFirstIssuer(ctx, tx, database, agency, in.Slot); err != nil {
+	if err := requireSSHCertificatesForFirstIssuer(ctx, tx, agency, in.Slot); err != nil {
 		return t, nil, err
 	}
 	if otherSlotHoldsCA(ctx, tx, agency, in.Slot, t.Fingerprint) {
@@ -496,6 +501,13 @@ func SetSSHMaxValidity(ctx context.Context, database *sql.DB, cfg *config.Config
 				Mount: sl.Settings[sshcahc.SettingMount], Role: sl.Settings[sshcahc.SettingRole], Principal: principal}, maxValidity)
 			if err != nil {
 				return nil, err
+			}
+			if t.OK && t.ReplacesCA {
+				// Every signature of that slot already fails SC-6's CA check;
+				// a raise must not read as a pass (the review of SC3a, finding 4).
+				t.OK = false
+				t.find("The %s slot's store now publishes another CA (%s) than the one recorded: every signature from it "+
+					"fails. Save the issuer again (Test signing, confirming the new CA) before raising the maximum.", sl.Slot, t.Fingerprint)
 			}
 			if !t.OK {
 				return t, ErrSSHIssuerTestFailed

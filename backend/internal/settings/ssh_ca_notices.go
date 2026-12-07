@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/notices"
@@ -69,4 +70,59 @@ func CheckSSHCAPlainBackups(ctx context.Context, database *sql.DB) error {
 		}
 	}
 	return notices.Reconcile(ctx, database, KindSSHCAInPlainBackups, found)
+}
+
+// KindCertSourceAddressUnset — an agency's runners that hold a certificate
+// grant and have no source addresses (2.5.8 SC-25, question 237's "a notice
+// recommends it"): their certificates are good from any address. One per
+// agency (subject: the agency's id), filed under it; resolved as addresses
+// are entered or the grants removed.
+const KindCertSourceAddressUnset = "cert_source_address_unset"
+
+// CheckCertSourceAddresses reconciles cert_source_address_unset.
+func CheckCertSourceAddresses(ctx context.Context, database *sql.DB) error {
+	rows, err := database.QueryContext(ctx, `
+		SELECT rn.owner_agency, COALESCE(a.name, rn.owner_agency), rn.name
+		  FROM runners rn LEFT JOIN agencies a ON a.id = rn.owner_agency
+		 WHERE rn.cert_source_addresses IN ('', '[]')
+		   AND EXISTS (SELECT 1 FROM runner_cert_grants g WHERE g.runner_id = rn.id)
+		 ORDER BY rn.owner_agency, rn.name`)
+	if err != nil {
+		return err
+	}
+	type agencyRunners struct {
+		name    string
+		runners []string
+	}
+	by := map[string]*agencyRunners{}
+	var order []string
+	for rows.Next() {
+		var agency, agencyName, runner string
+		if err := rows.Scan(&agency, &agencyName, &runner); err != nil {
+			rows.Close()
+			return err
+		}
+		if by[agency] == nil {
+			by[agency] = &agencyRunners{name: agencyName}
+			order = append(order, agency)
+		}
+		by[agency].runners = append(by[agency].runners, runner)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	var found []notices.Finding
+	for _, agency := range order {
+		a := by[agency]
+		found = append(found, notices.Finding{
+			AgencyID: agency,
+			Subject:  agency,
+			Detail: fmt.Sprintf("%s's runners %s hold SSH certificate grants and have no source addresses, so their "+
+				"certificates are good from any address. Enter the addresses each reaches its hosts from on its row "+
+				"in Runners (as the hosts see them, through any NAT).", a.name, strings.Join(a.runners, ", ")),
+		})
+	}
+	return notices.Reconcile(ctx, database, KindCertSourceAddressUnset, found)
 }

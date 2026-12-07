@@ -194,12 +194,25 @@ func (s *Server) handleSetSSHMaxValidity(w http.ResponseWriter, r *http.Request)
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid request body")
 		return
 	}
+	// Bounded as an integer before it becomes a Duration: a large count of
+	// seconds would wrap (the review of SC3a, finding 2).
+	minS, maxS := int64(settings.MinSSHMaxValidity/time.Second), int64(settings.MaxSSHMaxValidity/time.Second)
+	if in.Seconds < minS || in.Seconds > maxS {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+			"the maximum validity is from 300 seconds (5 minutes) to 86400 seconds (24 hours)")
+		return
+	}
 	res, err := settings.SetSSHMaxValidity(r.Context(), s.db, s.cfg, agency, time.Duration(in.Seconds)*time.Second, in.Principal, id.Email)
 	if err != nil {
 		s.failSSHCA(w, err, res)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"maxValiditySeconds": in.Seconds})
+	stored, err := settings.AgencySSHMaxValidity(r.Context(), s.db, agency)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"maxValiditySeconds": int64(stored / time.Second)})
 }
 
 // failSSHCA answers a refusal of the SSH certificate settings, with Test

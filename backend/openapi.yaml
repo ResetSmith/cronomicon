@@ -3037,8 +3037,11 @@ paths:
             action is its purpose (`run`, `renewal`, `test`), the target
             `runner:<name>`, `traceId` the run's; `details` folds in `issuer=…
             slot=… ca=… serial=… storeSerial=… keyId=… principals=… extensions=…
-            sourceAddresses=… validAfter=… validBefore=… job=… scope=… test=…
-            revokedBy=…`; `status` is `revoked` when a revoke stamped it.
+            sourceAddresses=… validAfter=… validBefore=… key=… runnerId=… job=…
+            jobUid=… scope=… scopeId=… test=… revokedAt=… revokedBy=…` (`key` is
+            the certified public key's fingerprint; runner names are the agent's
+            own and not unique, so `runnerId` says which); `status` is `revoked`
+            when a revoke stamped it.
           schema:
             type: array
             items:
@@ -7694,6 +7697,98 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /runners/{id}/cert-grants:
+    get:
+      tags: [Runners]
+      operationId: getRunnerCertGrants
+      summary: A runner's SSH certificate grants and source addresses (v2.5.8)
+      description: |
+        A grant says which login name (a principal) the runner may be
+        certified for, on one scope of its agency or on every scope of it
+        (`scopeId` ""). `certSourceAddresses` are the addresses every
+        certificate issued to it is held to (`source-address`; empty is none).
+        `configureApp` on the runner's owner.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The grants and the addresses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunnerCertGrants' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Runners]
+      operationId: putRunnerCertGrants
+      summary: Replace a runner's SSH certificate grants (v2.5.8)
+      description: |
+        Replaces the list (`grants` is required; an empty list removes every
+        grant). Each scope must be one of the runner's owner agency; a
+        principal is one login name. The local runner and a runner of the
+        built-in agency take none (422). **Removing a grant is the revoke**
+        (SC-15): the runner's unexpired certificates it covered are stamped
+        revoked in the ledger, unless a grant it keeps still covers them;
+        `revoked` counts them. Logged as `certificate grants`. CSRF required.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grants]
+              properties:
+                grants:
+                  type: array
+                  items: { $ref: '#/components/schemas/CertGrantInput' }
+      responses:
+        '200':
+          description: The grants as they now are, with what changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunnerCertGrants' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /runners/{id}/cert-source-addresses:
+    put:
+      tags: [Runners]
+      operationId: putRunnerCertSourceAddresses
+      summary: Replace a runner's certificate source addresses (v2.5.8)
+      description: |
+        The addresses and CIDR blocks the runner reaches its hosts from, as
+        the hosts see them (through any NAT). Every certificate issued to it
+        carries them as `source-address` (SC-25). No host names; at most 32;
+        an empty list removes them. `configureApp` on the runner's owner.
+        CSRF required.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [addresses]
+              properties:
+                addresses: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: The grants and the addresses as they now are.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunnerCertGrants' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
   /ssh-credential-tags/{credentialId}:
     put:
       tags: [Settings]
@@ -8800,7 +8895,16 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/Validation' }
+        '422':
+          description: |
+            Invalid (`validation_failed`), or Test signing did not pass
+            (`issuer_test_failed`, with its findings).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/Error' }
+                  - { $ref: '#/components/schemas/SSHIssuerTestFailed' }
   /agencies/{agencyId}/ssh-ca/max-validity:
     put:
       tags: [Agencies]
@@ -8837,7 +8941,16 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/Validation' }
+        '422':
+          description: |
+            Invalid (`validation_failed`), or Test signing did not pass
+            (`issuer_test_failed`, with its findings).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/Error' }
+                  - { $ref: '#/components/schemas/SSHIssuerTestFailed' }
 
   /agencies/{agencyId}/vault/preview:
     post:
@@ -13756,6 +13869,11 @@ components:
               CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
               under that agency. It clears when the slot next signs, or when
               the slot is gone.
+            - `cert_source_address_unset` — v2.5.8: an agency's runners hold
+              SSH certificate grants and have no source addresses, so their
+              certificates are good from any address. One per agency, naming
+              them. Subject: the agency's id. Filed under that agency. It clears
+              as addresses are entered or the grants removed.
             - `ssh_ca_in_plain_backups` — v2.5.8: an agency holds a
               Cronomicon-managed SSH CA's private key while backups are written
               unencrypted. A backup and the KEK together would sign as the
@@ -13825,6 +13943,15 @@ components:
         role: { type: string }
         principal: { type: string, description: A login name the role allows, for Test signing to ask a certificate for. }
         replaceCA: { type: boolean, description: Confirms that the slot is to record another CA than it does now. }
+    SSHIssuerTestFailed:
+      type: object
+      description: 422 `issuer_test_failed` — Test signing found what would fail a run.
+      required: [code, message, findings]
+      properties:
+        code: { type: string, enum: [issuer_test_failed] }
+        message: { type: string }
+        findings: { type: array, items: { type: string } }
+        test: { $ref: '#/components/schemas/SSHIssuerTest' }
     SSHIssuerTest:
       type: object
       description: What Test signing found.
@@ -13836,6 +13963,33 @@ components:
         algorithm: { type: string }
         perRunKey: { type: string, description: "The key type a run makes under this CA (`ed25519`, `ecdsa-p256`, `rsa-3072`)." }
         replacesCA: { type: boolean, description: The slot records another CA now; saving needs `replaceCA`. }
+    CertGrantInput:
+      type: object
+      required: [scopeId, principal]
+      properties:
+        scopeId: { type: string, description: 'A scope of the runner''s agency, or "" for every scope of it.' }
+        principal: { type: string, description: A login name. }
+    CertGrant:
+      type: object
+      properties:
+        runnerId: { type: string }
+        runnerName: { type: string }
+        scopeId: { type: string }
+        scopeName: { type: string, description: '"" for every scope of the agency.' }
+        principal: { type: string }
+        agencyId: { type: string }
+        grantedBy: { type: string }
+        grantedAt: { type: string }
+    RunnerCertGrants:
+      type: object
+      required: [runnerId, grants, certSourceAddresses]
+      properties:
+        runnerId: { type: string }
+        grants: { type: array, items: { $ref: '#/components/schemas/CertGrant' } }
+        certSourceAddresses: { type: array, items: { type: string } }
+        added: { type: array, items: { $ref: '#/components/schemas/CertGrantInput' } }
+        removed: { type: array, items: { $ref: '#/components/schemas/CertGrantInput' } }
+        revoked: { type: integer, description: How many unexpired certificates the removals stamped revoked. }
     RetiredRunnerPin:
       type: object
       description: A runner-tag pin that could not be turned into a scope binding.
@@ -14642,6 +14796,26 @@ components:
             its assigned runners, so each is closed to this runner until
             accepting the offer moves the assignment (logged per key). Another
             agency's keys stay with the previous id.
+        grants:
+          type: array
+          items: { type: string }
+          description: |
+            v2.5.8 (SC-9): this runner's agency's SSH certificate grants still
+            held by the previous runner id, as "login on scope" ("on every
+            scope"). Accepting moves them.
+        localKeys:
+          type: boolean
+          description: |
+            v2.5.8 (SC-24): the previous runner's "Allow keys kept on this
+            runner", which accepting carries over (absent: it had no setting,
+            and accepting clears the new runner's refusal).
+        certSourceAddresses:
+          type: array
+          items: { type: string }
+          description: |
+            v2.5.8 (SC-25): the previous runner's certificate source addresses,
+            which accepting carries over. Confirm them: a different machine
+            would have every certificate refused.
         deregisteredAt: { type: string, format: date-time }
         deregisteredVia:
           type: string

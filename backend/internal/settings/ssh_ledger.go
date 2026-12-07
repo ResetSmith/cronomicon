@@ -41,6 +41,10 @@ type SSHIssuanceFor struct {
 	TestID     string
 }
 
+func validIssuancePurpose(p string) bool {
+	return p == SSHIssuanceRun || p == SSHIssuanceRenewal || p == SSHIssuanceTest
+}
+
 // sshSerialTaken is the built-in issuer's SerialTaken (SC-6): a serial the
 // ledger holds is drawn again, so a database restored from before cannot
 // issue one a target's log already names.
@@ -56,9 +60,7 @@ func sshSerialTaken(database *sql.DB) func(context.Context, uint64) (bool, error
 // recordSSHIssuance writes the ledger row for a certificate that passed
 // SC-6's check, read from the certificate itself.
 func recordSSHIssuance(ctx context.Context, database *sql.DB, sl *SSHIssuerSlot, ca ssh.PublicKey, cert sshca.Certificate, f SSHIssuanceFor) error {
-	switch f.Purpose {
-	case SSHIssuanceRun, SSHIssuanceRenewal, SSHIssuanceTest:
-	default:
+	if !validIssuancePurpose(f.Purpose) {
 		return fmt.Errorf("record SSH certificate: purpose %q", f.Purpose)
 	}
 	c := cert.Cert

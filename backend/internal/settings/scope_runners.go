@@ -311,7 +311,17 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 	if err := krows.Err(); err != nil {
 		return nil, fmt.Errorf("replace scope runner: %w", err)
 	}
-	if len(affected) == 0 && len(keys) == 0 {
+	// 2.5.8 SC-9: the certificate grants of the replacement's agency go too
+	// (none to the local runner, which takes no certificate runs), and the
+	// replaced runner's source addresses with them when the replacement has
+	// none of its own (SC-25: the screen shows them, to confirm or change).
+	var grants int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM runner_cert_grants g JOIN runners rn ON rn.id = ?
+		 WHERE g.runner_id = ? AND g.agency_id = rn.owner_agency AND rn.kind <> 'server'`, toRunnerID, fromRunnerID).Scan(&grants); err != nil {
+		return nil, fmt.Errorf("replace scope runner: %w", err)
+	}
+	if len(affected) == 0 && len(keys) == 0 && grants == 0 {
 		return nil, ErrNoBindings
 	}
 
@@ -349,6 +359,27 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 			return nil, fmt.Errorf("replace scope runner: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM runner_keys WHERE runner_id = ? AND credential_id = ?`, fromRunnerID, k.credentialID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+	}
+	if grants > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE OR IGNORE runner_cert_grants SET runner_id = ?, runner_name = ?, granted_by = ?, granted_at = ?
+			 WHERE runner_id = ? AND agency_id = (SELECT owner_agency FROM runners WHERE id = ?)`,
+			toRunnerID, toName, actor, now, fromRunnerID, toRunnerID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM runner_cert_grants WHERE runner_id = ? AND agency_id = (SELECT owner_agency FROM runners WHERE id = ?)`,
+			fromRunnerID, toRunnerID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE runners SET cert_source_addresses = COALESCE(
+			         (SELECT cert_source_addresses FROM runners WHERE id = ?),
+			         (SELECT h.cert_source_addresses FROM runner_placement_history h WHERE h.runner_id = ? ORDER BY h.id DESC LIMIT 1),
+			         '[]')
+			 WHERE id = ? AND cert_source_addresses IN ('', '[]')`, fromRunnerID, fromRunnerID, toRunnerID); err != nil {
 			return nil, fmt.Errorf("replace scope runner: %w", err)
 		}
 	}
