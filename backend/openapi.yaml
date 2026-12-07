@@ -16092,6 +16092,15 @@ components:
             `-e ansible_ssh_private_key_file=<path>`. The material itself travels
             only in `keys`; if it did not arrive, the agent fails the run closed
             rather than falling back to the inventory's key.
+        sshAuth:
+          type: string
+          enum: [certificate]
+          description: |
+            v2.5.8 (SC-8) — `certificate` when the run's scope logs in with SSH
+            certificates: every host the run reaches, from `targets` or from the
+            agent's own inventory, logs in with the run's certificate, and no SSH
+            key is delivered (`keys` carries none, `sshKeyRef` is absent). Absent
+            is keys, as before.
         envPassthrough:
           type: array
           items: { type: string }

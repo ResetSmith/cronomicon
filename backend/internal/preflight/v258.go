@@ -34,7 +34,7 @@ func Build258(ctx context.Context, pool *sql.DB) (Report258, error) {
 	rep := Report258{Unconverted: found}
 	if err := pool.QueryRowContext(ctx, `
 		SELECT (SELECT COUNT(*) FROM bastions),
-		       (SELECT COUNT(*) FROM ssh_hosts WHERE COALESCE(via, '') <> '' OR bastion_id IS NOT NULL)`).
+		       (SELECT COUNT(*) FROM ssh_hosts WHERE COALESCE(via, '') <> '')`).
 		Scan(&rep.Bastions, &rep.HostsBehindBastions); err != nil {
 		return rep, fmt.Errorf("count bastions: %w", err)
 	}

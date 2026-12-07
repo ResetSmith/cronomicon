@@ -8,7 +8,8 @@ import (
 )
 
 // KindBastionInUse — an agency still uses a bastion (2.5.8 SC-22): it owns a
-// bastion record, or a host record that names one (`via` or a bastion id).
+// bastion record, or a host record that names one (`via`; the legacy
+// bastion_id column is read by nothing, the review of SC3c, finding 3).
 // 2.6.0 removes bastions; an agent placed inside the network replaces the
 // hop. One per agency (subject: the agency's id), naming them. A record is
 // filed under the agency that owns it (an imported host record is its
@@ -26,7 +27,7 @@ func checkBastionInUse(ctx context.Context, database *sql.DB) error {
 		    SELECT COALESCE(sc.owner_agency, h.owner_agency) AS agency,
 		           'host ' || h.hostname || ' (through ' || COALESCE(NULLIF(h.via, ''), 'a bastion') || ')' AS what
 		      FROM ssh_hosts h LEFT JOIN scopes sc ON sc.id = h.scope_id
-		     WHERE COALESCE(h.via, '') <> '' OR h.bastion_id IS NOT NULL
+		     WHERE COALESCE(h.via, '') <> ''
 		) LEFT JOIN agencies a ON a.id = agency
 		 ORDER BY agency, what`)
 	if err != nil {
@@ -62,7 +63,8 @@ func checkBastionInUse(ctx context.Context, database *sql.DB) error {
 			AgencyID: agency,
 			Subject:  agency,
 			Detail: fmt.Sprintf("%s still uses a bastion: %s. Bastions are removed in 2.6.0; an agent placed inside the "+
-				"hosts' network replaces the hop. A scope with a host behind a bastion cannot switch to SSH certificates.",
+				"hosts' network replaces the hop. A scope whose host resolves to a record that names a bastion cannot switch to SSH "+
+				"certificates.",
 				u.name, listed(u.items)),
 		})
 	}

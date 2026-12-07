@@ -572,6 +572,12 @@ type ManifestResponse struct {
 	// carries either (it authenticates through its providers).
 	SSHUser   string `json:"sshUser,omitempty"`
 	SSHKeyRef string `json:"sshKeyRef,omitempty"`
+	// SSHAuth (2.5.8 SC-8) is "certificate" when the run's scope logs in with
+	// SSH certificates: every host the run reaches, from the manifest's
+	// targets or from the agent's own inventory, logs in with the run's
+	// certificate (the review of SC3d, finding 2: an agent on a local
+	// inventory has no targets to read it from). Absent is keys, as before.
+	SSHAuth string `json:"sshAuth,omitempty"`
 	// AnsibleOptions carries the per-run advanced ansible flags (protocol v8).
 	// nil ⇒ the operator set none, which is the overwhelmingly common case and is
 	// byte-identical on the wire to a pre-v8 manifest. Values are flags, NAMES and

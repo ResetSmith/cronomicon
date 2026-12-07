@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -50,7 +51,50 @@ func TestSC3_ACertificateScopesRunTakesNoKey(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "certificate_scope_takes_no_key" {
 		t.Errorf("a connect-as key on a certificate scope = %d %s", rec.Code, rec.Body)
 	}
+	rec = gateReq(t, h, http.MethodPost, "/api/v1/jobs/"+id+"/run", gFinAdmin, `{"references":[{"kind":"key","name":"fin_key"}]}`)
+	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "certificate_scope_takes_no_key" {
+		t.Errorf("a per-run key reference on a certificate scope = %d %s", rec.Code, rec.Body)
+	}
 	if rec := gateReq(t, h, http.MethodPost, "/api/v1/jobs/"+id+"/run", gFinAdmin, `{"sshUser":"deploy"}`); rec.Code/100 != 2 {
 		t.Errorf("a login on a certificate scope = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The review of SC3c: the switch's 422 bodies name the hosts and runners
+// (finding 7), the switch passes over HTTP, a write that leaves a certificate
+// scope where it is answers 200 (finding 1), and a move is refused as
+// certificate_scope_fixed before any repair reason is asked (finding 4).
+func TestSC3_TheScopeSwitchOverHTTP(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES ('sshCertificatesEnabled', 'true', 't', 't')`)
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/agencies/ag:FIN/ssh-ca/builtin", gFinAdmin, `{"slot":"active","acknowledgeCustody":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("FIN's CA = %d %s", rec.Code, rec.Body)
+	}
+	exec(`INSERT INTO scope_hosts (scope_id, host) VALUES ('sc:fin', 'fin01'), ('sc:fin', 'fin02')`)
+	exec(`INSERT INTO ssh_hosts (id, hostname, port, username, via, scope_id, owner_agency, created_at) VALUES ('h-fin02', 'fin02', 22, 'u', 'jump', 'sc:fin', 'ag:FIN', 't')`)
+	path := "/api/v1/scopes/sc:fin/ssh-auth"
+	rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)
+	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "bastion_host_needs_key" || !strings.Contains(rec.Body.String(), `"hosts":["fin02"]`) {
+		t.Fatalf("a host behind a bastion = %d %s", rec.Code, rec.Body)
+	}
+	exec(`UPDATE ssh_hosts SET via = NULL WHERE id = 'h-fin02'`)
+	exec(`INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency) VALUES ('rn-fin', 'fin-agent', 'online', 't', 't', 'ag:FIN')`)
+	exec(`INSERT INTO scope_runners (scope_id, runner_id, runner_name, bound_at) VALUES ('sc:fin', 'rn-fin', 'fin-agent', 't')`)
+	rec = gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)
+	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "bound_runner_without_grant" || !strings.Contains(rec.Body.String(), `"runners":["fin-agent"]`) {
+		t.Fatalf("an ungranted bound runner = %d %s", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/runners/rn-fin/cert-grants", gFinAdmin, `{"grants":[{"scopeId":"sc:fin","principal":"deploy"}]}`); rec.Code != http.StatusOK {
+		t.Fatalf("grant = %d %s", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sshAuth":"certificate"`) {
+		t.Fatalf("the switch = %d %s", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/scopes/sc:fin/agency", gRoot, `{"agencyId":"ag:FIN"}`); rec.Code != http.StatusOK {
+		t.Errorf("to its own agency = %d %s", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/scopes/sc:fin/agency", gRoot, `{"agencyId":"ag:TAX"}`); rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "certificate_scope_fixed" {
+		t.Errorf("a move = %d %s", rec.Code, rec.Body)
 	}
 }

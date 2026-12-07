@@ -85,6 +85,29 @@ func SetScopeSSHAuth(ctx context.Context, database *sql.DB, scopeID, auth, actor
 	return GetScope(ctx, database, scopeID)
 }
 
+// runnerMayServeCertificateScope refuses binding a runner to a certificate
+// scope when it could never take its runs: the local runner, or a runner with
+// no grant for the scope (the review of SC3c, finding 2: the switch refused
+// this state, and a later bind or Replace recreated it).
+func runnerMayServeCertificateScope(ctx context.Context, q rowQuerier, scopeID, runnerID, runnerName string) error {
+	var cert, ok int
+	if err := q.QueryRowContext(ctx, `
+		SELECT sc.ssh_auth = 'certificate',
+		       EXISTS (SELECT 1 FROM runners rn WHERE rn.id = ? AND rn.kind <> 'server')
+		       AND EXISTS (SELECT 1 FROM runner_cert_grants g
+		                    WHERE g.runner_id = ? AND g.agency_id = sc.owner_agency AND (g.scope_id = sc.id OR g.scope_id = ''))
+		  FROM scopes sc WHERE sc.id = ?`, runnerID, runnerID, scopeID).Scan(&cert, &ok); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if cert == 1 && ok == 0 {
+		return &ErrBoundRunnerWithoutGrant{Runners: []string{runnerName}}
+	}
+	return nil
+}
+
 // certificateSwitchAllowed holds the switch's refusals, in the order a person
 // fixes them: the installation, the agency's issuer, the hosts, the runners.
 func certificateSwitchAllowed(ctx context.Context, database *sql.DB, scopeID, name, owner string) error {
@@ -149,6 +172,35 @@ func certificateSwitchAllowed(ctx context.Context, database *sql.DB, scopeID, na
 		return &ErrBoundRunnerWithoutGrant{Runners: ungranted}
 	}
 	return nil
+}
+
+// CertificateScopeMoving is certificateScopeMoving for the route, which asks
+// it before a move's repair step (the review of SC3c, finding 4).
+func CertificateScopeMoving(ctx context.Context, database *sql.DB, scopeID, target string) error {
+	return certificateScopeMoving(ctx, database, scopeID, target)
+}
+
+// certificateScopeUnchanged reports whether a write would leave a certificate
+// scope exactly where it is: owned by target, a member of target alone. The
+// membership writers then skip it, since their DELETE-and-INSERT passes the
+// scope through the built-in agency for a moment, which the trigger
+// scopes_certificate_stays refuses (the review of SC3c, finding 1).
+func certificateScopeUnchanged(ctx context.Context, q rowQuerier, scopeID, target string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM scopes sc
+		 WHERE sc.id = ? AND sc.ssh_auth = 'certificate' AND sc.owner_agency = ?
+		   AND (SELECT COUNT(*) FROM scope_agencies sa WHERE sa.scope_id = sc.id) = 1
+		   AND EXISTS (SELECT 1 FROM scope_agencies sa WHERE sa.scope_id = sc.id AND sa.agency_id = ?)`, scopeID, target, target).Scan(&n)
+	return n > 0, err
+}
+
+// mapCertificateScopeFixed turns the trigger's refusal into the writers' own.
+func mapCertificateScopeFixed(err error) error {
+	if err != nil && strings.Contains(err.Error(), "certificate_scope_fixed") {
+		return ErrCertificateScopeFixed
+	}
+	return err
 }
 
 // certificateScopeMoving refuses moving a certificate scope to another agency.

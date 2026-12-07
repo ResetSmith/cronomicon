@@ -49,7 +49,7 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 				for _, auth := range []string{"key", "certificate"} {
 					for gname, grant := range grants {
 						for _, user := range []string{"", "deploy"} {
-							for _, binds := range []string{"none", "binding", "connect-as"} {
+							for _, binds := range []string{"none", "binding", "connect-as", "per-run key", "restricted binding"} {
 								for _, q := range []string{`DELETE FROM runs`, `DELETE FROM runner_cert_grants`, `DELETE FROM reference_bindings`,
 									`DELETE FROM jobs`, `DELETE FROM runners`} {
 									exec(q)
@@ -66,17 +66,21 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 								}
 								exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, concurrency_policy, synced_at, owner_agency)
 								      VALUES ('uid-j', 'deploy', 'cronomicon', 'bash', 'echo', 'web', 'Allow', 't', 'a1')`)
-								if binds == "binding" {
+								exec(`UPDATE ssh_credentials SET runner_restricted = ? WHERE id = 'k1'`, binds == "restricted binding")
+								if binds == "binding" || binds == "restricted binding" {
 									exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at, owner_uid)
 									      VALUES ('job', 'cronomicon', 'deploy', 'key', 'deploy_key', 't', 'uid-j')`)
 								}
-								cred := ""
+								cred, override := "", ""
 								if binds == "connect-as" {
 									cred = "deploy_key"
 								}
-								exec(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, scope, ssh_user, ssh_credential, agencies_json, status,
+								if binds == "per-run key" {
+									override = `{"references":[{"kind":"key","name":"deploy_key"}]}`
+								}
+								exec(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, scope, ssh_user, ssh_credential, override_json, agencies_json, status,
 								                        triggered_by, trigger_kind, executor, created_at)
-								      VALUES ('run', 'deploy', 'cronomicon', 'uid-j', 'bash', 'web', NULLIF(?, ''), NULLIF(?, ''), '["alpha"]', 'queued', 'test', 'manual', 'runner', 't')`, user, cred)
+								      VALUES ('run', 'deploy', 'cronomicon', 'uid-j', 'bash', 'web', NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), '["alpha"]', 'queued', 'test', 'manual', 'runner', 't')`, user, cred, override)
 								exec(`INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES ('run', 'alpha')`)
 
 								eligible, _, err := execspec.EligibleOnlineRunnerForRun(ctx, svc.db, "run")
@@ -101,6 +105,12 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 								results[label] = claimed
 								if eligible != claimed || (reason == "") != claimed {
 									t.Errorf("%s\n  claimed=%v  EligibleOnlineRunnerForRun=%v  UnclaimableReason=%q", label, claimed, eligible, reason)
+								}
+								// On a certificate scope no key is asked, so a run that
+								// waits waits for the certificate rule, and says so
+								// (the review of SC3d, finding 1: disarmed, it named a key).
+								if auth == "certificate" && !claimed && reason != execspec.ReasonNoCertificateRunner {
+									t.Errorf("%s\n  reason %q, want the certificate reason", label, reason)
 								}
 							}
 						}
@@ -132,6 +142,11 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 		// scope it is material, and the agent is not flagged.
 		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=binding`: true,
 		`armed=true agent feature=true key | every scope, deploy | user="" binds=binding`:         false,
+		// The review of SC3d: a per-run key, and a restricted key assigned
+		// to nobody, ask nothing on a certificate scope.
+		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=per-run key`:        true,
+		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=restricted binding`: true,
+		`armed=true agent feature=true key | every scope, deploy | user="" binds=restricted binding`:         false,
 		// SC-23: so is a connect-as key frozen from the job.
 		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=connect-as`: true,
 		`armed=true agent feature=true key | every scope, deploy | user="" binds=connect-as`:         false,
@@ -147,5 +162,29 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: claimed=%v, want %v", label, got, want)
 		}
+	}
+}
+
+// The review of SC3d, finding 6: a Terraform run never logs in over SSH, so
+// a certificate scope asks no certificate agent of it.
+func TestTerraformOnACertificateScopeNeedsNoCertificate(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	insertAgencyRow(t, svc, "a1", "alpha")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := svc.db.Exec(q, args...); err != nil {
+			t.Fatalf("seed: %v\n%s", err, q)
+		}
+	}
+	exec(`INSERT INTO scopes (id, name, source, created_at, owner_agency, ssh_auth) VALUES ('sc-web', 'web', 'cronomicon', 't', 'a1', 'certificate')`)
+	insertRunner(t, svc, "r1", "r1", "online", []string{"terraform"})
+	addRunnerAgency(t, svc, "r1", "a1")
+	exec(`INSERT INTO runs (id, job_name, run_type, scope, agencies_json, status, triggered_by, trigger_kind, executor, created_at)
+	      VALUES ('run', 'infra', 'terraform', 'web', '["alpha"]', 'queued', 'test', 'manual', 'runner', 't')`)
+	exec(`INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES ('run', 'alpha')`)
+	got, err := Claim(ctx, svc.db, svc.log, ClaimRequest{RunnerID: "r1", Caps: []string{"terraform"}, InjectionOK: true, Actor: "test"})
+	if err != nil || got == nil {
+		t.Errorf("a terraform run on a certificate scope: claimed=%v err=%v", got != nil, err)
 	}
 }

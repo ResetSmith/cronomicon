@@ -235,7 +235,7 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	// 2.5.7 RK-6: every restricted SSH key the run names is assigned to the
 	// runner (with the kill switch off, asked of the local runner only).
 	armed := injectionGateArmed.Load()
-	assignPart := DeliveryRuleSQL("dr", "rn.id", false)
+	assignPart := DeliveryCoreSQL("dr", "rn.id", false)
 	if armed {
 		assignPart = AssignmentRuleSQL("dr", "rn.id")
 	}
@@ -321,7 +321,7 @@ func unassignedKeysReason(ctx context.Context, database *sql.DB, runID string) (
 		                   FROM runner_keys rk LEFT JOIN runners rn ON rn.id = rk.runner_id
 		                  WHERE rk.credential_id = kc.id), '')
 		  FROM runs r JOIN ssh_credentials kc
-		 WHERE r.id = ? AND kc.runner_restricted = 1
+		 WHERE r.id = ? AND kc.runner_restricted = 1 AND NOT `+RunScopeIsCertificateSQL("r")+`
 		   AND kc.label IN (`+runBindingNamesSQL("ab", "r", "ab.ref_kind = 'key'")+`
 		                    UNION SELECT json_extract(ar.value, '$.name') FROM `+runReferencesSQL("r")+` ar WHERE json_extract(ar.value, '$.kind') = 'key'
 		                    UNION SELECT r.ssh_credential WHERE COALESCE(r.ssh_credential, '') <> '')

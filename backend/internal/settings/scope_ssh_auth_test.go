@@ -106,3 +106,48 @@ func TestSC3_ACertificateScopeStays(t *testing.T) {
 		t.Errorf("busy: %+v %v", busy, err)
 	}
 }
+
+// The review of SC3c: a write that leaves a certificate scope where it is
+// succeeds through both writers (finding 1); the trigger refuses a move in
+// the statement that also switches it back (finding 6); a runner that could
+// never take the scope's runs is not bound to it (finding 2).
+func TestSC3_TheReviewOfSC3c(t *testing.T) {
+	f := newGrantFix(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.ExecContext(f.ctx, q, args...); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	exec(`UPDATE scopes SET ssh_auth = 'certificate' WHERE id = 'sc-a'`)
+	a := "ag-a"
+	if sc, err := SetScopeAgency(f.ctx, f.pool, "sc-a", &a, "root"); err != nil || sc == nil || sc.SSHAuth != SSHAuthCertificate {
+		t.Errorf("SetScopeAgency to its own agency: %v %+v", err, sc)
+	}
+	if err := SetAgencyMembership(f.ctx, f.pool, MemberScope, []AgencyMembership{{ID: "sc-a", AgencyIDs: []string{"ag-a"}}, {ID: "sc-b", AgencyIDs: []string{"ag-b"}}}, "root"); err != nil {
+		t.Errorf("SetAgencyMembership leaving it where it is: %v", err)
+	}
+	if _, err := f.pool.ExecContext(f.ctx, `UPDATE scopes SET owner_agency = 'ag-b', ssh_auth = 'key' WHERE id = 'sc-a'`); err == nil {
+		t.Error("a move in the statement that switches back passed the trigger")
+	}
+
+	// Binding: an ungranted agent and the local runner are refused; a granted one is bound.
+	_, err := SetScopeRunners(f.ctx, f.pool, "sc-a", []string{"rn-1"}, "root", nil)
+	var ungranted *ErrBoundRunnerWithoutGrant
+	if !errors.As(err, &ungranted) || ungranted.Runners[0] != "agent-1" {
+		t.Errorf("an ungranted runner: %v", err)
+	}
+	if _, err := SetScopeRunners(f.ctx, f.pool, "sc-a", []string{localRunnerIDForTest(t, f)}, "root", nil); !errors.As(err, &ungranted) {
+		t.Errorf("the local runner: %v", err)
+	}
+	if _, err := SetRunnerCertGrants(f.ctx, f.pool, "rn-1", []CertGrantInput{{ScopeID: "sc-a", Principal: "deploy"}}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetScopeRunners(f.ctx, f.pool, "sc-a", []string{"rn-1"}, "root", nil); err != nil {
+		t.Errorf("a granted runner: %v", err)
+	}
+	// Replace onto the local runner is refused for a certificate scope.
+	if _, err := ReplaceScopeRunner(f.ctx, f.pool, "rn-1", "rn-local", "root"); !errors.As(err, &ungranted) {
+		t.Errorf("Replace onto the local runner: %v", err)
+	}
+}

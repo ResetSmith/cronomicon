@@ -236,6 +236,14 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", aerr)
 		return
 	}
+	// 2.5.8 SC-8, SC-23: read ONCE per manifest and used throughout (the
+	// targets, the identity override, the references), so one manifest cannot
+	// say both (the review of SC3d, finding 4).
+	certScope, cerr := execspec.RunScopeIsCertificate(r.Context(), s.db, traceID)
+	if cerr != nil {
+		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	}
 	if inventoryMode == "cronomicon" {
 		// F2 host subset + M3 group expansion (override_json.hosts/groups): enforced
 		// here for cronomicon-inventory runners since the server resolves their targets.
@@ -272,12 +280,6 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		//                producers never freeze identity onto it (RP-7).
 		// 2.5.8 SC-23: on a certificate scope connect-as names a login, never a
 		// key: a key frozen from the job is not delivered.
-		certScope, cerr := execspec.RunScopeIsCertificate(r.Context(), s.db, traceID)
-		if cerr != nil {
-			s.log.Error("manifest: read the scope's authentication", "trace_id", traceID, "error", cerr)
-			httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
-			return
-		}
 		if sshUser.String != "" || sshCred.String != "" {
 			keyRef := ""
 			if sshCred.String != "" && !certScope {
@@ -498,7 +500,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	resolved := &runref.Resolved{Env: map[string]string{}}
 	if s.cfg.SecretsInjectionEnabled {
 		var rerr error
-		resolved, rerr = s.resolveManifestReferences(r.Context(), traceID, jobName, jobSource.String, scriptRef.String, scope.String)
+		resolved, rerr = s.resolveManifestReferences(r.Context(), traceID, jobName, jobSource.String, scriptRef.String, scope.String, certScope)
 		if rerr != nil {
 			// Fail-closed: a missing / out-of-scope / un-revealable binding must not
 			// yield a run executed without the secret it declared. The error names
@@ -660,6 +662,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		Inventory:         inv,
 		SSHUser:           manifestSSHUser,                 // RP-8 — ansible identity override (names only)
 		SSHKeyRef:         manifestSSHKeyRef,               // RP-8 — derived CRONOMICON_KEY_<label>, resolved agent-side
+		SSHAuth:           sshAuthOf(certScope),            // 2.5.8 SC-8: every host logs in with the run's certificate
 		AnsibleOptions:    manifestAnsibleOptions(ansOpts), // RP-17 — advanced ansible flags (nil when none)
 		Limit:             limit,
 		EnvPassthrough:    envPassthrough,
@@ -677,8 +680,15 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 // reference is warned and skipped here — runner key-MATERIAL delivery (D8) is a
 // follow-up, mirroring the SSH executor's remote-key deferral. Fails closed on the
 // first out-of-scope / missing / un-revealable binding.
-func (s *Service) resolveManifestReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (*runref.Resolved, error) {
-	resolved, _, err := s.resolveInjectableReferences(ctx, runID, jobName, jobSource, scriptRef, scope, true)
+func sshAuthOf(certScope bool) string {
+	if certScope {
+		return "certificate"
+	}
+	return ""
+}
+
+func (s *Service) resolveManifestReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string, certScope bool) (*runref.Resolved, error) {
+	resolved, _, err := s.resolveInjectableReferences(ctx, runID, jobName, jobSource, scriptRef, scope, true, certScope)
 	return resolved, err
 }
 
@@ -720,8 +730,8 @@ func manifestKeys(keys []runref.KeyMaterial) []runnerproto.ManifestKey {
 // still enforces per-row scope against it. Fails closed on the first out-of-scope /
 // missing / un-revealable binding. (warnKeys is retained for signature stability;
 // keys are no longer warn-skipped.)
-func (s *Service) resolveInjectableReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string, warnKeys bool) (resolved *runref.Resolved, injectsSecret bool, err error) {
-	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef)
+func (s *Service) resolveInjectableReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string, warnKeys, certScope bool) (resolved *runref.Resolved, injectsSecret bool, err error) {
+	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef, certScope)
 	if err != nil {
 		return nil, false, err
 	}
@@ -754,7 +764,13 @@ func (s *Service) auditInjection(ctx context.Context, traceID, actor, scope stri
 // manual runs only, every other trigger writes no "references" entry). Additions
 // go through the same resolve/redact path as declared bindings, so a per-run
 // secret or key arms the fail-closed masking exactly like a declared one.
-func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, jobSource, scriptRef string) ([]runref.Binding, error) {
+//
+// certScope (2.5.8 SC-23) leaves out every SSH key the run names, by any way:
+// the manifest passes its own reading, so what it delivers and what the claim
+// asked agree. The log masker passes false and masks everything the run could
+// have been handed, so a key delivered before a switch stays masked after it
+// (the review of SC3d, finding 4).
+func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, jobSource, scriptRef string, certScope bool) ([]runref.Binding, error) {
 	js := jobSource
 	if js == "" {
 		js = "git"
@@ -779,18 +795,6 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	owners := []runref.Owner{{Kind: "job", Source: js, Name: jobName, UID: jobUID.String}}
 	if scriptUID.String != "" {
 		owners = append(owners, runref.Owner{Kind: "script", Name: scriptRef, UID: scriptUID.String})
-	}
-	// 2.5.8 SC-23: on a scope that logs in with certificates a declared key
-	// binding is not delivered (nor recorded as used, nor masked: it is not
-	// handed over). execspec.RunScopeIsCertificateSQL is the claim's same
-	// question, so the claim asks nothing of a runner for it either.
-	certScope := false
-	if runID != "" {
-		c, err := execspec.RunScopeIsCertificate(ctx, s.db, runID)
-		if err != nil {
-			return nil, fmt.Errorf("read the scope's authentication: %w", err)
-		}
-		certScope = c
 	}
 	sets := make([][]runref.Binding, 0, len(owners)+1)
 	for _, o := range owners {
@@ -824,7 +828,17 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	for _, vp := range vaultPasswordsFor(ctx, s.db, jobName, js, jobUID.String) {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: vp.Secret, File: true, Origin: runref.OriginVaultPassword}})
 	}
-	sets = append(sets, runref.OverrideBindings(overrideJSON.String))
+	perRun := runref.OverrideBindings(overrideJSON.String)
+	if certScope {
+		kept := perRun[:0:0]
+		for _, b := range perRun {
+			if b.Kind != runref.KindKey {
+				kept = append(kept, b)
+			}
+		}
+		perRun = kept
+	}
+	sets = append(sets, perRun)
 	// CA-3b — a per-run "connect as" credential is an implicit key binding: going
 	// through the normal binding path buys the agency check, the fail-closed
 	// missing-label error, injectsSecret arming (M5) and lockstep redaction. This

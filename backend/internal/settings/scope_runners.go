@@ -57,7 +57,7 @@ type ErrBoundScopeBusy struct {
 func (e *ErrBoundScopeBusy) Error() string {
 	return fmt.Sprintf("scope %s is bound to runners or logs in with certificates, and has %d queued and %d scheduled run(s) "+
 		"waiting under this name; they would no longer be held to its runners and its way in. Let them finish or cancel "+
-		"them first", e.Scope, e.Queued, e.Pending)
+		"them first (or unbind the scope, or switch it back to keys)", e.Scope, e.Queued, e.Pending)
 }
 
 // BoundScopeBusySQL is a predicate over a `scopes` row (aliased by the caller as
@@ -201,6 +201,9 @@ func SetScopeRunners(ctx context.Context, database *sql.DB, scopeID string, runn
 		if !ok {
 			return nil, &ErrRunnerNotEligible{Runner: name, Scopes: []string{sc.Scope}}
 		}
+		if err := runnerMayServeCertificateScope(ctx, tx, scopeID, id, name); err != nil {
+			return nil, err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO scope_runners (scope_id, runner_id, runner_name, bound_by, bound_at)
 			VALUES (?, ?, ?, ?, ?)`, scopeID, id, name, actor, now); err != nil {
@@ -329,6 +332,25 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 		return nil, ErrNoBindings
 	}
 
+	// 2.5.8 SC-8: a certificate scope's binding goes only to a runner that
+	// could take its runs; the grants move with it below, so the local runner
+	// is what this refuses (the review of SC3c, finding 2).
+	var toKind string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(kind, 'agent') FROM runners WHERE id = ?`, toRunnerID).Scan(&toKind); err != nil {
+		return nil, fmt.Errorf("replace scope runner: %w", err)
+	}
+	if toKind == "server" {
+		var certScopes []string
+		for _, b := range affected {
+			var auth string
+			if err := tx.QueryRowContext(ctx, `SELECT ssh_auth FROM scopes WHERE id = ?`, b.scopeID).Scan(&auth); err == nil && auth == SSHAuthCertificate {
+				certScopes = append(certScopes, b.scopeName)
+			}
+		}
+		if len(certScopes) > 0 {
+			return nil, &ErrBoundRunnerWithoutGrant{Runners: []string{toName + " (the local runner takes no certificate runs; scopes " + strings.Join(certScopes, ", ") + ")"}}
+		}
+	}
 	var refused []string
 	for _, b := range affected {
 		ok, err := execspec.RunnerEligibleForScope(ctx, tx, b.scopeID, toRunnerID)

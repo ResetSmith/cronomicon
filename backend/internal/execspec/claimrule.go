@@ -83,11 +83,14 @@ func EffectiveCapsSQL(alias string) string {
 // the engine dials with directly, and excluding it would strand every
 // connect-as run.
 func RunBindsKeySQL(alias string) string {
-	return `(EXISTS (
+	// 2.5.8 SC-23: on a certificate scope no key is delivered, whatever names
+	// it (a declared binding, a per-run reference: the review of SC3d,
+	// finding 5).
+	return `(NOT ` + RunScopeIsCertificateSQL(alias) + ` AND (EXISTS (
 	       SELECT 1 FROM json_each(CASE WHEN json_valid(` + alias + `.override_json)
 	                                    THEN ` + alias + `.override_json ELSE '{}' END, '$.references') pr
 	        WHERE json_extract(pr.value, '$.kind') = 'key')
-	    OR (NOT ` + RunScopeIsCertificateSQL(alias) + ` AND ` + runBindingExistsSQL("kb", alias, "kb.ref_kind = 'key'") + `))`
+	    OR ` + runBindingExistsSQL("kb", alias, "kb.ref_kind = 'key'") + `))`
 }
 
 // connectAsKeySQL: the run carries a connect-as key that will be delivered:
@@ -113,11 +116,14 @@ func RunScopeIsCertificateSQL(r string) string {
 // CURRENT agency (scope_agencies; the row's agency_id alone is not trusted,
 // the review of SC3b, finding 6) on that scope or on every scope of the
 // agency, and, where the run's login is known (runs.ssh_user: connect-as, or
-// the job's own user), for that login. A run of any other scope passes.
+// the job's own user), for that login. A run of any other scope passes, and
+// so does a Terraform run, which never logs in over SSH (the review of SC3d,
+// finding 6).
 // Binds the runner's id twice.
 func CertificateRuleSQL(r, runnerID string) string {
 	owner := agencyid.RunScopeOwnerSQL(r + ".agencies_json")
 	return `(NOT ` + RunScopeIsCertificateSQL(r) + `
+	    OR ` + r + `.run_type = 'terraform'
 	    OR (EXISTS (SELECT 1 FROM runners ckr WHERE ckr.id = ` + runnerID + ` AND ckr.kind <> 'server'
 	                 AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(ckr.features) THEN ckr.features ELSE '[]' END) ckf
 	                              WHERE ckf.value = '` + FeatureSSHCertificatesName + `'))
@@ -310,7 +316,8 @@ func RunDeliversMaterialSQL(r string) string {
 	return `(` + connectAsKeySQL(r) + `
 	    OR ` + runBindingExistsSQL("mb", r, "(mb.ref_kind <> 'key' OR NOT "+RunScopeIsCertificateSQL(r)+")") + `
 	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` mr
-	                WHERE json_extract(mr.value, '$.kind') IN ('secret', 'var', 'key')
+	                WHERE (json_extract(mr.value, '$.kind') IN ('secret', 'var')
+	                       OR (json_extract(mr.value, '$.kind') = 'key' AND NOT ` + RunScopeIsCertificateSQL(r) + `))
 	                  AND COALESCE(json_extract(mr.value, '$.name'), '') <> '')
 	    OR ` + runHasBecomeSQL(r) + `
 	    OR ` + runHasVaultPasswordSQL(r) + `)`
@@ -391,13 +398,14 @@ func AssignmentRuleSQL(r, runnerID string) string {
 
 // noKeyNamedSQL: none of the keys the run names — a declared binding of its
 // job or script, a per-run reference, or connect-as — is one that missing
-// says is missing. The three ways a run names a key, written once.
+// says is missing. The three ways a run names a key, written once. On a
+// certificate scope none is delivered (2.5.8 SC-23), so none is asked.
 func noKeyNamedSQL(r string, missing func(label string) string) string {
-	return `(NOT (NOT ` + RunScopeIsCertificateSQL(r) + ` AND ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+missing("ab.ref_name")) + `)
+	return `(` + RunScopeIsCertificateSQL(r) + ` OR (NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+missing("ab.ref_name")) + `
 	    AND NOT EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` ar
 	                     WHERE json_extract(ar.value, '$.kind') = 'key'
 	                       AND ` + missing("json_extract(ar.value, '$.name')") + `)
-	    AND NOT (` + connectAsKeySQL(r) + ` AND ` + missing(r+".ssh_credential") + `))`
+	    AND NOT (` + connectAsKeySQL(r) + ` AND ` + missing(r+".ssh_credential") + `)))`
 }
 
 // RunNamesUnheldKeySQL: the run aliased r names the key aliased c (a binding,
@@ -406,7 +414,7 @@ func noKeyNamedSQL(r string, missing func(label string) string) string {
 // runner that exists. No runner can claim such a run (RK-7's notice,
 // key_unassigned_in_use). Selected as unassignedKeysReason selects.
 func RunNamesUnheldKeySQL(c, r string) string {
-	return c + `.runner_restricted = 1
+	return `NOT ` + RunScopeIsCertificateSQL(r) + ` AND ` + c + `.runner_restricted = 1
 	   AND NOT EXISTS (SELECT 1 FROM runner_keys rk JOIN runners hr ON hr.id = rk.runner_id WHERE rk.credential_id = ` + c + `.id)
 	   AND ` + c + `.label IN (` + runBindingNamesSQL("ab", r, "ab.ref_kind = 'key'") + `
 	                    UNION SELECT json_extract(ar.value, '$.name') FROM ` + runReferencesSQL(r) + ` ar WHERE json_extract(ar.value, '$.kind') = 'key'
@@ -424,11 +432,18 @@ func RunNamesUnheldKeySQL(c, r string) string {
 // makes the key; the server signs its public half), so the kill switch does
 // not lift it.
 func DeliveryRuleSQL(r, runnerID string, armed bool) string {
+	return `(` + DeliveryCoreSQL(r, runnerID, armed) + ` AND ` + CertificateRuleSQL(r, runnerID) + `)`
+}
+
+// DeliveryCoreSQL is DeliveryRuleSQL without the certificate rule: the key
+// assignments and, armed, the storage rule. UnclaimableReason asks the two
+// apart, to name the one that fails (the review of SC3d, finding 1).
+func DeliveryCoreSQL(r, runnerID string, armed bool) string {
 	if armed {
-		return `(` + AssignmentRuleSQL(r, runnerID) + ` AND ` + StorageRuleSQL(r, runnerID) + ` AND ` + CertificateRuleSQL(r, runnerID) + `)`
+		return `(` + AssignmentRuleSQL(r, runnerID) + ` AND ` + StorageRuleSQL(r, runnerID) + `)`
 	}
-	return `((NOT EXISTS (SELECT 1 FROM runners kr WHERE kr.id = ` + runnerID + ` AND kr.kind = 'server')
-	    OR ` + AssignmentRuleSQL(r, runnerID) + `) AND ` + CertificateRuleSQL(r, runnerID) + `)`
+	return `(NOT EXISTS (SELECT 1 FROM runners kr WHERE kr.id = ` + runnerID + ` AND kr.kind = 'server')
+	    OR ` + AssignmentRuleSQL(r, runnerID) + `)`
 }
 
 // RunnerIDPlaceholders is how many times a fragment built with runnerID "?"

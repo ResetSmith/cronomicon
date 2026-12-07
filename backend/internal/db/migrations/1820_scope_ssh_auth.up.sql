@@ -9,10 +9,11 @@ ALTER TABLE scopes ADD COLUMN ssh_auth TEXT NOT NULL DEFAULT 'key' CHECK (ssh_au
 
 -- A certificate scope stays in its agency (SC-8): its CA and grants are the
 -- agency's. The writers refuse first with their own answer (409
--- certificate_scope_fixed); this keeps any other writer from moving one.
+-- certificate_scope_fixed); this keeps any other writer from moving one,
+-- also in the statement that switches it back to keys (switch it first).
 CREATE TRIGGER scopes_certificate_stays
 BEFORE UPDATE OF owner_agency ON scopes
-WHEN OLD.ssh_auth = 'certificate' AND NEW.ssh_auth = 'certificate' AND OLD.owner_agency IS NOT NEW.owner_agency
+WHEN OLD.ssh_auth = 'certificate' AND OLD.owner_agency IS NOT NEW.owner_agency
 BEGIN
     SELECT RAISE(ABORT, 'certificate_scope_fixed: a scope that logs in with certificates stays in its agency');
 END;

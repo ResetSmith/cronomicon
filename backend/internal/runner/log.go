@@ -469,7 +469,9 @@ func (s *Service) runInjectionRedaction(ctx context.Context, runID, jobName, job
 	if !s.cfg.SecretsInjectionEnabled {
 		return nil, false, nil
 	}
-	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef)
+	// false: the masker masks every key the run could have been handed,
+	// whatever its scope says now (2.5.8; collectReferenceBindings).
+	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef, false)
 	if err != nil {
 		// Kinds unknown → assume the worst so the caller fails closed.
 		return nil, true, err

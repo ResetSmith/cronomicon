@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"slices"
 	"testing"
@@ -176,5 +177,21 @@ func TestARestoreOfAnOldSnapshotKeepsTheRunnersValues(t *testing.T) {
 	_ = svc.db.QueryRow(`SELECT COALESCE(managed_settings, ''), cert_source_addresses FROM runners WHERE id = 'new'`).Scan(&managed, &sources)
 	if managed != `{"localKeys":false}` || sources != `["10.9.0.0/16"]` {
 		t.Errorf("after accepting an old snapshot: managed %q sources %s", managed, sources)
+	}
+}
+
+// The review of SC3c, finding 8: a runner whose managed settings cannot be
+// read leaves its snapshot's setting unrecorded (NULL), not "no setting".
+func TestAnUnreadableSettingIsNotRecorded(t *testing.T) {
+	svc := newTestService(t)
+	seedPlacedRunner(t, svc, "old", "ansible-rh8")
+	mustExec(t, svc, `UPDATE runners SET managed_settings = 'not json' WHERE id = 'old'`)
+	svc.deregisterRunner(context.Background(), "old", "ansible-rh8")
+	var lk sql.NullString
+	if err := svc.db.QueryRow(`SELECT local_keys FROM runner_placement_history WHERE runner_id = 'old'`).Scan(&lk); err != nil {
+		t.Fatal(err)
+	}
+	if lk.Valid {
+		t.Errorf("local_keys %q, want NULL", lk.String)
 	}
 }

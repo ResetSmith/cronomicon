@@ -195,6 +195,15 @@ func SetAgencyMembership(ctx context.Context, database *sql.DB, kind MemberKind,
 	defer tx.Rollback() //nolint:errcheck
 	var cms []catalogMove
 	for i, a := range assignments {
+		if kind == MemberScope {
+			// A certificate scope left exactly where it is: nothing to write
+			// (the review of SC3c, finding 1).
+			if same, err := certificateScopeUnchanged(ctx, tx, a.ID, targets[i]); err != nil {
+				return err
+			} else if same {
+				continue
+			}
+		}
 		mv, err := moveOwner(ctx, tx, t, a.ID, targets[i])
 		if err != nil {
 			return err
@@ -204,15 +213,15 @@ func SetAgencyMembership(ctx context.Context, database *sql.DB, kind MemberKind,
 		}
 		if kind == MemberScope {
 			if err := presetScopeOwner(ctx, tx, a.ID, targets[i]); err != nil {
-				return err
+				return mapCertificateScopeFixed(err)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t.join+` WHERE `+t.col+`=?`, a.ID); err != nil {
-			return err
+			return mapCertificateScopeFixed(err)
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO `+t.join+` (`+t.col+`, agency_id) VALUES (?, ?)`, a.ID, targets[i]); err != nil {
-			return err
+			return mapCertificateScopeFixed(err)
 		}
 	}
 	if err := checkVaultMoves(ctx, tx, cms, moveOptions(opts)); err != nil {

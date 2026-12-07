@@ -1004,6 +1004,15 @@ func (s *Server) handleSetScopeAgency(w http.ResponseWriter, r *http.Request) {
 	if target != agencyid.Global && !s.requireKnownAgency(w, r, target) {
 		return
 	}
+	// 2.5.8 SC-8: a certificate scope is not moved, whatever the reason
+	// (asked before the repair step, the review of SC3c, finding 4).
+	if err := settings.CertificateScopeMoving(r.Context(), s.db, sid, target); err != nil {
+		if failAgencyRule(w, err) {
+			return
+		}
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	isRepair, ok := s.requireMove(w, r, id, settings.MemberScope, sid, []string{target}, inp.repairInput)
 	if !ok {
 		return

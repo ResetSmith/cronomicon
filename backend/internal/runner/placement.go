@@ -49,8 +49,12 @@ func capturePlacement(ctx context.Context, tx *sql.Tx, runnerID, name, actor, vi
 	// 2.5.8 SC-24, SC-25: what Restore placement carries to a re-enrolled
 	// runner: "Allow keys kept on this runner" ('' = no setting) and the
 	// certificate source addresses.
-	localKeys := ""
-	if ms, err := parseManagedSettings(managed.String); err == nil && ms.LocalKeys != nil {
+	// NULL when the setting cannot be read: an accept then leaves the new
+	// runner's own (the review of SC3c, finding 8); '' is "no setting".
+	var localKeys any = ""
+	if ms, err := parseManagedSettings(managed.String); err != nil {
+		localKeys = nil
+	} else if ms.LocalKeys != nil {
 		localKeys = strconv.FormatBool(*ms.LocalKeys)
 	}
 

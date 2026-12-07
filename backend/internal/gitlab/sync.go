@@ -451,7 +451,8 @@ func (s *Service) logError(msg string, args ...any) {
 }
 
 // heldBoundScopes names the git scopes this sync would prune but must keep for
-// now: gone from Git (synced_at older than this pass), bound to runners, and
+// now: gone from Git (synced_at older than this pass), bound to runners or
+// logging in with SSH certificates (2.5.8 SC-8), and
 // with runs still waiting under their name (settings.BoundScopeBusySQL). Purely
 // for the warning — the prune statements apply the same predicate themselves.
 // A read error yields nil: the predicate in the DELETE is what protects the
@@ -1182,7 +1183,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		// scope goes on the first sync after its queue drains, and until then the
 		// warning below says which scopes are waiting and on what.
 		if held := heldBoundScopes(ctx, tx, nowStr, repoID); len(held) > 0 {
-			s.logWarn("git sync: scope removed from Git but kept this cycle — it is bound to runners and has runs "+
+			s.logWarn("git sync: scope removed from Git but kept this cycle — it is bound to runners or logs in with SSH certificates, and has runs "+
 				"waiting under its name; it will be pruned once they finish or are cancelled",
 				"scopes", strings.Join(held, ", "))
 		}

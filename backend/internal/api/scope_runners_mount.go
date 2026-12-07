@@ -48,9 +48,12 @@ func (s *Server) mountScopeRunners(mux *http.ServeMux) {
 // a response.
 func (s *Server) failScopeRunners(w http.ResponseWriter, err error) bool {
 	var notEligible *settings.ErrRunnerNotEligible
+	var ungranted *settings.ErrBoundRunnerWithoutGrant
 	switch {
 	case err == nil:
 		return false
+	case errors.As(err, &ungranted): // 2.5.8 SC-8
+		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "bound_runner_without_grant", "message": err.Error(), "runners": ungranted.Runners})
 	case errors.Is(err, settings.ErrUnknownRunner):
 		httpx.Fail(w, http.StatusUnprocessableEntity, "unknown_runner", "the referenced runner is not registered")
 	case errors.As(err, &notEligible):

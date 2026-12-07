@@ -11232,6 +11232,15 @@ export interface components {
              */
             sshKeyRef?: string;
             /**
+             * @description v2.5.8 (SC-8) — `certificate` when the run's scope logs in with SSH
+             *     certificates: every host the run reaches, from `targets` or from the
+             *     agent's own inventory, logs in with the run's certificate, and no SSH
+             *     key is delivered (`keys` carries none, `sshKeyRef` is absent). Absent
+             *     is keys, as before.
+             * @enum {string}
+             */
+            sshAuth?: "certificate";
+            /**
              * @description RX.9 (protocol v3) — allowlist of env-var NAMES (never values, D1) the
              *     agent resolves from its OWN environment into a local-toolchain child
              *     process. Presence — even empty — flips the agent from legacy full
