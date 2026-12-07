@@ -13565,6 +13565,14 @@ components:
               does; they are never read from the installation's Vault instead.
               Subject: the agency's id. Filed under that agency. It clears
               when the Vault answers or the connection is removed.
+            - `agency_ssh_issuer_failing` — v2.5.8: an agency's SSH
+              certificate issuer could not sign (its CA could not be opened,
+              its store refused, or it returned a certificate wider than was
+              asked or signed by another CA than the slot records). Runs that
+              need a certificate from it fail; they never fall back to another
+              CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
+              under that agency. It clears when the slot next signs, or when
+              the slot is gone.
 
             Later releases add kinds; a client should show one it does not know
             by its `detail`.

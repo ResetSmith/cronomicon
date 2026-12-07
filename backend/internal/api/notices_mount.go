@@ -62,6 +62,10 @@ func (s *Server) mountNotices(mux *http.ServeMux) {
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckAgencyVaults(ctx, s.db, s.cfg)
 	})
+	// 2.5.8 SC-7: each agency's SSH certificate issuer that failed to sign.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckSSHIssuers(ctx, s.db)
+	})
 	mux.Handle("GET /api/v1/notices", s.auth.RequireSession(http.HandlerFunc(s.handleListNotices)))
 	// The outer gate is "configureApp held somewhere" — the floor every write
 	// route has, so a session that administers nothing is refused outright

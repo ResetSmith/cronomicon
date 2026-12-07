@@ -55,6 +55,9 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   grant_group_unlisted: { title: "A grant names a group its agency does not list", to: "/settings?tab=users", toLabel: "Users & Access" },
   // 2.5.1 SG-28: the agency's own Vault did not answer.
   agency_vault_unreachable: { title: "An agency's own secret store cannot be used", to: "/settings?tab=agencyvault", toLabel: "Secret store" },
+  // 2.5.8 SC-7: the agency's SSH certificate issuer could not sign. The link
+  // becomes Settings → SSH certificates when that screen exists (SC6).
+  agency_ssh_issuer_failing: { title: "An agency's SSH certificate issuer cannot sign", to: "/settings", toLabel: "Settings" },
   global_script_job: { get title() { return `A job is built on a script of ${globalAgencyName()}'s repository`; }, to: "/jobs", toLabel: "Jobs" },
   global_schedule_bound: { get title() { return `A job or workflow is bound to a schedule of ${globalAgencyName()}'s`; }, to: "/schedules", toLabel: "Schedules" },
   schedule_entry_no_owner: { title: "A schedule entry with no owner no longer fires", to: "/schedules", toLabel: "Schedules" },

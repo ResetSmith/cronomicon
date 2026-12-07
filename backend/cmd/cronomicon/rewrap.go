@@ -150,9 +150,24 @@ type tokenColumn = secrets.SettingsColumn
 
 var tokenColumns = secrets.EncryptedSettingsColumns
 
-// envelopeStores are the tables carrying the four-column envelope layout. Only
-// source='stored' rows hold a value; a vault-sourced row holds a reference.
-var envelopeStores = []string{"secrets", "ssh_credentials"}
+// envelopeStore is a table carrying the four-column envelope layout
+// (ciphertext, nonce, wrapped_dek, kek_version, and seal_format), named as in
+// every other, and the condition that says a row holds a sealed value.
+type envelopeStore struct {
+	table string
+	where string
+}
+
+// envelopeStores are the tables carrying the envelope layout. In secrets and
+// ssh_credentials only source='stored' rows hold a value (a vault-sourced row
+// holds a reference). In agency_ssh_cas a built-in CA's row holds its private
+// key and a store's CA row holds a public key only (2.5.8 SC-3), so the
+// ciphertext alone says which.
+var envelopeStores = []envelopeStore{
+	{table: "secrets", where: "source='stored' AND ciphertext IS NOT NULL"},
+	{table: "ssh_credentials", where: "source='stored' AND ciphertext IS NOT NULL"},
+	{table: "agency_ssh_cas", where: "ciphertext IS NOT NULL"},
+}
 
 type storeCount struct {
 	store    string
@@ -207,11 +222,12 @@ func (r *surveyReport) print(w *os.File, active int) {
 func survey(ctx context.Context, pool *sql.DB, active int) (*surveyReport, error) {
 	rep := &surveyReport{active: active}
 
-	for _, table := range envelopeStores {
+	for _, es := range envelopeStores {
+		table := es.table
 		c := storeCount{store: table, byVer: map[int]int{}}
 		rows, err := pool.QueryContext(ctx, fmt.Sprintf(
 			`SELECT COALESCE(kek_version,1), COUNT(*) FROM %s
-			  WHERE source='stored' AND ciphertext IS NOT NULL GROUP BY 1`, table))
+			  WHERE %s GROUP BY 1`, table, es.where))
 		if err != nil {
 			return nil, fmt.Errorf("survey %s: %w", table, err)
 		}
@@ -264,8 +280,8 @@ func readTokens(ctx context.Context, pool *sql.DB, tc tokenColumn) ([]secrets.Se
 // exit plus the residual --dry-run count is what stops a partial pass reading as
 // complete.
 func rewrapAll(ctx context.Context, pool *sql.DB, cfg *config.Config, sealer *secrets.Sealer, active int) (moved, failed int) {
-	for _, table := range envelopeStores {
-		m, f := rewrapEnvelopeTable(ctx, pool, sealer, table, active)
+	for _, es := range envelopeStores {
+		m, f := rewrapEnvelopeTable(ctx, pool, sealer, es, active)
 		moved += m
 		failed += f
 	}
@@ -296,7 +312,8 @@ const (
 	rewrapFailed
 )
 
-func rewrapEnvelopeTable(ctx context.Context, pool *sql.DB, sealer *secrets.Sealer, table string, active int) (moved, failed int) {
+func rewrapEnvelopeTable(ctx context.Context, pool *sql.DB, sealer *secrets.Sealer, es envelopeStore, active int) (moved, failed int) {
+	table := es.table
 	type row struct {
 		id         string
 		ct, nonce  []byte
@@ -309,7 +326,7 @@ func rewrapEnvelopeTable(ctx context.Context, pool *sql.DB, sealer *secrets.Seal
 	// version, so the command finishes what the server's BindSeals pass does.
 	rows, err := pool.QueryContext(ctx, fmt.Sprintf(
 		`SELECT id, ciphertext, nonce, wrapped_dek, COALESCE(kek_version,1), seal_format FROM %s
-		  WHERE source='stored' AND ciphertext IS NOT NULL AND (COALESCE(kek_version,1) <> ? OR seal_format <> ?)`, table), active, secrets.SealBound)
+		  WHERE %s AND (COALESCE(kek_version,1) <> ? OR seal_format <> ?)`, table, es.where), active, secrets.SealBound)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "rewrap %s: %v\n", table, err)
 		return 0, 1

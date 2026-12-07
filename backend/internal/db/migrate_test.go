@@ -31,8 +31,8 @@ func TestMigrateUpDown(t *testing.T) {
 	if dirty {
 		t.Fatal("schema is dirty after up")
 	}
-	if v != 1770 {
-		t.Fatalf("schema version = %d, want 1770", v)
+	if v != 1780 {
+		t.Fatalf("schema version = %d, want 1780", v)
 	}
 
 	// Core tables should exist.
@@ -42,7 +42,7 @@ func TestMigrateUpDown(t *testing.T) {
 		"roles", "access_grants", "scope_agencies", "secret_agencies", "env_var_agencies", "ssh_credential_agencies", "run_agencies",
 		"service_accounts", "definition_revisions", "file_watch_sightings",
 		"annotations", "scope_runners", "retired_runner_pins", "host_key_ledger", "host_key_scan_targets", "runner_known_hosts",
-		"git_repos"} {
+		"git_repos", "agency_ssh_cas", "agency_ssh_issuers"} {
 		var name string
 		err := pool.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name)
 		if err != nil {
