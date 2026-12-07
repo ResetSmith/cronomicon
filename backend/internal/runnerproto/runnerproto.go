@@ -240,6 +240,11 @@ const (
 	FeatureStorageReport   = "storage-report"    // reports secretStorage (RK-10)
 	FeatureLocalKeysSwitch = "local-keys-switch" // honours PollSettingsValues.LocalKeys (RK-11)
 	FeatureTestConnection  = "test-connection"   // runs the test-connection op (RK-8)
+	// FeatureSSHCertificates (2.5.8 SC-12): the agent makes a per-run key,
+	// asks the server for its certificate and logs in with it. Asked for by
+	// the claim of a run whose scope logs in with certificates; protocol 15,
+	// no 16.
+	FeatureSSHCertificates = "ssh-certificates"
 	// FeatureVaultPasswordDelivery: passes ManifestResponse.VaultPasswords
 	// (RK-20). Declared, not asked for: every agent that polls 2.5.7 has it.
 	FeatureVaultPasswordDelivery = "vault-password-delivery"
@@ -744,4 +749,10 @@ type ManifestTarget struct {
 	// ResolveErr is non-empty when a scope host could not be resolved to an
 	// ssh_hosts record — surfaced as a per-host failure, not a silent skip.
 	ResolveErr string `json:"resolveErr,omitempty"`
+	// Auth (2.5.8 SC-22 b) is "certificate" when the run's scope logs in with
+	// SSH certificates: the agent makes a per-run key and logs in with the
+	// certificate the server signs, and AuthKeyEnvVar is empty. Absent is a
+	// key, as before. Additive within protocol 15; asked for by the feature
+	// ssh-certificates, which the claim of such a run requires.
+	Auth string `json:"auth,omitempty"`
 }

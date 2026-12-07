@@ -248,6 +248,18 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	if n == 0 {
 		return unassignedKeysReason(ctx, database, runID)
 	}
+	// 2.5.8 SC-12: a run of a certificate scope goes to an agent that declares
+	// ssh-certificates and holds a grant for the scope (for the run's login
+	// where it is known).
+	certClause := assignClause + ` AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND ` + CertificateRuleSQL("dr", "rn.id") + `)`
+	certArgs := append(append([]any{}, assignArgs...), runID)
+	n, err = count(certClause, certArgs...)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return ReasonNoCertificateRunner, nil
+	}
 	// 2.5.7 RK-10: the run's files go to memory-backed storage when its agency
 	// or the installation refuses disk.
 	deliveryClause := injectionClause + ` AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND ` + DeliveryRuleSQL("dr", "rn.id", armed) + `)`
@@ -388,3 +400,9 @@ func StampUnclaimableReason(ctx context.Context, database *sql.DB, runID string)
 		`UPDATE runs SET queued_reason = ? WHERE id = ? AND status = 'queued'`, reason, runID)
 	return reason, err
 }
+
+// ReasonNoCertificateRunner is why a run of a scope that logs in with SSH
+// certificates waits (2.5.8 SC-12).
+const ReasonNoCertificateRunner = "this run's scope logs in with SSH certificates, and no eligible agent both declares the " +
+	"ssh-certificates feature and holds a certificate grant for the scope (for the run's login, where it names one): " +
+	"grant one on its row in Runners, or upgrade the agent"

@@ -1,0 +1,151 @@
+package runner
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/runnerproto"
+)
+
+// 2.5.8 SC-12, SC-23: a run of a certificate scope goes to an agent that
+// declares ssh-certificates and holds a grant for the scope (for the run's
+// login where it is known), never to the local runner; a key binding on such
+// a scope is not delivered, so it asks nothing of the runner. The claim and
+// its two mirrors give one answer for every combination.
+func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
+	if execspec.FeatureSSHCertificatesName != runnerproto.FeatureSSHCertificates {
+		t.Fatalf("execspec's feature name %q is not runnerproto's %q", execspec.FeatureSSHCertificatesName, runnerproto.FeatureSSHCertificates)
+	}
+	svc := newTestService(t)
+	ctx := context.Background()
+	t.Cleanup(func() { execspec.SetInjectionGateArmed(true) })
+	insertAgencyRow(t, svc, "a1", "alpha")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := svc.db.Exec(q, args...); err != nil {
+			t.Fatalf("seed: %v\n%s", err, q)
+		}
+	}
+	exec(`INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc-web', 'web', 'cronomicon', 't', 'a1'),
+	                                                                        ('sc-other', 'other', 'cronomicon', 't', 'a1')`)
+	exec(`INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k1', 'deploy_key', 'stored', 't', 'a1')`)
+
+	grants := map[string]string{
+		"no grant":            ``,
+		"every scope, deploy": `('r1', '', 'deploy', 'a1', 't', 't')`,
+		"this scope, deploy":  `('r1', 'sc-web', 'deploy', 'a1', 't', 't')`,
+		"this scope, ops":     `('r1', 'sc-web', 'ops', 'a1', 't', 't')`,
+		"another scope":       `('r1', 'sc-other', 'deploy', 'a1', 't', 't')`,
+	}
+	results := map[string]bool{}
+	checked := 0
+	for _, armed := range []bool{true, false} {
+		svc.cfg.SecretsInjectionEnabled = armed
+		execspec.SetInjectionGateArmed(armed)
+		for _, kind := range []string{"agent", "server"} {
+			for _, feature := range []bool{false, true} {
+				for _, auth := range []string{"key", "certificate"} {
+					for gname, grant := range grants {
+						for _, user := range []string{"", "deploy"} {
+							for _, binds := range []string{"none", "binding", "connect-as"} {
+								for _, q := range []string{`DELETE FROM runs`, `DELETE FROM runner_cert_grants`, `DELETE FROM reference_bindings`,
+									`DELETE FROM jobs`, `DELETE FROM runners`} {
+									exec(q)
+								}
+								exec(`UPDATE scopes SET ssh_auth = ? WHERE id = 'sc-web'`, auth)
+								insertRunner(t, svc, "r1", "r1", "online", []string{"bash"})
+								exec(`UPDATE runners SET kind = ?, allow_secret_injection = ? WHERE id = 'r1'`, kind, kind == "server")
+								if feature {
+									exec(`UPDATE runners SET features = '["ssh-certificates"]' WHERE id = 'r1'`)
+								}
+								addRunnerAgency(t, svc, "r1", "a1")
+								if grant != "" {
+									exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ` + grant)
+								}
+								exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, concurrency_policy, synced_at, owner_agency)
+								      VALUES ('uid-j', 'deploy', 'cronomicon', 'bash', 'echo', 'web', 'Allow', 't', 'a1')`)
+								if binds == "binding" {
+									exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at, owner_uid)
+									      VALUES ('job', 'cronomicon', 'deploy', 'key', 'deploy_key', 't', 'uid-j')`)
+								}
+								cred := ""
+								if binds == "connect-as" {
+									cred = "deploy_key"
+								}
+								exec(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, scope, ssh_user, ssh_credential, agencies_json, status,
+								                        triggered_by, trigger_kind, executor, created_at)
+								      VALUES ('run', 'deploy', 'cronomicon', 'uid-j', 'bash', 'web', NULLIF(?, ''), NULLIF(?, ''), '["alpha"]', 'queued', 'test', 'manual', 'runner', 't')`, user, cred)
+								exec(`INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES ('run', 'alpha')`)
+
+								eligible, _, err := execspec.EligibleOnlineRunnerForRun(ctx, svc.db, "run")
+								if err != nil {
+									t.Fatalf("EligibleOnlineRunnerForRun: %v", err)
+								}
+								reason, err := execspec.UnclaimableReason(ctx, svc.db, "run")
+								if err != nil {
+									t.Fatalf("UnclaimableReason: %v", err)
+								}
+								got, err := Claim(ctx, svc.db, svc.log, ClaimRequest{
+									RunnerID: "r1", Caps: []string{"bash"},
+									InjectionOK: !armed || kind == "server", Disarmed: !armed,
+									Local: kind == "server", Actor: "test",
+								})
+								if err != nil {
+									t.Fatalf("Claim: %v", err)
+								}
+								claimed := got != nil
+								checked++
+								label := fmt.Sprintf("armed=%v %s feature=%v %s | %s | user=%q binds=%s", armed, kind, feature, auth, gname, user, binds)
+								results[label] = claimed
+								if eligible != claimed || (reason == "") != claimed {
+									t.Errorf("%s\n  claimed=%v  EligibleOnlineRunnerForRun=%v  UnclaimableReason=%q", label, claimed, eligible, reason)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d combinations, three copies agree", checked)
+
+	for label, want := range map[string]bool{
+		// A key scope is as before: an agent with no grant takes it.
+		`armed=true agent feature=false key | no grant | user="" binds=none`: true,
+		// A certificate scope needs the feature and a grant.
+		`armed=true agent feature=false certificate | every scope, deploy | user="" binds=none`: false,
+		`armed=true agent feature=true certificate | no grant | user="" binds=none`:             false,
+		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=none`:  true,
+		`armed=true agent feature=true certificate | this scope, deploy | user="" binds=none`:   true,
+		`armed=true agent feature=true certificate | another scope | user="" binds=none`:        false,
+		// Where the run's login is known, the grant must be for it.
+		`armed=true agent feature=true certificate | this scope, ops | user="deploy" binds=none`:    false,
+		`armed=true agent feature=true certificate | this scope, deploy | user="deploy" binds=none`: true,
+		`armed=true agent feature=true certificate | this scope, ops | user="" binds=none`:          true,
+		// Never the local runner.
+		`armed=true server feature=true certificate | every scope, deploy | user="" binds=none`: false,
+		`armed=true server feature=false key | no grant | user="" binds=none`:                   true,
+		// SC-23: a key binding on a certificate scope is not delivered, so an
+		// agent not flagged for secret injection takes the run; on a key
+		// scope it is material, and the agent is not flagged.
+		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=binding`: true,
+		`armed=true agent feature=true key | every scope, deploy | user="" binds=binding`:         false,
+		// SC-23: so is a connect-as key frozen from the job.
+		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=connect-as`: true,
+		`armed=true agent feature=true key | every scope, deploy | user="" binds=connect-as`:         false,
+		// The injection kill switch does not lift the certificate rule.
+		`armed=false agent feature=false certificate | every scope, deploy | user="" binds=none`: false,
+		`armed=false agent feature=true certificate | every scope, deploy | user="" binds=none`:  true,
+	} {
+		got, ok := results[label]
+		if !ok {
+			t.Errorf("no such case: %s", label)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s: claimed=%v, want %v", label, got, want)
+		}
+	}
+}

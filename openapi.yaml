@@ -712,6 +712,11 @@ paths:
             write); or two entries naming DIFFERENT rows alias to the same
             destination (RA-Q2), which is refused rather than resolved by a silent
             last-wins. The message names the contested CRONOMICON_* key.
+            `certificate_scope_takes_no_key` (v2.5.8 SC-23) — the run's scope
+            logs in with SSH certificates, and the request names an SSH key (a
+            per-run key reference or `sshCredential`): a run there names a login
+            (`sshUser`), never a key. The scope's own key bindings are simply not
+            delivered.
             `key_binding_requires_runner` (KB, LR-47) — a shell job, or its
             script, binds an SSH key and NO registered agent serves the run's
             effective scope (none serves its agency, or the scope is bound and no
@@ -16257,6 +16262,15 @@ components:
         resolveErr:
           type: string
           description: Non-empty when this host could not be resolved (per-host failure, not a silent skip).
+        auth:
+          type: string
+          enum: [certificate]
+          description: |
+            v2.5.8 (SC-22): `certificate` when the run's scope logs in with SSH
+            certificates: the agent makes a per-run key and logs in with the
+            certificate the server signs, and `authKeyEnvVar` is empty. A host
+            reached through a bastion then has `resolveErr` (bastions are
+            removed in 2.6.0). Absent is a key, as before.
 
     # ── Settings ─────────────────────────────────────────────────────────────
     GeneralSettings:

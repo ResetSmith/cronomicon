@@ -70,7 +70,7 @@ func checkBastionInUse(ctx context.Context, database *sql.DB) error {
 }
 
 // KindKeyBindingUnused — jobs or scripts on a scope that logs in with
-// certificates still bind an SSH key (2.5.8 SC-23): the key is not delivered
+// certificates still bind an SSH key, or connect as one (2.5.8 SC-23): the key is not delivered
 // for their runs, which log in with the certificate. One per agency (subject:
 // the agency's id), naming them; filed under the agency. It clears as the
 // bindings are removed or the scope switches back to keys.
@@ -83,7 +83,8 @@ func checkKeyBindingUnused(ctx context.Context, database *sql.DB) error {
 		  JOIN scopes sc ON sc.name = j.scope AND sc.owner_agency = j.owner_agency AND sc.ssh_auth = 'certificate'
 		  LEFT JOIN agencies a ON a.id = j.owner_agency
 		 WHERE j.deleted_at IS NULL
-		   AND (EXISTS (SELECT 1 FROM reference_bindings rb
+		   AND (COALESCE(j.ssh_credential, '') <> ''
+		        OR EXISTS (SELECT 1 FROM reference_bindings rb
 		                 WHERE rb.ref_kind = 'key' AND rb.owner_kind = 'job' AND rb.owner_uid = j.uid)
 		        OR EXISTS (SELECT 1 FROM reference_bindings rb
 		                    WHERE rb.ref_kind = 'key' AND rb.owner_kind = 'script'
@@ -122,8 +123,8 @@ func checkKeyBindingUnused(ctx context.Context, database *sql.DB) error {
 			AgencyID: agency,
 			Subject:  agency,
 			Detail: fmt.Sprintf("%s's jobs %s run on scopes that log in with SSH certificates and still bind an SSH key, "+
-				"by themselves or through their script. The key is not delivered for their runs, which log in with the "+
-				"certificate; remove the binding.", u.name, listed(u.jobs)),
+				"by themselves, through their script, or to connect as. The key is not delivered for their runs, which "+
+				"log in with the certificate; remove the binding.", u.name, listed(u.jobs)),
 		})
 	}
 	return Reconcile(ctx, database, KindKeyBindingUnused, found)

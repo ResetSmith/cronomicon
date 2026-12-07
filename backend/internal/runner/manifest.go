@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -269,9 +270,17 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		//                beat per host — the silent half-application RP-Q1 rejected.
 		//   terraform  — never; it authenticates through its providers, and the
 		//                producers never freeze identity onto it (RP-7).
+		// 2.5.8 SC-23: on a certificate scope connect-as names a login, never a
+		// key: a key frozen from the job is not delivered.
+		certScope, cerr := execspec.RunScopeIsCertificate(r.Context(), s.db, traceID)
+		if cerr != nil {
+			s.log.Error("manifest: read the scope's authentication", "trace_id", traceID, "error", cerr)
+			httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
+			return
+		}
 		if sshUser.String != "" || sshCred.String != "" {
 			keyRef := ""
-			if sshCred.String != "" {
+			if sshCred.String != "" && !certScope {
 				keyRef = envref.KeyReference(sshCred.String)
 			}
 			switch {
@@ -281,11 +290,15 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 				manifestSSHUser, manifestSSHKeyRef = sshUser.String, keyRef
 			}
 		}
+		// 2.5.8 SC-8, SC-22 (b): every host of a certificate scope logs in
+		// with the run's certificate and names no key (certScope, above); one
+		// reached through a bastion fails with the reason, and the other hosts
+		// run.
 		targets = make([]runnerproto.ManifestTarget, 0, len(resolved))
 		for _, t := range resolved {
 			// References only (D1): carry AuthKeyEnvVar as the var NAME, never
 			// resolve it to key bytes.
-			targets = append(targets, runnerproto.ManifestTarget{
+			mt := runnerproto.ManifestTarget{
 				Name:          t.Name,
 				Address:       t.Address,
 				Port:          t.Port,
@@ -293,7 +306,16 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 				Via:           t.Via,
 				AuthKeyEnvVar: t.AuthKeyEnvVar,
 				ResolveErr:    t.ResolveErr,
-			})
+			}
+			if certScope {
+				mt.Auth, mt.AuthKeyEnvVar = "certificate", ""
+				if strings.TrimSpace(t.Via) != "" && mt.ResolveErr == "" {
+					mt.ResolveErr = fmt.Sprintf("host %s is reached through the bastion %s, which is never offered a certificate "+
+						"(bastions are removed in 2.6.0): move the host to a scope that logs in with keys, or place an agent inside its network",
+						t.Name, t.Via)
+				}
+			}
+			targets = append(targets, mt)
 		}
 	}
 
@@ -758,11 +780,32 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	if scriptUID.String != "" {
 		owners = append(owners, runref.Owner{Kind: "script", Name: scriptRef, UID: scriptUID.String})
 	}
+	// 2.5.8 SC-23: on a scope that logs in with certificates a declared key
+	// binding is not delivered (nor recorded as used, nor masked: it is not
+	// handed over). execspec.RunScopeIsCertificateSQL is the claim's same
+	// question, so the claim asks nothing of a runner for it either.
+	certScope := false
+	if runID != "" {
+		c, err := execspec.RunScopeIsCertificate(ctx, s.db, runID)
+		if err != nil {
+			return nil, fmt.Errorf("read the scope's authentication: %w", err)
+		}
+		certScope = c
+	}
 	sets := make([][]runref.Binding, 0, len(owners)+1)
 	for _, o := range owners {
 		bs, err := runref.ListBindings(ctx, s.db, o)
 		if err != nil {
 			return nil, fmt.Errorf("load bindings: %w", err)
+		}
+		if certScope {
+			kept := bs[:0:0]
+			for _, b := range bs {
+				if b.Kind != runref.KindKey {
+					kept = append(kept, b)
+				}
+			}
+			bs = kept
 		}
 		sets = append(sets, bs)
 	}
@@ -787,7 +830,7 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	// missing-label error, injectsSecret arming (M5) and lockstep redaction. This
 	// is the SHARED collect pass (manifest injection + ingest redaction), so the
 	// redactor sees the delivered material too.
-	if sshCred.String != "" {
+	if sshCred.String != "" && !certScope {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindKey, Name: sshCred.String, Origin: runref.OriginConnectAs}})
 	}
 	seen := map[string]bool{}

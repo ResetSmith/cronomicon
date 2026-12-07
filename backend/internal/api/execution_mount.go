@@ -1355,6 +1355,26 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 	// fields could only no-op there. The credential must exist NOW (fail fast
 	// for the operator in the dialog); dispatch re-resolves the label and fails
 	// the run loudly if it vanishes in between (CA-3).
+	// 2.5.8 SC-23 — on a scope that logs in with SSH certificates a run names
+	// a login, never a key: a per-run key reference or a connect-as key is
+	// refused (the scope's bound keys are simply not delivered).
+	if cert, cerr := execspec.ScopeIsCertificate(r.Context(), s.db, runAgency, scope); cerr != nil {
+		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	} else if cert {
+		names := strings.TrimSpace(body.SSHCredential) != ""
+		for _, b := range runRefs {
+			if b.Kind == runref.KindKey {
+				names = true
+			}
+		}
+		if names {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "certificate_scope_takes_no_key",
+				"scope "+scope+" logs in with SSH certificates: a run names a login (connect as), never an SSH key")
+			return
+		}
+	}
+
 	body.SSHUser = strings.TrimSpace(body.SSHUser)
 	body.SSHCredential = strings.TrimSpace(body.SSHCredential)
 	if body.SSHUser != "" || body.SSHCredential != "" {
