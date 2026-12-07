@@ -58,6 +58,8 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   // 2.5.8 SC-7: the agency's SSH certificate issuer could not sign. The link
   // becomes Settings → SSH certificates when that screen exists (SC6).
   agency_ssh_issuer_failing: { title: "An agency's SSH certificate issuer cannot sign", to: "/settings", toLabel: "Settings" },
+  // 2.5.8 SC-3: a built-in CA's private key while backups are not encrypted.
+  ssh_ca_in_plain_backups: { title: "An agency's SSH CA is in unencrypted backups", to: "/settings?tab=backups", toLabel: "Backups" },
   global_script_job: { get title() { return `A job is built on a script of ${globalAgencyName()}'s repository`; }, to: "/jobs", toLabel: "Jobs" },
   global_schedule_bound: { get title() { return `A job or workflow is bound to a schedule of ${globalAgencyName()}'s`; }, to: "/schedules", toLabel: "Schedules" },
   schedule_entry_no_owner: { title: "A schedule entry with no owner no longer fires", to: "/schedules", toLabel: "Schedules" },

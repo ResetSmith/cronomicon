@@ -203,6 +203,11 @@ func run() error {
 			return err
 		}
 		logger.Info("new installation: the built-in agency is named " + settings.NewInstallationAgencyName)
+		// 2.5.8 SC-18: certificates are on for a new installation (an upgraded
+		// one starts with them off).
+		if err := settings.EnableSSHCertificatesOnNewInstallation(context.Background(), pool); err != nil {
+			return err
+		}
 	}
 
 	// The "why can't this run be claimed" explainers apply the claim query's
@@ -428,6 +433,7 @@ func run() error {
 			p.RunnerPlacementHistoryDays = ac.RetentionDays.RunnerPlacementHistory
 			p.HostKeyLedgerDays = ac.RetentionDays.HostKeyLedger
 			p.SecretUsesDays = ac.RetentionDays.SecretUses
+			p.CertIssuancesDays = ac.RetentionDays.CertIssuances
 			// Resolved per sweep too: the operator can re-point the log dir, and
 			// the reaper must sweep the tree that is actually being written to.
 			p.LogDir = settings.ResolveLogDir(ctx, pool)

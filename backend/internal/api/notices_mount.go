@@ -66,6 +66,10 @@ func (s *Server) mountNotices(mux *http.ServeMux) {
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckSSHIssuers(ctx, s.db)
 	})
+	// 2.5.8 SC-3: a built-in CA's private key while backups are not encrypted.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckSSHCAPlainBackups(ctx, s.db)
+	})
 	mux.Handle("GET /api/v1/notices", s.auth.RequireSession(http.HandlerFunc(s.handleListNotices)))
 	// The outer gate is "configureApp held somewhere" — the floor every write
 	// route has, so a session that administers nothing is refused outright

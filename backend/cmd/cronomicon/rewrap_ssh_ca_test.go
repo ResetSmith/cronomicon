@@ -28,6 +28,9 @@ func TestRewrapCarriesBuiltinSSHCAs(t *testing.T) {
 	if _, err := pool.Exec(`INSERT INTO agencies(id, name, created_at) VALUES('ag-ca', 'CA', 't')`); err != nil {
 		t.Fatal(err)
 	}
+	if err := settings.EnableSSHCertificatesOnNewInstallation(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
 	ca, err := settings.CreateBuiltinSSHCA(ctx, pool, cfgV1, "ag-ca",
 		settings.BuiltinSSHCAInput{Slot: sshca.SlotActive, AcknowledgeCustody: true}, "alice")
 	if err != nil {
@@ -76,7 +79,8 @@ func TestRewrapCarriesBuiltinSSHCAs(t *testing.T) {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := ssh.NewPublicKey(priv.Public())
 	cert, _, err := settings.IssueSSHCertificate(ctx, pool, cfgV2, "ag-ca", sshca.SlotActive, sshca.Request{
-		PublicKey: pub, KeyID: "crn:t:r:j", Principals: []string{"deploy"}, ValidBefore: time.Now().Add(time.Minute)})
+		PublicKey: pub, KeyID: "crn:t:r:j", Principals: []string{"deploy"}, ValidBefore: time.Now().Add(time.Minute)},
+		settings.SSHIssuanceFor{Purpose: settings.SSHIssuanceRun})
 	if err != nil {
 		t.Fatalf("sign under v2: %v", err)
 	}

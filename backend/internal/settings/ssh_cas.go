@@ -216,6 +216,9 @@ func CreateBuiltinSSHCA(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err := sshSlotFree(ctx, database, agency, in.Slot); err != nil {
 		return nil, err
 	}
+	if err := requireSSHCertificatesForFirstIssuer(ctx, database, database, agency, in.Slot); err != nil {
+		return nil, err
+	}
 
 	der, pub, err := builtin.Generate(alg)
 	if err != nil {
@@ -241,6 +244,9 @@ func CreateBuiltinSSHCA(ctx context.Context, database *sql.DB, cfg *config.Confi
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := sshSlotFree(ctx, tx, agency, in.Slot); err != nil {
+		return nil, err
+	}
+	if err := requireSSHCertificatesForFirstIssuer(ctx, tx, database, agency, in.Slot); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -343,7 +349,7 @@ func buildSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, s
 	if err != nil {
 		return nil, err
 	}
-	c := sshca.Config{Agency: sl.AgencyID, Slot: sl.Slot, Settings: sl.Settings, CA: ca}
+	c := sshca.Config{Agency: sl.AgencyID, Slot: sl.Slot, Settings: sl.Settings, CA: ca, SerialTaken: sshSerialTaken(database)}
 	if sl.Issuer == sshca.KindBuiltin {
 		if ct == nil {
 			return nil, errors.New("its CA's private key is gone")
@@ -376,8 +382,9 @@ func buildSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, s
 // and the CA the slot records (SC-6) before anyone sees it. A failure that is
 // the issuer's, not the request's, raises agency_ssh_issuer_failing (SC-7);
 // a signature that passes clears it. r.ValidBefore is capped by the agency's
-// maximum validity; the certificate returned says what was signed.
-func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Config, agency, slot string, r sshca.Request) (sshca.Certificate, *SSHIssuerSlot, error) {
+// maximum validity; the certificate returned says what was signed, and its
+// ledger row (SC-11, f says what it is for) is written before it is returned.
+func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Config, agency, slot string, r sshca.Request, f SSHIssuanceFor) (sshca.Certificate, *SSHIssuerSlot, error) {
 	now := time.Now()
 	if err := r.Validate(now); err != nil {
 		return sshca.Certificate{}, nil, err
@@ -418,6 +425,11 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 		return fail(err)
 	}
 	forgetSSHIssuerFailure(agency, slot)
+	// Recorded before it is handed out: a certificate the ledger does not
+	// hold is not given to anyone (SC-11).
+	if err := recordSSHIssuance(ctx, database, sl, recorded, cert, f); err != nil {
+		return sshca.Certificate{}, sl, err
+	}
 	return cert, sl, nil
 }
 

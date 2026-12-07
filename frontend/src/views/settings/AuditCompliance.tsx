@@ -26,6 +26,7 @@ const DEFAULT_DAYS: RetentionDays = {
   archivedLogFiles: 0,
   hostKeyLedger: 365,
   secretUses: 365,
+  certIssuances: 365,
 };
 
 // Ordered runs → audit → disk, which is roughly increasing blast radius.
@@ -79,6 +80,11 @@ const RETENTION_FIELDS: { k: keyof RetentionDays; label: string; hint: string }[
     k: "secretUses",
     label: "Secret Use Records",
     hint: "How long the record of which runs used which stored secret and SSH key is kept: what each agency's Usage view and secrets report show. Its own window, so an agency can review who used a secret long after the runs themselves are gone.",
+  },
+  {
+    k: "certIssuances",
+    label: "SSH Certificate Records",
+    hint: "How long the record of each SSH certificate an agency's CA signed is kept: for which run, runner and login, and whether it was revoked. A certificate that has not expired is never pruned, whatever this is set to.",
   },
 ];
 
@@ -138,7 +144,7 @@ function RetentionCard({ canWrite }: { canWrite: boolean }) {
   );
 }
 
-type EventType = "executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys";
+type EventType = "executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys" | "sshCertificates";
 
 const EVENT_TYPES: { k: EventType; l: string }[] = [
   { k: "executions", l: "Executions" },
@@ -147,6 +153,7 @@ const EVENT_TYPES: { k: EventType; l: string }[] = [
   { k: "authEvents", l: "Auth Events" },
   { k: "schedulePushes", l: "Schedule Pushes" },
   { k: "hostKeys", l: "Runner Host Keys" },
+  { k: "sshCertificates", l: "SSH Certificates" },
 ];
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);

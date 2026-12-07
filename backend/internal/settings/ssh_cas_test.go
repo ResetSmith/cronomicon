@@ -1,12 +1,15 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +39,12 @@ func newSSHCAFix(t *testing.T) *sshCAFix {
 			t.Fatal(err)
 		}
 	}
+	// A migrated database is an upgraded installation: certificates off
+	// (SC-18). The fixtures turn them on; TestSC3_OffStopsOnlyTheFirstIssuer
+	// holds what off does.
+	if err := EnableSSHCertificatesOnNewInstallation(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
@@ -58,6 +67,9 @@ func sshRequest(t *testing.T) sshca.Request {
 	return sshca.Request{PublicKey: pub, KeyID: "crn:trace:runner:job", Principals: []string{"deploy"},
 		ValidBefore: time.Now().Add(10 * time.Minute)}
 }
+
+// runFor is a run's issuance, for the ledger row a signature writes.
+var runFor = SSHIssuanceFor{Purpose: SSHIssuanceRun, TraceID: "trace-1", RunnerID: "runner-1", RunnerName: "r1"}
 
 func (f *sshCAFix) openNotices(t *testing.T, agency string) []string {
 	t.Helper()
@@ -182,7 +194,7 @@ func TestSC1_IssueSignsWithTheSlotsCA(t *testing.T) {
 	next := f.create(t, "ag-a", sshca.SlotNext, "ecdsa-p256")
 	for slot, ca := range map[string]*SSHCA{sshca.SlotActive: active, sshca.SlotNext: next} {
 		r := sshRequest(t)
-		cert, sl, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", slot, r)
+		cert, sl, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", slot, r, runFor)
 		if err != nil {
 			t.Fatalf("%s: %v", slot, err)
 		}
@@ -206,7 +218,7 @@ func TestSC1_IssueSignsWithTheSlotsCA(t *testing.T) {
 			r := sshRequest(t)
 			r.ValidBefore = time.Now().Add(48 * time.Hour)
 			before := time.Now()
-			cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", slot, r)
+			cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", slot, r, runFor)
 			if err != nil {
 				t.Fatalf("%s, %ds: %v", slot, c.secs, err)
 			}
@@ -216,7 +228,7 @@ func TestSC1_IssueSignsWithTheSlotsCA(t *testing.T) {
 			}
 		}
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-b", sshca.SlotActive, sshRequest(t)); !errors.Is(err, ErrNoSSHIssuer) {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-b", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, ErrNoSSHIssuer) {
 		t.Errorf("an agency with no issuer: %v", err)
 	}
 }
@@ -238,7 +250,7 @@ func TestSC1_AFailingIssuerIsNoticedAndNeverReplaced(t *testing.T) {
 	if _, err := f.pool.ExecContext(f.ctx, `UPDATE agency_ssh_cas SET ciphertext = ? WHERE id = ?`, bad, ca.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); !errors.Is(err, sshca.ErrIssuerUnusable) {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, sshca.ErrIssuerUnusable) {
 		t.Fatalf("a CA that does not open: %v", err)
 	}
 	if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
@@ -259,14 +271,14 @@ func TestSC1_AFailingIssuerIsNoticedAndNeverReplaced(t *testing.T) {
 	// A bad request is the caller's, not the issuer's: nothing changes.
 	r := sshRequest(t)
 	r.Principals = nil
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-b", sshca.SlotActive, r); !errors.Is(err, sshca.ErrInvalidRequest) {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-b", sshca.SlotActive, r, runFor); !errors.Is(err, sshca.ErrInvalidRequest) {
 		t.Errorf("no principals: %v", err)
 	}
 
 	if _, err := f.pool.ExecContext(f.ctx, `UPDATE agency_ssh_cas SET ciphertext = ? WHERE id = ?`, good, ca.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); err != nil {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); err != nil {
 		t.Fatalf("restored: %v", err)
 	}
 	if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
@@ -287,7 +299,7 @@ func TestSC1_AFailingIssuerIsNoticedAndNeverReplaced(t *testing.T) {
 		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(otherPub))), ca.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); !errors.Is(err, sshca.ErrIssuerUnusable) {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, sshca.ErrIssuerUnusable) {
 		t.Errorf("a mismatched CA: %v", err)
 	}
 	// A slot that is gone takes its notice with it.
@@ -358,7 +370,7 @@ func TestSC1_ACancelledCallerRaisesNoNotice(t *testing.T) {
 	f.create(t, "ag-a", sshca.SlotActive, "")
 	ctx, cancel := context.WithCancel(f.ctx)
 	cancel()
-	if _, _, err := IssueSSHCertificate(ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); err == nil {
+	if _, _, err := IssueSSHCertificate(ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); err == nil {
 		t.Fatal("signed under a cancelled context")
 	}
 	if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
@@ -388,5 +400,148 @@ func TestSC1_ANamedCAStaysMatched(t *testing.T) {
 	}
 	if _, err := f.pool.ExecContext(f.ctx, `UPDATE agency_ssh_cas SET state = 'retired', retired_at = 't' WHERE id = ?`, ca.ID); err != nil {
 		t.Errorf("retiring a CA no slot names: %v", err)
+	}
+}
+
+// SC-11: every certificate is in the ledger before it is handed out, as it
+// was signed; nothing is recorded for one that fails SC-6's check; a serial
+// the ledger holds is one the built-in issuer draws again (SC-6).
+func TestSC3_TheLedgerRecordsWhatWasSigned(t *testing.T) {
+	f := newSSHCAFix(t)
+	ca := f.create(t, "ag-a", sshca.SlotActive, "")
+	r := sshRequest(t)
+	r.Extensions = []string{sshca.ExtPermitPTY}
+	r.CriticalOptions = map[string]string{sshca.OptSourceAddress: "10.0.0.0/8,192.0.2.1/32"}
+	cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, r,
+		SSHIssuanceFor{Purpose: SSHIssuanceRun, TraceID: "tr-9", RunnerID: "run-1", RunnerName: "agent-1", JobUID: "job-u", JobName: "deploy", ScopeID: "sc-1", ScopeName: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serial, fp, keyID, principals, ext, sources, purpose, trace, job, scope string
+	var store sql.NullString
+	if err := f.pool.QueryRowContext(f.ctx, `SELECT serial, ca_fingerprint, key_id, principals, extensions, source_addresses, purpose, trace_id, job_name, scope_name, store_serial
+		FROM ssh_cert_issuances WHERE agency_id = 'ag-a'`).Scan(&serial, &fp, &keyID, &principals, &ext, &sources, &purpose, &trace, &job, &scope, &store); err != nil {
+		t.Fatal(err)
+	}
+	if serial != strconv.FormatUint(cert.Cert.Serial, 10) || fp != ca.Fingerprint || keyID != r.KeyID || principals != `["deploy"]` ||
+		ext != `["permit-pty"]` || sources != `["10.0.0.0/8","192.0.2.1/32"]` || purpose != "run" || trace != "tr-9" ||
+		job != "deploy" || scope != "web" || store.Valid {
+		t.Errorf("ledger row: %s %s %s %s %s %s %s %s %s %s %v", serial, fp, keyID, principals, ext, sources, purpose, trace, job, scope, store)
+	}
+
+	// A request no issuer may sign records nothing.
+	bad := sshRequest(t)
+	bad.KeyID = ""
+	_, _, _ = IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, bad, runFor)
+	var n int
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM ssh_cert_issuances`).Scan(&n)
+	if n != 1 {
+		t.Errorf("%d ledger rows, want 1", n)
+	}
+
+	taken := sshSerialTaken(f.pool)
+	if ok, err := taken(f.ctx, cert.Cert.Serial); err != nil || !ok {
+		t.Errorf("an issued serial is not taken: %v %v", ok, err)
+	}
+	if ok, _ := taken(f.ctx, cert.Cert.Serial+1); ok {
+		t.Error("an unissued serial is taken")
+	}
+}
+
+// SC-18: off stops an agency's first issuer, of either kind, and nothing a
+// switched agency needs: its next slot and saving its slot again go on.
+func TestSC3_OffStopsOnlyTheFirstIssuer(t *testing.T) {
+	f := newSSHCAFix(t)
+	f.create(t, "ag-a", sshca.SlotActive, "")
+	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, false, "root", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := SSHCertificatesEnabled(f.ctx, f.pool); on {
+		t.Fatal("still on")
+	}
+	if _, err := CreateBuiltinSSHCA(f.ctx, f.pool, f.cfg, "ag-b", BuiltinSSHCAInput{Slot: sshca.SlotActive, AcknowledgeCustody: true}, "alice"); !errors.Is(err, ErrSSHCertificatesOff) {
+		t.Errorf("ag-b's first issuer while off: %v", err)
+	}
+	if _, err := CreateBuiltinSSHCA(f.ctx, f.pool, f.cfg, "ag-a", BuiltinSSHCAInput{Slot: sshca.SlotNext, AcknowledgeCustody: true}, "alice"); err != nil {
+		t.Errorf("ag-a's next while off: %v", err)
+	}
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); err != nil {
+		t.Errorf("signing while off: %v", err)
+	}
+	var n int
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM change_log WHERE action = 'ssh-certificates-off'`).Scan(&n)
+	if n != 1 {
+		t.Errorf("%d change-log rows for turning it off", n)
+	}
+	// A new installation's own start writes it on; an existing value stays.
+	if err := EnableSSHCertificatesOnNewInstallation(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := SSHCertificatesEnabled(f.ctx, f.pool); on {
+		t.Error("the new-installation step overwrote a stored value")
+	}
+}
+
+// SC-11: the ledger is an audit export type, each row its agency's.
+func TestSC3_TheLedgerExports(t *testing.T) {
+	f := newSSHCAFix(t)
+	f.create(t, "ag-a", sshca.SlotActive, "")
+	cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := func(scope ExportScope) []AuditRow {
+		var buf bytes.Buffer
+		if err := ExportAudit(f.ctx, f.pool, &buf, "", "", []string{"sshCertificates"}, "json", scope); err != nil {
+			t.Fatal(err)
+		}
+		var rows []AuditRow
+		if err := json.Unmarshal(buf.Bytes(), &rows); err != nil {
+			t.Fatalf("%v: %s", err, buf.String())
+		}
+		return rows
+	}
+	rows := export(ExportScope{All: true})
+	if len(rows) != 1 || rows[0].Category != "sshCertificates" || rows[0].Action != "run" || rows[0].Agency != "ag-a" ||
+		rows[0].Target != "runner:r1" || !strings.Contains(rows[0].Details, "serial="+strconv.FormatUint(cert.Cert.Serial, 10)) {
+		t.Errorf("rows %+v", rows)
+	}
+	if rows := export(ExportScope{Agencies: []string{"ag-b"}}); len(rows) != 0 {
+		t.Errorf("ag-b's export holds ag-a's certificate: %+v", rows)
+	}
+}
+
+// SC-3: the plain-backups notice stands while a built-in CA's key is held
+// and backups are not encrypted, under the administration, one per agency.
+func TestSC3_APlainBackupNoticeForABuiltinCA(t *testing.T) {
+	f := newSSHCAFix(t)
+	f.create(t, "ag-a", sshca.SlotActive, "")
+	f.create(t, "ag-a", sshca.SlotNext, "ecdsa-p256")
+	open := func() []string {
+		t.Helper()
+		if err := CheckSSHCAPlainBackups(f.ctx, f.pool); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := f.pool.QueryContext(f.ctx, `SELECT agency_id || '/' || subject FROM notices WHERE kind = ? AND resolved_at IS NULL`, KindSSHCAInPlainBackups)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var s string
+			_ = rows.Scan(&s)
+			out = append(out, s)
+		}
+		return out
+	}
+	if got := open(); len(got) != 1 || got[0] != "global/ag-a" {
+		t.Fatalf("notices %v", got)
+	}
+	if _, err := f.pool.ExecContext(f.ctx, `INSERT INTO settings(key, value, last_modified_by, last_modified_at) VALUES ('backup.recipients', '["age1example"]', 't', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); len(got) != 0 {
+		t.Errorf("encrypted backups, still noticed: %v", got)
 	}
 }

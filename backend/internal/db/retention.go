@@ -60,6 +60,9 @@ type RetentionPolicy struct {
 	// SecretUsesDays bounds the record of which runs used which secret and key
 	// (2.5.1 SG2.1).
 	SecretUsesDays int
+	// CertIssuancesDays bounds the SSH certificate issuance ledger (2.5.8
+	// SC-11). An unexpired certificate's row is never pruned.
+	CertIssuancesDays int
 	// PurgeDefinition hard-deletes one binned definition, wired to the API's
 	// purgeDefinition so the reaper and the manual "Purge now" button cannot
 	// disagree about what permanent deletion means (trigger cascades, the entity
@@ -325,6 +328,21 @@ func runSweep(ctx context.Context, pool *sql.DB, p RetentionPolicy, log *slog.Lo
 	// retired key trusted in that runner's file for good. That holds only while
 	// the runner exists — a deregistered runner never polls again under that id,
 	// so its unsent removals are history like the rest.
+	// 2.5.8 SC-11: the issuance ledger, by age, and never a certificate that
+	// is still valid (a revoke stamps its row, SC-15).
+	if p.CertIssuancesDays > 0 {
+		now := nowUTC()
+		cutoff := now.AddDate(0, 0, -p.CertIssuancesDays).Format(time.RFC3339)
+		res, err := pool.ExecContext(ctx, `DELETE FROM ssh_cert_issuances WHERE at < ? AND valid_before < ?`,
+			cutoff, now.Format(time.RFC3339))
+		if err != nil {
+			return fmt.Errorf("prune ssh_cert_issuances: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			log.Info("retention pruned rows", "table", "ssh_cert_issuances", "deleted", n, "cutoff", cutoff)
+		}
+	}
+
 	if p.HostKeyLedgerDays > 0 {
 		cutoff := nowUTC().AddDate(0, 0, -p.HostKeyLedgerDays).Format(time.RFC3339)
 		res, err := pool.ExecContext(ctx, `

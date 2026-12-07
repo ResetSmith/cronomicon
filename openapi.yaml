@@ -3031,11 +3031,19 @@ paths:
             folds in `host=… hostName=… scope=… keyType=… fingerprint=… source=…
             replaced=… batch=…`; `status` on an approval is `in-force` or
             `superseded` as of the export.
+
+            **`sshCertificates` returns the SSH certificate issuance ledger**
+            (v2.5.8 SC-11) — one row per certificate an agency's CA signed. The
+            action is its purpose (`run`, `renewal`, `test`), the target
+            `runner:<name>`, `traceId` the run's; `details` folds in `issuer=…
+            slot=… ca=… serial=… storeSerial=… keyId=… principals=… extensions=…
+            sourceAddresses=… validAfter=… validBefore=… job=… scope=… test=…
+            revokedBy=…`; `status` is `revoked` when a revoke stamped it.
           schema:
             type: array
             items:
               type: string
-              enum: [executions, activity, configChanges, authEvents, schedulePushes, hostKeys]
+              enum: [executions, activity, configChanges, authEvents, schedulePushes, hostKeys, sshCertificates]
           explode: false
         - name: format
           in: query
@@ -8661,6 +8669,176 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
 
+  /agencies/{agencyId}/ssh-ca:
+    get:
+      tags: [Agencies]
+      operationId: getAgencySSHCA
+      summary: An agency's SSH certificate issuers and CAs (v2.5.8)
+      description: |
+        Each agency picks who signs its runs' SSH certificates (SC-1, O6): a
+        Cronomicon-managed CA, or its own Vault / OpenBao, in an issuer row per
+        slot (`active`, and `next` during a rotation or a change of issuer).
+        No active issuer means certificates are off for the agency. `cas`
+        lists every CA key its hosts may trust (active, next, retired); a
+        private key is never returned. `enabled` is the installation's switch
+        (SC-18). `configureApp` on the agency; the built-in agency is 422
+        `no_installation_ca`.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }]
+      responses:
+        '200':
+          description: The agency's issuers and CAs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencySSHCAState' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /agencies/{agencyId}/ssh-ca/builtin:
+    post:
+      tags: [Agencies]
+      operationId: createBuiltinSSHCA
+      summary: Make a Cronomicon-managed SSH CA in a slot (v2.5.8)
+      description: |
+        Makes a CA key pair in the app (ed25519 by default; ECDSA P-256 for
+        hosts in FIPS mode and old targets; RSA for a policy that requires it,
+        SC-4); its private key is sealed in its row and never revealed or
+        exported (SC-3). The `active` slot is created with the default maximum
+        validity (one hour); `next` needs an `active` one. While backups are
+        not encrypted, `acknowledgeCustody` must be true (422
+        `acknowledgement_required`): a backup and the KEK together sign as the
+        agency. An agency's first issuer is 409 `ssh_certificates_off` while
+        the installation has certificates off (SC-18); a slot that has an
+        issuer is 409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-created`.
+        `configureApp` on the agency. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot]
+              properties:
+                slot: { type: string, enum: [active, next] }
+                algorithm: { type: string, enum: [ed25519, ecdsa-p256, rsa-3072, rsa-4096] }
+                acknowledgeCustody: { type: boolean }
+      responses:
+        '201':
+          description: The CA made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SSHCA' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /agencies/{agencyId}/ssh-ca/store/test:
+    post:
+      tags: [Agencies]
+      operationId: testStoreSSHIssuer
+      summary: Test signing with a Vault / OpenBao SSH engine (v2.5.8)
+      description: |
+        Needs the agency's own HashiCorp Vault / OpenBao connection (422
+        `issuer_needs_own_vault` otherwise, O7, O8). Reads the mount's CA
+        public key and signs twice for `principal` for the agency's maximum
+        validity: a shell run's request (no extensions) and an Ansible run's
+        (`permit-pty`). Every refusal, and every answer wider than asked, is a
+        finding in words with its fix (`max_ttl`, `allow_user_key_ids`,
+        `allowed_users`, `allowed_extensions`, `default_extensions`,
+        `algorithm_signer`, …). Nothing is written; the certificates are
+        thrown away. `replacesCA` says that saving would change the CA the
+        slot records. `configureApp` on the agency. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StoreSSHIssuerInput' }
+      responses:
+        '200':
+          description: What Test signing found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SSHIssuerTest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /agencies/{agencyId}/ssh-ca/store:
+    put:
+      tags: [Agencies]
+      operationId: saveStoreSSHIssuer
+      summary: Save a Vault / OpenBao SSH issuer in a slot (v2.5.8)
+      description: |
+        Runs Test signing and saves only when it passes (422
+        `issuer_test_failed`, with `findings`): the CA public key it read is
+        recorded, and every certificate is judged against it (SC-6). Saving a
+        slot again with another CA than it records needs `replaceCA` (409
+        `ssh_ca_change_unconfirmed`): hosts that trust only the recorded CA
+        refuse what the new one signs, and the way that keeps runs working is
+        the next slot and a switch. The next CA is always a second mount. A
+        slot held by the Cronomicon-managed CA is 409 `ssh_issuer_slot_taken`;
+        an agency's first issuer is 409 `ssh_certificates_off` while the
+        installation has certificates off. Logged as `ssh-issuer-saved`.
+        `configureApp` on the agency. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StoreSSHIssuerInput' }
+      responses:
+        '200':
+          description: The test and the saved slot.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  test: { $ref: '#/components/schemas/SSHIssuerTest' }
+                  issuer: { $ref: '#/components/schemas/SSHIssuer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /agencies/{agencyId}/ssh-ca/max-validity:
+    put:
+      tags: [Agencies]
+      operationId: setSSHMaxValidity
+      summary: Set an agency's maximum certificate validity (v2.5.8)
+      description: |
+        From 300 seconds (5 minutes) to 86400 (24 hours); one hour until set.
+        A run longer than it renews its certificate. Raising it runs Test
+        signing again for each Vault / OpenBao slot at the new maximum, for
+        `principal` (required then): a role whose `max_ttl` is below it
+        refuses the change (422 `issuer_test_failed`, with `findings`). 409
+        `no_ssh_issuer` when the agency has no active issuer. Logged as
+        `ssh-max-validity`. `configureApp` on the agency. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seconds]
+              properties:
+                seconds: { type: integer, minimum: 300, maximum: 86400 }
+                principal: { type: string }
+      responses:
+        '200':
+          description: The maximum set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  maxValiditySeconds: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
   /agencies/{agencyId}/vault/preview:
     post:
       tags: [Agencies]
@@ -13578,6 +13756,13 @@ components:
               CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
               under that agency. It clears when the slot next signs, or when
               the slot is gone.
+            - `ssh_ca_in_plain_backups` — v2.5.8: an agency holds a
+              Cronomicon-managed SSH CA's private key while backups are written
+              unencrypted. A backup and the KEK together would sign as the
+              agency on every host that trusts its CA. Subject: the agency's id.
+              Filed under the built-in agency (backups are a global
+              administrator's). It clears when backups are encrypted, or when the
+              agency's built-in CAs are retired and their keys wiped.
 
             Later releases add kinds; a client should show one it does not know
             by its `detail`.
@@ -13588,6 +13773,69 @@ components:
         firstSeenAt: { type: string, format: date-time }
         lastSeenAt: { type: string, format: date-time, description: When a check last found the condition. }
 
+    AgencySSHCAState:
+      type: object
+      description: An agency's SSH certificate issuers and CAs (v2.5.8 SC-1 to SC-6).
+      properties:
+        agencyId: { type: string }
+        enabled: { type: boolean, description: "The installation's switch (SC-18): off stops an agency's first issuer and a scope's switch to certificates." }
+        backupsEncrypted: { type: boolean, description: Whether backups are encrypted; a Cronomicon-managed CA made while they are not needs the custody acknowledgement. }
+        ownHashicorpStore: { type: boolean, description: Whether the agency has its own HashiCorp Vault / OpenBao connection, which the Vault / OpenBao issuer needs. }
+        maxValiditySeconds: { type: integer, description: "The agency's maximum validity, on its active issuer; absent with none." }
+        maxValidityBoundsSec: { type: array, items: { type: integer }, description: The bounds a maximum validity may take, in seconds. }
+        builtinAlgorithms: { type: array, items: { type: string } }
+        issuers: { type: array, items: { $ref: '#/components/schemas/SSHIssuer' } }
+        cas: { type: array, items: { $ref: '#/components/schemas/SSHCA' } }
+    SSHIssuer:
+      type: object
+      description: One of an agency's issuer rows (a slot).
+      properties:
+        agencyId: { type: string }
+        slot: { type: string, enum: [active, next] }
+        issuer: { type: string, enum: [builtin, hashicorp] }
+        caId: { type: string }
+        settings: { type: object, additionalProperties: { type: string }, description: "A Vault / OpenBao issuer's `mount` and `role`; empty for the Cronomicon-managed CA." }
+        maxValiditySeconds: { type: integer, description: The agency's maximum validity, on the active row. }
+        createdBy: { type: string }
+        createdAt: { type: string }
+        lastModifiedBy: { type: string }
+        lastModifiedAt: { type: string }
+    SSHCA:
+      type: object
+      description: One CA key an agency's hosts may trust. Its private key is never part of it.
+      properties:
+        id: { type: string }
+        agencyId: { type: string }
+        issuer: { type: string, enum: [builtin, hashicorp] }
+        state: { type: string, enum: [active, next, retired] }
+        algorithm: { type: string, description: "`ed25519`, `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521` or `rsa-<bits>`." }
+        publicKey: { type: string, description: The CA's public key in the form `TrustedUserCAKeys` reads. }
+        fingerprint: { type: string }
+        createdBy: { type: string }
+        createdAt: { type: string }
+        retiredBy: { type: string }
+        retiredAt: { type: string }
+        keyWipedAt: { type: string }
+    StoreSSHIssuerInput:
+      type: object
+      required: [slot, mount, role, principal]
+      properties:
+        slot: { type: string, enum: [active, next] }
+        mount: { type: string, description: "The SSH secrets engine's mount path, e.g. `ssh-agency`." }
+        role: { type: string }
+        principal: { type: string, description: A login name the role allows, for Test signing to ask a certificate for. }
+        replaceCA: { type: boolean, description: Confirms that the slot is to record another CA than it does now. }
+    SSHIssuerTest:
+      type: object
+      description: What Test signing found.
+      properties:
+        ok: { type: boolean }
+        findings: { type: array, items: { type: string }, description: Each thing that would fail a run, in words with its fix. }
+        publicKey: { type: string }
+        fingerprint: { type: string }
+        algorithm: { type: string }
+        perRunKey: { type: string, description: "The key type a run makes under this CA (`ed25519`, `ecdsa-p256`, `rsa-3072`)." }
+        replacesCA: { type: boolean, description: The slot records another CA now; saving needs `replaceCA`. }
     RetiredRunnerPin:
       type: object
       description: A runner-tag pin that could not be turned into a scope binding.
@@ -15831,6 +16079,17 @@ components:
                 the list as it is; an empty list empties it.
 
                 Not in force while `gitAllowedHostsEnforced` is false (v2.5.6).
+            sshCertificatesEnabled:
+              type: boolean
+              description: |
+                v2.5.8 (SC-18) — whether agencies may use SSH certificates. Off
+                on an installation upgraded to 2.5.8, on for a new one. Off
+                stops an agency's FIRST issuer and a scope's switch to
+                certificates, and nothing else: an agency already signing goes
+                on signing, renewing, rotating and granting, since nothing falls
+                back to a key. A change is its own change-log row
+                (`ssh-certificates-on` / `-off`). Always present when read;
+                omitted on a write, it is left as it is.
             gitAllowedHostsEnforced:
               type: boolean
               description: |
@@ -16017,15 +16276,16 @@ components:
             retentionDays:
               type: object
               description: |
-                The thirteen retention knobs (A4 defaults shown): five row windows
+                The fourteen retention knobs (A4 defaults shown): five row windows
                 (`runs`, `activity`, `workflowRuns`, `changeLog`,
                 `schedulePushes`), two on-disk file windows (`logFiles`,
                 `auditLogFiles`), the two RH windows (`recycleBin`,
                 `definitionRevisions`), the DR-7 window
                 (`runnerPlacementHistory`), the S3 archive window
                 (`archivedLogFiles`, SL-4), and the host-key history window
-                (`hostKeyLedger`, SB), and the secret-use window (`secretUses`,
-                v2.5.1). `0` on any of them means keep forever. This blob
+                (`hostKeyLedger`, SB), the secret-use window (`secretUses`,
+                v2.5.1), and the SSH certificate ledger's window (`certIssuances`,
+                v2.5.8). `0` on any of them means keep forever. This blob
                 is authoritative — the `CRONOMICON_RETENTION_*` env vars only seed it
                 on the first boot that finds it unset (LU-2), and a change here
                 applies on the next nightly sweep rather than at the next restart.
@@ -16095,6 +16355,15 @@ components:
                     secrets report read. Its own window, not the runs window: an
                     agency reviews who used a secret long after the runs are
                     pruned.
+                certIssuances:
+                  type: integer
+                  default: 365
+                  description: |
+                    How long the SSH certificate issuance ledger keeps a row
+                    (v2.5.8 SC-11): which certificate an agency's CA signed, for
+                    which run, runner and login, and whether it was revoked. A
+                    certificate that has not expired is never pruned, whatever
+                    this is set to.
                 auditLogFiles:
                   type: integer
                   default: 730

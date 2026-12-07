@@ -5451,6 +5451,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agencies/{agencyId}/ssh-ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An agency's SSH certificate issuers and CAs (v2.5.8)
+         * @description Each agency picks who signs its runs' SSH certificates (SC-1, O6): a
+         *     Cronomicon-managed CA, or its own Vault / OpenBao, in an issuer row per
+         *     slot (`active`, and `next` during a rotation or a change of issuer).
+         *     No active issuer means certificates are off for the agency. `cas`
+         *     lists every CA key its hosts may trust (active, next, retired); a
+         *     private key is never returned. `enabled` is the installation's switch
+         *     (SC-18). `configureApp` on the agency; the built-in agency is 422
+         *     `no_installation_ca`.
+         */
+        get: operations["getAgencySSHCA"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/builtin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a Cronomicon-managed SSH CA in a slot (v2.5.8)
+         * @description Makes a CA key pair in the app (ed25519 by default; ECDSA P-256 for
+         *     hosts in FIPS mode and old targets; RSA for a policy that requires it,
+         *     SC-4); its private key is sealed in its row and never revealed or
+         *     exported (SC-3). The `active` slot is created with the default maximum
+         *     validity (one hour); `next` needs an `active` one. While backups are
+         *     not encrypted, `acknowledgeCustody` must be true (422
+         *     `acknowledgement_required`): a backup and the KEK together sign as the
+         *     agency. An agency's first issuer is 409 `ssh_certificates_off` while
+         *     the installation has certificates off (SC-18); a slot that has an
+         *     issuer is 409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-created`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        post: operations["createBuiltinSSHCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/store/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test signing with a Vault / OpenBao SSH engine (v2.5.8)
+         * @description Needs the agency's own HashiCorp Vault / OpenBao connection (422
+         *     `issuer_needs_own_vault` otherwise, O7, O8). Reads the mount's CA
+         *     public key and signs twice for `principal` for the agency's maximum
+         *     validity: a shell run's request (no extensions) and an Ansible run's
+         *     (`permit-pty`). Every refusal, and every answer wider than asked, is a
+         *     finding in words with its fix (`max_ttl`, `allow_user_key_ids`,
+         *     `allowed_users`, `allowed_extensions`, `default_extensions`,
+         *     `algorithm_signer`, …). Nothing is written; the certificates are
+         *     thrown away. `replacesCA` says that saving would change the CA the
+         *     slot records. `configureApp` on the agency. CSRF required.
+         */
+        post: operations["testStoreSSHIssuer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a Vault / OpenBao SSH issuer in a slot (v2.5.8)
+         * @description Runs Test signing and saves only when it passes (422
+         *     `issuer_test_failed`, with `findings`): the CA public key it read is
+         *     recorded, and every certificate is judged against it (SC-6). Saving a
+         *     slot again with another CA than it records needs `replaceCA` (409
+         *     `ssh_ca_change_unconfirmed`): hosts that trust only the recorded CA
+         *     refuse what the new one signs, and the way that keeps runs working is
+         *     the next slot and a switch. The next CA is always a second mount. A
+         *     slot held by the Cronomicon-managed CA is 409 `ssh_issuer_slot_taken`;
+         *     an agency's first issuer is 409 `ssh_certificates_off` while the
+         *     installation has certificates off. Logged as `ssh-issuer-saved`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        put: operations["saveStoreSSHIssuer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/max-validity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an agency's maximum certificate validity (v2.5.8)
+         * @description From 300 seconds (5 minutes) to 86400 (24 hours); one hour until set.
+         *     A run longer than it renews its certificate. Raising it runs Test
+         *     signing again for each Vault / OpenBao slot at the new maximum, for
+         *     `principal` (required then): a role whose `max_ttl` is below it
+         *     refuses the change (422 `issuer_test_failed`, with `findings`). 409
+         *     `no_ssh_issuer` when the agency has no active issuer. Logged as
+         *     `ssh-max-validity`. `configureApp` on the agency. CSRF required.
+         */
+        put: operations["setSSHMaxValidity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agencies/{agencyId}/vault/preview": {
         parameters: {
             query?: never;
@@ -9188,6 +9330,13 @@ export interface components {
              *       CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
              *       under that agency. It clears when the slot next signs, or when
              *       the slot is gone.
+             *     - `ssh_ca_in_plain_backups` — v2.5.8: an agency holds a
+             *       Cronomicon-managed SSH CA's private key while backups are written
+             *       unencrypted. A backup and the KEK together would sign as the
+             *       agency on every host that trusts its CA. Subject: the agency's id.
+             *       Filed under the built-in agency (backups are a global
+             *       administrator's). It clears when backups are encrypted, or when the
+             *       agency's built-in CAs are retired and their keys wiped.
              *
              *     Later releases add kinds; a client should show one it does not know
              *     by its `detail`.
@@ -9205,6 +9354,85 @@ export interface components {
              * @description When a check last found the condition.
              */
             lastSeenAt: string;
+        };
+        /** @description An agency's SSH certificate issuers and CAs (v2.5.8 SC-1 to SC-6). */
+        AgencySSHCAState: {
+            agencyId?: string;
+            /** @description The installation's switch (SC-18): off stops an agency's first issuer and a scope's switch to certificates. */
+            enabled?: boolean;
+            /** @description Whether backups are encrypted; a Cronomicon-managed CA made while they are not needs the custody acknowledgement. */
+            backupsEncrypted?: boolean;
+            /** @description Whether the agency has its own HashiCorp Vault / OpenBao connection */
+            ownHashicorpStore?: boolean;
+            /** @description The agency's maximum validity, on its active issuer; absent with none. */
+            maxValiditySeconds?: number;
+            /** @description The bounds a maximum validity may take */
+            maxValidityBoundsSec?: number[];
+            builtinAlgorithms?: string[];
+            issuers?: components["schemas"]["SSHIssuer"][];
+            cas?: components["schemas"]["SSHCA"][];
+        };
+        /** @description One of an agency's issuer rows (a slot). */
+        SSHIssuer: {
+            agencyId?: string;
+            /** @enum {string} */
+            slot?: "active" | "next";
+            /** @enum {string} */
+            issuer?: "builtin" | "hashicorp";
+            caId?: string;
+            /** @description A Vault / OpenBao issuer's `mount` and `role`; empty for the Cronomicon-managed CA. */
+            settings?: {
+                [key: string]: string;
+            };
+            /** @description The agency's maximum validity */
+            maxValiditySeconds?: number;
+            createdBy?: string;
+            createdAt?: string;
+            lastModifiedBy?: string;
+            lastModifiedAt?: string;
+        };
+        /** @description One CA key an agency's hosts may trust. Its private key is never part of it. */
+        SSHCA: {
+            id?: string;
+            agencyId?: string;
+            /** @enum {string} */
+            issuer?: "builtin" | "hashicorp";
+            /** @enum {string} */
+            state?: "active" | "next" | "retired";
+            /** @description `ed25519`, `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521` or `rsa-<bits>`. */
+            algorithm?: string;
+            /** @description The CA's public key in the form `TrustedUserCAKeys` reads. */
+            publicKey?: string;
+            fingerprint?: string;
+            createdBy?: string;
+            createdAt?: string;
+            retiredBy?: string;
+            retiredAt?: string;
+            keyWipedAt?: string;
+        };
+        StoreSSHIssuerInput: {
+            /** @enum {string} */
+            slot: "active" | "next";
+            /** @description The SSH secrets engine's mount path, e.g. `ssh-agency`. */
+            mount: string;
+            role: string;
+            /** @description A login name the role allows */
+            principal: string;
+            /** @description Confirms that the slot is to record another CA than it does now. */
+            replaceCA?: boolean;
+        };
+        /** @description What Test signing found. */
+        SSHIssuerTest: {
+            ok?: boolean;
+            /** @description Each thing that would fail a run */
+            findings?: string[];
+            publicKey?: string;
+            fingerprint?: string;
+            algorithm?: string;
+            /** @description The key type a run makes under this CA (`ed25519`, `ecdsa-p256`, `rsa-3072`). */
+            perRunKey?: string;
+            /** @description The slot records another CA now; saving needs `replaceCA`. */
+            replacesCA?: boolean;
         };
         /** @description A runner-tag pin that could not be turned into a scope binding. */
         RetiredRunnerPin: {
@@ -11023,6 +11251,17 @@ export interface components {
              */
             gitAllowedHosts?: string[];
             /**
+             * @description v2.5.8 (SC-18) — whether agencies may use SSH certificates. Off
+             *     on an installation upgraded to 2.5.8, on for a new one. Off
+             *     stops an agency's FIRST issuer and a scope's switch to
+             *     certificates, and nothing else: an agency already signing goes
+             *     on signing, renewing, rotating and granting, since nothing falls
+             *     back to a key. A change is its own change-log row
+             *     (`ssh-certificates-on` / `-off`). Always present when read;
+             *     omitted on a write, it is left as it is.
+             */
+            sshCertificatesEnabled?: boolean;
+            /**
              * @description v2.5.6 (ON-5) — whether `gitAllowedHosts` is in force. True when
              *     never set, on new and existing installations alike. False skips
              *     the host test and nothing else: the URL must still be `https://`
@@ -11143,15 +11382,16 @@ export interface components {
         } & components["schemas"]["AuditFields"];
         AuditComplianceSettings: {
             /**
-             * @description The thirteen retention knobs (A4 defaults shown): five row windows
+             * @description The fourteen retention knobs (A4 defaults shown): five row windows
              *     (`runs`, `activity`, `workflowRuns`, `changeLog`,
              *     `schedulePushes`), two on-disk file windows (`logFiles`,
              *     `auditLogFiles`), the two RH windows (`recycleBin`,
              *     `definitionRevisions`), the DR-7 window
              *     (`runnerPlacementHistory`), the S3 archive window
              *     (`archivedLogFiles`, SL-4), and the host-key history window
-             *     (`hostKeyLedger`, SB), and the secret-use window (`secretUses`,
-             *     v2.5.1). `0` on any of them means keep forever. This blob
+             *     (`hostKeyLedger`, SB), the secret-use window (`secretUses`,
+             *     v2.5.1), and the SSH certificate ledger's window (`certIssuances`,
+             *     v2.5.8). `0` on any of them means keep forever. This blob
              *     is authoritative — the `CRONOMICON_RETENTION_*` env vars only seed it
              *     on the first boot that finds it unset (LU-2), and a change here
              *     applies on the next nightly sweep rather than at the next restart.
@@ -11228,6 +11468,15 @@ export interface components {
                  * @default 365
                  */
                 secretUses: number;
+                /**
+                 * @description How long the SSH certificate issuance ledger keeps a row
+                 *     (v2.5.8 SC-11): which certificate an agency's CA signed, for
+                 *     which run, runner and login, and whether it was revoked. A
+                 *     certificate that has not expired is never pruned, whatever
+                 *     this is set to.
+                 * @default 365
+                 */
+                certIssuances: number;
                 /**
                  * @description On-disk **audit stream** window — `audit.log` and its dated
                  *     `audit.log.YYYYMMDD` generations (`CRONOMICON_AUDIT_LOG`), not the
@@ -15258,8 +15507,16 @@ export interface operations {
                  *     folds in `host=… hostName=… scope=… keyType=… fingerprint=… source=…
                  *     replaced=… batch=…`; `status` on an approval is `in-force` or
                  *     `superseded` as of the export.
+                 *
+                 *     **`sshCertificates` returns the SSH certificate issuance ledger**
+                 *     (v2.5.8 SC-11) — one row per certificate an agency's CA signed. The
+                 *     action is its purpose (`run`, `renewal`, `test`), the target
+                 *     `runner:<name>`, `traceId` the run's; `details` folds in `issuer=…
+                 *     slot=… ca=… serial=… storeSerial=… keyId=… principals=… extensions=…
+                 *     sourceAddresses=… validAfter=… validBefore=… job=… scope=… test=…
+                 *     revokedBy=…`; `status` is `revoked` when a revoke stamped it.
                  */
-                eventTypes?: ("executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys")[];
+                eventTypes?: ("executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys" | "sshCertificates")[];
                 format: "csv" | "json";
             };
             header?: never;
@@ -21211,6 +21468,177 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getAgencySSHCA: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agency's issuers and CAs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencySSHCAState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    createBuiltinSSHCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    slot: "active" | "next";
+                    /** @enum {string} */
+                    algorithm?: "ed25519" | "ecdsa-p256" | "rsa-3072" | "rsa-4096";
+                    acknowledgeCustody?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The CA made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHCA"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    testStoreSSHIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreSSHIssuerInput"];
+            };
+        };
+        responses: {
+            /** @description What Test signing found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHIssuerTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    saveStoreSSHIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreSSHIssuerInput"];
+            };
+        };
+        responses: {
+            /** @description The test and the saved slot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        test?: components["schemas"]["SSHIssuerTest"];
+                        issuer?: components["schemas"]["SSHIssuer"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    setSSHMaxValidity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    seconds: number;
+                    principal?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The maximum set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        maxValiditySeconds?: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
         };
     };

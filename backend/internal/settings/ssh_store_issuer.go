@@ -182,6 +182,12 @@ func storeSlotRules(ctx context.Context, q rowQuerier, agency string, in StoreSS
 // slot that cannot hold it); everything the store or its answer gets wrong
 // is a finding.
 func TestStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, agency string, in StoreSSHIssuerInput) (*SSHIssuerTest, error) {
+	return testStoreSSHIssuer(ctx, database, cfg, agency, in, 0)
+}
+
+// testStoreSSHIssuer is Test signing for a maximum validity: the agency's
+// own when maxValidity is 0, else the one given (a raise being judged).
+func testStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Config, agency string, in StoreSSHIssuerInput, maxValidity time.Duration) (*SSHIssuerTest, error) {
 	if err := validateStoreSSHIssuerInput(agency, in); err != nil {
 		return nil, err
 	}
@@ -193,12 +199,16 @@ func TestStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 		return nil, err
 	}
 	t := &SSHIssuerTest{Findings: []string{}}
-	t.MaxValidity, err = agencySSHMaxValidity(ctx, database, agency)
-	if errors.Is(err, sql.ErrNoRows) {
-		t.MaxValidity, err = sshca.DefaultMaxValidity, nil // the first issuer: the default it will be given
-	}
-	if err != nil {
-		return nil, err
+	if maxValidity > 0 {
+		t.MaxValidity = maxValidity
+	} else {
+		t.MaxValidity, err = agencySSHMaxValidity(ctx, database, agency)
+		if errors.Is(err, sql.ErrNoRows) {
+			t.MaxValidity, err = sshca.DefaultMaxValidity, nil // the first issuer: the default it will be given
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	text, err := store.SSHCAPublicKey(ctx, in.Mount)
@@ -363,6 +373,9 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err := storeSlotRules(ctx, tx, agency, in); err != nil {
 		return nil, nil, err
 	}
+	if err := requireSSHCertificatesForFirstIssuer(ctx, tx, database, agency, in.Slot); err != nil {
+		return t, nil, err
+	}
 	if otherSlotHoldsCA(ctx, tx, agency, in.Slot, t.Fingerprint) {
 		return t, nil, fmt.Errorf("%w: that CA is the agency's other issuer's", ErrValidation)
 	}
@@ -441,4 +454,68 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 		}
 	}
 	return t, nil, nil
+}
+
+// The bounds of an agency's maximum validity ("Answers" row 25): a run longer
+// than it renews (SC-10), and a long certificate is the window a revoke
+// leaves open (SC-15).
+const (
+	MinSSHMaxValidity = 5 * time.Minute
+	MaxSSHMaxValidity = 24 * time.Hour
+)
+
+// SetSSHMaxValidity sets an agency's maximum validity, on its active issuer
+// row (SC-2). Raising it re-runs Test signing for each Vault / OpenBao slot
+// at the new maximum (the review of 2026-12-07: a role's max_ttl below it
+// fails every signature), which needs a login name the roles allow; a slot
+// that does not pass refuses the change with its findings.
+func SetSSHMaxValidity(ctx context.Context, database *sql.DB, cfg *config.Config, agency string, maxValidity time.Duration, principal, actor string) (*SSHIssuerTest, error) {
+	if maxValidity < MinSSHMaxValidity || maxValidity > MaxSSHMaxValidity || maxValidity%time.Second != 0 {
+		return nil, fmt.Errorf("%w: the maximum validity is from %s to %s, in whole seconds", ErrValidation, MinSSHMaxValidity, MaxSSHMaxValidity)
+	}
+	current, err := agencySSHMaxValidity(ctx, database, agency)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoSSHIssuer
+	}
+	if err != nil {
+		return nil, err
+	}
+	if maxValidity > current {
+		slots, err := ListAgencySSHIssuers(ctx, database, agency)
+		if err != nil {
+			return nil, err
+		}
+		for _, sl := range slots {
+			if sl.Issuer != sshca.KindHashicorp {
+				continue
+			}
+			if principal == "" {
+				return nil, fmt.Errorf("%w: raising the maximum validity tests each Vault / OpenBao issuer again: name a login its role allows", ErrValidation)
+			}
+			t, err := testStoreSSHIssuer(ctx, database, cfg, agency, StoreSSHIssuerInput{Slot: sl.Slot,
+				Mount: sl.Settings[sshcahc.SettingMount], Role: sl.Settings[sshcahc.SettingRole], Principal: principal}, maxValidity)
+			if err != nil {
+				return nil, err
+			}
+			if !t.OK {
+				return t, ErrSSHIssuerTestFailed
+			}
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := database.ExecContext(ctx, `UPDATE agency_ssh_issuers SET max_validity_seconds = ?, last_modified_by = ?, last_modified_at = ?
+		WHERE agency_id = ? AND slot = 'active'`, int64(maxValidity/time.Second), actor, now, agency); err != nil {
+		return nil, fmt.Errorf("set the maximum validity: %w", err)
+	}
+	audit(ctx, database, agency, actor, "Settings", "ssh-max-validity", "SSH certificates",
+		fmt.Sprintf("from=%s to=%s", current, maxValidity))
+	return nil, nil
+}
+
+// AgencyHasOwnHashicorpStore reports whether the agency has a HashiCorp
+// Vault / OpenBao connection of its own: what the Vault / OpenBao issuer
+// needs (O7, O8).
+func AgencyHasOwnHashicorpStore(ctx context.Context, database *sql.DB, agency string) (bool, error) {
+	provider, exists, err := agencyVaultProvider(ctx, database, agency)
+	return exists && provider == hashicorp.ID, err
 }

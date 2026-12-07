@@ -44,6 +44,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/agencies/{agencyId}/secrets-report":     {"one-agency", ""},
 	"/api/v1/agencies/{agencyId}/held-by-global":     {"one-agency", ""},
 	"/api/v1/agencies/{agencyId}/vault":              {"one-agency", ""},
+	"/api/v1/agencies/{agencyId}/ssh-ca":             {"one-agency", ""},
 	"/api/v1/agencies/{agencyId}/runner-storage":     {"one-agency", ""}, // 2.5.7 RK-10
 	"/api/v1/agency-matrix":                          {"one-agency", ""},
 	"/api/v1/analytics/runs":                         {"one-agency", ""},

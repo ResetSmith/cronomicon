@@ -221,7 +221,7 @@ func TestSC2_SaveSignAndACAReplacedUnderneath(t *testing.T) {
 
 	r := sshRequest(t)
 	r.Extensions = []string{sshca.ExtPermitPTY}
-	cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, r)
+	cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, r, runFor)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestSC2_SaveSignAndACAReplacedUnderneath(t *testing.T) {
 
 	// The store's serial disagrees with the certificate's: discarded.
 	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.SerialOverride = "1" })
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); !errors.Is(err, sshca.ErrIssued) {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, sshca.ErrIssued) {
 		t.Errorf("a serial that disagrees: %v", err)
 	}
 	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.SerialOverride = "" })
@@ -239,7 +239,7 @@ func TestSC2_SaveSignAndACAReplacedUnderneath(t *testing.T) {
 	// OpenBao's second config/ca replaces the CA: every signature now fails
 	// and the notice stands.
 	f.store.Mutate("ssh-a", func(m *fakessh.Mount) { m.CA = edCA(t) })
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); !errors.Is(err, sshca.ErrIssued) ||
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, sshca.ErrIssued) ||
 		!strings.Contains(err.Error(), "another CA than the one recorded") {
 		t.Fatalf("a replaced CA: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestSC2_SaveSignAndACAReplacedUnderneath(t *testing.T) {
 	if len(cas) != 2 || cas[0].Fingerprint != res2.Fingerprint || cas[1].State != "retired" || cas[1].RetiredBy != "alice" {
 		t.Errorf("CAs after the second save %+v", cas)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); err != nil {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); err != nil {
 		t.Errorf("issue after the second save: %v", err)
 	}
 	if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
@@ -294,7 +294,7 @@ func TestSC2_SlotsAndTheConnection(t *testing.T) {
 	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotNext, "ssh-a-next"), "alice"); err != nil {
 		t.Fatalf("a next on a second mount: %v", err)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotNext, sshRequest(t)); err != nil {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotNext, sshRequest(t), runFor); err != nil {
 		t.Errorf("signing with next: %v", err)
 	}
 
@@ -325,7 +325,7 @@ func TestSC2_AStoreSlotWithoutItsConnectionFails(t *testing.T) {
 	if _, err := f.pool.ExecContext(f.ctx, `DELETE FROM agency_vaults WHERE agency_id = 'ag-a'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t)); !errors.Is(err, sshca.ErrIssuerUnusable) ||
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, sshca.ErrIssuerUnusable) ||
 		!errors.Is(err, ErrIssuerNeedsOwnVault) {
 		t.Errorf("no connection: %v", err)
 	}
@@ -444,5 +444,41 @@ func TestSC2_AFailingSaveWritesNothing(t *testing.T) {
 	}
 	if after := snapshot(); after != before {
 		t.Errorf("a failing save wrote:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// "Answers" row 25 and the review's note: the maximum validity is 5 minutes
+// to 24 hours; raising it tests each store slot again at the new maximum,
+// and a role whose max_ttl is below it refuses the change.
+func TestSC3_TheMaximumValidity(t *testing.T) {
+	f := newStoreFix(t)
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", time.Hour, "", "alice"); !errors.Is(err, ErrNoSSHIssuer) {
+		t.Errorf("no issuer: %v", err)
+	}
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []time.Duration{4 * time.Minute, 25 * time.Hour, 90*time.Minute + time.Millisecond} {
+		if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", d, "deploy", "alice"); !errors.Is(err, ErrValidation) {
+			t.Errorf("%s: %v", d, err)
+		}
+	}
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 2*time.Hour, "", "alice"); !errors.Is(err, ErrValidation) {
+		t.Errorf("a raise with no login to test: %v", err)
+	}
+	f.role("ssh-a", func(r *fakessh.Role) { r.MaxTTL = 3 * time.Hour })
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 2*time.Hour, "deploy", "alice"); err != nil {
+		t.Errorf("a raise within the role's max_ttl: %v", err)
+	}
+	res, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 4*time.Hour, "deploy", "alice")
+	if !errors.Is(err, ErrSSHIssuerTestFailed) || res == nil || !strings.Contains(strings.Join(res.Findings, "\n"), "max_ttl") {
+		t.Errorf("a raise past the role's max_ttl: %v %+v", err, res)
+	}
+	if got, _ := agencySSHMaxValidity(f.ctx, f.pool, "ag-a"); got != 2*time.Hour {
+		t.Errorf("the maximum is %s after a refused raise, want 2h", got)
+	}
+	// Lowering tests nothing, and needs no login.
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 10*time.Minute, "", "alice"); err != nil {
+		t.Errorf("lowering: %v", err)
 	}
 }
