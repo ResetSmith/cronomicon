@@ -14419,6 +14419,12 @@ components:
               their script); the key is not delivered for their runs. One per
               agency, naming them. Subject: the agency's id. Filed under that
               agency.
+            - `retired_key_present` — v2.5.8: a static key a scope retired
+              (Retire the static key) is back on a host, as a later setup run
+              read it. Certificates still work; the key is a way in again.
+              Subject: the scope's id. Filed under the scope's agency.
+              Resolved when a later setup run reads the line gone, or the
+              scope switches back to keys.
             - `cert_source_address_unset` — v2.5.8: an agency's runners hold
               SSH certificate grants and have no source addresses, so their
               certificates are good from any address. One per agency, naming

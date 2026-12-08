@@ -101,106 +101,103 @@ func intersectLogins(asked, granted []string) []string {
 }
 
 func (s *Service) requestCertificateTest(w http.ResponseWriter, r *http.Request, idn auth.Identity, runnerID string, req connectionTestRequest) {
-	ctx := r.Context()
-	if req.CredentialID != "" || req.Host != "" || req.User != "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
-			"a certificate test names a scope, a slot and logins, never a key, a host or a user")
+	t, refusal := s.queueCertificateTest(r.Context(), idn, runnerID, req)
+	if refusal != nil {
+		if refusal.status == http.StatusInternalServerError {
+			httpx.Fail500(w, s.log, refusal.code, refusal.err)
+			return
+		}
+		httpx.Fail(w, refusal.status, refusal.code, refusal.msg)
 		return
 	}
+	httpx.JSON(w, http.StatusAccepted, t)
+}
+
+// testRefusal is why a certificate test was not queued.
+type testRefusal struct {
+	status    int
+	code, msg string
+	err       error
+}
+
+// queueCertificateTest queues a certificate connection test (SC-14): for the
+// route, and for the server after a setup run (SC-19, the readiness test).
+func (s *Service) queueCertificateTest(ctx context.Context, idn auth.Identity, runnerID string, req connectionTestRequest) (*connectionTest, *testRefusal) {
+	if req.CredentialID != "" || req.Host != "" || req.User != "" {
+		return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "validation_failed", msg: "a certificate test names a scope, a slot and logins, never a key, a host or a user"}
+	}
 	if req.Scope == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "scope is required")
-		return
+		return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "validation_failed", msg: "scope is required"}
 	}
 	// Off for the installation, nothing is signed ("Answers" row 28).
 	if on, err := settings.SSHCertificatesEnabled(ctx, s.db); err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	} else if !on {
-		httpx.Fail(w, http.StatusConflict, "ssh_certificates_off", settings.ErrSSHCertificatesOff.Error())
-		return
+		return nil, &testRefusal{status: http.StatusConflict, code: "ssh_certificates_off", msg: settings.ErrSSHCertificatesOff.Error()}
 	}
 	slot := req.Slot
 	if slot == "" {
 		slot = sshca.SlotActive
 	}
 	if slot != sshca.SlotActive && slot != sshca.SlotNext {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "slot is active or next")
-		return
+		return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "validation_failed", msg: "slot is active or next"}
 	}
 
 	var name, owner, features string
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT name, COALESCE(owner_agency, ''), features FROM runners WHERE id = ?`, runnerID).
 		Scan(&name, &owner, &features); err != nil {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "runner not found")
-		return
+		return nil, &testRefusal{status: http.StatusNotFound, code: "not_found", msg: "runner not found"}
 	}
 	if !hasFeature(features, runnerproto.FeatureTestConnection) || !hasFeature(features, runnerproto.FeatureSSHCertificates) {
-		httpx.Fail(w, http.StatusConflict, "runner_feature_missing",
-			"this runner's agent cannot test a connection with a certificate: upgrade it to this server's version (the Runners view builds the upgrade command)")
-		return
+		return nil, &testRefusal{status: http.StatusConflict, code: "runner_feature_missing", msg: "this runner's agent cannot test a connection with a certificate: upgrade it to this server's version (the Runners view builds the upgrade command)"}
 	}
 	scopeID, err := certTestScopeID(ctx, s.db, owner, req.Scope)
 	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	if scopeID == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "unknown_scope", "no scope of this runner's agency is named "+req.Scope)
-		return
+		return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "unknown_scope", msg: "no scope of this runner's agency is named " + req.Scope}
 	}
 	hosts, err := execspec.ScopeHosts(ctx, s.db, owner, req.Scope)
 	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	if len(hosts) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "scope_lists_no_hosts",
-			"the scope "+req.Scope+" lists no hosts, so there is nothing to test")
-		return
+		return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "scope_lists_no_hosts", msg: "the scope " + req.Scope + " lists no hosts, so there is nothing to test"}
 	}
 	caFP, _, err := settings.SSHSlotCA(ctx, s.db, owner, slot)
 	if errors.Is(err, settings.ErrNoSSHIssuer) {
-		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer",
-			"the agency has no SSH certificate issuer in the "+slot+" slot")
-		return
+		return nil, &testRefusal{status: http.StatusConflict, code: "no_ssh_issuer", msg: "the agency has no SSH certificate issuer in the " + slot + " slot"}
 	}
 	if err != nil {
-		httpx.Fail(w, http.StatusBadGateway, "issuer_failed", "the agency's SSH certificate issuer cannot be read: "+err.Error())
-		return
+		return nil, &testRefusal{status: http.StatusBadGateway, code: "issuer_failed", msg: "the agency's SSH certificate issuer cannot be read: " + err.Error()}
 	}
 
 	granted, err := execspec.ScopeCertLogins(ctx, s.db, runnerID, scopeID)
 	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	logins := granted
 	if len(req.Logins) > 0 {
 		for _, l := range req.Logins {
 			if !slices.Contains(granted, l) {
-				httpx.Fail(w, http.StatusUnprocessableEntity, "login_not_granted",
-					fmt.Sprintf("runner %s is not granted the login %q on the scope %s", name, l, req.Scope))
-				return
+				return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "login_not_granted", msg: fmt.Sprintf("runner %s is not granted the login %q on the scope %s", name, l, req.Scope)}
 			}
 		}
 		logins = intersectLogins(req.Logins, granted)
 	}
 	if len(logins) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "no_certificate_grant",
-			fmt.Sprintf("runner %s holds no certificate grant for the scope %s: grant it a login first", name, req.Scope))
-		return
+		return nil, &testRefusal{status: http.StatusUnprocessableEntity, code: "no_certificate_grant", msg: fmt.Sprintf("runner %s holds no certificate grant for the scope %s: grant it a login first", name, req.Scope)}
 	}
 	maxValidity, err := settings.AgencySSHMaxValidity(ctx, s.db, owner)
 	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	loginsJSON, _ := json.Marshal(logins)
 
 	if err := s.expireTests(ctx, runnerID); err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	testID := db.NewID()
 	res, err := s.db.ExecContext(ctx, `
@@ -211,19 +208,16 @@ func (s *Service) requestCertificateTest(w http.ResponseWriter, r *http.Request,
 		testID, runnerID, name, owner, req.Scope, slot, caFP, string(loginsJSON), certTestWindow(len(hosts)*len(logins), maxValidity),
 		idn.RelationTo(owner), idn.Email, now(), runnerID)
 	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusConflict, "test_in_flight", "this runner is already testing a connection; wait for its answer")
-		return
+		return nil, &testRefusal{status: http.StatusConflict, code: "test_in_flight", msg: "this runner is already testing a connection; wait for its answer"}
 	}
 	t, err := s.readTest(ctx, runnerID, testID)
 	if err != nil || t == nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
-	httpx.JSON(w, http.StatusAccepted, t)
+	return t, nil
 }
 
 // handCertificateTest hands a delivered certificate test to its agent: the

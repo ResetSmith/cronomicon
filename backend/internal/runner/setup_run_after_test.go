@@ -1,0 +1,99 @@
+package runner
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func setupMarker(t *testing.T, host string, f map[string]any) string {
+	t.Helper()
+	b, _ := json.Marshal(f)
+	return `    "msg": "CRONOMICON_SETUP_RESULT:` + host + `:` + base64.StdEncoding.EncodeToString(b) + `"` + "\n"
+}
+
+// 2.5.8 SC-19 to SC-21: a finished setup run's findings are kept per host and
+// key; a Prepare run that succeeded queues a readiness test per granted
+// runner; a Retire run that succeeded records its keys and revokes those no
+// other scope's job uses; a retired key back on a host raises the notice.
+func TestWhatASetupRunFoundIsKept(t *testing.T) {
+	f := certTestFixture(t)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	f.exec(t, `INSERT INTO scope_break_glass (scope_id, public_key, fingerprint, recorded_by, recorded_at) VALUES ('sc-web', 'ssh-ed25519 AAAA', 'SHA256:bg', 'alice', 't')`)
+	writeRun := func(id, action, override, log string) {
+		t.Helper()
+		f.exec(t, `INSERT INTO runs (id, job_name, job_source, run_type, scope, agencies_json, status, runner_id, triggered_by, trigger_kind,
+		                             executor, started_at, created_at, setup_action, ssh_user, override_json)
+		           VALUES (?, ?, 'cronomicon', 'ansible', 'web', '["alpha"]', 'running', 'r1', 'alice', 'manual', 'runner', ?, ?, ?, 'deploy', ?)`,
+			id, "cronomicon:setup:"+action, ts, ts, action, override)
+		f.exec(t, `INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES (?, 'alpha')`, id)
+		p := mustLogPath(t, f.svc, id)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reading := func(host, kind, subject string) string {
+		var st string
+		_ = f.svc.db.QueryRow(`SELECT state FROM scope_host_readings WHERE scope_id = 'sc-web' AND host = ? AND kind = ? AND subject = ?`, host, kind, subject).Scan(&st)
+		return st
+	}
+
+	// Prepare: FIPS and the break-glass key per host; a readiness test queued.
+	writeRun("setup-1", "prepare", `{}`, setupMarker(t, "web01", map[string]any{"fips": true,
+		"break_glass": map[string]any{"fingerprint": "SHA256:bg", "logins": map[string]string{"deploy": "present"}}})+
+		setupMarker(t, "web03", map[string]any{"fips": false,
+			"break_glass": map[string]any{"fingerprint": "SHA256:bg", "logins": map[string]string{"deploy": "absent"}}}))
+	f.svc.finalizeRun(f.ctx, "setup-1", "cronomicon:setup:prepare", "web", "r1", "success", nil, 1, "")
+	if reading("web01", "fips", "") != "on" || reading("web01", "break_glass", "SHA256:bg") != "present" ||
+		reading("web03", "break_glass", "SHA256:bg") != "absent" {
+		t.Errorf("readings: %s %s %s", reading("web01", "fips", ""), reading("web01", "break_glass", "SHA256:bg"), reading("web03", "break_glass", "SHA256:bg"))
+	}
+	var tests int
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM runner_tests WHERE runner_id = 'r1' AND auth = 'certificate' AND scope = 'web' AND requested_by = 'alice'`).Scan(&tests)
+	if tests != 1 {
+		t.Errorf("%d readiness tests queued", tests)
+	}
+
+	// Retire: two keys, one still used by another scope's job.
+	f.exec(t, `INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-a', 'old_a', 'stored', 't', 'a1'), ('k-b', 'old_b', 'stored', 't', 'a1')`)
+	f.exec(t, `INSERT INTO jobs (uid, name, source, run_type, command, scope, synced_at, owner_agency, ssh_credential)
+	           VALUES ('uid-o', 'other', 'cronomicon', 'bash', 'echo', 'other', 't', 'a1', 'old_b')`)
+	env := `{"setup":{"retireKeys":[{"line":"ssh-ed25519 AAAAa","fingerprint":"SHA256:a","credentialId":"k-a","credentialLabel":"old_a"},
+		{"line":"ssh-ed25519 AAAAb","fingerprint":"SHA256:b","credentialId":"k-b","credentialLabel":"old_b"}]}}`
+	writeRun("setup-2", "retire", env, setupMarker(t, "web01", map[string]any{
+		"retire": map[string]any{"deploy": map[string]any{"keys": map[string]string{"SHA256:a": "gone", "SHA256:b": "not_confirmed"}}}}))
+	f.svc.finalizeRun(f.ctx, "setup-2", "cronomicon:setup:retire", "web", "r1", "success", nil, 1, "")
+	if reading("web01", "retire", "SHA256:a") != "gone" || reading("web01", "retire", "SHA256:b") != "not_confirmed" {
+		t.Errorf("retire readings: %s %s", reading("web01", "retire", "SHA256:a"), reading("web01", "retire", "SHA256:b"))
+	}
+	var retiredKeys int
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM scope_retired_keys WHERE scope_id = 'sc-web'`).Scan(&retiredKeys)
+	var aRestricted, bRestricted int
+	_ = f.svc.db.QueryRow(`SELECT runner_restricted FROM ssh_credentials WHERE id = 'k-a'`).Scan(&aRestricted)
+	_ = f.svc.db.QueryRow(`SELECT runner_restricted FROM ssh_credentials WHERE id = 'k-b'`).Scan(&bRestricted)
+	if retiredKeys != 2 || aRestricted != 1 || bRestricted != 0 {
+		t.Errorf("retired %d, k-a revoked %d, k-b revoked %d (another scope's job uses it)", retiredKeys, aRestricted, bRestricted)
+	}
+
+	// A later run finds old_a back: the notice; then gone: resolved.
+	writeRun("setup-3", "prepare", `{}`, setupMarker(t, "web01", map[string]any{"retired_present": map[string][]string{"SHA256:a": {"deploy"}}}))
+	f.svc.finalizeRun(f.ctx, "setup-3", "cronomicon:setup:prepare", "web", "r1", "success", nil, 1, "")
+	open := func() int {
+		var n int
+		_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind = 'retired_key_present' AND subject = 'sc-web' AND resolved_at IS NULL`).Scan(&n)
+		return n
+	}
+	if reading("web01", "retired_key", "SHA256:a") != "present_again" || open() != 1 {
+		t.Errorf("present again: %s, notice %d", reading("web01", "retired_key", "SHA256:a"), open())
+	}
+	f.exec(t, `UPDATE runner_tests SET status = 'timed_out'`)
+	writeRun("setup-4", "prepare", `{}`, setupMarker(t, "web01", map[string]any{}))
+	f.svc.finalizeRun(f.ctx, "setup-4", "cronomicon:setup:prepare", "web", "r1", "success", nil, 1, "")
+	if reading("web01", "retired_key", "SHA256:a") != "absent" || open() != 0 {
+		t.Errorf("gone again: %s, notice %d", reading("web01", "retired_key", "SHA256:a"), open())
+	}
+}

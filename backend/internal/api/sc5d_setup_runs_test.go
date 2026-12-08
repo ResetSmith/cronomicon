@@ -33,10 +33,10 @@ func TestSC5_SetupRuns(t *testing.T) {
 		t.Fatalf("CA = %d %s", rec.Code, rec.Body)
 	}
 	for name, c := range map[string]struct{ body, code string }{
-		"no key on a key scope":   {`{"action":"prepare","login":"deploy"}`, "validation_failed"},
-		"Retire on a key scope":   {`{"action":"retire","login":"deploy","retireKeys":["fin_deploy"]}`, "scope_not_certificate"},
-		"a key not the agency's":  {`{"action":"prepare","login":"deploy","sshCredential":"tax_key"}`, "validation_failed"},
-		"no Ansible agent":        {`{"action":"prepare","login":"deploy","sshCredential":"fin_deploy"}`, "no_ansible_runner"},
+		"no key on a key scope":  {`{"action":"prepare","login":"deploy"}`, "validation_failed"},
+		"Retire on a key scope":  {`{"action":"retire","login":"deploy","retireKeys":["fin_deploy"]}`, "scope_not_certificate"},
+		"a key not the agency's": {`{"action":"prepare","login":"deploy","sshCredential":"tax_key"}`, "validation_failed"},
+		"no Ansible agent":       {`{"action":"prepare","login":"deploy","sshCredential":"fin_deploy"}`, "no_ansible_runner"},
 	} {
 		if code, body := post(gFinAdmin, c.body); code < 400 || !strings.Contains(body, c.code) {
 			t.Errorf("%s = %d %s", name, code, body)

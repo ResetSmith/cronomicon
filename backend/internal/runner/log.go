@@ -680,6 +680,8 @@ func (s *Service) finalizeRun(ctx context.Context, traceID, jobName, scope, runn
 	s.emitRunTerminal(notify.RunEvent{
 		TraceID: traceID, JobName: jobName, Scope: scope, Status: status, ExitCode: exitCode,
 	})
+	// 2.5.8 SC-19: a setup run's findings, and the readiness test after it.
+	s.afterSetupRun(context.WithoutCancel(ctx), traceID, status)
 }
 
 // emitRunTerminal fires the cross-cutting signals for a run reaching a terminal

@@ -62,6 +62,7 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   ssh_ca_in_plain_backups: { title: "An agency's SSH CA is in unencrypted backups", to: "/settings?tab=backups", toLabel: "Backups" },
   // 2.5.8 SC-25: runners with a certificate grant and no source addresses.
   cert_source_address_unset: { title: "Runners hold SSH certificate grants with no source addresses", to: "/runners", toLabel: "Runners" },
+  retired_key_present: { title: "A static key a scope retired is back on a host", to: "/scopes", toLabel: "Scopes" },
   // 2.5.8 SC-22, SC-23.
   bastion_in_use: { title: "An agency still uses a bastion, which 2.6.0 removes", to: "/settings?tab=targets", toLabel: "SSH Targets" },
   key_binding_unused: { title: "Jobs on a certificate scope still bind an SSH key", to: "/jobs", toLabel: "Jobs" },

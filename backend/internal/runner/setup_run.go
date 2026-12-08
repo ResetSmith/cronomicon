@@ -2,10 +2,15 @@ package runner
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/auth"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
@@ -149,4 +154,97 @@ func safeInventoryToken(v string) bool {
 		}
 	}
 	return true
+}
+
+// maxSetupLogRead bounds how much of a setup run's log is read for its
+// findings.
+const maxSetupLogRead = 32 << 20
+
+// afterSetupRun records what a finished setup run found (2.5.8 SC-19 to
+// SC-21): its per-host findings, read from its log; for a Retire run that
+// succeeded, the keys it retired, each revoked (RK-14) unless a job of
+// another scope of the agency still uses it; the notice retired_key_present;
+// and, after a run that set hosts up, a certificate connection test per
+// granted runner of the scope, which writes the readiness table. Best effort:
+// the run's own outcome is already recorded, and a failure here is logged.
+func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
+	var action, scope, override, triggeredBy, entity sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT setup_action, scope, override_json, triggered_by, entity_code FROM runs WHERE id = ?`, traceID).
+		Scan(&action, &scope, &override, &triggeredBy, &entity); err != nil || !action.Valid {
+		return
+	}
+	agencies, err := runref.RunAgencies(ctx, s.db, traceID)
+	if err != nil {
+		s.log.Error("setup run: its agencies", "trace_id", traceID, "error", err)
+		return
+	}
+	owner, err := execspec.RunScopeOwner(ctx, s.db, agencies)
+	if err != nil {
+		s.log.Error("setup run: its scope's agency", "trace_id", traceID, "error", err)
+		return
+	}
+	var scopeID string
+	if err := s.db.QueryRowContext(ctx, `SELECT id FROM scopes WHERE name = ? AND owner_agency = ?`, scope.String, owner).Scan(&scopeID); err != nil {
+		return // the scope went meanwhile
+	}
+	succeeded := status == "success"
+	results := map[string]sshsetup.Findings{}
+	if path, err := s.logPath(entity.String, traceID); err == nil {
+		if f, err := os.Open(path); err == nil {
+			b, _ := io.ReadAll(io.LimitReader(f, maxSetupLogRead))
+			f.Close()
+			results = sshsetup.ParseResults(string(b))
+		}
+	}
+	env := SetupEnvelopeOf(override.String)
+	retired := make([]settings.RetiredKeyIn, 0, len(env.RetireKeys))
+	for _, k := range env.RetireKeys {
+		retired = append(retired, settings.RetiredKeyIn{Fingerprint: k.Fingerprint, PublicKey: k.Line, CredentialID: k.CredentialID, CredentialLabel: k.CredentialLabel})
+	}
+	if err := settings.RecordSetupFindings(ctx, s.db, scopeID, traceID, action.String, succeeded, results, retired, triggeredBy.String); err != nil {
+		s.log.Error("setup run: record its findings", "trace_id", traceID, "error", err)
+	}
+	if action.String == sshsetup.ActionRetire && succeeded {
+		for _, k := range env.RetireKeys {
+			if k.CredentialID == "" {
+				continue
+			}
+			used, err := settings.KeyUsedByAnotherScope(ctx, s.db, owner, scope.String, k.CredentialLabel)
+			if err != nil || used {
+				continue // kept: the scope's page lists it (SC-20)
+			}
+			if _, err := settings.RevokeKey(ctx, s.db, k.CredentialID, triggeredBy.String); err != nil {
+				s.log.Error("setup run: revoke a retired key", "trace_id", traceID, "key", k.CredentialLabel, "error", err)
+			}
+		}
+	}
+	if err := settings.CheckRetiredKeysPresent(ctx, s.db); err != nil {
+		s.log.Error("setup run: retired keys notice", "trace_id", traceID, "error", err)
+	}
+	if !succeeded || action.String == sshsetup.ActionRetire {
+		return
+	}
+	slot := "active"
+	if action.String == sshsetup.ActionPublishNext {
+		slot = "next"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT runner_id FROM runner_cert_grants WHERE agency_id = ? AND (scope_id = ? OR scope_id = '') ORDER BY runner_id`,
+		owner, scopeID)
+	if err != nil {
+		return
+	}
+	var runners []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			runners = append(runners, id)
+		}
+	}
+	rows.Close()
+	for _, rid := range runners {
+		if _, refusal := s.queueCertificateTest(ctx, auth.Identity{Email: triggeredBy.String}, rid,
+			connectionTestRequest{Auth: runnerproto.TestAuthCertificate, Scope: scope.String, Slot: slot}); refusal != nil {
+			s.log.Info("setup run: no readiness test from this runner", "trace_id", traceID, "runner_id", rid, "why", refusal.code)
+		}
+	}
 }
