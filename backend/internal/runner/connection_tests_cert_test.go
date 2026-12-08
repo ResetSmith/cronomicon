@@ -579,3 +579,34 @@ func TestACertificateTestsAnswerIsJudgedByItsCertificate(t *testing.T) {
 		t.Errorf("revoked: %s %v", st, m)
 	}
 }
+
+// The review of SC4: a blanket answer does not reach a pair the server has
+// answered, and a narrowing does not rewrite a test that closed meanwhile.
+func TestTheServersAnswersStand(t *testing.T) {
+	f := certTestFixture(t)
+	ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"solo","logins":["ops"]}`))
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	f.material(t, "r1", ct.ID)
+	readCert(t, f.testCert(t, "r1", ct.ID, edKey(t)))
+	// A server answer for a handed pair (as a narrowing whose login list was
+	// read before it committed would leave): the blanket answer keeps off it.
+	f.exec(t, `INSERT INTO runner_test_hosts (test_id, host, login, runner_id, result, detail, at) VALUES (?, 'web01', 'ops', 'r1', 'refused', 'the server', 't')`, ct.ID)
+	if rec := f.answer(t, "r1", ct.ID, `{"result":"connected"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("answer: %d %s", rec.Code, rec.Body)
+	}
+	read, _ := f.svc.readTest(f.ctx, "r1", ct.ID)
+	if read.Status != runnerproto.TestFailed || len(read.Hosts) != 1 || read.Hosts[0].Result != "refused" {
+		t.Errorf("after a blanket answer: %s %+v", read.Status, read.Hosts)
+	}
+	// The test is closed: a narrowing now changes nothing.
+	if err := f.svc.narrowTestLogins(f.ctx, ct.ID, "r1", []string{"ops", "deploy"}, []string{"deploy"}, `["web01"]`); err != nil {
+		t.Fatal(err)
+	}
+	var logins string
+	var rows int
+	_ = f.svc.db.QueryRow(`SELECT login_names FROM runner_tests WHERE id = ?`, ct.ID).Scan(&logins)
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM runner_test_hosts WHERE test_id = ?`, ct.ID).Scan(&rows)
+	if logins != `["ops"]` || rows != 1 {
+		t.Errorf("a closed test narrowed: %s, %d rows", logins, rows)
+	}
+}

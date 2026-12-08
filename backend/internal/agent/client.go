@@ -650,7 +650,7 @@ func (c *Client) postCertificate(ctx context.Context, id Identity, target string
 	if resp.StatusCode != http.StatusOK {
 		body := readSnippet(resp.Body)
 		var r runnerproto.WrongKeyTypeResponse
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 && json.Unmarshal([]byte(strings.TrimSpace(body)), &r) == nil && r.Code != "" {
+		if resp.StatusCode >= 400 && json.Unmarshal([]byte(strings.TrimSpace(body)), &r) == nil && r.Code != "" {
 			return nil, &certRefusal{status: resp.StatusCode, code: r.Code, message: r.Message, keyType: r.KeyType}
 		}
 		return nil, fmt.Errorf("certificate: server returned %s: %s", resp.Status, body)

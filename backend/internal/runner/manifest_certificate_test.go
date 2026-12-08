@@ -90,12 +90,21 @@ func TestManifestOnACertificateScope(t *testing.T) {
 	// An Ansible run: no connect-as key reference either.
 	insertJobDef(t, svc, "play", "ansible", "- hosts: all", 120)
 	mustExec(t, svc, `UPDATE scopes SET raw_inventory = '[web]
-web01', inventory_format = 'ini' WHERE name = 'prod'`)
+web01 ansible_ssh_private_key_file="{{ lookup(''env'',''DEPLOY_KEY'') }}" region="{{ lookup(''env'',''REGION'') }}"', inventory_format = 'ini' WHERE name = 'prod'`)
 	ansibleID := db.NewTraceID()
 	insertClaimedRun(t, svc, ansibleID, "play", "ansible", "prod", runnerID, "")
 	mustExec(t, svc, `UPDATE runs SET ssh_user = 'deploy', ssh_credential = 'deploy_key' WHERE id = ?`, ansibleID)
 	m = getManifest(t, svc, as, ansibleID, tok)
 	if m.SSHKeyRef != "" || m.SSHUser != "deploy" || len(m.Keys) != 0 || m.SSHAuth != "certificate" {
 		t.Errorf("Ansible on a certificate scope: keyRef %q user %q keys %d sshAuth %q", m.SSHKeyRef, m.SSHUser, len(m.Keys), m.SSHAuth)
+	}
+	// The inventory's key file name is not passed to the play; its other
+	// lookups are (the review of SC4, finding 1).
+	if strings.Join(m.EnvPassthrough, ",") != "REGION" {
+		t.Errorf("passthrough on a certificate scope: %v", m.EnvPassthrough)
+	}
+	mustExec(t, svc, `UPDATE scopes SET ssh_auth = 'key' WHERE name = 'prod'`)
+	if m := getManifest(t, svc, as, ansibleID, tok); !strings.Contains(strings.Join(m.EnvPassthrough, ","), "DEPLOY_KEY,") {
+		t.Errorf("passthrough on a key scope: %v", m.EnvPassthrough)
 	}
 }

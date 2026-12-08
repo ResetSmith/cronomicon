@@ -231,6 +231,31 @@ func EnvLookupNames(content string) []string {
 	return names
 }
 
+// keyFileAssignRe finds an assignment of Ansible's private key file variable
+// (ansible_ssh_private_key_file or ansible_private_key_file), INI or YAML,
+// with its value: quoted, or up to the next blank.
+var keyFileAssignRe = regexp.MustCompile(
+	`(?i)\bansible_(?:ssh_)?private_key_file["']?\s*[:=]\s*("[^"]*"|'[^']*'|\S+)`)
+
+// KeyFileLookupNames is the env-var NAMES content assigns to Ansible's private
+// key file variable through {{ lookup('env', NAME) }}: the names a scope that
+// logs in with SSH certificates must not pass to a play (2.5.8 SC-7), since
+// their values are key files.
+func KeyFileLookupNames(content string) []string {
+	seen := map[string]bool{}
+	for _, a := range keyFileAssignRe.FindAllStringSubmatch(content, -1) {
+		for _, m := range envLookupScanRe.FindAllStringSubmatch(a[1], -1) {
+			seen[m[1]] = true
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for n := range seen {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // isEnvLookup reports whether a captured value (possibly surrounded by one layer
 // of matching quotes) is exactly the allowed env-lookup form.
 func isEnvLookup(v string) bool {

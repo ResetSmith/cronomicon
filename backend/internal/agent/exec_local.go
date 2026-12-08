@@ -142,9 +142,16 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 	if rc != nil {
 		sock := filepath.Join(workdir, "agent.sock")
 		if len(sock) > maxUnixSocketPath {
-			emit(fmt.Sprintf("cronomicon: ssh: the run's ssh-agent socket path %s is %d bytes, longer than a unix socket allows (%d): "+
-				"give the runner a shorter -state-dir", sock, len(sock), maxUnixSocketPath))
-			return -1, ""
+			// A long -state-dir: a private directory of its own under the
+			// temporary directory, as the control path does (the review of
+			// SC4, finding 7).
+			dir, derr := os.MkdirTemp("", "crn-ag-*")
+			if derr != nil {
+				emit("cronomicon: ssh: create the run's ssh-agent directory: " + derr.Error())
+				return -1, ""
+			}
+			defer func() { _ = os.RemoveAll(dir) }()
+			sock = filepath.Join(dir, "agent.sock")
 		}
 		stopAgent, aerr := serveCertAgent(sock, rc)
 		if aerr != nil {
@@ -236,12 +243,20 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 
 // excludeHosts is an Ansible --limit that leaves hosts out of limit (all
 // hosts when limit is empty).
+//
+// Ansible splits a pattern on commas when it has one and on colons only when
+// it has none, so the exclusions join the way the limit already does
+// (execspec.AnsibleLimit joins with commas; the review of SC4, finding 2).
 func excludeHosts(limit string, hosts []string) string {
 	if limit == "" {
 		limit = "all"
 	}
+	sep := ":!"
+	if strings.Contains(limit, ",") {
+		sep = ",!"
+	}
 	for _, h := range hosts {
-		limit += ":!" + h
+		limit += sep + h
 	}
 	return limit
 }
@@ -327,6 +342,13 @@ func localCommand(m *runnerproto.ManifestResponse, cfg Config, workdir string) (
 			}
 		} else if names := distinctAuthKeyNames(m.Targets); len(names) > 0 {
 			provenance = append(provenance, "cronomicon: auth: --private-key auto-wiring skipped — this run carries an SSH key override: "+strings.Join(names, ", "))
+		}
+		// 2.5.8 SC-7: a certificate run logs in with its certificate alone, so
+		// the key file variable an inventory may set is emptied, last, at
+		// Ansible's highest precedence (the review of SC4, finding 1).
+		if needsCertificate(m) {
+			argv = append(argv, "-e", "ansible_ssh_private_key_file=")
+			provenance = append(provenance, "cronomicon: auth: -e ansible_ssh_private_key_file= (a certificate run: no key file, whatever the inventory says)")
 		}
 		// Defense-in-depth (no-leak, D2): the server never ships an inventory to a
 		// local-mode runner. If one arrives anyway (server bug/regression), refuse

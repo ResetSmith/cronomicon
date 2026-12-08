@@ -64,14 +64,56 @@ type runCert struct {
 	renewAt, expires time.Time
 }
 
-// obtainCert makes the per-run key and asks for its certificate.
+// firstAskBackoff is how long a first ask that failed in a way that may clear
+// (the network, a 5xx, 429) waits before the next; one more ask than waits.
+var firstAskBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
+
+// obtainCert makes the per-run key and asks for its certificate. A manifest
+// that names no key type (the agency has no issuer, or its type could not be
+// read) still asks, with an ed25519 key, so the server says why
+// (no_ssh_issuer, or wrong_key_type naming the type; the review of SC4,
+// finding 3). An ask that failed in a way that may clear is asked again.
 func obtainCert(ctx context.Context, keyType string, ask askCertFunc) (*runCert, error) {
-	rc := &runCert{ask: ask, now: time.Now, past: map[string]*certSigner{}}
-	if err := rc.sign(ctx, keyType); err != nil {
-		return nil, err
+	if keyType == "" {
+		keyType = sshca.KeyEd25519
 	}
-	return rc, nil
+	rc := &runCert{ask: ask, now: time.Now, past: map[string]*certSigner{}}
+	for attempt := 0; ; attempt++ {
+		err := rc.sign(ctx, keyType)
+		if err == nil {
+			return rc, nil
+		}
+		if attempt >= len(firstAskBackoff) || !askMayClear(err) {
+			return nil, err
+		}
+		t := time.NewTimer(firstAskBackoff[attempt])
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, err
+		case <-t.C:
+		}
+	}
 }
+
+// askMayClear: a failed ask that may succeed if asked again: no answer, a
+// 5xx or 429. Any other refusal is the server's answer for good.
+func askMayClear(err error) bool {
+	if r, ok := errors.AsType[*certRefusal](err); ok {
+		return r.status >= 500 || r.status == 429
+	}
+	var gen *keyGenError
+	return !errors.As(err, &gen) && !errors.Is(err, errNotThisKey)
+}
+
+// keyGenError is a per-run key that could not be made.
+type keyGenError struct{ err error }
+
+func (e *keyGenError) Error() string { return "make the per-run key: " + e.err.Error() }
+func (e *keyGenError) Unwrap() error { return e.err }
+
+// errNotThisKey is an answer that is not a user certificate of the run's key.
+var errNotThisKey = errors.New("the server answered with a certificate that is not a user certificate of this run's key")
 
 // sign makes a key of keyType (or keeps the current one, for a renewal of the
 // same type), asks for its certificate and installs it. A wrong_key_type
@@ -89,7 +131,7 @@ func (rc *runCert) sign(ctx context.Context, keyType string) error {
 		if priv == nil {
 			var err error
 			if priv, pub, err = sshca.GeneratePerRunKey(keyType); err != nil {
-				return fmt.Errorf("make the per-run key: %w", err)
+				return &keyGenError{err}
 			}
 		}
 		actx, cancel := context.WithTimeout(ctx, certAskTimeout)
@@ -118,14 +160,11 @@ func (rc *runCert) sign(ctx context.Context, keyType string) error {
 func installable(keyType string, priv crypto.Signer, pub ssh.PublicKey, got *signedCertificate) (*certSigner, error) {
 	parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(got.Certificate))
 	if err != nil {
-		return nil, fmt.Errorf("the server's certificate could not be read: %w", err)
+		return nil, fmt.Errorf("%w: %w", errNotThisKey, err)
 	}
 	cert, ok := parsed.(*ssh.Certificate)
-	if !ok || cert.CertType != ssh.UserCert {
-		return nil, errors.New("the server answered something other than a user certificate")
-	}
-	if !bytes.Equal(cert.Key.Marshal(), pub.Marshal()) {
-		return nil, errors.New("the server's certificate is not for this run's key")
+	if !ok || cert.CertType != ssh.UserCert || !bytes.Equal(cert.Key.Marshal(), pub.Marshal()) {
+		return nil, errNotThisKey
 	}
 	base, err := ssh.NewSignerFromSigner(priv)
 	if err != nil {
@@ -186,8 +225,9 @@ func (rc *runCert) principals() []string {
 var renewBackoff = []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second}
 
 // renewLoop renews the certificate while ctx lives: at renewAt, and after a
-// failure again with backoff until it has expired. A run the server says is
-// past its timeout, or no longer certificate-bound, is not renewed again.
+// failure again with backoff (at most every minute) for as long as the run
+// runs. A run the server refuses for good (past its timeout, no longer
+// certificate-bound, a grant gone) is not renewed again.
 // say writes a line to the run's log.
 //
 // needUntil is the local time the run must end by (its start plus its
@@ -219,11 +259,13 @@ func (rc *runCert) renewLoop(ctx context.Context, needUntil time.Time, say func(
 			c := rc.current()
 			say(fmt.Sprintf("cronomicon: ssh: certificate renewed (serial %s, valid until %s)", c.resp.Serial, c.resp.ValidBefore))
 			rc.mu.Lock()
-			extended := rc.expires.Sub(expires) > time.Second
+			moved := rc.expires.Sub(expires)
 			rc.mu.Unlock()
-			if !extended {
-				return // the server signs no later end: the run's timeout or the agency's maximum is reached
+			if moved > -time.Second && moved < time.Second {
+				return // the server signs the same end: the run's timeout is reached
 			}
+			// Later, or earlier (the agency's maximum lowered meanwhile: the
+			// review of SC4, finding 5): renewed again when its time comes.
 			continue
 		}
 		if ctx.Err() != nil {

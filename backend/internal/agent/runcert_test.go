@@ -268,10 +268,12 @@ func TestACertificateRunRefusesAHostBehindABastion(t *testing.T) {
 		!strings.Contains(strings.Join(lines, "\n"), "[web02] cronomicon: host web02 is reached through the bastion") {
 		t.Errorf("exit %d, logins %v, log %v", code, h.seen(), lines)
 	}
-	// dial itself refuses a hop under a certificate run.
+	// dial itself refuses a hop under a certificate run: nothing reaches the
+	// would-be bastion.
+	before := len(h.seen())
 	if _, _, err := (&sshRunner{knownHostsFile: knownHosts(t, h)}).withCertificate(rc).dial(context.Background(), behind, rc.authMethod()); err == nil ||
-		!strings.Contains(err.Error(), "bastion") {
-		t.Errorf("dial: %v", err)
+		len(h.seen()) != before {
+		t.Errorf("dial: %v, logins %v", err, h.seen())
 	}
 }
 
@@ -305,7 +307,7 @@ func TestACertificateForAnotherKeyIsRefused(t *testing.T) {
 	a := &certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}
 	_, otherPub, _ := sshca.GeneratePerRunKey(sshca.KeyEd25519)
 	swapped := func(ctx context.Context, _ ssh.PublicKey) (*signedCertificate, error) { return a.ask(ctx, otherPub) }
-	if _, err := obtainCert(context.Background(), sshca.KeyEd25519, swapped); err == nil || !strings.Contains(err.Error(), "not for this run's key") {
+	if _, err := obtainCert(context.Background(), sshca.KeyEd25519, swapped); !errors.Is(err, errNotThisKey) {
 		t.Errorf("another key's certificate: %v", err)
 	}
 }
@@ -344,6 +346,9 @@ func TestACertificateIsRenewedBeforeItExpires(t *testing.T) {
 	// certificate listed before it.
 	if !bytes.Equal(rc.current().cert.Key.Marshal(), rcFirst(rc, first).cert.Key.Marshal()) {
 		t.Error("the renewal made a new key")
+	}
+	if _, err := (certAgent{rc}).Sign(rcFirst(rc, first).cert, []byte("data")); err != nil {
+		t.Errorf("the socket no longer signs for the certificate listed before the renewal: %v", err)
 	}
 	a.mu.Lock()
 	a.refuse = &certRefusal{status: 409, code: "run_past_timeout"}
@@ -515,13 +520,14 @@ func TestAnAnsibleCertificateRunGetsItsOwnAgent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(keyDir, "deploy_key"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := &runnerproto.ManifestResponse{RunType: "ansible", Body: "- hosts: all\n", SSHAuth: "certificate", EnvPassthrough: []string{},
+	m := &runnerproto.ManifestResponse{RunType: "ansible", Body: "- hosts: all\n", SSHAuth: "certificate", EnvPassthrough: []string{}, SSHKeyRef: "deploy_key",
 		Targets: []runnerproto.ManifestTarget{{Name: "web01", AuthKeyEnvVar: "deploy_key"}, {Name: "web02", Via: "jump-1"}}}
 	code, _ := runLocalToolchainReason(context.Background(), m, Config{StateDir: stateDir, KeyDir: keyDir}, rc, emit)
 	out := strings.Join(lines(), "\n")
 	if code != 1 || !strings.Contains(out, "sock="+stateDir) || !strings.Contains(out, "sock-is-socket") ||
 		strings.Contains(out, "/host/agent.sock") || strings.Contains(out, "--private-key") ||
-		!strings.Contains(out, "--limit all:!web02") || !strings.Contains(out, "host web02 is reached through the bastion jump-1") {
+		!strings.Contains(out, "--limit all:!web02") || !strings.Contains(out, "host web02 is reached through the bastion jump-1") ||
+		strings.Contains(out, keyDir) || !strings.Contains(out, "-e ansible_ssh_private_key_file= ") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	// Without web02 the run succeeds; nothing is left in the state directory.
@@ -585,4 +591,167 @@ func TestACertificateTestTriesEachHostAndLogin(t *testing.T) {
 	if time.Since(start) > 4*time.Second || len(res.Hosts) != 1 || res.Hosts[0].Host != "web01" {
 		t.Errorf("after %s: %+v", time.Since(start), res)
 	}
+}
+
+// The review of SC4: the renewal is timed by the server's clock, not the
+// agent's (Answers row 27).
+func TestTheRenewalIsTimedByTheServersClock(t *testing.T) {
+	ca := testCA(t, sshca.KeyEd25519)
+	a := &certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}
+	skewed := func(ctx context.Context, pub ssh.PublicKey) (*signedCertificate, error) {
+		got, err := a.ask(ctx, pub)
+		if err != nil {
+			return nil, err
+		}
+		// The server's clock is an hour behind the agent's: the certificate
+		// ends an hour after the server's now, which the agent's clock reads
+		// as now.
+		cert, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(got.Certificate))
+		c := cert.(*ssh.Certificate)
+		c.ValidBefore -= uint64(time.Hour / time.Second)
+		c.ValidAfter -= uint64(time.Hour / time.Second)
+		if err := c.SignCert(rand.Reader, ca); err != nil {
+			return nil, err
+		}
+		got.Certificate = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(c)))
+		got.serverNow = got.serverNow.Add(-time.Hour)
+		return got, nil
+	}
+	rc, err := obtainCert(context.Background(), sshca.KeyEd25519, skewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if until := time.Until(rc.renewAt); until < 30*time.Minute {
+		t.Errorf("renewal in %s, want about 40 minutes", until)
+	}
+}
+
+// A certificate that ends earlier than the last (the agency's maximum
+// lowered) is renewed again, not left to expire.
+func TestAShorterRenewalIsRenewedAgain(t *testing.T) {
+	ca := testCA(t, sshca.KeyEd25519)
+	// 9 s, renewed at 6 s by one of 1 s, which ends 2 s sooner: renewed
+	// again before it expires.
+	a := &certAsker{ca: ca, principals: []string{"deploy"}, life: 9 * time.Second}
+	rc, err := obtainCert(context.Background(), sshca.KeyEd25519, a.ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.life = time.Second
+	a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 8500*time.Millisecond)
+	defer cancel()
+	go rc.renewLoop(ctx, time.Time{}, func(string) {})
+	<-ctx.Done()
+	if n := len(a.asks()); n < 3 {
+		t.Errorf("%d asks: the shorter certificate was not renewed", n)
+	}
+}
+
+// The review of SC4, finding 3 and 6: a manifest with no key type still asks
+// (the server says why); an ask that failed in a way that may clear is asked
+// again, a refusal is not; an answer that is not a user certificate of the
+// run's key is refused.
+func TestTheFirstAsk(t *testing.T) {
+	ca := testCA(t, sshca.KeyEd25519)
+	a := &certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}
+	if _, err := obtainCert(context.Background(), "", a.ask); err != nil || strings.Join(a.asks(), ",") != "ed25519" {
+		t.Errorf("no key type: %v %v", err, a.asks())
+	}
+	old := firstAskBackoff
+	firstAskBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { firstAskBackoff = old })
+	flaky := &certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}
+	n := 0
+	ask := func(ctx context.Context, pub ssh.PublicKey) (*signedCertificate, error) {
+		if n++; n == 1 {
+			return nil, &certRefusal{status: 502, code: "issuer_failed"}
+		}
+		if n == 2 {
+			return nil, errors.New("connection reset")
+		}
+		return flaky.ask(ctx, pub)
+	}
+	if _, err := obtainCert(context.Background(), sshca.KeyEd25519, ask); err != nil || n != 3 {
+		t.Errorf("flaky: %v after %d", err, n)
+	}
+	down := &certAsker{refuse: &certRefusal{status: 502, code: "issuer_failed"}}
+	if _, err := obtainCert(context.Background(), sshca.KeyEd25519, down.ask); certReason(err) != "issuer_failed" || len(down.asks()) != 3 {
+		t.Errorf("down: %q after %d", certReason(err), len(down.asks()))
+	}
+	hostCert := func(ctx context.Context, pub ssh.PublicKey) (*signedCertificate, error) {
+		c := &ssh.Certificate{Key: pub, CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity}
+		if err := c.SignCert(rand.Reader, ca); err != nil {
+			return nil, err
+		}
+		return &signedCertificate{RunCertificateResponse: runnerproto.RunCertificateResponse{Certificate: string(ssh.MarshalAuthorizedKey(c))}}, nil
+	}
+	if _, err := obtainCert(context.Background(), sshca.KeyEd25519, hostCert); !errors.Is(err, errNotThisKey) {
+		t.Errorf("a host certificate: %v", err)
+	}
+}
+
+// A line written after the log is sealed is dropped: the envelope stays last.
+func TestNothingIsWrittenAfterTheSeal(t *testing.T) {
+	b := &logBuffer{}
+	b.writeLine("one")
+	b.seal(runnerproto.TrailingEnvelope{ExitCode: 0})
+	b.writeLine("late")
+	if strings.Contains(b.buf.String(), "late") {
+		t.Errorf("%q", b.buf.String())
+	}
+}
+
+// The review of SC4, finding 2: the exclusions join as the limit does.
+func TestExcludeHosts(t *testing.T) {
+	for in, want := range map[string]string{"": "all:!c", "web": "web:!c", "a,c,b": "a,c,b,!c"} {
+		if got := excludeHosts(in, []string{"c"}); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The review of SC4, finding 4: hosts that take the connection and never
+// speak do not keep a later host from being tried.
+func TestStalledHostsDoNotStarveACertificateTest(t *testing.T) {
+	old := certTestPairTimeout
+	certTestPairTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { certTestPairTimeout = old })
+	ca := testCA(t, sshca.KeyEd25519)
+	h := newCertHost(t, ca.PublicKey(), nil, "")
+	rc, err := obtainCert(context.Background(), sshca.KeyEd25519, (&certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}).ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	go func() {
+		for {
+			c, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(io.Discard, c) }()
+		}
+	}()
+	sh, sp, _ := net.SplitHostPort(silent.Addr().String())
+	port, _ := strconv.Atoi(sp)
+	var targets []runnerproto.ManifestTarget
+	for i := range 2 * certTestConcurrency {
+		targets = append(targets, runnerproto.ManifestTarget{Name: "quiet" + strconv.Itoa(i), Address: sh, Port: port})
+	}
+	targets = append(targets, h.target("web01", ""))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	res := (&sshRunner{knownHostsFile: knownHosts(t, h)}).withCertificate(rc).tryCertificate(ctx, targets, []string{"deploy"})
+	for _, p := range res.Hosts {
+		if p.Host == "web01" && p.Result == "connected" {
+			return
+		}
+	}
+	t.Errorf("web01 not reached: %+v", res.Hosts)
 }

@@ -114,6 +114,10 @@ func classifyTestError(ctx context.Context, t runnerproto.ManifestTarget, err er
 // and an unreachable host takes the dial timeout.
 const certTestConcurrency = 16
 
+// certTestPairTimeout bounds one host and login of a certificate test: the
+// connection and the handshake.
+var certTestPairTimeout = 20 * time.Second
+
 // certTestMargin is how long before its answer window closes a certificate
 // test stops trying and answers with what it has: an answer that arrives
 // late is lost whole.
@@ -150,15 +154,19 @@ func (r *sshRunner) tryCertificate(ctx context.Context, targets []runnerproto.Ma
 		t     runnerproto.ManifestTarget
 		login string
 	}
+	// Login by login, so the pairs tried at once are of different hosts (an
+	// sshd's MaxStartups; the review of SC4, finding 4).
 	var pairs []pair
-	for _, t := range targets {
-		if strings.TrimSpace(t.Via) != "" {
-			continue // never handed by the server, which answers it (SC-22 c)
-		}
-		for _, l := range logins {
+	for _, l := range logins {
+		for _, t := range targets {
+			if strings.TrimSpace(t.Via) != "" {
+				continue // never handed by the server, which answers it (SC-22 c)
+			}
 			pairs = append(pairs, pair{t, l})
 		}
 	}
+	deadline, hasDeadline := ctx.Deadline()
+	cutOff := func() bool { return ctx.Err() != nil || hasDeadline && !time.Now().Before(deadline) }
 	results := make([]*runnerproto.ConnectionTestHostResult, len(pairs))
 	sem := make(chan struct{}, certTestConcurrency)
 	var wg sync.WaitGroup
@@ -174,13 +182,17 @@ func (r *sshRunner) tryCertificate(ctx context.Context, targets []runnerproto.Ma
 			defer func() { <-sem }()
 			t := p.t
 			t.User = p.login
+			// A pair of its own deadline, so a host that takes the connection
+			// and never speaks holds one slot for a while, not to the window.
+			pctx, pcancel := context.WithTimeout(ctx, certTestPairTimeout)
+			defer pcancel()
 			res := runnerproto.ConnectionTestResult{Result: runnerproto.TestConnected}
-			if _, closeFn, err := r.dial(ctx, t, r.cert.authMethod()); err == nil {
+			if _, closeFn, err := r.dial(pctx, t, r.cert.authMethod()); err == nil {
 				closeFn()
 			} else {
-				res = classifyTestError(ctx, t, err)
+				res = classifyTestError(pctx, t, err)
 			}
-			if ctx.Err() != nil && res.Result != runnerproto.TestConnected {
+			if res.Result != runnerproto.TestConnected && cutOff() {
 				return // cut off by the window: not an answer
 			}
 			results[i] = &runnerproto.ConnectionTestHostResult{Host: p.t.Name, Login: p.login, Result: res.Result, Detail: res.Detail}

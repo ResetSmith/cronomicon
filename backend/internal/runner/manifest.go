@@ -401,8 +401,20 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if inv != nil {
+			// 2.5.8 SC-7: on a certificate scope a name the inventory gives
+			// Ansible's key file variable is not passed: its value is a key,
+			// and the run logs in with its certificate alone (the review of
+			// SC4, finding 1). The agent also empties the variable.
+			keyNames := map[string]bool{}
+			if certScope {
+				for _, n := range inventory.KeyFileLookupNames(inv.Raw) {
+					keyNames[n] = true
+				}
+			}
 			for _, n := range inventory.EnvLookupNames(inv.Raw) {
-				seen[n] = true
+				if !keyNames[n] {
+					seen[n] = true
+				}
 			}
 		}
 		for _, t := range targets {
