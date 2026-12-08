@@ -411,7 +411,9 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	case caIssuer != sshca.KindHashicorp:
 		return nil, nil, fmt.Errorf("%w: the store's CA %s is the agency's Cronomicon-managed CA", ErrValidation, t.Fingerprint)
 	default:
-		if _, err := tx.ExecContext(ctx, `UPDATE agency_ssh_cas SET state = ?, retired_by = NULL, retired_at = NULL WHERE id = ?`,
+		// A retired store CA saved again comes back (SC-3), its line trusted
+		// again even when its 30 days had passed: the key is the store's.
+		if _, err := tx.ExecContext(ctx, `UPDATE agency_ssh_cas SET state = ?, retired_by = NULL, retired_at = NULL, key_wiped_at = NULL WHERE id = ?`,
 			in.Slot, caID); err != nil {
 			return nil, nil, fmt.Errorf("save SSH issuer: %w", err)
 		}

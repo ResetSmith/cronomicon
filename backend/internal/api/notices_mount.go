@@ -70,6 +70,11 @@ func (s *Server) mountNotices(mux *http.ServeMux) {
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckSSHCAPlainBackups(ctx, s.db)
 	})
+	// 2.5.8 SC-3: a retired CA is wiped after its 30 days (not a notice,
+	// but the same periodic pass).
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.WipeRetiredSSHCAs(ctx, s.db)
+	})
 	// 2.5.8 SC-25: runners with a certificate grant and no source addresses.
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckCertSourceAddresses(ctx, s.db)

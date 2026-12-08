@@ -22,6 +22,12 @@ import (
 //	POST /api/v1/agencies/{agencyId}/ssh-ca/store/test    Test signing with a Vault / OpenBao mount and role
 //	PUT  /api/v1/agencies/{agencyId}/ssh-ca/store         save a Vault / OpenBao issuer in a slot (through Test signing)
 //	PUT  /api/v1/agencies/{agencyId}/ssh-ca/max-validity  the agency's maximum validity
+//	POST /api/v1/agencies/{agencyId}/ssh-ca/switch        the next issuer becomes the active one (SC-16)
+//	DELETE /api/v1/agencies/{agencyId}/ssh-ca/next        drop the next issuer (its CA retired)
+//	POST /api/v1/agencies/{agencyId}/ssh-ca/cas/{caId}/return            a retired built-in CA back in the next slot (SC-3)
+//	POST /api/v1/agencies/{agencyId}/ssh-ca/cas/{caId}/emergency-retire  wipe and revoke at once (SC-3)
+//	GET  /api/v1/agencies/{agencyId}/ssh-ca/trusted-user-ca-keys  the published TrustedUserCAKeys file (SC-16)
+//	GET  /api/v1/agencies/{agencyId}/ssh-ca/revoked-keys          the RevokedKeys file (SC-15)
 func (s *Server) mountAgencySSHCA(mux *http.ServeMux) {
 	configure := s.requirePerm("configureApp", permConfigureApp)
 	mux.Handle("GET /api/v1/agencies/{agencyId}/ssh-ca", configure(http.HandlerFunc(s.handleGetAgencySSHCA)))
@@ -29,6 +35,105 @@ func (s *Server) mountAgencySSHCA(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/agencies/{agencyId}/ssh-ca/store/test", configure(http.HandlerFunc(s.handleTestStoreSSHIssuer)))
 	mux.Handle("PUT /api/v1/agencies/{agencyId}/ssh-ca/store", configure(http.HandlerFunc(s.handleSaveStoreSSHIssuer)))
 	mux.Handle("PUT /api/v1/agencies/{agencyId}/ssh-ca/max-validity", configure(http.HandlerFunc(s.handleSetSSHMaxValidity)))
+	// SC5 (SC-3, SC-15, SC-16): a CA's life after it is made.
+	mux.Handle("POST /api/v1/agencies/{agencyId}/ssh-ca/switch", configure(http.HandlerFunc(s.handleSwitchSSHIssuer)))
+	mux.Handle("DELETE /api/v1/agencies/{agencyId}/ssh-ca/next", configure(http.HandlerFunc(s.handleDropSSHNext)))
+	mux.Handle("POST /api/v1/agencies/{agencyId}/ssh-ca/cas/{caId}/return", configure(http.HandlerFunc(s.handleReturnSSHCA)))
+	mux.Handle("POST /api/v1/agencies/{agencyId}/ssh-ca/cas/{caId}/emergency-retire", configure(http.HandlerFunc(s.handleEmergencyRetireSSHCA)))
+	mux.Handle("GET /api/v1/agencies/{agencyId}/ssh-ca/trusted-user-ca-keys", configure(http.HandlerFunc(s.handleTrustedUserCAKeys)))
+	mux.Handle("GET /api/v1/agencies/{agencyId}/ssh-ca/revoked-keys", configure(http.HandlerFunc(s.handleRevokedSSHKeys)))
+}
+
+func (s *Server) handleSwitchSSHIssuer(w http.ResponseWriter, r *http.Request) {
+	agency, id, ok := s.sshCAAgency(w, r)
+	if !ok {
+		return
+	}
+	sl, err := settings.SwitchSSHIssuer(r.Context(), s.db, agency, id.Email)
+	if err != nil {
+		s.failSSHCA(w, err, nil)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, sl)
+}
+
+func (s *Server) handleDropSSHNext(w http.ResponseWriter, r *http.Request) {
+	agency, id, ok := s.sshCAAgency(w, r)
+	if !ok {
+		return
+	}
+	if err := settings.DropSSHNext(r.Context(), s.db, agency, id.Email); err != nil {
+		s.failSSHCA(w, err, nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleReturnSSHCA(w http.ResponseWriter, r *http.Request) {
+	agency, id, ok := s.sshCAAgency(w, r)
+	if !ok {
+		return
+	}
+	if err := settings.ReturnSSHCA(r.Context(), s.db, agency, r.PathValue("caId"), id.Email); err != nil {
+		s.failSSHCA(w, err, nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleEmergencyRetireSSHCA asks for {"confirm": true}: it cuts off every
+// certificate the CA signed and wipes its key at once (SC-3).
+func (s *Server) handleEmergencyRetireSSHCA(w http.ResponseWriter, r *http.Request) {
+	agency, id, ok := s.sshCAAgency(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Confirm bool `json:"confirm"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || !body.Confirm {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "confirmation_required",
+			"an emergency retirement wipes the CA's key at once, revokes every certificate it signed, and has the next setup run "+
+				"remove its line from the hosts, cutting off what it signed: send {\"confirm\": true}")
+		return
+	}
+	if err := settings.EmergencyRetireSSHCA(r.Context(), s.db, agency, r.PathValue("caId"), id.Email); err != nil {
+		s.failSSHCA(w, err, nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleTrustedUserCAKeys serves the file sshd's TrustedUserCAKeys reads, in
+// the published order (SC-16). Public keys only.
+func (s *Server) handleTrustedUserCAKeys(w http.ResponseWriter, r *http.Request) {
+	agency, _, ok := s.sshCAAgency(w, r)
+	if !ok {
+		return
+	}
+	body, err := settings.TrustedUserCAKeysFile(r.Context(), s.db, agency)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(body))
+}
+
+// handleRevokedSSHKeys serves the public keys of the agency's revoked,
+// unexpired certificates, the form sshd's RevokedKeys reads (SC-15).
+func (s *Server) handleRevokedSSHKeys(w http.ResponseWriter, r *http.Request) {
+	agency, _, ok := s.sshCAAgency(w, r)
+	if !ok {
+		return
+	}
+	body, err := settings.RevokedSSHKeysFile(r.Context(), s.db, agency)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(body))
 }
 
 // sshCAAgency gates the route on configureApp on the agency and refuses the
@@ -93,7 +198,14 @@ func (s *Server) handleGetAgencySSHCA(w http.ResponseWriter, r *http.Request) {
 		}
 		issuers = append(issuers, j)
 	}
+	trusted, wiped, err := settings.TrustedSSHCAs(ctx, s.db, agency)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	out := map[string]any{
+		"trusted":              trusted, // SC-16: the published file's lines, in order
+		"wipedFingerprints":    wiped,   // SC-3: lines setup runs remove
 		"agencyId":             agency,
 		"enabled":              enabled,
 		"backupsEncrypted":     len(recipients) > 0,
@@ -238,6 +350,14 @@ func (s *Server) failSSHCA(w http.ResponseWriter, err error, test *settings.SSHI
 		httpx.Fail(w, http.StatusUnprocessableEntity, "issuer_needs_own_vault", err.Error())
 	case errors.Is(err, settings.ErrNoSSHIssuer):
 		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer", err.Error())
+	case errors.Is(err, settings.ErrNoSSHNext):
+		httpx.Fail(w, http.StatusConflict, "no_next_issuer", err.Error())
+	case errors.Is(err, settings.ErrSSHCANotReturnable):
+		httpx.Fail(w, http.StatusConflict, "ca_not_returnable", err.Error())
+	case errors.Is(err, settings.ErrSSHActiveHasNext):
+		httpx.Fail(w, http.StatusConflict, "active_has_next", err.Error())
+	case errors.Is(err, settings.ErrSSHCAUnknown):
+		httpx.Fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, settings.ErrValidation):
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	default:

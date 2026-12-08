@@ -5787,6 +5787,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agencies/{agencyId}/ssh-ca/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the next SSH certificate issuer the active one (v2.5.8)
+         * @description SC-16: the next CA becomes active (keeping the maximum validity), the
+         *     CA that was active is retired (its line stays on the hosts, and its
+         *     built-in key is kept sealed, for 30 days), and any CA retired before
+         *     is wiped now (SC-3). 409 `no_ssh_issuer` with no active issuer, 409
+         *     `no_next_issuer` with no next one. Logged as `ssh-ca-switched`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        post: operations["switchSSHIssuer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Drop the next SSH certificate issuer (v2.5.8)
+         * @description Ends a rotation that will not happen: the next issuer row goes and its
+         *     CA is retired. 409 `no_next_issuer`. Logged as `ssh-ca-next-dropped`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        delete: operations["dropSSHNextIssuer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/cas/{caId}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring a retired Cronomicon-managed CA back as the next one (v2.5.8)
+         * @description SC-3: within its 30 days, while its key is held, a retired built-in CA
+         *     may come back in the next slot; the switch then makes it active
+         *     again (rolling back a bad switch). A store's CA comes back by saving
+         *     its mount and role in the next slot again. 404 for a CA not the
+         *     agency's; 409 `ca_not_returnable` (not retired, wiped, or a store's);
+         *     409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-returned`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        post: operations["returnSSHCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/cas/{caId}/emergency-retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a CA believed compromised (v2.5.8)
+         * @description SC-3: the CA's key is wiped at once (a store's CA stops being
+         *     trusted at once), every unexpired certificate it signed is stamped
+         *     revoked (`revoked-keys` lists them), and the next setup run of each
+         *     scope removes its line, cutting off what it signed. A next CA loses
+         *     its slot; the active one only when no next CA is beside it (409
+         *     `active_has_next`: switch first), and the agency then has no issuer.
+         *     Asks for `{"confirm": true}` (422 `confirmation_required`). Logged as
+         *     `ssh-ca-emergency-retired`. `configureApp` on the agency. CSRF
+         *     required.
+         */
+        post: operations["emergencyRetireSSHCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/trusted-user-ca-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The file sshd's TrustedUserCAKeys reads (v2.5.8)
+         * @description SC-16: the agency's active CA, then the next one, then retired ones
+         *     not yet wiped, with every ed25519 line last (an EL9 sshd in FIPS
+         *     mode stops at the first line it cannot load; a FIPS host should get
+         *     no ed25519 line at all). Each line ends with the comment
+         *     `cronomicon:<agency id>:<fingerprint>`. Public keys only.
+         *     `configureApp` on the agency.
+         */
+        get: operations["getTrustedUserCAKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/revoked-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The file sshd's RevokedKeys reads (v2.5.8)
+         * @description SC-15: the public keys of the agency's revoked certificates that have
+         *     not expired, one per line. Distributing it to the hosts is a job the
+         *     agency runs. `configureApp` on the agency.
+         */
+        get: operations["getRevokedSSHKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agencies/{agencyId}/vault/preview": {
         parameters: {
             query?: never;
@@ -9588,6 +9736,16 @@ export interface components {
             builtinAlgorithms?: string[];
             issuers?: components["schemas"]["SSHIssuer"][];
             cas?: components["schemas"]["SSHCA"][];
+            /** @description SC-16: the published TrustedUserCAKeys lines, in order (active, next, retired not wiped; ed25519 last). */
+            trusted?: {
+                /** @enum {string} */
+                state?: "active" | "next" | "retired";
+                algorithm?: string;
+                fingerprint?: string;
+                line?: string;
+            }[];
+            /** @description SC-3: retired CAs whose lines setup runs remove. */
+            wipedFingerprints?: string[];
         };
         /** @description One of an agency's issuer rows (a slot). */
         SSHIssuer: {
@@ -22306,6 +22464,171 @@ export interface operations {
                     "application/json": components["schemas"]["Error"] | components["schemas"]["SSHIssuerTestFailed"];
                 };
             };
+        };
+    };
+    switchSSHIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active issuer now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    dropSSHNextIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dropped. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    returnSSHCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+                caId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description In the next slot. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    emergencyRetireSSHCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+                caId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    confirm: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Retired. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getTrustedUserCAKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getRevokedSSHKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
         };
     };
     previewAgencyVault: {

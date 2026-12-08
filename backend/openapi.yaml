@@ -9196,6 +9196,138 @@ paths:
                 oneOf:
                   - { $ref: '#/components/schemas/Error' }
                   - { $ref: '#/components/schemas/SSHIssuerTestFailed' }
+  /agencies/{agencyId}/ssh-ca/switch:
+    post:
+      tags: [Agencies]
+      operationId: switchSSHIssuer
+      summary: Make the next SSH certificate issuer the active one (v2.5.8)
+      description: |
+        SC-16: the next CA becomes active (keeping the maximum validity), the
+        CA that was active is retired (its line stays on the hosts, and its
+        built-in key is kept sealed, for 30 days), and any CA retired before
+        is wiped now (SC-3). 409 `no_ssh_issuer` with no active issuer, 409
+        `no_next_issuer` with no next one. Logged as `ssh-ca-switched`.
+        `configureApp` on the agency. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      responses:
+        '200': { description: The active issuer now. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /agencies/{agencyId}/ssh-ca/next:
+    delete:
+      tags: [Agencies]
+      operationId: dropSSHNextIssuer
+      summary: Drop the next SSH certificate issuer (v2.5.8)
+      description: |
+        Ends a rotation that will not happen: the next issuer row goes and its
+        CA is retired. 409 `no_next_issuer`. Logged as `ssh-ca-next-dropped`.
+        `configureApp` on the agency. CSRF required.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
+      responses:
+        '204': { description: Dropped. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /agencies/{agencyId}/ssh-ca/cas/{caId}/return:
+    post:
+      tags: [Agencies]
+      operationId: returnSSHCA
+      summary: Bring a retired Cronomicon-managed CA back as the next one (v2.5.8)
+      description: |
+        SC-3: within its 30 days, while its key is held, a retired built-in CA
+        may come back in the next slot; the switch then makes it active
+        again (rolling back a bad switch). A store's CA comes back by saving
+        its mount and role in the next slot again. 404 for a CA not the
+        agency's; 409 `ca_not_returnable` (not retired, wiped, or a store's);
+        409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-returned`.
+        `configureApp` on the agency. CSRF required.
+      parameters:
+        - { $ref: '#/components/parameters/agencyId' }
+        - { name: caId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      responses:
+        '204': { description: In the next slot. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /agencies/{agencyId}/ssh-ca/cas/{caId}/emergency-retire:
+    post:
+      tags: [Agencies]
+      operationId: emergencyRetireSSHCA
+      summary: Retire a CA believed compromised (v2.5.8)
+      description: |
+        SC-3: the CA's key is wiped at once (a store's CA stops being
+        trusted at once), every unexpired certificate it signed is stamped
+        revoked (`revoked-keys` lists them), and the next setup run of each
+        scope removes its line, cutting off what it signed. A next CA loses
+        its slot; the active one only when no next CA is beside it (409
+        `active_has_next`: switch first), and the agency then has no issuer.
+        Asks for `{"confirm": true}` (422 `confirmation_required`). Logged as
+        `ssh-ca-emergency-retired`. `configureApp` on the agency. CSRF
+        required.
+      parameters:
+        - { $ref: '#/components/parameters/agencyId' }
+        - { name: caId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean }
+      responses:
+        '204': { description: Retired. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /agencies/{agencyId}/ssh-ca/trusted-user-ca-keys:
+    get:
+      tags: [Agencies]
+      operationId: getTrustedUserCAKeys
+      summary: The file sshd's TrustedUserCAKeys reads (v2.5.8)
+      description: |
+        SC-16: the agency's active CA, then the next one, then retired ones
+        not yet wiped, with every ed25519 line last (an EL9 sshd in FIPS
+        mode stops at the first line it cannot load; a FIPS host should get
+        no ed25519 line at all). Each line ends with the comment
+        `cronomicon:<agency id>:<fingerprint>`. Public keys only.
+        `configureApp` on the agency.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }]
+      responses:
+        '200':
+          description: The file.
+          content:
+            text/plain:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /agencies/{agencyId}/ssh-ca/revoked-keys:
+    get:
+      tags: [Agencies]
+      operationId: getRevokedSSHKeys
+      summary: The file sshd's RevokedKeys reads (v2.5.8)
+      description: |
+        SC-15: the public keys of the agency's revoked certificates that have
+        not expired, one per line. Distributing it to the hosts is a job the
+        agency runs. `configureApp` on the agency.
+      parameters: [{ $ref: '#/components/parameters/agencyId' }]
+      responses:
+        '200':
+          description: The file.
+          content:
+            text/plain:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
 
   /agencies/{agencyId}/vault/preview:
     post:
@@ -14168,6 +14300,17 @@ components:
         builtinAlgorithms: { type: array, items: { type: string } }
         issuers: { type: array, items: { $ref: '#/components/schemas/SSHIssuer' } }
         cas: { type: array, items: { $ref: '#/components/schemas/SSHCA' } }
+        trusted:
+          type: array
+          description: "SC-16: the published TrustedUserCAKeys lines, in order (active, next, retired not wiped; ed25519 last)."
+          items:
+            type: object
+            properties:
+              state: { type: string, enum: [active, next, retired] }
+              algorithm: { type: string }
+              fingerprint: { type: string }
+              line: { type: string }
+        wipedFingerprints: { type: array, items: { type: string }, description: "SC-3: retired CAs whose lines setup runs remove." }
     SSHIssuer:
       type: object
       description: One of an agency's issuer rows (a slot).
