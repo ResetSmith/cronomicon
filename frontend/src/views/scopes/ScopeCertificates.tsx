@@ -74,8 +74,15 @@ const ACTION_HELP: Record<Action, string> = {
   publish_next: "Adds the next CA's line beside the active one, so the hosts trust both before the switch. Then the hosts are tested with the next CA.",
   break_glass: "Installs the scope's break-glass key for the logins below and removes the one it replaced.",
   retire:
-    "Removes the ticked keys' lines from every file sshd reads for the logins below, never the break-glass key's, and reads them back.",
+    "Removes the ticked keys' lines from every file sshd reads for the logins below, never the break-glass key's, and reads them back. " +
+    "It removes static keys only: a retired CA's line is removed by Remove retired CAs from the hosts.",
 };
+
+const REMOVE_WIPED_WORDS = "Remove retired CAs from the hosts";
+const REMOVE_WIPED_HELP =
+  "Rewrites each host's CA file and revoked keys: the line of every CA the agency retired and wiped is removed, and the agency's " +
+  "revoked keys are written. It is a Prepare hosts run, so it also keeps sshd's options and the break-glass key as they should be. " +
+  "Retire does not do this: it removes static keys only.";
 
 /** Where a note on a host says something an administrator must act on. */
 function noteWords(n: Note): { text: string; warn: boolean } {
@@ -91,6 +98,7 @@ function noteWords(n: Note): { text: string; warn: boolean } {
   if (n.subject === "ca_order_broken") return { text: `Another agency's line comes after an ed25519 line in the CA file (${n.detail ?? ""})`, warn: true };
   if (n.subject === "fips_ed25519_skipped") return { text: `FIPS mode: the ed25519 CA ${n.detail ?? ""} was not written`, warn: false };
   if (n.subject === "sshd_options_set") return { text: `sshd options set: ${n.detail ?? ""}`, warn: false };
+  if (n.subject === "ca_lines") return { text: `The agency's CA lines on the host: ${(n.detail ?? "").split(",").filter(Boolean).length}`, warn: false };
   if (n.subject.startsWith("principals:")) {
     const who = n.subject.slice("principals:".length);
     return { text: `Principals file for ${who}: ${n.detail ?? n.state}`, warn: n.state !== "added" && n.state !== "present" };
@@ -201,6 +209,9 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
   );
   const runners = useGet<Runner[]>(() => api.GET("/runners"), []);
   const [action, setAction] = useState<Action | null>(null);
+  // SC7e: "Remove retired CAs from the hosts" is a Prepare hosts run, said as
+  // its own action: it is what takes a retired CA's line off the hosts.
+  const [removeWiped, setRemoveWiped] = useState(false);
   const [testing, setTesting] = useState(false);
   const [switching, setSwitching] = useState<"certificate" | "key" | null>(null);
   const [notice, setNotice] = useState<ReactNode>(null);
@@ -223,6 +234,15 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
   const activeAllReady = !!act?.allReady;
   const bgPresentEverywhere = !!act?.breakGlass && actHosts.length > 0 && actHosts.every((h) => h.breakGlass === "present");
   const anyCA = Array.isArray(ca.data?.cas) && ca.data.cas.length > 0;
+  // SC7e: which hosts still trust a CA the agency retired and wiped, from the
+  // CA lines the last run that wrote the file left there (note ca_lines).
+  const wiped = Array.isArray(ca.data?.wipedFingerprints) ? ca.data.wipedFingerprints : [];
+  const linesOf = (h: HostRow) => (h.notes ?? []).find((n) => n.subject === "ca_lines");
+  const stillTrusting = actHosts
+    .map((h) => ({ host: h.host, cas: (linesOf(h)?.detail ?? "").split(",").filter((fp) => wiped.includes(fp)) }))
+    .filter((x) => x.cas.length > 0);
+  const unrecorded = actHosts.filter((h) => !linesOf(h)).length;
+  const offerRemoveWiped = wiped.length > 0 && (stillTrusting.length > 0 || (mode === "certificate" && unrecorded > 0));
   const agents = Array.isArray(runners.data) ? setupAgents(scope, runners.data) : null;
   const noAgent =
     agents && agents.length === 0
@@ -253,6 +273,37 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
         <Para tone="muted">
           The agency has no SSH certificate issuer yet: make one on Settings → SSH certificates before preparing the hosts.
         </Para>
+      )}
+
+      {offerRemoveWiped && (
+        <div role="note" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {stillTrusting.length > 0 ? (
+            <Para tone="warning">
+              These hosts still trust a CA the agency retired:{" "}
+              {stillTrusting.map((x) => `${x.host} (${x.cas.join(", ")})`).join("; ")}. A retired CA's line stays until a setup
+              run removes it; Retire does not.
+            </Para>
+          ) : (
+            <Para tone="muted">
+              The agency has retired CAs, and {unrecorded} host(s) of this scope have no record of which CA lines they hold (set up
+              before 2.5.8, or by your own tools): they may still trust one.
+            </Para>
+          )}
+          <div>
+            <Btn
+              small
+              primary={stillTrusting.length > 0}
+              onClick={() => {
+                setRemoveWiped(true);
+                setAction("prepare");
+              }}
+              disabled={!!actionWhy("prepare")}
+              title={actionWhy("prepare") || "A setup run that rewrites the hosts' CA file and revoked keys"}
+            >
+              Remove retired CAs from the hosts
+            </Btn>
+          </div>
+        </div>
       )}
 
       <BreakGlassForm scopeId={scopeId} current={r.breakGlass} onSaved={reload} />
@@ -288,7 +339,17 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
           {actions.map((a) => {
             const why = actionWhy(a);
             return (
-              <Btn key={a} small onClick={() => setAction(a)} disabled={!!why} title={why || ACTION_HELP[a]} dangerQuiet={a === "retire"}>
+              <Btn
+                key={a}
+                small
+                onClick={() => {
+                  setRemoveWiped(false);
+                  setAction(a);
+                }}
+                disabled={!!why}
+                title={why || ACTION_HELP[a]}
+                dangerQuiet={a === "retire"}
+              >
                 {ACTION_WORDS[a]}
               </Btn>
             );
@@ -341,6 +402,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
           scope={scope}
           scopeId={scopeId}
           action={action}
+          removeWiped={removeWiped}
           mode={mode}
           breakGlass={r.breakGlass}
           onClose={() => setAction(null)}
@@ -495,6 +557,7 @@ function SetupRunDialog({
   scope,
   scopeId,
   action,
+  removeWiped,
   mode,
   breakGlass,
   onClose,
@@ -503,6 +566,8 @@ function SetupRunDialog({
   scope: Scope;
   scopeId: string;
   action: Action;
+  /** Said as "Remove retired CAs from the hosts" (a Prepare hosts run). */
+  removeWiped?: boolean;
   mode: "key" | "certificate";
   breakGlass?: BreakGlass;
   onClose: () => void;
@@ -571,16 +636,17 @@ function SetupRunDialog({
     const skipped = data?.skipped ?? [];
     onStarted(
       <Para tone="success">
-        {ACTION_WORDS[action]} queued for {(data?.hosts ?? []).length} host(s)
+        {words} queued for {(data?.hosts ?? []).length} host(s)
         {skipped.length > 0 && `; skipped ${skipped.map((s) => `${s.host} (${s.reason})`).join(", ")}`}.{" "}
         {data?.traceId && <Link to={`/history?trace=${encodeURIComponent(data.traceId)}`}>Open the run in History</Link>}
       </Para>,
     );
   }
 
+  const words = removeWiped ? REMOVE_WIPED_WORDS : ACTION_WORDS[action];
   return (
     <Modal
-      title={`${ACTION_WORDS[action]} — ${scope.name ?? scope.scope}`}
+      title={`${words} — ${scope.name ?? scope.scope}`}
       onClose={onClose}
       footer={
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -591,14 +657,14 @@ function SetupRunDialog({
               Cancel
             </Btn>
             <Btn primary={action !== "retire"} danger={action === "retire"} onClick={start} disabled={busy || !ready} title={keyed ? keysWhy || undefined : undefined}>
-              {busy ? "Starting…" : `Start: ${ACTION_WORDS[action]}`}
+              {busy ? "Starting…" : `Start: ${words}`}
             </Btn>
           </div>
         </div>
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <Para>{ACTION_HELP[action]}</Para>
+        <Para>{removeWiped ? REMOVE_WIPED_HELP : ACTION_HELP[action]}</Para>
         <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
           Log in as
           <input aria-label="Log in as" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="deploy" style={{ ...inputStyle(), width: 200 }} />

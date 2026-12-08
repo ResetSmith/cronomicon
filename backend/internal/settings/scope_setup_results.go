@@ -167,6 +167,11 @@ const (
 	NoteFIPSEd25519Skipped = "fips_ed25519_skipped"
 	NoteSSHDOptionsSet     = "sshd_options_set"
 	NotePrincipalsPrefix   = "principals:"
+	// NoteCALines: the agency's CA lines a run left in the host's CA file, by
+	// fingerprint (detail, comma-separated). A wiped CA named here is still
+	// trusted by the host: the scope's panel offers "Remove retired CAs from
+	// the hosts" (2.5.8 SC7e). Absent: no run of this release wrote the file.
+	NoteCALines = "ca_lines"
 	// NoteRefusedPrefix + a login: what the helper would not read or edit
 	// for it, each with its path (the review of SC5g, finding 4).
 	NoteRefusedPrefix = "refused:"
@@ -183,6 +188,9 @@ func setupNotes(f sshsetup.Findings) []SetupNote {
 			detail += ", which could not be asked what it revokes"
 		}
 		out = append(out, SetupNote{NoteRevokedKeysBinary, "present", detail})
+	}
+	if f.CAFile != "" {
+		out = append(out, SetupNote{NoteCALines, "written", strings.Join(f.CAWritten, ",")})
 	}
 	if len(f.OrderBroken) > 0 {
 		out = append(out, SetupNote{NoteCAOrderBroken, "present", strings.Join(f.OrderBroken, ", ")})

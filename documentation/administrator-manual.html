@@ -6750,7 +6750,9 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     signed stays good to its end. A Cronomicon-managed key is kept sealed for <strong>30 days, or until
                         the next switch</strong> if that comes sooner, then wiped; the public key and fingerprint
                     stay for the record. A store's CA is &ldquo;wiped&rdquo; at the same moment: it is no longer
-                    trusted. The next setup run on each scope removes a wiped CA's line. <strong>Return</strong> (on a
+                    trusted by Cronomicon. Hosts keep its line until a setup run removes it: <strong>Remove retired
+                        CAs from the hosts</strong> on the scope's panel (below), or any Prepare hosts, Prepare new
+                    hosts, Publish the next CA or break-glass run (never Retire). <strong>Return</strong> (on a
                     retired, not yet wiped, Cronomicon-managed CA, while there is no next CA) puts it back in the next
                     slot, and a switch then rolls back a bad switch. A store's CA comes back by saving it in the next
                     slot again. <strong>Drop the next CA</strong> ends a rotation: its CA is retired like any other,
@@ -6776,8 +6778,12 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <h4 id="cert-emergency">Retiring a CA in an emergency</h4>
                 <p><strong>CA keys &rarr; Retire in an emergency</strong> is for a CA believed compromised. It wipes
                     the key at once (a store's CA stops being trusted at once), stamps every unexpired certificate it
-                    signed revoked, and has each scope's next setup run other than Retire remove its line from the
-                    hosts, cutting off what it signed (Retire writes neither the CA file nor the revoked keys). It cannot be undone. A next CA loses its slot. The active CA can be retired so
+                    signed revoked. <strong>Removing its line from the hosts is a separate step, and yours</strong>: on
+                    Scopes, run <strong>Remove retired CAs from the hosts</strong> on each scope whose hosts trust it,
+                    which cuts off what it signed. Retire does not do it (it writes neither the CA file nor the revoked
+                    keys). The page says so after the retirement, and each scope's panel names the hosts that still
+                    trust a retired CA, from the CA lines the last run left on each (hosts set up before 2.5.8, or by
+                    your own tools, have no such record). It cannot be undone. A next CA loses its slot. The active CA can be retired so
                     only when no next CA stands beside it: <strong>switch to the next CA first, then retire the old
                         one</strong>. Retiring the active CA leaves the agency with no issuer; its maximum validity is
                     kept for the next one.</p>
@@ -7038,7 +7044,15 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                             <tr>
                                 <td><strong>Retire the static key</strong></td>
                                 <td>A certificate scope, every host ready, the break-glass key present everywhere</td>
-                                <td>Removes the ticked keys' lines and reads them back (below).</td>
+                                <td>Removes the ticked keys' lines and reads them back (below). Static keys only: it does
+                                    not touch the CA file or the revoked keys.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Remove retired CAs from the hosts</strong></td>
+                                <td>Offered when the agency has a CA retired and wiped whose line a host of the scope
+                                    still holds (or may: no record)</td>
+                                <td>A Prepare hosts run, said as its own step: rewrites the CA file without the retired
+                                    CAs' lines and writes the revoked keys. The way a retired CA comes off the hosts.</td>
                             </tr>
                         </tbody>
                     </table>

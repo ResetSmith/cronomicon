@@ -223,10 +223,12 @@ func TestTheHelpersNotesAreKept(t *testing.T) {
 		"principals": map[string]string{"deploy": "added", "ops": "shared_file: /etc/ssh/p is every account's principals file: not set",
 			"svc": "sshd names no AuthorizedPrincipalsFile: not set"},
 		"refused": map[string][]string{"app": {"unsafe_path: /opt/app", "unsafe_path: /opt/app"}},
+		// SC7e: the CA lines the run left, so a wiped CA still there is known.
+		"ca_file": "/etc/ssh/cronomicon_trusted_user_ca_keys", "ca_fingerprints_written": []string{"SHA256:ca1", "SHA256:ca2"},
 	})+setupMarker(t, "web02", map[string]any{"fips_ed25519_skipped": []string{"SHA256:ed"}}))
 	got := notes("web01")
 	want := map[string]string{"revoked_keys_binary": "present", "ca_order_broken": "present", "sshd_options_set": "set",
-		"principals:deploy": "added", "principals:ops": "shared_file", "principals:svc": "not_set", "refused:app": "refused"}
+		"principals:deploy": "added", "principals:ops": "shared_file", "principals:svc": "not_set", "refused:app": "refused", "ca_lines": "written"}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("web01 note %s = %q, want %q (all: %v)", k, got[k], v, got)
@@ -268,6 +270,11 @@ func TestTheHelpersNotesAreKept(t *testing.T) {
 		t.Errorf("the host back in the scope: notice %d (%v)", open(), err)
 	}
 
+	var caLines string
+	_ = f.svc.db.QueryRow(`SELECT detail FROM scope_host_readings WHERE scope_id = 'sc-web' AND host = 'web01' AND subject = 'ca_lines'`).Scan(&caLines)
+	if caLines != "SHA256:ca1,SHA256:ca2" {
+		t.Errorf("ca_lines %q", caLines)
+	}
 	var detail string
 	_ = f.svc.db.QueryRow(`SELECT detail FROM scope_host_readings WHERE scope_id = 'sc-web' AND host = 'web01' AND subject = 'refused:app'`).Scan(&detail)
 	if detail != "unsafe_path: /opt/app" {

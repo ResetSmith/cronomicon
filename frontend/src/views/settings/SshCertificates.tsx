@@ -678,6 +678,9 @@ function CAsCard({
   const order: Record<string, number> = { active: 0, next: 1, retired: 2 };
   const cas = [...(state.cas ?? [])].sort((a, b) => (order[a.state ?? ""] ?? 3) - (order[b.state ?? ""] ?? 3));
   const [retiring, setRetiring] = useState<CA | null>(null);
+  // SC7e: after an emergency retirement, the step that is still the
+  // administrator's, said where they are.
+  const [retired, setRetired] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -748,6 +751,14 @@ function CAsCard({
             {nextCA?.issuer === "builtin" && ` ${STANDBY_WARNING}`}
           </Para>
         )}
+        {retired && (
+          <div role="status">
+            <Para tone="warning">
+              Retired {retired}. Hosts still trust its line until it is removed: on Scopes, run{" "}
+              <strong>Remove retired CAs from the hosts</strong> on each scope whose hosts trust it. Retire does not remove it.
+            </Para>
+          </div>
+        )}
         {err && <Para tone="danger">{err}</Para>}
       </div>
       {retiring && (
@@ -760,6 +771,7 @@ function CAsCard({
           onClose={() => setRetiring(null)}
           onDone={() => {
             setRetiring(null);
+            setRetired(retiring.fingerprint ?? "");
             onDone();
           }}
         />
@@ -830,8 +842,10 @@ function EmergencyRetireDialog({
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <Para>
           {ca.algorithm} · <Mono>{ca.fingerprint}</Mono>. Its key is wiped now
-          {ca.issuer === "hashicorp" ? " (a Vault / OpenBao CA stops being trusted now)" : ""}, every unexpired certificate it
-          signed is revoked, and each scope's next setup run removes its line from the hosts. This cannot be undone.
+          {ca.issuer === "hashicorp" ? " (Cronomicon stops signing with this Vault / OpenBao CA now)" : ""}, every unexpired certificate it
+          signed is revoked. This cannot be undone. <strong>Its line stays on the hosts until you remove it</strong>, a separate
+          step: on Scopes, run <strong>Remove retired CAs from the hosts</strong> on each scope whose hosts trust it (Retire does
+          not remove it).
         </Para>
         {leavesNoIssuer && (
           <div role="note" style={{ display: "flex", flexDirection: "column", gap: 6 }}>

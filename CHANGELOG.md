@@ -79,8 +79,9 @@ the scopes on keys, before going back.
   **rotation** (a next CA beside the active one, both published, tested,
   then the switch; Return within 30 days; Drop), and the **emergency
   retirement** of a CA believed compromised: wiped at once, its unexpired
-  certificates revoked, its line removed by each scope's next setup run other
-  than Retire. Its
+  certificates revoked. Removing its line from the hosts is a separate step:
+  **Remove retired CAs from the hosts** on each scope's panel, which names the
+  hosts that still trust a retired CA (Retire does not remove it). Its
   confirmation names the certificate scopes it cuts off and says what to do by
   how the CA leaked. A next CA is a standby only when it is held outside
   Cronomicon.

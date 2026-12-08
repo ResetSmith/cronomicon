@@ -326,3 +326,52 @@ describe("ScopeCertificatesField — testing the hosts", () => {
     expect(await screen.findByText(/press Refresh once it has answered/)).toBeTruthy();
   });
 });
+
+// SC7e: a retired CA's line stays on the hosts until removed, which Retire
+// does not do: the panel names the hosts that still trust one and offers the
+// separate action.
+describe("ScopeCertificatesField — removing retired CAs", () => {
+  it("names the hosts still trusting a retired CA and starts the removal as a Prepare hosts run", async () => {
+    GET.mockImplementation(async (path: string, init?: { params?: { query?: { slot?: string } } }) => {
+      if (path === "/scopes/{scopeId}/certificate-readiness")
+        return init?.params?.query?.slot === "next"
+          ? { data: undefined }
+          : {
+              data: {
+                sshAuth: "certificate",
+                slot: "active",
+                caFingerprint: "SHA256:new",
+                hosts: [
+                  { host: "web01", state: "ready", notes: [{ subject: "ca_lines", state: "written", detail: "SHA256:new,SHA256:leaked" }] },
+                  { host: "web02", state: "ready", notes: [{ subject: "ca_lines", state: "written", detail: "SHA256:new" }] },
+                ],
+              },
+            };
+      if (path === "/agencies/{agencyId}/ssh-ca")
+        return { data: { issuers: [{ slot: "active", issuer: "builtin", caId: "ca2" }], cas: [{ id: "ca2", state: "active" }], wipedFingerprints: ["SHA256:leaked"] } };
+      if (path === "/runners") return { data: [agent] };
+      if (path === "/ssh/credentials") return { data: [] };
+      return { data: undefined };
+    });
+    renderField(scope({ sshAuth: "certificate" }));
+    expect(await screen.findByText(/These hosts still trust a CA the agency retired: web01 \(SHA256:leaked\)\./)).toBeTruthy();
+    const remove = screen.getByRole("button", { name: "Remove retired CAs from the hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(remove.disabled).toBe(false));
+    fireEvent.click(remove);
+    expect(screen.getByText(/Retire does not do this: it removes static keys only/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start: Remove retired CAs from the hosts" }));
+    await waitFor(() => expect(POST).toHaveBeenCalled());
+    expect((POST.mock.calls[0] as unknown as [string, { body: { action: string } }])[1].body.action).toBe("prepare");
+  });
+
+  it("says nothing when every host's record shows the retired CA gone", async () => {
+    serve(
+      { sshAuth: "certificate", slot: "active", caFingerprint: "SHA256:new", hosts: [{ host: "web01", state: "ready", notes: [{ subject: "ca_lines", state: "written", detail: "SHA256:new" }] }] },
+      [agent],
+    );
+    renderField(scope({ sshAuth: "certificate" }));
+    await screen.findByTestId("readiness-web01");
+    expect(screen.queryByRole("button", { name: "Remove retired CAs from the hosts" })).toBeNull();
+  });
+});

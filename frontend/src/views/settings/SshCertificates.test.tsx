@@ -213,6 +213,8 @@ describe("SshCertificatesSection", () => {
     expect(path).toBe("/agencies/{agencyId}/ssh-ca/cas/{caId}/emergency-retire");
     expect(init.params.path.caId).toBe("ca1");
     expect(init.body).toEqual({ confirm: true });
+    // SC7e: the removal from the hosts is a separate step, said after.
+    expect(await screen.findByText(/Hosts still trust its line until it is removed/)).toBeTruthy();
   });
 
   it("says a store CA need not be retired for a leak through Cronomicon", async () => {
