@@ -162,6 +162,19 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
                 }
               />
             </SettingRow>
+            {/* 2.5.8 SC-18, "Answers" row 28: the installation's switch for SSH
+                certificates, and its stop for signing. */}
+            <SettingRow
+              label="SSH certificates"
+              hint="On, agencies may make a certificate authority and move scopes to certificates. Off stops all signing: no certificate is signed for any run, renewal or connection test, runs of certificate scopes wait and say why, and nothing falls back to a key. Certificates already signed last until they expire."
+            >
+              <input
+                type="checkbox"
+                aria-label="Allow SSH certificates"
+                checked={form.sshCertificatesEnabled ?? false}
+                onChange={(e) => patch({ sshCertificatesEnabled: e.target.checked })}
+              />
+            </SettingRow>
             <SettingRow label="Max Concurrent Jobs" hint="The most jobs that can run at once, across every runner." last>
               <input
                 type="number"

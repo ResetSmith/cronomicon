@@ -57,7 +57,7 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   agency_vault_unreachable: { title: "An agency's own secret store cannot be used", to: "/settings?tab=agencyvault", toLabel: "Secret store" },
   // 2.5.8 SC-7: the agency's SSH certificate issuer could not sign. The link
   // becomes Settings → SSH certificates when that screen exists (SC6).
-  agency_ssh_issuer_failing: { title: "An agency's SSH certificate issuer cannot sign", to: "/settings", toLabel: "Settings" },
+  agency_ssh_issuer_failing: { title: "An agency's SSH certificate issuer cannot sign", to: "/settings?tab=sshcerts", toLabel: "SSH certificates" },
   // 2.5.8 SC-3: a built-in CA's private key while backups are not encrypted.
   ssh_ca_in_plain_backups: { title: "An agency's SSH CA is in unencrypted backups", to: "/settings?tab=backups", toLabel: "Backups" },
   // 2.5.8 SC-25: runners with a certificate grant and no source addresses.
