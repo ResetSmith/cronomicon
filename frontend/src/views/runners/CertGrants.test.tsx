@@ -90,3 +90,29 @@ describe("RunnerCertGrantsSection", () => {
     expect(init.body).toEqual({ addresses: ["203.0.113.7", "10.20.0.0/16"] });
   });
 });
+
+// The review of SC6, finding 7: saving the addresses keeps grants added and
+// not yet saved, and the reverse.
+describe("RunnerCertGrantsSection — each half keeps its own edits", () => {
+  it("keeps an unsaved grant when the addresses are saved", async () => {
+    let addresses: string[] = [];
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/runners/{id}/cert-grants") return { data: { runnerId: "r1", grants: [], certSourceAddresses: addresses } };
+      if (path === "/scopes") return { data: [] };
+      return { data: undefined };
+    });
+    PUT.mockImplementation(async (...args: unknown[]) => {
+      const [path, init] = args as [string, unknown];
+      if (path === "/runners/{id}/cert-source-addresses") addresses = (init as { body: { addresses: string[] } }).body.addresses;
+      return { data: {}, error: undefined };
+    });
+    render(<RunnerCertGrantsSection runnerId="r1" kind="agent" ownerAgencyId="ag:FIN" canConfig />);
+    fireEvent.change(await screen.findByLabelText("Grant for login"), { target: { value: "deploy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Certificate source addresses"), { target: { value: "203.0.113.7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save addresses" }));
+    await waitFor(() => expect(GET.mock.calls.filter((c) => c[0] === "/runners/{id}/cert-grants").length).toBeGreaterThan(1));
+    expect(screen.getByText(/on every scope of the agency/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save grants" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});

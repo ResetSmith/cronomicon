@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { api, csrfHeader, errMsg } from "../../api/client";
+import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
@@ -41,7 +41,7 @@ type HostRow = {
   notes?: Note[];
 };
 type BreakGlass = { publicKey: string; fingerprint: string; recordedBy: string; recordedAt: string };
-type RetiredKey = { fingerprint: string; publicKey: string; credentialLabel?: string; retiredBy: string; retiredAt: string };
+type RetiredKey = { fingerprint: string; publicKey: string; credentialLabel?: string; retiredBy: string; retiredAt: string; revoked?: boolean };
 type Readiness = {
   sshAuth: string;
   slot: string;
@@ -126,7 +126,7 @@ export function setupAgents(scope: Scope, runners: Runner[]): Runner[] {
   return runners.filter(
     (r) =>
       r.kind !== "server" &&
-      r.ownerAgency === owner &&
+      r.ownerAgency?.id === owner &&
       (r.inventory ?? "") !== "local" &&
       (r.capabilities ?? []).includes("ansible") &&
       (bound.length === 0 || bound.includes(r.id ?? "")),
@@ -167,10 +167,21 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
   const owner = scope.agencies?.[0]?.id ?? "";
   const [slot, setSlot] = useState<"active" | "next">("active");
   const [bump, setBump] = useState(0);
-  const rd = useGet<Readiness>(
-    () => api.GET("/scopes/{scopeId}/certificate-readiness", { params: { path: { scopeId }, query: { slot } } }),
+  // The switch and Retire are judged on the ACTIVE CA whatever the table
+  // shows (the server's rule, SC-19): its readiness is always read; the next
+  // CA's only when chosen (the review of SC6, finding 4).
+  const rdActive = useGet<Readiness>(
+    () => api.GET("/scopes/{scopeId}/certificate-readiness", { params: { path: { scopeId }, query: { slot: "active" } } }),
+    [scopeId, bump],
+  );
+  const rdNext = useGet<Readiness>(
+    () =>
+      slot === "next"
+        ? api.GET("/scopes/{scopeId}/certificate-readiness", { params: { path: { scopeId }, query: { slot: "next" } } })
+        : Promise.resolve({ data: undefined }),
     [scopeId, slot, bump],
   );
+  const rd = slot === "next" ? rdNext : rdActive;
   const ca = useGet<CAState>(
     () => (owner ? api.GET("/agencies/{agencyId}/ssh-ca", { params: { path: { agencyId: owner } } }) : Promise.resolve({ data: undefined })),
     [owner, bump],
@@ -192,7 +203,12 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
   if (rd.error || !rd.data) return <Para tone="danger">{rd.error ?? "Not available."}</Para>;
   const r = rd.data;
   const hosts = Array.isArray(r.hosts) ? r.hosts : [];
-  const bgPresentEverywhere = !!r.breakGlass && hosts.length > 0 && hosts.every((h) => h.breakGlass === "present");
+  // The gates read the active CA's table.
+  const act = rdActive.data;
+  const actHosts = act && Array.isArray(act.hosts) ? act.hosts : [];
+  const activeAllReady = !!act?.allReady;
+  const bgPresentEverywhere = !!act?.breakGlass && actHosts.length > 0 && actHosts.every((h) => h.breakGlass === "present");
+  const anyCA = Array.isArray(ca.data?.cas) && ca.data.cas.length > 0;
   const agents = Array.isArray(runners.data) ? setupAgents(scope, runners.data) : null;
   const noAgent =
     agents && agents.length === 0
@@ -205,8 +221,13 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
       : ["prepare", ...(hasNext ? (["publish_next"] as Action[]) : []), "break_glass"];
   const actionWhy = (a: Action): string => {
     if (noAgent) return noAgent;
-    if (!hasActive && a !== "prepare" && a !== "break_glass") return "The agency has no SSH certificate issuer (Settings → SSH certificates)";
-    if (a === "retire" && !r.allReady) return "Every host must be ready first";
+    // With no active issuer the route takes only a keyed Prepare hosts or
+    // break-glass run, and only while the agency has CAs (one retired in an
+    // emergency, whose line such a run removes).
+    if (!hasActive && !(mode === "key" && (a === "prepare" || a === "break_glass") && anyCA)) {
+      return "The agency has no SSH certificate issuer (Settings → SSH certificates)";
+    }
+    if (a === "retire" && !activeAllReady) return "Every host must be ready for the active CA first";
     if (a === "retire" && !bgPresentEverywhere) return "The break-glass key must be present on every host first";
     if (a === "break_glass" && !r.breakGlass) return "Record the break-glass key first";
     return "";
@@ -259,12 +280,12 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
         {mode === "key" ? (
           <>
             <Para>
-              {r.allReady
+              {activeAllReady
                 ? "Every host is ready for the active CA: the scope may move to certificates."
                 : "The switch to certificates is offered once every host's latest test shows it ready for the active CA."}
             </Para>
             <div style={{ marginTop: 6 }}>
-              <Btn small primary onClick={() => setSwitching("certificate")} disabled={!r.allReady || !hasActive} title={!r.allReady ? "Every host must be ready first" : undefined}>
+              <Btn small primary onClick={() => setSwitching("certificate")} disabled={!activeAllReady || !hasActive} title={!activeAllReady ? "Every host must be ready for the active CA first" : undefined}>
                 Switch to certificates
               </Btn>
             </div>
@@ -284,7 +305,8 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
           <Para tone="muted">Every later setup run checks that these keys are still gone from the hosts.</Para>
           {(Array.isArray(r.retiredKeys) ? r.retiredKeys : []).map((k) => (
             <div key={k.fingerprint} style={{ fontSize: c.fontSm, color: c.textSec }}>
-              {k.credentialLabel || "(a key)"} · <Mono>{k.fingerprint}</Mono> · retired by {k.retiredBy}
+              {k.credentialLabel || "(a key)"} · <Mono>{k.fingerprint}</Mono> · retired by {k.retiredBy} ·{" "}
+              {k.revoked ? "revoked: closed to every runner" : "kept: still used elsewhere, or reopened since"}
             </div>
           ))}
         </div>
@@ -456,8 +478,16 @@ function SetupRunDialog({
   // scope with a certificate for the login (question 254).
   const keyed = mode === "key" || action === "prepare_new";
   const keys = useGet<SshKey[]>(() => api.GET("/ssh/credentials"), []);
-  const owner = scope.agencies?.[0]?.id ?? "";
-  const agencyKeys = (Array.isArray(keys.data) ? keys.data : []).filter((k) => !owner || !k.ownerAgency || k.ownerAgency === owner);
+  // A key's owner is its agency's NAME (RA-15), not its id (the review of SC6, finding 2).
+  const ownerName = scope.agencies?.[0]?.name ?? "";
+  const agencyKeys = (Array.isArray(keys.data) ? keys.data : []).filter((k) => !ownerName || !k.ownerAgency || k.ownerAgency === ownerName);
+  // A key, or a become secret, is the person's to name with Manage Env Vars
+  // (the route's 403 otherwise).
+  const [canKeys, setCanKeys] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetchCapabilities().then((caps) => setCanKeys(!!caps.manageEnvVars));
+  }, []);
+  const keysWhy = canKeys === false ? "Naming a key or a become secret for a run needs the Manage Env Vars permission" : "";
   const retirable = agencyKeys.filter((k) => !!k.publicKey && k.fingerprint !== breakGlass?.fingerprint);
   const [login, setLogin] = useState("");
   const [logins, setLogins] = useState("");
@@ -477,6 +507,7 @@ function SetupRunDialog({
     .filter(Boolean);
   const ready =
     !!login.trim() &&
+    !(keyed && keysWhy) &&
     (!keyed || !!credential) &&
     (become === "none" || !!becomeSecret.trim()) &&
     (action !== "retire" || (retire.length > 0 && understood));
@@ -525,7 +556,7 @@ function SetupRunDialog({
             <Btn onClick={onClose} disabled={busy}>
               Cancel
             </Btn>
-            <Btn primary={action !== "retire"} danger={action === "retire"} onClick={start} disabled={busy || !ready}>
+            <Btn primary={action !== "retire"} danger={action === "retire"} onClick={start} disabled={busy || !ready} title={keyed ? keysWhy || undefined : undefined}>
               {busy ? "Starting…" : `Start: ${ACTION_WORDS[action]}`}
             </Btn>
           </div>
@@ -546,7 +577,14 @@ function SetupRunDialog({
         {keyed && (
           <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
             With the key
-            <select aria-label="With the key" value={credential} onChange={(e) => setCredential(e.target.value)} style={{ ...inputStyle(), maxWidth: 320 }}>
+            <select
+              aria-label="With the key"
+              value={credential}
+              onChange={(e) => setCredential(e.target.value)}
+              disabled={!!keysWhy}
+              title={keysWhy || undefined}
+              style={{ ...inputStyle(), maxWidth: 320 }}
+            >
               <option value="">Choose a key…</option>
               {agencyKeys.map((k) => (
                 <option key={k.id} value={k.label}>
@@ -573,7 +611,7 @@ function SetupRunDialog({
             No password: the login is root or has passwordless sudo
           </label>
           <label style={{ fontSize: c.fontSm, display: "flex", gap: 6, alignItems: "center" }}>
-            <input type="radio" name="become" checked={become === "secret"} onChange={() => setBecome("secret")} />
+            <input type="radio" name="become" checked={become === "secret"} onChange={() => setBecome("secret")} disabled={!!keysWhy} title={keysWhy || undefined} />
             The password in a secret of the agency
           </label>
           {become === "secret" && (
@@ -690,10 +728,11 @@ function SwitchDialog({
       <>
         Runs log in with keys again; a run already started keeps renewing its certificate. The scope's list of retired keys is
         cleared.
-        {retiredKeys.length > 0 &&
-          ` Retire revoked the keys it removed that nothing else used (${retiredKeys
+        {retiredKeys.some((k) => k.revoked) &&
+          ` Retire revoked ${retiredKeys
+            .filter((k) => k.revoked)
             .map((k) => k.credentialLabel || k.fingerprint)
-            .join(", ")}): a revoked key reaches no runner, so restore or replace it before the scope's key runs work.`}
+            .join(", ")} (nothing else used ${retiredKeys.filter((k) => k.revoked).length === 1 ? "it" : "them"}): a revoked key reaches no runner, so assign or replace it before the scope's key runs work.`}
       </>
     );
 

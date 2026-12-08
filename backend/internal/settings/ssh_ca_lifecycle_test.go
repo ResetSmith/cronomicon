@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/sshca"
 )
 
@@ -260,5 +261,24 @@ func TestSC5g_AnEmergencyRetirementKeepsTheMaximumValidity(t *testing.T) {
 	f.create(t, "ag-b", sshca.SlotActive, "ed25519")
 	if got, _ := AgencySSHMaxValidity(f.ctx, f.pool, "ag-b"); got != sshca.DefaultMaxValidity {
 		t.Errorf("a first issuer's maximum %v, want the default", got)
+	}
+}
+
+// 2.5.8 SC6f (the review of SC6, finding 11): with no KEK, making a
+// Cronomicon-managed CA fails with secrets.ErrNoKEK through every wrap, which
+// the route answers 409 kek_not_configured; nothing is written.
+func TestSC6_NoKEKReachesTheCaller(t *testing.T) {
+	f := newSSHCAFix(t)
+	noKEK := *f.cfg
+	noKEK.SecretKEKEnv, noKEK.SecretKEKFile = "", ""
+	_, err := CreateBuiltinSSHCA(f.ctx, f.pool, &noKEK, "ag-a",
+		BuiltinSSHCAInput{Slot: sshca.SlotActive, Algorithm: "ed25519", AcknowledgeCustody: true}, "alice")
+	if !errors.Is(err, secrets.ErrNoKEK) {
+		t.Fatalf("no KEK: %v", err)
+	}
+	var n int
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM agency_ssh_cas WHERE agency_id = 'ag-a'`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d CAs written", n)
 	}
 }

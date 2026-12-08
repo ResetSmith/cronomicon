@@ -344,7 +344,7 @@ describe("agency catalog — global-administrator controls (GC)", () => {
   it("names the agency's SSH CAs in the delete confirmation", async () => {
     await openAgency(true, true);
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(await screen.findByText(/Its SSH certificate authorities go with it, and nobody holds them after: ed25519 SHA256:taxca \(active\)\./)).toBeTruthy();
+    expect(await screen.findByText(/The ones Cronomicon keeps are destroyed, and nobody holds them after: ed25519 SHA256:taxca \(active\)\./)).toBeTruthy();
     expect(screen.queryByText(/SHA256:wiped/)).toBeNull();
   });
 

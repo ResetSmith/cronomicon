@@ -12,9 +12,10 @@ const { GET, POST, PUT } = vi.hoisted(() => ({
   POST: vi.fn(async (..._a: unknown[]) => ({ data: { traceId: "t-1", hosts: ["web01"], skipped: [] } as unknown, error: undefined as unknown })),
   PUT: vi.fn(async (..._a: unknown[]) => ({ data: {} as unknown, error: undefined as unknown })),
 }));
+const caps = vi.hoisted(() => ({ manageEnvVars: true }));
 vi.mock("../../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/client")>();
-  return { ...actual, api: { GET, POST, PUT } as unknown as typeof actual.api };
+  return { ...actual, api: { GET, POST, PUT } as unknown as typeof actual.api, fetchCapabilities: vi.fn(async () => caps) };
 });
 
 import { ScopeCertificatesField, setupAgents } from "./ScopeCertificates";
@@ -22,24 +23,33 @@ import type { components } from "../../api/schema";
 
 type Runner = components["schemas"]["Runner"];
 
-const agent = { id: "r1", name: "r1", kind: "agent", ownerAgency: "ag:FIN", inventory: "cronomicon", capabilities: ["bash", "ansible"] } as Runner;
+// The server's shapes (the review of SC6, findings 1 and 2): a runner's owner
+// is {id, name}; an SSH key's owner is the agency's NAME.
+const agent: Runner = { id: "r1", name: "r1", kind: "agent", ownerAgency: { id: "ag:FIN", name: "Finance" }, inventory: "cronomicon", capabilities: ["bash", "ansible"] };
 const bg = { publicKey: "ssh-ed25519 AAAAbg", fingerprint: "SHA256:bg", recordedBy: "alice", recordedAt: "t" };
 
 function scope(over: Record<string, unknown> = {}) {
   return { id: "sc-web", scope: "web", name: "web", sshAuth: "key" as "key" | "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }], boundRunners: [], ...over };
 }
 
-function serve(readiness: object, runners: Runner[] = [agent], issuers: object[] = [{ slot: "active", issuer: "builtin", caId: "ca1" }]) {
-  GET.mockImplementation(async (path: string) => {
-    if (path === "/scopes/{scopeId}/certificate-readiness") return { data: readiness };
-    if (path === "/agencies/{agencyId}/ssh-ca") return { data: { issuers, cas: [] } };
+function serve(
+  readiness: object,
+  runners: Runner[] = [agent],
+  issuers: object[] = [{ slot: "active", issuer: "builtin", caId: "ca1" }],
+  nextReadiness?: object,
+  cas: object[] = [{ id: "ca1", state: "active" }],
+) {
+  GET.mockImplementation(async (path: string, init?: { params?: { query?: { slot?: string } } }) => {
+    if (path === "/scopes/{scopeId}/certificate-readiness") return { data: init?.params?.query?.slot === "next" ? nextReadiness : readiness };
+    if (path === "/agencies/{agencyId}/ssh-ca") return { data: { issuers, cas } };
     if (path === "/runners") return { data: runners };
     if (path === "/ssh/credentials")
       return {
         data: [
-          { id: "k1", label: "deploy_key", publicKey: "ssh-ed25519 AAAAk1", fingerprint: "SHA256:k1", ownerAgency: "ag:FIN" },
-          { id: "k2", label: "break_glass_copy", publicKey: "ssh-ed25519 AAAAbg", fingerprint: "SHA256:bg", ownerAgency: "ag:FIN" },
-          { id: "k3", label: "no_public", ownerAgency: "ag:FIN" },
+          { id: "k1", label: "deploy_key", publicKey: "ssh-ed25519 AAAAk1", fingerprint: "SHA256:k1", ownerAgency: "Finance" },
+          { id: "k2", label: "break_glass_copy", publicKey: "ssh-ed25519 AAAAbg", fingerprint: "SHA256:bg", ownerAgency: "Finance" },
+          { id: "k3", label: "no_public", ownerAgency: "Finance" },
+          { id: "k4", label: "tax_key", publicKey: "ssh-ed25519 AAAAk4", fingerprint: "SHA256:k4", ownerAgency: "Tax" },
         ],
       };
     return { data: undefined };
@@ -56,6 +66,7 @@ function renderField(s = scope(), canEdit = true) {
 
 afterEach(() => {
   cleanup();
+  caps.manageEnvVars = true;
   GET.mockReset();
   POST.mockClear();
   PUT.mockClear();
@@ -105,7 +116,7 @@ describe("ScopeCertificatesField", () => {
 
   it("offers no setup run where no agent may take it, and says why", async () => {
     serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] }, [
-      { ...agent, inventory: "local" } as Runner,
+      { ...agent, inventory: "local" },
     ]);
     renderField();
     const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
@@ -123,6 +134,8 @@ describe("ScopeCertificatesField", () => {
     const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
     expect(start.disabled).toBe(true); // a key scope connects with a key
     await screen.findByRole("option", { name: "deploy_key" });
+    // Another agency's key is not offered.
+    expect(screen.queryByRole("option", { name: "tax_key" })).toBeNull();
     fireEvent.change(screen.getByLabelText("With the key"), { target: { value: "deploy_key" } });
     fireEvent.click(screen.getByLabelText(/The password in a secret/));
     fireEvent.change(screen.getByLabelText("The become password's secret"), { target: { value: "sudo_pw" } });
@@ -150,6 +163,7 @@ describe("ScopeCertificatesField", () => {
     fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
     expect(screen.queryByLabelText("With the key")).toBeNull(); // a certificate scope connects with a certificate
     const key = await screen.findByLabelText(/deploy_key/);
+    expect(screen.queryByLabelText(/tax_key/)).toBeNull();
     expect(screen.queryByLabelText(/break_glass_copy/)).toBeNull();
     expect(screen.queryByLabelText(/no_public/)).toBeNull();
     expect(screen.getByText(/not a complete list of the keys on the hosts/)).toBeTruthy();
@@ -203,11 +217,18 @@ describe("ScopeCertificatesField", () => {
       slot: "active",
       caFingerprint: "SHA256:ca",
       hosts: [{ host: "web01", state: "ready" }],
-      retiredKeys: [{ fingerprint: "SHA256:k1", publicKey: "x", credentialLabel: "deploy_key", retiredBy: "a", retiredAt: "t" }],
+      retiredKeys: [
+        { fingerprint: "SHA256:k1", publicKey: "x", credentialLabel: "deploy_key", retiredBy: "a", retiredAt: "t", revoked: true },
+        { fingerprint: "SHA256:k9", publicKey: "y", credentialLabel: "shared_key", retiredBy: "a", retiredAt: "t", revoked: false },
+      ],
     });
     renderField(scope({ sshAuth: "certificate" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Switch back to keys" }));
-    expect(screen.getByText(/Retire revoked the keys it removed that nothing else used \(deploy_key\)/)).toBeTruthy();
+    // The panel tells revoked from kept.
+    expect(await screen.findByText(/deploy_key .*revoked: closed to every runner/)).toBeTruthy();
+    expect(screen.getByText(/shared_key .*kept: still used elsewhere/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Switch back to keys" }));
+    // Only the revoked key is named as revoked.
+    expect(screen.getByText(/Retire revoked deploy_key \(nothing else used it\)/)).toBeTruthy();
     const confirms = screen.getAllByRole("button", { name: "Switch back to keys" });
     fireEvent.click(confirms[confirms.length - 1]);
     await waitFor(() => expect(PUT).toHaveBeenCalled());
@@ -223,11 +244,62 @@ describe("setupAgents", () => {
   it("is the route's rule: the scope's agency's agents with Ansible, on Cronomicon's inventory, bound when the scope binds", () => {
     const s = scope();
     expect(setupAgents(s, [agent]).length).toBe(1);
-    expect(setupAgents(s, [{ ...agent, inventory: "local" } as Runner]).length).toBe(0);
-    expect(setupAgents(s, [{ ...agent, kind: "server" } as Runner]).length).toBe(0);
-    expect(setupAgents(s, [{ ...agent, ownerAgency: "ag:TAX" } as Runner]).length).toBe(0);
-    expect(setupAgents(s, [{ ...agent, capabilities: ["bash"] } as Runner]).length).toBe(0);
+    expect(setupAgents(s, [{ ...agent, inventory: "local" }]).length).toBe(0);
+    expect(setupAgents(s, [{ ...agent, kind: "server" }]).length).toBe(0);
+    expect(setupAgents(s, [{ ...agent, ownerAgency: { id: "ag:TAX", name: "Tax" } }]).length).toBe(0);
+    expect(setupAgents(s, [{ ...agent, capabilities: ["bash"] }]).length).toBe(0);
     expect(setupAgents(scope({ boundRunners: [{ runnerId: "r2" }] }), [agent]).length).toBe(0);
     expect(setupAgents(scope({ boundRunners: [{ runnerId: "r1" }] }), [agent]).length).toBe(1);
+  });
+});
+
+describe("ScopeCertificatesField — the review of SC6", () => {
+  // Finding 4: the switch and Retire are judged on the ACTIVE CA, whichever
+  // CA the table shows.
+  it("keeps the switch closed while only the next CA's hosts are ready", async () => {
+    serve(
+      { sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", allReady: false, breakGlass: bg, hosts: [{ host: "web01", state: "does_not_trust", breakGlass: "present" }] },
+      [agent],
+      [
+        { slot: "active", issuer: "builtin", caId: "ca1" },
+        { slot: "next", issuer: "builtin", caId: "ca2" },
+      ],
+      { sshAuth: "key", slot: "next", caFingerprint: "SHA256:next", allReady: true, breakGlass: bg, hosts: [{ host: "web01", state: "ready", breakGlass: "present" }] },
+    );
+    renderField();
+    fireEvent.change(await screen.findByLabelText("Readiness for which CA"), { target: { value: "next" } });
+    expect(await screen.findByText("Ready")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Switch to certificates" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/Every host is ready for the active CA/)).toBeNull();
+  });
+
+  // Finding 8: with no active issuer the route takes only a keyed Prepare or
+  // break-glass run while the agency has CAs; a key and a become secret need
+  // Manage Env Vars.
+  it("offers only what the route takes with no active issuer", async () => {
+    serve({ sshAuth: "key", slot: "active", hosts: [] }, [agent], [], undefined, []);
+    renderField();
+    const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.title).toMatch(/no SSH certificate issuer/));
+    expect(prepare.disabled).toBe(true);
+    cleanup();
+    serve({ sshAuth: "key", slot: "active", hosts: [] }, [agent], [], undefined, [{ id: "ca1", state: "retired", keyWipedAt: "t" }]);
+    renderField();
+    const again = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(again.disabled).toBe(false));
+  });
+
+  it("refuses a keyed run to someone without Manage Env Vars, saying why", async () => {
+    caps.manageEnvVars = false;
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] });
+    renderField();
+    const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
+    const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(start.title).toMatch(/Manage Env Vars/));
+    expect(start.disabled).toBe(true);
+    expect((screen.getByLabelText("With the key") as HTMLSelectElement).disabled).toBe(true);
   });
 });

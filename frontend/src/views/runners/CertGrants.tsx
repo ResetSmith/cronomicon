@@ -62,11 +62,20 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
   const [note, setNote] = useState<string | null>(null);
 
   const stored = q.data;
+  // Each half is reset only when ITS stored value changes, so saving one (or a
+  // Refresh) keeps the other's unsaved edits (the review of SC6, finding 7).
+  const storedGrantsKey = JSON.stringify(stored?.grants ?? null);
+  const storedAddrKey = JSON.stringify(stored?.certSourceAddresses ?? null);
   useEffect(() => {
     if (!stored) return;
     setList((stored.grants ?? []).map((g) => ({ scopeId: g.scopeId ?? "", principal: g.principal ?? "", scopeName: g.scopeName, scopeGone: g.scopeGone })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedGrantsKey]);
+  useEffect(() => {
+    if (!stored) return;
     setAddresses((stored.certSourceAddresses ?? []).join("\n"));
-  }, [stored]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedAddrKey]);
 
   if (q.loading && !stored) return <InlineLoading what="the runner's certificate grants" />;
   if (q.error || !stored) return <Para tone="danger">{q.error ?? "Not available."}</Para>;

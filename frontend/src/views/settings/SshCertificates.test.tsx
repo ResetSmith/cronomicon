@@ -70,10 +70,14 @@ describe("SshCertificatesSection", () => {
     expect(GET).not.toHaveBeenCalled();
   });
 
-  it("says when the installation has certificates off", async () => {
-    serve(state({ enabled: false }));
+  it("says when the installation has certificates off, and offers no first issuer then", async () => {
+    serve(state({ enabled: false, ownHashicorpStore: false, backupsEncrypted: true }));
     render(<SshCertificatesSection isGlobal />);
-    expect(await screen.findByText(/SSH certificates are off for this installation/)).toBeTruthy();
+    expect(await screen.findByText(/SSH certificates are off for this installation: nothing is signed/)).toBeTruthy();
+    // The review of SC6, finding 8: the server refuses a first issuer then (409).
+    const make = screen.getByRole("button", { name: "Make the CA" }) as HTMLButtonElement;
+    expect(make.disabled).toBe(true);
+    expect(make.title).toMatch(/a global administrator turns them on in Settings → General/);
   });
 
   it("asks for the custody acknowledgement before making a CA while backups are not encrypted", async () => {
@@ -171,6 +175,10 @@ describe("SshCertificatesSection", () => {
     const row = screen.getByTestId("ca-SHA256:active");
     const retire = within(row).getByRole("button", { name: "Retire in an emergency" }) as HTMLButtonElement;
     expect(retire.disabled).toBe(true);
+    // Drop says a dropped CA stays trusted until it is wiped (finding 9).
+    fireEvent.click(screen.getByRole("button", { name: "Drop the next CA" }));
+    expect(screen.getByText(/hosts keep trusting its line, and setup runs keep writing it, until it is wiped/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch to the next CA" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch" }));
     await waitFor(() => expect(POST).toHaveBeenCalled());
@@ -186,8 +194,10 @@ describe("SshCertificatesSection", () => {
         cas: [ed],
       }),
       [
-        { name: "web", sshAuth: "certificate" },
-        { name: "db", sshAuth: "key" },
+        { name: "web", sshAuth: "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }] },
+        { name: "db", sshAuth: "key", agencies: [{ id: "ag:FIN", name: "Finance" }] },
+        // Another agency's certificate scope is not this CA's to cut off.
+        { name: "tax-web", sshAuth: "certificate", agencies: [{ id: "ag:TAX", name: "Tax" }] },
       ],
     );
     render(<SshCertificatesSection isGlobal />);

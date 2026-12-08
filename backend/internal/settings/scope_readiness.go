@@ -359,12 +359,19 @@ type RetiredKey struct {
 	CredentialLabel string `json:"credentialLabel,omitempty"`
 	RetiredBy       string `json:"retiredBy"`
 	RetiredAt       string `json:"retiredAt"`
+	// Revoked: the key is closed to every runner now (restricted, assigned
+	// to none: what Retire's revoke, RK-14, leaves). False for a key Retire
+	// kept because something else used it, one assigned again since, or one
+	// no longer stored (2.5.8 SC6f; the review of SC6, finding 9).
+	Revoked bool `json:"revoked"`
 }
 
 // ScopeRetiredKeys lists the keys a scope retired (SC-19, SC-20).
 func ScopeRetiredKeys(ctx context.Context, q rowsQuerier, scopeID string) ([]RetiredKey, error) {
-	rows, err := q.QueryContext(ctx, `SELECT fingerprint, public_key, COALESCE(credential_label, ''), retired_by, retired_at
-		FROM scope_retired_keys WHERE scope_id = ? ORDER BY retired_at, fingerprint`, scopeID)
+	rows, err := q.QueryContext(ctx, `SELECT k.fingerprint, k.public_key, COALESCE(k.credential_label, ''), k.retired_by, k.retired_at,
+		       EXISTS (SELECT 1 FROM ssh_credentials c WHERE c.id = k.credential_id AND c.runner_restricted = 1
+		                  AND NOT EXISTS (SELECT 1 FROM runner_keys rk WHERE rk.credential_id = c.id))
+		  FROM scope_retired_keys k WHERE k.scope_id = ? ORDER BY k.retired_at, k.fingerprint`, scopeID)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +379,7 @@ func ScopeRetiredKeys(ctx context.Context, q rowsQuerier, scopeID string) ([]Ret
 	out := []RetiredKey{}
 	for rows.Next() {
 		var k RetiredKey
-		if err := rows.Scan(&k.Fingerprint, &k.PublicKey, &k.CredentialLabel, &k.RetiredBy, &k.RetiredAt); err != nil {
+		if err := rows.Scan(&k.Fingerprint, &k.PublicKey, &k.CredentialLabel, &k.RetiredBy, &k.RetiredAt, &k.Revoked); err != nil {
 			return nil, err
 		}
 		out = append(out, k)

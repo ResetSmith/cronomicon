@@ -665,9 +665,12 @@ export function ScopesTab({
                             </div>
                           )}
                           {/* 2.5.8 SC6b: keys or certificates, the readiness
-                              table, the break-glass key and the setup runs. */}
+                              table, the break-glass key and the setup runs. An
+                              operator overlay, so a Git scope has it too (its
+                              row's canEdit is false for the definition only),
+                              gated as its tags and runners are. */}
                           {s.id != null && (
-                            <ScopeCertificatesField scope={s} canEdit={canEdit && s.canEdit !== false} onChanged={refetch} />
+                            <ScopeCertificatesField scope={s} canEdit={canEdit} onChanged={refetch} />
                           )}
                           {/* Tags are shown to everyone who can see the scope and
                               edited only with ConfigureApp, like every other scope

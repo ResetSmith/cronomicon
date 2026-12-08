@@ -118,13 +118,19 @@ export function SshCertificatesSection({ isGlobal }: { isGlobal: boolean }) {
     );
   }
   if (q.loading && !q.data) return <InlineLoading what="SSH certificates" />;
-  if (q.error || !q.data) return <Card title="SSH certificates"><Para tone="danger">{q.error ?? "Not available."}</Para></Card>;
+  // The read is configureApp on the agency: a reader without it is told why,
+  // not shown the raw refusal (the review of SC6, finding 8).
+  if (q.error || !q.data) return <Card title="SSH certificates"><Para tone={why ? "muted" : "danger"}>{why || q.error || "Not available."}</Para></Card>;
 
   const st = q.data;
   const active = (st.issuers ?? []).find((i) => i.slot === "active");
   const next = (st.issuers ?? []).find((i) => i.slot === "next");
   const cas = st.cas ?? [];
   const caOf = (id?: string) => cas.find((ca) => ca.id === id);
+  // SC-18: off for the installation, an agency's FIRST issuer is refused
+  // (409 ssh_certificates_off); a next one is not.
+  const firstWhy =
+    why || (st.enabled === false ? "SSH certificates are off for this installation: a global administrator turns them on in Settings → General" : "");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -157,7 +163,7 @@ export function SshCertificatesSection({ isGlobal }: { isGlobal: boolean }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <SlotSummary label="Active" issuer={active} ca={caOf(active?.caId)} />
           {active && <SlotSummary label="Next" issuer={next} ca={caOf(next?.caId)} />}
-          {!active && <NewIssuer slot="active" state={st} agency={agency} agencyName={agencyName} why={why} onDone={reload} />}
+          {!active && <NewIssuer slot="active" state={st} agency={agency} agencyName={agencyName} why={firstWhy} onDone={reload} />}
         </div>
       </Card>
 
@@ -639,7 +645,7 @@ function RotationCard({
           message={
             confirm === "switch"
               ? "Runs are signed by the next CA from now on. Hosts that do not trust it yet refuse them: check each certificate scope's readiness with the next CA first."
-              : "The next issuer goes and its CA is retired. Hosts that were given its line keep it until a setup run removes it."
+              : "The next issuer goes and its CA is retired, as any retired CA is: hosts keep trusting its line, and setup runs keep writing it, until it is wiped (30 days, or the next switch). A Cronomicon-managed one may come back within that time (Return)."
           }
           confirmLabel={confirm === "switch" ? "Switch" : "Drop"}
           danger={confirm === "drop"}
@@ -781,7 +787,9 @@ function EmergencyRetireDialog({
   onDone: () => void;
 }) {
   const scopes = useGet<Scope[]>(() => api.GET("/scopes"), []);
-  const certScopes = (scopes.data ?? []).filter((s) => s.sshAuth === "certificate").map((s) => s.name ?? s.scope ?? "");
+  const certScopes = (Array.isArray(scopes.data) ? scopes.data : [])
+    .filter((s) => s.sshAuth === "certificate" && s.agencies?.[0]?.id === agency)
+    .map((s) => s.name ?? s.scope ?? "");
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

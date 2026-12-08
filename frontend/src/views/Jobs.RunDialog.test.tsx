@@ -1536,6 +1536,41 @@ describe("RunDialog — a certificate scope", () => {
     expect(onRun.mock.calls[0][7]).toEqual({ sshUser: "ops", sshCredential: undefined });
   });
 
+  // The review of SC6, finding 5: the recap states the certificate rule too,
+  // and names no key to be handed.
+  it("states the certificate rule in the recap, naming no key", () => {
+    const { q } = renderFor(job("Prod"));
+    expect(q.getAllByText(/an agent with a certificate grant for the scope/).length).toBeGreaterThan(0);
+    expect(q.queryByText(/may be handed/)).toBeNull();
+  });
+
+  // Finding 6: a login typed on a key scope is not carried onto a
+  // certificate scope whose grants do not cover it.
+  it("drops a typed login that no grant covers when the scope becomes a certificate scope", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    const withKeyScope = [
+      ...(scopes as unknown as object[]),
+      { id: "s3", scope: "Keys", hosts: ["k-1"], sshAuth: "key" },
+    ] as unknown as ComponentProps<typeof RunDialog>["scopes"];
+    const onRun = vi.fn<OnRun>(async () => ({ ok: true }));
+    const { container } = render(
+      <RunDialog job={job("Keys")} scopes={withKeyScope} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
+    );
+    const q = within(container);
+    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.change(q.getByPlaceholderText("Inventory default user"), { target: { value: "root" } });
+    const scopeSelect = q
+      .getAllByRole("combobox")
+      .find((el) => [...(el as HTMLSelectElement).options].some((o) => o.value === "Prod")) as HTMLSelectElement;
+    fireEvent.change(scopeSelect, { target: { value: "Prod" } });
+    const buttons = () => q.getAllByRole("button");
+    fireEvent.click(buttons()[buttons().length - 1]);
+    fireEvent.click(buttons()[buttons().length - 1]);
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    expect(onRun.mock.calls[0][7]).toBeUndefined();
+  });
+
   it("says a run waits where no runner holds a grant", () => {
     const { q } = renderFor(job("Empty"));
     expect(q.getByText(/No runner holds a certificate grant on scope/)).toBeTruthy();

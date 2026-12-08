@@ -84,6 +84,18 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 	if retiredKeys != 2 || aRestricted != 1 || bRestricted != 0 {
 		t.Errorf("retired %d, k-a revoked %d, k-b revoked %d (another scope's job uses it)", retiredKeys, aRestricted, bRestricted)
 	}
+	// The scope's page tells revoked from kept (the review of SC6, finding 9).
+	rk, err := settings.ScopeRetiredKeys(f.ctx, f.svc.db, "sc-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := map[string]bool{}
+	for _, k := range rk {
+		state[k.Fingerprint] = k.Revoked
+	}
+	if !state["SHA256:a"] || state["SHA256:b"] {
+		t.Errorf("revoked per key %v, want a revoked and b kept", state)
+	}
 
 	// A later run finds old_a back: the notice; then gone: resolved.
 	writeRun("setup-3", "prepare", `{"hosts":["web01"]}`, setupMarker(t, "web01", map[string]any{"retired_present": map[string][]string{"SHA256:a": {"deploy"}}}))

@@ -1678,6 +1678,12 @@ export function RunDialog({
   useEffect(() => {
     if (certScope) setSshCredential("");
   }, [certScope]);
+  // A login typed on a key scope that no grant covers here would make the run
+  // wait for ever: not carried onto a certificate scope (the review of SC6, 6).
+  const certLoginsKey = certLogins.join("\u0000");
+  useEffect(() => {
+    if (certScope && sshUser && !certLoginsKey.split("\u0000").includes(sshUser)) setSshUser("");
+  }, [certScope, certLoginsKey, sshUser]);
   // RP-1 — the host subset is offered for every run type: the run carries it as
   // targetHosts, which becomes the connection list, the ansible --limit
   // (RunLimit) or the manifest target set. The per-type truth ("an agent on its
@@ -2029,14 +2035,21 @@ export function RunDialog({
   // The connect-as key counts too (the claim's own rule reads runs.ssh_credential),
   // but does not make the run an agent's: the local runner loads it itself,
   // when it is assigned it.
-  const connectAsKey = identityCapable ? sshCredential || jobDetail.sshCredential || "" : "";
-  const handedKeys = [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
+  // On a certificate scope no key is handed to the run (SC-23), so none is named.
+  const connectAsKey = identityCapable && !certScope ? sshCredential || jobDetail.sshCredential || "" : "";
+  const handedKeys = certScope ? [] : [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
   const mayBeHanded = handedKeys.length > 0 ? ` that may be handed ${handedKeys.join(", ")}` : "";
-  const runsOnWord = scopeBound
-    ? boundRunners.map((b) => b.name).join(", ") + (mayBeHanded ? ` (one${mayBeHanded})` : "")
-    : agentOnly
-      ? `an agent${mayBeHanded}`
-      : `any runner${mayBeHanded}`;
+  // 2.5.8 SC6f (the review of SC6, finding 5): the recap, the rail and the
+  // confirm state the certificate rule as the Method section does.
+  const runsOnWord = certScope
+    ? scopeBound
+      ? boundRunners.map((b) => b.name).join(", ") + " (one with a certificate grant for the scope)"
+      : "an agent with a certificate grant for the scope"
+    : scopeBound
+      ? boundRunners.map((b) => b.name).join(", ") + (mayBeHanded ? ` (one${mayBeHanded})` : "")
+      : agentOnly
+        ? `an agent${mayBeHanded}`
+        : `any runner${mayBeHanded}`;
   useEffect(() => {
     if (unresolvedRefs > 0) setVarsOpen(true);
   }, [unresolvedRefs]);
@@ -2871,7 +2884,7 @@ export function RunDialog({
               {sshUser.trim() || jobDetail.sshUser ? <> for the login <strong>{sshUser.trim() || jobDetail.sshUser}</strong></> : null}{" "}
               takes the run
               {scopeBound ? <>, among the runners the scope is bound to</> : null}. The local runner does not. No SSH key is
-              handed to the run.
+              handed to the run. While SSH certificates are off for the installation, the run waits.
             </>
           ) : scopeBound ? (
             <>
