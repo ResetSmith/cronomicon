@@ -180,6 +180,21 @@ func TestACertificateConnectionTest(t *testing.T) {
 			t.Errorf("web02's reason: %v", h.Detail)
 		}
 	}
+	// SC-19: the scope's readiness for the CA the test was signed by.
+	readiness := map[string]string{}
+	rows, err := f.svc.db.Query(`SELECT host, state FROM scope_readiness WHERE scope_id = 'sc-web' AND ca_fingerprint = ?`, got.CAFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var h, st string
+		_ = rows.Scan(&h, &st)
+		readiness[h] = st
+	}
+	rows.Close()
+	if readiness["web01"] != "ready" || readiness["web02"] != "behind_bastion" || readiness["web03"] != "unreachable" {
+		t.Errorf("readiness %v", readiness)
+	}
 	if rec := f.answer(t, "r1", ct.ID, `{"result":"connected"}`); rec.Code != http.StatusConflict {
 		t.Errorf("answered twice: %d", rec.Code)
 	}

@@ -83,6 +83,13 @@ func TestSC3_TheScopeSwitchOverHTTP(t *testing.T) {
 		t.Fatalf("a host behind a bastion = %d %s", rec.Code, rec.Body)
 	}
 	exec(`UPDATE ssh_hosts SET via = NULL WHERE id = 'h-fin02'`)
+	// SC-19: the hosts not tested yet are named.
+	rec = gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)
+	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "hosts_not_ready" || !strings.Contains(rec.Body.String(), `"host":"fin02"`) {
+		t.Fatalf("hosts not ready = %d %s", rec.Code, rec.Body)
+	}
+	exec(`INSERT INTO scope_readiness (scope_id, host, ca_fingerprint, state, at)
+	      SELECT 'sc:fin', h.host, c.fingerprint, 'ready', 't' FROM scope_hosts h, agency_ssh_cas c WHERE h.scope_id = 'sc:fin' AND c.agency_id = 'ag:FIN'`)
 	exec(`INSERT INTO runners (id, name, status, registered_at, created_at, owner_agency) VALUES ('rn-fin', 'fin-agent', 'online', 't', 't', 'ag:FIN')`)
 	exec(`INSERT INTO scope_runners (scope_id, runner_id, runner_name, bound_at) VALUES ('sc:fin', 'rn-fin', 'fin-agent', 't')`)
 	rec = gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)

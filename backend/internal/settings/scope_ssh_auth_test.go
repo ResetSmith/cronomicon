@@ -35,7 +35,7 @@ func TestSC3_TheScopesSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	try(ErrNoSSHIssuer)
-	f.create(t, "ag-a", sshca.SlotActive, "")
+	ca := f.create(t, "ag-a", sshca.SlotActive, "ed25519")
 	try(ErrScopeListsNoHosts)
 	exec(`INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-a', 'web1'), ('sc-a', 'web2')`)
 	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, username, via, scope_id, owner_agency, created_at)
@@ -46,6 +46,21 @@ func TestSC3_TheScopesSwitch(t *testing.T) {
 		t.Fatalf("a host behind a bastion: %v", err)
 	}
 	exec(`UPDATE ssh_hosts SET via = NULL WHERE id = 'h-web2'`)
+	// SC-19: every host ready for the active CA, by its latest test; a host
+	// in FIPS mode is not ready for an ed25519 CA whatever its test said.
+	exec(`INSERT INTO scope_readiness (scope_id, host, ca_fingerprint, state, at) VALUES ('sc-a', 'web1', ?, 'ready', 't')`, ca.Fingerprint)
+	_, err = SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
+	var notReady *ErrHostsNotReady
+	if !errors.As(err, &notReady) || len(notReady.Hosts) != 1 || notReady.Hosts[0].Host != "web2" || notReady.Hosts[0].State != ReadyNotTested {
+		t.Fatalf("web2 not tested: %v", err)
+	}
+	exec(`INSERT INTO scope_readiness (scope_id, host, ca_fingerprint, state, at) VALUES ('sc-a', 'web2', ?, 'ready', 't')`, ca.Fingerprint)
+	exec(`INSERT INTO scope_host_readings (scope_id, host, kind, subject, state, at) VALUES ('sc-a', 'web2', 'fips', '', 'on', 't')`)
+	_, err = SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
+	if !errors.As(err, &notReady) || len(notReady.Hosts) != 1 || notReady.Hosts[0].State != ReadyFIPSEd25519 {
+		t.Fatalf("web2 in FIPS mode: %v", err)
+	}
+	exec(`UPDATE scope_host_readings SET state = 'off' WHERE scope_id = 'sc-a'`)
 	exec(`INSERT INTO scope_runners (scope_id, runner_id, runner_name, bound_at) VALUES ('sc-a', 'rn-1', 'agent-1', 't')`)
 	_, err = SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
 	var ungranted *ErrBoundRunnerWithoutGrant
@@ -69,8 +84,14 @@ func TestSC3_TheScopesSwitch(t *testing.T) {
 	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, false, "root", "t"); err != nil {
 		t.Fatal(err)
 	}
+	exec(`INSERT INTO scope_retired_keys (scope_id, fingerprint, public_key, retired_by, retired_at) VALUES ('sc-a', 'SHA256:x', 'ssh-ed25519 AAAA', 'alice', 't')`)
 	if sc, err := SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthKey, "alice"); err != nil || sc.SSHAuth != SSHAuthKey {
 		t.Errorf("back to keys: %v", err)
+	}
+	var retired int
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM scope_retired_keys WHERE scope_id = 'sc-a'`).Scan(&retired)
+	if retired != 0 {
+		t.Errorf("back to keys kept %d retired keys (Answers row 21)", retired)
 	}
 	if _, err := SetScopeSSHAuth(f.ctx, f.pool, "sc-a", "password", "alice"); !errors.Is(err, ErrValidation) {
 		t.Errorf("another value: %v", err)

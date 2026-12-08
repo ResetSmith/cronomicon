@@ -77,8 +77,26 @@ func SetScopeSSHAuth(ctx context.Context, database *sql.DB, scopeID, auth, actor
 			return nil, err
 		}
 	}
-	if _, err := database.ExecContext(ctx, `UPDATE scopes SET ssh_auth = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE scopes SET ssh_auth = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
 		auth, actor, time.Now().UTC().Format(time.RFC3339), scopeID); err != nil {
+		return nil, fmt.Errorf("set the scope's SSH authentication: %w", err)
+	}
+	// A switch back to keys clears the scope's retired keys ("Answers" row
+	// 21): putting them back raises no "retired key present again".
+	if auth == SSHAuthKey {
+		for _, q := range []string{`DELETE FROM scope_retired_keys WHERE scope_id = ?`,
+			`DELETE FROM scope_host_readings WHERE scope_id = ? AND kind IN ('retire', 'retired_key')`} {
+			if _, err := tx.ExecContext(ctx, q, scopeID); err != nil {
+				return nil, fmt.Errorf("set the scope's SSH authentication: %w", err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("set the scope's SSH authentication: %w", err)
 	}
 	audit(ctx, database, owner, actor, "Scopes", "ssh-auth", name, "from="+current+" to="+auth)
@@ -145,6 +163,15 @@ func certificateSwitchAllowed(ctx context.Context, database *sql.DB, scopeID, na
 	}
 	if len(behind) > 0 {
 		return &ErrBastionHostNeedsKey{Hosts: behind}
+	}
+	// SC-19: every host ready for the active CA, as its latest certificate
+	// connection test showed.
+	notReady, err := scopeNotReady(ctx, database, scopeID, owner)
+	if err != nil {
+		return err
+	}
+	if len(notReady) > 0 {
+		return &ErrHostsNotReady{Hosts: notReady}
 	}
 	rows, err := database.QueryContext(ctx, `
 		SELECT COALESCE(NULLIF(rn.name, ''), NULLIF(sr.runner_name, ''), sr.runner_id)

@@ -4422,6 +4422,71 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /scopes/{scopeId}/break-glass:
+    put:
+      tags: [Scopes]
+      operationId: setScopeBreakGlass
+      summary: Record a scope's break-glass public key (v2.5.8)
+      description: |
+        SC-21: the PUBLIC half of a key the agency keeps offline, which
+        Cronomicon never holds. One authorized_keys line with no options; a
+        private key, a certificate or options are 422. Prepare hosts installs
+        it for the scope's login users, and Retire needs it present on every
+        host and never removes it. A new key replaces the old, whose line the
+        next setup run removes. Logged as `break-glass-key`. `configureApp` on
+        the scope's agency. CSRF required.
+      parameters:
+        - { name: scopeId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              properties:
+                publicKey: { type: string }
+      responses:
+        '200':
+          description: The key recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKey: { type: string }
+                  fingerprint: { type: string }
+                  recordedBy: { type: string }
+                  recordedAt: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /scopes/{scopeId}/certificate-readiness:
+    get:
+      tags: [Scopes]
+      operationId: getScopeCertificateReadiness
+      summary: A scope's readiness for SSH certificates (v2.5.8)
+      description: |
+        SC-19: per host the scope lists, for the agency's CA in `slot` (active
+        by default, or next during a rotation): `ready`, `does_not_trust`,
+        `host_key_untrusted`, `behind_bastion`, `unreachable` (each as the
+        latest certificate connection test showed), `fips_ed25519` (in FIPS
+        mode: not ready for an ed25519 CA) or `not_tested`; with the setup
+        runs' readings: `fips`, the break-glass key (`present` / `absent`),
+        retired keys found again (`retiredPresent`) and Retire's read-back.
+        Also the scope's break-glass key and the keys it retired.
+        `configureApp` on the scope's agency.
+      parameters:
+        - { name: scopeId, in: path, required: true, schema: { type: string } }
+        - { name: slot, in: query, schema: { type: string, enum: [active, next] } }
+      responses:
+        '200': { description: The readiness table. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
   /scopes/{scopeId}/ssh-auth:
     put:
       tags: [Scopes]
@@ -4440,8 +4505,12 @@ paths:
         `bastion_host_needs_key` (with `hosts`) when a host is reached through
         a bastion (bastions are removed in 2.6.0); 422
         `bound_runner_without_grant` (with `runners`) when a runner bound to
-        the scope holds no certificate grant for it. Switching back to `key` is
-        allowed at any time. A certificate scope is not moved to another
+        the scope holds no certificate grant for it; 422 `hosts_not_ready`
+        (with `hosts`, each with its state) until every host's latest
+        certificate connection test showed it ready for the agency's active
+        CA (v2.5.8 SC-19; a host in FIPS mode is not ready for an ed25519 CA).
+        Switching back to `key` is allowed at any time, and clears the scope's
+        list of retired keys. A certificate scope is not moved to another
         agency (409 `certificate_scope_fixed`), and is not renamed or deleted
         while runs wait under its name (409 `scope_bound_busy`). Logged as
         `ssh-auth`.

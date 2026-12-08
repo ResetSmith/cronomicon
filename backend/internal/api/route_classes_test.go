@@ -97,6 +97,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/scopes":                                          {"one-agency", ""},
 	"/api/v1/scopes/{scopeId}":                                {"one-agency", ""},
 	"/api/v1/scopes/{scopeId}/host-key-coverage":              {"one-agency", ""},
+	"/api/v1/scopes/{scopeId}/certificate-readiness":          {"one-agency", ""},
 	"/api/v1/scopes/{scopeId}/inventory":                      {"one-agency", ""},
 	"/api/v1/script-content/{name...}":                        {"one-agency", ""},
 	"/api/v1/script-reference-bindings/{name...}":             {"one-agency", ""},

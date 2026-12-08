@@ -2583,6 +2583,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scopes/{scopeId}/break-glass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a scope's break-glass public key (v2.5.8)
+         * @description SC-21: the PUBLIC half of a key the agency keeps offline, which
+         *     Cronomicon never holds. One authorized_keys line with no options; a
+         *     private key, a certificate or options are 422. Prepare hosts installs
+         *     it for the scope's login users, and Retire needs it present on every
+         *     host and never removes it. A new key replaces the old, whose line the
+         *     next setup run removes. Logged as `break-glass-key`. `configureApp` on
+         *     the scope's agency. CSRF required.
+         */
+        put: operations["setScopeBreakGlass"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/certificate-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A scope's readiness for SSH certificates (v2.5.8)
+         * @description SC-19: per host the scope lists, for the agency's CA in `slot` (active
+         *     by default, or next during a rotation): `ready`, `does_not_trust`,
+         *     `host_key_untrusted`, `behind_bastion`, `unreachable` (each as the
+         *     latest certificate connection test showed), `fips_ed25519` (in FIPS
+         *     mode: not ready for an ed25519 CA) or `not_tested`; with the setup
+         *     runs' readings: `fips`, the break-glass key (`present` / `absent`),
+         *     retired keys found again (`retiredPresent`) and Retire's read-back.
+         *     Also the scope's break-glass key and the keys it retired.
+         *     `configureApp` on the scope's agency.
+         */
+        get: operations["getScopeCertificateReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scopes/{scopeId}/ssh-auth": {
         parameters: {
             query?: never;
@@ -2605,8 +2659,12 @@ export interface paths {
          *     `bastion_host_needs_key` (with `hosts`) when a host is reached through
          *     a bastion (bastions are removed in 2.6.0); 422
          *     `bound_runner_without_grant` (with `runners`) when a runner bound to
-         *     the scope holds no certificate grant for it. Switching back to `key` is
-         *     allowed at any time. A certificate scope is not moved to another
+         *     the scope holds no certificate grant for it; 422 `hosts_not_ready`
+         *     (with `hosts`, each with its state) until every host's latest
+         *     certificate connection test showed it ready for the agency's active
+         *     CA (v2.5.8 SC-19; a host in FIPS mode is not ready for an ed25519 CA).
+         *     Switching back to `key` is allowed at any time, and clears the scope's
+         *     list of retired keys. A certificate scope is not moved to another
          *     agency (409 `certificate_scope_fixed`), and is not renamed or deleted
          *     while runs wait under its name (409 `scope_bound_busy`). Logged as
          *     `ssh-auth`.
@@ -17347,6 +17405,72 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    setScopeBreakGlass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    publicKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The key recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        publicKey?: string;
+                        fingerprint?: string;
+                        recordedBy?: string;
+                        recordedAt?: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getScopeCertificateReadiness: {
+        parameters: {
+            query?: {
+                slot?: "active" | "next";
+            };
+            header?: never;
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The readiness table. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
         };
     };
     setScopeSSHAuth: {

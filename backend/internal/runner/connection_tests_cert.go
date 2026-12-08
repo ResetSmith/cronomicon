@@ -852,6 +852,11 @@ func (s *Service) takeCertificateTestResult(w http.ResponseWriter, r *http.Reque
 		httpx.Fail(w, http.StatusConflict, "test_closed", "this connection test is not waiting for an answer (answered already, or timed out)")
 		return
 	}
+	// SC-19: what the test showed is the scope's readiness for its CA.
+	if err := settings.RecordCertTestReadiness(ctx, tx, testID); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
