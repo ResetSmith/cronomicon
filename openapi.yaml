@@ -13273,6 +13273,30 @@ components:
           description: |
             v2.5.8 (SC-19): present on a scope's setup run only, which has no
             job behind it (its jobName is `cronomicon:setup:<action>`).
+        sshCertificates:
+          type: array
+          readOnly: true
+          description: |
+            v2.5.8 (SC6d): on GET /runs/{traceId} only, the SSH certificates
+            the run was issued (its first and each renewal), as the issuance
+            ledger recorded them; absent for a run that logged in with keys,
+            or once the ledger's retention pruned them.
+          items:
+            type: object
+            properties:
+              at: { type: string, format: date-time }
+              purpose: { type: string, enum: [run, renewal] }
+              issuer: { type: string, enum: [builtin, hashicorp] }
+              caFingerprint: { type: string }
+              serial: { type: string }
+              keyId: { type: string }
+              principals: { type: array, items: { type: string } }
+              sourceAddresses: { type: array, items: { type: string } }
+              validAfter: { type: string, format: date-time }
+              validBefore: { type: string, format: date-time }
+              runnerName: { type: string }
+              revokedAt: { type: string, format: date-time }
+              revokedBy: { type: string }
         reactionDepth:
           type: integer
           readOnly: true
@@ -13947,6 +13971,15 @@ components:
                 v2.5.8 (SC-8): how the scope's hosts are reached, set via
                 PUT /scopes/{scopeId}/ssh-auth. An operator overlay, never
                 synced.
+            certLogins:
+              type: array
+              readOnly: true
+              items: { type: string }
+              description: |
+                v2.5.8 (SC6d): on a certificate scope, the logins a runner's
+                certificate grant covers there, which the Run dialog offers as
+                connect-as. A run for a login none covers waits, saying why.
+                Absent on a key scope.
             lastChangedAt: { type: [string, 'null'], format: date-time, readOnly: true }
         - $ref: '#/components/schemas/AuditFields'
 

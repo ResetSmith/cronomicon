@@ -426,3 +426,26 @@ describe("UnboundHostKeysNote — who reviews which runner's host keys", () => {
     expect(links).toEqual(["/runners", "/notices"]);
   });
 });
+
+// 2.5.8 SC6d: on a certificate scope the statement says a grant is needed;
+// a Terraform run never logs in over SSH, so it is told as before.
+describe("RunsOn — a certificate scope", () => {
+  it("says an agent with a certificate grant takes the run", () => {
+    const cert = render(<RunsOn bound={[]} scope="web" runType="bash" certificate />);
+    expect(cert.container.textContent).toBe("Any agent with a certificate grant on its scope");
+    cleanup();
+    // Terraform never logs in over SSH.
+    const tf = render(<RunsOn bound={[]} scope="web" runType="terraform" certificate />);
+    expect(tf.container.textContent).toBe("Any agent that serves its scope");
+    cleanup();
+    const bound = render(
+      <RunsOn
+        bound={[{ runnerId: "r1", name: "agent-1", registered: true, status: "online", eligible: true }] as BoundRunner[]}
+        scope="web"
+        runType="ansible"
+        certificate
+      />,
+    );
+    expect(bound.container.textContent).toMatch(/with a certificate grant for it/);
+  });
+});

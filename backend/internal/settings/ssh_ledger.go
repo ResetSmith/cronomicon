@@ -129,3 +129,54 @@ func StampRunnerCertificatesRevoked(ctx context.Context, tx *sql.Tx, runnerID, a
 	}
 	return res.RowsAffected()
 }
+
+// RunCertificate is one certificate a run was issued, as the ledger
+// recorded it (2.5.8 SC6d: History shows them on the run's detail).
+type RunCertificate struct {
+	At              string   `json:"at"`
+	Purpose         string   `json:"purpose"`
+	Issuer          string   `json:"issuer"`
+	CAFingerprint   string   `json:"caFingerprint"`
+	Serial          string   `json:"serial"`
+	KeyID           string   `json:"keyId"`
+	Principals      []string `json:"principals"`
+	SourceAddresses []string `json:"sourceAddresses"`
+	ValidAfter      string   `json:"validAfter"`
+	ValidBefore     string   `json:"validBefore"`
+	RunnerName      string   `json:"runnerName,omitempty"`
+	RevokedAt       string   `json:"revokedAt,omitempty"`
+	RevokedBy       string   `json:"revokedBy,omitempty"`
+}
+
+// RunCertificates lists the certificates issued for the run of traceID (its
+// first and its renewals), oldest first; none for a run that logged in with
+// keys. Rows the retention pass pruned are gone.
+func RunCertificates(ctx context.Context, q rowsQuerier, traceID string) ([]RunCertificate, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT at, purpose, issuer, ca_fingerprint, serial, key_id, principals, source_addresses, valid_after, valid_before,
+		       COALESCE(runner_name, ''), COALESCE(revoked_at, ''), COALESCE(revoked_by, '')
+		  FROM ssh_cert_issuances WHERE trace_id = ? AND purpose IN ('run', 'renewal') ORDER BY at, id`, traceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunCertificate
+	for rows.Next() {
+		var c RunCertificate
+		var principals, addrs string
+		if err := rows.Scan(&c.At, &c.Purpose, &c.Issuer, &c.CAFingerprint, &c.Serial, &c.KeyID, &principals, &addrs,
+			&c.ValidAfter, &c.ValidBefore, &c.RunnerName, &c.RevokedAt, &c.RevokedBy); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(principals), &c.Principals)
+		_ = json.Unmarshal([]byte(addrs), &c.SourceAddresses)
+		if c.Principals == nil {
+			c.Principals = []string{}
+		}
+		if c.SourceAddresses == nil {
+			c.SourceAddresses = []string{}
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

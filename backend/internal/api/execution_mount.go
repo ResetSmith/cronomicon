@@ -4544,6 +4544,13 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	if ann := s.runAnnotation(r.Context(), "job", jobUID, agencyOrGlobal(owner)); ann != nil {
 		run["annotation"] = ann
 	}
+	// 2.5.8 SC6d: the SSH certificates the run was issued, on the detail
+	// only. A ledger that cannot be read leaves them out; the run still shows.
+	if certs, err := settings.RunCertificates(r.Context(), s.db, r.PathValue("traceId")); err != nil {
+		s.log.Error("run detail: SSH certificates", "trace_id", r.PathValue("traceId"), "error", err)
+	} else if len(certs) > 0 {
+		run["sshCertificates"] = certs
+	}
 	httpx.JSON(w, http.StatusOK, run)
 }
 

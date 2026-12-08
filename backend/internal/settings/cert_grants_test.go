@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -266,5 +267,79 @@ func TestSC3_TheReviewOfSC3b(t *testing.T) {
 	}
 	if _, err := SetRunnerCertSourceAddresses(f.ctx, f.pool, localRunnerIDForTest(t, f), []string{"10.0.0.0/8"}, "alice"); !errors.Is(err, ErrLocalRunnerNoCertificates) {
 		t.Errorf("the local runner's addresses: %v", err)
+	}
+}
+
+// 2.5.8 SC6d: a certificate scope carries the logins a grant covers there —
+// on that scope or on every scope of its agency, by a grant of the scope's
+// current agency — for the Run dialog; a key scope carries none.
+func TestSC6_AScopeCarriesItsGrantedLogins(t *testing.T) {
+	f := newGrantFix(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.ExecContext(f.ctx, q, args...); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	exec(`UPDATE scopes SET ssh_auth = 'certificate' WHERE id = 'sc-a'`)
+	exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES
+	        ('rn-1', 'sc-a', 'deploy', 'ag-a', 't', 't'),
+	        ('rn-2', '', 'ops', 'ag-a', 't', 't'),
+	        ('rn-2', 'sc-a', 'deploy', 'ag-a', 't', 't'),
+	        ('rn-b', '', 'other', 'ag-b', 't', 't')`)
+	sc, err := GetScope(f.ctx, f.pool, "sc-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(sc.CertLogins) != "[deploy ops]" {
+		t.Errorf("GetScope: certLogins %v, want [deploy ops]", sc.CertLogins)
+	}
+	list, err := ListScopes(f.ctx, f.pool, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range list {
+		switch s.ID {
+		case "sc-a":
+			if fmt.Sprint(s.CertLogins) != "[deploy ops]" {
+				t.Errorf("ListScopes: certLogins %v", s.CertLogins)
+			}
+		case "sc-b":
+			if s.CertLogins != nil {
+				t.Errorf("a key scope carries logins: %v", s.CertLogins)
+			}
+		}
+	}
+}
+
+// 2.5.8 SC6d: a run's certificates (its first and its renewals, not a test's),
+// oldest first, with what the ledger recorded; none for another run.
+func TestSC6_ARunsCertificates(t *testing.T) {
+	f := newGrantFix(t)
+	ins := func(id, at, purpose, trace, revokedAt string) {
+		t.Helper()
+		if _, err := f.pool.ExecContext(f.ctx, `
+			INSERT INTO ssh_cert_issuances (id, at, agency_id, issuer, slot, ca_fingerprint, serial, key_id, public_key, principals,
+			       source_addresses, valid_after, valid_before, purpose, trace_id, runner_name, revoked_at, revoked_by)
+			VALUES (?, ?, 'ag-a', 'builtin', 'active', 'SHA256:ca', ?, ?, 'ssh-ed25519 AAAA', '["deploy"]', '["10.0.0.0/8"]', 'a', 'b', ?, NULLIF(?, ''), 'agent-1',
+			        NULLIF(?, ''), CASE WHEN ? = '' THEN NULL ELSE 'bob' END)`,
+			id, at, id, "crn:"+trace+":"+id, purpose, trace, revokedAt, revokedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins("c2", "2026-12-08T10:30:00Z", "renewal", "t-1", "2026-12-08T10:40:00Z")
+	ins("c1", "2026-12-08T10:00:00Z", "run", "t-1", "")
+	ins("c3", "2026-12-08T10:05:00Z", "test", "t-1", "")
+	ins("c4", "2026-12-08T10:00:00Z", "run", "t-2", "")
+	certs, err := RunCertificates(f.ctx, f.pool, "t-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(certs) != 2 || certs[0].Serial != "c1" || certs[1].Purpose != "renewal" || certs[1].RevokedBy != "bob" ||
+		fmt.Sprint(certs[0].Principals) != "[deploy]" || fmt.Sprint(certs[0].SourceAddresses) != "[10.0.0.0/8]" || certs[0].RunnerName != "agent-1" {
+		t.Errorf("certificates %+v", certs)
+	}
+	if none, err := RunCertificates(f.ctx, f.pool, "t-9"); err != nil || len(none) != 0 {
+		t.Errorf("another run: %v %v", none, err)
 	}
 }

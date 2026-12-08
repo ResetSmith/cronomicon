@@ -161,6 +161,33 @@ func runCertGrantsSQL(r, runnerID string) string {
 const grantCoversScopeSQL = `(cg.scope_id = '' OR cg.scope_id = cgs.id)
 	           AND EXISTS (SELECT 1 FROM scope_agencies cga WHERE cga.scope_id = cgs.id AND cga.agency_id = cg.agency_id)`
 
+// ScopeGrantedLogins are the logins any runner is granted on the scope (by
+// id), by a grant of the scope's current agency, sorted and each once: what
+// the Run dialog offers as connect-as on a certificate scope (2.5.8 SC6d; the
+// review of SC3d, finding 9). A login none covers is not refused at the Run:
+// the run waits, saying why.
+func ScopeGrantedLogins(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, scopeID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT cg.principal FROM runner_cert_grants cg JOIN scopes cgs ON cgs.id = ?
+		 WHERE `+grantCoversScopeSQL+`
+		 ORDER BY cg.principal`, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // ScopeCertLogins are the logins runnerID is granted on the scope (by id),
 // sorted and each once: what a certificate connection test may try (SC-14).
 func ScopeCertLogins(ctx context.Context, q interface {

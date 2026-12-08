@@ -40,6 +40,8 @@ export interface BindableScope {
   scope: string;
   agencies?: { id: string; name: string }[];
   boundRunners?: BoundRunner[];
+  // 2.5.8 SC-8: how the scope's hosts are reached.
+  sshAuth?: "key" | "certificate";
 }
 
 /** The slice of a runner row these components read. */
@@ -659,7 +661,29 @@ export function UnboundHostKeysNote() {
 // RunsOn is the job detail's answer to "where does this run": the bound runners
 // when the job's scope has any, each with the reason it is not serving if it is
 // not, and otherwise the plain statement that any eligible runner may take it.
-export function RunsOn({ bound, scope, runType }: { bound: BoundRunner[]; scope?: string | null; runType?: string | null }) {
+export function RunsOn({
+  bound,
+  scope,
+  runType,
+  certificate,
+}: {
+  bound: BoundRunner[];
+  scope?: string | null;
+  runType?: string | null;
+  /** 2.5.8 SC6d: the scope logs in with SSH certificates (a Terraform run never logs in over SSH). */
+  certificate?: boolean;
+}) {
+  const cert = !!certificate && runType !== "terraform";
+  if (bound.length === 0 && cert) {
+    return (
+      <span
+        style={{ color: c.textSec }}
+        title="The scope logs in with SSH certificates: an agent that serves it, declares the ssh-certificates feature and holds a certificate grant for it (for the run's login) takes the run. The local runner does not."
+      >
+        Any agent with a certificate grant on its scope
+      </span>
+    );
+  }
   if (bound.length === 0) {
     // Not a list of runners: who is eligible is decided at the claim (agency,
     // capability, injection, key bindings), and no route gives a reader that
@@ -694,6 +718,7 @@ export function RunsOn({ bound, scope, runType }: { bound: BoundRunner[]; scope?
         );
       })}
       {scope && <span style={{ color: c.textSec, fontSize: c.fontXs }}>bound to scope {scope}</span>}
+      {cert && <span style={{ color: c.textSec, fontSize: c.fontXs }}>· with a certificate grant for it</span>}
     </span>
   );
 }
@@ -703,12 +728,10 @@ export function RunsOn({ bound, scope, runType }: { bound: BoundRunner[]; scope?
 // GET /scopes every scope picker already uses, so it shows nothing a caller who
 // can see the scope could not already see. An empty name, an unknown one, and a
 // scope with no binding all yield [].
-export function useBoundRunners(scope: string | null | undefined): { bound: BoundRunner[]; loading: boolean } {
+export function useBoundRunners(scope: string | null | undefined): { bound: BoundRunner[]; certificate: boolean; loading: boolean } {
   const q = useGet<unknown>(() => api.GET("/scopes"), []);
-  const bound = useMemo(() => {
-    if (!scope) return [];
-    const row = rows<BindableScope>(q.data).find((s) => s.scope === scope);
-    return row?.boundRunners ?? [];
-  }, [q.data, scope]);
-  return { bound, loading: q.loading };
+  const row = useMemo(() => (scope ? rows<BindableScope>(q.data).find((s) => s.scope === scope) : undefined), [q.data, scope]);
+  const bound = useMemo(() => row?.boundRunners ?? [], [row]);
+  // 2.5.8 SC6d: a certificate scope's run is an agent's with a grant for it.
+  return { bound, certificate: row?.sshAuth === "certificate", loading: q.loading };
 }

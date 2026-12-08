@@ -8807,6 +8807,33 @@ export interface components {
              */
             readonly setupAction?: "prepare" | "prepare_new" | "retire" | "break_glass" | "publish_next";
             /**
+             * @description v2.5.8 (SC6d): on GET /runs/{traceId} only, the SSH certificates
+             *     the run was issued (its first and each renewal), as the issuance
+             *     ledger recorded them; absent for a run that logged in with keys,
+             *     or once the ledger's retention pruned them.
+             */
+            readonly sshCertificates?: {
+                /** Format: date-time */
+                at?: string;
+                /** @enum {string} */
+                purpose?: "run" | "renewal";
+                /** @enum {string} */
+                issuer?: "builtin" | "hashicorp";
+                caFingerprint?: string;
+                serial?: string;
+                keyId?: string;
+                principals?: string[];
+                sourceAddresses?: string[];
+                /** Format: date-time */
+                validAfter?: string;
+                /** Format: date-time */
+                validBefore?: string;
+                runnerName?: string;
+                /** Format: date-time */
+                revokedAt?: string;
+                revokedBy?: string;
+            }[];
+            /**
              * @description How many reaction hops produced this run (0 for anything not caused
              *     by a reaction). Inherited as upstream + 1 and refused at a fixed
              *     ceiling, which is the backstop for cycles static detection cannot
@@ -9377,6 +9404,13 @@ export interface components {
              * @enum {string}
              */
             readonly sshAuth?: "key" | "certificate";
+            /**
+             * @description v2.5.8 (SC6d): on a certificate scope, the logins a runner's
+             *     certificate grant covers there, which the Run dialog offers as
+             *     connect-as. A run for a login none covers waits, saying why.
+             *     Absent on a key scope.
+             */
+            readonly certLogins?: string[];
             /** Format: date-time */
             readonly lastChangedAt?: string | null;
         } & components["schemas"]["AuditFields"];

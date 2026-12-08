@@ -5,6 +5,7 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../components/ui";
+import { SETUP_ACTION_WORDS, type SetupAction } from "./setupWords";
 
 // A scope's SSH certificates (2.5.8 SC6b; SC-8, SC-19 to SC-21): how its
 // hosts are reached, its readiness table with the setup runs' readings and
@@ -51,7 +52,7 @@ type Readiness = {
   breakGlass?: BreakGlass;
   retiredKeys?: RetiredKey[];
 };
-type Action = "prepare" | "prepare_new" | "retire" | "break_glass" | "publish_next";
+type Action = SetupAction;
 
 /** The readiness table's states, in words (SC-19). */
 export const READINESS_WORDS: Record<string, string> = {
@@ -64,13 +65,7 @@ export const READINESS_WORDS: Record<string, string> = {
   not_tested: "Not tested yet",
 };
 
-const ACTION_WORDS: Record<Action, string> = {
-  prepare: "Prepare hosts",
-  prepare_new: "Prepare new hosts",
-  publish_next: "Publish the next CA",
-  break_glass: "Install the break-glass key",
-  retire: "Retire the static key",
-};
+const ACTION_WORDS = SETUP_ACTION_WORDS;
 
 const ACTION_HELP: Record<Action, string> = {
   prepare:
