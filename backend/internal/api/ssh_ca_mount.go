@@ -342,6 +342,8 @@ func (s *Server) failSSHCA(w http.ResponseWriter, err error, test *settings.SSHI
 		httpx.Fail(w, http.StatusUnprocessableEntity, "acknowledgement_required", err.Error())
 	case errors.Is(err, settings.ErrSSHIssuerCAChange):
 		httpx.Fail(w, http.StatusConflict, "ssh_ca_change_unconfirmed", err.Error())
+	case errors.Is(err, settings.ErrSSHIssuerWipedCA):
+		httpx.Fail(w, http.StatusConflict, "ssh_ca_wiped_unconfirmed", err.Error())
 	case errors.Is(err, settings.ErrSSHIssuerSlotTaken):
 		httpx.Fail(w, http.StatusConflict, "ssh_issuer_slot_taken", err.Error())
 	case errors.Is(err, settings.ErrSSHCertificatesOff):

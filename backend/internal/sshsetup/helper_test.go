@@ -61,6 +61,12 @@ func newKey(t *testing.T, ed bool, comment string) key {
 // answers stubbed; it returns the findings.
 func runHelper(t *testing.T, base string, in map[string]any) Findings {
 	t.Helper()
+	return runHelperEnv(t, base, in, nil)
+}
+
+// runHelperEnv is runHelper with variables added to the helper's environment.
+func runHelperEnv(t *testing.T, base string, in map[string]any, env []string) Findings {
+	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not on this machine")
 	}
@@ -72,6 +78,9 @@ func runHelper(t *testing.T, base string, in map[string]any) Findings {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-c", helperSource(t), "h")
 	cmd.Stdin = strings.NewReader(string(body))
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		t.Fatal("the helper did not finish")
@@ -306,7 +315,7 @@ func TestABinaryKRLIsLeftAlone(t *testing.T) {
 	write(t, base, "/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
 	f := runHelper(t, base, map[string]any{"action": "prepare", "agency": "ag-a", "revoked_keys": []string{newKey(t, true, "").line},
 		"sshd_effective": map[string]any{"global": map[string]any{"revokedkeys": "/etc/ssh/krl", "trustedusercakeys": "/etc/ssh/ca"}}})
-	if read(t, base, "/etc/ssh/krl") != krl || len(f.Notes) == 0 || f.Error != "" {
+	if read(t, base, "/etc/ssh/krl") != krl || len(f.Notes) == 0 || f.Error != "" || f.RevokedKeysBinary != filepath.Join(base, "/etc/ssh/krl") {
 		t.Errorf("KRL changed or not said: %+v", f)
 	}
 }
@@ -468,5 +477,81 @@ func TestASymlinkedKeysDirectoryIsRefused(t *testing.T) {
 	}
 	if read(t, base, "/root/.ssh/authorized_keys") != "" {
 		t.Error("root's file was written through the login's symlink")
+	}
+}
+
+// The review of SC5e, finding 7 (SC5g): a login that swaps its keys directory
+// for a symlink to root's between the helper's check and its write does not
+// get the write into root's directory. The helper reads and writes in the
+// directory it opened and checked (a descriptor), whatever is renamed
+// meanwhile; the swap is made by the helper's own test hook, just before the
+// write, which is the moment a racing login would aim for.
+func TestASwappedDirectoryDoesNotRedirectAWrite(t *testing.T) {
+	static, bg := newKey(t, false, "deploy@old"), newKey(t, true, "break-glass")
+	for _, action := range []string{"retire", "prepare"} {
+		t.Run(action, func(t *testing.T) {
+			base := t.TempDir()
+			write(t, base, "/root/.ssh/authorized_keys", static.line+"\n")
+			write(t, base, "/home/deploy/.ssh/authorized_keys", static.line+"\n")
+			in := map[string]any{
+				"action": action, "agency": "ag-a", "logins": []string{"deploy"},
+				"break_glass":    map[string]string{"line": bg.line, "fingerprint": bg.fp},
+				"homes":          map[string]string{"deploy": "/home/deploy"},
+				"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"}},
+			}
+			if action == "retire" {
+				in["retire_keys"] = []map[string]string{{"line": static.line, "fingerprint": static.fp}}
+			}
+			swap, _ := json.Marshal(map[string]string{"dir": filepath.Join(base, "/home/deploy/.ssh"), "to": filepath.Join(base, "/root/.ssh")})
+			f := runHelperEnv(t, base, in, []string{"CRONOMICON_SETUP_TEST_SWAP=" + string(swap)})
+			if f.Error != "" {
+				t.Fatal(f.Error)
+			}
+			if _, err := os.Lstat(filepath.Join(base, "/home/deploy/.ssh.moved")); err != nil {
+				t.Fatalf("the test hook did not swap the directory: %v", err)
+			}
+			if got := read(t, base, "/root/.ssh/authorized_keys"); got != static.line+"\n" {
+				t.Errorf("root's file was written through the swapped directory:\n%s", got)
+			}
+			moved := read(t, base, "/home/deploy/.ssh.moved/authorized_keys")
+			switch action {
+			case "retire":
+				if strings.Contains(moved, static.line) {
+					t.Errorf("the checked directory's file still holds the retired key:\n%s", moved)
+				}
+			case "prepare":
+				if !strings.Contains(moved, bg.line) {
+					t.Errorf("the checked directory's file did not get the break-glass key:\n%s", moved)
+				}
+			}
+		})
+	}
+}
+
+// SC5g: the walk from / follows a symlink only where only root could have
+// put it, and refuses a directory on a login's side of the path that belongs
+// to neither root nor the login. Under a test root owned by the test's user,
+// every directory is "a login could change it", so a symlink anywhere below
+// the root is refused, a principals file's directory too.
+func TestASymlinkBelowALoginsHomeIsRefusedForThePrincipalsFile(t *testing.T) {
+	base := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(base, "/home/deploy"), 0o755)
+	write(t, base, "/etc/ssh/elsewhere/principals", "root\n")
+	if err := os.Symlink(filepath.Join(base, "/etc/ssh/elsewhere"), filepath.Join(base, "/home/deploy/.ssh")); err != nil {
+		t.Fatal(err)
+	}
+	f := runHelper(t, base, map[string]any{
+		"action": "prepare", "agency": "ag-a", "logins": []string{"deploy"}, "principals_files": true,
+		"homes": map[string]string{"deploy": "/home/deploy"},
+		"sshd_effective": map[string]any{
+			"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"},
+			"user":   map[string]any{"deploy": map[string]any{"authorizedprincipalsfile": ".ssh/principals"}},
+		},
+	})
+	if f.Principals["deploy"] != "unsafe_path" {
+		t.Errorf("principals %v", f.Principals)
+	}
+	if read(t, base, "/etc/ssh/elsewhere/principals") != "root\n" {
+		t.Error("a file was written through the symlink")
 	}
 }

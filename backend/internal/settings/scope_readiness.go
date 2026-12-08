@@ -248,6 +248,9 @@ type HostReadiness struct {
 	// Retire is Retire's read-back per retired key: gone / present /
 	// not_confirmed.
 	Retire map[string]string `json:"retire,omitempty"`
+	// Notes are what the latest setup run that set the host up noted on it
+	// (SC5g): a binary KRL RevokedKeys first, which the screen must not bury.
+	Notes []SetupNote `json:"notes,omitempty"`
 }
 
 // ScopeReadiness is the readiness table of a scope for the CA of
@@ -284,13 +287,14 @@ func ScopeReadiness(ctx context.Context, database *sql.DB, scopeID, caFingerprin
 		if t != nil && strings.TrimSpace(t.Via) != "" {
 			r.State, r.Detail = ReadyBehindBastion, "reached through the bastion "+t.Via
 		}
-		readings, err := database.QueryContext(ctx, `SELECT kind, subject, state FROM scope_host_readings WHERE scope_id = ? AND host = ?`, scopeID, h)
+		readings, err := database.QueryContext(ctx, `SELECT kind, subject, state, COALESCE(detail, '') FROM scope_host_readings WHERE scope_id = ? AND host = ?
+			ORDER BY kind, CASE WHEN subject = '`+NoteRevokedKeysBinary+`' THEN 0 ELSE 1 END, subject`, scopeID, h)
 		if err != nil {
 			return nil, err
 		}
 		for readings.Next() {
-			var kind, subject, st string
-			if err := readings.Scan(&kind, &subject, &st); err != nil {
+			var kind, subject, st, detail string
+			if err := readings.Scan(&kind, &subject, &st, &detail); err != nil {
 				readings.Close()
 				return nil, err
 			}
@@ -306,6 +310,8 @@ func ScopeReadiness(ctx context.Context, database *sql.DB, scopeID, caFingerprin
 				if st == "present_again" {
 					r.RetiredPresent = append(r.RetiredPresent, subject)
 				}
+			case "note":
+				r.Notes = append(r.Notes, SetupNote{Subject: subject, State: st, Detail: detail})
 			case "retire":
 				if r.Retire == nil {
 					r.Retire = map[string]string{}

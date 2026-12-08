@@ -51,6 +51,7 @@
       #
       # Python 3.6 and later, standard library only (RHEL 8's platform-python).
       import base64
+      import binascii
       import errno
       import fcntl
       import hashlib
@@ -145,54 +146,179 @@
 
 
       LOGIN_FILE_MAX = 4 << 20
+      O_DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+
+      # Tests only (a test root and this variable): rename a directory and put
+      # a symlink in its place just before a login's file is written, as a
+      # login racing the helper would (the review of SC5e, finding 7).
+      TEST_SWAP = None
+
+
+      def only_root_writes(st):
+          """A directory in which only root can add, remove or rename entries."""
+          return st.st_uid == 0 and not (st.st_mode & 0o022)
+
+
+      def make_dir(fd, name, create):
+          mode, uid, gid = create
+          made = False
+          try:
+              os.mkdir(name, mode, dir_fd=fd)
+              made = True
+          except OSError as e:
+              if e.errno != errno.EEXIST:
+                  raise
+          try:
+              nfd = os.open(name, O_DIR | os.O_NOFOLLOW, dir_fd=fd)
+          except OSError as e:
+              if e.errno in (errno.ELOOP, errno.ENOTDIR):
+                  raise Refused("unsafe_path")
+              raise
+          if made:
+              os.fchmod(nfd, mode)
+              if uid is not None:
+                  os.fchown(nfd, uid, gid)
+          return nfd
+
+
+      def open_dir(d, owners, create=None, depth=0):
+          """A descriptor of directory d, walked from / one name at a time without
+          following a symlink, so that every read and write for a login happens in
+          the directory that was checked, whatever is renamed meanwhile (the
+          review of SC5e, finding 7). A symlink is followed only where it sits in
+          a directory only root writes (as /home -> /var/home); in one a login
+          could change it is refused, and a directory there must belong to root
+          or the login, as d itself must. None when d is not there; with create =
+          (mode, uid, gid), what is missing is made instead. owners: the uids
+          allowed, None to skip the owner checks (tests)."""
+          if depth > 16:
+              raise Refused("unsafe_path")
+          names = [n for n in d.split("/") if n and n != "."]
+          fd = os.open("/", O_DIR)
+          try:
+              for i, name in enumerate(names):
+                  pst = os.fstat(fd)
+                  try:
+                      nfd = os.open(name, O_DIR | os.O_NOFOLLOW, dir_fd=fd)
+                  except OSError as e:
+                      if e.errno == errno.ENOENT and create is not None:
+                          nfd = make_dir(fd, name, create)
+                      elif e.errno == errno.ENOENT:
+                          return None
+                      elif e.errno in (errno.ELOOP, errno.ENOTDIR):
+                          lst = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                          if not stat.S_ISLNK(lst.st_mode) or not only_root_writes(pst):
+                              raise Refused("unsafe_path")
+                          target = os.readlink(name, dir_fd=fd)
+                          rest = "/".join(names[i + 1:])
+                          if not target.startswith("/"):
+                              target = "/" + "/".join(names[:i]) + "/" + target
+                          return open_dir(target + "/" + rest, owners, create, depth + 1)
+                      else:
+                          raise
+                  os.close(fd)
+                  fd = nfd
+                  if owners is not None and not only_root_writes(pst) and os.fstat(fd).st_uid not in owners:
+                      raise Refused("unsafe_path")
+              if owners is not None and os.fstat(fd).st_uid not in owners:
+                  raise Refused("unsafe_path")
+              out, fd = fd, None
+              return out
+          finally:
+              if fd is not None:
+                  os.close(fd)
+
+
+      class LoginDir(object):
+          """A directory root reads or edits a login's files in (its keys and
+          principals files), opened once by open_dir: each file is read and
+          written by its name in it, never by a path."""
+
+          def __init__(self, d, owners, create=None):
+              self.fd = open_dir(d, owners, create)
+              self.owners = owners
+
+          def __enter__(self):
+              return self
+
+          def __exit__(self, *exc):
+              if self.fd is not None:
+                  os.close(self.fd)
+                  self.fd = None
+
+          def read(self, name):
+              """(lines, stat) of the file, (None, None) when it is not there.
+              Refused when it is not a regular file, has another name (a hard
+              link), is too large, or belongs to neither the login nor root.
+              Opened without following a symlink and without blocking, so a FIFO
+              or a device never holds the host's lock (the review of SC5e,
+              finding 2)."""
+              if self.fd is None:
+                  return None, None
+              try:
+                  fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0), dir_fd=self.fd)
+              except OSError as e:
+                  if e.errno == errno.ENOENT:
+                      return None, None
+                  if e.errno == errno.ELOOP:
+                      raise Refused("not_regular_file")
+                  raise
+              try:
+                  st = os.fstat(fd)
+                  if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                      raise Refused("not_regular_file")
+                  if self.owners is not None and st.st_uid not in self.owners:
+                      raise Refused("unsafe_path")
+                  if st.st_size > LOGIN_FILE_MAX:
+                      raise Refused("too_large")
+                  chunks, n = [], 0
+                  while True:
+                      b = os.read(fd, 65536)
+                      if not b:
+                          break
+                      n += len(b)
+                      if n > LOGIN_FILE_MAX:
+                          raise Refused("too_large")
+                      chunks.append(b)
+                  return split_lines(decode(b"".join(chunks))), st
+              finally:
+                  os.close(fd)
+
+          def write(self, name, lines, mode, uid=None, gid=None):
+              """Replace the file: a new one written beside it, given its mode and
+              owner on its descriptor, and renamed over it, all in this
+              directory."""
+              if self.fd is None:
+                  raise Refused("unsafe_path")
+              global TEST_SWAP
+              if TEST_SWAP:
+                  swap, TEST_SWAP = TEST_SWAP, None
+                  os.rename(swap["dir"], swap["dir"] + ".moved")
+                  os.symlink(swap["to"], swap["dir"])
+              tmp = ".cronomicon-" + binascii.hexlify(os.urandom(8)).decode()
+              fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600, dir_fd=self.fd)
+              try:
+                  with os.fdopen(fd, "wb") as f:
+                      f.write(encode("\n".join(lines) + ("\n" if lines else "")))
+                      f.flush()
+                      os.fchmod(f.fileno(), mode)
+                      if uid is not None:
+                          os.fchown(f.fileno(), uid, gid)
+                      os.fsync(f.fileno())
+                  os.rename(tmp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+              except Exception:
+                  try:
+                      os.unlink(tmp, dir_fd=self.fd)
+                  except OSError:
+                      pass
+                  raise
 
 
       def login_file(path, owners):
-          """(lines, stat) of a file root reads or edits for a login (its keys and
-          principals files), (None, None) when it is not there. Refused when it is
-          not a regular file, has another name (a hard link), is too large, is
-          reached through a directory that is a symlink or belongs to neither the
-          login nor root, or belongs to neither itself. Opened without following a
-          symlink and without blocking, so a FIFO or a device never holds the
-          host's lock (the review of SC5e, findings 2 and 7). owners: the uids
-          allowed, None to skip the owner checks (tests)."""
-          d = os.path.dirname(path)
-          try:
-              dst = os.lstat(d)
-          except OSError as e:
-              if e.errno == errno.ENOENT:
-                  return None, None
-              raise
-          if not stat.S_ISDIR(dst.st_mode) or (owners is not None and dst.st_uid not in owners):
-              raise Refused("unsafe_path")
-          try:
-              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
-          except OSError as e:
-              if e.errno == errno.ENOENT:
-                  return None, None
-              if e.errno == errno.ELOOP:
-                  raise Refused("not_regular_file")
-              raise
-          try:
-              st = os.fstat(fd)
-              if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
-                  raise Refused("not_regular_file")
-              if owners is not None and st.st_uid not in owners:
-                  raise Refused("unsafe_path")
-              if st.st_size > LOGIN_FILE_MAX:
-                  raise Refused("too_large")
-              chunks, n = [], 0
-              while True:
-                  b = os.read(fd, 65536)
-                  if not b:
-                      break
-                  n += len(b)
-                  if n > LOGIN_FILE_MAX:
-                      raise Refused("too_large")
-                  chunks.append(b)
-              return split_lines(decode(b"".join(chunks))), st
-          finally:
-              os.close(fd)
+          """(lines, stat) of a login's file, (None, None) when it is not there
+          (LoginDir.read, its directory opened by open_dir)."""
+          with LoginDir(os.path.dirname(path), owners) as ld:
+              return ld.read(os.path.basename(path))
 
 
       def owners_of(pw):
@@ -281,6 +407,7 @@
                   if fips:
                       findings.setdefault("notes", []).append(
                           "FIPS mode: the ed25519 CA %s is not written (an EL9 sshd in FIPS mode refuses every certificate after one)" % c["fingerprint"])
+                      findings.setdefault("fips_ed25519_skipped", []).append(c["fingerprint"])
                       continue
                   want_ed.append(c["line"])
               else:
@@ -319,6 +446,7 @@
                       # RevokedKeys. Left alone, and said.
                       findings.setdefault("notes", []).append(
                           "RevokedKeys (%s) is a binary KRL: the agency's revoked keys were not written to it; add them with ssh-keygen -k -u" % path)
+                      findings["revoked_keys_binary"] = path
                       findings["revoked_file"] = path
                       return
           except IOError as e:
@@ -473,17 +601,19 @@
                   path = os.path.join(home, path)
               path = root(path, base)
               try:
-                  lines, st = login_file(path, owners_of(pw))
+                  with LoginDir(os.path.dirname(path), owners_of(pw), create=(0o755, None, None)) as ld:
+                      name = os.path.basename(path)
+                      lines, st = ld.read(name)
+                      if lines is not None and user in [l.strip() for l in lines]:
+                          done[user] = "present"
+                          continue
+                      if lines is not None:
+                          ld.write(name, lines + [user], st.st_mode & 0o777, st.st_uid, st.st_gid)
+                      else:
+                          ld.write(name, [user], 0o644)
               except Refused as e:
                   done[user] = str(e)
                   continue
-              if lines is not None and user in [l.strip() for l in lines]:
-                  done[user] = "present"
-                  continue
-              if lines is not None:
-                  write_atomic(path, lines + [user], st.st_mode & 0o777, st.st_uid, st.st_gid)
-              else:
-                  write_atomic(path, [user], 0o644)
               done[user] = "added"
           findings["principals"] = done
 
@@ -578,34 +708,30 @@
                   continue
               target = first[0]
               owners = owners_of(pw)
+              uid = pw.pw_uid if pw else None
+              gid = pw.pw_gid if pw else None
               try:
-                  lines, st = login_file(target, owners)
+                  # A missing directory is made the login's, 0700, as ssh-keygen
+                  # would.
+                  with LoginDir(os.path.dirname(target), owners, create=(0o700, uid, gid)) as ld:
+                      name = os.path.basename(target)
+                      lines, st = ld.read(name)
+                      existed = lines is not None
+                      lines = lines or []
+                      kept = [l for l in lines if blob_of(l) not in old or blob_of(l) == want]
+                      if want not in [blob_of(l) for l in kept]:
+                          kept.append(bg["line"].strip())
+                      if kept != lines:
+                          if existed:
+                              # An existing file keeps its owner and mode (as it
+                              # was opened): an administrator's root-owned file
+                              # stays theirs.
+                              ld.write(name, kept, st.st_mode & 0o777, st.st_uid, st.st_gid)
+                          else:
+                              ld.write(name, kept, 0o600, uid, gid)
               except Refused as e:
                   res[user] = str(e)
                   continue
-              existed = lines is not None
-              lines = lines or []
-              kept = [l for l in lines if blob_of(l) not in old or blob_of(l) == want]
-              if want not in [blob_of(l) for l in kept]:
-                  kept.append(bg["line"].strip())
-              if kept != lines:
-                  if existed:
-                      # An existing file keeps its owner and mode (as it was
-                      # opened): an administrator's root-owned file stays theirs.
-                      write_atomic(target, kept, st.st_mode & 0o777, st.st_uid, st.st_gid)
-                  else:
-                      uid = pw.pw_uid if pw else None
-                      gid = pw.pw_gid if pw else None
-                      d = os.path.dirname(target)
-                      if not os.path.lexists(d):
-                          os.makedirs(d, 0o700)
-                          if uid is not None:
-                              os.chown(d, uid, gid)
-                      dst = os.lstat(d)
-                      if not stat.S_ISDIR(dst.st_mode) or (owners is not None and dst.st_uid not in owners):
-                          res[user] = "unsafe_path"
-                          continue
-                      write_atomic(target, kept, 0o600, uid, gid)
               res[user] = "present" if present(first, want, owners) else "absent"
           findings["break_glass"] = {"fingerprint": bg["fingerprint"], "logins": res}
 
@@ -624,14 +750,16 @@
               owners = owners_of(pw)
               for f in allf:
                   try:
-                      lines, st = login_file(f, owners)
+                      with LoginDir(os.path.dirname(f), owners) as ld:
+                          name = os.path.basename(f)
+                          lines, st = ld.read(name)
+                          if lines is None:
+                              continue
+                          kept = [l for l in lines if not any(blob_of(l) == b and b != bg for _, b in keys)]
+                          if kept != lines:
+                              ld.write(name, kept, st.st_mode & 0o777, st.st_uid, st.st_gid)
                   except Refused:
                       continue  # read back as not confirmed below
-                  if lines is None:
-                      continue
-                  kept = [l for l in lines if not any(blob_of(l) == b and b != bg for _, b in keys)]
-                  if kept != lines:
-                      write_atomic(f, kept, st.st_mode & 0o777, st.st_uid, st.st_gid)
               per = {}
               for fp, b in keys:
                   there = present(allf, b, owners)
@@ -666,6 +794,7 @@
 
 
       def main():
+          global TEST_SWAP
           raw = sys.stdin.read().strip()
           if raw.startswith("{"):
               inp = json.loads(raw)  # given by hand: the variable "cronomicon"
@@ -674,6 +803,8 @@
           if len(sys.argv) > 1:
               inp["host"] = sys.argv[1]
           base = inp.get("test_root", "")
+          if base and os.environ.get("CRONOMICON_SETUP_TEST_SWAP"):
+              TEST_SWAP = json.loads(os.environ["CRONOMICON_SETUP_TEST_SWAP"])
           findings = {"action": inp.get("action", "")}
           conn = os.environ.get("SSH_CONNECTION", "").split()
           addr = conn[0] if conn else "127.0.0.1"

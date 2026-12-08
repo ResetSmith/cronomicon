@@ -188,6 +188,11 @@ type connectionTestRequest struct {
 	User         string   `json:"user"`
 	Slot         string   `json:"slot"`
 	Logins       []string `json:"logins"`
+	// afterSetupRun: queued by the server after a setup run, for the person
+	// who started it (never decoded from a request). Recorded as the system
+	// acting for them, since no request carries their grants then (2.5.8
+	// SC5g; the review of SC5, kept).
+	afterSetupRun bool
 }
 
 // HandleRequestConnectionTest asks a runner to test a login. The route is

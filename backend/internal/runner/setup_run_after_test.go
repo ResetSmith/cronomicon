@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/settings"
 )
 
 func setupMarker(t *testing.T, host string, f map[string]any) string {
@@ -53,7 +55,10 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 		t.Errorf("readings: %s %s %s", reading("web01", "fips", ""), reading("web01", "break_glass", "SHA256:bg"), reading("web03", "break_glass", "SHA256:bg"))
 	}
 	var tests int
-	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM runner_tests WHERE runner_id = 'r1' AND auth = 'certificate' AND scope = 'web' AND requested_by = 'alice'`).Scan(&tests)
+	// The test is the person's who started the run, made by the system for
+	// them: no request carries their grants then (SC5g).
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM runner_tests WHERE runner_id = 'r1' AND auth = 'certificate' AND scope = 'web' AND requested_by = 'alice'
+	                         AND actor_relation = 'system'`).Scan(&tests)
 	if tests != 1 {
 		t.Errorf("%d readiness tests queued", tests)
 	}
@@ -146,5 +151,100 @@ func TestAFailedOrPartialSetupRunChangesNothingItShouldNot(t *testing.T) {
 	run("f-4", "prepare", `{}`, setupMarker(t, "web01", map[string]any{"fips": true}), "failure")
 	if n := count(`SELECT COUNT(*) FROM scope_host_readings WHERE kind = 'fips' AND state = 'on'`); n != 0 {
 		t.Errorf("a run with no host list gave %d fips readings", n)
+	}
+}
+
+// 2.5.8 SC5g (the review of SC5e, finding 6): the helper's notes are kept per
+// host as readings, replaced by every run that sets the host up and left by
+// a Retire run; the readiness table carries them, a binary KRL first; a
+// binary KRL raises revoked_keys_not_applied until a later run reads the
+// file as text.
+func TestTheHelpersNotesAreKept(t *testing.T) {
+	f := certTestFixture(t)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	run := func(id, action, log string) {
+		t.Helper()
+		f.exec(t, `INSERT INTO runs (id, job_name, job_source, run_type, scope, agencies_json, status, runner_id, triggered_by, trigger_kind,
+		                             executor, started_at, created_at, setup_action, ssh_user, override_json)
+		           VALUES (?, ?, 'cronomicon', 'ansible', 'web', '["alpha"]', 'running', 'r1', 'alice', 'manual', 'runner', ?, ?, ?, 'deploy', '{"hosts":["web01","web02"]}')`,
+			id, "cronomicon:setup:"+action, ts, ts, action)
+		p := mustLogPath(t, f.svc, id)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.svc.finalizeRun(f.ctx, id, "cronomicon:setup:"+action, "web", "r1", "success", nil, 1, "")
+	}
+	notes := func(host string) map[string]string {
+		out := map[string]string{}
+		rows, err := f.svc.db.Query(`SELECT subject, state FROM scope_host_readings WHERE scope_id = 'sc-web' AND host = ? AND kind = 'note'`, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s, st string
+			_ = rows.Scan(&s, &st)
+			out[s] = st
+		}
+		return out
+	}
+	open := func() int {
+		var n int
+		_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind = 'revoked_keys_not_applied' AND subject = 'sc-web' AND resolved_at IS NULL`).Scan(&n)
+		return n
+	}
+
+	run("n-1", "prepare", setupMarker(t, "web01", map[string]any{
+		"revoked_keys_binary": "/etc/ssh/krl", "order_broken": []string{"SHA256:x"}, "sshd_options_set": []string{"TrustedUserCAKeys"},
+		"principals": map[string]string{"deploy": "added", "ops": "shared_file: /etc/ssh/p is every account's principals file: not set",
+			"svc": "sshd names no AuthorizedPrincipalsFile: not set"},
+	})+setupMarker(t, "web02", map[string]any{"fips_ed25519_skipped": []string{"SHA256:ed"}}))
+	got := notes("web01")
+	want := map[string]string{"revoked_keys_binary": "present", "ca_order_broken": "present", "sshd_options_set": "set",
+		"principals:deploy": "added", "principals:ops": "shared_file", "principals:svc": "not_set"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("web01 note %s = %q, want %q (all: %v)", k, got[k], v, got)
+		}
+	}
+	if len(got) != len(want) || notes("web02")["fips_ed25519_skipped"] != "present" {
+		t.Errorf("web01 %v, web02 %v", got, notes("web02"))
+	}
+	if open() != 1 {
+		t.Errorf("revoked_keys_not_applied open %d, want 1", open())
+	}
+	// The readiness table carries them, the binary KRL first.
+	rd, err := settings.ScopeReadiness(f.ctx, f.svc.db, "sc-web", "SHA256:ca", "ecdsa-p256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, h := range rd {
+		if h.Host != "web01" {
+			continue
+		}
+		seen = true
+		if len(h.Notes) != len(want) || h.Notes[0].Subject != settings.NoteRevokedKeysBinary || h.Notes[0].Detail != "/etc/ssh/krl" {
+			t.Errorf("web01's readiness notes %+v", h.Notes)
+		}
+	}
+	if !seen {
+		t.Errorf("web01 is not in the readiness table: %+v", rd)
+	}
+
+	// A Retire run leaves the notes as they are.
+	run("n-2", "retire", setupMarker(t, "web01", map[string]any{}))
+	if len(notes("web01")) != len(want) || open() != 1 {
+		t.Errorf("a Retire run changed the notes: %v, notice %d", notes("web01"), open())
+	}
+	// A later run that set the host up replaces them: the KRL is text now.
+	run("n-3", "prepare", setupMarker(t, "web01", map[string]any{"principals": map[string]string{"deploy": "present"}})+
+		setupMarker(t, "web02", map[string]any{}))
+	if got := notes("web01"); len(got) != 1 || got["principals:deploy"] != "present" || len(notes("web02")) != 0 {
+		t.Errorf("notes after: web01 %v, web02 %v", got, notes("web02"))
+	}
+	if open() != 0 {
+		t.Errorf("revoked_keys_not_applied still open after the file was read as text")
 	}
 }

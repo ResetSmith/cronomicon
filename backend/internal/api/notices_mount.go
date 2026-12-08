@@ -79,6 +79,11 @@ func (s *Server) mountNotices(mux *http.ServeMux) {
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckRetiredKeysPresent(ctx, s.db)
 	})
+	// 2.5.8 SC5g: a host keeps its RevokedKeys as a binary KRL the setup
+	// cannot write to.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckRevokedKeysNotApplied(ctx, s.db)
+	})
 	// 2.5.8 SC-25: runners with a certificate grant and no source addresses.
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckCertSourceAddresses(ctx, s.db)

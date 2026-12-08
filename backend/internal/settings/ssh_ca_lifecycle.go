@@ -213,6 +213,12 @@ func EmergencyRetireSSHCA(ctx context.Context, database *sql.DB, agency, caID, a
 		if next > 0 {
 			return ErrSSHActiveHasNext
 		}
+		// The agency's maximum validity is on the active row, which goes:
+		// kept on the agency until its next active issuer (SC5g).
+		if _, err := tx.ExecContext(ctx, `UPDATE agencies SET ssh_max_validity_kept =
+			(SELECT max_validity_seconds FROM agency_ssh_issuers WHERE agency_id = ? AND slot = 'active') WHERE id = ?`, agency, agency); err != nil {
+			return fmt.Errorf("retire SSH CA: %w", err)
+		}
 		fallthrough
 	case "next":
 		if _, err := tx.ExecContext(ctx, `DELETE FROM agency_ssh_issuers WHERE agency_id = ? AND ca_id = ?`, agency, caID); err != nil {
@@ -376,4 +382,33 @@ func RevokedSSHKeysFile(ctx context.Context, database *sql.DB, agency string) (s
 // rowsQuerier is a *sql.DB or *sql.Tx for a query of many rows.
 type rowsQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// firstActiveMaxValiditySeconds is the maximum validity an agency's next
+// active issuer starts from, when it has none: the one an emergency
+// retirement of its active CA kept (SC5g; the review of SC5, kept), else the
+// default (question 238).
+func firstActiveMaxValiditySeconds(ctx context.Context, q rowQuerier, agency string) (int64, error) {
+	var kept sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT ssh_max_validity_kept FROM agencies WHERE id = ?`, agency).Scan(&kept); err != nil {
+		return 0, err
+	}
+	if kept.Valid && kept.Int64 >= 60 {
+		return kept.Int64, nil
+	}
+	return int64(sshca.DefaultMaxValidity / time.Second), nil
+}
+
+// takeFirstActiveMaxValidity is firstActiveMaxValiditySeconds for the
+// statement that makes the active issuer, in its transaction, clearing what
+// was kept.
+func takeFirstActiveMaxValidity(ctx context.Context, tx *sql.Tx, agency string) (int64, error) {
+	secs, err := firstActiveMaxValiditySeconds(ctx, tx, agency)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE agencies SET ssh_max_validity_kept = NULL WHERE id = ?`, agency); err != nil {
+		return 0, err
+	}
+	return secs, nil
 }

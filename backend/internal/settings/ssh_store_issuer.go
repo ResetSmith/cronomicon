@@ -43,6 +43,16 @@ var (
 	// that keeps runs working is a next slot and a switch (SC-16).
 	ErrSSHIssuerCAChange = errors.New("the store's CA is not the one this slot records: hosts that trust only the recorded CA " +
 		"will refuse every certificate the new one signs. Confirm the change, or rotate through the next slot")
+	// ErrSSHIssuerWipedCA refuses a save that would bring back a store CA
+	// that was wiped (retired in an emergency, or past its 30 days) without
+	// its own confirmation (2.5.8 SC5g; the review of SC5, kept): an emergency
+	// retirement means the CA was believed compromised, and saving it again
+	// makes the hosts trust its line once more. The row does not tell an
+	// emergency from the 30 days, so every wiped CA asks. Handlers answer 409
+	// `ssh_ca_wiped_unconfirmed`.
+	ErrSSHIssuerWipedCA = errors.New("the store's CA was retired and wiped (in an emergency, or after its 30 days): " +
+		"saving it makes the hosts trust it again. If it was retired because it was believed compromised, make a new CA in the store instead. " +
+		"Confirm to bring it back")
 	// ErrSSHIssuerTestFailed refuses to save an issuer whose Test signing
 	// found something. Handlers answer 422 `issuer_test_failed` with the
 	// findings.
@@ -59,6 +69,9 @@ type StoreSSHIssuerInput struct {
 	// ReplaceCA confirms that the slot is to record another CA than it
 	// does now (SaveStoreSSHIssuer).
 	ReplaceCA bool `json:"replaceCA"`
+	// ReinstateWipedCA confirms that a store CA that was wiped is to be
+	// trusted again (SaveStoreSSHIssuer).
+	ReinstateWipedCA bool `json:"reinstateWipedCA"`
 }
 
 // SSHIssuerTest is what Test signing found.
@@ -73,8 +86,11 @@ type SSHIssuerTest struct {
 	PerRunKey string `json:"perRunKey,omitempty"`
 	// ReplacesCA is true when the slot records another CA now: saving needs
 	// ReplaceCA.
-	ReplacesCA  bool          `json:"replacesCA,omitempty"`
-	MaxValidity time.Duration `json:"-"`
+	ReplacesCA bool `json:"replacesCA,omitempty"`
+	// ReinstatesWipedCA is true when the store's CA is one the agency retired
+	// and wiped: saving needs ReinstateWipedCA.
+	ReinstatesWipedCA bool          `json:"reinstatesWipedCA,omitempty"`
+	MaxValidity       time.Duration `json:"-"`
 
 	ca ssh.PublicKey
 }
@@ -204,7 +220,11 @@ func testStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	} else {
 		t.MaxValidity, err = agencySSHMaxValidity(ctx, database, agency)
 		if errors.Is(err, sql.ErrNoRows) {
-			t.MaxValidity, err = sshca.DefaultMaxValidity, nil // the first issuer: the default it will be given
+			// The first issuer: what it will be given (the default, or what
+			// an emergency retirement kept, SC5g).
+			var secs int64
+			secs, err = firstActiveMaxValiditySeconds(ctx, database, agency)
+			t.MaxValidity = time.Duration(secs) * time.Second
 		}
 		if err != nil {
 			return nil, err
@@ -237,6 +257,7 @@ func testStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 		return t, nil
 	}
 	t.ReplacesCA = slotRecordsAnotherCA(ctx, database, agency, in.Slot, t.Fingerprint)
+	t.ReinstatesWipedCA = storeCAWiped(ctx, database, agency, t.Fingerprint)
 
 	kind, err := sshca.Lookup(sshca.KindHashicorp)
 	if err != nil {
@@ -279,6 +300,19 @@ func otherSlotHoldsCA(ctx context.Context, q rowQuerier, agency, slot, fingerpri
 }
 
 // slotRecordsAnotherCA reports whether the slot exists and names another CA.
+// storeCAWiped: the agency recorded the CA of fingerprint and wiped it (a
+// retired CA past its 30 days, or one retired in an emergency). Asked inside
+// the save's transaction too; a failed read answers true (ask, never
+// reinstate on a guess).
+func storeCAWiped(ctx context.Context, q rowQuerier, agency, fingerprint string) bool {
+	var n int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_cas WHERE agency_id = ? AND fingerprint = ? AND key_wiped_at IS NOT NULL`,
+		agency, fingerprint).Scan(&n); err != nil {
+		return true
+	}
+	return n > 0
+}
+
 func slotRecordsAnotherCA(ctx context.Context, q rowQuerier, agency, slot, fingerprint string) bool {
 	var n int
 	_ = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_issuers i JOIN agency_ssh_cas c ON c.id = i.ca_id
@@ -387,6 +421,9 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if !in.ReplaceCA && slotRecordsAnotherCA(ctx, tx, agency, in.Slot, t.Fingerprint) {
 		return t, nil, ErrSSHIssuerCAChange
 	}
+	if !in.ReinstateWipedCA && storeCAWiped(ctx, tx, agency, t.Fingerprint) {
+		return t, nil, ErrSSHIssuerWipedCA
+	}
 
 	// The CA's row: one per key per agency. A key already recorded is that
 	// row (a retired CA coming back, or the same CA tested again).
@@ -435,7 +472,9 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	} else {
 		var maxSecs any
 		if in.Slot == sshca.SlotActive {
-			maxSecs = int64(sshca.DefaultMaxValidity / time.Second)
+			if maxSecs, err = takeFirstActiveMaxValidity(ctx, tx, agency); err != nil {
+				return nil, nil, fmt.Errorf("save SSH issuer: %w", err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO agency_ssh_issuers (agency_id, slot, issuer, ca_id, settings_json, max_validity_seconds,

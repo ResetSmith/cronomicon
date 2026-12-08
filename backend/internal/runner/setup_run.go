@@ -252,6 +252,9 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 	if err := settings.CheckRetiredKeysPresent(ctx, s.db); err != nil {
 		s.log.Error("setup run: retired keys notice", "trace_id", traceID, "error", err)
 	}
+	if err := settings.CheckRevokedKeysNotApplied(ctx, s.db); err != nil {
+		s.log.Error("setup run: revoked keys notice", "trace_id", traceID, "error", err)
+	}
 	if !succeeded || action.String == sshsetup.ActionRetire {
 		return
 	}
@@ -274,7 +277,7 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 	rows.Close()
 	for _, rid := range runners {
 		if _, refusal := s.queueCertificateTest(ctx, auth.Identity{Email: triggeredBy.String}, rid,
-			connectionTestRequest{Auth: runnerproto.TestAuthCertificate, Scope: scope.String, Slot: slot}); refusal != nil {
+			connectionTestRequest{Auth: runnerproto.TestAuthCertificate, Scope: scope.String, Slot: slot, afterSetupRun: true}); refusal != nil {
 			s.log.Info("setup run: no readiness test from this runner", "trace_id", traceID, "runner_id", rid, "why", refusal.code)
 		}
 	}

@@ -87,9 +87,16 @@ type Findings struct {
 	OrderBroken []string `json:"order_broken"`
 	Notes       []string `json:"notes"`
 	OptionsSet  []string `json:"sshd_options_set"`
-	Reloaded    string   `json:"reloaded"`
-	Error       string   `json:"error"`
-	BreakGlass  *struct {
+	// RevokedKeysBinary is the host's RevokedKeys file when it is a binary
+	// KRL, which the helper leaves alone: the agency's revoked keys are not in
+	// it, so sshd there does not refuse them (SC5g).
+	RevokedKeysBinary string `json:"revoked_keys_binary"`
+	// FIPSEd25519Skipped are the ed25519 CAs not written on a host in FIPS
+	// mode.
+	FIPSEd25519Skipped []string `json:"fips_ed25519_skipped"`
+	Reloaded           string   `json:"reloaded"`
+	Error              string   `json:"error"`
+	BreakGlass         *struct {
 		Fingerprint string            `json:"fingerprint"`
 		Logins      map[string]string `json:"logins"`
 	} `json:"break_glass"`

@@ -575,3 +575,46 @@ func TestSC3_OffAndTheStorePath(t *testing.T) {
 		t.Errorf("a raise over a replaced CA: %v %+v", err, res)
 	}
 }
+
+// 2.5.8 SC5g (the review of SC5, kept): a store CA the agency retired in an
+// emergency is not trusted again by saving its mount once more without its
+// own confirmation; Test signing says so ahead; a CA never wiped asks nothing.
+func TestSC5g_AWipedStoreCANeedsItsOwnConfirmation(t *testing.T) {
+	f := newStoreFix(t)
+	first, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := f.test(t, storeIn(sshca.SlotActive, "ssh-a")); res.ReinstatesWipedCA {
+		t.Error("a CA never wiped reported as one")
+	}
+	var caID string
+	if err := f.pool.QueryRowContext(f.ctx, `SELECT id FROM agency_ssh_cas WHERE agency_id = 'ag-a' AND fingerprint = ?`, first.Fingerprint).Scan(&caID); err != nil {
+		t.Fatal(err)
+	}
+	if err := EmergencyRetireSSHCA(f.ctx, f.pool, "ag-a", caID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	wiped := func() bool {
+		var n int
+		_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM agency_ssh_cas WHERE id = ? AND key_wiped_at IS NOT NULL`, caID).Scan(&n)
+		return n == 1
+	}
+	if res := f.test(t, storeIn(sshca.SlotActive, "ssh-a")); !res.OK || !res.ReinstatesWipedCA {
+		t.Errorf("test signing over a wiped CA: %+v", res)
+	}
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); !errors.Is(err, ErrSSHIssuerWipedCA) {
+		t.Fatalf("unconfirmed: %v", err)
+	}
+	if !wiped() {
+		t.Error("an unconfirmed save brought the wiped CA back")
+	}
+	in := storeIn(sshca.SlotActive, "ssh-a")
+	in.ReinstateWipedCA = true
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", in, "alice"); err != nil {
+		t.Fatalf("confirmed: %v", err)
+	}
+	if wiped() {
+		t.Error("a confirmed save left the CA wiped")
+	}
+}

@@ -200,13 +200,17 @@ func (s *Service) queueCertificateTest(ctx context.Context, idn auth.Identity, r
 		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
 	testID := db.NewID()
+	relation := idn.RelationTo(owner)
+	if req.afterSetupRun {
+		relation = auditlog.RelationSystem
+	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO runner_tests (id, runner_id, runner_name, owner_agency, auth, scope, issuer_slot, ca_fingerprint,
 		                          login_names, answer_window_seconds, actor_relation, status, requested_by, requested_at)
 		SELECT ?, ?, ?, ?, 'certificate', ?, ?, ?, ?, ?, ?, 'queued', ?, ?
 		 WHERE NOT EXISTS (SELECT 1 FROM runner_tests WHERE runner_id = ? AND status IN ('queued', 'delivered', 'handed'))`,
 		testID, runnerID, name, owner, req.Scope, slot, caFP, string(loginsJSON), certTestWindow(len(hosts)*len(logins), maxValidity),
-		idn.RelationTo(owner), idn.Email, now(), runnerID)
+		relation, idn.Email, now(), runnerID)
 	if err != nil {
 		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}

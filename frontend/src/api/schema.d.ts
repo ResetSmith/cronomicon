@@ -2679,6 +2679,11 @@ export interface paths {
          *     mode: not ready for an ed25519 CA) or `not_tested`; with the setup
          *     runs' readings: `fips`, the break-glass key (`present` / `absent`),
          *     retired keys found again (`retiredPresent`) and Retire's read-back.
+         *     `notes` are what the latest run that set the host up noted on it
+         *     (each `subject`, `state`, `detail`): `revoked_keys_binary` first (the
+         *     host's RevokedKeys is a binary KRL the setup leaves alone, so the
+         *     agency's revocations do not apply there), `ca_order_broken`,
+         *     `fips_ed25519_skipped`, `sshd_options_set` and `principals:<login>`.
          *     Also the scope's break-glass key and the keys it retired.
          *     `configureApp` on the scope's agency.
          */
@@ -5859,7 +5864,11 @@ export interface paths {
          *     slot again with another CA than it records needs `replaceCA` (409
          *     `ssh_ca_change_unconfirmed`): hosts that trust only the recorded CA
          *     refuse what the new one signs, and the way that keeps runs working is
-         *     the next slot and a switch. The next CA is always a second mount. A
+         *     the next slot and a switch. Bringing back a store CA the agency
+         *     retired and wiped (in an emergency, or after its 30 days) needs
+         *     `reinstateWipedCA` (409 `ssh_ca_wiped_unconfirmed`): its line is
+         *     trusted again, which is wrong for a CA retired as compromised. The
+         *     next CA is always a second mount. A
          *     slot held by the Cronomicon-managed CA is 409 `ssh_issuer_slot_taken`;
          *     an agency's first issuer is 409 `ssh_certificates_off` while the
          *     installation has certificates off. Logged as `ssh-issuer-saved`.
@@ -9814,6 +9823,12 @@ export interface components {
              *       Subject: the scope's id. Filed under the scope's agency.
              *       Resolved when a later setup run reads the line gone, or the
              *       scope switches back to keys.
+             *     - `revoked_keys_not_applied` — v2.5.8: hosts of a scope keep
+             *       sshd's revoked-keys file as a binary KRL, which the setup leaves
+             *       alone, so the agency's revoked keys are not in it and sshd there
+             *       does not refuse them. Subject: the scope's id. Filed under the
+             *       scope's agency. Resolved when a later setup run reads the file as
+             *       text.
              *     - `cert_source_address_unset` — v2.5.8: an agency's runners hold
              *       SSH certificate grants and have no source addresses, so their
              *       certificates are good from any address. One per agency, naming
@@ -9919,6 +9934,8 @@ export interface components {
             principal: string;
             /** @description Confirms that the slot is to record another CA than it does now. */
             replaceCA?: boolean;
+            /** @description Confirms that a store CA the agency retired and wiped (in an emergency, or after its 30 days) is to be trusted again (v2.5.8). */
+            reinstateWipedCA?: boolean;
         };
         /** @description 422 `issuer_test_failed` — Test signing found what would fail a run. */
         SSHIssuerTestFailed: {
@@ -9940,6 +9957,8 @@ export interface components {
             perRunKey?: string;
             /** @description The slot records another CA now; saving needs `replaceCA`. */
             replacesCA?: boolean;
+            /** @description The store's CA is one the agency retired and wiped; saving needs `reinstateWipedCA` (v2.5.8). */
+            reinstatesWipedCA?: boolean;
         };
         CertGrantInput: {
             /** @description A scope of the runner's agency, or "" for every scope of it. */

@@ -86,6 +86,19 @@ func RecordSetupFindings(ctx context.Context, database *sql.DB, scopeID, runID, 
 				return err
 			}
 		}
+		// The helper's notes (SC5g; the review of SC5e, finding 6), replaced by
+		// every run that set the host up. A Retire run edits keys files only
+		// and leaves them.
+		if action != sshsetup.ActionRetire {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM scope_host_readings WHERE scope_id = ? AND host = ? AND kind = 'note'`, scopeID, host); err != nil {
+				return err
+			}
+			for _, n := range setupNotes(f) {
+				if err := put(host, "note", n.Subject, n.State, n.Detail); err != nil {
+					return err
+				}
+			}
+		}
 		// Retire's read-back per key: present anywhere outranks not
 		// confirmed, which outranks gone.
 		if action == sshsetup.ActionRetire {
@@ -129,6 +142,60 @@ func RecordSetupFindings(ctx context.Context, database *sql.DB, scopeID, runID, 
 		}
 	}
 	return tx.Commit()
+}
+
+// SetupNote is one of a setup run's notes on a host, kept as a reading of
+// kind 'note' (migration 1860).
+type SetupNote struct {
+	Subject string `json:"subject"`
+	State   string `json:"state"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+// Note subjects. NoteRevokedKeysBinary matters most: the host's RevokedKeys
+// is a binary KRL the setup leaves alone, so the agency's revocations do not
+// apply there (the notice revoked_keys_not_applied).
+const (
+	NoteRevokedKeysBinary  = "revoked_keys_binary"
+	NoteCAOrderBroken      = "ca_order_broken"
+	NoteFIPSEd25519Skipped = "fips_ed25519_skipped"
+	NoteSSHDOptionsSet     = "sshd_options_set"
+	NotePrincipalsPrefix   = "principals:"
+)
+
+// setupNotes is what the helper noted on a host, as readings.
+func setupNotes(f sshsetup.Findings) []SetupNote {
+	var out []SetupNote
+	if f.RevokedKeysBinary != "" {
+		out = append(out, SetupNote{NoteRevokedKeysBinary, "present", f.RevokedKeysBinary})
+	}
+	if len(f.OrderBroken) > 0 {
+		out = append(out, SetupNote{NoteCAOrderBroken, "present", strings.Join(f.OrderBroken, ", ")})
+	}
+	if len(f.FIPSEd25519Skipped) > 0 {
+		out = append(out, SetupNote{NoteFIPSEd25519Skipped, "present", strings.Join(f.FIPSEd25519Skipped, ", ")})
+	}
+	if len(f.OptionsSet) > 0 {
+		out = append(out, SetupNote{NoteSSHDOptionsSet, "set", strings.Join(f.OptionsSet, ", ")})
+	}
+	logins := make([]string, 0, len(f.Principals))
+	for l := range f.Principals {
+		logins = append(logins, l)
+	}
+	sort.Strings(logins)
+	for _, l := range logins {
+		// "added", "present", "no_such_user", "unsafe_path", or a code and
+		// its sentence ("shared_file: … not set").
+		v := f.Principals[l]
+		state, detail := v, ""
+		if code, _, ok := strings.Cut(v, ":"); ok && !strings.Contains(code, " ") {
+			state, detail = code, v
+		} else if strings.Contains(v, " ") {
+			state, detail = "not_set", v
+		}
+		out = append(out, SetupNote{NotePrincipalsPrefix + l, state, detail})
+	}
+	return out
 }
 
 func rank(state string) int {
@@ -225,4 +292,62 @@ func CheckRetiredKeysPresent(ctx context.Context, database *sql.DB) error {
 		})
 	}
 	return notices.Reconcile(ctx, database, KindRetiredKeyPresent, found)
+}
+
+// KindRevokedKeysNotApplied — a host of a scope keeps its RevokedKeys as a
+// binary KRL, which the setup leaves alone (text lines would make it
+// unreadable, and sshd would then refuse every key login), so the agency's
+// revoked keys are not in it and sshd there does not refuse them (2.5.8
+// SC5g; the review of SC5e, finding 6). One per scope (subject: the scope's
+// id), filed under its agency; resolved when a later setup run reads the file
+// as text, or the scope goes.
+const KindRevokedKeysNotApplied = "revoked_keys_not_applied"
+
+// CheckRevokedKeysNotApplied reconciles revoked_keys_not_applied.
+func CheckRevokedKeysNotApplied(ctx context.Context, database *sql.DB) error {
+	rows, err := database.QueryContext(ctx, `
+		SELECT sc.id, sc.name, sc.owner_agency, r.host, COALESCE(r.detail, '')
+		  FROM scope_host_readings r
+		  JOIN scopes sc ON sc.id = r.scope_id
+		 WHERE r.kind = 'note' AND r.subject = ?
+		 ORDER BY sc.id, r.host`, NoteRevokedKeysBinary)
+	if err != nil {
+		return err
+	}
+	type scopeHits struct {
+		name, owner string
+		hits        []string
+	}
+	by := map[string]*scopeHits{}
+	var order []string
+	for rows.Next() {
+		var id, name, owner, host, path string
+		if err := rows.Scan(&id, &name, &owner, &host, &path); err != nil {
+			rows.Close()
+			return err
+		}
+		if by[id] == nil {
+			by[id] = &scopeHits{name: name, owner: owner}
+			order = append(order, id)
+		}
+		by[id].hits = append(by[id].hits, host+" ("+path+")")
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	var found []notices.Finding
+	for _, id := range order {
+		s := by[id]
+		found = append(found, notices.Finding{
+			AgencyID: s.owner,
+			Subject:  id,
+			Detail: fmt.Sprintf("On hosts of the scope %s, sshd's revoked-keys file is a binary KRL, which the setup leaves alone: %s. "+
+				"The agency's revoked certificates' keys are not in it, so sshd there does not refuse them. Add them with "+
+				"ssh-keygen -k -u (the agency's revoked keys file, on its SSH certificates page), or replace the KRL with a text file, "+
+				"then run Prepare hosts again.", s.name, strings.Join(s.hits, "; ")),
+		})
+	}
+	return notices.Reconcile(ctx, database, KindRevokedKeysNotApplied, found)
 }

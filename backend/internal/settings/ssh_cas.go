@@ -259,7 +259,9 @@ func CreateBuiltinSSHCA(ctx context.Context, database *sql.DB, cfg *config.Confi
 	}
 	var maxSecs any
 	if in.Slot == sshca.SlotActive {
-		maxSecs = int64(sshca.DefaultMaxValidity / time.Second)
+		if maxSecs, err = takeFirstActiveMaxValidity(ctx, tx, agency); err != nil {
+			return nil, fmt.Errorf("create SSH CA: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agency_ssh_issuers (agency_id, slot, issuer, ca_id, settings_json, max_validity_seconds,

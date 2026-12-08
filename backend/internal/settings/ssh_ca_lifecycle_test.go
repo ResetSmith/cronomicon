@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -223,5 +224,41 @@ func TestSC5_Ed25519IsLastWhateverItsState(t *testing.T) {
 	}
 	if len(trusted) != 2 || trusted[0].Algorithm != "ecdsa-p256" || trusted[1].State != "active" {
 		t.Errorf("order %+v", trusted)
+	}
+}
+
+// 2.5.8 SC5g (the review of SC5, kept): an emergency retirement of the active
+// CA keeps the agency's maximum validity, and the agency's next active issuer
+// starts from it, not from the default; the kept value is then cleared.
+func TestSC5g_AnEmergencyRetirementKeepsTheMaximumValidity(t *testing.T) {
+	f := newSSHCAFix(t)
+	active := f.create(t, "ag-a", sshca.SlotActive, "ed25519")
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 2*time.Hour, "", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := EmergencyRetireSSHCA(f.ctx, f.pool, "ag-a", active.ID, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	kept := func() sql.NullInt64 {
+		var k sql.NullInt64
+		if err := f.pool.QueryRowContext(f.ctx, `SELECT ssh_max_validity_kept FROM agencies WHERE id = 'ag-a'`).Scan(&k); err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	if k := kept(); !k.Valid || k.Int64 != 7200 {
+		t.Fatalf("kept %v, want 7200", k)
+	}
+	f.create(t, "ag-a", sshca.SlotActive, "ecdsa-p256")
+	if got, err := AgencySSHMaxValidity(f.ctx, f.pool, "ag-a"); err != nil || got != 2*time.Hour {
+		t.Errorf("the next active issuer's maximum %v (%v), want 2h", got, err)
+	}
+	if k := kept(); k.Valid {
+		t.Errorf("the kept value was not cleared: %v", k)
+	}
+	// An agency that never retired one starts at the default.
+	f.create(t, "ag-b", sshca.SlotActive, "ed25519")
+	if got, _ := AgencySSHMaxValidity(f.ctx, f.pool, "ag-b"); got != sshca.DefaultMaxValidity {
+		t.Errorf("a first issuer's maximum %v, want the default", got)
 	}
 }

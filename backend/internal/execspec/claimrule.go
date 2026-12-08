@@ -535,8 +535,23 @@ func RunNamesUnheldKeySQL(c, r string) string {
 // certificate is not secret material handed over by injection (the agent
 // makes the key; the server signs its public half), so the kill switch does
 // not lift it.
+//
+// 2.5.8 SC5g: so is the setup run's (SetupRunRuleSQL), which is not about
+// delivery either, but is read wherever the claim's rule is, in all three
+// copies, from here.
 func DeliveryRuleSQL(r, runnerID string, armed bool) string {
-	return `(` + DeliveryCoreSQL(r, runnerID, armed) + ` AND ` + CertificateRuleSQL(r, runnerID) + `)`
+	return `(` + DeliveryCoreSQL(r, runnerID, armed) + ` AND ` + CertificateRuleSQL(r, runnerID) + ` AND ` + SetupRunRuleSQL(r, runnerID) + `)`
+}
+
+// SetupRunRuleSQL (2.5.8 SC-19; the review of SC5e, finding 12): a setup run
+// (runs.setup_action) is handed the inventory Cronomicon builds from the
+// scope's host records ("Answers" row 30) and a login, and an agent on its own
+// inventory (runners.inventory 'local') is refused both by the manifest, so
+// the run would fail there. The claim never hands it one; the setup route's
+// no_ansible_runner counts the same agents. Binds the runner's id once.
+func SetupRunRuleSQL(r, runnerID string) string {
+	return `(` + r + `.setup_action IS NULL
+	    OR NOT EXISTS (SELECT 1 FROM runners sir WHERE sir.id = ` + runnerID + ` AND sir.inventory = 'local'))`
 }
 
 // DeliveryCoreSQL is DeliveryRuleSQL without the certificate rule: the key
