@@ -2683,7 +2683,10 @@ export interface paths {
          *     (each `subject`, `state`, `detail`): `revoked_keys_binary` first (the
          *     host's RevokedKeys is a binary KRL the setup leaves alone, so the
          *     agency's revocations do not apply there), `ca_order_broken`,
-         *     `fips_ed25519_skipped`, `sshd_options_set` and `principals:<login>`.
+         *     `fips_ed25519_skipped`, `sshd_options_set`, `principals:<login>` and
+         *     `refused:<login>` (each file or directory the setup would not read or
+         *     edit for the login, with why and where: `unsafe_path: /opt/app/users`;
+         *     a Retire run replaces these and leaves the others).
          *     Also the scope's break-glass key and the keys it retired.
          *     `configureApp` on the scope's agency.
          */
@@ -5896,9 +5899,11 @@ export interface paths {
          *     A run longer than it renews its certificate. Raising it runs Test
          *     signing again for each Vault / OpenBao slot at the new maximum, for
          *     `principal` (required then): a role whose `max_ttl` is below it
-         *     refuses the change (422 `issuer_test_failed`, with `findings`). 409
-         *     `no_ssh_issuer` when the agency has no active issuer. Logged as
-         *     `ssh-max-validity`. `configureApp` on the agency. CSRF required.
+         *     refuses the change (422 `issuer_test_failed`, with `findings`). With
+         *     no active issuer it sets what the agency's next active issuer starts
+         *     from (v2.5.8 SC5g: after an emergency retirement that is the
+         *     retired issuer's maximum until changed), with nothing to test. Logged
+         *     as `ssh-max-validity`. `configureApp` on the agency. CSRF required.
          */
         put: operations["setSSHMaxValidity"];
         post?: never;
@@ -9821,14 +9826,16 @@ export interface components {
              *       (Retire the static key) is back on a host, as a later setup run
              *       read it. Certificates still work; the key is a way in again.
              *       Subject: the scope's id. Filed under the scope's agency.
-             *       Resolved when a later setup run reads the line gone, or the
-             *       scope switches back to keys.
+             *       Resolved when a later setup run reads the line gone, the host
+             *       leaves the scope, or the scope switches back to keys.
              *     - `revoked_keys_not_applied` — v2.5.8: hosts of a scope keep
              *       sshd's revoked-keys file as a binary KRL, which the setup leaves
-             *       alone, so the agency's revoked keys are not in it and sshd there
-             *       does not refuse them. Subject: the scope's id. Filed under the
-             *       scope's agency. Resolved when a later setup run reads the file as
-             *       text.
+             *       alone, and it does not revoke every one of the agency's revoked
+             *       keys (asked with `ssh-keygen -Q`, or that could not be asked),
+             *       so sshd there does not refuse them. Subject: the scope's id.
+             *       Filed under the scope's agency. Counts only hosts the scope still
+             *       lists. Resolved when a later setup run finds the KRL revokes them
+             *       all or reads the file as text, or the host leaves the scope.
              *     - `cert_source_address_unset` — v2.5.8: an agency's runners hold
              *       SSH certificate grants and have no source addresses, so their
              *       certificates are good from any address. One per agency, naming
@@ -9870,6 +9877,8 @@ export interface components {
             ownHashicorpStore?: boolean;
             /** @description The agency's maximum validity, on its active issuer; absent with none. */
             maxValiditySeconds?: number;
+            /** @description With no active issuer: the maximum validity the agency's next active issuer starts from (the default, or what an emergency retirement kept; v2.5.8). */
+            nextIssuerMaxValiditySeconds?: number;
             /** @description The bounds a maximum validity may take */
             maxValidityBoundsSec?: number[];
             builtinAlgorithms?: string[];

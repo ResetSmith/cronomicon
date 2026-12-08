@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"database/sql"
 	"errors"
 	"net/url"
 	"strconv"
@@ -453,8 +454,13 @@ func TestSC2_AFailingSaveWritesNothing(t *testing.T) {
 // and a role whose max_ttl is below it refuses the change.
 func TestSC3_TheMaximumValidity(t *testing.T) {
 	f := newStoreFix(t)
-	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", time.Hour, "", "alice"); !errors.Is(err, ErrNoSSHIssuer) {
+	// With no issuer it sets what the first one starts from (the review of
+	// SC5g, finding 1), here the default again.
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", time.Hour, "", "alice"); err != nil {
 		t.Errorf("no issuer: %v", err)
+	}
+	if got, _ := FirstActiveSSHMaxValidity(f.ctx, f.pool, "ag-a"); got != time.Hour {
+		t.Errorf("the first issuer would start from %v", got)
 	}
 	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
 		t.Fatal(err)
@@ -616,5 +622,55 @@ func TestSC5g_AWipedStoreCANeedsItsOwnConfirmation(t *testing.T) {
 	}
 	if wiped() {
 		t.Error("a confirmed save left the CA wiped")
+	}
+}
+
+// 2.5.8 SC5g (the review of SC5g, findings 1 and 5): the store path keeps
+// the maximum validity across an emergency retirement too; a kept maximum a
+// new store's role refuses no longer blocks the agency's first store issuer,
+// because with no active issuer the maximum may be set (for the next one).
+func TestSC5g_TheKeptMaximumOnTheStorePath(t *testing.T) {
+	f := newStoreFix(t)
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", 12*time.Hour, "deploy", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	var caID string
+	if err := f.pool.QueryRowContext(f.ctx, `SELECT ca_id FROM agency_ssh_issuers WHERE agency_id = 'ag-a' AND slot = 'active'`).Scan(&caID); err != nil {
+		t.Fatal(err)
+	}
+	if err := EmergencyRetireSSHCA(f.ctx, f.pool, "ag-a", caID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FirstActiveSSHMaxValidity(f.ctx, f.pool, "ag-a"); err != nil || got != 12*time.Hour {
+		t.Fatalf("kept %v (%v), want 12h", got, err)
+	}
+	// A new store whose role allows two hours: Test signing judges it at the
+	// kept twelve and refuses, as it should (a run would fail at max_ttl).
+	f.store.SetMount("ssh-b", &fakessh.Mount{CA: edCA(t), Roles: map[string]fakessh.Role{"cronomicon": func() fakessh.Role {
+		r := fakessh.GoodRole("deploy")
+		r.MaxTTL = 2 * time.Hour
+		return r
+	}()}})
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-b"), "alice"); !errors.Is(err, ErrSSHIssuerTestFailed) {
+		t.Fatalf("a role below the kept maximum: %v", err)
+	}
+	// The advice is to lower the maximum: with no active issuer that is
+	// allowed now, and the save then passes and takes it.
+	if _, err := SetSSHMaxValidity(f.ctx, f.pool, f.cfg, "ag-a", time.Hour, "", "alice"); err != nil {
+		t.Fatalf("lowering the maximum with no issuer: %v", err)
+	}
+	if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-b"), "alice"); err != nil {
+		t.Fatalf("after lowering: %v", err)
+	}
+	if got, _ := AgencySSHMaxValidity(f.ctx, f.pool, "ag-a"); got != time.Hour {
+		t.Errorf("the new store issuer's maximum %v, want 1h", got)
+	}
+	var kept sql.NullInt64
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT ssh_max_validity_kept FROM agencies WHERE id = 'ag-a'`).Scan(&kept)
+	if kept.Valid {
+		t.Errorf("the kept value was not cleared: %v", kept)
 	}
 }

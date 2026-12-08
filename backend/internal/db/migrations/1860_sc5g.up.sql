@@ -3,7 +3,7 @@
 -- where it was only in the run's log before: subject 'revoked_keys_binary'
 -- (the host's RevokedKeys is a binary KRL the setup leaves alone, so the
 -- agency's revocations do not apply there), 'ca_order_broken',
--- 'fips_ed25519_skipped', 'sshd_options_set' and 'principals:<login>'. A run
+-- 'fips_ed25519_skipped', 'sshd_options_set', 'principals:<login>' and 'refused:<login>'. A run
 -- that sets a host up replaces that host's notes.
 --
 -- SQLite cannot widen a CHECK: the table is rebuilt (nothing refers to it,

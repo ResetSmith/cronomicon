@@ -142,7 +142,18 @@
 
 
       class Refused(Exception):
-          """A login's file root will not read or edit: the reason is its state."""
+          """A login's file root will not read or edit: the reason is its state
+          (str: the code), and path the directory or file it stopped at, so an
+          administrator can see what to change."""
+
+          def __init__(self, code, path=""):
+              Exception.__init__(self, code)
+              self.path = path
+
+
+      def note_refused(findings, user, e):
+          """Keep a refusal with its path, per login (findings["refused"])."""
+          findings.setdefault("refused", {}).setdefault(user, []).append("%s: %s" % (e, e.path) if e.path else str(e))
 
 
       LOGIN_FILE_MAX = 4 << 20
@@ -154,12 +165,19 @@
       TEST_SWAP = None
 
 
+      # Tests only (a test root and CRONOMICON_SETUP_TEST_IDS): a uid that
+      # counts as root's, and the uids a stubbed login's files may belong to,
+      # so the owner rules run without root (the review of SC5g, finding 5).
+      ROOT_UIDS = set([0])
+      TEST_OWNERS = None
+
+
       def only_root_writes(st):
           """A directory in which only root can add, remove or rename entries."""
-          return st.st_uid == 0 and not (st.st_mode & 0o022)
+          return st.st_uid in ROOT_UIDS and not (st.st_mode & 0o022)
 
 
-      def make_dir(fd, name, create):
+      def make_dir(fd, name, create, where=""):
           mode, uid, gid = create
           made = False
           try:
@@ -172,7 +190,7 @@
               nfd = os.open(name, O_DIR | os.O_NOFOLLOW, dir_fd=fd)
           except OSError as e:
               if e.errno in (errno.ELOOP, errno.ENOTDIR):
-                  raise Refused("unsafe_path")
+                  raise Refused("unsafe_path", where)
               raise
           if made:
               os.fchmod(nfd, mode)
@@ -192,8 +210,12 @@
           (mode, uid, gid), what is missing is made instead. owners: the uids
           allowed, None to skip the owner checks (tests)."""
           if depth > 16:
-              raise Refused("unsafe_path")
+              raise Refused("unsafe_path", d)
           names = [n for n in d.split("/") if n and n != "."]
+
+          def at(i):
+              return "/" + "/".join(names[:i + 1])
+
           fd = os.open("/", O_DIR)
           try:
               for i, name in enumerate(names):
@@ -202,13 +224,18 @@
                       nfd = os.open(name, O_DIR | os.O_NOFOLLOW, dir_fd=fd)
                   except OSError as e:
                       if e.errno == errno.ENOENT and create is not None:
-                          nfd = make_dir(fd, name, create)
+                          # Only the last level is made as asked (a login's
+                          # keys directory is the login's); a level above it
+                          # is root's, 0755, so that no login owns a directory
+                          # another login's file is made in (the review of
+                          # SC5g, finding 3).
+                          nfd = make_dir(fd, name, create if i == len(names) - 1 else (0o755, None, None), at(i))
                       elif e.errno == errno.ENOENT:
                           return None
                       elif e.errno in (errno.ELOOP, errno.ENOTDIR):
                           lst = os.stat(name, dir_fd=fd, follow_symlinks=False)
                           if not stat.S_ISLNK(lst.st_mode) or not only_root_writes(pst):
-                              raise Refused("unsafe_path")
+                              raise Refused("unsafe_path", at(i))
                           target = os.readlink(name, dir_fd=fd)
                           rest = "/".join(names[i + 1:])
                           if not target.startswith("/"):
@@ -219,9 +246,9 @@
                   os.close(fd)
                   fd = nfd
                   if owners is not None and not only_root_writes(pst) and os.fstat(fd).st_uid not in owners:
-                      raise Refused("unsafe_path")
+                      raise Refused("unsafe_path", at(i))
               if owners is not None and os.fstat(fd).st_uid not in owners:
-                  raise Refused("unsafe_path")
+                  raise Refused("unsafe_path", d)
               out, fd = fd, None
               return out
           finally:
@@ -237,6 +264,7 @@
           def __init__(self, d, owners, create=None):
               self.fd = open_dir(d, owners, create)
               self.owners = owners
+              self.d = d
 
           def __enter__(self):
               return self
@@ -261,16 +289,16 @@
                   if e.errno == errno.ENOENT:
                       return None, None
                   if e.errno == errno.ELOOP:
-                      raise Refused("not_regular_file")
+                      raise Refused("not_regular_file", os.path.join(self.d, name))
                   raise
               try:
                   st = os.fstat(fd)
                   if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
-                      raise Refused("not_regular_file")
+                      raise Refused("not_regular_file", os.path.join(self.d, name))
                   if self.owners is not None and st.st_uid not in self.owners:
-                      raise Refused("unsafe_path")
+                      raise Refused("unsafe_path", os.path.join(self.d, name))
                   if st.st_size > LOGIN_FILE_MAX:
-                      raise Refused("too_large")
+                      raise Refused("too_large", os.path.join(self.d, name))
                   chunks, n = [], 0
                   while True:
                       b = os.read(fd, 65536)
@@ -278,7 +306,7 @@
                           break
                       n += len(b)
                       if n > LOGIN_FILE_MAX:
-                          raise Refused("too_large")
+                          raise Refused("too_large", os.path.join(self.d, name))
                       chunks.append(b)
                   return split_lines(decode(b"".join(chunks))), st
               finally:
@@ -289,7 +317,7 @@
               owner on its descriptor, and renamed over it, all in this
               directory."""
               if self.fd is None:
-                  raise Refused("unsafe_path")
+                  raise Refused("unsafe_path", self.d)
               global TEST_SWAP
               if TEST_SWAP:
                   swap, TEST_SWAP = TEST_SWAP, None
@@ -321,9 +349,12 @@
               return ld.read(os.path.basename(path))
 
 
-      def owners_of(pw):
-          """The uids a login's files and their directories may belong to."""
+      def owners_of(pw, user=None):
+          """The uids a login's files and their directories may belong to; None
+          (not checked) for a login the tests stub, unless they name its uids."""
           if pw is None:
+              if TEST_OWNERS is not None and user in TEST_OWNERS:
+                  return set(TEST_OWNERS[user]) | ROOT_UIDS
               return None
           return set([0, pw.pw_uid])
 
@@ -436,6 +467,44 @@
           findings["ca_fingerprints_written"] = [fingerprint(parse_key_line(l)[1]) for l in want_non + want_ed]
 
 
+      def krl_missing(path, keys):
+          """The fingerprints of the keys a binary KRL does not revoke; None when
+          that cannot be told (no ssh-keygen, one too old for -Q, a KRL it cannot
+          read). ssh-keygen -Q reads one key per file."""
+          parsed = [p for p in (parse_key_line(k) for k in keys) if p]
+          if not parsed:
+              return []
+          d = tempfile.mkdtemp(prefix=".cronomicon-krl-")
+          try:
+              files = []
+              for i, p in enumerate(parsed):
+                  fn = os.path.join(d, "k%d" % i)
+                  with open(fn, "wb") as f:
+                      f.write(encode("%s %s\n" % (p[0], p[1])))
+                  files.append(fn)
+              try:
+                  r = subprocess.run(["ssh-keygen", "-Q", "-f", path] + files,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+              except (OSError, subprocess.TimeoutExpired):
+                  return None
+              if r.returncode not in (0, 1):
+                  return None
+              state = {}
+              # "<file>: ok", or "<file> (<comment>): REVOKED" (a key file with
+              # no comment is given its own name as one).
+              for line in decode(r.stdout).split("\n"):
+                  for fn in files:
+                      if line.startswith(fn + ":") or line.startswith(fn + " ("):
+                          state[fn] = line.rsplit(":", 1)[1].strip()
+              if len(state) != len(files):
+                  return None
+              return [fingerprint(p[1]) for fn, p in zip(files, parsed) if state[fn] != "REVOKED"]
+          finally:
+              for fn in os.listdir(d):
+                  os.unlink(os.path.join(d, fn))
+              os.rmdir(d)
+
+
       def edit_revoked_file(path, inp, findings):
           agency = inp["agency"]
           try:
@@ -443,11 +512,17 @@
                   if f.read(6) == b"SSHKRL":
                       # A binary KRL: text lines appended would make it unreadable,
                       # and sshd refuses every key login with an unreadable
-                      # RevokedKeys. Left alone, and said.
-                      findings.setdefault("notes", []).append(
-                          "RevokedKeys (%s) is a binary KRL: the agency's revoked keys were not written to it; add them with ssh-keygen -k -u" % path)
-                      findings["revoked_keys_binary"] = path
+                      # RevokedKeys. Left alone; said when it does not revoke
+                      # every one of the agency's revoked keys, or when that
+                      # cannot be told (the review of SC5g, finding 2).
                       findings["revoked_file"] = path
+                      missing = krl_missing(path, inp.get("revoked_keys", []))
+                      if missing is None or missing:
+                          findings.setdefault("notes", []).append(
+                              "RevokedKeys (%s) is a binary KRL: the agency's revoked keys were not written to it; add them with ssh-keygen -k -u" % path)
+                          findings["revoked_keys_binary"] = path
+                          if missing:
+                              findings["revoked_keys_missing"] = missing
                       return
           except IOError as e:
               if e.errno != errno.ENOENT:
@@ -601,7 +676,7 @@
                   path = os.path.join(home, path)
               path = root(path, base)
               try:
-                  with LoginDir(os.path.dirname(path), owners_of(pw), create=(0o755, None, None)) as ld:
+                  with LoginDir(os.path.dirname(path), owners_of(pw, user), create=(0o755, None, None)) as ld:
                       name = os.path.basename(path)
                       lines, st = ld.read(name)
                       if lines is not None and user in [l.strip() for l in lines]:
@@ -613,6 +688,7 @@
                           ld.write(name, [user], 0o644)
               except Refused as e:
                   done[user] = str(e)
+                  note_refused(findings, user, e)
                   continue
               done[user] = "added"
           findings["principals"] = done
@@ -707,7 +783,7 @@
                   res[user] = "not_usable"
                   continue
               target = first[0]
-              owners = owners_of(pw)
+              owners = owners_of(pw, user)
               uid = pw.pw_uid if pw else None
               gid = pw.pw_gid if pw else None
               try:
@@ -731,6 +807,7 @@
                               ld.write(name, kept, 0o600, uid, gid)
               except Refused as e:
                   res[user] = str(e)
+                  note_refused(findings, user, e)
                   continue
               res[user] = "present" if present(first, want, owners) else "absent"
           findings["break_glass"] = {"fingerprint": bg["fingerprint"], "logins": res}
@@ -747,7 +824,7 @@
               if allf is None:
                   out[user] = {"state": "no_such_user"}
                   continue
-              owners = owners_of(pw)
+              owners = owners_of(pw, user)
               for f in allf:
                   try:
                       with LoginDir(os.path.dirname(f), owners) as ld:
@@ -758,7 +835,8 @@
                           kept = [l for l in lines if not any(blob_of(l) == b and b != bg for _, b in keys)]
                           if kept != lines:
                               ld.write(name, kept, st.st_mode & 0o777, st.st_uid, st.st_gid)
-                  except Refused:
+                  except Refused as e:
+                      note_refused(findings, user, e)
                       continue  # read back as not confirmed below
               per = {}
               for fp, b in keys:
@@ -783,7 +861,7 @@
               if allf is None:
                   continue
               for fp, b in keys:
-                  there = present(allf, b, owners_of(pw))
+                  there = present(allf, b, owners_of(pw, user))
                   if there:
                       out.setdefault(fp, []).append(user)
                   elif there is None:
@@ -794,7 +872,7 @@
 
 
       def main():
-          global TEST_SWAP
+          global TEST_SWAP, TEST_OWNERS
           raw = sys.stdin.read().strip()
           if raw.startswith("{"):
               inp = json.loads(raw)  # given by hand: the variable "cronomicon"
@@ -805,6 +883,11 @@
           base = inp.get("test_root", "")
           if base and os.environ.get("CRONOMICON_SETUP_TEST_SWAP"):
               TEST_SWAP = json.loads(os.environ["CRONOMICON_SETUP_TEST_SWAP"])
+          if base and os.environ.get("CRONOMICON_SETUP_TEST_IDS"):
+              ids = json.loads(os.environ["CRONOMICON_SETUP_TEST_IDS"])
+              if ids.get("root") is not None:
+                  ROOT_UIDS.add(int(ids["root"]))
+              TEST_OWNERS = ids.get("owners") or {}
           findings = {"action": inp.get("action", "")}
           conn = os.environ.get("SSH_CONNECTION", "").split()
           addr = conn[0] if conn else "127.0.0.1"

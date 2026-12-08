@@ -91,6 +91,10 @@ type Findings struct {
 	// KRL, which the helper leaves alone: the agency's revoked keys are not in
 	// it, so sshd there does not refuse them (SC5g).
 	RevokedKeysBinary string `json:"revoked_keys_binary"`
+	// RevokedKeysMissing are the fingerprints of the agency's revoked keys the
+	// binary KRL does not revoke (ssh-keygen -Q); empty when that could not
+	// be told.
+	RevokedKeysMissing []string `json:"revoked_keys_missing"`
 	// FIPSEd25519Skipped are the ed25519 CAs not written on a host in FIPS
 	// mode.
 	FIPSEd25519Skipped []string `json:"fips_ed25519_skipped"`
@@ -112,6 +116,10 @@ type Findings struct {
 	// the helper would not read (not regular, through a symlink): the key may
 	// be there, so it is not read as gone.
 	RetiredUnread map[string][]string `json:"retired_unread"`
+	// Refused is, per login, each file or directory the helper would not
+	// read or edit and why ("unsafe_path: /opt/app/users"), so the screen can
+	// say what to change (the review of SC5g, finding 4).
+	Refused map[string][]string `json:"refused"`
 	// Principals is, per login, what principals files were written.
 	Principals map[string]string `json:"principals"`
 }

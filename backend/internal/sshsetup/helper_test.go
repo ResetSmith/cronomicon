@@ -555,3 +555,115 @@ func TestASymlinkBelowALoginsHomeIsRefusedForThePrincipalsFile(t *testing.T) {
 		t.Error("a file was written through the symlink")
 	}
 }
+
+// The review of SC5g, finding 2: a binary KRL is asked what it revokes
+// (ssh-keygen -Q). One that revokes every one of the agency's revoked keys is
+// not noted, so the notice can clear once the keys are added to it; one that
+// misses a key is noted, naming it. The KRL is never written either way.
+func TestABinaryKRLIsAskedWhatItRevokes(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen is not on this machine")
+	}
+	base := t.TempDir()
+	a, b := newKey(t, true, ""), newKey(t, false, "")
+	write(t, base, "/w/a.pub", a.line+"\n")
+	krl := filepath.Join(base, "/etc/ssh/krl")
+	_ = os.MkdirAll(filepath.Dir(krl), 0o755)
+	if out, err := exec.Command("ssh-keygen", "-q", "-k", "-f", krl, filepath.Join(base, "/w/a.pub")).CombinedOutput(); err != nil {
+		t.Fatalf("make a KRL: %v %s", err, out)
+	}
+	before, _ := os.ReadFile(krl)
+	stub := map[string]any{"global": map[string]any{"revokedkeys": "/etc/ssh/krl", "trustedusercakeys": "/etc/ssh/ca"}}
+	f := runHelper(t, base, map[string]any{"action": "prepare", "agency": "ag-a", "revoked_keys": []string{a.line}, "sshd_effective": stub})
+	if f.Error != "" || f.RevokedKeysBinary != "" || len(f.RevokedKeysMissing) != 0 {
+		t.Errorf("a KRL that revokes every key was noted: %+v", f)
+	}
+	f = runHelper(t, base, map[string]any{"action": "prepare", "agency": "ag-a", "revoked_keys": []string{a.line, b.line}, "sshd_effective": stub})
+	if f.Error != "" || f.RevokedKeysBinary == "" || len(f.RevokedKeysMissing) != 1 || f.RevokedKeysMissing[0] != b.fp {
+		t.Errorf("a KRL missing a key: %+v", f)
+	}
+	if after, _ := os.ReadFile(krl); string(after) != string(before) {
+		t.Error("the KRL was written")
+	}
+}
+
+// The review of SC5g, finding 3: a missing directory above a login's keys
+// directory is made root's 0755; only the last level is the login's 0700.
+func TestOnlyTheLastMissingLevelIsTheLogins(t *testing.T) {
+	base := t.TempDir()
+	bg := newKey(t, true, "")
+	f := runHelper(t, base, map[string]any{
+		"action": "prepare", "agency": "ag-a", "logins": []string{"deploy"},
+		"break_glass": map[string]string{"line": bg.line, "fingerprint": bg.fp},
+		"homes":       map[string]string{"deploy": "/home/deploy"},
+		"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"},
+			"user": map[string]any{"deploy": map[string]any{"authorizedkeysfile": "/etc/ssh/keys/%u/authorized_keys"}}},
+	})
+	if f.Error != "" || f.BreakGlass.Logins["deploy"] != "present" {
+		t.Fatalf("%+v", f)
+	}
+	for path, want := range map[string]os.FileMode{"/etc/ssh/keys": 0o755, "/etc/ssh/keys/deploy": 0o700} {
+		st, err := os.Stat(filepath.Join(base, path))
+		if err != nil || st.Mode().Perm() != want {
+			t.Errorf("%s: %v %v, want %o", path, st.Mode().Perm(), err, want)
+		}
+	}
+}
+
+// The review of SC5g, finding 5: the owner rules and the follow-a-symlink-
+// only-root-could-place rule, run without root through the test identities.
+// A directory on the path that belongs to neither root nor the login is
+// refused; with the test's uid standing for root, a symlink in a directory
+// only "root" writes is followed, and the same symlink is refused when that
+// directory is not root's.
+func TestTheOwnerRulesWithoutRoot(t *testing.T) {
+	me := os.Getuid()
+	bg := newKey(t, true, "")
+	run := func(base string, ids map[string]any) Findings {
+		t.Helper()
+		b, _ := json.Marshal(ids)
+		return runHelperEnv(t, base, map[string]any{
+			"action": "prepare", "agency": "ag-a", "logins": []string{"deploy"},
+			"break_glass":    map[string]string{"line": bg.line, "fingerprint": bg.fp},
+			"homes":          map[string]string{"deploy": "/home/deploy"},
+			"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"}},
+		}, []string{"CRONOMICON_SETUP_TEST_IDS=" + string(b)})
+	}
+	// Owners: the login is uid 99999 and the test's directories are the
+	// test's: neither root's nor the login's, so refused.
+	base := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(base, "/home/deploy/.ssh"), 0o700)
+	f := run(base, map[string]any{"owners": map[string][]int{"deploy": {99999}}})
+	if f.BreakGlass.Logins["deploy"] != "unsafe_path" {
+		t.Errorf("a directory of a third account: %+v", f.BreakGlass)
+	}
+	// The refusal names the directory it stopped at, the first on the path a
+	// login could change that is neither root's nor the login's (the review of
+	// SC5g, finding 4).
+	if r := f.Refused["deploy"]; len(r) != 1 || !strings.HasPrefix(r[0], "unsafe_path: /") || !strings.HasPrefix(base, strings.TrimPrefix(r[0], "unsafe_path: ")) {
+		t.Errorf("refused %v, want the first directory of %s", f.Refused, base)
+	}
+	if f := run(base, map[string]any{"owners": map[string][]int{"deploy": {me}}}); f.BreakGlass.Logins["deploy"] != "present" {
+		t.Errorf("the login's own directories: %+v", f.BreakGlass)
+	}
+	// A symlinked /home in a directory only root writes is followed.
+	base = t.TempDir()
+	_ = os.MkdirAll(filepath.Join(base, "/var/home/deploy/.ssh"), 0o700)
+	if err := os.Symlink(filepath.Join(base, "/var/home"), filepath.Join(base, "/home")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if f := run(base, map[string]any{"root": me, "owners": map[string][]int{"deploy": {me}}}); f.BreakGlass.Logins["deploy"] != "present" {
+		t.Errorf("a symlink only root could place: %+v", f.BreakGlass)
+	}
+	if !strings.Contains(read(t, base, "/var/home/deploy/.ssh/authorized_keys"), bg.line) {
+		t.Error("the key is not in the symlink's target")
+	}
+	// The same symlink where the directory is not root's: refused.
+	if f := run(base, map[string]any{"owners": map[string][]int{"deploy": {me}}}); f.BreakGlass.Logins["deploy"] != "unsafe_path" ||
+		len(f.Refused["deploy"]) != 1 || f.Refused["deploy"][0] != "unsafe_path: "+filepath.Join(base, "/home") {
+		t.Errorf("a symlink a login could place: %+v %v", f.BreakGlass, f.Refused)
+	}
+}

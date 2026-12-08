@@ -521,7 +521,22 @@ func SetSSHMaxValidity(ctx context.Context, database *sql.DB, cfg *config.Config
 	}
 	current, err := agencySSHMaxValidity(ctx, database, agency)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNoSSHIssuer
+		// No active issuer: the value the agency's next one starts from
+		// (SC5g; the review of SC5g, finding 1: a kept maximum a store's role
+		// refuses would otherwise block the agency's first store issuer, and
+		// Test signing's advice to lower it could not be followed). No
+		// issuer to test.
+		first, ferr := firstActiveMaxValiditySeconds(ctx, database, agency)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if _, err := database.ExecContext(ctx, `UPDATE agencies SET ssh_max_validity_kept = ? WHERE id = ?`,
+			int64(maxValidity/time.Second), agency); err != nil {
+			return nil, fmt.Errorf("set the maximum validity: %w", err)
+		}
+		audit(ctx, database, agency, actor, "Settings", "ssh-max-validity", "SSH certificates",
+			fmt.Sprintf("from=%s to=%s (no active issuer: for the next one)", time.Duration(first)*time.Second, maxValidity))
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +95,16 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 	}
 	if reading("web01", "retired_key", "SHA256:a") != "present_again" || open() != 1 {
 		t.Errorf("present again: %s, notice %d", reading("web01", "retired_key", "SHA256:a"), open())
+	}
+	// A host that left the scope keeps no notice open (the review of SC5g,
+	// finding 2).
+	f.exec(t, `DELETE FROM scope_hosts WHERE scope_id = 'sc-web' AND host = 'web01'`)
+	if err := settings.CheckRetiredKeysPresent(f.ctx, f.svc.db); err != nil || open() != 0 {
+		t.Errorf("a host that left the scope: notice %d (%v)", open(), err)
+	}
+	f.exec(t, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-web', 'web01')`)
+	if err := settings.CheckRetiredKeysPresent(f.ctx, f.svc.db); err != nil || open() != 1 {
+		t.Errorf("the host back: notice %d (%v)", open(), err)
 	}
 	f.exec(t, `UPDATE runner_tests SET status = 'timed_out'`)
 	writeRun("setup-4", "prepare", `{"hosts":["web01"]}`, setupMarker(t, "web01", map[string]any{}))
@@ -199,10 +210,11 @@ func TestTheHelpersNotesAreKept(t *testing.T) {
 		"revoked_keys_binary": "/etc/ssh/krl", "order_broken": []string{"SHA256:x"}, "sshd_options_set": []string{"TrustedUserCAKeys"},
 		"principals": map[string]string{"deploy": "added", "ops": "shared_file: /etc/ssh/p is every account's principals file: not set",
 			"svc": "sshd names no AuthorizedPrincipalsFile: not set"},
+		"refused": map[string][]string{"app": {"unsafe_path: /opt/app", "unsafe_path: /opt/app"}},
 	})+setupMarker(t, "web02", map[string]any{"fips_ed25519_skipped": []string{"SHA256:ed"}}))
 	got := notes("web01")
 	want := map[string]string{"revoked_keys_binary": "present", "ca_order_broken": "present", "sshd_options_set": "set",
-		"principals:deploy": "added", "principals:ops": "shared_file", "principals:svc": "not_set"}
+		"principals:deploy": "added", "principals:ops": "shared_file", "principals:svc": "not_set", "refused:app": "refused"}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("web01 note %s = %q, want %q (all: %v)", k, got[k], v, got)
@@ -225,7 +237,7 @@ func TestTheHelpersNotesAreKept(t *testing.T) {
 			continue
 		}
 		seen = true
-		if len(h.Notes) != len(want) || h.Notes[0].Subject != settings.NoteRevokedKeysBinary || h.Notes[0].Detail != "/etc/ssh/krl" {
+		if len(h.Notes) != len(want) || h.Notes[0].Subject != settings.NoteRevokedKeysBinary || !strings.HasPrefix(h.Notes[0].Detail, "/etc/ssh/krl, which could not be asked") {
 			t.Errorf("web01's readiness notes %+v", h.Notes)
 		}
 	}
@@ -233,10 +245,28 @@ func TestTheHelpersNotesAreKept(t *testing.T) {
 		t.Errorf("web01 is not in the readiness table: %+v", rd)
 	}
 
-	// A Retire run leaves the notes as they are.
-	run("n-2", "retire", setupMarker(t, "web01", map[string]any{}))
-	if len(notes("web01")) != len(want) || open() != 1 {
-		t.Errorf("a Retire run changed the notes: %v, notice %d", notes("web01"), open())
+	// A host that leaves the scope keeps no notice open (the review of
+	// SC5g, finding 2); back in the scope, the notice is back.
+	f.exec(t, `DELETE FROM scope_hosts WHERE scope_id = 'sc-web' AND host = 'web01'`)
+	if err := settings.CheckRevokedKeysNotApplied(f.ctx, f.svc.db); err != nil || open() != 0 {
+		t.Errorf("a host that left the scope: notice %d (%v)", open(), err)
+	}
+	f.exec(t, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-web', 'web01')`)
+	if err := settings.CheckRevokedKeysNotApplied(f.ctx, f.svc.db); err != nil || open() != 1 {
+		t.Errorf("the host back in the scope: notice %d (%v)", open(), err)
+	}
+
+	var detail string
+	_ = f.svc.db.QueryRow(`SELECT detail FROM scope_host_readings WHERE scope_id = 'sc-web' AND host = 'web01' AND subject = 'refused:app'`).Scan(&detail)
+	if detail != "unsafe_path: /opt/app" {
+		t.Errorf("the refusal's detail %q, want the path once", detail)
+	}
+
+	// A Retire run replaces the refusals (what it would not edit) and leaves
+	// the other notes as they are.
+	run("n-2", "retire", setupMarker(t, "web01", map[string]any{"refused": map[string][]string{"deploy": {"not_regular_file: /home/deploy/.ssh/authorized_keys"}}}))
+	if got := notes("web01"); len(got) != len(want) || got["refused:app"] != "" || got["refused:deploy"] != "refused" || got["revoked_keys_binary"] != "present" || open() != 1 {
+		t.Errorf("after a Retire run: %v, notice %d", got, open())
 	}
 	// A later run that set the host up replaces them: the KRL is text now.
 	run("n-3", "prepare", setupMarker(t, "web01", map[string]any{"principals": map[string]string{"deploy": "present"}})+

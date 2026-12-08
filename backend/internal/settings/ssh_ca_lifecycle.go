@@ -399,6 +399,13 @@ func firstActiveMaxValiditySeconds(ctx context.Context, q rowQuerier, agency str
 	return int64(sshca.DefaultMaxValidity / time.Second), nil
 }
 
+// FirstActiveSSHMaxValidity is the maximum validity an agency with no active
+// issuer would give its next one (firstActiveMaxValiditySeconds).
+func FirstActiveSSHMaxValidity(ctx context.Context, database *sql.DB, agency string) (time.Duration, error) {
+	secs, err := firstActiveMaxValiditySeconds(ctx, database, agency)
+	return time.Duration(secs) * time.Second, err
+}
+
 // takeFirstActiveMaxValidity is firstActiveMaxValiditySeconds for the
 // statement that makes the active issuer, in its transaction, clearing what
 // was kept.

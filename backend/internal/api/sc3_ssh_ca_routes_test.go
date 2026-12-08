@@ -89,8 +89,15 @@ func TestSC3_TheIssuerRoutes(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"maxValiditySeconds":7200`) {
 		t.Errorf("two hours = %d %s", rec.Code, rec.Body)
 	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/agencies/ag:TAX/ssh-ca/max-validity", gTaxAdmin, `{"seconds":7200}`); rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "no_ssh_issuer" {
+	// With no issuer it is what the next one starts from (SC5g; the review
+	// of SC5g, finding 1), shown on the agency's SSH certificates answer.
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/agencies/ag:TAX/ssh-ca/max-validity", gTaxAdmin, `{"seconds":7200}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"maxValiditySeconds":7200`) {
 		t.Errorf("TAX with no issuer = %d %s", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodGet, "/api/v1/agencies/ag:TAX/ssh-ca", gTaxAdmin, ``); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"nextIssuerMaxValiditySeconds":7200`) || strings.Contains(rec.Body.String(), `"maxValiditySeconds"`) {
+		t.Errorf("TAX's state = %d %s", rec.Code, rec.Body)
 	}
 
 	// The Vault / OpenBao issuer needs the agency's own connection.

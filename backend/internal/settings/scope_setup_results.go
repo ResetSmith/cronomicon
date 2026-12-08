@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/sshsetup"
 )
@@ -87,16 +88,21 @@ func RecordSetupFindings(ctx context.Context, database *sql.DB, scopeID, runID, 
 			}
 		}
 		// The helper's notes (SC5g; the review of SC5e, finding 6), replaced by
-		// every run that set the host up. A Retire run edits keys files only
-		// and leaves them.
-		if action != sshsetup.ActionRetire {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM scope_host_readings WHERE scope_id = ? AND host = ? AND kind = 'note'`, scopeID, host); err != nil {
-				return err
+		// every run that set the host up. A Retire run edits keys files only:
+		// it replaces the refusals (what it would not edit) and leaves the rest.
+		del := `DELETE FROM scope_host_readings WHERE scope_id = ? AND host = ? AND kind = 'note'`
+		if action == sshsetup.ActionRetire {
+			del += ` AND subject LIKE '` + NoteRefusedPrefix + `%'`
+		}
+		if _, err := tx.ExecContext(ctx, del, scopeID, host); err != nil {
+			return err
+		}
+		for _, n := range setupNotes(f) {
+			if action == sshsetup.ActionRetire && !strings.HasPrefix(n.Subject, NoteRefusedPrefix) {
+				continue
 			}
-			for _, n := range setupNotes(f) {
-				if err := put(host, "note", n.Subject, n.State, n.Detail); err != nil {
-					return err
-				}
+			if err := put(host, "note", n.Subject, n.State, n.Detail); err != nil {
+				return err
 			}
 		}
 		// Retire's read-back per key: present anywhere outranks not
@@ -161,13 +167,22 @@ const (
 	NoteFIPSEd25519Skipped = "fips_ed25519_skipped"
 	NoteSSHDOptionsSet     = "sshd_options_set"
 	NotePrincipalsPrefix   = "principals:"
+	// NoteRefusedPrefix + a login: what the helper would not read or edit
+	// for it, each with its path (the review of SC5g, finding 4).
+	NoteRefusedPrefix = "refused:"
 )
 
 // setupNotes is what the helper noted on a host, as readings.
 func setupNotes(f sshsetup.Findings) []SetupNote {
 	var out []SetupNote
 	if f.RevokedKeysBinary != "" {
-		out = append(out, SetupNote{NoteRevokedKeysBinary, "present", f.RevokedKeysBinary})
+		detail := f.RevokedKeysBinary
+		if len(f.RevokedKeysMissing) > 0 {
+			detail += ", which does not revoke " + strings.Join(f.RevokedKeysMissing, ", ")
+		} else {
+			detail += ", which could not be asked what it revokes"
+		}
+		out = append(out, SetupNote{NoteRevokedKeysBinary, "present", detail})
 	}
 	if len(f.OrderBroken) > 0 {
 		out = append(out, SetupNote{NoteCAOrderBroken, "present", strings.Join(f.OrderBroken, ", ")})
@@ -177,6 +192,21 @@ func setupNotes(f sshsetup.Findings) []SetupNote {
 	}
 	if len(f.OptionsSet) > 0 {
 		out = append(out, SetupNote{NoteSSHDOptionsSet, "set", strings.Join(f.OptionsSet, ", ")})
+	}
+	refusedLogins := make([]string, 0, len(f.Refused))
+	for l := range f.Refused {
+		refusedLogins = append(refusedLogins, l)
+	}
+	sort.Strings(refusedLogins)
+	for _, l := range refusedLogins {
+		seen, parts := map[string]bool{}, []string{}
+		for _, r := range f.Refused[l] {
+			if !seen[r] {
+				seen[r] = true
+				parts = append(parts, r)
+			}
+		}
+		out = append(out, SetupNote{NoteRefusedPrefix + l, "refused", strings.Join(parts, "; ")})
 	}
 	logins := make([]string, 0, len(f.Principals))
 	for l := range f.Principals {
@@ -263,23 +293,36 @@ func CheckRetiredKeysPresent(ctx context.Context, database *sql.DB) error {
 	}
 	by := map[string]*scopeHits{}
 	var order []string
+	type hit struct{ id, name, owner, host, key string }
+	var all []hit
 	for rows.Next() {
-		var id, name, owner, host, key string
-		if err := rows.Scan(&id, &name, &owner, &host, &key); err != nil {
+		var h hit
+		if err := rows.Scan(&h.id, &h.name, &h.owner, &h.host, &h.key); err != nil {
 			rows.Close()
 			return err
 		}
-		if by[id] == nil {
-			by[id] = &scopeHits{name: name, owner: owner}
-			order = append(order, id)
-		}
-		by[id].hits = append(by[id].hits, key+" on "+host)
+		all = append(all, h)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
+	listed := scopeListsHost(ctx, database)
+	for _, h := range all {
+		ok, err := listed(h.owner, h.name, h.host)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue // a host that left the scope (the review of SC5g, finding 2)
+		}
+		if by[h.id] == nil {
+			by[h.id] = &scopeHits{name: h.name, owner: h.owner}
+			order = append(order, h.id)
+		}
+		by[h.id].hits = append(by[h.id].hits, h.key+" on "+h.host)
+	}
 	var found []notices.Finding
 	for _, id := range order {
 		s := by[id]
@@ -299,8 +342,10 @@ func CheckRetiredKeysPresent(ctx context.Context, database *sql.DB) error {
 // unreadable, and sshd would then refuse every key login), so the agency's
 // revoked keys are not in it and sshd there does not refuse them (2.5.8
 // SC5g; the review of SC5e, finding 6). One per scope (subject: the scope's
-// id), filed under its agency; resolved when a later setup run reads the file
-// as text, or the scope goes.
+// id), filed under its agency, counting only hosts the scope still lists;
+// resolved when a later setup run finds the KRL revokes every one of the
+// agency's revoked keys (ssh-keygen -Q) or reads the file as text, or the
+// host leaves the scope, or the scope goes.
 const KindRevokedKeysNotApplied = "revoked_keys_not_applied"
 
 // CheckRevokedKeysNotApplied reconciles revoked_keys_not_applied.
@@ -320,23 +365,36 @@ func CheckRevokedKeysNotApplied(ctx context.Context, database *sql.DB) error {
 	}
 	by := map[string]*scopeHits{}
 	var order []string
+	type hit struct{ id, name, owner, host, path string }
+	var all []hit
 	for rows.Next() {
-		var id, name, owner, host, path string
-		if err := rows.Scan(&id, &name, &owner, &host, &path); err != nil {
+		var h hit
+		if err := rows.Scan(&h.id, &h.name, &h.owner, &h.host, &h.path); err != nil {
 			rows.Close()
 			return err
 		}
-		if by[id] == nil {
-			by[id] = &scopeHits{name: name, owner: owner}
-			order = append(order, id)
-		}
-		by[id].hits = append(by[id].hits, host+" ("+path+")")
+		all = append(all, h)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
+	listed := scopeListsHost(ctx, database)
+	for _, h := range all {
+		ok, err := listed(h.owner, h.name, h.host)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue // a host that left the scope (the review of SC5g, finding 2)
+		}
+		if by[h.id] == nil {
+			by[h.id] = &scopeHits{name: h.name, owner: h.owner}
+			order = append(order, h.id)
+		}
+		by[h.id].hits = append(by[h.id].hits, h.host+" ("+h.path+")")
+	}
 	var found []notices.Finding
 	for _, id := range order {
 		s := by[id]
@@ -344,10 +402,34 @@ func CheckRevokedKeysNotApplied(ctx context.Context, database *sql.DB) error {
 			AgencyID: s.owner,
 			Subject:  id,
 			Detail: fmt.Sprintf("On hosts of the scope %s, sshd's revoked-keys file is a binary KRL, which the setup leaves alone: %s. "+
-				"The agency's revoked certificates' keys are not in it, so sshd there does not refuse them. Add them with "+
-				"ssh-keygen -k -u (the agency's revoked keys file, on its SSH certificates page), or replace the KRL with a text file, "+
-				"then run Prepare hosts again.", s.name, strings.Join(s.hits, "; ")),
+				"The agency's revoked keys it does not revoke are not refused by sshd there. Add them to the KRL with "+
+				"ssh-keygen -k -u -f <the KRL> <the agency's revoked keys file, from its SSH certificates page>, or replace the KRL "+
+				"with a text file, then run Prepare hosts again: the setup asks the KRL (ssh-keygen -Q) and the notice clears.",
+				s.name, strings.Join(s.hits, "; ")),
 		})
 	}
 	return notices.Reconcile(ctx, database, KindRevokedKeysNotApplied, found)
+}
+
+// scopeListsHost answers whether a scope (by its agency and name) still lists
+// a host, reading each scope's hosts once: a reading of a host that left the
+// scope keeps no notice open (the review of SC5g, finding 2).
+func scopeListsHost(ctx context.Context, database *sql.DB) func(owner, scope, host string) (bool, error) {
+	cache := map[string]map[string]bool{}
+	return func(owner, scope, host string) (bool, error) {
+		key := owner + "\x00" + scope
+		hosts, ok := cache[key]
+		if !ok {
+			list, err := execspec.ScopeHosts(ctx, database, owner, scope)
+			if err != nil {
+				return false, err
+			}
+			hosts = map[string]bool{}
+			for _, h := range list {
+				hosts[h] = true
+			}
+			cache[key] = hosts
+		}
+		return hosts[host], nil
+	}
 }

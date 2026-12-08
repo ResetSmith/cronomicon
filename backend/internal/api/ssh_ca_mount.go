@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
@@ -217,6 +218,15 @@ func (s *Server) handleGetAgencySSHCA(w http.ResponseWriter, r *http.Request) {
 	}
 	if maxSecs > 0 {
 		out["maxValiditySeconds"] = maxSecs
+	} else {
+		// No active issuer: what the next one starts from (the default, or
+		// what an emergency retirement kept or was set since; SC5g).
+		next, err := settings.FirstActiveSSHMaxValidity(ctx, s.db, agency)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		out["nextIssuerMaxValiditySeconds"] = int64(next / time.Second)
 	}
 	httpx.JSON(w, http.StatusOK, out)
 }
@@ -320,6 +330,9 @@ func (s *Server) handleSetSSHMaxValidity(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	stored, err := settings.AgencySSHMaxValidity(r.Context(), s.db, agency)
+	if errors.Is(err, sql.ErrNoRows) {
+		stored, err = settings.FirstActiveSSHMaxValidity(r.Context(), s.db, agency)
+	}
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return

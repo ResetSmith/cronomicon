@@ -17,3 +17,6 @@ INSERT INTO scope_host_readings_1850 (scope_id, host, kind, subject, state, deta
 SELECT scope_id, host, kind, subject, state, detail, run_id, at FROM scope_host_readings WHERE kind <> 'note';
 DROP TABLE scope_host_readings;
 ALTER TABLE scope_host_readings_1850 RENAME TO scope_host_readings;
+
+-- The notice 1860's notes raise means nothing to a binary before it.
+DELETE FROM notices WHERE kind = 'revoked_keys_not_applied';
