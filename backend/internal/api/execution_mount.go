@@ -4784,19 +4784,27 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	// Deliberately context.Background(): the helper conflates a query error with
 	// "no online runner", so a canceled request context must not fabricate the reason.
 	statusReason := nullStrVal(rr.queuedReason)
+	stored := rr.queuedReason.String
+	// 2.5.8: a certificate run's stored reason can go stale either way (the
+	// installation's switch, a grant), so it is asked again at read time and
+	// never trusted as stored (the review of SC3g, finding 1).
+	if stored == execspec.ReasonCertificatesOff || stored == execspec.ReasonNoCertificateRunner {
+		stored, statusReason = "", nil
+	}
 	localWhy := ""
-	if (!rr.queuedReason.Valid || rr.queuedReason.String == "") && rr.status == "queued" {
+	if stored == "" && rr.status == "queued" {
 		// The three causes 2.3.0 added, which the older branches below would
 		// misname ("no online runner in …" for a server that is merely turned
 		// off, the run type for the key rule) or not see at all (a row still
 		// frozen onto the SSH executor).
 		switch why, _ := execspec.UnclaimableReason(context.Background(), s.db, rr.id); why {
-		case execspec.ReasonLocalRunnerOff, execspec.ReasonKeyNeedsAgent, execspec.ReasonQueuedForSSHExecutor:
+		case execspec.ReasonLocalRunnerOff, execspec.ReasonKeyNeedsAgent, execspec.ReasonQueuedForSSHExecutor,
+			execspec.ReasonCertificatesOff, execspec.ReasonNoCertificateRunner:
 			localWhy = "Waiting: " + why
 			statusReason = localWhy
 		}
 	}
-	if localWhy == "" && (!rr.queuedReason.Valid || rr.queuedReason.String == "") &&
+	if localWhy == "" && stored == "" &&
 		rr.status == "queued" && runExecutor(rr) == "runner" {
 		runAgencies := parseAgenciesJSON(rr.agenciesJSON)
 		if ok, _ := execspec.AgenciesHaveOnlineRunner(context.Background(), s.db, runAgencies); !ok {

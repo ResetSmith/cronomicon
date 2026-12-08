@@ -353,9 +353,14 @@ func TestCertificatesOffStopsSigning(t *testing.T) {
 		f.exec(t, `UPDATE settings SET value = ? WHERE key = 'sshCertificatesEnabled'`, fmt.Sprint(on))
 	}
 	f.run(t, "run-1", "bash", time.Now().UTC().Format(time.RFC3339))
+	f.run(t, "run-2", "bash", time.Now().UTC().Format(time.RFC3339))
+	readCert(t, f.ask(t, "run-2", "r1", edKey(t))) // signed while on
 	off(false)
 	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
 		t.Errorf("a run's certificate: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.ask(t, "run-2", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
+		t.Errorf("a renewal: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.askTest(t, "r1", `{"auth":"certificate","scope":"solo"}`); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
 		t.Errorf("a test asked: %d %s", rec.Code, rec.Body)
@@ -384,8 +389,8 @@ func TestCertificatesOffStopsSigning(t *testing.T) {
 	}
 	var n int
 	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM ssh_cert_issuances`).Scan(&n)
-	if n != 0 {
-		t.Errorf("%d certificates signed while off", n)
+	if n != 1 {
+		t.Errorf("%d certificates signed, want only the one signed while on", n)
 	}
 	// On again: signing resumes.
 	off(true)

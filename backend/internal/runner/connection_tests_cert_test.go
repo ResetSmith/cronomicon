@@ -404,3 +404,100 @@ func TestACertificateConnectionTestsEdges(t *testing.T) {
 	// Last, since it takes the runner away.
 	stoppedWhileSigning("the runner deregistered", `DELETE FROM runners WHERE id = 'r1'`)
 }
+
+// The review of SC3g, finding 3 (M1): the window judged directly, at its edge,
+// for the windows the floating point misjudged: elapsed = window is in,
+// window + 1 is out, from many starting seconds.
+func TestTheAnswerWindowsEdge(t *testing.T) {
+	svc := newTestService(t)
+	q := `SELECT EXISTS (SELECT 1 FROM (SELECT ? AS delivered_at, ? AS answer_window_seconds) WHERE ` + inWindowSQL + `)`
+	base := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	for _, window := range []int{60, 66, 75, 300, 657} {
+		for i := range 200 {
+			delivered := base.Add(time.Duration(i*7919) * time.Second)
+			for gap, want := range map[int]bool{window - 1: true, window: true, window + 1: false} {
+				var in bool
+				at := delivered.Add(time.Duration(gap) * time.Second).Format(time.RFC3339)
+				if err := svc.db.QueryRow(q, delivered.Format(time.RFC3339), window, at).Scan(&in); err != nil {
+					t.Fatal(err)
+				}
+				if in != want {
+					t.Fatalf("window %d, %d s after %s: in=%v, want %v", window, gap, delivered.Format(time.RFC3339), in, want)
+				}
+			}
+		}
+	}
+}
+
+// The review of SC3g: the window follows what is handed over (M7), never
+// shorter; a login whose grant went before the signature is answered by the
+// server and an agent's answer for it is refused (finding 2); two answers at
+// once, one taken (M6).
+func TestACertificateTestFollowsWhatItHands(t *testing.T) {
+	f := certTestFixture(t)
+	window := func(id string) int {
+		var w int
+		_ = f.svc.db.QueryRow(`SELECT answer_window_seconds FROM runner_tests WHERE id = ?`, id).Scan(&w)
+		return w
+	}
+	// Asked for web (3 hosts, deploy only: 66 s); five reachable hosts added
+	// before the handover: 6 handed, 75 s.
+	ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"web","logins":["deploy"]}`))
+	if w := window(ct.ID); w != 66 {
+		t.Fatalf("asked: %d", w)
+	}
+	for _, h := range []string{"web04", "web05", "web06", "web07", "web08"} {
+		f.exec(t, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-web', ?)`, h)
+		f.exec(t, `INSERT INTO ssh_hosts (id, hostname, address, port, username, owner_agency, created_at) VALUES (?, ?, '192.0.2.9', 22, 'deploy', 'a1', 't')`, "h-"+h, h)
+	}
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	if rec := f.material(t, "r1", ct.ID); rec.Code != http.StatusOK {
+		t.Fatalf("material: %d %s", rec.Code, rec.Body)
+	}
+	if w := window(ct.ID); w != 75 {
+		t.Errorf("handed 6: %d, want 75", w)
+	}
+	f.exec(t, `UPDATE runner_tests SET status = 'timed_out' WHERE id = ?`, ct.ID)
+	// Fewer at the handover than asked: the window stays.
+	f.exec(t, `DELETE FROM scope_hosts WHERE host IN ('web04', 'web05', 'web06', 'web07', 'web08')`)
+	ct = asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"web"}`))
+	f.exec(t, `DELETE FROM scope_hosts WHERE host = 'web03'`)
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	f.material(t, "r1", ct.ID)
+	if w := window(ct.ID); w != 75 {
+		t.Errorf("handed fewer: %d, want the asked 75", w)
+	}
+
+	// The ops grant goes after the handover: the certificate carries deploy
+	// only, the ops pairs are the server's, and an answer for ops is refused.
+	f.exec(t, `DELETE FROM runner_cert_grants WHERE principal = 'ops'`)
+	if _, c := readCert(t, f.testCert(t, "r1", ct.ID, edKey(t))); strings.Join(c.ValidPrincipals, ",") != "deploy" {
+		t.Fatalf("principals %v", c.ValidPrincipals)
+	}
+	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"ops","result":"connected"}]}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("an answer for a login the certificate lacks: %d %s", rec.Code, rec.Body)
+	}
+	// Two answers at once: one taken, the other told the test is closed.
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			codes <- f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"}]}`).Code
+		}()
+	}
+	got := map[int]int{}
+	for range 2 {
+		got[<-codes]++
+	}
+	if got[http.StatusNoContent] != 1 || got[http.StatusConflict] != 1 {
+		t.Errorf("two answers at once: %v", got)
+	}
+	read, _ := f.svc.readTest(f.ctx, "r1", ct.ID)
+	results := map[string]string{}
+	for _, h := range read.Hosts {
+		results[h.Host+"/"+h.Login] = h.Result
+	}
+	if results["web01/deploy"] != "connected" || results["web01/ops"] != "refused" || results["web02/ops"] != "refused" ||
+		strings.Join(read.Logins, ",") != "deploy" {
+		t.Errorf("after: logins %v, results %v", read.Logins, results)
+	}
+}

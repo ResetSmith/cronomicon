@@ -1,6 +1,10 @@
 package api_test
 
 import (
+	"encoding/json"
+	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"net/http"
 	"strings"
 	"testing"
@@ -96,5 +100,45 @@ func TestSC3_TheScopeSwitchOverHTTP(t *testing.T) {
 	}
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/scopes/sc:fin/agency", gRoot, `{"agencyId":"ag:TAX"}`); rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "certificate_scope_fixed" {
 		t.Errorf("a move = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The review of SC3g, finding 1: a waiting run of a certificate scope says why
+// when it is read, and a stored certificate reason is asked again rather than
+// trusted (the installation's switch and a grant move both ways).
+func TestSC3_ACertificateRunsWaitIsReadAgain(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	exec(`UPDATE scopes SET ssh_auth = 'certificate' WHERE id = 'sc:fin'`)
+	exec(`INSERT INTO runners (id, name, status, capabilities, features, registered_at, created_at, last_seen_at, owner_agency)
+	      VALUES ('rn-fin', 'fin-agent', 'online', '["bash"]', '["ssh-certificates"]', 't', 't', ?, 'ag:FIN')`,
+		time.Now().UTC().Format(time.RFC3339))
+	exec(`INSERT INTO runs (id, job_name, job_source, run_type, scope, agencies_json, status, triggered_by, trigger_kind, executor, created_at)
+	      VALUES ('run-cert', 'fin-job', 'cronomicon', 'bash', 'fin-hosts', '["FIN"]', 'queued', 'seed', 'manual', 'runner', 't')`)
+	exec(`INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES ('run-cert', 'FIN')`)
+	reason := func() string {
+		t.Helper()
+		rec := gateReq(t, h, http.MethodGet, "/api/v1/runs/run-cert", gRoot, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET run = %d %s", rec.Code, rec.Body)
+		}
+		var run struct {
+			StatusReason string `json:"statusReason"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &run)
+		return run.StatusReason
+	}
+	if got := reason(); !strings.Contains(got, "SSH certificates are off") {
+		t.Errorf("certificates off (absent): %q", got)
+	}
+	exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES ('sshCertificatesEnabled', 'true', 't', 't')`)
+	if got := reason(); !strings.Contains(got, "holds a certificate grant") {
+		t.Errorf("on, no grant: %q", got)
+	}
+	exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ('rn-fin', 'sc:fin', 'deploy', 'ag:FIN', 't', 't')`)
+	// A reason stamped while it was off is stale now: not shown.
+	exec(`UPDATE runs SET queued_reason = ? WHERE id = 'run-cert'`, execspec.ReasonCertificatesOff)
+	if got := reason(); strings.Contains(got, "certificates are off") || strings.Contains(got, "certificate grant") {
+		t.Errorf("a stale stored reason, now claimable: %q", got)
 	}
 }

@@ -375,3 +375,36 @@ func TestApplyReportsAStartThatFailed(t *testing.T) {
 		t.Fatal("Apply answered nil although Start could not create the local runner")
 	}
 }
+
+// The review of SC3f, M3 (tested after the review of SC3g): while the claim
+// loop is stopped, the minute's sweep writes the row offline again, so a
+// turn-off whose own write failed does not leave the mirrors counting a
+// runner that claims nothing; while the loop runs, it writes nothing.
+func TestRestateOfflineOnlyWhileTheLoopIsStopped(t *testing.T) {
+	svc, pool, ctx := localRunnerEngine(t, &config.Config{})
+	svc.Start(ctx)
+	on := true
+	giveLocalRunner(ctx, t, pool, false, 0)
+	if _, err := settings.SetLocalRunner(ctx, pool, false, &on, nil, "root@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.restateOffline(ctx)
+	if _, status, _ := localRow(t, pool); status != "online" {
+		t.Fatalf("a running loop's row was restated %q", status)
+	}
+	// The loop stopped and the row left online, as a failed write leaves it.
+	svc.runMu.Lock()
+	svc.stopLoop()
+	svc.stopLoop = nil
+	svc.runMu.Unlock()
+	if _, err := pool.Exec(`UPDATE runners SET status = 'online' WHERE kind = 'server'`); err != nil {
+		t.Fatal(err)
+	}
+	svc.restateOffline(ctx)
+	if _, status, _ := localRow(t, pool); status != "offline" {
+		t.Errorf("a stopped loop's row reads %q, want offline", status)
+	}
+}

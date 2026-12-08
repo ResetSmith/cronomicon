@@ -229,8 +229,8 @@ func (s *Service) handCertificateTest(w http.ResponseWriter, r *http.Request, ru
 	ctx := r.Context()
 	refuse := func(code, why string) {
 		if _, err := s.db.ExecContext(ctx,
-			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND status = 'delivered'`,
-			why, now(), testID); err != nil {
+			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND runner_id = ? AND status = 'delivered'`,
+			why, now(), testID, runnerID); err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}
@@ -392,15 +392,15 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 		return
 	}
 	var owner, scope, slot, caFP, loginsJSON, deliveredAt, runnerName, requestedBy string
-	var relation sql.NullString
+	var relation, handedHosts sql.NullString
 	var window int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT owner_agency, scope, issuer_slot, ca_fingerprint, login_names, delivered_at, answer_window_seconds, runner_name,
-		       requested_by, actor_relation
+		       requested_by, actor_relation, hosts_json
 		  FROM runner_tests
 		 WHERE id = ? AND runner_id = ? AND auth = 'certificate' AND status = 'handed' AND cert_issued_at IS NULL
 		   AND `+inWindowSQL, testID, runnerID, now()).
-		Scan(&owner, &scope, &slot, &caFP, &loginsJSON, &deliveredAt, &window, &runnerName, &requestedBy, &relation)
+		Scan(&owner, &scope, &slot, &caFP, &loginsJSON, &deliveredAt, &window, &runnerName, &requestedBy, &relation, &handedHosts)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusConflict, "test_not_available",
 			"this connection test is not waiting for a certificate: it was signed one already, has timed out, or is not this runner's")
@@ -568,6 +568,12 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 		httpx.Fail(w, http.StatusConflict, "ssh_ca_changed", "the "+slot+" slot's CA changed during the test: ask again to test the new one")
 		return
 	}
+	// The test is now of the logins the certificate carries: a login whose
+	// grant went since the handover is answered here, refused, and an agent's
+	// answer for it is not taken (the review of SC3g, finding 2).
+	if err := s.narrowTestLogins(ctx, testID, runnerID, asked, cert.Cert.ValidPrincipals, handedHosts.String); err != nil {
+		s.log.Error("connection test: narrow its logins", "test_id", testID, "error", err)
+	}
 	// Who asked for a test that made a real certificate, kept where retention
 	// of runner_tests does not reach (the review of SC3f, M2).
 	auditCtx := auditlog.WithActorRelation(ctx, func(string) string { return relation.String })
@@ -588,6 +594,44 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 	})
 }
 
+// narrowTestLogins writes a test's logins as those its certificate carries,
+// and records the pairs of the logins it dropped as refused by the server.
+func (s *Service) narrowTestLogins(ctx context.Context, testID, runnerID string, asked, signed []string, hostsJSON string) error {
+	var dropped []string
+	for _, l := range asked {
+		if !slices.Contains(signed, l) {
+			dropped = append(dropped, l)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	var hosts []string
+	_ = json.Unmarshal([]byte(hostsJSON), &hosts)
+	tx, err := s.db.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	out, _ := json.Marshal(signed)
+	if _, err := tx.ExecContext(ctx, `UPDATE runner_tests SET login_names = ? WHERE id = ? AND runner_id = ?`,
+		string(out), testID, runnerID); err != nil {
+		return err
+	}
+	ts := now()
+	for _, h := range hosts {
+		for _, l := range dropped {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT OR IGNORE INTO runner_test_hosts (test_id, host, login, runner_id, result, detail, at)
+				VALUES (?, ?, ?, ?, 'refused', 'the runner''s grant for this login was removed before its certificate was signed', ?)`,
+				testID, h, l, runnerID, ts); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 // takeCertificateTestResult takes an agent's answers for a certificate test:
 // one per host and login it was handed, none other. A pair it does not answer
 // is recorded timed_out; an answer with no hosts and a Result is that Result
@@ -595,11 +639,11 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 // pair, the server's own answers included, connected, and failed otherwise.
 func (s *Service) takeCertificateTestResult(w http.ResponseWriter, r *http.Request, runnerID, testID string, res runnerproto.ConnectionTestResult) {
 	ctx := r.Context()
-	var hostsJSON, loginsJSON, certIssued sql.NullString
+	var hostsJSON, loginsJSON sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT hosts_json, login_names, cert_issued_at FROM runner_tests
+		SELECT hosts_json, login_names FROM runner_tests
 		 WHERE id = ? AND runner_id = ? AND auth = 'certificate' AND status = 'handed' AND `+inWindowSQL,
-		testID, runnerID, now()).Scan(&hostsJSON, &loginsJSON, &certIssued)
+		testID, runnerID, now()).Scan(&hostsJSON, &loginsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusConflict, "test_closed", "this connection test is not waiting for an answer (answered already, or timed out)")
 		return
@@ -655,15 +699,32 @@ func (s *Service) takeCertificateTestResult(w http.ResponseWriter, r *http.Reque
 		answers[p] = a
 	}
 	// A login no certificate was signed for is no evidence that the CA is
-	// trusted: SC-19's readiness reads this (the review of SC3f, S1).
-	if !certIssued.Valid {
-		for _, a := range answers {
-			if a.Result == runnerproto.TestConnected {
-				httpx.Fail(w, http.StatusUnprocessableEntity, "no_certificate_signed",
-					"no certificate was signed for this test, so no host can have been reached with one")
-				return
-			}
+	// trusted: SC-19's readiness reads this (the review of SC3f, S1). Judged
+	// against the certificate the ledger holds for the test, unrevoked, and
+	// its principals, login by login (the review of SC3g, finding 2), never
+	// against the claim's stamp alone, which is set before the signature.
+	var principalsJSON sql.NullString
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT principals FROM ssh_cert_issuances
+		 WHERE test_id = ? AND purpose = 'test' AND revoked_at IS NULL ORDER BY at DESC LIMIT 1`, testID).
+		Scan(&principalsJSON); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	var certified []string
+	_ = json.Unmarshal([]byte(principalsJSON.String), &certified)
+	for _, a := range answers {
+		if a.Result != runnerproto.TestConnected || slices.Contains(certified, a.Login) {
+			continue
 		}
+		if !principalsJSON.Valid {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "no_certificate_signed",
+				"no certificate was signed for this test, so no host can have been reached with one")
+			return
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, "login_not_certified",
+			fmt.Sprintf("the test's certificate does not carry the login %q, so it cannot have connected as it", a.Login))
+		return
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)

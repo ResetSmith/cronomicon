@@ -11580,8 +11580,10 @@ export interface components {
              *     on an installation upgraded to 2.5.8, on for a new one. Off
              *     stops an agency's first issuer and a scope's switch to
              *     certificates, and is the installation's stop for signing: no
-             *     certificate is signed anywhere (a run's, a renewal, a
-             *     connection test's: 409 `ssh_certificates_off`), and a run of a
+             *     certificate is signed for anyone to use (a run's, a renewal, a
+             *     connection test's: 409 `ssh_certificates_off`; an issuer's Test
+             *     signing still runs, its throwaway certificates never handed out
+             *     or recorded), and a run of a
              *     certificate scope waits, saying why. Nothing falls back to a
              *     key; certificates already signed last until they expire.
              *     `CRONOMICON_SECRETS_INJECTION_ENABLED` does not stop

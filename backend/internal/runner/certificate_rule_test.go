@@ -44,8 +44,12 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 	// "Answers" row 28: with SSH certificates off for the installation, a
 	// certificate run waits, and says why; a key scope is untouched.
 	for _, certsOn := range []bool{true, false} {
-		exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, ?, 't', 't')
-	      ON CONFLICT(key) DO UPDATE SET value = excluded.value`, execspec.SSHCertificatesEnabledKey, fmt.Sprint(certsOn))
+		// Off is the row absent (an upgraded installation); 'false' is
+		// TestCertificatesOffStopsSigning's (the review of SC3g, finding 9).
+		exec(`DELETE FROM settings WHERE key = ?`, execspec.SSHCertificatesEnabledKey)
+		if certsOn {
+			exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, 'true', 't', 't')`, execspec.SSHCertificatesEnabledKey)
+		}
 		for _, armed := range []bool{true, false} {
 			svc.cfg.SecretsInjectionEnabled = armed
 			execspec.SetInjectionGateArmed(armed)

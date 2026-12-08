@@ -19,8 +19,11 @@ import (
 //
 // Off is also the installation's stop for signing ("Answers" row 28, the
 // owner, 2026-12-07, amending SC-18, which first stopped only an agency's
-// first issuer and a scope's switch): no certificate is signed anywhere (a
-// run's, a renewal, a connection test's; IssueSSHCertificate refuses), a
+// first issuer and a scope's switch): no certificate is signed for anyone to
+// use (a run's, a renewal, a connection test's; IssueSSHCertificate refuses).
+// An issuer's Test signing still runs while off: its certificates are signed
+// for a key it discards at once, never returned or recorded, and a next slot
+// may be prepared while off (the review of SC3g, finding 4). Off, a
 // certificate run waits with the reason (execspec.SSHCertificatesOnSQL in the
 // claim and both mirrors), and a certificate test is refused. Nothing falls
 // back to a key (SC-7). Certificates already signed last until they expire.
