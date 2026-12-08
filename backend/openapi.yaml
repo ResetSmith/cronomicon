@@ -9242,9 +9242,11 @@ paths:
       description: |
         Needs the agency's own HashiCorp Vault / OpenBao connection (422
         `issuer_needs_own_vault` otherwise, O7, O8). Reads the mount's CA
-        public key and signs twice for `principal` for the agency's maximum
-        validity: a shell run's request (no extensions) and an Ansible run's
-        (`permit-pty`). Every refusal, and every answer wider than asked, is a
+        public key and signs three times for `principal` for the agency's
+        maximum validity: a shell run's request (no extensions), an Ansible
+        run's (`permit-pty`), and one held to a source address
+        (`source-address`, as a runner with source addresses asks; v2.5.8).
+        Every refusal, and every answer wider than asked, is a
         finding in words with its fix (`max_ttl`, `allow_user_key_ids`,
         `allowed_users`, `allowed_extensions`, `default_extensions`,
         `algorithm_signer`, …). Nothing is written; the certificates are

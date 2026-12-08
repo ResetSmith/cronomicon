@@ -6630,9 +6630,9 @@ vault write ssh-&lt;agency&gt;/config/ca generate_signing_key=true key_type=ec k
                         default) or <code>rsa-sha2-512</code>, never <code>ssh-rsa</code>. If you set
                         <code>allowed_user_key_lengths</code>, allow the run's key type.
                         <code>allowed_critical_options</code> may be left unset (any) or must name
-                        <code>source-address</code>: <strong>Test signing does not ask for it</strong>, so a role
-                        that refuses it passes Test signing and then fails every certificate of a runner that has
-                        source addresses.</li>
+                        <code>source-address</code>: Test signing asks for a third certificate held to a source
+                        address, and a role that refuses the option is a finding, since every certificate of a
+                        runner with source addresses carries it.</li>
                     <li><strong>Give the agency's AppRole the sign path</strong>, and nothing else for SSH (the
                         public key needs no token):
                         <pre><code>path "ssh-&lt;agency&gt;/sign/cronomicon"      { capabilities = ["create", "update"] }
@@ -7091,7 +7091,9 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     every host with every login of its grant, in one test (one test in flight per runner; one that is
                     busy is skipped). Its answer window is 60 seconds plus 3 seconds per further host and login pair,
                     capped by the agency's maximum validity: a scope too large for it is tested in part. The test may
-                    run while the scope is still on keys. Through the API it is <code>POST
+                    run while the scope is still on keys. To test again, <strong>Test the hosts…</strong> above the
+                    scope's readiness table asks an agent of the agency that has the feature (with the CA the table
+                    shows). Through the API it is <code>POST
                         /api/v1/runners/{runnerId}/connection-tests</code> with <code>"auth": "certificate"</code>, the
                     scope, the slot and the logins.</p>
 

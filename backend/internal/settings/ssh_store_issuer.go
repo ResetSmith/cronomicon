@@ -268,17 +268,27 @@ func testStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err != nil {
 		return nil, err
 	}
+	// SC7 (found writing the manual): a runner with source addresses has every
+	// certificate asked with source-address, so a role whose
+	// allowed_critical_options leaves it out passed Test signing and then
+	// failed each of that runner's signatures. The third request asks with
+	// one (a documentation range; the certificate is thrown away).
 	for _, c := range []struct {
 		what string
 		ext  []string
-	}{{"a shell run's request (no extensions)", nil}, {"an Ansible run's request (permit-pty)", []string{sshca.ExtPermitPTY}}} {
+		opts map[string]string
+	}{
+		{"a shell run's request (no extensions)", nil, nil},
+		{"an Ansible run's request (permit-pty)", []string{sshca.ExtPermitPTY}, nil},
+		{"a request held to a runner's source addresses (source-address)", nil, map[string]string{sshca.OptSourceAddress: "192.0.2.0/24"}},
+	} {
 		_, pub, err := sshca.GeneratePerRunKey(t.PerRunKey)
 		if err != nil {
 			return nil, err
 		}
 		now := time.Now()
 		r := sshca.Request{PublicKey: pub, KeyID: "crn:issuer-test:" + agency + ":" + in.Slot, Principals: []string{in.Principal},
-			ValidBefore: now.Add(t.MaxValidity), Extensions: c.ext}
+			ValidBefore: now.Add(t.MaxValidity), Extensions: c.ext, CriticalOptions: c.opts}
 		cert, err := iss.Sign(ctx, r)
 		if err == nil {
 			err = sshca.Check(r, ca, cert.Cert, time.Now())

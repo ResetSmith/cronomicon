@@ -303,3 +303,26 @@ describe("ScopeCertificatesField — the review of SC6", () => {
     expect((screen.getByLabelText("With the key") as HTMLSelectElement).disabled).toBe(true);
   });
 });
+
+// SC7f (found writing the manual): the readiness test was API only; the
+// panel asks an agent with the feature to test the hosts with the CA shown.
+describe("ScopeCertificatesField — testing the hosts", () => {
+  it("asks an agent with the ssh-certificates feature to test the scope's hosts", async () => {
+    const certAgent: Runner = { ...agent, id: "r2", name: "agent-cert", features: ["test-connection", "ssh-certificates"] };
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] }, [agent, certAgent]);
+    POST.mockResolvedValueOnce({ data: { id: "t-1" }, error: undefined });
+    renderField();
+    fireEvent.click(await screen.findByRole("button", { name: "Test the hosts…" }));
+    const select = (await screen.findByLabelText("The agent to test with")) as HTMLSelectElement;
+    // Only the agent with the feature is offered.
+    expect([...select.options].map((o) => o.value)).toEqual(["", "r2"]);
+    fireEvent.change(select, { target: { value: "r2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    await waitFor(() => expect(POST).toHaveBeenCalled());
+    const [path, init] = POST.mock.calls[0] as unknown as [string, { params: { path: { runnerId: string } }; body: object }];
+    expect(path).toBe("/runners/{runnerId}/connection-tests");
+    expect(init.params.path.runnerId).toBe("r2");
+    expect(init.body).toEqual({ auth: "certificate", scope: "web", slot: "active" });
+    expect(await screen.findByText(/press Refresh once it has answered/)).toBeTruthy();
+  });
+});

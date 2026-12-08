@@ -133,6 +133,19 @@ export function setupAgents(scope: Scope, runners: Runner[]): Runner[] {
   );
 }
 
+/** The agents that may test the scope's hosts with a certificate: its agency's, with the feature, bound when the scope binds (SC-14). */
+export function certTestAgents(scope: Scope, runners: Runner[]): Runner[] {
+  const owner = scope.agencies?.[0]?.id ?? "";
+  const bound = (scope.boundRunners ?? []).map((b) => b.runnerId);
+  return runners.filter(
+    (r) =>
+      r.kind !== "server" &&
+      r.ownerAgency?.id === owner &&
+      (r.features ?? []).includes("ssh-certificates") &&
+      (bound.length === 0 || bound.includes(r.id ?? "")),
+  );
+}
+
 function Label({ children }: { children: ReactNode }) {
   return <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted, marginBottom: 6 }}>{children}</div>;
 }
@@ -188,6 +201,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
   );
   const runners = useGet<Runner[]>(() => api.GET("/runners"), []);
   const [action, setAction] = useState<Action | null>(null);
+  const [testing, setTesting] = useState(false);
   const [switching, setSwitching] = useState<"certificate" | "key" | null>(null);
   const [notice, setNotice] = useState<ReactNode>(null);
   const reload = () => setBump((b) => b + 1);
@@ -246,6 +260,14 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
       <div>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
           <Label>Readiness{r.caFingerprint ? ` for the ${r.slot} CA (${r.caAlgorithm})` : ""}</Label>
+          {r.caFingerprint && (
+            <Btn small onClick={() => setTesting(true)} title="Ask an agent holding a grant to log in to each host with a certificate">
+              Test the hosts…
+            </Btn>
+          )}
+          <Btn small onClick={reload}>
+            Refresh
+          </Btn>
           {hasNext && (
             <select aria-label="Readiness for which CA" value={slot} onChange={(e) => setSlot(e.target.value as "active" | "next")} style={{ ...inputStyle(), width: 160 }}>
               <option value="active">The active CA</option>
@@ -326,6 +348,18 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             setAction(null);
             setNotice(text);
             reload();
+          }}
+        />
+      )}
+      {testing && (
+        <ReadinessTestDialog
+          scopeName={scope.name ?? scope.scope ?? ""}
+          slot={slot}
+          agents={Array.isArray(runners.data) ? certTestAgents(scope, runners.data) : []}
+          onClose={() => setTesting(false)}
+          onAsked={(text) => {
+            setTesting(false);
+            setNotice(text);
           }}
         />
       )}
@@ -753,5 +787,89 @@ function SwitchDialog({
         onCancel={onClose}
       />
     </>
+  );
+}
+
+/** A certificate test of the scope's hosts by one agent (SC-14): every host, each login the runner is granted there. */
+function ReadinessTestDialog({
+  scopeName,
+  slot,
+  agents,
+  onClose,
+  onAsked,
+}: {
+  scopeName: string;
+  slot: "active" | "next";
+  agents: Runner[];
+  onClose: () => void;
+  onAsked: (text: ReactNode) => void;
+}) {
+  const [runner, setRunner] = useState(agents.length === 1 ? agents[0].id ?? "" : "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function ask() {
+    setBusy(true);
+    setErr(null);
+    const { error } = await api.POST("/runners/{runnerId}/connection-tests", {
+      params: { path: { runnerId: runner }, header: csrfHeader },
+      body: { auth: "certificate", scope: scopeName, slot },
+    });
+    setBusy(false);
+    if (error) {
+      setErr(errMsg(error));
+      return;
+    }
+    onAsked(
+      <Para tone="success">
+        Asked. The agent hears of it on its next poll, up to a minute away; press Refresh once it has answered.
+      </Para>,
+    );
+  }
+
+  return (
+    <Modal
+      title={`Test the hosts of ${scopeName} with the ${slot} CA`}
+      onClose={onClose}
+      footer={
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {err && <Para tone="danger">{err}</Para>}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <Btn onClick={onClose} disabled={busy}>
+              Cancel
+            </Btn>
+            <Btn primary onClick={ask} disabled={busy || !runner}>
+              {busy ? "Asking…" : "Test"}
+            </Btn>
+          </div>
+        </div>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <Para>
+          The agent logs in to each host of the scope with a certificate the {slot} CA signs, for each login it is granted here,
+          and runs nothing. What it finds is the readiness table.
+        </Para>
+        {agents.length === 0 ? (
+          <Para tone="warning">
+            No agent of the scope's agency declares the ssh-certificates feature{" "}
+            {"(a 2.5.8 agent does)"}, or none the scope is bound to: upgrade one, and give it a grant on Runners.
+          </Para>
+        ) : (
+          <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
+            The agent
+            <select aria-label="The agent to test with" value={runner} onChange={(e) => setRunner(e.target.value)} style={{ ...inputStyle(), maxWidth: 320 }}>
+              <option value="">Choose an agent…</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <Para tone="muted">An agent with no grant on the scope is refused, saying so.</Para>
+      </div>
+    </Modal>
   );
 }

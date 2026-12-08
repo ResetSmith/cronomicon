@@ -5812,7 +5812,9 @@ export interface paths {
          *     `acknowledgement_required`): a backup and the KEK together sign as the
          *     agency. An agency's first issuer is 409 `ssh_certificates_off` while
          *     the installation has certificates off (SC-18); a slot that has an
-         *     issuer is 409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-created`.
+         *     issuer is 409 `ssh_issuer_slot_taken`; an installation with no KEK is
+         *     409 `kek_not_configured` (the key could not be sealed). Logged as
+         *     `ssh-ca-created`.
          *     `configureApp` on the agency. CSRF required.
          */
         post: operations["createBuiltinSSHCA"];
@@ -5835,9 +5837,11 @@ export interface paths {
          * Test signing with a Vault / OpenBao SSH engine (v2.5.8)
          * @description Needs the agency's own HashiCorp Vault / OpenBao connection (422
          *     `issuer_needs_own_vault` otherwise, O7, O8). Reads the mount's CA
-         *     public key and signs twice for `principal` for the agency's maximum
-         *     validity: a shell run's request (no extensions) and an Ansible run's
-         *     (`permit-pty`). Every refusal, and every answer wider than asked, is a
+         *     public key and signs three times for `principal` for the agency's
+         *     maximum validity: a shell run's request (no extensions), an Ansible
+         *     run's (`permit-pty`), and one held to a source address
+         *     (`source-address`, as a runner with source addresses asks; v2.5.8).
+         *     Every refusal, and every answer wider than asked, is a
          *     finding in words with its fix (`max_ttl`, `allow_user_key_ids`,
          *     `allowed_users`, `allowed_extensions`, `default_extensions`,
          *     `algorithm_signer`, …). Nothing is written; the certificates are

@@ -100,15 +100,16 @@ func TestSC2_TestSigningPassesAGoodRole(t *testing.T) {
 	if res.Algorithm != sshca.AlgEd25519 || res.PerRunKey != sshca.KeyEd25519 || !strings.HasPrefix(res.Fingerprint, "SHA256:") {
 		t.Errorf("result %+v", res)
 	}
-	// Two signatures: a shell run's and an Ansible run's (SC-10).
+	// Three signatures: a shell run's and an Ansible run's (SC-10), and one
+	// held to a source address (SC7f).
 	signs := 0
 	for _, c := range f.store.Calls() {
 		if c == "POST /v1/ssh-a/sign/cronomicon" {
 			signs++
 		}
 	}
-	if signs != 2 {
-		t.Errorf("%d signatures asked, want 2: %v", signs, f.store.Calls())
+	if signs != 3 {
+		t.Errorf("%d signatures asked, want 3: %v", signs, f.store.Calls())
 	}
 }
 
@@ -672,5 +673,25 @@ func TestSC5g_TheKeptMaximumOnTheStorePath(t *testing.T) {
 	_ = f.pool.QueryRowContext(f.ctx, `SELECT ssh_max_validity_kept FROM agencies WHERE id = 'ag-a'`).Scan(&kept)
 	if kept.Valid {
 		t.Errorf("the kept value was not cleared: %v", kept)
+	}
+}
+
+// 2.5.8 SC7f (found writing the manual): a role whose allowed_critical_options
+// leaves out source-address would fail every signature for a runner with
+// source addresses; Test signing asks with one, and says so.
+func TestSC7_TestSigningAsksWithASourceAddress(t *testing.T) {
+	f := newStoreFix(t)
+	f.store.SetMount("ssh-noaddr", &fakessh.Mount{CA: edCA(t), Roles: map[string]fakessh.Role{"cronomicon": func() fakessh.Role {
+		r := fakessh.GoodRole("deploy")
+		r.AllowedCriticalOpts = []string{"force-command"}
+		return r
+	}()}})
+	res := f.test(t, storeIn(sshca.SlotActive, "ssh-noaddr"))
+	if res.OK || !strings.Contains(strings.Join(res.Findings, "\n"), "Add source-address to the role's allowed_critical_options") {
+		t.Errorf("a role refusing source-address: %+v", res)
+	}
+	// The recipe's role passes.
+	if res := f.test(t, storeIn(sshca.SlotActive, "ssh-a")); !res.OK {
+		t.Errorf("a good role: %+v", res.Findings)
 	}
 }
