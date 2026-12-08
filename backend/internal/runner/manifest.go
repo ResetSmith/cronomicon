@@ -322,9 +322,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			if certScope {
 				mt.Auth, mt.AuthKeyEnvVar = "certificate", ""
 				if strings.TrimSpace(t.Via) != "" && mt.ResolveErr == "" {
-					mt.ResolveErr = fmt.Sprintf("host %s is reached through the bastion %s, which is never offered a certificate "+
-						"(bastions are removed in 2.6.0): move the host to a scope that logs in with keys, or place an agent inside its network",
-						t.Name, t.Via)
+					mt.ResolveErr = certificateBastionReason(t.Name, t.Via)
 				}
 			}
 			targets = append(targets, mt)
@@ -691,6 +689,14 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 // reference is warned and skipped here — runner key-MATERIAL delivery (D8) is a
 // follow-up, mirroring the SSH executor's remote-key deferral. Fails closed on the
 // first out-of-scope / missing / un-revealable binding.
+// certificateBastionReason is why a host of a certificate scope behind a
+// bastion is not reached (SC-22 b): the run's and the connection test's words.
+func certificateBastionReason(host, via string) string {
+	return fmt.Sprintf("host %s is reached through the bastion %s, which is never offered a certificate "+
+		"(bastions are removed in 2.6.0): move the host to a scope that logs in with keys, or place an agent inside its network",
+		host, via)
+}
+
 func sshAuthOf(certScope bool) string {
 	if certScope {
 		return "certificate"

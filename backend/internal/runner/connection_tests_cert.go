@@ -1,0 +1,645 @@
+package runner
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/ResetSmith/cronomicon/internal/auth"
+	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/runnerproto"
+	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/sshca"
+)
+
+// Certificate connection tests (2.5.8 SC-14): an agent logs in to every host
+// of a scope with a certificate the agency's issuer signs for the test, for
+// each login the runner is granted on the scope. It may run on a scope still
+// set to keys (that is how the readiness test runs before the switch, SC-19)
+// and names the slot it tests ("next" for SC-16's test of the next CA).
+//
+//	POST …/runners/{id}/connection-tests                       a person asks, auth "certificate" (queued)
+//	poll                                                       hands the agent the id (delivered)
+//	GET  …/runners/{id}/connection-tests/{testId}/material     the agent: hosts, logins, key type (handed)
+//	POST …/runners/{id}/connection-tests/{testId}/ssh-certificate  the agent's per-run key, signed once
+//	POST …/runners/{id}/connection-tests/{testId}/result       a result per host and login
+//
+// Nothing secret leaves the server (the per-run key is the agent's, made in
+// memory, and a certificate is not a secret), so neither the injection kill
+// switch nor the runner's allow_secret_injection gates a certificate test, as
+// the claim's disarmed form lets certificate runs through. The runner must
+// declare test-connection and ssh-certificates (FX-7: the screen disables the
+// action with the reason). The logins are the runner's grants on the scope,
+// narrowed to those asked for, and judged again at the handover and at the
+// signature (revoke is "stop signing"). A host behind a bastion, or one that
+// does not resolve, is not handed over: the server records its answer.
+
+// certTestPerHost is how much a certificate test's answer window grows per
+// host beyond the first (one test covers the whole scope).
+const certTestPerHost = 3 * time.Second
+
+// certTestWindow is a certificate test's answer window for n hosts: a key
+// test's for one, longer for a batch, never past the agency's maximum
+// validity (the certificate lasts the window).
+func certTestWindow(n int, maxValidity time.Duration) int {
+	w := runnerproto.ConnectionTestTimeout
+	if n > 1 {
+		w += time.Duration(n-1) * certTestPerHost
+	}
+	if maxValidity > 0 && w > maxValidity {
+		w = maxValidity
+	}
+	return int(w / time.Second)
+}
+
+// certTestScopeID is the id of the agency's scope of that name, "" for none.
+func certTestScopeID(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, owner, scope string) (string, error) {
+	var id string
+	err := q.QueryRowContext(ctx, `SELECT id FROM scopes WHERE name = ? AND owner_agency = ?`, scope, owner).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// intersectLogins keeps the logins that are granted, in order, each once.
+func intersectLogins(asked, granted []string) []string {
+	var out []string
+	for _, l := range asked {
+		if slices.Contains(granted, l) && !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (s *Service) requestCertificateTest(w http.ResponseWriter, r *http.Request, idn auth.Identity, runnerID string, req connectionTestRequest) {
+	ctx := r.Context()
+	if req.CredentialID != "" || req.Host != "" || req.User != "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+			"a certificate test names a scope, a slot and logins, never a key, a host or a user")
+		return
+	}
+	if req.Scope == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "scope is required")
+		return
+	}
+	slot := req.Slot
+	if slot == "" {
+		slot = sshca.SlotActive
+	}
+	if slot != sshca.SlotActive && slot != sshca.SlotNext {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "slot is active or next")
+		return
+	}
+
+	var name, owner, features string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT name, COALESCE(owner_agency, ''), features FROM runners WHERE id = ?`, runnerID).
+		Scan(&name, &owner, &features); err != nil {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "runner not found")
+		return
+	}
+	if !hasFeature(features, runnerproto.FeatureTestConnection) || !hasFeature(features, runnerproto.FeatureSSHCertificates) {
+		httpx.Fail(w, http.StatusConflict, "runner_feature_missing",
+			"this runner's agent cannot test a connection with a certificate: upgrade it to this server's version (the Runners view builds the upgrade command)")
+		return
+	}
+	scopeID, err := certTestScopeID(ctx, s.db, owner, req.Scope)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if scopeID == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "unknown_scope", "no scope of this runner's agency is named "+req.Scope)
+		return
+	}
+	hosts, err := execspec.ScopeHosts(ctx, s.db, owner, req.Scope)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if len(hosts) == 0 {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "scope_lists_no_hosts",
+			"the scope "+req.Scope+" lists no hosts, so there is nothing to test")
+		return
+	}
+	caFP, _, err := settings.SSHSlotCA(ctx, s.db, owner, slot)
+	if errors.Is(err, settings.ErrNoSSHIssuer) {
+		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer",
+			"the agency has no SSH certificate issuer in the "+slot+" slot")
+		return
+	}
+	if err != nil {
+		httpx.Fail(w, http.StatusBadGateway, "issuer_failed", "the agency's SSH certificate issuer cannot be read: "+err.Error())
+		return
+	}
+
+	granted, err := execspec.ScopeCertLogins(ctx, s.db, runnerID, scopeID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	logins := granted
+	if len(req.Logins) > 0 {
+		for _, l := range req.Logins {
+			if !slices.Contains(granted, l) {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "login_not_granted",
+					fmt.Sprintf("runner %s is not granted the login %q on the scope %s", name, l, req.Scope))
+				return
+			}
+		}
+		logins = intersectLogins(req.Logins, granted)
+	}
+	if len(logins) == 0 {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "no_certificate_grant",
+			fmt.Sprintf("runner %s holds no certificate grant for the scope %s: grant it a login first", name, req.Scope))
+		return
+	}
+	maxValidity, err := settings.AgencySSHMaxValidity(ctx, s.db, owner)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	loginsJSON, _ := json.Marshal(logins)
+
+	if err := s.expireTests(ctx, runnerID); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	testID := db.NewID()
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO runner_tests (id, runner_id, runner_name, owner_agency, auth, scope, issuer_slot, ca_fingerprint,
+		                          login_names, answer_window_seconds, actor_relation, status, requested_by, requested_at)
+		SELECT ?, ?, ?, ?, 'certificate', ?, ?, ?, ?, ?, ?, 'queued', ?, ?
+		 WHERE NOT EXISTS (SELECT 1 FROM runner_tests WHERE runner_id = ? AND status IN ('queued', 'delivered', 'handed'))`,
+		testID, runnerID, name, owner, req.Scope, slot, caFP, string(loginsJSON), certTestWindow(len(hosts), maxValidity),
+		idn.RelationTo(owner), idn.Email, now(), runnerID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpx.Fail(w, http.StatusConflict, "test_in_flight", "this runner is already testing a connection; wait for its answer")
+		return
+	}
+	t, err := s.readTest(ctx, runnerID, testID)
+	if err != nil || t == nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	httpx.JSON(w, http.StatusAccepted, t)
+}
+
+// handCertificateTest hands a delivered certificate test to its agent: the
+// hosts it is to try, the logins, the per-run key's type. Judged again here:
+// the scope, the slot's CA (a test is of the CA it was asked for) and the
+// logins (narrowed to the runner's grants now).
+func (s *Service) handCertificateTest(w http.ResponseWriter, r *http.Request, runnerID, testID, owner, scope string) {
+	ctx := r.Context()
+	refuse := func(code, why string) {
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND status = 'delivered'`,
+			why, now(), testID); err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		httpx.Fail(w, http.StatusConflict, code, why)
+	}
+	var slot, caFP, loginsJSON string
+	var window int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT issuer_slot, ca_fingerprint, login_names, answer_window_seconds FROM runner_tests WHERE id = ?`, testID).
+		Scan(&slot, &caFP, &loginsJSON, &window); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	scopeID, err := certTestScopeID(ctx, s.db, owner, scope)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if scopeID == "" {
+		refuse("unknown_scope", "the scope "+scope+" is no longer this runner's agency's")
+		return
+	}
+	fp, keyType, err := settings.SSHSlotCA(ctx, s.db, owner, slot)
+	switch {
+	case errors.Is(err, settings.ErrNoSSHIssuer):
+		refuse("no_ssh_issuer", "the agency no longer has an SSH certificate issuer in the "+slot+" slot")
+		return
+	case err != nil:
+		refuse("issuer_failed", "the agency's SSH certificate issuer cannot be read: "+err.Error())
+		return
+	case fp != caFP:
+		refuse("ssh_ca_changed", "the "+slot+" slot's CA changed after the test was asked: ask again to test the new one")
+		return
+	}
+	var asked []string
+	_ = json.Unmarshal([]byte(loginsJSON), &asked)
+	granted, err := execspec.ScopeCertLogins(ctx, s.db, runnerID, scopeID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	logins := intersectLogins(asked, granted)
+	if len(logins) == 0 {
+		refuse("no_certificate_grant", "this runner no longer holds a certificate grant for any of the test's logins on "+scope)
+		return
+	}
+	targets, err := execspec.ResolveTargets(ctx, s.db, owner, scope, "", nil)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	type answered struct{ host, why string }
+	var handed []runnerproto.ManifestTarget
+	var names []string
+	var server []answered
+	for _, t := range targets {
+		switch {
+		case t.ResolveErr != "":
+			server = append(server, answered{t.Name, t.ResolveErr})
+		case strings.TrimSpace(t.Via) != "":
+			server = append(server, answered{t.Name, certificateBastionReason(t.Name, t.Via)})
+		default:
+			handed = append(handed, runnerproto.ManifestTarget{Name: t.Name, Address: t.Address, Port: t.Port, Auth: "certificate"})
+			names = append(names, t.Name)
+		}
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	loginsOut, _ := json.Marshal(logins)
+	hostsOut, _ := json.Marshal(names)
+	if hostsOut == nil || string(hostsOut) == "null" {
+		hostsOut = []byte("[]")
+	}
+	ts := now()
+	res, err := tx.ExecContext(ctx, `
+		UPDATE runner_tests SET status = 'handed', handed_at = ?, login_names = ?, hosts_json = ?
+		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND `+inWindowSQL,
+		ts, string(loginsOut), string(hostsOut), testID, runnerID, ts)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		httpx.Fail(w, http.StatusConflict, "test_not_available",
+			"this connection test is not waiting for its material: it was handed over already, has timed out, or is not this runner's")
+		return
+	}
+	for _, a := range server {
+		for _, l := range logins {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO runner_test_hosts (test_id, host, login, runner_id, result, detail, at)
+				VALUES (?, ?, ?, ?, 'refused', ?, ?)`, testID, a.host, l, runnerID, a.why, ts); err != nil {
+				httpx.Fail500(w, s.log, "db_error", err)
+				return
+			}
+		}
+	}
+	if len(handed) == 0 {
+		// Nothing for the agent to try: the test ends here, with the server's
+		// answer for every host.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE runner_tests SET status = 'failed', finished_at = ?,
+			       detail = 'no host of the scope can be reached with a certificate'
+			 WHERE id = ?`, ts, testID); err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		httpx.Fail(w, http.StatusConflict, "no_host_to_test", "no host of the scope "+scope+" can be reached with a certificate")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, runnerproto.ConnectionTestMaterial{
+		TestID:              testID,
+		Auth:                runnerproto.TestAuthCertificate,
+		Targets:             handed,
+		Logins:              logins,
+		KeyType:             keyType,
+		AnswerWindowSeconds: window,
+	})
+}
+
+// HandleConnectionTestCertificate signs a certificate test's per-run key,
+// once, for the test's logins the runner is still granted, lasting to the end
+// of the test's answer window.
+// POST /api/v1/runners/{id}/connection-tests/{testId}/ssh-certificate
+func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	runnerID, testID := r.PathValue("id"), r.PathValue("testId")
+	if caller, ok := auth.RunnerIDFrom(ctx); !ok || caller != runnerID {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "runner not found")
+		return
+	}
+	var owner, scope, slot, caFP, loginsJSON, deliveredAt, runnerName string
+	var window int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT owner_agency, scope, issuer_slot, ca_fingerprint, login_names, delivered_at, answer_window_seconds, runner_name
+		  FROM runner_tests
+		 WHERE id = ? AND runner_id = ? AND auth = 'certificate' AND status = 'handed' AND cert_issued_at IS NULL
+		   AND `+inWindowSQL, testID, runnerID, now()).
+		Scan(&owner, &scope, &slot, &caFP, &loginsJSON, &deliveredAt, &window, &runnerName)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusConflict, "test_not_available",
+			"this connection test is not waiting for a certificate: it was signed one already, has timed out, or is not this runner's")
+		return
+	}
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	var in runnerproto.RunCertificateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid request body")
+		return
+	}
+	pub, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(in.PublicKey)))
+	if err != nil || len(strings.TrimSpace(string(rest))) > 0 {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "publicKey is not one public key in the authorized_keys form")
+		return
+	}
+	if _, isCert := pub.(*ssh.Certificate); isCert {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "publicKey is a certificate, not a public key")
+		return
+	}
+
+	// closeTest ends the test refused with why, if it is still waiting.
+	closeTest := func(why string) {
+		if _, err := s.db.ExecContext(context.WithoutCancel(ctx),
+			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND status = 'handed'`,
+			why, now(), testID); err != nil {
+			s.log.Error("connection test: close it", "test_id", testID, "error", err)
+		}
+	}
+	fp, wanted, err := settings.SSHSlotCA(ctx, s.db, owner, slot)
+	switch {
+	case errors.Is(err, settings.ErrNoSSHIssuer):
+		closeTest("the agency no longer has an SSH certificate issuer in the " + slot + " slot")
+		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer", "the agency no longer has an SSH certificate issuer in the "+slot+" slot")
+		return
+	case err != nil:
+		httpx.Fail(w, http.StatusBadGateway, "issuer_failed", "the agency's SSH certificate issuer cannot be read: "+err.Error())
+		return
+	case fp != caFP:
+		closeTest("the " + slot + " slot's CA changed during the test")
+		httpx.Fail(w, http.StatusConflict, "ssh_ca_changed", "the "+slot+" slot's CA changed during the test: ask again to test the new one")
+		return
+	}
+	if got := sshca.KeyTypeOf(pub); got != wanted {
+		httpx.JSON(w, http.StatusUnprocessableEntity, runnerproto.WrongKeyTypeResponse{
+			Code:    "wrong_key_type",
+			Message: fmt.Sprintf("the %s slot's CA signs %s per-run keys; make a key of that type and ask again", slot, wanted),
+			KeyType: wanted,
+		})
+		return
+	}
+	scopeID, err := certTestScopeID(ctx, s.db, owner, scope)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	var asked []string
+	_ = json.Unmarshal([]byte(loginsJSON), &asked)
+	var logins []string
+	if scopeID != "" {
+		granted, err := execspec.ScopeCertLogins(ctx, s.db, runnerID, scopeID)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		logins = intersectLogins(asked, granted)
+	}
+	if len(logins) == 0 {
+		closeTest("this runner no longer holds a certificate grant for any of the test's logins on " + scope)
+		httpx.Fail(w, http.StatusForbidden, "no_certificate_grant",
+			"this runner no longer holds a certificate grant for any of the test's logins on "+scope)
+		return
+	}
+	delivered, err := time.Parse(time.RFC3339, deliveredAt)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	validBefore := delivered.Add(time.Duration(window) * time.Second)
+
+	// One certificate per test: claimed before the signature, so two requests
+	// cannot both be signed.
+	claim, err := s.db.ExecContext(ctx, `
+		UPDATE runner_tests SET cert_issued_at = ? WHERE id = ? AND status = 'handed' AND cert_issued_at IS NULL`, now(), testID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if n, _ := claim.RowsAffected(); n != 1 {
+		httpx.Fail(w, http.StatusConflict, "test_not_available", "this connection test was signed its certificate already")
+		return
+	}
+	sources, err := settings.RunnerCertSourceAddresses(ctx, s.db, runnerID)
+	if err != nil {
+		closeTest("the runner's source addresses could not be read")
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	var opts map[string]string
+	if len(sources) > 0 {
+		opts = map[string]string{sshca.OptSourceAddress: strings.Join(sources, ",")}
+	}
+	cert, _, err := settings.IssueSSHCertificate(ctx, s.db, s.cfg, owner, slot, sshca.Request{
+		PublicKey:       pub,
+		KeyID:           "crn:test:" + testID + ":" + runnerID,
+		Principals:      logins,
+		ValidBefore:     validBefore,
+		CriticalOptions: opts,
+	}, settings.SSHIssuanceFor{
+		Purpose: settings.SSHIssuanceTest, TestID: testID, RunnerID: runnerID, RunnerName: runnerName,
+		ScopeID: scopeID, ScopeName: scope,
+	})
+	if err != nil {
+		closeTest("the agency's SSH certificate issuer did not sign: " + err.Error())
+		s.failRunCertificate(w, "test:"+testID, err)
+		return
+	}
+	// As a run's: a grant removed while the store signed is seen here.
+	// And the runner and its test: a deregister deletes the runner, and grants
+	// outlive it (the review of SC3e, finding 1, as for a run).
+	still, err := execspec.ScopeCertLogins(ctx, s.db, runnerID, scopeID)
+	alive := false
+	if err == nil {
+		err = s.db.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM runners WHERE id = ?)
+			   AND EXISTS (SELECT 1 FROM runner_tests WHERE id = ? AND status = 'handed')`, runnerID, testID).Scan(&alive)
+	}
+	if err != nil || !alive || len(intersectLogins(cert.Cert.ValidPrincipals, still)) != len(cert.Cert.ValidPrincipals) {
+		why := notHandedOut + "(the runner's grant, the runner or its test went while it was signed)"
+		if err != nil {
+			why = notHandedOut + "(its grant could not be read again)"
+		}
+		if rerr := settings.RevokeSSHIssuance(context.WithoutCancel(ctx), s.db, cert.Cert.KeyId, cert.Cert.Serial, why); rerr != nil {
+			s.log.Error("connection test: revoke one not handed out", "test_id", testID, "error", rerr)
+		}
+		closeTest("the runner's certificate grant was removed while the certificate was signed")
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		httpx.Fail(w, http.StatusForbidden, "no_certificate_grant",
+			"this runner's certificate grant was removed while the certificate was signed; it is revoked")
+		return
+	}
+	c := cert.Cert
+	httpx.JSON(w, http.StatusOK, runnerproto.RunCertificateResponse{
+		Certificate: cert.AuthorizedLine(),
+		KeyID:       c.KeyId,
+		Serial:      strconv.FormatUint(c.Serial, 10),
+		Principals:  c.ValidPrincipals,
+		ValidAfter:  time.Unix(int64(c.ValidAfter), 0).UTC().Format(time.RFC3339),
+		ValidBefore: time.Unix(int64(c.ValidBefore), 0).UTC().Format(time.RFC3339),
+		Purpose:     settings.SSHIssuanceTest,
+	})
+}
+
+// takeCertificateTestResult takes an agent's answers for a certificate test:
+// one per host and login it was handed, none other. A pair it does not answer
+// is recorded timed_out; an answer with no hosts and a Result is that Result
+// for every pair (the agent could try none). The test is connected when every
+// pair, the server's own answers included, connected, and failed otherwise.
+func (s *Service) takeCertificateTestResult(w http.ResponseWriter, r *http.Request, runnerID, testID string, res runnerproto.ConnectionTestResult) {
+	ctx := r.Context()
+	var hostsJSON, loginsJSON sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+		SELECT hosts_json, login_names FROM runner_tests
+		 WHERE id = ? AND runner_id = ? AND auth = 'certificate' AND status = 'handed' AND `+inWindowSQL,
+		testID, runnerID, now()).Scan(&hostsJSON, &loginsJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusConflict, "test_closed", "this connection test is not waiting for an answer (answered already, or timed out)")
+		return
+	}
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	var hosts, logins []string
+	_ = json.Unmarshal([]byte(hostsJSON.String), &hosts)
+	_ = json.Unmarshal([]byte(loginsJSON.String), &logins)
+	clip := func(d string) any {
+		d = strings.ToValidUTF8(d, "")
+		if utf8.RuneCountInString(d) > maxTestDetail {
+			d = string([]rune(d)[:maxTestDetail])
+		}
+		if d == "" {
+			return nil
+		}
+		return d
+	}
+	type pair struct{ host, login string }
+	answers := map[pair]runnerproto.ConnectionTestHostResult{}
+	if len(res.Hosts) == 0 && res.Result != "" {
+		if !agentAnswers[res.Result] {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+				"result must be connected, host_key_untrusted, auth_refused, unreachable or timed_out")
+			return
+		}
+		for _, h := range hosts {
+			for _, l := range logins {
+				answers[pair{h, l}] = runnerproto.ConnectionTestHostResult{Host: h, Login: l, Result: res.Result, Detail: res.Detail}
+			}
+		}
+	}
+	for _, a := range res.Hosts {
+		p := pair{a.Host, a.Login}
+		switch {
+		case !slices.Contains(hosts, a.Host) || !slices.Contains(logins, a.Login):
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+				fmt.Sprintf("the test did not hand over host %q with login %q", a.Host, a.Login))
+			return
+		case !agentAnswers[a.Result]:
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+				"result must be connected, host_key_untrusted, auth_refused, unreachable or timed_out")
+			return
+		}
+		if _, dup := answers[p]; dup {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+				fmt.Sprintf("host %q with login %q is answered twice", a.Host, a.Login))
+			return
+		}
+		answers[p] = a
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	ts := now()
+	for _, h := range hosts {
+		for _, l := range logins {
+			a, ok := answers[pair{h, l}]
+			if !ok {
+				a = runnerproto.ConnectionTestHostResult{Result: runnerproto.TestTimedOut, Detail: "the runner did not report it"}
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO runner_test_hosts (test_id, host, login, runner_id, result, detail, at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`, testID, h, l, runnerID, a.Result, clip(a.Detail), ts); err != nil {
+				httpx.Fail500(w, s.log, "db_error", err)
+				return
+			}
+		}
+	}
+	var total, ok int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(result = 'connected'), 0) FROM runner_test_hosts WHERE test_id = ?`, testID).
+		Scan(&total, &ok); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	status := runnerproto.TestConnected
+	if ok != total || total == 0 {
+		status = runnerproto.TestFailed
+	}
+	out, err := tx.ExecContext(ctx, `
+		UPDATE runner_tests SET status = ?, detail = ?, finished_at = ?
+		 WHERE id = ? AND runner_id = ? AND status = 'handed'`,
+		status, fmt.Sprintf("%d of %d host and login pairs connected", ok, total), ts, testID, runnerID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if n, _ := out.RowsAffected(); n != 1 {
+		httpx.Fail(w, http.StatusConflict, "test_closed", "this connection test is not waiting for an answer (answered already, or timed out)")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -416,15 +416,23 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 		}
 		return sshca.Certificate{}, sl, err
 	}
-	cert, err := iss.Sign(ctx, r)
-	if err != nil {
-		return fail(err)
-	}
 	// Judged against the CA the slot RECORDS, never the one the issuer
-	// reports: a store's CA can be replaced under Cronomicon (SC-6).
+	// reports: a store's CA can be replaced under Cronomicon (SC-6). Read
+	// before the signature, so the per-run key's type is held to the CA that
+	// signs (SC-13): a caller that read the type, then a promote, would get
+	// a certificate its hosts refuse (the review of SC3e, finding 5).
 	recorded, err := recordedSSHCA(ctx, database, sl)
 	if err != nil {
 		return fail(fmt.Errorf("%w: %w", sshca.ErrIssuerUnusable, err))
+	}
+	if alg, aerr := sshca.AlgorithmOf(recorded); aerr == nil {
+		if wanted, kerr := sshca.PerRunKeyType(alg); kerr == nil && sshca.KeyTypeOf(r.PublicKey) != wanted {
+			return sshca.Certificate{}, sl, fmt.Errorf("%w: the CA signs %s per-run keys", sshca.ErrInvalidRequest, wanted)
+		}
+	}
+	cert, err := iss.Sign(ctx, r)
+	if err != nil {
+		return fail(err)
 	}
 	if err := sshca.Check(r, recorded, cert.Cert, time.Now()); err != nil {
 		return fail(err)
@@ -554,21 +562,33 @@ func CheckSSHIssuers(ctx context.Context, database *sql.DB) error {
 // (SC-13): read from the CA the slot RECORDS, as SC-6 judges a certificate.
 // ErrNoSSHIssuer when the slot is empty.
 func SSHPerRunKeyType(ctx context.Context, database *sql.DB, agency, slot string) (string, error) {
+	_, keyType, err := SSHSlotCA(ctx, database, agency, slot)
+	return keyType, err
+}
+
+// SSHSlotCA is the fingerprint of the CA an agency's slot records, and the
+// per-run key type it signs (SC-13, SC-14: a connection test records the one
+// and hands the other). ErrNoSSHIssuer when the slot is empty.
+func SSHSlotCA(ctx context.Context, database *sql.DB, agency, slot string) (fingerprint, keyType string, err error) {
 	sl, err := scanSSHIssuerSlot(database.QueryRowContext(ctx,
 		`SELECT `+sshIssuerColumns+` FROM agency_ssh_issuers WHERE agency_id = ? AND slot = ?`, agency, slot))
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNoSSHIssuer
+		return "", "", ErrNoSSHIssuer
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	ca, err := recordedSSHCA(ctx, database, &sl)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	alg, err := sshca.AlgorithmOf(ca)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return sshca.PerRunKeyType(alg)
+	keyType, err = sshca.PerRunKeyType(alg)
+	if err != nil {
+		return "", "", err
+	}
+	return ssh.FingerprintSHA256(ca), keyType, nil
 }

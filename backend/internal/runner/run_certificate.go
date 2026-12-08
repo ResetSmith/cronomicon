@@ -44,6 +44,21 @@ import (
 // Not yet: a setup run (SC-19, SC5) gets no certificate; runs.setup_action
 // does not exist before SC5, which adds that refusal here.
 
+// runCertificateGrace is added to a run's timeout for its certificate: the
+// agent's own timeout starts when it executes, after the claim, the manifest
+// and any checkout (the review of SC3e, finding 4). Still capped by the
+// agency's maximum validity.
+const runCertificateGrace = 2 * time.Minute
+
+// notHandedOut begins the revoked_by of a certificate signed and then not
+// handed out (its grant or its run went while it was signed): it is not
+// evidence that a run had a certificate (the review of SC3e, finding 2).
+const notHandedOut = "system: not handed out "
+
+// testHookAfterRunCertificateSigned runs between the signature and the
+// re-check, in tests only.
+var testHookAfterRunCertificateSigned func()
+
 // runCertificateNoJob is the key id's last field for a run that records no
 // job uid (a run from before R2 still running is not possible, but the key id
 // must never be empty, question 259).
@@ -166,7 +181,8 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validity: to the run's timeout (from its start), else as long as the
+	// Validity: to the run's timeout (from its start, with runCertificateGrace
+	// for the agent's own clock, which starts later), else as long as the
 	// agency allows (IssueSSHCertificate caps it either way).
 	now := time.Now()
 	validBefore := now.Add(settings.MaxSSHMaxValidity)
@@ -174,11 +190,14 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	} else if secs > 0 {
+		// An unreadable start fails closed: read as now, every renewal would
+		// slide a whole timeout (the review of SC3e, finding 3).
 		started, perr := time.Parse(time.RFC3339, startedAt.String)
 		if perr != nil {
-			started = now
+			httpx.Fail500(w, s.log, "db_error", fmt.Errorf("the run's start %q: %w", startedAt.String, perr))
+			return
 		}
-		validBefore = started.Add(time.Duration(secs) * time.Second)
+		validBefore = started.Add(time.Duration(secs)*time.Second + runCertificateGrace)
 		if !validBefore.After(now) {
 			httpx.Fail(w, http.StatusConflict, "run_past_timeout",
 				"this run has passed its timeout: no certificate is signed for it")
@@ -227,19 +246,37 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 	// out stamped the certificates the ledger held then, and this one was not
 	// among them. Judged again now that it is recorded, so either the removal
 	// saw it or this sees the removal (SC-15).
+	// The run is read again too: a deregister ends the runner's runs in the
+	// transaction that deletes it, and grants outlive their runner (the
+	// review of SC3e, finding 1).
+	if testHookAfterRunCertificateSigned != nil {
+		testHookAfterRunCertificateSigned()
+	}
 	still, err := execspec.RunCertGrants(ctx, s.db, traceID, callerRunnerID)
-	if err != nil || !coversAll(still, cert.Cert.ValidPrincipals) {
+	stillRuns := false
+	if err == nil {
+		err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) > 0 FROM runs WHERE id = ? AND status = 'running' AND runner_id = ?`,
+			traceID, callerRunnerID).Scan(&stillRuns)
+	}
+	if err != nil || !stillRuns || !coversAll(still, cert.Cert.ValidPrincipals) {
 		// Not handed out: stamped revoked, so the ledger does not show a
-		// certificate in force that nobody holds (fails closed on a read error).
-		why := "system: the runner's grant was removed while it was signed"
+		// certificate in force that nobody holds (fails closed on a read
+		// error). The words begin notHandedOut, which runHadCertificate
+		// does not count as a run's earlier certificate.
+		why := notHandedOut + "(the runner's grant was removed, or its run ended, while it was signed)"
 		if err != nil {
-			why = "system: not handed out (its grant could not be read again)"
+			why = notHandedOut + "(its grant could not be read again)"
 		}
 		if rerr := settings.RevokeSSHIssuance(context.WithoutCancel(ctx), s.db, cert.Cert.KeyId, cert.Cert.Serial, why); rerr != nil {
 			s.log.Error("run certificate: revoke one not handed out", "trace_id", traceID, "error", rerr)
 		}
 		if err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if !stillRuns {
+			httpx.Fail(w, http.StatusConflict, "run_not_running",
+				"the run ended, or its runner was deregistered, while the certificate was signed; it is revoked")
 			return
 		}
 		httpx.Fail(w, http.StatusForbidden, "no_certificate_grant",
@@ -280,7 +317,8 @@ func (s *Service) runHadCertificate(ctx context.Context, traceID, runnerID strin
 	var n int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM ssh_cert_issuances
-		 WHERE trace_id = ? AND runner_id = ? AND purpose IN ('run', 'renewal')`, traceID, runnerID).Scan(&n)
+		 WHERE trace_id = ? AND runner_id = ? AND purpose IN ('run', 'renewal')
+		   AND COALESCE(revoked_by, '') NOT LIKE ? || '%'`, traceID, runnerID, notHandedOut).Scan(&n)
 	return n > 0, err
 }
 

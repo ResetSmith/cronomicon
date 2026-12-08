@@ -62,11 +62,10 @@ var agentAnswers = map[string]bool{
 // maxTestDetail bounds an agent's detail.
 const maxTestDetail = 500
 
-// testCutoff is the delivered_at before which a test the agent heard of is
-// timed out (runnerproto.ConnectionTestTimeout, counted from delivery).
-func testCutoff() string {
-	return time.Now().UTC().Add(-runnerproto.ConnectionTestTimeout).Format(time.RFC3339)
-}
+// inWindowSQL: the test was told to its agent within its own answer window
+// (runner_tests.answer_window_seconds: runnerproto.ConnectionTestTimeout for a
+// key test, more for a certificate test's batch, 2.5.8 SC-14). Binds now().
+const inWindowSQL = `julianday(delivered_at) >= julianday(?) - answer_window_seconds / 86400.0`
 
 // queueCutoff is the requested_at before which a test no poll picked up is
 // timed out (runnerproto.ConnectionTestQueueTimeout).
@@ -85,37 +84,60 @@ func (s *Service) expireTests(ctx context.Context, runnerID string) error {
 		           ELSE 'the runner did not answer' END)
 		 WHERE runner_id = ?
 		   AND ((status = 'queued' AND requested_at < ?)
-		     OR (status IN ('delivered', 'handed') AND delivered_at < ?))`,
-		now(), runnerID, queueCutoff(), testCutoff())
+		     OR (status IN ('delivered', 'handed') AND NOT (`+inWindowSQL+`)))`,
+		now(), runnerID, queueCutoff(), now())
 	return err
 }
 
-// connectionTest is a test as the routes answer it.
+// connectionTest is a test as the routes answer it. A key test names its key
+// and host; a certificate test (2.5.8 SC-14) its issuer slot, CA, logins and,
+// once answered, a result per host and login.
 type connectionTest struct {
-	ID              string  `json:"id"`
-	RunnerID        string  `json:"runnerId"`
-	RunnerName      string  `json:"runnerName"`
-	CredentialID    string  `json:"credentialId"`
-	CredentialLabel string  `json:"credentialLabel"`
-	Scope           *string `json:"scope,omitempty"`
-	Host            string  `json:"host"`
-	User            *string `json:"user,omitempty"`
-	Status          string  `json:"status"`
-	Detail          *string `json:"detail,omitempty"`
-	RequestedBy     string  `json:"requestedBy"`
-	RequestedAt     string  `json:"requestedAt"`
-	DeliveredAt     *string `json:"deliveredAt,omitempty"`
-	HandedAt        *string `json:"handedAt,omitempty"`
-	FinishedAt      *string `json:"finishedAt,omitempty"`
+	ID                  string               `json:"id"`
+	RunnerID            string               `json:"runnerId"`
+	RunnerName          string               `json:"runnerName"`
+	Auth                string               `json:"auth"`
+	CredentialID        *string              `json:"credentialId,omitempty"`
+	CredentialLabel     *string              `json:"credentialLabel,omitempty"`
+	Scope               *string              `json:"scope,omitempty"`
+	Host                *string              `json:"host,omitempty"`
+	User                *string              `json:"user,omitempty"`
+	IssuerSlot          *string              `json:"issuerSlot,omitempty"`
+	CAFingerprint       *string              `json:"caFingerprint,omitempty"`
+	Logins              []string             `json:"logins,omitempty"`
+	AnswerWindowSeconds int                  `json:"answerWindowSeconds"`
+	CertificateIssuedAt *string              `json:"certificateIssuedAt,omitempty"`
+	Hosts               []connectionTestHost `json:"hosts,omitempty"`
+	Status              string               `json:"status"`
+	Detail              *string              `json:"detail,omitempty"`
+	RequestedBy         string               `json:"requestedBy"`
+	RequestedAt         string               `json:"requestedAt"`
+	DeliveredAt         *string              `json:"deliveredAt,omitempty"`
+	HandedAt            *string              `json:"handedAt,omitempty"`
+	FinishedAt          *string              `json:"finishedAt,omitempty"`
+}
+
+// connectionTestHost is one host and login of a certificate test, and the
+// runner that tried it (SC-14).
+type connectionTestHost struct {
+	Host     string  `json:"host"`
+	Login    string  `json:"login"`
+	RunnerID string  `json:"runnerId"`
+	Result   string  `json:"result"`
+	Detail   *string `json:"detail,omitempty"`
+	At       string  `json:"at"`
 }
 
 func (s *Service) readTest(ctx context.Context, runnerID, testID string) (*connectionTest, error) {
 	var t connectionTest
+	var logins sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, runner_id, runner_name, credential_id, credential_label, scope, host, login_user, status, detail,
+		SELECT id, runner_id, runner_name, auth, credential_id, credential_label, scope, host, login_user,
+		       issuer_slot, ca_fingerprint, login_names, answer_window_seconds, cert_issued_at, status, detail,
 		       requested_by, requested_at, delivered_at, handed_at, finished_at
 		  FROM runner_tests WHERE id = ? AND runner_id = ?`, testID, runnerID).
-		Scan(&t.ID, &t.RunnerID, &t.RunnerName, &t.CredentialID, &t.CredentialLabel, &t.Scope, &t.Host, &t.User, &t.Status,
+		Scan(&t.ID, &t.RunnerID, &t.RunnerName, &t.Auth, &t.CredentialID, &t.CredentialLabel, &t.Scope, &t.Host, &t.User,
+			&t.IssuerSlot, &t.CAFingerprint, &logins, &t.AnswerWindowSeconds, &t.CertificateIssuedAt, &t.Status,
 			&t.Detail, &t.RequestedBy, &t.RequestedAt, &t.DeliveredAt, &t.HandedAt, &t.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -123,17 +145,47 @@ func (s *Service) readTest(ctx context.Context, runnerID, testID string) (*conne
 	if err != nil {
 		return nil, err
 	}
+	if logins.Valid {
+		_ = json.Unmarshal([]byte(logins.String), &t.Logins)
+	}
+	if t.Auth == runnerproto.TestAuthCertificate {
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT host, login, runner_id, result, detail, at FROM runner_test_hosts
+			 WHERE test_id = ? ORDER BY host, login`, testID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h connectionTestHost
+			if err := rows.Scan(&h.Host, &h.Login, &h.RunnerID, &h.Result, &h.Detail, &h.At); err != nil {
+				return nil, err
+			}
+			t.Hosts = append(t.Hosts, h)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
 	return &t, nil
 }
 
 // connectionTestRequest is the POST body. Host is a host record's name: one of
 // the scope's when Scope is given, else one the runner's agency wrote by hand,
 // resolved as a run's target is. User, when given, replaces the record's login.
+//
+// Auth "certificate" (2.5.8 SC-14) asks for a certificate test instead: Scope
+// is required, Slot is the issuer slot to test ("active" when absent, "next"
+// for SC-16's test of the next CA), Logins narrow the runner's granted logins
+// (all of them when absent); CredentialID, Host and User are refused.
 type connectionTestRequest struct {
-	CredentialID string `json:"credentialId"`
-	Host         string `json:"host"`
-	Scope        string `json:"scope"`
-	User         string `json:"user"`
+	Auth         string   `json:"auth"`
+	CredentialID string   `json:"credentialId"`
+	Host         string   `json:"host"`
+	Scope        string   `json:"scope"`
+	User         string   `json:"user"`
+	Slot         string   `json:"slot"`
+	Logins       []string `json:"logins"`
 }
 
 // HandleRequestConnectionTest asks a runner to test a login. The route is
@@ -153,6 +205,15 @@ func (s *Service) HandleRequestConnectionTest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	req.Host, req.Scope, req.User = strings.TrimSpace(req.Host), strings.TrimSpace(req.Scope), strings.TrimSpace(req.User)
+	switch req.Auth {
+	case "", "key":
+	case runnerproto.TestAuthCertificate:
+		s.requestCertificateTest(w, r, idn, runnerID, req)
+		return
+	default:
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "auth is key or certificate")
+		return
+	}
 	if req.CredentialID == "" || req.Host == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "credentialId and host are required")
 		return
@@ -309,14 +370,14 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 		httpx.Fail(w, http.StatusConflict, "test_not_available",
 			"this connection test is not waiting for its material: it was handed over already, has timed out, or is not this runner's")
 	}
-	var credID, label, owner, host, requestedBy, runnerName string
-	var scope, user, relation sql.NullString
+	var auth, owner, requestedBy, runnerName string
+	var credIDn, labelN, hostN, scope, user, relation sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT credential_id, credential_label, owner_agency, host, scope, login_user, requested_by, runner_name, actor_relation
+		SELECT auth, credential_id, credential_label, owner_agency, host, scope, login_user, requested_by, runner_name, actor_relation
 		  FROM runner_tests
-		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND delivered_at >= ?`,
-		testID, runnerID, testCutoff()).
-		Scan(&credID, &label, &owner, &host, &scope, &user, &requestedBy, &runnerName, &relation)
+		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND `+inWindowSQL,
+		testID, runnerID, now()).
+		Scan(&auth, &credIDn, &labelN, &owner, &hostN, &scope, &user, &requestedBy, &runnerName, &relation)
 	if errors.Is(err, sql.ErrNoRows) {
 		notAvailable()
 		return
@@ -325,6 +386,11 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
 	}
+	if auth == runnerproto.TestAuthCertificate {
+		s.handCertificateTest(w, r, runnerID, testID, owner, scope.String)
+		return
+	}
+	credID, label, host := credIDn.String, labelN.String, hostN.String
 
 	// refuse closes the test, if it is still the one read above.
 	refuse := func(code, why string) {
@@ -390,8 +456,8 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
 	res, err := tx.ExecContext(ctx, `
 		UPDATE runner_tests SET status = 'handed', handed_at = ?
-		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND delivered_at >= ?`,
-		now(), testID, runnerID, testCutoff())
+		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND `+inWindowSQL,
+		now(), testID, runnerID, now())
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
@@ -434,8 +500,8 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	}
 	httpx.JSON(w, http.StatusOK, runnerproto.ConnectionTestMaterial{
 		TestID: testID,
-		Target: runnerproto.ManifestTarget{Name: t.Name, Address: t.Address, Port: t.Port, User: login, Via: t.Via, AuthKeyEnvVar: ref},
-		Key:    runnerproto.ManifestKey{Name: label, Reference: ref, Material: material},
+		Target: &runnerproto.ManifestTarget{Name: t.Name, Address: t.Address, Port: t.Port, User: login, Via: t.Via, AuthKeyEnvVar: ref},
+		Key:    &runnerproto.ManifestKey{Name: label, Reference: ref, Material: material},
 	})
 }
 
@@ -448,7 +514,17 @@ func (s *Service) HandleConnectionTestResult(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var res runnerproto.ConnectionTestResult
-	if err := json.NewDecoder(r.Body).Decode(&res); err != nil || !agentAnswers[res.Result] {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&res); err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid request body")
+		return
+	}
+	var auth string
+	if err := s.db.QueryRowContext(r.Context(), `SELECT auth FROM runner_tests WHERE id = ? AND runner_id = ?`,
+		r.PathValue("testId"), runnerID).Scan(&auth); err == nil && auth == runnerproto.TestAuthCertificate {
+		s.takeCertificateTestResult(w, r, runnerID, r.PathValue("testId"), res)
+		return
+	}
+	if !agentAnswers[res.Result] {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
 			"result must be connected, host_key_untrusted, auth_refused, unreachable or timed_out")
 		return
@@ -463,8 +539,8 @@ func (s *Service) HandleConnectionTestResult(w http.ResponseWriter, r *http.Requ
 	}
 	out, err := s.db.ExecContext(r.Context(), `
 		UPDATE runner_tests SET status = ?, detail = ?, finished_at = ?
-		 WHERE id = ? AND runner_id = ? AND status = 'handed' AND delivered_at >= ?`,
-		res.Result, detailArg, now(), r.PathValue("testId"), runnerID, testCutoff())
+		 WHERE id = ? AND runner_id = ? AND status = 'handed' AND auth = 'key' AND `+inWindowSQL,
+		res.Result, detailArg, now(), r.PathValue("testId"), runnerID, now())
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return

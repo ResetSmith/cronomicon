@@ -192,8 +192,20 @@ func TestSC1_IssueSignsWithTheSlotsCA(t *testing.T) {
 	f := newSSHCAFix(t)
 	active := f.create(t, "ag-a", sshca.SlotActive, "")
 	next := f.create(t, "ag-a", sshca.SlotNext, "ecdsa-p256")
+	// An ed25519 per-run key under the ECDSA CA is refused before anything
+	// is signed: the key's type follows the CA that signs (SC-13; the review
+	// of SC3e, finding 5).
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotNext, sshRequest(t), runFor); !errors.Is(err, sshca.ErrInvalidRequest) {
+		t.Errorf("an ed25519 key under an ECDSA CA: %v", err)
+	}
+	keyTypes := map[string]string{sshca.SlotActive: sshca.KeyEd25519, sshca.SlotNext: sshca.KeyECDSAP256}
 	for slot, ca := range map[string]*SSHCA{sshca.SlotActive: active, sshca.SlotNext: next} {
 		r := sshRequest(t)
+		_, pub, err := sshca.GeneratePerRunKey(keyTypes[slot])
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.PublicKey = pub
 		cert, sl, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", slot, r, runFor)
 		if err != nil {
 			t.Fatalf("%s: %v", slot, err)
@@ -216,6 +228,11 @@ func TestSC1_IssueSignsWithTheSlotsCA(t *testing.T) {
 		}
 		for _, slot := range []string{sshca.SlotActive, sshca.SlotNext} {
 			r := sshRequest(t)
+			_, pub, err := sshca.GeneratePerRunKey(keyTypes[slot])
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.PublicKey = pub
 			r.ValidBefore = time.Now().Add(48 * time.Hour)
 			before := time.Now()
 			cert, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", slot, r, runFor)

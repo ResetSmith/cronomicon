@@ -146,8 +146,8 @@ func TestARunsCertificate(t *testing.T) {
 	if got := c.CriticalOptions[sshca.OptSourceAddress]; got != "192.0.2.10,10.0.0.0/8" {
 		t.Errorf("source-address %q", got)
 	}
-	if want := started.Add(600 * time.Second).Unix(); int64(c.ValidBefore) != want {
-		t.Errorf("valid before %d, want the run's timeout %d", c.ValidBefore, want)
+	if want := started.Add(600*time.Second + runCertificateGrace).Unix(); int64(c.ValidBefore) != want {
+		t.Errorf("valid before %d, want the run's timeout and the grace %d", c.ValidBefore, want)
 	}
 	var purpose, scopeID, scopeName, runner string
 	if err := f.svc.db.QueryRow(`SELECT purpose, scope_id, scope_name, runner_id FROM ssh_cert_issuances WHERE key_id = ?`, out.KeyID).
@@ -174,9 +174,29 @@ func TestARunsCertificate(t *testing.T) {
 		t.Errorf("an Ansible run without permit-pty: %v", c.Extensions)
 	}
 
-	// The manifest names the key the CA wants.
-	if got, err := settings.SSHPerRunKeyType(f.ctx, f.svc.db, "a1", "active"); err != nil || got != sshca.KeyEd25519 {
-		t.Errorf("the per-run key type: %q %v", got, err)
+	// A job with no timeout asks for 24 hours and gets the agency's maximum.
+	f.exec(t, `UPDATE jobs SET timeout_seconds = 0`)
+	maxV, err := settings.AgencySSHMaxValidity(f.ctx, f.svc.db, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	_, c = readCert(t, f.ask(t, "run-1", "r1", edKey(t)))
+	if end := time.Unix(int64(c.ValidBefore), 0); end.Before(before.Add(maxV-2*time.Second)) || end.After(time.Now().Add(maxV)) {
+		t.Errorf("no timeout: valid until %s, want about now + %s", end, maxV)
+	}
+}
+
+// The manifest of a certificate run names the per-run key the active CA
+// signs (the review of SC3e, finding 7: the test read the settings function).
+func TestACertificateRunsManifestNamesTheKeyType(t *testing.T) {
+	f := newCertFixture(t)
+	f.exec(t, `UPDATE runners SET allow_secret_injection = 1 WHERE id = 'r1'`)
+	f.exec(t, `UPDATE jobs SET command = 'echo hi'`)
+	f.run(t, "run-1", "bash", time.Now().UTC().Format(time.RFC3339))
+	m := getManifest(t, f.svc, f.as, "run-1", "crn_run_r1")
+	if m.SSHAuth != "certificate" || m.SSHKeyType != sshca.KeyEd25519 {
+		t.Errorf("sshAuth %q sshKeyType %q", m.SSHAuth, m.SSHKeyType)
 	}
 }
 
@@ -239,6 +259,20 @@ func TestARunsCertificateRefusals(t *testing.T) {
 	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusForbidden || code(rec) != "no_certificate_grant" {
 		t.Errorf("a renewal with no grant: %d %s", rec.Code, rec.Body)
 	}
+	// An agency with no issuer.
+	f.exec(t, `INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at)
+	           VALUES ('r1', 'sc-web', 'deploy', 'a1', 't', 't')`)
+	f.exec(t, `UPDATE scopes SET ssh_auth = 'certificate' WHERE id = 'sc-web'`)
+	// An unreadable start fails closed (finding 3).
+	f.run(t, "run-bad", "bash", "yesterday")
+	if rec := f.ask(t, "run-bad", "r1", edKey(t)); rec.Code != http.StatusInternalServerError {
+		t.Errorf("an unreadable start: %d %s", rec.Code, rec.Body)
+	}
+	f.exec(t, `DELETE FROM agency_ssh_issuers`)
+	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "no_ssh_issuer" {
+		t.Errorf("no issuer: %d %s", rec.Code, rec.Body)
+	}
+
 	// Nothing refused was recorded.
 	var n int
 	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM ssh_cert_issuances`).Scan(&n)
@@ -247,16 +281,64 @@ func TestARunsCertificateRefusals(t *testing.T) {
 	}
 }
 
-// SC-15: a deregister, and the reaper's delete, stamp every unexpired
-// certificate of the runner revoked.
+// SC-15: a deregister (with the deregistering actor), and the reaper's
+// delete (as system), stamp every unexpired certificate of the runner revoked.
 func TestADeregisterRevokesTheRunnersCertificates(t *testing.T) {
 	f := newCertFixture(t)
+	f.exec(t, `INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at)
+	           VALUES ('r2', 'sc-web', 'deploy', 'a1', 't', 't')`)
 	f.run(t, "run-1", "bash", time.Now().UTC().Format(time.RFC3339))
+	f.run(t, "run-2", "bash", time.Now().UTC().Format(time.RFC3339))
+	f.exec(t, `UPDATE runs SET runner_id = 'r2' WHERE id = 'run-2'`)
 	readCert(t, f.ask(t, "run-1", "r1", edKey(t)))
+	readCert(t, f.ask(t, "run-2", "r2", edKey(t)))
+
 	f.svc.deregisterRunner(f.ctx, "r1", "r1")
-	var at, by string
-	if err := f.svc.db.QueryRow(`SELECT COALESCE(revoked_at, ''), COALESCE(revoked_by, '') FROM ssh_cert_issuances`).Scan(&at, &by); err != nil ||
-		at == "" || by != "system" {
-		t.Errorf("after the reaper's delete: %v %q %q", err, at, by)
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/runners/r2", nil)
+	req.SetPathValue("id", "r2")
+	req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{Email: "ops@example.com"}))
+	rec := httptest.NewRecorder()
+	f.svc.HandleDeregisterRunner(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("deregister: %d %s", rec.Code, rec.Body)
+	}
+	for runner, want := range map[string]string{"r1": "system", "r2": "ops@example.com"} {
+		var at, by string
+		if err := f.svc.db.QueryRow(`SELECT COALESCE(revoked_at, ''), COALESCE(revoked_by, '') FROM ssh_cert_issuances WHERE runner_id = ?`, runner).
+			Scan(&at, &by); err != nil || at == "" || !strings.Contains(by, want) {
+			t.Errorf("%s: %v %q %q, want revoked by %s", runner, err, at, by, want)
+		}
+	}
+}
+
+// The review of SC3e, findings 1 and 2: a certificate signed while its run
+// ended, or its grant went, is revoked and not handed out; and such a row is
+// not evidence that the run had a certificate.
+func TestACertificateSignedWhileItsGroundsWentIsNotHandedOut(t *testing.T) {
+	f := newCertFixture(t)
+	f.run(t, "run-1", "bash", time.Now().UTC().Format(time.RFC3339))
+	t.Cleanup(func() { testHookAfterRunCertificateSigned = nil })
+
+	testHookAfterRunCertificateSigned = func() { f.exec(t, `UPDATE runs SET status = 'failure' WHERE id = 'run-1'`) }
+	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "run_not_running" {
+		t.Errorf("a run that ended while it was signed: %d %s", rec.Code, rec.Body)
+	}
+	f.exec(t, `UPDATE runs SET status = 'running' WHERE id = 'run-1'`)
+	testHookAfterRunCertificateSigned = func() { f.exec(t, `DELETE FROM runner_cert_grants`) }
+	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusForbidden || code(rec) != "no_certificate_grant" {
+		t.Errorf("a grant removed while it was signed: %d %s", rec.Code, rec.Body)
+	}
+	testHookAfterRunCertificateSigned = nil
+	var n, revoked int
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*), COUNT(revoked_at) FROM ssh_cert_issuances`).Scan(&n, &revoked)
+	if n != 2 || revoked != 2 {
+		t.Errorf("ledger: %d rows, %d revoked; want both signed and both revoked", n, revoked)
+	}
+	// Neither counts as the run's certificate: on a key scope, no renewal.
+	f.exec(t, `INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at)
+	           VALUES ('r1', 'sc-web', 'deploy', 'a1', 't', 't')`)
+	f.exec(t, `UPDATE scopes SET ssh_auth = 'key' WHERE id = 'sc-web'`)
+	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "scope_not_certificate" {
+		t.Errorf("after two not handed out, on a key scope: %d %s", rec.Code, rec.Body)
 	}
 }

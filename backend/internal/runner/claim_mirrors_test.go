@@ -85,8 +85,11 @@ func TestClaimRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 		{name: "the job binds an SSH key", jobUID: "uid-key"},
 	}
 	// The runner under test is an agent, or the local runner (kind 'server'),
-	// which claims with one more clause and is always allowed injection.
-	kinds := []string{"agent", "server"}
+	// which claims with one more clause and is always allowed injection; and
+	// the local runner turned off, which claims nothing (2.5.8: the claim
+	// statement refuses an offline local runner; the mirrors count online
+	// runners only, the review of SC3e).
+	kinds := []string{"agent", "server", "server-off"}
 
 	checked, claimedN := 0, 0
 	for _, armed := range []bool{true, false} {
@@ -96,16 +99,21 @@ func TestClaimRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 			for _, runnerAgency := range []string{"global", "a1", "legacy-a1"} {
 				for _, allowInjection := range []bool{false, true} {
 					for _, kind := range kinds {
-						if kind == "server" && !allowInjection {
+						isServer := kind != "agent"
+						if isServer && !allowInjection {
 							continue // LR-46: secret injection is fixed on for it
 						}
-						if kind == "server" && runnerAgency != "global" {
+						if isServer && runnerAgency != "global" {
 							continue // §0a (IN-3): the local runner serves Global only, and cannot be placed in an agency
 						}
 						// One runner, rebuilt per shape: nothing else is ever online.
 						exec(`DELETE FROM runners`)
-						insertRunner(t, svc, "r1", "r1", "online", rs.caps)
-						exec(`UPDATE runners SET kind = ? WHERE id = 'r1'`, kind)
+						status := "online"
+						if kind == "server-off" {
+							status = "offline"
+						}
+						insertRunner(t, svc, "r1", "r1", status, rs.caps)
+						exec(`UPDATE runners SET kind = ? WHERE id = 'r1'`, map[bool]string{true: "server", false: "agent"}[isServer])
 						switch runnerAgency {
 						case "global":
 						case "legacy-a1":
@@ -154,7 +162,7 @@ func TestClaimRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 												Caps:        execspec.EffectiveCaps(rs.caps, rs.mask),
 												InjectionOK: !armed || allowInjection,
 												Disarmed:    !armed,
-												Local:       kind == "server",
+												Local:       isServer,
 												Actor:       "test",
 											})
 											if err != nil {

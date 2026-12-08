@@ -473,10 +473,33 @@ type PollControl struct {
 // ConnectionTestMaterial is what an agent fetches for a connection test (15,
 // RK-8): the host to log in to, as a run's target is resolved, and the key to
 // log in with. Handed over once; the agent holds the key in memory only.
+//
+// A certificate test (2.5.8 SC-14, Auth "certificate") hands no key: Targets
+// are every host of the scope the agent is to try (a host behind a bastion,
+// or one that does not resolve, is not among them: the server answers for
+// it), Logins the logins to try on each, KeyType the per-run key to make. The
+// agent then asks POST …/connection-tests/{testId}/ssh-certificate for the
+// certificate (RunCertificateRequest, answered RunCertificateResponse with
+// purpose "test"), tries each host and login, and answers with Hosts, all
+// within AnswerWindowSeconds of the poll that told it. A key test's shape is
+// unchanged (Target and Key, Auth absent).
 type ConnectionTestMaterial struct {
-	TestID string         `json:"testId"`
-	Target ManifestTarget `json:"target"`
-	Key    ManifestKey    `json:"key"`
+	TestID              string           `json:"testId"`
+	Auth                string           `json:"auth,omitempty"`
+	Target              *ManifestTarget  `json:"target,omitempty"`
+	Key                 *ManifestKey     `json:"key,omitempty"`
+	Targets             []ManifestTarget `json:"targets,omitempty"`
+	Logins              []string         `json:"logins,omitempty"`
+	KeyType             string           `json:"keyType,omitempty"`
+	AnswerWindowSeconds int              `json:"answerWindowSeconds,omitempty"`
+}
+
+// ConnectionTestHostResult is one host and login of a certificate test.
+type ConnectionTestHostResult struct {
+	Host   string `json:"host"`
+	Login  string `json:"login"`
+	Result string `json:"result"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // The answers of a connection test (RK-8). TestTimedOut is also the server's,
@@ -490,10 +513,22 @@ const (
 )
 
 // ConnectionTestResult is an agent's answer to a connection test.
+//
+// A certificate test answers Hosts, one per host and login it was handed
+// (Result and Detail then say why none could be tried at all, or are empty);
+// the server works out the whole test's status.
 type ConnectionTestResult struct {
-	Result string `json:"result"`
-	Detail string `json:"detail,omitempty"`
+	Result string                     `json:"result,omitempty"`
+	Detail string                     `json:"detail,omitempty"`
+	Hosts  []ConnectionTestHostResult `json:"hosts,omitempty"`
 }
+
+// TestFailed is a certificate test's whole-batch status when any host or
+// login did not connect (the server's, never an agent's answer).
+const TestFailed = "failed"
+
+// TestAuthCertificate is ConnectionTestMaterial.Auth for a certificate test.
+const TestAuthCertificate = "certificate"
 
 // ConnectionTestTimeout is how long a connection test may take from the
 // agent hearing of it (the poll that hands it the id) to its answer (RK-8).

@@ -142,9 +142,39 @@ func runCertGrantsSQL(r, runnerID string) string {
 	return `runner_cert_grants cg
 	          JOIN scopes cgs ON cgs.name = ` + r + `.scope AND cgs.owner_agency = ` + owner + `
 	         WHERE cg.runner_id = ` + runnerID + `
-	           AND (cg.scope_id = '' OR cg.scope_id = cgs.id)
-	           AND EXISTS (SELECT 1 FROM scope_agencies cga WHERE cga.scope_id = cgs.id AND cga.agency_id = cg.agency_id)
+	           AND ` + grantCoversScopeSQL + `
 	           AND (COALESCE(` + r + `.ssh_user, '') = '' OR cg.principal = ` + r + `.ssh_user)`
+}
+
+// grantCoversScopeSQL: grant cg covers scope cgs (on that scope, or on every
+// scope of the agency) and is of the scope's CURRENT agency (scope_agencies;
+// the grant's agency_id alone is not trusted, the review of SC3b, finding 6).
+// The one statement of it, for a run and for a connection test.
+const grantCoversScopeSQL = `(cg.scope_id = '' OR cg.scope_id = cgs.id)
+	           AND EXISTS (SELECT 1 FROM scope_agencies cga WHERE cga.scope_id = cgs.id AND cga.agency_id = cg.agency_id)`
+
+// ScopeCertLogins are the logins runnerID is granted on the scope (by id),
+// sorted and each once: what a certificate connection test may try (SC-14).
+func ScopeCertLogins(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, runnerID, scopeID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT cg.principal FROM runner_cert_grants cg JOIN scopes cgs ON cgs.id = ?
+		 WHERE cg.runner_id = ? AND `+grantCoversScopeSQL+`
+		 ORDER BY cg.principal`, scopeID, runnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // RunCertGrant is one principal a runner is granted for a run, with the scope

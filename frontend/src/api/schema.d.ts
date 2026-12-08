@@ -4753,6 +4753,21 @@ export interface paths {
          *     must have the `test-connection` feature (409 `runner_feature_missing`:
          *     upgrade it). An unknown host, or one not of the scope, is 422
          *     `unknown_host`. CSRF required.
+         *
+         *     v2.5.8 (SC-14): `auth: certificate` asks for a certificate test
+         *     instead. The agent tries every host of `scope` (required) with a
+         *     certificate the agency's issuer in `slot` signs (`active` when absent,
+         *     `next` to test the next CA), for each of `logins` (the runner's granted
+         *     logins on the scope when absent; one it is not granted is 422
+         *     `login_not_granted`, none at all 422 `no_certificate_grant`). It may
+         *     run on a scope still set to keys. Nothing secret is handed over, so the
+         *     installation's switch and the runner's flag do not apply; the agent
+         *     must have the `test-connection` and `ssh-certificates` features (409
+         *     `runner_feature_missing`). A scope with no hosts is 422
+         *     `scope_lists_no_hosts`, an unknown one 422 `unknown_scope`, an empty
+         *     slot 409 `no_ssh_issuer`. The answer window grows with the number of
+         *     hosts (`answerWindowSeconds`). A host behind a bastion, or one that
+         *     does not resolve, is answered by the server (`refused`).
          */
         post: operations["requestConnectionTest"];
         delete?: never;
@@ -4822,11 +4837,45 @@ export interface paths {
         /**
          * An agent answers its connection test (runner-only, v2.5.7)
          * @description v2.5.7 (RK-8, protocol 15). Taken once, for a test whose material was
-         *     handed over, within a minute of the poll that told the agent (409
-         *     `test_closed` otherwise).
+         *     handed over, within its answer window from the poll that told the
+         *     agent (409 `test_closed` otherwise).
          *     `detail` is kept to 500 characters.
+         *
+         *     v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
+         *     login it was handed and no other (422); a pair not answered is
+         *     recorded `timed_out`. `result` with no `hosts` answers every pair
+         *     alike. The test is `connected` when every pair connected, `failed`
+         *     otherwise.
          */
         post: operations["postConnectionTestResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{runnerId}/connection-tests/{testId}/ssh-certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An agent asks for its certificate test's certificate (runner-only, v2.5.8)
+         * @description v2.5.8 (SC-14). Once per test, after its material was handed over and
+         *     within its answer window (409 `test_not_available`). The public key
+         *     must be the type the slot's CA signs (422 `wrong_key_type`, naming
+         *     it). The principals are the test's logins the runner is still granted
+         *     (403 `no_certificate_grant` for none); the certificate lasts to the
+         *     end of the answer window, carries no extension and the runner's
+         *     source addresses, its key id is `crn:test:<test id>:<runner>`, and it
+         *     is recorded in the issuance ledger (`purpose: test`). A failure ends
+         *     the test `refused`.
+         */
+        post: operations["postConnectionTestSSHCertificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10454,24 +10503,52 @@ export interface components {
              */
             readonly settingsAckedVersion?: number;
         } & components["schemas"]["AuditFields"];
-        /** @description v2.5.7 (RK-8). An agent's login attempt to one host with one key. */
+        /**
+         * @description v2.5.7 (RK-8). An agent's login attempt to one host with one key
+         *     (`auth: key`: `credentialId`, `credentialLabel` and `host` set), or,
+         *     v2.5.8 (SC-14), to every host of a scope with a certificate (`auth:
+         *     certificate`: `issuerSlot`, `caFingerprint`, `logins` and, once
+         *     answered, `hosts`).
+         */
         ConnectionTest: {
             id: string;
             runnerId: string;
             runnerName: string;
-            credentialId: string;
-            credentialLabel: string;
+            /** @enum {string} */
+            auth: "key" | "certificate";
+            credentialId?: string;
+            credentialLabel?: string;
             scope?: string;
-            host: string;
+            host?: string;
             user?: string;
+            /** @enum {string} */
+            issuerSlot?: "active" | "next";
+            /** @description The slot's CA as recorded when the test was asked (SHA256:…). */
+            caFingerprint?: string;
+            logins?: string[];
+            answerWindowSeconds: number;
+            /** Format: date-time */
+            certificateIssuedAt?: string;
+            /** @description A certificate test's result per host and login, with the runner that tried it. */
+            hosts?: {
+                host: string;
+                login: string;
+                runnerId: string;
+                /** @enum {string} */
+                result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out" | "refused";
+                detail?: string;
+                /** Format: date-time */
+                at: string;
+            }[];
             /**
              * @description `queued` until the agent's next poll, `delivered` once it was told,
              *     `handed` once it has the key; then its answer, `refused` when the
              *     server would not hand the key over, or `timed_out` (no poll within
-             *     two minutes, or no answer within a minute of one).
+             *     two minutes, or no answer within its window of one). A certificate
+             *     test ends `connected` (every host and login) or `failed`.
              * @enum {string}
              */
-            status: "queued" | "delivered" | "handed" | "refused" | "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+            status: "queued" | "delivered" | "handed" | "refused" | "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out" | "failed";
             detail?: string;
             requestedBy: string;
             /** Format: date-time */
@@ -20773,9 +20850,22 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    credentialId: string;
-                    /** @description A host record's name. */
-                    host: string;
+                    /**
+                     * @description key (absent) or certificate (v2.5.8).
+                     * @enum {string}
+                     */
+                    auth?: "key" | "certificate";
+                    /**
+                     * @description A certificate test's issuer slot; active when absent.
+                     * @enum {string}
+                     */
+                    slot?: "active" | "next";
+                    /** @description A certificate test's logins; the runner's granted logins on the scope when absent. */
+                    logins?: string[];
+                    /** @description A key test's key (required for one; refused for a certificate test). */
+                    credentialId?: string;
+                    /** @description A key test's host record name (required for one; refused for a certificate test). */
+                    host?: string;
                     /** @description Take the host from this scope of the runner's agency; absent: a host record the agency wrote by hand. */
                     scope?: string;
                     /** @description Log in as this user instead of the record's. */
@@ -20838,7 +20928,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The host, as a manifest's target, and the key. */
+            /**
+             * @description A key test: the host, as a manifest's target, and the key. A
+             *     certificate test (v2.5.8 SC-14, `auth: certificate`): the hosts to
+             *     try (`targets`), the `logins`, the per-run key's type (`keyType`)
+             *     and the answer window; no key. Its scope, slot CA and logins are
+             *     judged again (409 `unknown_scope`, `no_ssh_issuer`,
+             *     `ssh_ca_changed`, `no_certificate_grant`, each ending the test
+             *     `refused`); a scope with no host a certificate can reach ends it
+             *     `failed` (409 `no_host_to_test`).
+             */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20846,8 +20945,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         testId: string;
-                        target: components["schemas"]["ManifestTarget"];
-                        key: components["schemas"]["ManifestKey"];
+                        /** @enum {string} */
+                        auth?: "certificate";
+                        target?: components["schemas"]["ManifestTarget"];
+                        key?: components["schemas"]["ManifestKey"];
+                        targets?: components["schemas"]["ManifestTarget"][];
+                        logins?: string[];
+                        /** @enum {string} */
+                        keyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
+                        answerWindowSeconds?: number;
                     };
                 };
             };
@@ -20869,8 +20975,15 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+                    result?: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
                     detail?: string;
+                    hosts?: {
+                        host: string;
+                        login: string;
+                        /** @enum {string} */
+                        result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+                        detail?: string;
+                    }[];
                 };
             };
         };
@@ -20885,6 +20998,59 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
+        };
+    };
+    postConnectionTestSSHCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runnerId: components["parameters"]["runnerId"];
+                testId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    publicKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The certificate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        certificate: string;
+                        keyId: string;
+                        serial: string;
+                        principals: string[];
+                        /** Format: date-time */
+                        validAfter: string;
+                        /** Format: date-time */
+                        validBefore: string;
+                        /** @enum {string} */
+                        purpose: "test";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description The agency's issuer did not sign (`issuer_failed`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getRunnerKeys: {

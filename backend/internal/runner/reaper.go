@@ -3,11 +3,11 @@ package runner
 import (
 	"context"
 	"database/sql"
-	"github.com/ResetSmith/cronomicon/internal/settings"
 	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/notify"
+	"github.com/ResetSmith/cronomicon/internal/settings"
 )
 
 // reaperInterval is how often the stale-runner reaper sweeps. ~60s keeps the

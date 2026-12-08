@@ -560,6 +560,9 @@ func (s *Server) mountRunners(mux *http.ServeMux) {
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestMaterial)))
 	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/result",
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestResult)))
+	// 2.5.8 SC-14: a certificate test's per-run key, signed once.
+	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/ssh-certificate",
+		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestCertificate)))
 
 	// ── Runner: id-preserving re-declare (protocol v4) ────────────────────
 	// Authenticated by the runner's own crn_run_* key (never a registration

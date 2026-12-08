@@ -7686,6 +7686,21 @@ paths:
         must have the `test-connection` feature (409 `runner_feature_missing`:
         upgrade it). An unknown host, or one not of the scope, is 422
         `unknown_host`. CSRF required.
+
+        v2.5.8 (SC-14): `auth: certificate` asks for a certificate test
+        instead. The agent tries every host of `scope` (required) with a
+        certificate the agency's issuer in `slot` signs (`active` when absent,
+        `next` to test the next CA), for each of `logins` (the runner's granted
+        logins on the scope when absent; one it is not granted is 422
+        `login_not_granted`, none at all 422 `no_certificate_grant`). It may
+        run on a scope still set to keys. Nothing secret is handed over, so the
+        installation's switch and the runner's flag do not apply; the agent
+        must have the `test-connection` and `ssh-certificates` features (409
+        `runner_feature_missing`). A scope with no hosts is 422
+        `scope_lists_no_hosts`, an unknown one 422 `unknown_scope`, an empty
+        slot 409 `no_ssh_issuer`. The answer window grows with the number of
+        hosts (`answerWindowSeconds`). A host behind a bastion, or one that
+        does not resolve, is answered by the server (`refused`).
       parameters: [{ $ref: '#/components/parameters/runnerId' }, { $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: true
@@ -7693,10 +7708,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [credentialId, host]
               properties:
-                credentialId: { type: string }
-                host: { type: string, description: A host record's name. }
+                auth: { type: string, enum: [key, certificate], description: "key (absent) or certificate (v2.5.8)." }
+                slot: { type: string, enum: [active, next], description: "A certificate test's issuer slot; active when absent." }
+                logins: { type: array, items: { type: string }, description: "A certificate test's logins; the runner's granted logins on the scope when absent." }
+                credentialId: { type: string, description: "A key test's key (required for one; refused for a certificate test)." }
+                host: { type: string, description: "A key test's host record name (required for one; refused for a certificate test)." }
                 scope: { type: string, description: "Take the host from this scope of the runner's agency; absent: a host record the agency wrote by hand." }
                 user: { type: string, description: Log in as this user instead of the record's. }
       responses:
@@ -7752,16 +7769,29 @@ paths:
         - { name: testId, in: path, required: true, schema: { type: string } }
       responses:
         '200':
-          description: The host, as a manifest's target, and the key.
+          description: |
+            A key test: the host, as a manifest's target, and the key. A
+            certificate test (v2.5.8 SC-14, `auth: certificate`): the hosts to
+            try (`targets`), the `logins`, the per-run key's type (`keyType`)
+            and the answer window; no key. Its scope, slot CA and logins are
+            judged again (409 `unknown_scope`, `no_ssh_issuer`,
+            `ssh_ca_changed`, `no_certificate_grant`, each ending the test
+            `refused`); a scope with no host a certificate can reach ends it
+            `failed` (409 `no_host_to_test`).
           content:
             application/json:
               schema:
                 type: object
-                required: [testId, target, key]
+                required: [testId]
                 properties:
                   testId: { type: string }
+                  auth: { type: string, enum: [certificate] }
                   target: { $ref: '#/components/schemas/ManifestTarget' }
                   key: { $ref: '#/components/schemas/ManifestKey' }
+                  targets: { type: array, items: { $ref: '#/components/schemas/ManifestTarget' } }
+                  logins: { type: array, items: { type: string } }
+                  keyType: { type: string, enum: [ed25519, ecdsa-p256, rsa-3072] }
+                  answerWindowSeconds: { type: integer }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /runners/{runnerId}/connection-tests/{testId}/result:
@@ -7771,9 +7801,15 @@ paths:
       summary: An agent answers its connection test (runner-only, v2.5.7)
       description: |
         v2.5.7 (RK-8, protocol 15). Taken once, for a test whose material was
-        handed over, within a minute of the poll that told the agent (409
-        `test_closed` otherwise).
+        handed over, within its answer window from the poll that told the
+        agent (409 `test_closed` otherwise).
         `detail` is kept to 500 characters.
+
+        v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
+        login it was handed and no other (422); a pair not answered is
+        recorded `timed_out`. `result` with no `hosts` answers every pair
+        alike. The test is `connected` when every pair connected, `failed`
+        otherwise.
       security:
         - runnerBearer: []
       parameters:
@@ -7785,15 +7821,78 @@ paths:
           application/json:
             schema:
               type: object
-              required: [result]
               properties:
                 result: { type: string, enum: [connected, host_key_untrusted, auth_refused, unreachable, timed_out] }
                 detail: { type: string }
+                hosts:
+                  type: array
+                  items:
+                    type: object
+                    required: [host, login, result]
+                    properties:
+                      host: { type: string }
+                      login: { type: string }
+                      result: { type: string, enum: [connected, host_key_untrusted, auth_refused, unreachable, timed_out] }
+                      detail: { type: string }
       responses:
         '204': { description: Taken. }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
+  /runners/{runnerId}/connection-tests/{testId}/ssh-certificate:
+    post:
+      tags: [Runners]
+      operationId: postConnectionTestSSHCertificate
+      summary: An agent asks for its certificate test's certificate (runner-only, v2.5.8)
+      description: |
+        v2.5.8 (SC-14). Once per test, after its material was handed over and
+        within its answer window (409 `test_not_available`). The public key
+        must be the type the slot's CA signs (422 `wrong_key_type`, naming
+        it). The principals are the test's logins the runner is still granted
+        (403 `no_certificate_grant` for none); the certificate lasts to the
+        end of the answer window, carries no extension and the runner's
+        source addresses, its key id is `crn:test:<test id>:<runner>`, and it
+        is recorded in the issuance ledger (`purpose: test`). A failure ends
+        the test `refused`.
+      security:
+        - runnerBearer: []
+      parameters:
+        - { $ref: '#/components/parameters/runnerId' }
+        - { name: testId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              properties:
+                publicKey: { type: string }
+      responses:
+        '200':
+          description: The certificate.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [certificate, keyId, serial, principals, validAfter, validBefore, purpose]
+                properties:
+                  certificate: { type: string }
+                  keyId: { type: string }
+                  serial: { type: string }
+                  principals: { type: array, items: { type: string } }
+                  validAfter: { type: string, format: date-time }
+                  validBefore: { type: string, format: date-time }
+                  purpose: { type: string, enum: [test] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '502':
+          description: The agency's issuer did not sign (`issuer_failed`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /runners/{id}/keys:
     get:
       tags: [Runners]
@@ -15219,25 +15318,50 @@ components:
 
     ConnectionTest:
       type: object
-      description: v2.5.7 (RK-8). An agent's login attempt to one host with one key.
-      required: [id, runnerId, runnerName, credentialId, credentialLabel, host, status, requestedBy, requestedAt]
+      description: |
+        v2.5.7 (RK-8). An agent's login attempt to one host with one key
+        (`auth: key`: `credentialId`, `credentialLabel` and `host` set), or,
+        v2.5.8 (SC-14), to every host of a scope with a certificate (`auth:
+        certificate`: `issuerSlot`, `caFingerprint`, `logins` and, once
+        answered, `hosts`).
+      required: [id, runnerId, runnerName, auth, answerWindowSeconds, status, requestedBy, requestedAt]
       properties:
         id: { type: string }
         runnerId: { type: string }
         runnerName: { type: string }
+        auth: { type: string, enum: [key, certificate] }
         credentialId: { type: string }
         credentialLabel: { type: string }
         scope: { type: string }
         host: { type: string }
         user: { type: string }
+        issuerSlot: { type: string, enum: [active, next] }
+        caFingerprint: { type: string, description: "The slot's CA as recorded when the test was asked (SHA256:…)." }
+        logins: { type: array, items: { type: string } }
+        answerWindowSeconds: { type: integer }
+        certificateIssuedAt: { type: string, format: date-time }
+        hosts:
+          type: array
+          description: A certificate test's result per host and login, with the runner that tried it.
+          items:
+            type: object
+            required: [host, login, runnerId, result, at]
+            properties:
+              host: { type: string }
+              login: { type: string }
+              runnerId: { type: string }
+              result: { type: string, enum: [connected, host_key_untrusted, auth_refused, unreachable, timed_out, refused] }
+              detail: { type: string }
+              at: { type: string, format: date-time }
         status:
           type: string
-          enum: [queued, delivered, handed, refused, connected, host_key_untrusted, auth_refused, unreachable, timed_out]
+          enum: [queued, delivered, handed, refused, connected, host_key_untrusted, auth_refused, unreachable, timed_out, failed]
           description: |
             `queued` until the agent's next poll, `delivered` once it was told,
             `handed` once it has the key; then its answer, `refused` when the
             server would not hand the key over, or `timed_out` (no poll within
-            two minutes, or no answer within a minute of one).
+            two minutes, or no answer within its window of one). A certificate
+            test ends `connected` (every host and login) or `failed`.
         detail: { type: string }
         requestedBy: { type: string }
         requestedAt: { type: string, format: date-time }

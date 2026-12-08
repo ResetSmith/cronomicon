@@ -46,6 +46,17 @@ func (a *Agent) handleConnectionTest(ctx context.Context, testID string) {
 	if budget <= 0 {
 		budget = connTestBudget
 	}
+	if m.Key == nil || m.Target == nil {
+		// A certificate test (2.5.8 SC-14) is handed to an agent that
+		// declares ssh-certificates, which this one does not yet: SC4 teaches
+		// it. Answered, so the test does not wait out its window.
+		res := runnerproto.ConnectionTestResult{Result: runnerproto.TestAuthRefused,
+			Detail: "this agent cannot run a certificate connection test"}
+		if err := a.client.ConnectionTestResult(ctx, id, testID, res); err != nil {
+			a.log.Warn("connection test: could not send the answer", "test_id", testID, "error", err)
+		}
+		return
+	}
 	res := a.exec.ssh.testConnection(ctx, m, budget)
 	a.log.Info("connection test", "test_id", testID, "host", m.Target.Name, "key", m.Key.Name, "result", res.Result)
 	if err := a.client.ConnectionTestResult(ctx, id, testID, res); err != nil {
@@ -62,12 +73,12 @@ func (r *sshRunner) testConnection(ctx context.Context, m *runnerproto.Connectio
 	}
 	tctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	_, closeFn, err := r.dial(tctx, m.Target, signer)
+	_, closeFn, err := r.dial(tctx, *m.Target, signer)
 	if err == nil {
 		closeFn()
 		return runnerproto.ConnectionTestResult{Result: runnerproto.TestConnected}
 	}
-	return classifyTestError(tctx, m.Target, err)
+	return classifyTestError(tctx, *m.Target, err)
 }
 
 // classifyTestError sorts a failed login into the test's answers.
