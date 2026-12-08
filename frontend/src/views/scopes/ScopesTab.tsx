@@ -24,6 +24,7 @@ import {
   tdStyle,
   } from "../envvars/ui";
 import { BindingNotices, BoundRunnersCell, ScopeRunnersField, UnboundHostKeysNote, type BoundRunner } from "./ScopeRunners";
+import { ScopeCertificatesField } from "./ScopeCertificates";
 import { ScopeKeyCoverage } from "../runners/HostKeys";
 import { useInCentral } from "../../components/CentralRunsNothing";
 
@@ -53,6 +54,8 @@ export interface ScopeRow {
   // agency. A binding whose runner was deregistered is still listed, and still
   // restricts.
   boundRunners?: BoundRunner[];
+  // 2.5.8 SC-8: how the scope's hosts are reached.
+  sshAuth?: "key" | "certificate";
   lastChangedAt?: string | null;
   // R8 — what the caller may do with this row, from the server.
   canEdit?: boolean;
@@ -660,6 +663,11 @@ export function ScopesTab({
                               <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys</div>
                               <UnboundHostKeysNote />
                             </div>
+                          )}
+                          {/* 2.5.8 SC6b: keys or certificates, the readiness
+                              table, the break-glass key and the setup runs. */}
+                          {s.id != null && (
+                            <ScopeCertificatesField scope={s} canEdit={canEdit && s.canEdit !== false} onChanged={refetch} />
                           )}
                           {/* Tags are shown to everyone who can see the scope and
                               edited only with ConfigureApp, like every other scope
