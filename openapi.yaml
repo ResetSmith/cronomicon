@@ -4486,7 +4486,10 @@ paths:
         (question 258; none means the login is root or has passwordless
         sudo; 409 `secret_injection_off` while injection is off).
 
-        Refused: 409 `no_ssh_issuer`; 409 `no_next_issuer` (`publish_next`);
+        Refused: 409 `no_ssh_issuer` (except `prepare` and `break_glass`
+        over a key while the agency has CAs but no active one, after an
+        emergency retirement: such a run removes the wiped CA's line and
+        writes the revocations); 409 `no_next_issuer` (`publish_next`);
         409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
         409 `setup_run_busy` (one at a time per scope); 422
         `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
@@ -4497,7 +4500,9 @@ paths:
         break-glass key). Hosts behind a bastion are skipped, and Retire
         skips a host another scope of the agency still set to keys reaches
         (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
-        left. Logged as `setup-run`. `configureApp` on the scope's agency.
+        left. The run is of the hosts judged here (always recorded), never of
+        a host a sync adds while it waits. A secret named for `becomeSecret`
+        needs Manage Env Vars on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
         CSRF required.
       parameters:
         - { name: scopeId, in: path, required: true, schema: { type: string } }

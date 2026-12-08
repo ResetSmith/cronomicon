@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -62,7 +63,7 @@ func runHelper(t *testing.T, base string, in map[string]any) Findings {
 	}
 	in["test_root"] = base
 	body, _ := json.Marshal(in)
-	cmd := exec.Command("python3", "-c", helperSource(t))
+	cmd := exec.Command("python3", "-c", helperSource(t), "h")
 	cmd.Stdin = strings.NewReader(string(body))
 	out, err := cmd.Output()
 	if err != nil {
@@ -70,7 +71,7 @@ func runHelper(t *testing.T, base string, in map[string]any) Findings {
 			t.Logf("stderr: %s", ee.Stderr)
 		}
 	}
-	res := ParseResults("CRONOMICON_SETUP_RESULT:h:" + strings.TrimSpace(string(out)))
+	res := ParseResults("ok: [h] => {\n    \"msg\": \"CRONOMICON_SETUP_RESULT:h:"+strings.TrimSpace(string(out))+"\"\n}", nil)
 	f, ok := res["h"]
 	if !ok {
 		t.Fatalf("no findings: %s (%v)", out, err)
@@ -238,12 +239,140 @@ func TestRenderAndParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `    cronomicon: {"action":"prepare","agency":"ag-a"`) || strings.Contains(out, "CRONOMICON_INPUT") ||
-		len(out)-len(playbook) > 400 {
+	if !strings.Contains(out, `    cronomicon_input: "eyJhY3Rpb24iOiJwcmVwYXJlIiwiYWdlbmN5IjoiYWctYSIs`) || strings.Contains(out, "CRONOMICON_INPUT") ||
+		len(out)-len(playbook) > 600 {
 		t.Errorf("rendered input line wrong")
 	}
-	res := ParseResults(`ok: [web01] => {` + "\n" + `    "msg": "CRONOMICON_SETUP_RESULT:web01:eyJmaXBzIjogdHJ1ZX0="` + "\n}")
-	if !res["web01"].FIPS {
+	good := `ok: [web01] => {` + "\n" + `    "msg": "CRONOMICON_SETUP_RESULT:web01:eyJmaXBzIjogdHJ1ZX0="` + "\n}"
+	if res := ParseResults(good, nil); !res["web01"].FIPS {
 		t.Errorf("%+v", res)
+	}
+	// The review of SC5, finding 3: a line not under its own host's header, a
+	// second line for a host, and a host outside the run are not taken.
+	forged := `ok: [web01] => {` + "\n" + `    "msg": "CRONOMICON_SETUP_RESULT:web02:eyJmaXBzIjogdHJ1ZX0="` + "\n}\n" +
+		`    "msg": "CRONOMICON_SETUP_RESULT:web02:eyJmaXBzIjogdHJ1ZX0="` + "\n" +
+		`ok: [web03] => {` + "\n" + `    "msg": "CRONOMICON_SETUP_RESULT:web03:eyJmaXBzIjogdHJ1ZX0="` + "\n}\n" +
+		good + "\n" + `ok: [web01] => {` + "\n" + `    "msg": "CRONOMICON_SETUP_RESULT:web01:eyJmaXBzIjogZmFsc2V9"` + "\n}"
+	res := ParseResults(forged, []string{"web01", "web02"})
+	if _, ok := res["web02"]; ok || len(res) != 1 || !res["web01"].FIPS {
+		t.Errorf("forged: %+v", res)
+	}
+}
+
+// The review of SC5, finding 1 (the blocker): a later run that sets one
+// option keeps the managed options already there.
+func TestALaterRunKeepsTheManagedOptions(t *testing.T) {
+	for _, dropins := range []bool{true, false} {
+		base := t.TempDir()
+		ca := newKey(t, false, "")
+		block := "# cronomicon: SSH certificates (managed; do not edit between these lines)\nTrustedUserCAKeys /etc/ssh/cronomicon_trusted_user_ca_keys\n# cronomicon: end\n"
+		if dropins {
+			write(t, base, "/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+			write(t, base, "/etc/ssh/sshd_config.d/40-cronomicon.conf", block)
+		} else {
+			write(t, base, "/etc/ssh/sshd_config", "PasswordAuthentication no\n"+block)
+		}
+		f := runHelper(t, base, map[string]any{
+			"action": "prepare", "agency": "ag-a",
+			"ca_lines":       []map[string]string{{"line": ca.line + " cronomicon:ag-a:" + ca.fp, "fingerprint": ca.fp, "algorithm": "ecdsa-p256"}},
+			"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/cronomicon_trusted_user_ca_keys"}},
+		})
+		cfg := read(t, base, "/etc/ssh/sshd_config")
+		if dropins {
+			cfg = read(t, base, "/etc/ssh/sshd_config.d/40-cronomicon.conf")
+		}
+		if f.Error != "" || !strings.Contains(cfg, "TrustedUserCAKeys /etc/ssh/cronomicon_trusted_user_ca_keys") ||
+			!strings.Contains(cfg, "RevokedKeys /etc/ssh/cronomicon_revoked_keys") || strings.Count(cfg, "# cronomicon: end") != 1 {
+			t.Errorf("drop-ins=%v: %s\n%s", dropins, f.Error, cfg)
+		}
+	}
+}
+
+// Finding 4: a binary KRL is left alone, and said.
+func TestABinaryKRLIsLeftAlone(t *testing.T) {
+	base := t.TempDir()
+	krl := "SSHKRL\n\x00\x00\x00\x01binary"
+	write(t, base, "/etc/ssh/krl", krl)
+	write(t, base, "/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+	f := runHelper(t, base, map[string]any{"action": "prepare", "agency": "ag-a", "revoked_keys": []string{newKey(t, true, "").line},
+		"sshd_effective": map[string]any{"global": map[string]any{"revokedkeys": "/etc/ssh/krl", "trustedusercakeys": "/etc/ssh/ca"}}})
+	if read(t, base, "/etc/ssh/krl") != krl || len(f.Notes) == 0 || f.Error != "" {
+		t.Errorf("KRL changed or not said: %+v", f)
+	}
+}
+
+// Finding 7: the break-glass key is not "present" where sshd reads no keys
+// file; an existing file keeps its owner and mode; a symlink is refused.
+func TestTheBreakGlassKeysFiles(t *testing.T) {
+	base := t.TempDir()
+	bg := newKey(t, true, "")
+	write(t, base, "/etc/ssh/keys/ops", "")
+	if err := os.Chmod(filepath.Join(base, "/etc/ssh/keys/ops"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(base, "/home/link/.ssh"), 0o700)
+	if err := os.Symlink("/etc/shadow", filepath.Join(base, "/home/link/.ssh/authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+	f := runHelper(t, base, map[string]any{
+		"action": "prepare", "agency": "ag-a", "logins": []string{"nokeys", "ops", "link"},
+		"break_glass": map[string]string{"line": bg.line, "fingerprint": bg.fp},
+		"homes":       map[string]string{"nokeys": "/home/nokeys", "ops": "/home/ops", "link": "/home/link"},
+		"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"},
+			"user": map[string]any{"nokeys": map[string]any{"authorizedkeysfile": "none"}, "ops": map[string]any{"authorizedkeysfile": "/etc/ssh/keys/%u"}}},
+	})
+	l := f.BreakGlass.Logins
+	if l["nokeys"] != "not_usable" || l["ops"] != "present" || l["link"] != "not_regular_file" {
+		t.Errorf("break-glass %v", l)
+	}
+	if fi, _ := os.Stat(filepath.Join(base, "/etc/ssh/keys/ops")); fi.Mode().Perm() != 0o644 {
+		t.Errorf("the administrator's file is now %v", fi.Mode().Perm())
+	}
+	if fi, _ := os.Lstat(filepath.Join(base, "/home/link/.ssh/authorized_keys")); fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the symlink was replaced")
+	}
+}
+
+// Finding 5: principals files only where sshd reads one, adding the login and
+// keeping what is there; nothing set where sshd names none.
+func TestPrincipalsFilesAreAddedTo(t *testing.T) {
+	base := t.TempDir()
+	write(t, base, "/etc/ssh/principals/deploy", "admin\n")
+	f := runHelper(t, base, map[string]any{
+		"action": "prepare", "agency": "ag-a", "logins": []string{"deploy", "ops"}, "principals_files": true,
+		"homes": map[string]string{"deploy": "/home/deploy", "ops": "/home/ops"},
+		"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"},
+			"user": map[string]any{"deploy": map[string]any{"authorizedprincipalsfile": "/etc/ssh/principals/%u"}}},
+	})
+	if got := read(t, base, "/etc/ssh/principals/deploy"); got != "admin\ndeploy\n" || f.Principals["deploy"] != "added" ||
+		!strings.Contains(f.Principals["ops"], "not set") {
+		t.Errorf("principals %q %v", got, f.Principals)
+	}
+	if strings.Contains(read(t, base, "/etc/ssh/sshd_config.d/40-cronomicon.conf"), "AuthorizedPrincipalsFile") {
+		t.Error("the global option was set")
+	}
+}
+
+// Finding 2: Cronomicon's input is base64, which the helper reads, and which
+// carries a "{{ … }}" comment through untemplated.
+func TestTheInputIsOpaque(t *testing.T) {
+	out, err := Render(Input{Action: ActionPrepare, Agency: "ag-a", Logins: []string{"{{ lookup('pipe','id') }}"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "lookup('pipe'") {
+		t.Error("the input is in the playbook as text Ansible would template")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not on this machine")
+	}
+	base := t.TempDir()
+	cmd := exec.Command("python3", "-c", helperSource(t), "h")
+	raw, _ := json.Marshal(map[string]any{"action": "prepare", "agency": "ag-a", "test_root": base, "sshd_effective": map[string]any{}})
+	b64 := base64.StdEncoding.EncodeToString(raw)
+	cmd.Stdin = strings.NewReader(b64)
+	res, _ := cmd.Output()
+	if f, ok := ParseResults("ok: [h] => {\n    \"msg\": \"CRONOMICON_SETUP_RESULT:h:"+strings.TrimSpace(string(res))+"\"\n}", nil)["h"]; !ok || f.Action != "prepare" {
+		t.Errorf("base64 input not read: %s", res)
 	}
 }

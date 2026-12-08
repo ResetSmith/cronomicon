@@ -188,12 +188,18 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 		return // the scope went meanwhile
 	}
 	succeeded := status == "success"
+	// The hosts the run was given (always written by the route): findings for
+	// any other host are not taken.
+	var limited struct {
+		Hosts []string `json:"hosts"`
+	}
+	_ = json.Unmarshal([]byte(override.String), &limited)
 	results := map[string]sshsetup.Findings{}
 	if path, err := s.logPath(entity.String, traceID); err == nil {
 		if f, err := os.Open(path); err == nil {
 			b, _ := io.ReadAll(io.LimitReader(f, maxSetupLogRead))
 			f.Close()
-			results = sshsetup.ParseResults(string(b))
+			results = sshsetup.ParseResults(string(b), limited.Hosts)
 		}
 	}
 	env := SetupEnvelopeOf(override.String)
@@ -206,8 +212,8 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 	}
 	if action.String == sshsetup.ActionRetire && succeeded {
 		for _, k := range env.RetireKeys {
-			if k.CredentialID == "" {
-				continue
+			if k.CredentialID == "" || !goneEverywhere(results, limited.Hosts, k.Fingerprint) {
+				continue // still on a host, or a host said nothing: not revoked
 			}
 			used, err := settings.KeyUsedByAnotherScope(ctx, s.db, owner, scope.String, k.CredentialLabel)
 			if err != nil || used {
@@ -247,4 +253,24 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 			s.log.Info("setup run: no readiness test from this runner", "trace_id", traceID, "runner_id", rid, "why", refusal.code)
 		}
 	}
+}
+
+// goneEverywhere: every host the run was given read the key gone, for every
+// login (a host that reported nothing, or not_confirmed, is not "gone").
+func goneEverywhere(results map[string]sshsetup.Findings, hosts []string, fp string) bool {
+	if len(hosts) == 0 {
+		return false
+	}
+	for _, h := range hosts {
+		f, ok := results[h]
+		if !ok || f.Error != "" || len(f.Retire) == 0 {
+			return false
+		}
+		for _, r := range f.Retire {
+			if r.Keys[fp] != "gone" {
+				return false
+			}
+		}
+	}
+	return true
 }

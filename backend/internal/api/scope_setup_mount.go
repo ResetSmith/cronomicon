@@ -105,12 +105,20 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The agency's CA: every setup run writes its lines.
+	// The agency's CA: every setup run writes its lines. With none active (an
+	// emergency retirement of the only one), a run over keys that removes
+	// lines (Prepare hosts, the break-glass key) may still go, so a wiped
+	// CA's line and the revocations reach the hosts (the review of SC5,
+	// finding 8); nothing that needs a CA does.
 	var activeFP, activeAlg string
 	if err := s.db.QueryRowContext(ctx, `SELECT c.fingerprint, c.algorithm FROM agency_ssh_issuers i JOIN agency_ssh_cas c ON c.id = i.ca_id
 		WHERE i.agency_id = ? AND i.slot = 'active'`, owner).Scan(&activeFP, &activeAlg); err != nil {
-		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer", "the scope's agency has no SSH certificate issuer: make one in Settings → SSH certificates")
-		return
+		var cas int
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agency_ssh_cas WHERE agency_id = ?`, owner).Scan(&cas)
+		if !(keyed && cas > 0 && (in.Action == sshsetup.ActionPrepare || in.Action == sshsetup.ActionBreakGlass)) {
+			httpx.Fail(w, http.StatusConflict, "no_ssh_issuer", "the scope's agency has no SSH certificate issuer: make one in Settings → SSH certificates")
+			return
+		}
 	}
 	if in.Action == sshsetup.ActionPublishNext {
 		var n int
@@ -184,7 +192,14 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 					"message": "Retire needs the scope's break-glass key present on every host (SC-21): " + h.Host + " has no reading of it; run Prepare hosts"})
 				return
 			}
-			if t, terr := execspec.HostByName(ctx, s.db, owner, name, h.Host); terr == nil && t != nil {
+			t, terr := execspec.HostByName(ctx, s.db, owner, name, h.Host)
+			if terr != nil {
+				// Fail closed: a host whose record cannot be read is not
+				// known to be one no key scope reaches.
+				httpx.Fail500(w, s.log, "db_error", terr)
+				return
+			}
+			if t != nil {
 				if other, ok := otherKeyScopes[hostkeys.Pattern(hostkeys.Target(*t))]; ok {
 					skipped = append(skipped, runner.SetupSkippedHost{Host: h.Host, Reason: "still used by another scope: " + other})
 					continue
@@ -280,8 +295,13 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusForbidden, "forbidden", "naming a secret for a run requires the Manage Env Vars permission")
 			return
 		}
-		if _, found, lerr := runref.LookupEntityID(ctx, s.db, runref.KindSecret, in.BecomeSecret, name, runAgencies); lerr != nil || !found {
+		secretID, found, lerr := runref.LookupEntityID(ctx, s.db, runref.KindSecret, in.BecomeSecret, name, runAgencies)
+		if lerr != nil || !found {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "no secret "+in.BecomeSecret+" is usable by the scope's agency")
+			return
+		}
+		// The person's authority over the secret's own agency, as for the key.
+		if !s.requireEntityAgency(w, r, id, auth.PermManageEnvVars, "secret_agencies", "secret_id", secretID, "secret") {
 			return
 		}
 	}
@@ -311,10 +331,10 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	override := map[string]any{"setup": runner.SetupEnvelope{Logins: in.Logins, PrincipalsFiles: in.PrincipalsFiles, RetireKeys: retire, Skipped: skipped}}
-	if len(limit) < len(hosts) {
-		override["hosts"] = limit
-	}
+	// The hosts are always written: the run is of the hosts judged here,
+	// never of hosts a sync adds while it waits (the review of SC5, finding 6).
+	override := map[string]any{"hosts": limit,
+		"setup": runner.SetupEnvelope{Logins: in.Logins, PrincipalsFiles: in.PrincipalsFiles, RetireKeys: retire, Skipped: skipped}}
 	ov, _ := json.Marshal(override)
 	sshCred := ""
 	if keyed {

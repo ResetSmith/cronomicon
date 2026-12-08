@@ -32,3 +32,4 @@ AGENTS.md
 
 # Local copy of the GitOps sync token — never commit.
 _gitops_sync_token
+__pycache__/

@@ -109,8 +109,8 @@ func SwitchSSHIssuer(ctx context.Context, database *sql.DB, agency, actor string
 }
 
 // DropSSHNext ends a rotation that will not happen: the next issuer row goes
-// and its CA is retired. A built-in next CA is wiped at once (no certificate
-// it signed outlives a connection test), a store's is retired as any other.
+// and its CA is retired as any other (its line kept, and a built-in key, for
+// 30 days or until the next switch; it may come back by the next slot).
 func DropSSHNext(ctx context.Context, database *sql.DB, agency, actor string) error {
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {

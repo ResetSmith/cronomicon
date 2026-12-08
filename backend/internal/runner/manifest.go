@@ -391,12 +391,16 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// The run's own job, by its uid: by source and name, a run of one of two
 	// jobs of a name was handed the other's timeout and passthrough list
 	// (present defect 4's family). By name only for a run that records no uid.
-	if err := s.db.QueryRowContext(r.Context(),
-		`SELECT timeout_seconds, env_passthrough, project_root FROM jobs
-		  WHERE CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
-		jobUID.String, jobUID.String, js, jobName).
-		Scan(&timeoutSeconds, &envPassthroughJSON, &projectRoot); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		s.log.Error("manifest read job knobs", "job", jobName, "error", err)
+	// A setup run has no job: none is asked by its name (SC-19); its own
+	// timeout is set below, and it has no passthrough and no project.
+	if !setupAction.Valid {
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT timeout_seconds, env_passthrough, project_root FROM jobs
+			  WHERE CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
+			jobUID.String, jobUID.String, js, jobName).
+			Scan(&timeoutSeconds, &envPassthroughJSON, &projectRoot); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.log.Error("manifest read job knobs", "job", jobName, "error", err)
+		}
 	}
 	if setupAction.Valid {
 		// A setup run has no job, and so no job's timeout: its own.

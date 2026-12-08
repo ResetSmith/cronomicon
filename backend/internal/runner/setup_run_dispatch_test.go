@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -36,10 +37,16 @@ func TestASetupRunsManifestAndCertificate(t *testing.T) {
 	}
 	var fp string
 	_ = f.svc.db.QueryRow(`SELECT fingerprint FROM agency_ssh_cas WHERE agency_id = 'a1' AND state = 'active'`).Scan(&fp)
+	input := ""
+	if i := strings.Index(m.Body, `cronomicon_input: "`); i >= 0 {
+		rest := m.Body[i+len(`cronomicon_input: "`):]
+		raw, _ := base64.StdEncoding.DecodeString(rest[:strings.Index(rest, `"`)])
+		input = string(raw)
+	}
 	if m.RunType != "ansible" || m.SSHAuth != "certificate" || m.TimeoutSeconds != 3600 ||
-		!strings.Contains(m.Body, `cronomicon: {"action":"prepare","agency":"a1"`) || !strings.Contains(m.Body, fp) ||
-		!strings.Contains(m.Body, `"logins":["deploy"]`) || !strings.Contains(m.Body, `"principals_files":true`) {
-		t.Errorf("prepare's manifest: %s %q %d\n%.300s", m.RunType, m.SSHAuth, m.TimeoutSeconds, m.Body)
+		!strings.Contains(input, `{"action":"prepare","agency":"a1"`) || !strings.Contains(input, fp) ||
+		!strings.Contains(input, `"logins":["deploy"]`) || !strings.Contains(input, `"principals_files":true`) {
+		t.Errorf("prepare's manifest: %s %q %d\n%s", m.RunType, m.SSHAuth, m.TimeoutSeconds, input)
 	}
 	rec := f.ask(t, "setup-p", "r1", edKey(t))
 	if rec.Code != http.StatusOK {

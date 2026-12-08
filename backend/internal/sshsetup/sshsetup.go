@@ -19,7 +19,7 @@ import (
 var playbook string
 
 // inputLine is the playbook's placeholder for its input.
-const inputLine = "    cronomicon: {}  # CRONOMICON_INPUT"
+const inputLine = `    cronomicon_input: ""  # CRONOMICON_INPUT`
 
 // The actions a setup run takes (runs.setup_action).
 const (
@@ -64,7 +64,9 @@ type Input struct {
 	RetiredKeysCheck   []KeyLine `json:"retired_keys_check"`
 }
 
-// Render is the playbook with in as its input.
+// Render is the playbook with in as its input: base64 JSON, which Ansible
+// never templates (the review of SC5, finding 2: a key's comment holding
+// "{{ … }}" was run on the agent as a template).
 func Render(in Input) (string, error) {
 	if !strings.Contains(playbook, inputLine) {
 		return "", errors.New("the setup playbook has lost its input line")
@@ -73,8 +75,7 @@ func Render(in Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// JSON is YAML; one line, so the indentation holds.
-	return strings.Replace(playbook, inputLine, "    cronomicon: "+string(b), 1), nil
+	return strings.Replace(playbook, inputLine, `    cronomicon_input: "`+base64.StdEncoding.EncodeToString(b)+`"`, 1), nil
 }
 
 // Findings is what the helper found on one host.
@@ -100,17 +101,45 @@ type Findings struct {
 	// RetiredPresent is, per retired key's fingerprint, the logins whose
 	// files still hold it (SC-19's "retired key present again").
 	RetiredPresent map[string][]string `json:"retired_present"`
+	// Principals is, per login, what principals files were written.
+	Principals map[string]string `json:"principals"`
 }
 
-// resultRe finds a host's findings in a run's log: Ansible's debug output
-// quotes the message, and base64 holds no quote, colon or blank.
-var resultRe = regexp.MustCompile(`CRONOMICON_SETUP_RESULT:(\S+):([A-Za-z0-9+/=]+)`)
+// The Report task's output, as Ansible's default callback prints it: the
+// host's own header line, then the message on the next line, whole. The
+// helper's output is kept to base64 characters by the playbook, so no host
+// can write another host's line (the review of SC5, finding 3).
+var (
+	resultHeaderRe = regexp.MustCompile(`^ok: \[([^\]]+)\] => \{$`)
+	resultLineRe   = regexp.MustCompile(`^\s*"msg": "CRONOMICON_SETUP_RESULT:([^:"\s]+):([A-Za-z0-9+/=]*)"$`)
+)
 
-// ParseResults reads every host's findings from a setup run's log. A line
-// that does not decode is skipped: the host then has no reading.
-func ParseResults(log string) map[string]Findings {
+// ParseResults reads each host's findings from a setup run's log: a result
+// line counts only right under its own host's header, the first one per host,
+// and only for a host in hosts (nil: any). A line that does not decode gives
+// the host no reading.
+func ParseResults(log string, hosts []string) map[string]Findings {
+	allowed := map[string]bool{}
+	for _, h := range hosts {
+		allowed[h] = true
+	}
 	out := map[string]Findings{}
-	for _, m := range resultRe.FindAllStringSubmatch(log, -1) {
+	header := ""
+	for _, line := range strings.Split(log, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if m := resultHeaderRe.FindStringSubmatch(line); m != nil {
+			header = m[1]
+			continue
+		}
+		m := resultLineRe.FindStringSubmatch(line)
+		h := header
+		header = ""
+		if m == nil || m[1] != h || (hosts != nil && !allowed[h]) {
+			continue
+		}
+		if _, seen := out[h]; seen {
+			continue
+		}
 		raw, err := base64.StdEncoding.DecodeString(m[2])
 		if err != nil {
 			continue
@@ -119,7 +148,7 @@ func ParseResults(log string) map[string]Findings {
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
-		out[m[1]] = f
+		out[h] = f
 	}
 	return out
 }

@@ -12,7 +12,7 @@ import (
 func setupMarker(t *testing.T, host string, f map[string]any) string {
 	t.Helper()
 	b, _ := json.Marshal(f)
-	return `    "msg": "CRONOMICON_SETUP_RESULT:` + host + `:` + base64.StdEncoding.EncodeToString(b) + `"` + "\n"
+	return "ok: [" + host + "] => {\n" + `    "msg": "CRONOMICON_SETUP_RESULT:` + host + `:` + base64.StdEncoding.EncodeToString(b) + `"` + "\n}\n"
 }
 
 // 2.5.8 SC-19 to SC-21: a finished setup run's findings are kept per host and
@@ -62,7 +62,7 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 	f.exec(t, `INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-a', 'old_a', 'stored', 't', 'a1'), ('k-b', 'old_b', 'stored', 't', 'a1')`)
 	f.exec(t, `INSERT INTO jobs (uid, name, source, run_type, command, scope, synced_at, owner_agency, ssh_credential)
 	           VALUES ('uid-o', 'other', 'cronomicon', 'bash', 'echo', 'other', 't', 'a1', 'old_b')`)
-	env := `{"setup":{"retireKeys":[{"line":"ssh-ed25519 AAAAa","fingerprint":"SHA256:a","credentialId":"k-a","credentialLabel":"old_a"},
+	env := `{"hosts":["web01"],"setup":{"retireKeys":[{"line":"ssh-ed25519 AAAAa","fingerprint":"SHA256:a","credentialId":"k-a","credentialLabel":"old_a"},
 		{"line":"ssh-ed25519 AAAAb","fingerprint":"SHA256:b","credentialId":"k-b","credentialLabel":"old_b"}]}}`
 	writeRun("setup-2", "retire", env, setupMarker(t, "web01", map[string]any{
 		"retire": map[string]any{"deploy": map[string]any{"keys": map[string]string{"SHA256:a": "gone", "SHA256:b": "not_confirmed"}}}}))
@@ -95,5 +95,50 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 	f.svc.finalizeRun(f.ctx, "setup-4", "cronomicon:setup:prepare", "web", "r1", "success", nil, 1, "")
 	if reading("web01", "retired_key", "SHA256:a") != "absent" || open() != 0 {
 		t.Errorf("gone again: %s, notice %d", reading("web01", "retired_key", "SHA256:a"), open())
+	}
+}
+
+// The review of SC5, finding 9: a failed run records no retired key, revokes
+// nothing and queues no test; a host whose setup did not finish gives no
+// reading; a key not read gone on every host is not revoked.
+func TestAFailedOrPartialSetupRunChangesNothingItShouldNot(t *testing.T) {
+	f := certTestFixture(t)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	f.exec(t, `INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-a', 'old_a', 'stored', 't', 'a1')`)
+	run := func(id, action, override, log, status string) {
+		t.Helper()
+		f.exec(t, `INSERT INTO runs (id, job_name, job_source, run_type, scope, agencies_json, status, runner_id, triggered_by, trigger_kind,
+		                             executor, started_at, created_at, setup_action, ssh_user, override_json)
+		           VALUES (?, ?, 'cronomicon', 'ansible', 'web', '["alpha"]', 'running', 'r1', 'alice', 'manual', 'runner', ?, ?, ?, 'deploy', ?)`,
+			id, "cronomicon:setup:"+action, ts, ts, action, override)
+		f.exec(t, `INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES (?, 'alpha')`, id)
+		p := mustLogPath(t, f.svc, id)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(log), 0o600)
+		f.svc.finalizeRun(f.ctx, id, "cronomicon:setup:"+action, "web", "r1", status, nil, 1, "")
+	}
+	count := func(q string) int {
+		var n int
+		_ = f.svc.db.QueryRow(q).Scan(&n)
+		return n
+	}
+	env := `{"hosts":["web01","web03"],"setup":{"retireKeys":[{"line":"ssh-ed25519 AAAAa","fingerprint":"SHA256:a","credentialId":"k-a","credentialLabel":"old_a"}]}}`
+	gone := map[string]any{"retire": map[string]any{"deploy": map[string]any{"keys": map[string]string{"SHA256:a": "gone"}}}}
+	// Failed: nothing recorded, nothing revoked.
+	run("f-1", "retire", env, setupMarker(t, "web01", gone)+setupMarker(t, "web03", gone), "failure")
+	if count(`SELECT COUNT(*) FROM scope_retired_keys`) != 0 || count(`SELECT runner_restricted FROM ssh_credentials WHERE id = 'k-a'`) != 0 {
+		t.Error("a failed Retire recorded or revoked")
+	}
+	// Succeeded, but web03 said nothing: recorded, not revoked.
+	run("f-2", "retire", env, setupMarker(t, "web01", gone), "success")
+	if count(`SELECT COUNT(*) FROM scope_retired_keys`) != 1 || count(`SELECT runner_restricted FROM ssh_credentials WHERE id = 'k-a'`) != 0 {
+		t.Error("a key not read gone everywhere was revoked")
+	}
+	// A failed Prepare queues no test; a host whose helper failed gives no reading;
+	// a host outside the run's hosts is not taken.
+	run("f-3", "prepare", `{"hosts":["web01"]}`, setupMarker(t, "web01", map[string]any{"fips": true, "error": "sshd -t refused"})+
+		setupMarker(t, "web03", map[string]any{"fips": true}), "failure")
+	if count(`SELECT COUNT(*) FROM runner_tests`) != 0 || count(`SELECT COUNT(*) FROM scope_host_readings WHERE kind = 'fips' AND state = 'on'`) != 0 {
+		t.Errorf("tests %d, fips 'on' readings %d", count(`SELECT COUNT(*) FROM runner_tests`), count(`SELECT COUNT(*) FROM scope_host_readings WHERE kind = 'fips' AND state = 'on'`))
 	}
 }

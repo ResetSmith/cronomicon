@@ -145,12 +145,18 @@ func rank(state string) int {
 // not revoke such a key (SC-20, RK-14), and the scope's page says so.
 func KeyUsedByAnotherScope(ctx context.Context, q rowQuerier, owner, scope, label string) (bool, error) {
 	var n int
+	// A job's own key (connect-as), a binding of the job by its uid or, from
+	// before the uid, by its source and name, and a binding of its script
+	// (the review of SC5: the name and script arms were missing).
 	err := q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM jobs j
 		 WHERE j.owner_agency = ? AND COALESCE(j.scope, '') <> ? AND j.deleted_at IS NULL
 		   AND (j.ssh_credential = ?
-		        OR EXISTS (SELECT 1 FROM reference_bindings b WHERE b.owner_kind = 'job' AND b.owner_uid = j.uid
-		                    AND b.ref_kind = 'key' AND b.ref_name = ?))`, owner, scope, label, label).Scan(&n)
+		        OR EXISTS (SELECT 1 FROM reference_bindings b WHERE b.ref_kind = 'key' AND b.ref_name = ?
+		                    AND ((b.owner_kind = 'job' AND b.owner_uid = j.uid)
+		                      OR (b.owner_kind = 'job' AND COALESCE(b.owner_uid, '') = '' AND b.owner_source = j.source AND b.owner_name = j.name)
+		                      OR (b.owner_kind = 'script' AND COALESCE(j.script_uid, '') <> '' AND b.owner_uid = j.script_uid))))`,
+		owner, scope, label, label).Scan(&n)
 	return n > 0, err
 }
 

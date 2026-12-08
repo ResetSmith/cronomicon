@@ -76,10 +76,11 @@ func RecordScopeBreakGlass(ctx context.Context, database *sql.DB, scopeID, line,
 	if _, isCert := pub.(*ssh.Certificate); isCert {
 		return nil, fmt.Errorf("%w: a break-glass key is a plain public key, not a certificate", ErrValidation)
 	}
+	// The comment is dropped: it is free text a setup run would carry to
+	// every host, and says nothing the fingerprint does not (the review of
+	// SC5, finding 2).
+	_ = comment
 	clean := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
-	if comment != "" {
-		clean += " " + comment
-	}
 	fp := ssh.FingerprintSHA256(pub)
 	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := database.BeginTx(ctx, nil)
@@ -276,7 +277,11 @@ func ScopeReadiness(ctx context.Context, database *sql.DB, scopeID, caFingerprin
 		if state.Valid {
 			r.State, r.Detail, r.TestedAt = state.String, detail.String, at.String
 		}
-		if t, err := execspec.HostByName(ctx, database, owner, name, h); err == nil && t != nil && strings.TrimSpace(t.Via) != "" {
+		t, err := execspec.HostByName(ctx, database, owner, name, h)
+		if err != nil {
+			return nil, err // fail closed: never "not behind a bastion" on a guess
+		}
+		if t != nil && strings.TrimSpace(t.Via) != "" {
 			r.State, r.Detail = ReadyBehindBastion, "reached through the bastion "+t.Via
 		}
 		readings, err := database.QueryContext(ctx, `SELECT kind, subject, state FROM scope_host_readings WHERE scope_id = ? AND host = ?`, scopeID, h)

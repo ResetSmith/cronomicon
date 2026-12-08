@@ -85,6 +85,56 @@ func TestSC5_SetupRuns(t *testing.T) {
 	if code, body := post(gFinAdmin, `{"action":"retire","login":"deploy","retireKeys":["fin_deploy"]}`); code != http.StatusConflict || !strings.Contains(body, "break_glass_not_present") {
 		t.Errorf("Retire with no break-glass = %d %s", code, body)
 	}
+	// The review of SC5, finding 9: a Retire through the route. The
+	// break-glass key is never a key to retire; a host another key scope of
+	// the agency reaches (by its address) is skipped; the hosts are frozen.
+	exec(`INSERT INTO ssh_credentials (id,label,source,owner_agency,public_key,created_by,created_at,last_modified_by,last_modified_at)
+	      VALUES ('k-bg','fin_bg','stored','ag:FIN','ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINRKljGbEvb7/wzKtp7WOkbHwuE0HewOS2yv3RxbUF9h','seed','t','seed','t')`)
+	exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES ('k-bg','ag:FIN')`)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/scopes/sc:fin/break-glass", gFinAdmin, `{"publicKey":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINRKljGbEvb7/wzKtp7WOkbHwuE0HewOS2yv3RxbUF9h"}`); rec.Code != http.StatusOK {
+		t.Fatalf("break-glass = %d %s", rec.Code, rec.Body)
+	}
+	exec(`INSERT INTO scope_host_readings (scope_id, host, kind, subject, state, at)
+	      SELECT 'sc:fin', h.host, 'break_glass', b.fingerprint, 'present', 't' FROM scope_hosts h, scope_break_glass b WHERE h.scope_id = 'sc:fin' AND b.scope_id = 'sc:fin'`)
+	if code, body := post(gFinAdmin, `{"action":"retire","login":"deploy","retireKeys":["fin_bg"]}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "never removes the break-glass key") {
+		t.Errorf("retiring the break-glass key = %d %s", code, body)
+	}
+	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, username, scope_id, owner_agency, created_at) VALUES ('h-fin01', 'fin01', '10.9.9.1', 22, 'u', 'sc:fin', 'ag:FIN', 't')`)
+	exec(`INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc:fin-keys', 'fin-keys', 'cronomicon', 't', 'ag:FIN')`)
+	exec(`INSERT OR IGNORE INTO scope_agencies (scope_id, agency_id) VALUES ('sc:fin-keys', 'ag:FIN')`)
+	exec(`INSERT INTO scope_hosts (scope_id, host) VALUES ('sc:fin-keys', 'other01')`)
+	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, username, scope_id, owner_agency, created_at) VALUES ('h-other01', 'other01', '10.9.9.1', 22, 'u', 'sc:fin-keys', 'ag:FIN', 't')`)
+	code, body = post(gFinAdmin, `{"action":"retire","login":"deploy","retireKeys":["fin_deploy"]}`)
+	if code != http.StatusAccepted || !strings.Contains(body, `"hosts":["fin02"]`) || !strings.Contains(body, "still used by another scope: fin-keys") {
+		t.Fatalf("Retire = %d %s", code, body)
+	}
+	var ov string
+	_ = pool.QueryRow(`SELECT override_json FROM runs WHERE setup_action = 'retire'`).Scan(&ov)
+	if !strings.Contains(ov, `"hosts":["fin02"]`) || !strings.Contains(ov, `"credentialLabel":"fin_deploy"`) {
+		t.Errorf("override %s", ov)
+	}
+	exec(`UPDATE runs SET status = 'success' WHERE setup_action IS NOT NULL`)
+	// A freeze stops a setup run (OriginSetup, judged with the scope's agency).
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":true,"reason":"change freeze"}`); rec.Code/100 != 2 {
+		t.Fatalf("freeze = %d %s", rec.Code, rec.Body)
+	}
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "gate_calendar") {
+		t.Errorf("under a freeze = %d %s", code, body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":false}`); rec.Code/100 != 2 {
+		t.Fatalf("lift = %d %s", rec.Code, rec.Body)
+	}
+	// The agency's own cap counts against the scope's agency, never the
+	// administration (GateRequest.Agency).
+	exec(`UPDATE agencies SET max_concurrent = 1 WHERE id = 'ag:FIN'`)
+	exec(`INSERT INTO runs (id, job_name, run_type, scope, status, triggered_by, trigger_kind, executor, agencies_json, owner_agency, created_at)
+	      VALUES ('busy-fin', 'x', 'bash', 'other', 'running', 't', 'manual', 'runner', '["FIN"]', 'ag:FIN', 't')`)
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "gate_cap") {
+		t.Errorf("at FIN's cap = %d %s", code, body)
+	}
+	exec(`UPDATE agencies SET max_concurrent = NULL WHERE id = 'ag:FIN'`)
+	exec(`UPDATE runs SET status = 'success' WHERE id = 'busy-fin'`)
+
 	// Prepare new hosts: only the hosts not ready, with a key.
 	exec(`UPDATE scope_readiness SET state = 'does_not_trust' WHERE host = 'fin02'`)
 	code, body = post(gFinAdmin, `{"action":"prepare_new","login":"deploy","sshCredential":"fin_deploy"}`)

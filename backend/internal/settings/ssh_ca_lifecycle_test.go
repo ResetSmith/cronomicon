@@ -210,3 +210,18 @@ func TestSC5_ThePublishedFile(t *testing.T) {
 		t.Errorf("%+v", trusted)
 	}
 }
+
+// The review of SC5, finding 9: ed25519 is last whatever the states, an
+// active ed25519 CA after a next ECDSA one.
+func TestSC5_Ed25519IsLastWhateverItsState(t *testing.T) {
+	f := newSSHCAFix(t)
+	f.create(t, "ag-a", sshca.SlotActive, "ed25519")
+	f.create(t, "ag-a", sshca.SlotNext, "ecdsa-p256")
+	trusted, _, err := TrustedSSHCAs(f.ctx, f.pool, "ag-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trusted) != 2 || trusted[0].Algorithm != "ecdsa-p256" || trusted[1].State != "active" {
+		t.Errorf("order %+v", trusted)
+	}
+}
