@@ -9208,7 +9208,9 @@ paths:
         `acknowledgement_required`): a backup and the KEK together sign as the
         agency. An agency's first issuer is 409 `ssh_certificates_off` while
         the installation has certificates off (SC-18); a slot that has an
-        issuer is 409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-created`.
+        issuer is 409 `ssh_issuer_slot_taken`; an installation with no KEK is
+        409 `kek_not_configured` (the key could not be sealed). Logged as
+        `ssh-ca-created`.
         `configureApp` on the agency. CSRF required.
       parameters: [{ $ref: '#/components/parameters/agencyId' }, { $ref: '#/components/parameters/csrf' }]
       requestBody:

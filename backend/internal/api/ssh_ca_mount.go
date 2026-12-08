@@ -1,8 +1,8 @@
 package api
 
 import (
-	"encoding/json"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -10,6 +10,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/sshca/builtin"
 )
@@ -355,6 +356,12 @@ func (s *Server) failSSHCA(w http.ResponseWriter, err error, test *settings.SSHI
 		httpx.Fail(w, http.StatusUnprocessableEntity, "acknowledgement_required", err.Error())
 	case errors.Is(err, settings.ErrSSHIssuerCAChange):
 		httpx.Fail(w, http.StatusConflict, "ssh_ca_change_unconfirmed", err.Error())
+	case errors.Is(err, secrets.ErrNoKEK):
+		// SC6 (found on screen): a Cronomicon-managed CA's key is sealed under
+		// the KEK; an installation with none cannot keep one. Said, not a 500.
+		httpx.Fail(w, http.StatusConflict, "kek_not_configured",
+			"a Cronomicon-managed CA's private key is sealed under the installation's key (KEK), and this installation has none: "+
+				"a global administrator sets CRONOMICON_KEK_FILE, or the agency uses its own Vault / OpenBao issuer")
 	case errors.Is(err, settings.ErrSSHIssuerWipedCA):
 		httpx.Fail(w, http.StatusConflict, "ssh_ca_wiped_unconfirmed", err.Error())
 	case errors.Is(err, settings.ErrSSHIssuerSlotTaken):
