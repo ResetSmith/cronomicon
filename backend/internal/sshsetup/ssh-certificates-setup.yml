@@ -1,0 +1,510 @@
+# Cronomicon: prepare a host for SSH certificates (2.5.8 SC-17).
+#
+# The setup playbook Cronomicon runs as a scope's setup run (route A, Prepare
+# hosts), published unchanged for an agency's own configuration management and
+# images (routes B and C). It runs as root (become) and, on each host:
+#
+#   - writes the agency's CA public keys to the file sshd's TrustedUserCAKeys
+#     reads (the one sshd already names, else
+#     /etc/ssh/cronomicon_trusted_user_ca_keys), owning only its own agency's
+#     lines: each ends "cronomicon:<agency id>:<fingerprint>". It keeps the
+#     whole file's order (every ed25519 line after every other) and writes no
+#     ed25519 line on a host in FIPS mode (an EL9 sshd in FIPS mode stops at
+#     the first line it cannot load and refuses every certificate);
+#   - removes the lines of CAs the agency has wiped;
+#   - creates the RevokedKeys file (empty, before anything trusts a CA) and
+#     writes the agency's revoked keys to it;
+#   - sets TrustedUserCAKeys and RevokedKeys where sshd has none: in
+#     /etc/ssh/sshd_config.d/40-cronomicon.conf where sshd_config includes
+#     that directory, else in sshd_config itself (RHEL 8), checked with
+#     sshd -t before it is put in place, then reloads sshd;
+#   - installs the scope's break-glass public key, and Retire removes the
+#     static keys ticked, reading every file sshd reads back;
+#   - reports what it found, one line per host (CRONOMICON_SETUP_RESULT).
+#
+# It holds a lock file while it edits (two agencies' runs may share a host) and
+# writes every file atomically. Its input is the variable "cronomicon", which
+# Cronomicon fills in below; run by hand, give it with
+#   ansible-playbook -i <inventory> ssh-certificates-setup.yml \
+#     -e '{"cronomicon": {"action": "prepare", "agency": "<agency id>",
+#          "ca_lines": [{"line": "<a line of the published file>", "fingerprint": "SHA256:…", "algorithm": "ecdsa-p256"}],
+#          "logins": ["deploy"]}}'
+# (the lines are the agency's published TrustedUserCAKeys file, in its order).
+- name: Cronomicon SSH certificate setup
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    cronomicon: {}  # CRONOMICON_INPUT
+    cronomicon_helper: |
+      #!/usr/bin/env python3
+      # Cronomicon's SSH certificate setup helper (2.5.8 SC-17, SC-19 to SC-21).
+      #
+      # Run as root on a target host by the setup playbook, with its input as JSON on
+      # stdin. It owns only its own agency's lines: every line it writes ends with the
+      # comment "cronomicon:<agency id>:<fingerprint>", and a line without the comment
+      # whose key is one of the agency's CAs is taken as its own. It holds a lock file
+      # for its edits (two agencies' setup runs may share a host) and writes each file
+      # atomically. It prints one line: its findings as JSON, base64-encoded.
+      #
+      # Python 3.6 and later, standard library only (RHEL 8's platform-python).
+      import base64
+      import errno
+      import fcntl
+      import hashlib
+      import json
+      import os
+      import pwd
+      import re
+      import shlex
+      import subprocess
+      import sys
+      import tempfile
+
+      LOCK = "/run/cronomicon-ssh-setup.lock"
+      DEFAULT_CA_FILE = "/etc/ssh/cronomicon_trusted_user_ca_keys"
+      DEFAULT_REVOKED_FILE = "/etc/ssh/cronomicon_revoked_keys"
+      DEFAULT_PRINCIPALS_DIR = "/etc/ssh/cronomicon_principals"
+      DROPIN = "/etc/ssh/sshd_config.d/40-cronomicon.conf"
+      KEY_TYPES = re.compile(r"^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-[a-z0-9@.-]+)$")
+
+
+      def root(path, base):
+          """A path under the test root, when there is one."""
+          if not base:
+              return path
+          return os.path.join(base, path.lstrip("/"))
+
+
+      def fingerprint(blob_b64):
+          try:
+              blob = base64.b64decode(blob_b64)
+          except Exception:
+              return ""
+          return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+      def parse_key_line(line):
+          """(type, base64, comment) of an authorized_keys or CA line, options
+          skipped; None for a blank line, a comment or a line that holds no key."""
+          s = line.strip()
+          if not s or s.startswith("#"):
+              return None
+          try:
+              toks = shlex.split(s, posix=True)
+          except ValueError:
+              toks = s.split()
+          for i, t in enumerate(toks):
+              # The key type may follow options (authorized_keys) or a marker.
+              if KEY_TYPES.match(t) and i + 1 < len(toks):
+                  return t, toks[i + 1], " ".join(toks[i + 2:])
+              if t.endswith("-cert-v01@openssh.com") and i + 1 < len(toks):
+                  return t, toks[i + 1], " ".join(toks[i + 2:])
+          return None
+
+
+      def read_lines(path):
+          try:
+              with open(path) as f:
+                  return f.read().splitlines()
+          except IOError as e:
+              if e.errno == errno.ENOENT:
+                  return None
+              raise
+
+
+      def write_atomic(path, lines, mode=0o644, uid=None, gid=None):
+          d = os.path.dirname(path)
+          if not os.path.isdir(d):
+              os.makedirs(d, 0o755)
+          fd, tmp = tempfile.mkstemp(prefix=".cronomicon-", dir=d)
+          try:
+              with os.fdopen(fd, "w") as f:
+                  f.write("\n".join(lines) + ("\n" if lines else ""))
+                  f.flush()
+                  os.fsync(f.fileno())
+              os.chmod(tmp, mode)
+              if uid is not None:
+                  os.chown(tmp, uid, gid)
+              os.rename(tmp, path)
+          except Exception:
+              try:
+                  os.unlink(tmp)
+              except OSError:
+                  pass
+              raise
+
+
+      def sshd_effective(inp, user=None, addr=None, host=None):
+          """sshd -T's answer as a dict of lower-case keys to lists of values."""
+          stub = inp.get("sshd_effective")
+          if stub is not None:  # tests
+              out = dict(stub.get("global", {}))
+              if user is not None:
+                  out.update(stub.get("user", {}).get(user, {}))
+              return {k: (v if isinstance(v, list) else [v]) for k, v in out.items()}
+          cmd = ["sshd", "-T"]
+          if user is not None:
+              cmd += ["-C", "user=%s,host=%s,addr=%s" % (user, host or "localhost", addr or "127.0.0.1")]
+          p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+          out, err = p.communicate()
+          if p.returncode != 0:
+              raise RuntimeError("sshd -T failed: " + err.strip())
+          eff = {}
+          for line in out.splitlines():
+              parts = line.split(None, 1)
+              if len(parts) == 2:
+                  eff.setdefault(parts[0].lower(), []).append(parts[1])
+          return eff
+
+
+      def one(eff, key):
+          v = eff.get(key)
+          if not v:
+              return ""
+          return v[0]
+
+
+      def own_line(parsed, agency, own_fps):
+          if parsed is None:
+              return False
+          _, blob, comment = parsed
+          if ("cronomicon:" + agency + ":") in comment:
+              return True
+          return fingerprint(blob) in own_fps
+
+
+      def edit_ca_file(path, inp, fips, findings):
+          """Own lines in, wiped ones out, the whole file's order kept: own
+          non-ed25519 lines ahead of the file's first ed25519 line, own ed25519
+          lines at the end, none of them on a host in FIPS mode."""
+          agency = inp["agency"]
+          trusted = inp.get("ca_lines", [])
+          known = set(c["fingerprint"] for c in trusted) | set(inp.get("wiped_fingerprints", []))
+          existing = read_lines(path) or []
+          others = []
+          for line in existing:
+              if not own_line(parse_key_line(line), agency, known):
+                  others.append(line)
+          want_non, want_ed = [], []
+          for c in trusted:
+              if c.get("algorithm") == "ed25519":
+                  if fips:
+                      findings.setdefault("notes", []).append(
+                          "FIPS mode: the ed25519 CA %s is not written (an EL9 sshd in FIPS mode refuses every certificate after one)" % c["fingerprint"])
+                      continue
+                  want_ed.append(c["line"])
+              else:
+                  want_non.append(c["line"])
+          k = len(others)
+          for i, line in enumerate(others):
+              p = parse_key_line(line)
+              if p and p[0] == "ssh-ed25519":
+                  k = i
+                  break
+          out = others[:k] + want_non + others[k:] + want_ed
+          # A key line after an ed25519 line breaks the order (another agency's).
+          seen_ed = False
+          for line in out:
+              p = parse_key_line(line)
+              if not p:
+                  continue
+              if p[0] == "ssh-ed25519":
+                  seen_ed = True
+              elif seen_ed:
+                  findings.setdefault("order_broken", []).append(fingerprint(p[1]))
+          if out != existing:
+              write_atomic(path, out, 0o644)
+              findings["ca_file_changed"] = True
+          findings["ca_file"] = path
+          findings["ca_fingerprints_written"] = [fingerprint(parse_key_line(l)[1]) for l in want_non + want_ed]
+
+
+      def edit_revoked_file(path, inp, findings):
+          agency = inp["agency"]
+          existing = read_lines(path)
+          others = []
+          for line in existing or []:
+              p = parse_key_line(line)
+              if p and ("cronomicon:" + agency + ":") in p[2]:
+                  continue
+              others.append(line)
+          own = []
+          for k in inp.get("revoked_keys", []):
+              p = parse_key_line(k)
+              if p:
+                  own.append("%s %s cronomicon:%s:%s" % (p[0], p[1], agency, fingerprint(p[1])))
+          out = others + own
+          if existing is None or out != existing:
+              write_atomic(path, out, 0o644)
+          findings["revoked_file"] = path
+
+
+      def ensure_options(inp, base, eff, ca_path, revoked_path, principals, findings):
+          """Set TrustedUserCAKeys, RevokedKeys (and AuthorizedPrincipalsFile) where
+          sshd has none, in a drop-in where sshd reads sshd_config.d, else in
+          sshd_config itself; checked with sshd -t before it is put in place."""
+          want = []
+          if one(eff, "trustedusercakeys") in ("", "none"):
+              want.append("TrustedUserCAKeys " + ca_path)
+          if one(eff, "revokedkeys") in ("", "none"):
+              want.append("RevokedKeys " + revoked_path)
+          if principals and one(eff, "authorizedprincipalsfile") in ("", "none"):
+              want.append("AuthorizedPrincipalsFile " + DEFAULT_PRINCIPALS_DIR + "/%u")
+          if not want:
+              return False
+          main = root("/etc/ssh/sshd_config", base)
+          lines = read_lines(main) or []
+          includes_dropins = any(re.match(r"(?i)^\s*include\s+/etc/ssh/sshd_config\.d/", l) for l in lines)
+          block = ["# cronomicon: SSH certificates (managed; do not edit between these lines)"] + want + ["# cronomicon: end"]
+          if includes_dropins:
+              target = root(DROPIN, base)
+              new = block
+          else:
+              target = main
+              kept, skip = [], False
+              for l in lines:
+                  if l.startswith("# cronomicon: SSH certificates"):
+                      skip = True
+                      continue
+                  if skip and l.startswith("# cronomicon: end"):
+                      skip = False
+                      continue
+                  if not skip:
+                      kept.append(l)
+              # Ahead of the first Match block, where a global option must go.
+              idx = len(kept)
+              for i, l in enumerate(kept):
+                  if re.match(r"(?i)^\s*match\s", l):
+                      idx = i
+                      break
+              new = kept[:idx] + block + kept[idx:]
+          if not inp.get("sshd_effective"):  # tests do not run sshd
+              d = os.path.dirname(target)
+              fd, tmp = tempfile.mkstemp(prefix=".cronomicon-test-", dir=d)
+              with os.fdopen(fd, "w") as f:
+                  f.write("\n".join(new) + "\n")
+              previous = read_lines(target) if target != main else None
+              try:
+                  test_cfg = tmp if target == main else main
+                  if target != main:
+                      os.chmod(tmp, 0o600)
+                      os.rename(tmp, target)
+                  p = subprocess.Popen(["sshd", "-t", "-f", test_cfg], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                  _, err = p.communicate()
+                  if p.returncode != 0:
+                      if target != main:
+                          if previous is None:
+                              os.unlink(target)
+                          else:
+                              write_atomic(target, previous, 0o600)
+                      raise RuntimeError("sshd -t refused the change, which was not made: " + err.strip())
+                  if target == main:
+                      os.chmod(tmp, os.stat(main).st_mode & 0o777)
+                      os.rename(tmp, main)
+              finally:
+                  if os.path.exists(tmp):
+                      os.unlink(tmp)
+          else:
+              write_atomic(target, new, 0o600)
+          findings["sshd_options_set"] = want
+          return True
+
+
+      def reload_sshd(inp):
+          """Reload sshd for its new options (the CA and revoked-keys files are read
+          at each login and need none)."""
+          if inp.get("sshd_effective") is not None:
+              return "test"
+          for cmd in (["systemctl", "reload", "sshd"], ["systemctl", "reload", "ssh"], ["service", "sshd", "reload"], ["service", "ssh", "reload"]):
+              try:
+                  if subprocess.call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+                      return " ".join(cmd)
+              except OSError:
+                  continue
+          raise RuntimeError("sshd's options were set and it could not be reloaded: reload it by hand")
+
+
+      def keys_files(inp, base, user, addr, host):
+          """Every file sshd reads for user's keys (AuthorizedKeysFile, %h %u %%
+          expanded, relative to the home), the default one, and whether a command
+          supplies keys too."""
+          try:
+              pw = pwd.getpwnam(user) if not inp.get("sshd_effective") else None
+          except KeyError:
+              return None, None, False, None
+          home = pw.pw_dir if pw else inp.get("homes", {}).get(user, "/home/" + user)
+          eff = sshd_effective(inp, user, addr, host)
+          files = []
+          for spec in eff.get("authorizedkeysfile", [".ssh/authorized_keys .ssh/authorized_keys2"]):
+              for f in spec.split():
+                  if f == "none":
+                      continue
+                  f = f.replace("%%", "\0").replace("%h", home).replace("%u", user).replace("\0", "%")
+                  if not f.startswith("/"):
+                      f = os.path.join(home, f)
+                  if f not in files:
+                      files.append(f)
+          default = os.path.join(home, ".ssh/authorized_keys")
+          all_files = files + ([default] if default not in files else [])
+          command = one(eff, "authorizedkeyscommand") not in ("", "none")
+          return [root(f, base) for f in files] or [root(default, base)], [root(f, base) for f in all_files], command, pw
+
+
+      def blob_of(line):
+          p = parse_key_line(line)
+          return p[1] if p else None
+
+
+      def present(files, blob):
+          for f in files:
+              for line in read_lines(f) or []:
+                  if blob_of(line) == blob:
+                      return True
+          return False
+
+
+      def install_break_glass(inp, base, logins, addr, host, findings):
+          bg = inp.get("break_glass")
+          old = [blob_of(k) for k in inp.get("break_glass_previous", [])]
+          res = {}
+          if not bg:
+              return
+          want = blob_of(bg["line"])
+          for user in logins:
+              first, allf, _, pw = keys_files(inp, base, user, addr, host)
+              if first is None:
+                  res[user] = "no_such_user"
+                  continue
+              target = first[0]
+              lines = read_lines(target) or []
+              kept = [l for l in lines if blob_of(l) not in old or blob_of(l) == want]
+              if want not in [blob_of(l) for l in kept]:
+                  kept.append(bg["line"].strip())
+              if kept != lines:
+                  uid = pw.pw_uid if pw else None
+                  gid = pw.pw_gid if pw else None
+                  d = os.path.dirname(target)
+                  if not os.path.isdir(d):
+                      os.makedirs(d, 0o700)
+                      if uid is not None:
+                          os.chown(d, uid, gid)
+                  write_atomic(target, kept, 0o600, uid, gid)
+              res[user] = "present" if present(allf, want) else "absent"
+          findings["break_glass"] = {"fingerprint": bg["fingerprint"], "logins": res}
+
+
+      def retire(inp, base, logins, addr, host, findings):
+          """Remove the ticked keys' lines from every file sshd reads for each login,
+          never the break-glass key's, and read them back."""
+          bg = blob_of(inp["break_glass"]["line"]) if inp.get("break_glass") else None
+          keys = [(k["fingerprint"], blob_of(k["line"])) for k in inp.get("retire_keys", [])]
+          out = {}
+          for user in logins:
+              _, allf, command, pw = keys_files(inp, base, user, addr, host)
+              if allf is None:
+                  out[user] = {"state": "no_such_user"}
+                  continue
+              for f in allf:
+                  lines = read_lines(f)
+                  if lines is None:
+                      continue
+                  kept = [l for l in lines if not any(blob_of(l) == b and b != bg for _, b in keys)]
+                  if kept != lines:
+                      st = os.stat(f)
+                      write_atomic(f, kept, st.st_mode & 0o777, st.st_uid, st.st_gid)
+              per = {}
+              for fp, b in keys:
+                  per[fp] = "present" if present(allf, b) else ("not_confirmed" if command else "gone")
+              out[user] = {"keys": per, "command": command}
+          findings["retire"] = out
+
+
+      def recheck(inp, base, logins, addr, host, findings):
+          keys = [(k["fingerprint"], blob_of(k["line"])) for k in inp.get("retired_keys_check", [])]
+          if not keys:
+              return
+          out = {}
+          for user in logins:
+              _, allf, command, _ = keys_files(inp, base, user, addr, host)
+              if allf is None:
+                  continue
+              for fp, b in keys:
+                  if present(allf, b):
+                      out.setdefault(fp, []).append(user)
+          findings["retired_present"] = out
+
+
+      def main():
+          inp = json.loads(sys.stdin.read())
+          base = inp.get("test_root", "")
+          findings = {"action": inp.get("action", "")}
+          conn = os.environ.get("SSH_CONNECTION", "").split()
+          addr = conn[0] if conn else "127.0.0.1"
+          host = inp.get("host", "localhost")
+          try:
+              with open(root("/proc/sys/crypto/fips_enabled", base)) as f:
+                  fips = f.read().strip() == "1"
+          except IOError:
+              fips = False
+          findings["fips"] = fips
+          lock_path = root(LOCK, base)
+          if not os.path.isdir(os.path.dirname(lock_path)):
+              os.makedirs(os.path.dirname(lock_path))
+          lock = open(lock_path, "w")
+          fcntl.flock(lock, fcntl.LOCK_EX)
+          try:
+              eff = sshd_effective(inp)
+              ca = one(eff, "trustedusercakeys")
+              ca_path = ca if ca not in ("", "none") else DEFAULT_CA_FILE
+              rk = one(eff, "revokedkeys")
+              revoked_path = rk if rk not in ("", "none") else DEFAULT_REVOKED_FILE
+              logins = inp.get("logins", [])
+              action = inp.get("action", "")
+              if action in ("prepare", "prepare_new", "break_glass", "publish_next"):
+                  edit_revoked_file(root(revoked_path, base), inp, findings)
+                  edit_ca_file(root(ca_path, base), inp, fips, findings)
+                  principals = bool(inp.get("principals_files"))
+                  if principals:
+                      for user in logins:
+                          write_atomic(root(DEFAULT_PRINCIPALS_DIR + "/" + user, base), [user], 0o644)
+                  if ensure_options(inp, base, eff, ca_path, revoked_path, principals, findings):
+                      findings["reloaded"] = reload_sshd(inp)
+                  install_break_glass(inp, base, logins, addr, host, findings)
+              if action == "retire":
+                  retire(inp, base, logins, addr, host, findings)
+              recheck(inp, base, logins, addr, host, findings)
+          except Exception as e:  # said, never a traceback alone
+              findings["error"] = str(e)
+          finally:
+              fcntl.flock(lock, fcntl.LOCK_UN)
+              lock.close()
+          sys.stdout.write(base64.b64encode(json.dumps(findings, sort_keys=True).encode()).decode() + "\n")
+          return 1 if "error" in findings else 0
+
+
+      if __name__ == "__main__":
+          sys.exit(main())
+  tasks:
+    - name: Find the host's Python
+      ansible.builtin.ping:
+
+    - name: Set the host up (under its lock)
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_python_interpreter | default(ansible_facts.discovered_interpreter_python | default('/usr/bin/python3')) }}"
+          - "-c"
+          - "{{ cronomicon_helper }}"
+        stdin: "{{ cronomicon | combine({'host': inventory_hostname}) | to_json }}"
+      register: cronomicon_result
+      changed_when: true
+      failed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "CRONOMICON_SETUP_RESULT:{{ inventory_hostname }}:{{ cronomicon_result.stdout | default('') | trim }}"
+
+    - name: Fail where the setup did not finish
+      ansible.builtin.fail:
+        msg: "{{ (cronomicon_result.stdout | default('') | trim | b64decode | from_json).error | default(cronomicon_result.stderr | default('the setup helper did not run')) }}"
+      when: cronomicon_result.rc != 0
