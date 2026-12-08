@@ -1617,7 +1617,15 @@ func parseStamp(s string) time.Time {
 
 // EnqueueRunWithID inserts a run and returns the minted trace ID.
 func EnqueueRunWithID(ctx context.Context, database *sql.DB, p EnqueueParams) (string, error) {
-	traceID, err := InsertRun(ctx, database, RunRow{EnqueueParams: p})
+	return EnqueueRowWithID(ctx, database, RunRow{EnqueueParams: p})
+}
+
+// EnqueueRowWithID is EnqueueRunWithID for a producer that sets more of the
+// row than EnqueueParams says (2.5.8 SC-19: a setup run's action, its become
+// password, no definition).
+func EnqueueRowWithID(ctx context.Context, database *sql.DB, row RunRow) (string, error) {
+	p := row.EnqueueParams
+	traceID, err := InsertRun(ctx, database, row)
 	if err != nil {
 		return "", err
 	}

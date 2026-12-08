@@ -2609,6 +2609,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scopes/{scopeId}/setup-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a scope's setup run (v2.5.8)
+         * @description SC-19 to SC-21: a run of the scope with no job behind it (History
+         *     shows its `setupAction`), which runs the published setup playbook
+         *     (/ssh-certificates-setup.yml) as an Ansible run on an agent of the
+         *     scope's agency. `action`: `prepare` (Prepare hosts), `prepare_new`
+         *     (Prepare new hosts: a certificate scope's hosts not ready, with a
+         *     key), `retire` (Retire the static key), `break_glass` (a new
+         *     break-glass key), `publish_next` (a next CA in a rotation).
+         *
+         *     How it connects follows where the scope stands (question 254): on a
+         *     `key` scope, and for `prepare_new`, `login` with `sshCredential` (a
+         *     key the scope's agency may use; Manage Env Vars on its agency; 422
+         *     `key_not_assigned` for a key restricted to no runner); on a
+         *     `certificate` scope, `login` alone, which a runner's grant must cover
+         *     (422 `login_not_granted`). `becomeSecret` names how it becomes root
+         *     (question 258; none means the login is root or has passwordless
+         *     sudo; 409 `secret_injection_off` while injection is off).
+         *
+         *     Refused: 409 `no_ssh_issuer`; 409 `no_next_issuer` (`publish_next`);
+         *     409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
+         *     409 `setup_run_busy` (one at a time per scope); 422
+         *     `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
+         *     agency that runs Ansible may serve the scope); 409 `gate_calendar`
+         *     (a freeze); for `retire`, 409 `hosts_not_ready` and
+         *     `break_glass_not_present` (every host ready, the break-glass key
+         *     present on each), and `retireKeys` (stored keys, never the
+         *     break-glass key). Hosts behind a bastion are skipped, and Retire
+         *     skips a host another scope of the agency still set to keys reaches
+         *     (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
+         *     left. Logged as `setup-run`. `configureApp` on the scope's agency.
+         *     CSRF required.
+         */
+        post: operations["startScopeSetupRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scopes/{scopeId}/certificate-readiness": {
         parameters: {
             query?: never;
@@ -17444,6 +17493,56 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    startScopeSetupRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "prepare" | "prepare_new" | "retire" | "break_glass" | "publish_next";
+                    login: string;
+                    sshCredential?: string;
+                    logins?: string[];
+                    becomeSecret?: string;
+                    principalsFiles?: boolean;
+                    retireKeys?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The run, queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        traceId?: string;
+                        hosts?: string[];
+                        skipped?: {
+                            host?: string;
+                            reason?: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
         };
     };

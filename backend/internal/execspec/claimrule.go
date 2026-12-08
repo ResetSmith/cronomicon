@@ -104,10 +104,16 @@ func connectAsKeySQL(r string) string {
 // for it (its name in the agency agencyid.RunScopeOwnerSQL gives), logs in
 // with SSH certificates (2.5.8 SC-8, scopes.ssh_auth). Read at claim time, as
 // the scope's runners are: a queued run follows a switch.
+//
+// A Prepare new hosts run (2.5.8 SC-19, setup_action 'prepare_new') is the
+// one run of a certificate scope that logs in with a key, for hosts that do
+// not trust the CA yet: for it this is false, so the claim, both mirrors, the
+// manifest and the certificate route treat it as a key scope's run (a key
+// delivered, no certificate).
 func RunScopeIsCertificateSQL(r string) string {
-	return `EXISTS (SELECT 1 FROM scopes ccs
+	return `(COALESCE(` + r + `.setup_action, '') <> 'prepare_new' AND EXISTS (SELECT 1 FROM scopes ccs
 	                 WHERE ccs.name = ` + r + `.scope AND ccs.owner_agency = ` + agencyid.RunScopeOwnerSQL(r+".agencies_json") + `
-	                   AND ccs.ssh_auth = 'certificate')`
+	                   AND ccs.ssh_auth = 'certificate'))`
 }
 
 // CertificateRuleSQL (2.5.8 SC-12): a run of a certificate scope is an

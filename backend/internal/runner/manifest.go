@@ -52,16 +52,16 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// Look up the run. 404 if absent.
 	var jobName, runType, status, executor string
 	var scope, targetHost, envJSON, runnerID, jobSource, overrideJSON sql.NullString
-	var checkoutSHA, checkoutEntry, requiresJSON, scriptRef, triggeredBy, sshUser, sshCred, jobUID, checkoutRepo sql.NullString
+	var checkoutSHA, checkoutEntry, requiresJSON, scriptRef, triggeredBy, sshUser, sshCred, jobUID, checkoutRepo, setupAction sql.NullString
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT job_name, run_type, status, executor,
 		       scope, target_host, env_json, runner_id, job_source, override_json,
 		       checkout_sha, checkout_entry, requires_json, script_ref, triggered_by,
-		       ssh_user, ssh_credential, job_uid, checkout_repo
+		       ssh_user, ssh_credential, job_uid, checkout_repo, setup_action
 		FROM runs WHERE id = ?`, traceID).
 		Scan(&jobName, &runType, &status, &executor,
 			&scope, &targetHost, &envJSON, &runnerID, &jobSource, &overrideJSON,
-			&checkoutSHA, &checkoutEntry, &requiresJSON, &scriptRef, &triggeredBy, &sshUser, &sshCred, &jobUID, &checkoutRepo)
+			&checkoutSHA, &checkoutEntry, &requiresJSON, &scriptRef, &triggeredBy, &sshUser, &sshCred, &jobUID, &checkoutRepo, &setupAction)
 	if err != nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "run not found")
 		return
@@ -111,10 +111,24 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// at the commit, repository and entry the run was pinned to when it was
 	// queued. What a later sync did to the entry file does not reach a run
 	// that is already pinned (present defect 23).
-	interp, body, err := execspec.ResolveCommand(
-		r.Context(), s.db, gitlab.CloneDirFor,
-		execspec.JobRef{UID: jobUID.String, Name: jobName, Source: jobSource.String},
-		execspec.Pin{Repo: checkoutRepo.String, SHA: checkoutSHA.String, Entry: checkoutEntry.String}, runType)
+	var interp []string
+	var body string
+	if setupAction.Valid {
+		// 2.5.8 SC-19: a setup run runs the setup playbook, its input read now
+		// (the CA lines, the break-glass key and the retired keys as they are
+		// at the handover), never a job's body.
+		body, err = s.setupPlaybookFor(r.Context(), traceID, setupAction.String, scope.String, sshUser.String, overrideJSON.String)
+		if err != nil {
+			s.log.Error("manifest: the setup playbook", "trace_id", traceID, "error", err)
+			httpx.Fail(w, http.StatusInternalServerError, "internal", "the setup playbook could not be prepared")
+			return
+		}
+	} else {
+		interp, body, err = execspec.ResolveCommand(
+			r.Context(), s.db, gitlab.CloneDirFor,
+			execspec.JobRef{UID: jobUID.String, Name: jobName, Source: jobSource.String},
+			execspec.Pin{Repo: checkoutRepo.String, SHA: checkoutSHA.String, Entry: checkoutEntry.String}, runType)
+	}
 	if err != nil {
 		// Two refusals that are the run's and not the server's, each with its
 		// reason: the agent ends the run failed with the answer in its log.
@@ -336,7 +350,14 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// inventory is rejected at ingest (internal/inventory.ValidateSecrets); the
 	// manifest path never calls secrets.Reveal (D1).
 	var inv *runnerproto.ManifestInventory
-	if inventoryMode == "cronomicon" && runType == "ansible" && scope.String != "" {
+	if setupAction.Valid && inventoryMode == "cronomicon" {
+		// 2.5.8 SC-19: a setup run reaches the hosts the scope lists as
+		// Cronomicon resolves them (their host records' addresses), which are
+		// the hosts its readiness table shows, whatever inventory the scope
+		// has or lacks. A host that did not resolve, or is behind a bastion,
+		// is left out.
+		inv = &runnerproto.ManifestInventory{Raw: setupInventory(targets), Format: "ini"}
+	} else if inventoryMode == "cronomicon" && runType == "ansible" && scope.String != "" {
 		var raw, format sql.NullString
 		// Sequential query (not nested inside an open rows cursor) — safe under the
 		// SQLite pool rule.
@@ -376,6 +397,10 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		jobUID.String, jobUID.String, js, jobName).
 		Scan(&timeoutSeconds, &envPassthroughJSON, &projectRoot); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		s.log.Error("manifest read job knobs", "job", jobName, "error", err)
+	}
+	if setupAction.Valid {
+		// A setup run has no job, and so no job's timeout: its own.
+		timeoutSeconds = sql.NullInt64{Int64: setupRunTimeoutSeconds, Valid: true}
 	}
 
 	// RX.9 (ansible-update.md, Phase 1) — env-passthrough allowlist for

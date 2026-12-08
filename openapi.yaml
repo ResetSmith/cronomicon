@@ -4463,6 +4463,82 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
+  /scopes/{scopeId}/setup-runs:
+    post:
+      tags: [Scopes]
+      operationId: startScopeSetupRun
+      summary: Start a scope's setup run (v2.5.8)
+      description: |
+        SC-19 to SC-21: a run of the scope with no job behind it (History
+        shows its `setupAction`), which runs the published setup playbook
+        (/ssh-certificates-setup.yml) as an Ansible run on an agent of the
+        scope's agency. `action`: `prepare` (Prepare hosts), `prepare_new`
+        (Prepare new hosts: a certificate scope's hosts not ready, with a
+        key), `retire` (Retire the static key), `break_glass` (a new
+        break-glass key), `publish_next` (a next CA in a rotation).
+
+        How it connects follows where the scope stands (question 254): on a
+        `key` scope, and for `prepare_new`, `login` with `sshCredential` (a
+        key the scope's agency may use; Manage Env Vars on its agency; 422
+        `key_not_assigned` for a key restricted to no runner); on a
+        `certificate` scope, `login` alone, which a runner's grant must cover
+        (422 `login_not_granted`). `becomeSecret` names how it becomes root
+        (question 258; none means the login is root or has passwordless
+        sudo; 409 `secret_injection_off` while injection is off).
+
+        Refused: 409 `no_ssh_issuer`; 409 `no_next_issuer` (`publish_next`);
+        409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
+        409 `setup_run_busy` (one at a time per scope); 422
+        `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
+        agency that runs Ansible may serve the scope); 409 `gate_calendar`
+        (a freeze); for `retire`, 409 `hosts_not_ready` and
+        `break_glass_not_present` (every host ready, the break-glass key
+        present on each), and `retireKeys` (stored keys, never the
+        break-glass key). Hosts behind a bastion are skipped, and Retire
+        skips a host another scope of the agency still set to keys reaches
+        (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
+        left. Logged as `setup-run`. `configureApp` on the scope's agency.
+        CSRF required.
+      parameters:
+        - { name: scopeId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, login]
+              properties:
+                action: { type: string, enum: [prepare, prepare_new, retire, break_glass, publish_next] }
+                login: { type: string }
+                sshCredential: { type: string }
+                logins: { type: array, items: { type: string } }
+                becomeSecret: { type: string }
+                principalsFiles: { type: boolean }
+                retireKeys: { type: array, items: { type: string } }
+      responses:
+        '202':
+          description: The run, queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  traceId: { type: string }
+                  hosts: { type: array, items: { type: string } }
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        host: { type: string }
+                        reason: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
   /scopes/{scopeId}/certificate-readiness:
     get:
       tags: [Scopes]

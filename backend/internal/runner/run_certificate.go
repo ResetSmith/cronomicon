@@ -222,6 +222,12 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 	if jobPart == "" {
 		jobPart = runCertificateNoJob
 	}
+	// A setup run names what it is for (SC-10): crn:<trace>:<runner>:setup:<action>.
+	var setupAction sql.NullString
+	_ = s.db.QueryRowContext(ctx, `SELECT setup_action FROM runs WHERE id = ?`, traceID).Scan(&setupAction)
+	if setupAction.Valid {
+		jobPart = "setup:" + setupAction.String
+	}
 	keyID := "crn:" + traceID + ":" + callerRunnerID + ":" + jobPart
 
 	var runnerName string

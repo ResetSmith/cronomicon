@@ -68,17 +68,22 @@ const (
 // A run that is not there is not refused here: the caller has just read or
 // claimed it, and says what it finds.
 func RefuseDispatch(ctx context.Context, database *sql.DB, traceID string) (*DispatchRefusal, error) {
-	var jobUID, jobSource, scope, checkoutRepo, checkoutSHA, checkoutEntry sql.NullString
+	var jobUID, jobSource, scope, checkoutRepo, checkoutSHA, checkoutEntry, setupAction sql.NullString
 	var jobName string
 	err := database.QueryRowContext(ctx, `
-		SELECT job_name, job_uid, job_source, scope, checkout_repo, checkout_sha, checkout_entry
+		SELECT job_name, job_uid, job_source, scope, checkout_repo, checkout_sha, checkout_entry, setup_action
 		  FROM runs WHERE id = ?`, traceID).
-		Scan(&jobName, &jobUID, &jobSource, &scope, &checkoutRepo, &checkoutSHA, &checkoutEntry)
+		Scan(&jobName, &jobUID, &jobSource, &scope, &checkoutRepo, &checkoutSHA, &checkoutEntry, &setupAction)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	// A setup run (2.5.8 SC-19) has no job, script, repository or pin: what
+	// these ask is a job's question. Its scope is asked where it is made.
+	if setupAction.Valid {
+		return nil, nil
 	}
 
 	if stranded, err := RepoScopeMismatch(ctx, database, jobUID.String, jobSource.String, jobName, scope.String); err != nil {
