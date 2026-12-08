@@ -69,3 +69,10 @@ code-scanning alert when a fix exists.
 `backend/deploy/security-review.md` lists each control, how it is enforced and
 how it is checked, with the accepted risks. The runner's posture (what an agent
 holds, what reaches it, and when) is `documentation/runner-security.html`.
+
+Since 2.5.8 a scope may log in with SSH certificates signed by its agency's CA.
+The review's *SSH certificates (2.5.8)* section states what that promises and
+what it does not: what a leaked CA opens, by issuer and by route; a backup
+together with the KEK; the break-glass key each agency keeps outside Cronomicon;
+what a job's author can do within a run's window; `source-address`; and the
+setup helper that runs as root on the target hosts.

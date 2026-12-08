@@ -1000,6 +1000,8 @@ if [ -z "$KNOWN_HOSTS_LINE" ]; then
     echo "!!  3. Provision a private key: re-run with --generate-key   !!"
     echo "!!     NAME, or drop a key file into ${KEYS_DEST}"
     echo "!!     (CRONOMICON_RUNNER_KEY_DIR is already set for you).      !!"
+    echo "!!     Then allow keys kept on this runner in its settings   !!"
+    echo "!!     (Runners page): a new runner starts with them off.     !!"
   fi
   echo "!!  Then: sudo systemctl restart ${SVC}"
   echo "!!========================================================!!"
@@ -1008,7 +1010,9 @@ elif [ "$KEYS_PROVISIONED" = 0 ]; then
   echo "NOTE: no private key was provisioned. CRONOMICON_RUNNER_KEY_DIR is"
   echo "set to ${KEYS_DEST}; before the first SSH run, drop a"
   echo "key file there (named after its authKeyEnvVar) or re-run with"
-  echo "--generate-key NAME, then restart the service."
+  echo "--generate-key NAME, then restart the service, and allow keys kept"
+  echo "on this runner in its settings on the Runners page: a runner enrolled"
+  echo "since 2.5.8 starts with them off."
   echo ""
 fi
 
