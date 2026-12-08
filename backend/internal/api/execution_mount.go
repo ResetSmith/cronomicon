@@ -882,12 +882,21 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	// still-queued run's reason is the one the catalog can usefully show —
 	// "why is this job's run not starting" is a question about the run that is
 	// currently not starting.
-	var queuedReason sql.NullString
+	var queuedRunID, queuedReason sql.NullString
 	_ = s.db.QueryRowContext(r.Context(), `
-		SELECT queued_reason FROM runs r
+		SELECT id, queued_reason FROM runs r
 		WHERE `+runOfJobSQL("r")+` AND status = 'queued'
 		ORDER BY created_at DESC, rowid DESC LIMIT 1
-	`, j.uid.String, j.source, j.name).Scan(&queuedReason)
+	`, j.uid.String, j.source, j.name).Scan(&queuedRunID, &queuedReason)
+	// 2.5.8: a stored certificate reason is asked again, as History does
+	// (runToMap; the review of SC3h, finding 8).
+	if stored := queuedReason.String; stored == execspec.ReasonCertificatesOff || stored == execspec.ReasonNoCertificateRunner {
+		queuedReason = sql.NullString{}
+		switch why, _ := execspec.UnclaimableReason(context.Background(), s.db, queuedRunID.String); why {
+		case execspec.ReasonCertificatesOff, execspec.ReasonNoCertificateRunner:
+			queuedReason = sql.NullString{String: why, Valid: true}
+		}
+	}
 	if queuedReason.Valid && queuedReason.String != "" {
 		jr.QueuedReason = &queuedReason.String
 	}

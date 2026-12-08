@@ -979,6 +979,12 @@ func (s *Server) handleSetLocalRunner(w http.ResponseWriter, r *http.Request) {
 		// on a context that ends when the response is written.
 		if err := s.sshExec.Apply(context.WithoutCancel(r.Context())); err != nil {
 			s.log.Error("local runner: the setting was saved and the engine could not apply it", "error", err)
+			if errors.Is(err, sshexec.ErrStoppedStatusUnwritten) {
+				httpx.Fail(w, http.StatusInternalServerError, "apply_failed",
+					"the setting was saved and the local runner has stopped claiming runs (runs it is running finish), "+
+						"but its status could not be written ("+err.Error()+"): Runners may show it online for up to a minute")
+				return
+			}
 			httpx.Fail(w, http.StatusInternalServerError, "apply_failed",
 				"the setting was saved, but the running server could not apply it ("+err.Error()+"): "+
 					"it takes effect at the next restart; read the local runner's status on Runners for what it is doing now")

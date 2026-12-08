@@ -4846,11 +4846,18 @@ export interface paths {
          *     `detail` is kept to 500 characters.
          *
          *     v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
-         *     login it was handed and no other (422); a pair not answered is
-         *     recorded `timed_out`. `result` with no `hosts` answers every pair
-         *     alike. A pair answered `connected` before the test was signed its
-         *     certificate is 422 `no_certificate_signed`. The test is `connected` when every pair connected, `failed`
-         *     otherwise.
+         *     login it was handed and no other (422). The logins to answer are the
+         *     certificate's `principals`: a login whose grant went before the
+         *     signature is answered `refused` by the server, as a host behind a
+         *     bastion is, and an agent's answer for a pair the server answered is
+         *     ignored. A pair not answered is recorded `timed_out` (`refused` when
+         *     the certificate does not carry its login). `result` with no `hosts`
+         *     answers every pair alike. A pair answered `connected` with no
+         *     certificate signed for the test is 422 `no_certificate_signed`, and
+         *     for a login the certificate does not carry 422 `login_not_certified`;
+         *     when the certificate was revoked before the answer (a grant it carried
+         *     removed), a `connected` pair is recorded `refused`. The test is
+         *     `connected` when every pair connected, `failed` otherwise.
          */
         post: operations["postConnectionTestResult"];
         delete?: never;
@@ -18209,6 +18216,9 @@ export interface operations {
              *     not act on it (it could not set the local runner up when it started,
              *     or could not read the setting back). It takes effect at the next
              *     restart; read the resource again for the state it is in now.
+             *     v2.5.8: turning it off when its status could not be written is
+             *     `apply_failed` too, and says so: the local runner has stopped
+             *     claiming runs, and Runners may show it online for up to a minute.
              */
             500: {
                 headers: {

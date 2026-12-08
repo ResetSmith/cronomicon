@@ -516,7 +516,10 @@ const (
 //
 // A certificate test answers Hosts, one per host and login it was handed
 // (Result and Detail then say why none could be tried at all, or are empty);
-// the server works out the whole test's status.
+// the server works out the whole test's status. The logins to try are the
+// certificate's Principals, which may be fewer than the material's Logins (a
+// grant removed before the signature): the server answers the others itself,
+// and ignores an agent's answer for a pair it has answered.
 type ConnectionTestResult struct {
 	Result string                     `json:"result,omitempty"`
 	Detail string                     `json:"detail,omitempty"`

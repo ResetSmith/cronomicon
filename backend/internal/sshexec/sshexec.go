@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -296,7 +297,7 @@ func (s *Service) Apply(ctx context.Context) error { //nolint:contextcheck // se
 		// off once the row says so: a failed write is Apply's error, not a
 		// log line (the review of SC3e, finding 6).
 		if err := s.setLocalStatus(ctx, "offline"); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrStoppedStatusUnwritten, err)
 		}
 		s.log.Info("local runner OFF — it claims no more; runs it is running finish",
 			"in_flight", s.inflight.Load())
@@ -312,6 +313,12 @@ func (s *Service) Apply(ctx context.Context) error { //nolint:contextcheck // se
 	}
 	return nil
 }
+
+// ErrStoppedStatusUnwritten is Apply's error when it stopped the claim loop
+// and could not write the row offline: off is in force now, and the orphan
+// reaper's minute writes the row (restateOffline). The review of SC3h,
+// finding 7: the PUT's answer says so rather than "at the next restart".
+var ErrStoppedStatusUnwritten = errors.New("the local runner stopped claiming, and its status could not be written offline")
 
 // setLocalStatus writes the local runner's status. Its row says "online" only
 // while the claim loop is running; the heartbeat keeps last_seen_at fresh so

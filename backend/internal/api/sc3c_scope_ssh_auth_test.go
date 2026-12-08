@@ -141,4 +141,30 @@ func TestSC3_ACertificateRunsWaitIsReadAgain(t *testing.T) {
 	if got := reason(); strings.Contains(got, "certificates are off") || strings.Contains(got, "certificate grant") {
 		t.Errorf("a stale stored reason, now claimable: %q", got)
 	}
+	// The job row's queuedReason is asked again too (the review of SC3h,
+	// finding 8): stale now, then true again once certificates are off.
+	exec(`INSERT INTO jobs (name, source, run_type, scope, enabled, created_at) VALUES ('fin-job', 'cronomicon', 'bash', 'fin-hosts', 1, 't')`)
+	job := rowID(t, pool, `SELECT rowid FROM jobs WHERE name = 'fin-job'`)
+	jobReason := func() string {
+		t.Helper()
+		rec := gateReq(t, h, http.MethodGet, "/api/v1/jobs/"+job, gRoot, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET job = %d %s", rec.Code, rec.Body)
+		}
+		var row struct {
+			QueuedReason *string `json:"queuedReason"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &row)
+		if row.QueuedReason == nil {
+			return ""
+		}
+		return *row.QueuedReason
+	}
+	if got := jobReason(); got != "" {
+		t.Errorf("job row, a stale stored reason: %q", got)
+	}
+	exec(`DELETE FROM settings WHERE key = 'sshCertificatesEnabled'`)
+	if got := jobReason(); got != execspec.ReasonCertificatesOff {
+		t.Errorf("job row, certificates off: %q", got)
+	}
 }

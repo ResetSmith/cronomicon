@@ -43,12 +43,13 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 	checked := 0
 	// "Answers" row 28: with SSH certificates off for the installation, a
 	// certificate run waits, and says why; a key scope is untouched.
-	for _, certsOn := range []bool{true, false} {
-		// Off is the row absent (an upgraded installation); 'false' is
-		// TestCertificatesOffStopsSigning's (the review of SC3g, finding 9).
+	// Off is the row absent (an upgraded installation) and the row 'false'
+	// (what turning it off stores): the review of SC3h, finding 1.
+	for _, certs := range []string{"true", "absent", "false"} {
+		certsOn := certs == "true"
 		exec(`DELETE FROM settings WHERE key = ?`, execspec.SSHCertificatesEnabledKey)
-		if certsOn {
-			exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, 'true', 't', 't')`, execspec.SSHCertificatesEnabledKey)
+		if certs != "absent" {
+			exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, ?, 't', 't')`, execspec.SSHCertificatesEnabledKey, certs)
 		}
 		for _, armed := range []bool{true, false} {
 			svc.cfg.SecretsInjectionEnabled = armed
@@ -112,7 +113,7 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 									checked++
 									label := fmt.Sprintf("armed=%v %s feature=%v %s | %s | user=%q binds=%s", armed, kind, feature, auth, gname, user, binds)
 									if !certsOn {
-										label = "certs=off " + label
+										label = "certs=" + certs + " " + label
 									}
 									results[label] = claimed
 									if eligible != claimed || (reason == "") != claimed {
@@ -176,8 +177,10 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 		`armed=true agent feature=true key | every scope, deploy | user="" binds=connect-as`:         false,
 		// "Answers" row 28: off for the installation, nothing on a certificate
 		// scope is taken; a key scope is as before.
-		`certs=off armed=true agent feature=true certificate | every scope, deploy | user="" binds=none`: false,
-		`certs=off armed=true agent feature=false key | no grant | user="" binds=none`:                   true,
+		`certs=absent armed=true agent feature=true certificate | every scope, deploy | user="" binds=none`: false,
+		`certs=absent armed=true agent feature=false key | no grant | user="" binds=none`:                   true,
+		`certs=false armed=true agent feature=true certificate | every scope, deploy | user="" binds=none`:  false,
+		`certs=false armed=true agent feature=false key | no grant | user="" binds=none`:                    true,
 		// The injection kill switch does not lift the certificate rule.
 		`armed=false agent feature=false certificate | every scope, deploy | user="" binds=none`: false,
 		`armed=false agent feature=true certificate | every scope, deploy | user="" binds=none`:  true,

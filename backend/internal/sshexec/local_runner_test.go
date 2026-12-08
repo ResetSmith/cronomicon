@@ -3,6 +3,7 @@ package sshexec
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -406,5 +407,38 @@ func TestRestateOfflineOnlyWhileTheLoopIsStopped(t *testing.T) {
 	svc.restateOffline(ctx)
 	if _, status, _ := localRow(t, pool); status != "offline" {
 		t.Errorf("a stopped loop's row reads %q, want offline", status)
+	}
+}
+
+// The review of SC3h, finding 7: turning the local runner off when its row
+// cannot be written offline stops the loop and says so by its own error, so
+// the PUT does not tell the administrator it waits for a restart.
+func TestApplyOffWhoseStatusWriteFailsSaysTheLoopStopped(t *testing.T) {
+	svc, pool, ctx := localRunnerEngine(t, &config.Config{})
+	svc.Start(ctx)
+	on, off := true, false
+	giveLocalRunner(ctx, t, pool, false, 0)
+	if _, err := settings.SetLocalRunner(ctx, pool, false, &on, nil, "root@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.SetLocalRunner(ctx, pool, false, &off, nil, "root@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(`CREATE TRIGGER refuse_offline BEFORE UPDATE OF status ON runners
+	                        WHEN NEW.status = 'offline' BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.Apply(ctx)
+	if !errors.Is(err, ErrStoppedStatusUnwritten) {
+		t.Fatalf("Apply: %v", err)
+	}
+	svc.runMu.Lock()
+	stopped := svc.stopLoop == nil
+	svc.runMu.Unlock()
+	if !stopped {
+		t.Error("the loop still runs")
 	}
 }

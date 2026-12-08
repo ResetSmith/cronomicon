@@ -152,10 +152,13 @@ func TestACertificateConnectionTest(t *testing.T) {
 	}
 
 	// An answer may name only what was handed over.
-	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web02","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusUnprocessableEntity {
+	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web99","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("an answer for a host not handed over: %d", rec.Code)
 	}
-	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusNoContent {
+	// A pair the server answered (web02, behind a bastion) is the server's:
+	// an agent's answer for it is ignored, not taken over it.
+	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"},
+		{"host":"web02","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("answer: %d %s", rec.Code, rec.Body)
 	}
 	got, err := f.svc.readTest(f.ctx, "r1", ct.ID)
@@ -469,27 +472,16 @@ func TestACertificateTestFollowsWhatItHands(t *testing.T) {
 	}
 
 	// The ops grant goes after the handover: the certificate carries deploy
-	// only, the ops pairs are the server's, and an answer for ops is refused.
+	// only, and the ops pairs are the server's. An agent's answer for them is
+	// ignored, never a refusal of the whole answer (the review of SC3h,
+	// finding 4), and never an overwrite.
 	f.exec(t, `DELETE FROM runner_cert_grants WHERE principal = 'ops'`)
 	if _, c := readCert(t, f.testCert(t, "r1", ct.ID, edKey(t))); strings.Join(c.ValidPrincipals, ",") != "deploy" {
 		t.Fatalf("principals %v", c.ValidPrincipals)
 	}
-	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"ops","result":"connected"}]}`); rec.Code != http.StatusUnprocessableEntity {
-		t.Errorf("an answer for a login the certificate lacks: %d %s", rec.Code, rec.Body)
-	}
-	// Two answers at once: one taken, the other told the test is closed.
-	codes := make(chan int, 2)
-	for range 2 {
-		go func() {
-			codes <- f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"}]}`).Code
-		}()
-	}
-	got := map[int]int{}
-	for range 2 {
-		got[<-codes]++
-	}
-	if got[http.StatusNoContent] != 1 || got[http.StatusConflict] != 1 {
-		t.Errorf("two answers at once: %v", got)
+	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"},
+		{"host":"web01","login":"ops","result":"connected"},{"host":"web02","login":"ops","result":"auth_refused"}]}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("answer: %d %s", rec.Code, rec.Body)
 	}
 	read, _ := f.svc.readTest(f.ctx, "r1", ct.ID)
 	results := map[string]string{}
@@ -499,5 +491,91 @@ func TestACertificateTestFollowsWhatItHands(t *testing.T) {
 	if results["web01/deploy"] != "connected" || results["web01/ops"] != "refused" || results["web02/ops"] != "refused" ||
 		strings.Join(read.Logins, ",") != "deploy" {
 		t.Errorf("after: logins %v, results %v", read.Logins, results)
+	}
+}
+
+// The review of SC3h, finding 3: two answers at once, the second arriving
+// while the first is on its way in; one is taken, the other told the test
+// is closed, never a key conflict.
+func TestTwoCertificateTestAnswersAtOnce(t *testing.T) {
+	f := certTestFixture(t)
+	ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"solo","logins":["ops"]}`))
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	f.material(t, "r1", ct.ID)
+	readCert(t, f.testCert(t, "r1", ct.ID, edKey(t)))
+	body := `{"hosts":[{"host":"web01","login":"ops","result":"connected"}]}`
+	var second int
+	testHookBeforeTestAnswerTaken = func() {
+		testHookBeforeTestAnswerTaken = nil
+		second = f.answer(t, "r1", ct.ID, body).Code
+	}
+	t.Cleanup(func() { testHookBeforeTestAnswerTaken = nil })
+	first := f.answer(t, "r1", ct.ID, body)
+	if second != http.StatusNoContent || first.Code != http.StatusConflict || code(first) != "test_closed" {
+		t.Errorf("second %d, first %d %s", second, first.Code, first.Body)
+	}
+}
+
+// The review of SC3h, finding 2: an answer is judged by the certificate the
+// ledger holds for the test, login by login; a stamp with no certificate is
+// none; a revoked one counts no connection (finding 5).
+func TestACertificateTestsAnswerIsJudgedByItsCertificate(t *testing.T) {
+	f := certTestFixture(t)
+	f.exec(t, `INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ('r1', 'sc-solo', 'deploy', 'a1', 't', 't')`)
+	handed := func(logins string) connectionTest {
+		t.Helper()
+		ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"solo","logins":`+logins+`}`))
+		f.svc.takeConnectionTests(f.ctx, "r1")
+		if rec := f.material(t, "r1", ct.ID); rec.Code != http.StatusOK {
+			t.Fatalf("material: %d %s", rec.Code, rec.Body)
+		}
+		return ct
+	}
+	results := func(id string) (string, map[string]string) {
+		t.Helper()
+		read, _ := f.svc.readTest(f.ctx, "r1", id)
+		m := map[string]string{}
+		for _, h := range read.Hosts {
+			m[h.Host+"/"+h.Login] = h.Result
+		}
+		return read.Status, m
+	}
+
+	// The certificate carries deploy only, and the narrowing is undone (as
+	// though its write had failed): ops connected is refused by name; ops not
+	// answered is the server's refusal, not a time-out.
+	ct := handed(`["deploy","ops"]`)
+	f.exec(t, `DELETE FROM runner_cert_grants WHERE principal = 'ops'`)
+	readCert(t, f.testCert(t, "r1", ct.ID, edKey(t)))
+	f.exec(t, `UPDATE runner_tests SET login_names = '["deploy","ops"]' WHERE id = ?`, ct.ID)
+	f.exec(t, `DELETE FROM runner_test_hosts WHERE test_id = ?`, ct.ID)
+	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"ops","result":"connected"}]}`); rec.Code != http.StatusUnprocessableEntity || code(rec) != "login_not_certified" {
+		t.Errorf("ops connected: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("deploy: %d %s", rec.Code, rec.Body)
+	}
+	if st, m := results(ct.ID); st != runnerproto.TestFailed || m["web01/deploy"] != "connected" || m["web01/ops"] != "refused" {
+		t.Errorf("narrowing undone: %s %v", st, m)
+	}
+
+	// The claim's stamp with no certificate behind it is no certificate.
+	f.exec(t, `INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ('r1', '', 'ops', 'a1', 't', 't')`)
+	ct = handed(`["deploy"]`)
+	f.exec(t, `UPDATE runner_tests SET cert_issued_at = ? WHERE id = ?`, time.Now().UTC().Format(time.RFC3339), ct.ID)
+	if rec := f.answer(t, "r1", ct.ID, `{"result":"connected"}`); rec.Code != http.StatusUnprocessableEntity || code(rec) != "no_certificate_signed" {
+		t.Errorf("stamp alone: %d %s", rec.Code, rec.Body)
+	}
+	f.exec(t, `UPDATE runner_tests SET status = 'timed_out' WHERE id = ?`, ct.ID)
+
+	// A revoked certificate: the answer is taken, its connection not counted.
+	ct = handed(`["deploy"]`)
+	readCert(t, f.testCert(t, "r1", ct.ID, edKey(t)))
+	f.exec(t, `UPDATE ssh_cert_issuances SET revoked_at = 't', revoked_by = 'someone' WHERE test_id = ?`, ct.ID)
+	if rec := f.answer(t, "r1", ct.ID, `{"result":"connected"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoked: %d %s", rec.Code, rec.Body)
+	}
+	if st, m := results(ct.ID); st != runnerproto.TestFailed || m["web01/deploy"] != "refused" {
+		t.Errorf("revoked: %s %v", st, m)
 	}
 }
