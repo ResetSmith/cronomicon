@@ -2625,8 +2625,10 @@ paths:
           in: query
           description: |
             RX — filter by how the run was caused. `reaction` is History's answer
-            to "show me everything a cascade produced".
-          schema: { type: string, enum: [manual, scheduled, workflow, webhook, reaction] }
+            to "show me everything a cascade produced". v2.5.8 (SC-19): `setup`
+            is a scope's setup runs (Prepare hosts, Retire the static key, …),
+            and `manual` leaves them out.
+          schema: { type: string, enum: [manual, scheduled, workflow, webhook, reaction, setup] }
         - name: reactedTo
           in: query
           description: |
@@ -13100,6 +13102,13 @@ components:
             run has no list of its children and building one would duplicate a
             fact the child already owns. Query both: a reaction can fire either
             kind, so asking only one answers half the graph.
+        setupAction:
+          type: string
+          readOnly: true
+          enum: [prepare, prepare_new, retire, break_glass, publish_next]
+          description: |
+            v2.5.8 (SC-19): present on a scope's setup run only, which has no
+            job behind it (its jobName is `cronomicon:setup:<action>`).
         reactionDepth:
           type: integer
           readOnly: true

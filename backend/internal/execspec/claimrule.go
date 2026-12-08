@@ -340,7 +340,9 @@ const RefuseDiskStorageKey = "runners.refuseDiskStorage"
 func bindingArmsSQL(b, r string) []string {
 	return []string{
 		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') <> '' AND ` + b + `.owner_uid = ` + r + `.job_uid`,
-		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') = '' AND ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND ` + b + `.owner_name = ` + r + `.job_name`,
+		// By name only for a run of a job: a setup run (2.5.8 SC-19) has
+		// no job, and is told by setup_action, never by its name.
+		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') = '' AND ` + r + `.setup_action IS NULL AND ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND ` + b + `.owner_name = ` + r + `.job_name`,
 		b + `.owner_kind = 'script' AND ` + b + `.owner_uid = ` + r + `.script_uid`,
 	}
 }
@@ -377,10 +379,15 @@ func runReferencesSQL(r string) string {
 // implicit file-delivered secret), found as the manifest's becomeSecretFor
 // finds it: by the run's frozen uid, else by source and name. Two arms, each a
 // keyed seek (idx_jobs_uid, idx_jobs_source_name); one CASE scanned jobs.
+//
+// A setup run (2.5.8 SC-19, question 258) has no job: its become password is
+// the one frozen on the run (runs.become_secret), and the job arms are not
+// asked for it.
 func runHasBecomeSQL(r string) string {
-	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
+	return `((` + r + `.setup_action IS NOT NULL AND COALESCE(` + r + `.become_secret, '') <> '')
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
 	                  AND COALESCE(bj.become_password_secret, '') <> '')
-	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = '' AND ` + r + `.setup_action IS NULL
 	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
 	                  AND COALESCE(bj.become_password_secret, '') <> ''))`
 }
@@ -393,7 +400,7 @@ func runHasVaultPasswordSQL(r string) string {
 	has := `bj.run_type = 'ansible' AND COALESCE(bj.vault_passwords_json, '[]') NOT IN ('', '[]')`
 	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
 	                  AND ` + has + `)
-	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = '' AND ` + r + `.setup_action IS NULL
 	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
 	                  AND ` + has + `))`
 }

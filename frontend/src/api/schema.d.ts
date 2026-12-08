@@ -8675,6 +8675,12 @@ export interface components {
              */
             readonly reactedToRunId?: string | null;
             /**
+             * @description v2.5.8 (SC-19): present on a scope's setup run only, which has no
+             *     job behind it (its jobName is `cronomicon:setup:<action>`).
+             * @enum {string}
+             */
+            readonly setupAction?: "prepare" | "prepare_new" | "retire" | "break_glass" | "publish_next";
+            /**
              * @description How many reaction hops produced this run (0 for anything not caused
              *     by a reaction). Inherited as upstream + 1 and refused at a fixed
              *     ceiling, which is the backstop for cycles static detection cannot
@@ -15618,9 +15624,11 @@ export interface operations {
                 manual?: boolean;
                 /**
                  * @description RX — filter by how the run was caused. `reaction` is History's answer
-                 *     to "show me everything a cascade produced".
+                 *     to "show me everything a cascade produced". v2.5.8 (SC-19): `setup`
+                 *     is a scope's setup runs (Prepare hosts, Retire the static key, …),
+                 *     and `manual` leaves them out.
                  */
-                triggerKind?: "manual" | "scheduled" | "workflow" | "webhook" | "reaction";
+                triggerKind?: "manual" | "scheduled" | "workflow" | "webhook" | "reaction" | "setup";
                 /**
                  * @description RX — the reverse because-of link: return only runs CAUSED BY this run
                  *     id. Ask /workflow-runs the same question, since a reaction can fire

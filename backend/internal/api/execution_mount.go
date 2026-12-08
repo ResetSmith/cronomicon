@@ -4369,7 +4369,16 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	// RX-17 — "show me everything a reaction caused". trigger_kind is the run's
 	// own provenance, so this is one predicate rather than a join.
-	if triggerKindFilter != "" {
+	// 2.5.8 SC-19: a setup run is 'manual' by trigger_kind, and is not a
+	// person's Run of a job; "setup" asks for setup runs.
+	switch triggerKindFilter {
+	case "":
+	case "setup":
+		base += " AND setup_action IS NOT NULL"
+	case "manual":
+		base += " AND trigger_kind = ? AND setup_action IS NULL"
+		args = append(args, triggerKindFilter)
+	default:
 		base += " AND trigger_kind = ?"
 		args = append(args, triggerKindFilter)
 	}
@@ -4453,7 +4462,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency ` +
+		runner_name, script_uid, owner_agency, setup_action ` +
 		base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -4568,7 +4577,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency
+		       runner_name, script_uid, owner_agency, setup_action
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
@@ -4634,6 +4643,8 @@ type runRaw struct {
 	// was queued. The overview's Score names it, and a link to the run
 	// switches to it.
 	ownerAgency sql.NullString
+	// setupAction marks a setup run (2.5.8 SC-19): a scope's run with no job.
+	setupAction sql.NullString
 }
 
 // runOwnerOf is whose a run is, by the no-owner rule: Global's for a row
@@ -4654,7 +4665,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -4847,7 +4858,7 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		}
 	}
 
-	return map[string]any{
+	out := map[string]any{
 		"traceId":      rr.id,
 		"jobId":        jobID,
 		"jobUid":       nullStrVal(rr.jobUID),
@@ -4898,6 +4909,12 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		// the sweep gets to it (or forever, on a local backend).
 		"logArchivedAt": nullStrVal(rr.logArchivedAt),
 	}
+	// 2.5.8 SC-19: a setup run says what it did; absent on every other run,
+	// which keeps the run rows' byte-identity goldens still.
+	if rr.setupAction.Valid {
+		out["setupAction"] = rr.setupAction.String
+	}
+	return out
 }
 
 // runExecutor returns the frozen executor for a run (R5.1). The runs.executor

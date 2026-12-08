@@ -488,7 +488,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// which also covers runs queued across the upgrade. And with the
 	// installation's injection switch off nothing is delivered, so a run that
 	// names one cannot be given it.
-	vaultPasswords := vaultPasswordsFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String)
+	vaultPasswords := vaultPasswordsFor(r.Context(), s.db, traceID, jobName, jobSourceOrGit(jobSource.String), jobUID.String)
 	if runType == "ansible" && len(vaultPasswords) == 0 && requiresContains(requiresJSON.String, "vault") {
 		httpx.Fail(w, http.StatusConflict, "vault_password_required",
 			"this job uses Ansible Vault and names no password: from 2.5.7 a runner keeps no Vault password of its own; "+
@@ -506,7 +506,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// run's record said it used the job's password. Every producer refuses
 	// such a run (runref.KeyBindingsNeedAgent); this is the backstop for a run
 	// queued before the switch was turned off.
-	if bs := becomeSecretFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && !s.cfg.SecretsInjectionEnabled {
+	if bs := becomeSecretFor(r.Context(), s.db, traceID, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && !s.cfg.SecretsInjectionEnabled {
 		httpx.Fail(w, http.StatusConflict, runref.CodeSecretsInjectionOff,
 			"this job names its become password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
 		return
@@ -659,7 +659,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// SSHKeyRef); the agent resolves it against the files it just materialized and
 	// fails the run if it cannot.
 	becomePasswordRef := ""
-	if bs := becomeSecretFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && s.cfg.SecretsInjectionEnabled {
+	if bs := becomeSecretFor(r.Context(), s.db, traceID, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && s.cfg.SecretsInjectionEnabled {
 		becomePasswordRef = envref.SecretReference(bs)
 	}
 
@@ -814,14 +814,18 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	// script_uid is read here for the same reason (1290): the caller's scriptRef
 	// is a NAME, and a name is a script in every repository that has one. The
 	// run froze which one it meant when it was queued.
-	var overrideJSON, sshCred, jobUID, scriptUID sql.NullString
+	var overrideJSON, sshCred, jobUID, scriptUID, setupAction sql.NullString
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT override_json, ssh_credential, job_uid, script_uid FROM runs WHERE id = ?`, runID).Scan(&overrideJSON, &sshCred, &jobUID, &scriptUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		`SELECT override_json, ssh_credential, job_uid, script_uid, setup_action FROM runs WHERE id = ?`, runID).
+		Scan(&overrideJSON, &sshCred, &jobUID, &scriptUID, &setupAction); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		// Fail like a binding read: the caller cannot prove the run is secret-free
 		// without knowing whether additions exist.
 		return nil, fmt.Errorf("load run overrides: %w", err)
 	}
 	owners := []runref.Owner{{Kind: "job", Source: js, Name: jobName, UID: jobUID.String}}
+	if setupAction.Valid {
+		owners = nil // 2.5.8 SC-19: a setup run has no job, whatever its name
+	}
 	if scriptUID.String != "" {
 		owners = append(owners, runref.Owner{Kind: "script", Name: scriptRef, UID: scriptUID.String})
 	}
@@ -848,13 +852,13 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	// arming (M5) and — because this is the SHARED collect pass used by the log
 	// redactor too — lockstep masking of the value if a playbook ever echoes it.
 	// Exactly the CA-3b reasoning for the connect-as key.
-	if bs := becomeSecretFor(ctx, s.db, jobName, js, jobUID.String); bs != "" {
+	if bs := becomeSecretFor(ctx, s.db, runID, jobName, js, jobUID.String); bs != "" {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: bs, File: true, Origin: runref.OriginBecome}})
 	}
 	// 2.5.7 RK-20 — the job's Ansible Vault passwords, the same way: implicit
 	// FILE-delivered secret bindings, so each is resolved under the run's
 	// agency and scope, recorded (via vault_password) and masked in the log.
-	for _, vp := range vaultPasswordsFor(ctx, s.db, jobName, js, jobUID.String) {
+	for _, vp := range vaultPasswordsFor(ctx, s.db, runID, jobName, js, jobUID.String) {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: vp.Secret, File: true, Origin: runref.OriginVaultPassword}})
 	}
 	perRun := runref.OverrideBindings(overrideJSON.String)
@@ -970,7 +974,13 @@ func manifestAnsibleOptions(o execspec.AnsibleOpts) *runnerproto.ManifestAnsible
 // become password is an implicit secret binding, so picking the wrong twin here
 // injects the wrong department's credential — read by identity when the run
 // carries one, by name only when it does not.
-func becomeSecretFor(ctx context.Context, database *sql.DB, jobName, jobSource, jobUID string) string {
+//
+// A setup run (2.5.8 SC-19) has no job: its become password is the one frozen
+// on the run, and no job is asked, whatever the run's name.
+func becomeSecretFor(ctx context.Context, database *sql.DB, runID, jobName, jobSource, jobUID string) string {
+	if _, become, ok := runSetup(ctx, database, runID); ok {
+		return become
+	}
 	var name sql.NullString
 	if err := database.QueryRowContext(ctx,
 		`SELECT become_password_secret FROM jobs
@@ -991,7 +1001,10 @@ type vaultPassword struct {
 // (2.5.7 RK-20), found as becomeSecretFor finds the become password: by the
 // run's frozen uid, else by source and name. None for another run type (the
 // names are an Ansible job's only) or a list that does not parse.
-func vaultPasswordsFor(ctx context.Context, database *sql.DB, jobName, jobSource, jobUID string) []vaultPassword {
+func vaultPasswordsFor(ctx context.Context, database *sql.DB, runID, jobName, jobSource, jobUID string) []vaultPassword {
+	if _, _, ok := runSetup(ctx, database, runID); ok {
+		return nil // a setup run names none (2.5.8 SC-19)
+	}
 	var raw sql.NullString
 	if err := database.QueryRowContext(ctx,
 		`SELECT vault_passwords_json FROM jobs
@@ -1032,4 +1045,18 @@ func jobSourceOrGit(src string) string {
 		return "git"
 	}
 	return src
+}
+
+// runSetup is a setup run's action and become password (2.5.8 SC-19); ok is
+// false for any other run, and for a run that cannot be read (whose job
+// lookups then go on as before).
+func runSetup(ctx context.Context, database *sql.DB, runID string) (action, become string, ok bool) {
+	if runID == "" {
+		return "", "", false
+	}
+	var a, b sql.NullString
+	if err := database.QueryRowContext(ctx, `SELECT setup_action, become_secret FROM runs WHERE id = ?`, runID).Scan(&a, &b); err != nil || !a.Valid {
+		return "", "", false
+	}
+	return a.String, b.String, true
 }
