@@ -383,7 +383,7 @@ lazy re-login at 80% of the AppRole lease (request-driven; no background gorouti
 
 | Var | Default | Notes |
 |---|---|---|
-| `CRONOMICON_SECRETS_INJECTION_ENABLED` | `true` | Dispatch-time reference injection (bound `CRONOMICON_SECRET_/VAR_/KEY_*` resolved and injected into runs). Set false to hard-disable injection. Plural `SECRETS_` sits outside the reserved `CRONOMICON_SECRET_*` reference prefix, so it is config, not an injected value. Since 2.5.7, while it is false, a run of a job that names a become password or an Ansible Vault password is refused (`secrets_injection_disabled`), not run without it. |
+| `CRONOMICON_SECRETS_INJECTION_ENABLED` | `true` | Dispatch-time reference injection (bound `CRONOMICON_SECRET_/VAR_/KEY_*` resolved and injected into runs). Set false to hard-disable injection. Plural `SECRETS_` sits outside the reserved `CRONOMICON_SECRET_*` reference prefix, so it is config, not an injected value. Since 2.5.7, while it is false, a run of a job that names a become password or an Ansible Vault password is refused (`secrets_injection_disabled`), not run without it. It does not stop SSH certificates (2.5.8): a certificate run's agent makes its own key and no secret leaves the server; the installation's stop for signing is the setting *SSH certificates* (Settings → General, `sshCertificatesEnabled`). |
 
 ---
 

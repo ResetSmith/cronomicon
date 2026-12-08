@@ -92,7 +92,7 @@ func TestACertificateConnectionTest(t *testing.T) {
 	}
 	ct := asTest(t, rec)
 	if ct.Auth != "certificate" || strings.Join(ct.Logins, ",") != "deploy,ops" || ct.IssuerSlot == nil || *ct.IssuerSlot != "active" ||
-		ct.CAFingerprint == nil || !strings.HasPrefix(*ct.CAFingerprint, "SHA256:") || ct.AnswerWindowSeconds != 66 ||
+		ct.CAFingerprint == nil || !strings.HasPrefix(*ct.CAFingerprint, "SHA256:") || ct.AnswerWindowSeconds != 75 ||
 		ct.CredentialID != nil || ct.Host != nil {
 		t.Errorf("the test as asked: %s", rec.Body)
 	}
@@ -110,7 +110,7 @@ func TestACertificateConnectionTest(t *testing.T) {
 	var m runnerproto.ConnectionTestMaterial
 	_ = json.Unmarshal(rec.Body.Bytes(), &m)
 	if m.Auth != "certificate" || m.Key != nil || m.Target != nil || len(m.Targets) != 1 || m.Targets[0].Name != "web01" ||
-		m.Targets[0].Auth != "certificate" || m.KeyType != sshca.KeyEd25519 || m.AnswerWindowSeconds != 66 ||
+		m.Targets[0].Auth != "certificate" || m.KeyType != sshca.KeyEd25519 || m.AnswerWindowSeconds != 75 ||
 		strings.Join(m.Logins, ",") != "deploy,ops" {
 		t.Errorf("material: %s", rec.Body)
 	}
@@ -128,13 +128,18 @@ func TestACertificateConnectionTest(t *testing.T) {
 		t.Errorf("another runner asks: %d %s", rec.Code, rec.Body)
 	}
 	out, c := readCert(t, f.testCert(t, "r1", ct.ID, edKey(t)))
+	var changeLog int
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM change_log WHERE action = 'connection test' AND actor = 'ops@example.com'`).Scan(&changeLog)
+	if changeLog != 1 {
+		t.Errorf("change-log rows for the signed test: %d (the review of SC3f, M2)", changeLog)
+	}
 	if out.Purpose != "test" || out.KeyID != "crn:test:"+ct.ID+":r1" || strings.Join(c.ValidPrincipals, ",") != "deploy,ops" ||
 		len(c.Extensions) != 0 {
 		t.Errorf("the test's certificate: %+v %v", out, c.Extensions)
 	}
 	var delivered string
 	_ = f.svc.db.QueryRow(`SELECT delivered_at FROM runner_tests WHERE id = ?`, ct.ID).Scan(&delivered)
-	if d, _ := time.Parse(time.RFC3339, delivered); int64(c.ValidBefore) != d.Add(66*time.Second).Unix() {
+	if d, _ := time.Parse(time.RFC3339, delivered); int64(c.ValidBefore) != d.Add(75*time.Second).Unix() {
 		t.Errorf("valid before %d, want the window's end", c.ValidBefore)
 	}
 	var purpose, testID, scopeID string
@@ -186,6 +191,11 @@ func TestACertificateConnectionTest(t *testing.T) {
 	if rec := f.material(t, "r1", solo.ID); rec.Code != http.StatusOK {
 		t.Fatalf("material solo: %d %s", rec.Code, rec.Body)
 	}
+	// Connected with no certificate signed: refused (the review of SC3f, S1).
+	if rec := f.answer(t, "r1", solo.ID, `{"result":"connected"}`); rec.Code != http.StatusUnprocessableEntity || code(rec) != "no_certificate_signed" {
+		t.Errorf("connected with no certificate: %d %s", rec.Code, rec.Body)
+	}
+	readCert(t, f.testCert(t, "r1", solo.ID, edKey(t)))
 	if rec := f.answer(t, "r1", solo.ID, `{"result":"connected"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("answer solo: %d %s", rec.Code, rec.Body)
 	}
@@ -291,4 +301,106 @@ func TestRunnerTestsRebuild(t *testing.T) {
 			t.Errorf("window for %d hosts under %s: %d, want %d", c.n, c.max, got, c.want)
 		}
 	}
+}
+
+// The review of SC3f, S3: what the first tests left unproved. The re-check
+// after a test's signature (its grant, its runner); the CA check at the
+// signature; the window on every route and in the expiry; duplicate pairs and
+// the per-pair results; a test of the next slot.
+func TestACertificateConnectionTestsEdges(t *testing.T) {
+	f := certTestFixture(t)
+	t.Cleanup(func() { testHookAfterTestCertificateSigned = nil })
+	handed := func(body string) string {
+		t.Helper()
+		f.exec(t, `UPDATE runner_tests SET status = 'timed_out' WHERE status IN ('queued', 'delivered', 'handed')`)
+		rec := f.askTest(t, "r1", body)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("ask: %d %s", rec.Code, rec.Body)
+		}
+		id := asTest(t, rec).ID
+		f.svc.takeConnectionTests(f.ctx, "r1")
+		if rec := f.material(t, "r1", id); rec.Code != http.StatusOK {
+			t.Fatalf("material: %d %s", rec.Code, rec.Body)
+		}
+		return id
+	}
+	status := func(id string) string {
+		got, _ := f.svc.readTest(f.ctx, "r1", id)
+		return got.Status
+	}
+
+	// A grant removed, or the runner deregistered, while the store signed:
+	// revoked as not handed out, and the test refused.
+	stoppedWhileSigning := func(name, q string) {
+		t.Helper()
+		id := handed(`{"auth":"certificate","scope":"web"}`)
+		testHookAfterTestCertificateSigned = func() { f.exec(t, q) }
+		if rec := f.testCert(t, "r1", id, edKey(t)); rec.Code/100 == 2 {
+			t.Errorf("%s: handed out (%d)", name, rec.Code)
+		}
+		testHookAfterTestCertificateSigned = nil
+		var revokedBy string
+		_ = f.svc.db.QueryRow(`SELECT COALESCE(revoked_by, '') FROM ssh_cert_issuances WHERE test_id = ?`, id).Scan(&revokedBy)
+		if !strings.HasPrefix(revokedBy, notHandedOut) || status(id) != "refused" {
+			t.Errorf("%s: revoked by %q, test %s", name, revokedBy, status(id))
+		}
+	}
+	stoppedWhileSigning("a grant removed", `DELETE FROM runner_cert_grants WHERE runner_id = 'r1' AND principal = 'ops'`)
+	f.exec(t, `INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at)
+	           VALUES ('r1', '', 'ops', 'a1', 't', 't')`)
+
+	// The slot's CA moved between the handover and the signature.
+	id := handed(`{"auth":"certificate","scope":"web"}`)
+	f.exec(t, `UPDATE runner_tests SET ca_fingerprint = 'SHA256:another' WHERE id = ?`, id)
+	if rec := f.testCert(t, "r1", id, edKey(t)); rec.Code != http.StatusConflict || code(rec) != "ssh_ca_changed" || status(id) != "refused" {
+		t.Errorf("a CA changed at the signature: %d %s, test %s", rec.Code, rec.Body, status(id))
+	}
+
+	// Past its window: no certificate, no answer, and the expiry closes it.
+	id = handed(`{"auth":"certificate","scope":"web"}`)
+	var window int
+	_ = f.svc.db.QueryRow(`SELECT answer_window_seconds FROM runner_tests WHERE id = ?`, id).Scan(&window)
+	f.exec(t, `UPDATE runner_tests SET delivered_at = ? WHERE id = ?`,
+		time.Now().UTC().Add(-time.Duration(window+1)*time.Second).Format(time.RFC3339), id)
+	if rec := f.testCert(t, "r1", id, edKey(t)); rec.Code != http.StatusConflict {
+		t.Errorf("a certificate past the window: %d", rec.Code)
+	}
+	if rec := f.answer(t, "r1", id, `{"result":"unreachable"}`); rec.Code != http.StatusConflict {
+		t.Errorf("an answer past the window: %d", rec.Code)
+	}
+	if err := f.svc.expireTests(f.ctx, "r1"); err != nil || status(id) != "timed_out" {
+		t.Errorf("expired: %v %s", err, status(id))
+	}
+	// Inside it, to the second: the window's last second still counts.
+	id = handed(`{"auth":"certificate","scope":"web"}`)
+	f.exec(t, `UPDATE runner_tests SET delivered_at = ?, answer_window_seconds = 66 WHERE id = ?`,
+		time.Now().UTC().Add(-65*time.Second).Format(time.RFC3339), id)
+	readCert(t, f.testCert(t, "r1", id, edKey(t)))
+
+	// Duplicates and results outside the list.
+	for name, body := range map[string]string{
+		"a pair twice":       `{"hosts":[{"host":"web01","login":"deploy","result":"unreachable"},{"host":"web01","login":"deploy","result":"unreachable"}]}`,
+		"a bad result":       `{"hosts":[{"host":"web01","login":"deploy","result":"refused"}]}`,
+		"a login not handed": `{"hosts":[{"host":"web01","login":"root","result":"unreachable"}]}`,
+	} {
+		if rec := f.answer(t, "r1", id, body); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+
+	// The next slot: an ECDSA CA, an ECDSA per-run key, signed by it.
+	next, err := settings.CreateBuiltinSSHCA(f.ctx, f.svc.db, f.svc.cfg, "a1",
+		settings.BuiltinSSHCAInput{Slot: sshca.SlotNext, Algorithm: "ecdsa-p256", AcknowledgeCustody: true}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = handed(`{"auth":"certificate","scope":"solo","slot":"next"}`)
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ecPub, _ := ssh.NewPublicKey(&ec.PublicKey)
+	if _, c := readCert(t, f.testCert(t, "r1", id, ecPub)); ssh.FingerprintSHA256(c.SignatureKey) != next.Fingerprint {
+		t.Errorf("the next slot's test was signed by %s, want %s", ssh.FingerprintSHA256(c.SignatureKey), next.Fingerprint)
+	}
+
+	// Last, since it takes the runner away.
+	stoppedWhileSigning("the runner deregistered", `DELETE FROM runners WHERE id = 'r1'`)
 }

@@ -980,7 +980,8 @@ func (s *Server) handleSetLocalRunner(w http.ResponseWriter, r *http.Request) {
 		if err := s.sshExec.Apply(context.WithoutCancel(r.Context())); err != nil {
 			s.log.Error("local runner: the setting was saved and the engine could not apply it", "error", err)
 			httpx.Fail(w, http.StatusInternalServerError, "apply_failed",
-				"the setting was saved, but the running server could not apply it; it takes effect at the next restart")
+				"the setting was saved, but the running server could not apply it fully ("+err.Error()+"); "+
+					"turning it off stops the claiming at once and its status is corrected within a minute, and anything else takes effect at the next restart")
 			return
 		}
 		if fresh, ferr := settings.GetLocalRunner(r.Context(), s.db, s.cfg.LocalRunnerForbid); ferr == nil {

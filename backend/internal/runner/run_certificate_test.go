@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -341,4 +342,52 @@ func TestACertificateSignedWhileItsGroundsWentIsNotHandedOut(t *testing.T) {
 	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "scope_not_certificate" {
 		t.Errorf("after two not handed out, on a key scope: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// "Answers" row 28: SSH certificates off for the installation stops all
+// signing: a run's (and a renewal), a connection test when asked, at the
+// handover and at the signature. Nothing is recorded.
+func TestCertificatesOffStopsSigning(t *testing.T) {
+	f := certTestFixture(t)
+	off := func(on bool) {
+		f.exec(t, `UPDATE settings SET value = ? WHERE key = 'sshCertificatesEnabled'`, fmt.Sprint(on))
+	}
+	f.run(t, "run-1", "bash", time.Now().UTC().Format(time.RFC3339))
+	off(false)
+	if rec := f.ask(t, "run-1", "r1", edKey(t)); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
+		t.Errorf("a run's certificate: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.askTest(t, "r1", `{"auth":"certificate","scope":"solo"}`); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
+		t.Errorf("a test asked: %d %s", rec.Code, rec.Body)
+	}
+	// Turned off after the test was asked: refused at the handover.
+	off(true)
+	ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"solo"}`))
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	off(false)
+	if rec := f.material(t, "r1", ct.ID); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
+		t.Errorf("a test handed over: %d %s", rec.Code, rec.Body)
+	}
+	// Turned off after the handover: refused at the signature, the test refused.
+	off(true)
+	ct = asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"solo"}`))
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	if rec := f.material(t, "r1", ct.ID); rec.Code != http.StatusOK {
+		t.Fatalf("material: %d %s", rec.Code, rec.Body)
+	}
+	off(false)
+	if rec := f.testCert(t, "r1", ct.ID, edKey(t)); rec.Code != http.StatusConflict || code(rec) != "ssh_certificates_off" {
+		t.Errorf("a test's certificate: %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := f.svc.readTest(f.ctx, "r1", ct.ID); got.Status != "refused" || got.Detail == nil || !strings.Contains(*got.Detail, "off") {
+		t.Errorf("the test after: %+v", got)
+	}
+	var n int
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM ssh_cert_issuances`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d certificates signed while off", n)
+	}
+	// On again: signing resumes.
+	off(true)
+	readCert(t, f.ask(t, "run-1", "r1", edKey(t)))
 }

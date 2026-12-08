@@ -394,6 +394,15 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 	if !validIssuancePurpose(f.Purpose) {
 		return sshca.Certificate{}, nil, fmt.Errorf("%w: purpose %q", sshca.ErrInvalidRequest, f.Purpose)
 	}
+	// Off, nothing is signed ("Answers" row 28): not the issuer's failure,
+	// so no notice is raised.
+	on, err := SSHCertificatesEnabled(ctx, database)
+	if err != nil {
+		return sshca.Certificate{}, nil, fmt.Errorf("%w: %w: %w", sshca.ErrIssuerUnusable, errSSHIssuerRead, err)
+	}
+	if !on {
+		return sshca.Certificate{}, nil, ErrSSHCertificatesOff
+	}
 	iss, sl, err := sshIssuerFor(ctx, database, cfg, agency, slot)
 	if err != nil {
 		return sshca.Certificate{}, nil, err
@@ -425,10 +434,16 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 	if err != nil {
 		return fail(fmt.Errorf("%w: %w", sshca.ErrIssuerUnusable, err))
 	}
-	if alg, aerr := sshca.AlgorithmOf(recorded); aerr == nil {
-		if wanted, kerr := sshca.PerRunKeyType(alg); kerr == nil && sshca.KeyTypeOf(r.PublicKey) != wanted {
-			return sshca.Certificate{}, sl, fmt.Errorf("%w: the CA signs %s per-run keys", sshca.ErrInvalidRequest, wanted)
-		}
+	alg, err := sshca.AlgorithmOf(recorded)
+	if err != nil {
+		return fail(fmt.Errorf("%w: %w", sshca.ErrIssuerUnusable, err))
+	}
+	wanted, err := sshca.PerRunKeyType(alg)
+	if err != nil {
+		return fail(fmt.Errorf("%w: %w", sshca.ErrIssuerUnusable, err))
+	}
+	if sshca.KeyTypeOf(r.PublicKey) != wanted {
+		return sshca.Certificate{}, sl, fmt.Errorf("%w: the CA signs %s per-run keys", sshca.ErrInvalidRequest, wanted)
 	}
 	cert, err := iss.Sign(ctx, r)
 	if err != nil {

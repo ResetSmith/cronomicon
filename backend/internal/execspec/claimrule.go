@@ -118,12 +118,14 @@ func RunScopeIsCertificateSQL(r string) string {
 // agency, and, where the run's login is known (runs.ssh_user: connect-as, or
 // the job's own user), for that login. A run of any other scope passes, and
 // so does a Terraform run, which never logs in over SSH (the review of SC3d,
-// finding 6).
+// finding 6). With certificates off for the installation (SC-18, "Answers"
+// row 28) a certificate run waits.
 // Binds the runner's id twice.
 func CertificateRuleSQL(r, runnerID string) string {
 	return `(NOT ` + RunScopeIsCertificateSQL(r) + `
 	    OR ` + r + `.run_type = 'terraform'
-	    OR (EXISTS (SELECT 1 FROM runners ckr WHERE ckr.id = ` + runnerID + ` AND ckr.kind <> 'server'
+	    OR (` + SSHCertificatesOnSQL + `
+	        AND EXISTS (SELECT 1 FROM runners ckr WHERE ckr.id = ` + runnerID + ` AND ckr.kind <> 'server'
 	                 AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(ckr.features) THEN ckr.features ELSE '[]' END) ckf
 	                              WHERE ckf.value = '` + FeatureSSHCertificatesName + `'))
 	        AND EXISTS (SELECT 1 FROM ` + runCertGrantsSQL(r, runnerID) + `)))`
@@ -176,6 +178,17 @@ func ScopeCertLogins(ctx context.Context, q interface {
 	}
 	return out, rows.Err()
 }
+
+// SSHCertificatesEnabledKey is the installation's setting that turns SSH
+// certificates on (2.5.8 SC-18; settings reads and writes it under this name).
+const SSHCertificatesEnabledKey = "sshCertificatesEnabled"
+
+// SSHCertificatesOnSQL: the installation has SSH certificates on (SC-18;
+// absent, or any value but "true", is off). Off, nothing is signed anywhere
+// and a certificate run waits ("Answers" row 28, the owner's stop for
+// certificates): the claim and both mirrors ask it through
+// CertificateRuleSQL.
+const SSHCertificatesOnSQL = `EXISTS (SELECT 1 FROM settings WHERE key = '` + SSHCertificatesEnabledKey + `' AND value = 'true')`
 
 // RunCertGrant is one principal a runner is granted for a run, with the scope
 // it was found on (SC-10, SC-11).

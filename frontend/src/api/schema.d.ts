@@ -1606,7 +1606,10 @@ export interface paths {
          *     manifest's `sshKeyType`): 422 `wrong_key_type` names the type wanted.
          *     A Terraform run is 422 `run_takes_no_certificate`; a run past its
          *     timeout 409 `run_past_timeout`; an agency with no issuer 409
-         *     `no_ssh_issuer`; an issuer that does not sign 502 `issuer_failed`.
+         *     `no_ssh_issuer`; SSH certificates off for the installation 409
+         *     `ssh_certificates_off`; an issuer that does not sign 502
+         *     `issuer_failed`. A certificate signed while its grant was removed, or
+         *     its run ended, is revoked and not returned (403 / 409).
          *     The certificate lasts to the run's timeout, capped by the agency's
          *     maximum validity; it names the run in its key id
          *     (`crn:<trace>:<runner>:<job uid>`) and is recorded in the issuance
@@ -4765,7 +4768,8 @@ export interface paths {
          *     must have the `test-connection` and `ssh-certificates` features (409
          *     `runner_feature_missing`). A scope with no hosts is 422
          *     `scope_lists_no_hosts`, an unknown one 422 `unknown_scope`, an empty
-         *     slot 409 `no_ssh_issuer`. The answer window grows with the number of
+         *     slot 409 `no_ssh_issuer`, SSH certificates off for the installation
+         *     409 `ssh_certificates_off`. The answer window grows with the number of
          *     hosts (`answerWindowSeconds`). A host behind a bastion, or one that
          *     does not resolve, is answered by the server (`refused`).
          */
@@ -4844,7 +4848,8 @@ export interface paths {
          *     v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
          *     login it was handed and no other (422); a pair not answered is
          *     recorded `timed_out`. `result` with no `hosts` answers every pair
-         *     alike. The test is `connected` when every pair connected, `failed`
+         *     alike. A pair answered `connected` before the test was signed its
+         *     certificate is 422 `no_certificate_signed`. The test is `connected` when every pair connected, `failed`
          *     otherwise.
          */
         post: operations["postConnectionTestResult"];
@@ -4872,8 +4877,10 @@ export interface paths {
          *     (403 `no_certificate_grant` for none); the certificate lasts to the
          *     end of the answer window, carries no extension and the runner's
          *     source addresses, its key id is `crn:test:<test id>:<runner>`, and it
-         *     is recorded in the issuance ledger (`purpose: test`). A failure ends
-         *     the test `refused`.
+         *     is recorded in the issuance ledger (`purpose: test`) and the change
+         *     log. SSH certificates off for the installation is 409
+         *     `ssh_certificates_off`; a CA other than the one the test recorded is
+         *     409 `ssh_ca_changed`. A failure ends the test `refused`.
          */
         post: operations["postConnectionTestSSHCertificate"];
         delete?: never;
@@ -11571,10 +11578,15 @@ export interface components {
             /**
              * @description v2.5.8 (SC-18) — whether agencies may use SSH certificates. Off
              *     on an installation upgraded to 2.5.8, on for a new one. Off
-             *     stops an agency's FIRST issuer and a scope's switch to
-             *     certificates, and nothing else: an agency already signing goes
-             *     on signing, renewing, rotating and granting, since nothing falls
-             *     back to a key. A change is its own change-log row
+             *     stops an agency's first issuer and a scope's switch to
+             *     certificates, and is the installation's stop for signing: no
+             *     certificate is signed anywhere (a run's, a renewal, a
+             *     connection test's: 409 `ssh_certificates_off`), and a run of a
+             *     certificate scope waits, saying why. Nothing falls back to a
+             *     key; certificates already signed last until they expire.
+             *     `CRONOMICON_SECRETS_INJECTION_ENABLED` does not stop
+             *     certificates (no secret leaves the server): this does. A change
+             *     is its own change-log row
              *     (`ssh-certificates-on` / `-off`). Always present when read;
              *     omitted on a write, it is left as it is.
              */

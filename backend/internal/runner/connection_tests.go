@@ -65,7 +65,9 @@ const maxTestDetail = 500
 // inWindowSQL: the test was told to its agent within its own answer window
 // (runner_tests.answer_window_seconds: runnerproto.ConnectionTestTimeout for a
 // key test, more for a certificate test's batch, 2.5.8 SC-14). Binds now().
-const inWindowSQL = `julianday(delivered_at) >= julianday(?) - answer_window_seconds / 86400.0`
+// Whole seconds, as the timestamps are: julianday's floating point judged the
+// window's last second out about one time in eight (the review of SC3f, M1).
+const inWindowSQL = `CAST(strftime('%s', delivered_at) AS INTEGER) >= CAST(strftime('%s', ?) AS INTEGER) - answer_window_seconds`
 
 // queueCutoff is the requested_at before which a test no poll picked up is
 // timed out (runnerproto.ConnectionTestQueueTimeout).
@@ -514,13 +516,20 @@ func (s *Service) HandleConnectionTestResult(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var res runnerproto.ConnectionTestResult
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&res); err != nil {
+	// A certificate test answers per host and login: a scope of thousands of
+	// hosts with full details is megabytes (the review of SC3f, M5).
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&res); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid request body")
 		return
 	}
 	var auth string
-	if err := s.db.QueryRowContext(r.Context(), `SELECT auth FROM runner_tests WHERE id = ? AND runner_id = ?`,
-		r.PathValue("testId"), runnerID).Scan(&auth); err == nil && auth == runnerproto.TestAuthCertificate {
+	err := s.db.QueryRowContext(r.Context(), `SELECT auth FROM runner_tests WHERE id = ? AND runner_id = ?`,
+		r.PathValue("testId"), runnerID).Scan(&auth)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
+		return
+	}
+	if auth == runnerproto.TestAuthCertificate {
 		s.takeCertificateTestResult(w, r, runnerID, r.PathValue("testId"), res)
 		return
 	}

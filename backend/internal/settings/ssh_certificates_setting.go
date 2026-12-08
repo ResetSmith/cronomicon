@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
 // SSH certificates on or off for the installation (2.5.8 SC-18): a global
@@ -16,16 +17,21 @@ import (
 // starts with certificates off, and a new installation has it written on at
 // its first start (EnableSSHCertificatesOnNewInstallation).
 //
-// Off stops only an agency's FIRST issuer and a scope's switch to
-// certificate (the owner, 2026-12-07): everything a switched scope needs
-// (signing, renewals, a next slot, rotation, grants, setup runs) goes on,
-// since nothing falls back to a key (SC-7) and stopping it would lock
-// agencies out of their own hosts.
-const sshCertificatesEnabledKey = "sshCertificatesEnabled"
+// Off is also the installation's stop for signing ("Answers" row 28, the
+// owner, 2026-12-07, amending SC-18, which first stopped only an agency's
+// first issuer and a scope's switch): no certificate is signed anywhere (a
+// run's, a renewal, a connection test's; IssueSSHCertificate refuses), a
+// certificate run waits with the reason (execspec.SSHCertificatesOnSQL in the
+// claim and both mirrors), and a certificate test is refused. Nothing falls
+// back to a key (SC-7). Certificates already signed last until they expire.
+// CRONOMICON_SECRETS_INJECTION_ENABLED does not stop certificates: this does.
+const sshCertificatesEnabledKey = execspec.SSHCertificatesEnabledKey
 
 // ErrSSHCertificatesOff refuses an agency's first issuer and a scope's
 // switch while the installation has certificates off. Handlers answer 409
 // `ssh_certificates_off`.
+//
+// IssueSSHCertificate refuses with it too: signing stops while it is off.
 var ErrSSHCertificatesOff = errors.New("SSH certificates are off for this installation: a global administrator turns them on in Settings → General")
 
 // SSHCertificatesEnabled reports the switch. Absent, or any value but

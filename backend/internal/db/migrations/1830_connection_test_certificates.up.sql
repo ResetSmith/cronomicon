@@ -56,6 +56,9 @@ CREATE TABLE runner_tests_new (
     delivered_at     TEXT,
     handed_at        TEXT,
     finished_at      TEXT,
+    -- 'failed' is a certificate test's batch answer only (the review of SC3f,
+    -- M4: a key row with it would refuse the down migration).
+    CHECK (status <> 'failed' OR auth = 'certificate'),
     -- One kind or the other, never a mix.
     CHECK ((auth = 'key' AND credential_id IS NOT NULL AND credential_label IS NOT NULL AND host IS NOT NULL
                 AND issuer_slot IS NULL AND ca_fingerprint IS NULL AND login_names IS NULL AND cert_issued_at IS NULL)

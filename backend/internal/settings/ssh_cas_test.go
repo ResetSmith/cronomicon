@@ -465,9 +465,11 @@ func TestSC3_TheLedgerRecordsWhatWasSigned(t *testing.T) {
 	}
 }
 
-// SC-18: off stops an agency's first issuer, of either kind, and nothing a
-// switched agency needs: its next slot and saving its slot again go on.
-func TestSC3_OffStopsOnlyTheFirstIssuer(t *testing.T) {
+// SC-18: off stops an agency's first issuer, of either kind, but not an
+// agency's next slot; and ("Answers" row 28, amending SC-18) it stops all
+// signing, without raising the issuer's failure notice. On again, signing
+// resumes.
+func TestSC3_OffStopsTheFirstIssuerAndSigning(t *testing.T) {
 	f := newSSHCAFix(t)
 	f.create(t, "ag-a", sshca.SlotActive, "")
 	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, false, "root", "t"); err != nil {
@@ -482,8 +484,16 @@ func TestSC3_OffStopsOnlyTheFirstIssuer(t *testing.T) {
 	if _, err := CreateBuiltinSSHCA(f.ctx, f.pool, f.cfg, "ag-a", BuiltinSSHCAInput{Slot: sshca.SlotNext, AcknowledgeCustody: true}, "alice"); err != nil {
 		t.Errorf("ag-a's next while off: %v", err)
 	}
-	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); err != nil {
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); !errors.Is(err, ErrSSHCertificatesOff) {
 		t.Errorf("signing while off: %v", err)
+	}
+	if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	var failing int
+	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM notices WHERE kind = 'agency_ssh_issuer_failing' AND resolved_at IS NULL`).Scan(&failing)
+	if failing != 0 {
+		t.Errorf("signing while off raised %d failing-issuer notices", failing)
 	}
 	var n int
 	_ = f.pool.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM change_log WHERE action = 'ssh-certificates-off'`).Scan(&n)
@@ -496,6 +506,12 @@ func TestSC3_OffStopsOnlyTheFirstIssuer(t *testing.T) {
 	}
 	if on, _ := SSHCertificatesEnabled(f.ctx, f.pool); on {
 		t.Error("the new-installation step overwrote a stored value")
+	}
+	if err := writeSSHCertificatesEnabled(f.ctx, f.pool, true, "root", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor); err != nil {
+		t.Errorf("signing on again: %v", err)
 	}
 }
 

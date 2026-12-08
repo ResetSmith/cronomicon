@@ -232,7 +232,7 @@ func (s *Service) Start(ctx context.Context) {
 	// run it started can outlive the switch being turned off.
 	s.track(func() { s.reapOrphansLoop(ctx) })
 	if err := s.Apply(ctx); err != nil {
-		s.log.Error("local runner: could not read its setting; it stays off", "error", err)
+		s.log.Error("local runner: could not apply its setting; it does not claim until it can (its status is corrected within a minute)", "error", err)
 	}
 }
 
@@ -1293,7 +1293,25 @@ func (s *Service) reapOrphansLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.reapOrphansOnce(ctx, staleAfter)
+			s.restateOffline(ctx)
 		}
+	}
+}
+
+// restateOffline writes the local runner's row offline again while its claim
+// loop is stopped: Apply's write when it was turned off may have failed, and
+// the claim's mirrors would count it as a runner that claims (the review of
+// SC3f, M3). The claim itself refuses only an offline row, so a row that
+// still says online while the loop is stopped claims nothing either way.
+func (s *Service) restateOffline(ctx context.Context) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.stopLoop != nil || s.localID == "" || ctx.Err() != nil {
+		return
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE runners SET status = 'offline' WHERE id = ? AND status <> 'offline'`, s.localID); err != nil {
+		s.log.Error("local runner: restate offline", "error", err)
 	}
 }
 

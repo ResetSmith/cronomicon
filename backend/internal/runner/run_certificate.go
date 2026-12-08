@@ -343,6 +343,9 @@ func (s *Service) runTimeoutSeconds(ctx context.Context, jobUID, jobSource, jobN
 // what needs the certificate with the answer in its log.
 func (s *Service) failRunCertificate(w http.ResponseWriter, traceID string, err error) {
 	switch {
+	case errors.Is(err, settings.ErrSSHCertificatesOff):
+		// The installation's stop for signing ("Answers" row 28).
+		httpx.Fail(w, http.StatusConflict, "ssh_certificates_off", err.Error())
 	case errors.Is(err, settings.ErrNoSSHIssuer):
 		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer",
 			"the scope's agency has no SSH certificate issuer, so nothing can sign this run's certificate")

@@ -41,82 +41,95 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 	}
 	results := map[string]bool{}
 	checked := 0
-	for _, armed := range []bool{true, false} {
-		svc.cfg.SecretsInjectionEnabled = armed
-		execspec.SetInjectionGateArmed(armed)
-		for _, kind := range []string{"agent", "server"} {
-			for _, feature := range []bool{false, true} {
-				for _, auth := range []string{"key", "certificate"} {
-					for gname, grant := range grants {
-						for _, user := range []string{"", "deploy"} {
-							for _, binds := range []string{"none", "binding", "connect-as", "per-run key", "restricted binding"} {
-								for _, q := range []string{`DELETE FROM runs`, `DELETE FROM runner_cert_grants`, `DELETE FROM reference_bindings`,
-									`DELETE FROM jobs`, `DELETE FROM runners`} {
-									exec(q)
-								}
-								exec(`UPDATE scopes SET ssh_auth = ? WHERE id = 'sc-web'`, auth)
-								insertRunner(t, svc, "r1", "r1", "online", []string{"bash"})
-								exec(`UPDATE runners SET kind = ?, allow_secret_injection = ? WHERE id = 'r1'`, kind, kind == "server")
-								if feature {
-									exec(`UPDATE runners SET features = '["ssh-certificates"]' WHERE id = 'r1'`)
-								}
-								addRunnerAgency(t, svc, "r1", "a1")
-								if grant != "" {
-									exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ` + grant)
-								}
-								exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, concurrency_policy, synced_at, owner_agency)
+	// "Answers" row 28: with SSH certificates off for the installation, a
+	// certificate run waits, and says why; a key scope is untouched.
+	for _, certsOn := range []bool{true, false} {
+		exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, ?, 't', 't')
+	      ON CONFLICT(key) DO UPDATE SET value = excluded.value`, execspec.SSHCertificatesEnabledKey, fmt.Sprint(certsOn))
+		for _, armed := range []bool{true, false} {
+			svc.cfg.SecretsInjectionEnabled = armed
+			execspec.SetInjectionGateArmed(armed)
+			for _, kind := range []string{"agent", "server"} {
+				for _, feature := range []bool{false, true} {
+					for _, auth := range []string{"key", "certificate"} {
+						for gname, grant := range grants {
+							for _, user := range []string{"", "deploy"} {
+								for _, binds := range []string{"none", "binding", "connect-as", "per-run key", "restricted binding"} {
+									for _, q := range []string{`DELETE FROM runs`, `DELETE FROM runner_cert_grants`, `DELETE FROM reference_bindings`,
+										`DELETE FROM jobs`, `DELETE FROM runners`} {
+										exec(q)
+									}
+									exec(`UPDATE scopes SET ssh_auth = ? WHERE id = 'sc-web'`, auth)
+									insertRunner(t, svc, "r1", "r1", "online", []string{"bash"})
+									exec(`UPDATE runners SET kind = ?, allow_secret_injection = ? WHERE id = 'r1'`, kind, kind == "server")
+									if feature {
+										exec(`UPDATE runners SET features = '["ssh-certificates"]' WHERE id = 'r1'`)
+									}
+									addRunnerAgency(t, svc, "r1", "a1")
+									if grant != "" {
+										exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ` + grant)
+									}
+									exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, concurrency_policy, synced_at, owner_agency)
 								      VALUES ('uid-j', 'deploy', 'cronomicon', 'bash', 'echo', 'web', 'Allow', 't', 'a1')`)
-								exec(`UPDATE ssh_credentials SET runner_restricted = ? WHERE id = 'k1'`, binds == "restricted binding")
-								if binds == "binding" || binds == "restricted binding" {
-									exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at, owner_uid)
+									exec(`UPDATE ssh_credentials SET runner_restricted = ? WHERE id = 'k1'`, binds == "restricted binding")
+									if binds == "binding" || binds == "restricted binding" {
+										exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at, owner_uid)
 									      VALUES ('job', 'cronomicon', 'deploy', 'key', 'deploy_key', 't', 'uid-j')`)
-								}
-								cred, override := "", ""
-								if binds == "connect-as" {
-									cred = "deploy_key"
-								}
-								if binds == "per-run key" {
-									override = `{"references":[{"kind":"key","name":"deploy_key"}]}`
-								}
-								exec(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, scope, ssh_user, ssh_credential, override_json, agencies_json, status,
+									}
+									cred, override := "", ""
+									if binds == "connect-as" {
+										cred = "deploy_key"
+									}
+									if binds == "per-run key" {
+										override = `{"references":[{"kind":"key","name":"deploy_key"}]}`
+									}
+									exec(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, scope, ssh_user, ssh_credential, override_json, agencies_json, status,
 								                        triggered_by, trigger_kind, executor, created_at)
 								      VALUES ('run', 'deploy', 'cronomicon', 'uid-j', 'bash', 'web', NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), '["alpha"]', 'queued', 'test', 'manual', 'runner', 't')`, user, cred, override)
-								exec(`INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES ('run', 'alpha')`)
+									exec(`INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES ('run', 'alpha')`)
 
-								eligible, _, err := execspec.EligibleOnlineRunnerForRun(ctx, svc.db, "run")
-								if err != nil {
-									t.Fatalf("EligibleOnlineRunnerForRun: %v", err)
-								}
-								reason, err := execspec.UnclaimableReason(ctx, svc.db, "run")
-								if err != nil {
-									t.Fatalf("UnclaimableReason: %v", err)
-								}
-								got, err := Claim(ctx, svc.db, svc.log, ClaimRequest{
-									RunnerID: "r1", Caps: []string{"bash"},
-									InjectionOK: !armed || kind == "server", Disarmed: !armed,
-									Local: kind == "server", Actor: "test",
-								})
-								if err != nil {
-									t.Fatalf("Claim: %v", err)
-								}
-								claimed := got != nil
-								checked++
-								label := fmt.Sprintf("armed=%v %s feature=%v %s | %s | user=%q binds=%s", armed, kind, feature, auth, gname, user, binds)
-								results[label] = claimed
-								if eligible != claimed || (reason == "") != claimed {
-									t.Errorf("%s\n  claimed=%v  EligibleOnlineRunnerForRun=%v  UnclaimableReason=%q", label, claimed, eligible, reason)
-								}
-								// On a certificate scope no key is asked, so a run that
-								// waits waits for the certificate rule, and says so
-								// (the review of SC3d, finding 1: disarmed, it named a key).
-								if auth == "certificate" && !claimed && reason != execspec.ReasonNoCertificateRunner {
-									t.Errorf("%s\n  reason %q, want the certificate reason", label, reason)
-								}
-								// SC-10: a certificate run the claim hands out always has
-								// a principal to sign (one arm, runCertGrantsSQL).
-								if auth == "certificate" && claimed {
-									if gs, err := execspec.RunCertGrants(ctx, svc.db, "run", "r1"); err != nil || len(gs) == 0 {
-										t.Errorf("%s\n  claimed, and no principal to sign (%v)", label, err)
+									eligible, _, err := execspec.EligibleOnlineRunnerForRun(ctx, svc.db, "run")
+									if err != nil {
+										t.Fatalf("EligibleOnlineRunnerForRun: %v", err)
+									}
+									reason, err := execspec.UnclaimableReason(ctx, svc.db, "run")
+									if err != nil {
+										t.Fatalf("UnclaimableReason: %v", err)
+									}
+									got, err := Claim(ctx, svc.db, svc.log, ClaimRequest{
+										RunnerID: "r1", Caps: []string{"bash"},
+										InjectionOK: !armed || kind == "server", Disarmed: !armed,
+										Local: kind == "server", Actor: "test",
+									})
+									if err != nil {
+										t.Fatalf("Claim: %v", err)
+									}
+									claimed := got != nil
+									checked++
+									label := fmt.Sprintf("armed=%v %s feature=%v %s | %s | user=%q binds=%s", armed, kind, feature, auth, gname, user, binds)
+									if !certsOn {
+										label = "certs=off " + label
+									}
+									results[label] = claimed
+									if eligible != claimed || (reason == "") != claimed {
+										t.Errorf("%s\n  claimed=%v  EligibleOnlineRunnerForRun=%v  UnclaimableReason=%q", label, claimed, eligible, reason)
+									}
+									// On a certificate scope no key is asked, so a run that
+									// waits waits for the certificate rule, and says so
+									// (the review of SC3d, finding 1: disarmed, it named a key).
+									wantReason := execspec.ReasonNoCertificateRunner
+									if !certsOn {
+										wantReason = execspec.ReasonCertificatesOff
+									}
+									if auth == "certificate" && !claimed && reason != wantReason {
+										t.Errorf("%s\n  reason %q, want %q", label, reason, wantReason)
+									}
+									// SC-10: a certificate run the claim hands out always has
+									// a principal to sign (one arm, runCertGrantsSQL).
+									if auth == "certificate" && claimed {
+										if gs, err := execspec.RunCertGrants(ctx, svc.db, "run", "r1"); err != nil || len(gs) == 0 {
+											t.Errorf("%s\n  claimed, and no principal to sign (%v)", label, err)
+										}
 									}
 								}
 							}
@@ -157,6 +170,10 @@ func TestCertificateRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 		// SC-23: so is a connect-as key frozen from the job.
 		`armed=true agent feature=true certificate | every scope, deploy | user="" binds=connect-as`: true,
 		`armed=true agent feature=true key | every scope, deploy | user="" binds=connect-as`:         false,
+		// "Answers" row 28: off for the installation, nothing on a certificate
+		// scope is taken; a key scope is as before.
+		`certs=off armed=true agent feature=true certificate | every scope, deploy | user="" binds=none`: false,
+		`certs=off armed=true agent feature=false key | no grant | user="" binds=none`:                   true,
 		// The injection kill switch does not lift the certificate rule.
 		`armed=false agent feature=false certificate | every scope, deploy | user="" binds=none`: false,
 		`armed=false agent feature=true certificate | every scope, deploy | user="" binds=none`:  true,

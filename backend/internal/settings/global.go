@@ -56,9 +56,9 @@ type GlobalSettings struct {
 	// set; absent on a write leaves it as it is.
 	GitAllowedHostsEnforced *bool `json:"gitAllowedHostsEnforced,omitempty"`
 	// SSHCertificatesEnabled is SC-18's installation switch (2.5.8;
-	// ssh_certificates_setting.go): off stops an agency's FIRST issuer and a
-	// scope's switch to certificates, and nothing else. Always present when
-	// read; absent on a write leaves it as it is.
+	// ssh_certificates_setting.go): off stops an agency's first issuer, a
+	// scope's switch to certificates and all signing ("Answers" row 28).
+	// Always present when read; absent on a write leaves it as it is.
 	SSHCertificatesEnabled *bool `json:"sshCertificatesEnabled,omitempty"`
 }
 

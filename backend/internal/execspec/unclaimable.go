@@ -258,6 +258,13 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 		return "", err
 	}
 	if n == 0 {
+		var on bool
+		if err := database.QueryRowContext(ctx, `SELECT `+SSHCertificatesOnSQL).Scan(&on); err != nil {
+			return "", err
+		}
+		if !on {
+			return ReasonCertificatesOff, nil
+		}
 		return ReasonNoCertificateRunner, nil
 	}
 	// 2.5.7 RK-10: the run's files go to memory-backed storage when its agency
@@ -400,6 +407,11 @@ func StampUnclaimableReason(ctx context.Context, database *sql.DB, runID string)
 		`UPDATE runs SET queued_reason = ? WHERE id = ? AND status = 'queued'`, reason, runID)
 	return reason, err
 }
+
+// ReasonCertificatesOff is why a run of a certificate scope waits while the
+// installation has SSH certificates off ("Answers" row 28).
+const ReasonCertificatesOff = "this run's scope logs in with SSH certificates, and SSH certificates are off for this " +
+	"installation, so nothing is signed: a global administrator turns them on in Settings → General"
 
 // ReasonNoCertificateRunner is why a run of a scope that logs in with SSH
 // certificates waits (2.5.8 SC-12).
