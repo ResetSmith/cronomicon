@@ -31,7 +31,7 @@ import (
 // EVERY exit path — success, failure, and kill (the process dies via ctx; the
 // defer still runs). Previously only the inventory temp file was cleaned.
 func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) int {
-	code, _ := runLocalToolchainReason(ctx, m, cfg, emit)
+	code, _ := runLocalToolchainReason(ctx, m, cfg, nil, emit)
 	return code
 }
 
@@ -47,7 +47,30 @@ func localKeysReason(err error) string {
 // runLocalToolchainReason is runLocalToolchain with the run's status reason
 // (2.5.7): ReasonLocalKeysOff when the run stopped for a key kept on this
 // runner, else none.
-func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) (int, string) {
+//
+// rc is a certificate run's certificate (2.5.8 SC-13), nil otherwise. The
+// toolchain then logs in through an ssh-agent this process serves for the run
+// alone, holding the certificate, and is given no key: not the runner's key
+// map or key directory, no --private-key, and not the host's ssh-agent. A host
+// behind a bastion is left out of the play, said, and fails the run (SC-22 c).
+func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, rc *runCert, emit func(line string)) (int, string) {
+	var behindBastion []string
+	if rc != nil {
+		cfg.KeyMap, cfg.KeyDir, cfg.offKeyMap, cfg.offKeyDir = nil, "", nil, ""
+		mm := *m
+		mm.SSHKeyRef = ""
+		for _, t := range m.Targets {
+			if strings.TrimSpace(t.Via) != "" {
+				behindBastion = append(behindBastion, t.Name)
+				emit("cronomicon: " + bastionRefusal(t.Name, t.Via))
+			}
+		}
+		if len(behindBastion) > 0 {
+			mm.Limit = excludeHosts(m.Limit, behindBastion)
+		}
+		m = &mm
+	}
+
 	workdir, err := os.MkdirTemp(cfg.StateDir, "cronomicon-run-*")
 	if err != nil {
 		emit("cronomicon: create run workdir: " + err.Error())
@@ -109,6 +132,28 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 	// log — not a post-mortem — reveals what authenticated it.
 	for _, line := range provenance {
 		emit(line)
+	}
+
+	// 2.5.8 SC-13: the run's own ssh-agent, in its private directory, in
+	// place of any the host has (whatever -exclude-ssh-auth-sock and the
+	// local-keys switch say: they are about the host's agent, which a
+	// certificate run does not see). Registered before the control path's
+	// defer, so it is stopped after the run's masters are ended.
+	if rc != nil {
+		sock := filepath.Join(workdir, "agent.sock")
+		if len(sock) > maxUnixSocketPath {
+			emit(fmt.Sprintf("cronomicon: ssh: the run's ssh-agent socket path %s is %d bytes, longer than a unix socket allows (%d): "+
+				"give the runner a shorter -state-dir", sock, len(sock), maxUnixSocketPath))
+			return -1, ""
+		}
+		stopAgent, aerr := serveCertAgent(sock, rc)
+		if aerr != nil {
+			emit("cronomicon: ssh: start the run's ssh-agent: " + aerr.Error())
+			return -1, ""
+		}
+		defer stopAgent()
+		childEnv = withAuthSock(childEnv, sock)
+		emit("cronomicon: ssh: this run's ssh-agent is its own (SSH_AUTH_SOCK=" + sock + "), holding its certificate and nothing else")
 	}
 
 	// The run's own Ansible connections (2.5.7, ansible_controlpath.go): a
@@ -173,14 +218,44 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 	go func() { defer wg.Done(); scanLines(stderr, emit) }()
 	wg.Wait()
 
+	code := 0
 	if err := cmd.Wait(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode(), ""
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			emit("cronomicon: " + err.Error())
+			return -1, ""
 		}
-		emit("cronomicon: " + err.Error())
-		return -1, ""
+		code = ee.ExitCode()
 	}
-	return 0, ""
+	if code == 0 && len(behindBastion) > 0 {
+		emit("cronomicon: ssh: the run fails: it left out " + strings.Join(behindBastion, ", ") + ", behind a bastion")
+		code = 1
+	}
+	return code, ""
+}
+
+// excludeHosts is an Ansible --limit that leaves hosts out of limit (all
+// hosts when limit is empty).
+func excludeHosts(limit string, hosts []string) string {
+	if limit == "" {
+		limit = "all"
+	}
+	for _, h := range hosts {
+		limit += ":!" + h
+	}
+	return limit
+}
+
+// withAuthSock is env with SSH_AUTH_SOCK set to sock, and no other.
+func withAuthSock(env []string, sock string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if k, _, _ := strings.Cut(e, "="); k == "SSH_AUTH_SOCK" {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, "SSH_AUTH_SOCK="+sock)
 }
 
 // localCommand maps a local run-type manifest to an argv and optional stdin.

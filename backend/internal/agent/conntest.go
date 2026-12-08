@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -34,6 +35,7 @@ func (a *Agent) handleConnectionTest(ctx context.Context, testID string) {
 	if testID == "" {
 		return
 	}
+	started := time.Now()
 	id := a.identity()
 	m, err := a.client.ConnectionTestMaterial(ctx, id, testID)
 	if err != nil {
@@ -46,12 +48,17 @@ func (a *Agent) handleConnectionTest(ctx context.Context, testID string) {
 	if budget <= 0 {
 		budget = connTestBudget
 	}
+	if m.Auth == runnerproto.TestAuthCertificate {
+		res := a.certificateTest(ctx, id, testID, m, started)
+		a.log.Info("connection test with a certificate", "test_id", testID, "pairs", len(res.Hosts), "result", res.Result)
+		if err := a.client.ConnectionTestResult(ctx, id, testID, res); err != nil {
+			a.log.Warn("connection test: could not send the answer", "test_id", testID, "error", err)
+		}
+		return
+	}
 	if m.Key == nil || m.Target == nil {
-		// A certificate test (2.5.8 SC-14) is handed to an agent that
-		// declares ssh-certificates, which this one does not yet: SC4 teaches
-		// it. Answered, so the test does not wait out its window.
 		res := runnerproto.ConnectionTestResult{Result: runnerproto.TestAuthRefused,
-			Detail: "this agent cannot run a certificate connection test"}
+			Detail: "the server handed this connection test no host or no key"}
 		if err := a.client.ConnectionTestResult(ctx, id, testID, res); err != nil {
 			a.log.Warn("connection test: could not send the answer", "test_id", testID, "error", err)
 		}
@@ -73,7 +80,7 @@ func (r *sshRunner) testConnection(ctx context.Context, m *runnerproto.Connectio
 	}
 	tctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	_, closeFn, err := r.dial(tctx, *m.Target, signer)
+	_, closeFn, err := r.dial(tctx, *m.Target, ssh.PublicKeys(signer))
 	if err == nil {
 		closeFn()
 		return runnerproto.ConnectionTestResult{Result: runnerproto.TestConnected}
@@ -100,4 +107,102 @@ func classifyTestError(ctx context.Context, t runnerproto.ManifestTarget, err er
 	default:
 		return runnerproto.ConnectionTestResult{Result: runnerproto.TestUnreachable, Detail: detail}
 	}
+}
+
+// certTestConcurrency bounds the logins a certificate test tries at once: its
+// answer window allows about 3 seconds a pair (the server's certTestWindow),
+// and an unreachable host takes the dial timeout.
+const certTestConcurrency = 16
+
+// certTestMargin is how long before its answer window closes a certificate
+// test stops trying and answers with what it has: an answer that arrives
+// late is lost whole.
+const certTestMargin = 5 * time.Second
+
+// certificateTest runs a certificate connection test (2.5.8 SC-14): it makes
+// a key of the type the handover names, asks for the test's certificate, and
+// logs in to every host handed with every login the certificate carries (the
+// server answers the logins it does not carry, and the hosts it would not
+// hand), in parallel, until the answer window is nearly over. A pair not tried
+// by then is left out of the answer, and the server records it timed out.
+func (a *Agent) certificateTest(ctx context.Context, id Identity, testID string, m *runnerproto.ConnectionTestMaterial,
+	started time.Time) runnerproto.ConnectionTestResult {
+	window := time.Duration(m.AnswerWindowSeconds) * time.Second
+	if window <= 0 {
+		window = 60 * time.Second
+	}
+	deadline := started.Add(window - certTestMargin)
+	tctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	rc, err := obtainCert(tctx, m.KeyType, func(ctx context.Context, pub ssh.PublicKey) (*signedCertificate, error) {
+		return a.client.TestCertificate(ctx, id, testID, pub)
+	})
+	if err != nil {
+		return runnerproto.ConnectionTestResult{Result: runnerproto.TestAuthRefused,
+			Detail: clipDetail("no certificate was signed for the test: " + err.Error())}
+	}
+	return a.exec.ssh.withCertificate(rc).tryCertificate(tctx, m.Targets, rc.principals())
+}
+
+// tryCertificate logs in to each target as each login with r's certificate.
+func (r *sshRunner) tryCertificate(ctx context.Context, targets []runnerproto.ManifestTarget, logins []string) runnerproto.ConnectionTestResult {
+	type pair struct {
+		t     runnerproto.ManifestTarget
+		login string
+	}
+	var pairs []pair
+	for _, t := range targets {
+		if strings.TrimSpace(t.Via) != "" {
+			continue // never handed by the server, which answers it (SC-22 c)
+		}
+		for _, l := range logins {
+			pairs = append(pairs, pair{t, l})
+		}
+	}
+	results := make([]*runnerproto.ConnectionTestHostResult, len(pairs))
+	sem := make(chan struct{}, certTestConcurrency)
+	var wg sync.WaitGroup
+	for i, p := range pairs {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			t := p.t
+			t.User = p.login
+			res := runnerproto.ConnectionTestResult{Result: runnerproto.TestConnected}
+			if _, closeFn, err := r.dial(ctx, t, r.cert.authMethod()); err == nil {
+				closeFn()
+			} else {
+				res = classifyTestError(ctx, t, err)
+			}
+			if ctx.Err() != nil && res.Result != runnerproto.TestConnected {
+				return // cut off by the window: not an answer
+			}
+			results[i] = &runnerproto.ConnectionTestHostResult{Host: p.t.Name, Login: p.login, Result: res.Result, Detail: res.Detail}
+		})
+	}
+	wg.Wait()
+	var out runnerproto.ConnectionTestResult
+	for _, r := range results {
+		if r != nil {
+			out.Hosts = append(out.Hosts, *r)
+		}
+	}
+	if len(out.Hosts) == 0 {
+		out.Result, out.Detail = runnerproto.TestTimedOut, "no host and login was tried within the test's answer window"
+	}
+	return out
+}
+
+// clipDetail bounds a detail sent back.
+func clipDetail(d string) string {
+	if len(d) > maxAgentTestDetail {
+		return d[:maxAgentTestDetail]
+	}
+	return d
 }

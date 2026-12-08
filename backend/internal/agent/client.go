@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 )
 
@@ -540,15 +542,24 @@ func refusalCode(body string) string {
 	var e struct {
 		Code string `json:"code"`
 	}
-	if json.Unmarshal([]byte(strings.TrimSpace(body)), &e) != nil || e.Code == "" || len(e.Code) > 64 {
+	if json.Unmarshal([]byte(strings.TrimSpace(body)), &e) != nil {
 		return ""
 	}
-	for _, c := range e.Code {
+	return plainCode(e.Code)
+}
+
+// plainCode is code when it is a plain reason code (lower case, digits,
+// underscores, at most 64), else "".
+func plainCode(code string) string {
+	if code == "" || len(code) > 64 {
+		return ""
+	}
+	for _, c := range code {
 		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
 			return ""
 		}
 	}
-	return e.Code
+	return code
 }
 
 func isServerRefusal(body string) bool {
@@ -579,4 +590,77 @@ func finalUploadRetryable(err error) bool {
 func readSnippet(r io.Reader) string {
 	b, _ := io.ReadAll(io.LimitReader(r, 512))
 	return string(bytes.TrimSpace(b))
+}
+
+// certRefusal is the server's refusal of an SSH certificate (2.5.8 SC-10,
+// SC-14): its status, its code and, for wrong_key_type, the key type the
+// signing CA wants.
+type certRefusal struct {
+	status  int
+	code    string
+	message string
+	keyType string
+}
+
+func (e *certRefusal) Error() string {
+	if e.message != "" {
+		return e.message + " (" + e.code + ")"
+	}
+	return fmt.Sprintf("the server refused the certificate: %d %s", e.status, e.code)
+}
+
+// signedCertificate is a certificate the server signed, with the server's own
+// clock at the answer (its Date header; zero when it sent none), which is
+// what the agent times a renewal by: the agent's clock may differ from the
+// server's (the plan's Answers row 27).
+type signedCertificate struct {
+	runnerproto.RunCertificateResponse
+	serverNow time.Time
+}
+
+// RunCertificate asks for the run's SSH certificate, or its renewal (2.5.8
+// SC-10): POST /api/v1/runs/{traceId}/ssh-certificate.
+func (c *Client) RunCertificate(ctx context.Context, id Identity, traceID string, pub ssh.PublicKey) (*signedCertificate, error) {
+	return c.postCertificate(ctx, id, c.baseURL+"/api/v1/runs/"+url.PathEscape(traceID)+"/ssh-certificate", pub)
+}
+
+// TestCertificate asks for a connection test's SSH certificate (2.5.8
+// SC-14): POST /api/v1/runners/{id}/connection-tests/{testId}/ssh-certificate.
+func (c *Client) TestCertificate(ctx context.Context, id Identity, testID string, pub ssh.PublicKey) (*signedCertificate, error) {
+	return c.postCertificate(ctx, id,
+		c.baseURL+"/api/v1/runners/"+id.ID+"/connection-tests/"+url.PathEscape(testID)+"/ssh-certificate", pub)
+}
+
+func (c *Client) postCertificate(ctx context.Context, id Identity, target string, pub ssh.PublicKey) (*signedCertificate, error) {
+	buf, err := json.Marshal(runnerproto.RunCertificateRequest{PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(buf))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+id.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("certificate request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body := readSnippet(resp.Body)
+		var r runnerproto.WrongKeyTypeResponse
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && json.Unmarshal([]byte(strings.TrimSpace(body)), &r) == nil && r.Code != "" {
+			return nil, &certRefusal{status: resp.StatusCode, code: r.Code, message: r.Message, keyType: r.KeyType}
+		}
+		return nil, fmt.Errorf("certificate: server returned %s: %s", resp.Status, body)
+	}
+	var out signedCertificate
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out.RunCertificateResponse); err != nil {
+		return nil, fmt.Errorf("decode certificate: %w", err)
+	}
+	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+		out.serverNow = d
+	}
+	return &out, nil
 }

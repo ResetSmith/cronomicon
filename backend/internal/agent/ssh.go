@@ -53,6 +53,28 @@ type sshRunner struct {
 	localKeysOff bool
 	offKeyMap    map[string]string
 	offKeyDir    string
+
+	// cert (2.5.8 SC-13) is a certificate run's certificate: every host logs
+	// in with it and with nothing else, and none is reached through a bastion
+	// (SC-22 c). nil for a run that logs in with keys.
+	cert *runCert
+}
+
+// withCertificate is a per-run copy of r that logs in with rc's certificate
+// alone: no key map, key directory or environment key is consulted.
+func (r *sshRunner) withCertificate(rc *runCert) *sshRunner {
+	clone := *r
+	clone.keyMap, clone.keyDir, clone.offKeyMap, clone.offKeyDir = nil, "", nil, ""
+	clone.cert = rc
+	return &clone
+}
+
+// bastionRefusal is why a certificate run does not reach a host behind a
+// bastion (SC-22 c): a hop would be offered the run's certificate, or a key.
+func bastionRefusal(host, via string) string {
+	return fmt.Sprintf("host %s is reached through the bastion %s, and this scope logs in with SSH certificates, "+
+		"which are never offered to a bastion (bastions are removed in 2.6.0): move the host to a scope that logs in "+
+		"with keys, or place an agent inside its network", host, via)
 }
 
 // withoutLocalKeys is a per-run copy of r that resolves the delivered keys and
@@ -323,12 +345,23 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 		emit(t.Name, "cronomicon: "+t.ResolveErr)
 		return hostResult{host: t.Name, exitCode: -1, err: fmt.Errorf("%s", t.ResolveErr)}
 	}
-	signer, err := r.loadSigner(t.AuthKeyEnvVar)
-	if err != nil {
-		emit(t.Name, "cronomicon: auth: "+err.Error())
-		return hostResult{host: t.Name, exitCode: -1, err: err, localKeysOff: errors.Is(err, errLocalKeysOff)}
+	var auth ssh.AuthMethod
+	if r.cert != nil {
+		if strings.TrimSpace(t.Via) != "" {
+			why := bastionRefusal(t.Name, t.Via)
+			emit(t.Name, "cronomicon: "+why)
+			return hostResult{host: t.Name, exitCode: -1, err: errors.New(why)}
+		}
+		auth = r.cert.authMethod()
+	} else {
+		signer, err := r.loadSigner(t.AuthKeyEnvVar)
+		if err != nil {
+			emit(t.Name, "cronomicon: auth: "+err.Error())
+			return hostResult{host: t.Name, exitCode: -1, err: err, localKeysOff: errors.Is(err, errLocalKeysOff)}
+		}
+		auth = ssh.PublicKeys(signer)
 	}
-	client, closeFn, err := r.dial(ctx, t, signer)
+	client, closeFn, err := r.dial(ctx, t, auth)
 	if err != nil {
 		if isHostKeyError(err) {
 			scan := dialAddr(t.Address, t.Name, t.Port)
@@ -426,7 +459,7 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 // The bastion's address/user come from the manifest target's Via (a bastion
 // host the agent can reach); the agent uses its OWN key for both hops.
 func (r *sshRunner) dial(ctx context.Context, t runnerproto.ManifestTarget,
-	signer ssh.Signer) (*ssh.Client, func(), error) {
+	auth ssh.AuthMethod) (*ssh.Client, func(), error) {
 
 	user := t.User
 	if user == "" {
@@ -438,7 +471,7 @@ func (r *sshRunner) dial(ctx context.Context, t runnerproto.ManifestTarget,
 	}
 	cfg := &ssh.ClientConfig{
 		User:            user,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Auth:            []ssh.AuthMethod{auth},
 		HostKeyCallback: hostCB,
 		Timeout:         sshDialTimeout,
 	}
@@ -457,9 +490,14 @@ func (r *sshRunner) dial(ctx context.Context, t runnerproto.ManifestTarget,
 	if _, _, err := net.SplitHostPort(bAddr); err != nil {
 		bAddr = net.JoinHostPort(bAddr, "22")
 	}
+	if r.cert != nil {
+		// The belt for runTarget's refusal: no hop is ever built under a
+		// certificate run (SC-22 c).
+		return nil, nil, errors.New(bastionRefusal(t.Name, t.Via))
+	}
 	bCfg := &ssh.ClientConfig{
 		User:            user,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Auth:            []ssh.AuthMethod{auth},
 		HostKeyCallback: hostCB,
 		Timeout:         sshDialTimeout,
 	}
