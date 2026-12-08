@@ -17,7 +17,8 @@
 #   - sets TrustedUserCAKeys and RevokedKeys where sshd has none: in
 #     /etc/ssh/sshd_config.d/40-cronomicon.conf where sshd_config includes
 #     that directory, else in sshd_config itself (RHEL 8), checked with
-#     sshd -t before it is put in place, then reloads sshd;
+#     sshd -t (sshd_config before it is put in place; a drop-in just after,
+#     removed or restored on a refusal), then reloads sshd;
 #   - installs the scope's break-glass public key, and Retire removes the
 #     static keys ticked, reading every file sshd reads back;
 #   - reports what it found, one line per host (CRONOMICON_SETUP_RESULT).
@@ -564,7 +565,8 @@
       def ensure_options(inp, base, eff, ca_path, revoked_path, findings):
           """Set TrustedUserCAKeys and RevokedKeys where sshd has none, in a
           drop-in where sshd reads sshd_config.d, else in sshd_config itself;
-          checked with sshd -t before it is put in place. The managed block keeps
+          checked with sshd -t: sshd_config before it is put in place, a drop-in
+          just after (removed or restored on a refusal). The managed block keeps
           every option it already holds: what sshd now reads from it is not
           "missing" (the review of SC5, finding 1: a later run rewrote the block
           with only the options sshd still lacked, and removed TrustedUserCAKeys)."""

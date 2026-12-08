@@ -1016,6 +1016,17 @@ elif [ "$KEYS_PROVISIONED" = 0 ]; then
   echo ""
 fi
 
+# 2.5.8 SC-24: the keys just provisioned are refused until kept keys are
+# allowed on the runner's row (the ~/.ssh limit first: the owner's rule).
+if [ "$KEYS_PROVISIONED" != 0 ]; then
+  echo "NOTE: no setting stops an Ansible or Terraform run's ssh offering the"
+  echo "agent account's own default keys in ~/.ssh. Apart from those, a runner"
+  echo "enrolled since 2.5.8 uses none of the keys provisioned here until an"
+  echo "administrator allows keys kept on this runner in its settings (Runners"
+  echo "page)."
+  echo ""
+fi
+
 echo "To check runner status:"
 echo "  sudo systemctl status ${SVC}"
 echo ""

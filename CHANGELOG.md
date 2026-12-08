@@ -32,16 +32,18 @@ administrator turns them on, an agency makes a certificate authority, and a
 scope is switched. Runs of key scopes are as before.
 
 **The runner protocol stays 15.** A 2.5.7 agent keeps working on key scopes.
-Certificate runs, certificate connection tests and setup runs need a 2.5.8
-agent: it declares the `ssh-certificates` feature, and a setup run's results
-are read only from a 2.5.8 agent's output. Upgrade the agents that serve
-scopes you will move.
+Certificate runs and certificate connection tests need a 2.5.8 agent, which
+declares the `ssh-certificates` feature. A 2.5.7 agent may take a setup run
+that logs in with a key, but it does not pin Ansible's output, so where the
+host's Ansible configuration changes the output format its results are not
+read. Upgrade the agents that serve scopes you will move.
 
-**A runner enrolled from 2.5.8 on starts with *Allow keys kept on this
-runner* off** (question 230): it uses only the keys Cronomicon hands it until
-an administrator allows kept keys in its settings. The switch has never
-reached the agent account's own `~/.ssh`. Existing runners keep their setting,
-and Restore placement carries the previous runner's to a re-enrolled one.
+**No setting stops an Ansible or Terraform run's `ssh` offering the agent
+account's own default keys in `~/.ssh`.** With that limit, **a runner enrolled
+from 2.5.8 on starts with *Allow keys kept on this runner* off** (question
+230): it uses no other key kept on it until an administrator allows kept keys
+in its settings. Existing runners keep their setting, and Restore placement
+carries the previous runner's to a re-enrolled one.
 
 **Bastions are announced as going in 2.6.0.** The notice `bastion_in_use`
 lists them, and `preflight` counts them; a scope with a host behind one cannot
@@ -51,8 +53,9 @@ steps.
 **Going back to 2.5.7** is lossy: a Cronomicon-managed CA's private key goes
 with its row (hosts that trust it then trust a CA nobody holds: remove its
 line first), and so do the issuers, the certificate ledger, grants and source
-addresses, scopes' choice of certificates, certificate tests, setup runs'
-records, readiness and readings. Take the CAs' lines off the hosts, or keep
+addresses, scopes' choice of certificates, certificate tests, which runs
+were setup runs (the run rows stay), break-glass keys, readiness, readings and
+retired keys. Take the CAs' lines off the hosts, or keep
 the scopes on keys, before going back.
 
 ### Added
@@ -76,7 +79,8 @@ the scopes on keys, before going back.
   **rotation** (a next CA beside the active one, both published, tested,
   then the switch; Return within 30 days; Drop), and the **emergency
   retirement** of a CA believed compromised: wiped at once, its unexpired
-  certificates revoked, its line removed by each scope's next setup run. Its
+  certificates revoked, its line removed by each scope's next setup run other
+  than Retire. Its
   confirmation names the certificate scopes it cuts off and says what to do by
   how the CA leaked. A next CA is a standby only when it is held outside
   Cronomicon.
@@ -105,7 +109,8 @@ the scopes on keys, before going back.
   *Install the break-glass key* and **Retire the static key**, which removes
   the ticked keys' lines from every file `sshd` reads for each login and reads
   them back ("retired as far as the files show"), then revokes each key
-  nothing else uses. That is route A; route B is the agency's own
+  unless a job or host record of another scope, or any bastion, still uses it,
+  or a host did not read it gone. That is route A; route B is the agency's own
   configuration management, and route C its baked images, which need only the
   published files and the playbook.
 - **Readiness.** A scope's hosts are each tested with a certificate (the

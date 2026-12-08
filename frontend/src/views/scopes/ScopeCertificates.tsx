@@ -261,7 +261,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
           <Label>Readiness{r.caFingerprint ? ` for the ${r.slot} CA (${r.caAlgorithm})` : ""}</Label>
           {r.caFingerprint && (
-            <Btn small onClick={() => setTesting(true)} title="Ask an agent holding a grant to log in to each host with a certificate">
+            <Btn small onClick={() => setTesting(true)} title="Ask an agent of the agency with the ssh-certificates feature, and a grant on this scope, to log in to each host with a certificate">
               Test the hosts…
             </Btn>
           )}

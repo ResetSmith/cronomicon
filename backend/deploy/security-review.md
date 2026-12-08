@@ -1105,7 +1105,7 @@ declares the feature `ssh-certificates`.
 | SC-h | **The installation's stop** — off: no signature for a run, a renewal or a test; runs wait | `sshCertificatesEnabled`, `IssueSSHCertificate` (`ErrSSHCertificatesOff`), `SSHCertificatesOnSQL` | **Automated:** `runner.TestCertificatesOffStopsSigning`, `settings.TestSC3_OffStopsTheFirstIssuerAndSigning` |
 | SC-i | **The agent holds the certificate alone** — the per-run key in memory; a shell run never consults the key map, key directory or environment keys; an Ansible run's socket lists only the certificate, refuses Add, Remove, RemoveAll, Lock and Unlock, is `0600` in the `0700` run directory and is removed after the run's control masters end; a target naming `via` fails before any dial | `agent/runcert.go` (`runCert`, `certAgent`, `serveCertAgent`), `agent/executor.go`, `agent/exec_local.go` | **Automated:** `agent.TestACertificateRunLogsInWithEachKeyType`, `TestACertificateRunNeverFallsBackToAKey`, `TestTheRunsAgentHoldsTheCertificateAlone`, `TestAnAnsibleCertificateRunGetsItsOwnAgent`, `TestACertificateRunRefusesAHostBehindABastion`, `runner.TestRunnerAgentE2ECertificateRunAndTest` |
 | SC-j | **A certificate scope stays put** — no move, no rename while runs wait, prune deferred; the switch refuses a bastion host, a scope with no hosts, a bound runner without a grant, and hosts not all ready | `settings.SetScopeSSHAuth`, trigger `scopes_certificate_stays`, `boundScopeBusy`/`BoundScopeBusySQL` | **Automated:** `settings.TestSC3_TheScopesSwitch`, `TestSC3_ACertificateScopeStays`, `api.TestSC3_TheScopeSwitchOverHTTP`, `gitlab.TestSyncPreservesScopeSSHAuth` |
-| SC-k | **A CA's retirement and an emergency** — an ordinary retirement keeps the CA's line on the hosts until its private key is wiped (30 days, or the next switch if sooner); an emergency retirement wipes it at once, stamps every unexpired certificate it signed revoked, and has the next setup run remove its line | `settings/ssh_ca_lifecycle.go` (`SwitchSSHIssuer`, `EmergencyRetireSSHCA`, `WipeRetiredSSHCAs`) | **Automated:** `settings.TestSC5_TheSwitch`, `TestSC5_AReturnAndTheWipe`, `TestSC5_AnEmergencyRetirement`, `TestSC5_ThePublishedFile` |
+| SC-k | **A CA's retirement and an emergency** — an ordinary retirement keeps the CA's line on the hosts until its private key is wiped (30 days, or the next switch if sooner); an emergency retirement wipes it at once, stamps every unexpired certificate it signed revoked, and has the next setup run other than Retire remove its line | `settings/ssh_ca_lifecycle.go` (`SwitchSSHIssuer`, `EmergencyRetireSSHCA`, `WipeRetiredSSHCAs`) | **Automated:** `settings.TestSC5_TheSwitch`, `TestSC5_AReturnAndTheWipe`, `TestSC5_AnEmergencyRetirement`, `TestSC5_ThePublishedFile` |
 | SC-l | **The setup helper on a host** (below) — Cronomicon's input never templated; one writer per host; atomic writes; only its own agency's lines; a login's files reached by descriptor | `internal/sshsetup/ssh-certificates-setup.yml` | **Automated:** `sshsetup.TestTheInputIsOpaque`, `TestALaterRunKeepsTheManagedOptions`, `TestASwappedDirectoryDoesNotRedirectAWrite`, `TestASymlinkedKeysDirectoryIsRefused`, `TestASymlinkBelowALoginsHomeIsRefusedForThePrincipalsFile`, `TestTheOwnerRulesWithoutRoot`, `TestOnlyTheLastMissingLevelIsTheLogins`, `TestAFIFOOrAForeignByteDoesNotStopTheHelper`, `TestASharedPrincipalsFileIsNotWritten`, `TestTheBreakGlassKeysFiles`, `TestRenderAndParse` |
 
 ### A leaked CA, and what it opens
@@ -1187,7 +1187,8 @@ ledger and its record (only the host's own log sees its use), and its safety is
 how the agency keeps the private half. "Present" means written and read back,
 not a login that worked: Cronomicon cannot test a key it does not hold, so try
 it once from outside. Replacing it is recording a new public half and running
-Prepare hosts again, which removes the old line by its key.
+Install the break-glass key (or Prepare hosts) again, which removes the old
+line by its key.
 
 ### A job's author within a run's window
 
@@ -1239,8 +1240,9 @@ change how it becomes root; a host left out of it (unresolved, behind a bastion,
 a name or address the inventory cannot carry) reports nothing. Its input is
 base64 JSON, never templated by Ansible. It holds a lock file
 (`/run/cronomicon-ssh-setup.lock`) for its edits, writes every file through a
-temporary file and a rename, checks `sshd -t` before a change is in place (and
-rolls it back on a refusal), and owns only its own agency's lines in the CA and
+temporary file and a rename, checks the change with `sshd -t` (a change to
+`sshd_config` itself before it is in place; a drop-in just after it is put in
+place, and removed or restored on a refusal), and owns only its own agency's lines in the CA and
 revoked-keys files (each marked `cronomicon:<agency id>:<fingerprint>`).
 
 A login's own files (its `authorized_keys`, a principals file) sit in
@@ -1283,7 +1285,8 @@ confirmation says "retired as far as the files show", because:
 
 Trying each retired key once from outside Cronomicon, and seeing it refused, is
 the only full proof. Retire then revokes each key in Cronomicon (RK-14) unless a
-job of another scope still uses it.
+job or host record of another scope, or any bastion, still uses it, or a host did
+not read it gone.
 
 **Not promised, and why:**
 

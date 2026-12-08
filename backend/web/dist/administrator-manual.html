@@ -6489,8 +6489,9 @@ sudo ls -la /var/lib/cronomicon-runner-&lt;instance&gt;/.ssh   # one per --insta
                         <code>crn:&lt;trace&gt;:&lt;runner&gt;:&lt;job uid&gt;</code> for a job's run,
                         <code>crn:&lt;trace&gt;:&lt;runner&gt;:setup:&lt;action&gt;</code> for a setup run
                         (&sect;7.5e), <code>crn:test:&lt;test id&gt;:&lt;runner&gt;</code> for a connection test.
-                        <code>sshd</code> logs it as <code>Accepted certificate ID "&lt;key id&gt;" (serial
-                        &lt;n&gt;)</code>, the serial in decimal, as the ledger keeps it. Extensions:
+                        <code>sshd</code> logs it in its <code>Accepted publickey … ID &lt;key id&gt; (serial
+                        &lt;n&gt;) CA …</code> line (and, at <code>LogLevel VERBOSE</code>, an <code>Accepted
+                        certificate ID</code> line too), the serial in decimal, as the ledger keeps it. Extensions:
                         <code>permit-pty</code> for an Ansible run (a play fails without it wherever Ansible asks for
                         a terminal), none for a shell run, and never forwarding. The critical option
                         <code>source-address</code> carries the runner's source addresses when it has any.</li>
@@ -6530,7 +6531,7 @@ sudo ls -la /var/lib/cronomicon-runner-&lt;instance&gt;/.ssh   # one per --insta
                 </ul>
                 <p>A next issuer, rotation, grants and setup runs are not refused by it (a setup run on a certificate
                     scope then waits, as every certificate run does; one that logs in with a key goes ahead). Test
-                    signing (below) still runs, since it signs two throwaway
+                    signing (below) still runs, since it signs three throwaway
                     certificates for a key it discards. <strong>Certificates already signed stay valid until they
                         expire</strong> (the agency's maximum validity at most): off stops signing, it does not
                     revoke. <strong>This setting is the installation's stop for certificates.</strong>
@@ -6643,12 +6644,14 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         agency uses on every host), then <strong>Test signing</strong> and <strong>Save the
                             issuer</strong>.</li>
                 </ol>
-                <p><strong>Test signing</strong> asks the store for two certificates for the agency's maximum
-                    validity, as a shell run (no extensions) and as an Ansible run (<code>permit-pty</code>), each for
-                    a fresh key of the CA's type; checks both; and throws them away. The issuer is saved only when it
+                <p><strong>Test signing</strong> asks the store for three certificates for the agency's maximum
+                    validity, as a shell run (no extensions), as an Ansible run (<code>permit-pty</code>) and one held
+                    to a source address (<code>source-address</code>, as a runner with source addresses asks), each
+                    for a fresh key of the CA's type; checks all three; and throws them away. The issuer is saved only when it
                     passes. Each failure is said in words with its fix: <code>max_ttl</code> below the maximum
                     validity; key ids not allowed; user certificates not allowed; the login not in
-                    <code>allowed_users</code>; <code>permit-pty</code> not allowed; default extensions or critical
+                    <code>allowed_users</code>; <code>permit-pty</code> not allowed; <code>source-address</code> not
+                    allowed; default extensions or critical
                     options added; a start more than five minutes back; the store's clock ahead; <code>ssh-rsa</code>
                     signatures; the key id replaced; the policy refusing; an unknown role or no SSH engine at the
                     mount; a CA of a refused type; another CA than the mount publishes; a serial that disagrees.
@@ -6660,7 +6663,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <p><strong>What the server checks of every certificate, from either kind of issuer.</strong> A user
                     certificate for the key asked, with the key id asked; principals present and each one asked (an
                     empty list is wider than any, and is refused); an end no later than asked and a start no more than
-                    five minutes back; exactly the extensions and critical options asked; signed by the CA the slot
+                    five minutes back; no extension that was not asked, and exactly the critical options asked; signed by the CA the slot
                     <em>records</em>, an RSA signature with SHA-2 only. A store's CA may be ed25519, ECDSA P-256,
                     P-384 or P-521 (the run's key is then P-256), or RSA of 3072 bits or more; anything else is
                     refused. A certificate that fails any of this is discarded, the run fails, and
@@ -6692,7 +6695,8 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <p><strong>Runners &rarr; expand an agent &rarr; SSH certificates</strong> (<strong>Configure
                         app</strong> on the runner's owner). A <strong>grant</strong> lets that runner be certified for
                     a login on one scope of its agency, or on every scope of it. A login is a plain login name
-                    (letters, digits, <code>_</code>, <code>.</code>, <code>-</code>; at most 32). There are none for
+                    (letters, digits, <code>_</code>, <code>.</code>, <code>-</code>, not starting with <code>.</code> or
+                    <code>-</code>; at most 32). There are none for
                     the local runner or for a runner of the built-in agency. A certificate scope's runs go only to a
                     runner that holds a grant for it, and a runner bound to a certificate scope must hold one
                     (<code>422 bound_runner_without_grant</code>). A grant made while a scope is still on keys signs
@@ -6713,8 +6717,8 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         <code>RevokedKeys</code> file holds its key. <strong>Show the revoked keys file</strong> on
                         Settings &rarr; SSH certificates (<code>GET
                             /api/v1/agencies/{agencyId}/ssh-ca/revoked-keys</code>) lists the keys of revoked,
-                        unexpired certificates, in the form <code>RevokedKeys</code> reads. Every setup run writes it
-                        to its hosts; between setup runs, getting it there is a job the agency runs.</p>
+                        unexpired certificates, in the form <code>RevokedKeys</code> reads. Every setup run except
+                        Retire writes it to its hosts; between setup runs, getting it there is a job the agency runs.</p>
                 </div>
                 <p><strong>Source addresses</strong> (the same section): the addresses and CIDR blocks the runner
                     reaches its hosts from <em>as the hosts see them</em>, after any NAT. Every certificate issued to
@@ -6772,8 +6776,8 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <h4 id="cert-emergency">Retiring a CA in an emergency</h4>
                 <p><strong>CA keys &rarr; Retire in an emergency</strong> is for a CA believed compromised. It wipes
                     the key at once (a store's CA stops being trusted at once), stamps every unexpired certificate it
-                    signed revoked, and has each scope's next setup run remove its line from the hosts, cutting off
-                    what it signed. It cannot be undone. A next CA loses its slot. The active CA can be retired so
+                    signed revoked, and has each scope's next setup run other than Retire remove its line from the
+                    hosts, cutting off what it signed (Retire writes neither the CA file nor the revoked keys). It cannot be undone. A next CA loses its slot. The active CA can be retired so
                     only when no next CA stands beside it: <strong>switch to the next CA first, then retire the old
                         one</strong>. Retiring the active CA leaves the agency with no issuer; its maximum validity is
                     kept for the next one.</p>
@@ -6913,7 +6917,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     <li><strong>Prepare hosts</strong>: a setup run over the scope's static keys (route A), or your
                         own configuration management or images (routes B and C). After a setup run that succeeds,
                         each runner holding a grant on the scope tests every host with a certificate, and the
-                        readiness table fills.</li>
+                        readiness table fills (where none could, use <strong>Test the hosts…</strong>, below).</li>
                     <li><strong>Try the break-glass key once</strong>, from outside Cronomicon.</li>
                     <li><strong>Switch to certificates</strong>, once every host is ready.</li>
                     <li><strong>Retire the static key</strong>, with its checklist (below).</li>
@@ -7041,11 +7045,20 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 </div>
                 <ul>
                     <li><strong>How it logs in.</strong> On a key scope, and for Prepare new hosts: a login and a key
-                        of the agency (<code>422 key_not_assigned</code> for a restricted key no runner that could take
-                        the run is assigned, &sect;7.5c). On a certificate scope: a login alone, which a runner's grant
+                        of the agency (<code>422 key_not_assigned</code> for a restricted key assigned to no runner at
+                        all, &sect;7.5c; one assigned only to runners that cannot take the run is accepted, and the run
+                        waits, saying why). On a certificate scope: a login alone, which a runner's grant
                         on the scope must cover (<code>422 login_not_granted</code>), with a certificate, and a key
                         named for it is refused. Prepare new hosts and Retire on a scope still on keys are refused
                         (<code>409 scope_not_certificate</code>).</li>
+                    <li><strong>What else refuses one</strong> (<code>POST /api/v1/scopes/{scopeId}/setup-runs</code>):
+                        <code>409 no_ssh_issuer</code> (except Prepare hosts and the break-glass key over a key while the
+                        agency still has CAs, after an emergency retirement); <code>409 no_next_issuer</code> (Publish
+                        the next CA); <code>409 setup_run_busy</code>; <code>409 secret_injection_off</code> (a become
+                        secret while the installation hands out none); <code>409 gate_&lt;gate&gt;</code> (a freeze is
+                        <code>gate_calendar</code>); for Retire, <code>409 hosts_not_ready</code> and <code>409
+                        break_glass_not_present</code>; <code>409 no_host_to_set_up</code> when every host was skipped;
+                        <code>422 scope_lists_no_hosts</code>; <code>422 no_ansible_runner</code>.</li>
                     <li><strong>How it becomes root:</strong> <em>no password</em> (the login is root, or has
                         passwordless <code>sudo</code>) or the password in a secret of the agency, delivered as a file
                         as a job's become password is, and refused while
@@ -7089,11 +7102,15 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     <code>sshd</code> configuration: readiness is what a test shows.</p>
                 <p>After a setup run that succeeds (Retire excepted), each runner holding a grant on the scope tests
                     every host with every login of its grant, in one test (one test in flight per runner; one that is
-                    busy is skipped). Its answer window is 60 seconds plus 3 seconds per further host and login pair,
+                    busy is skipped, and none is queued for an agent without the <code>ssh-certificates</code>
+                    feature, for a slot with no issuer, or while certificates are off: the table then stays
+                    <em>Not tested yet</em>). Its answer window is 60 seconds plus 3 seconds per further host and login pair,
                     capped by the agency's maximum validity: a scope too large for it is tested in part. The test may
                     run while the scope is still on keys. To test again, <strong>Test the hosts…</strong> above the
-                    scope's readiness table asks an agent of the agency that has the feature (with the CA the table
-                    shows). Through the API it is <code>POST
+                    scope's readiness table asks an agent of the agency that has the feature (one the scope binds,
+                    when it binds any) and holds a grant on the scope; one without a grant is refused, saying so. It
+                    tests with the CA the table shows; the agent hears of it on its next poll, and
+                    <strong>Refresh</strong> reads the table again once it has answered. Through the API it is <code>POST
                         /api/v1/runners/{runnerId}/connection-tests</code> with <code>"auth": "certificate"</code>, the
                     scope, the slot and the logins.</p>
 
@@ -7112,7 +7129,8 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     is what the run wrote and read; with <code>AuthorizedKeysFile none</code> it is <em>not
                         usable</em>. <strong>Cronomicon cannot log in with a key it does not hold, so try it once from
                         outside Cronomicon</strong> on a host of the scope, before Retire. To replace it, record a new
-                    public half and run Install the break-glass key again. It is a long-lived static key again, on
+                    public half and run Install the break-glass key (or Prepare hosts) again: either removes the old
+                    key's line. It is a long-lived static key again, on
                     purpose, outside Cronomicon's revoke and its record: its safety is how the agency keeps the private
                     half.</p>
 
@@ -7153,8 +7171,8 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         present</em>, or <em>not confirmed</em>. A host that another scope of the agency still on keys
                     reaches (by its address) is skipped, <em>still used by another scope: &lt;scope&gt;</em>.</p>
                 <p>When it succeeds, its keys join the scope's retired keys, and each is <strong>revoked</strong>
-                    (&sect;7.5c) unless a job, host record or bastion of another scope still uses it, or a host did not
-                    read it gone; the table says which were kept. Every later setup run reads the retired keys again,
+                    (&sect;7.5c) unless a job or host record of another scope, or any bastion, still uses it, or a host
+                    did not read it gone; the table says which were kept. Every later setup run reads the retired keys again,
                     and a line that is back shows as <em>A retired key is back</em> and raises
                     <code>retired_key_present</code> (certificates still work; the key is a way in again).</p>
                 <div class="callout warn">
@@ -8727,8 +8745,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <li><strong>SSH certificates start off</strong> on an upgraded installation (&sect;7.5d). Nothing
                         changes for any scope until a global administrator turns them on (Settings &rarr; General
                         &rarr; <em>SSH certificates</em>), an agency makes an issuer, and a scope switches.</li>
-                    <li><strong>A runner enrolled from 2.5.8 on refuses keys kept on it</strong> until <em>Allow keys
-                            kept on this runner</em> is set (&sect;7.5c). Existing runners keep their setting. An
+                    <li>No setting stops an Ansible or Terraform run's <code>ssh</code> offering the agent account's
+                        own default keys in <code>~/.ssh</code> (&sect;7.5c). With that limit: <strong>a runner enrolled
+                        from 2.5.8 on refuses keys kept on it</strong> until <em>Allow keys kept on this runner</em> is
+                        set. Existing runners keep their setting. An
                         enrolment that relies on the agent's own key map, key directory or ssh-agent must set it after
                         the agent enrols.</li>
                     <li><strong>Bastions are announced as going in 2.6.0.</strong> The notice
