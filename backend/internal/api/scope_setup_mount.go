@@ -199,11 +199,12 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 				httpx.Fail500(w, s.log, "db_error", terr)
 				return
 			}
-			if t != nil {
-				if other, ok := otherKeyScopes[hostkeys.Pattern(hostkeys.Target(*t))]; ok {
-					skipped = append(skipped, runner.SetupSkippedHost{Host: h.Host, Reason: "still used by another scope: " + other})
-					continue
-				}
+			if t == nil {
+				t = &execspec.Target{Name: h.Host} // no record: reached by its name
+			}
+			if other, ok := otherKeyScopes[hostkeys.Pattern(hostkeys.Target(*t))]; ok {
+				skipped = append(skipped, runner.SetupSkippedHost{Host: h.Host, Reason: "still used by another scope: " + other})
+				continue
 			}
 		}
 		limit = append(limit, h.Host)
@@ -311,6 +312,7 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM runners rn
 		 WHERE rn.kind <> 'server' AND rn.owner_agency = ?
+		   AND COALESCE(rn.inventory, '') <> 'local' -- its own inventory: the manifest refuses a setup run's login there
 		   AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(rn.capabilities) THEN rn.capabilities ELSE '[]' END) WHERE value = 'ansible')
 		   AND (NOT EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = ?)
 		        OR EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = ? AND sr.runner_id = rn.id))`, owner, scopeID, scopeID).Scan(&capable); err != nil {
@@ -386,8 +388,14 @@ func (s *Server) patternsOfOtherKeyScopes(r *http.Request, owner, scopeID string
 		}
 		for _, h := range hosts {
 			t, err := execspec.HostByName(ctx, s.db, owner, n, h)
-			if err != nil || t == nil {
-				continue
+			if err != nil {
+				// Fail closed (the review of SC5e, finding 8): a host of
+				// another scope whose record cannot be read might be one
+				// Retire would take the key from.
+				return nil, err
+			}
+			if t == nil {
+				t = &execspec.Target{Name: h} // no record: reached by its name, as the retiring side reads it
 			}
 			out[hostkeys.Pattern(hostkeys.Target(*t))] = n
 		}

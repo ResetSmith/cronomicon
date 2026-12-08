@@ -43,7 +43,7 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 	}
 
 	// Prepare: FIPS and the break-glass key per host; a readiness test queued.
-	writeRun("setup-1", "prepare", `{}`, setupMarker(t, "web01", map[string]any{"fips": true,
+	writeRun("setup-1", "prepare", `{"hosts":["web01","web03"]}`, setupMarker(t, "web01", map[string]any{"fips": true,
 		"break_glass": map[string]any{"fingerprint": "SHA256:bg", "logins": map[string]string{"deploy": "present"}}})+
 		setupMarker(t, "web03", map[string]any{"fips": false,
 			"break_glass": map[string]any{"fingerprint": "SHA256:bg", "logins": map[string]string{"deploy": "absent"}}}))
@@ -80,7 +80,7 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 	}
 
 	// A later run finds old_a back: the notice; then gone: resolved.
-	writeRun("setup-3", "prepare", `{}`, setupMarker(t, "web01", map[string]any{"retired_present": map[string][]string{"SHA256:a": {"deploy"}}}))
+	writeRun("setup-3", "prepare", `{"hosts":["web01"]}`, setupMarker(t, "web01", map[string]any{"retired_present": map[string][]string{"SHA256:a": {"deploy"}}}))
 	f.svc.finalizeRun(f.ctx, "setup-3", "cronomicon:setup:prepare", "web", "r1", "success", nil, 1, "")
 	open := func() int {
 		var n int
@@ -91,7 +91,7 @@ func TestWhatASetupRunFoundIsKept(t *testing.T) {
 		t.Errorf("present again: %s, notice %d", reading("web01", "retired_key", "SHA256:a"), open())
 	}
 	f.exec(t, `UPDATE runner_tests SET status = 'timed_out'`)
-	writeRun("setup-4", "prepare", `{}`, setupMarker(t, "web01", map[string]any{}))
+	writeRun("setup-4", "prepare", `{"hosts":["web01"]}`, setupMarker(t, "web01", map[string]any{}))
 	f.svc.finalizeRun(f.ctx, "setup-4", "cronomicon:setup:prepare", "web", "r1", "success", nil, 1, "")
 	if reading("web01", "retired_key", "SHA256:a") != "absent" || open() != 0 {
 		t.Errorf("gone again: %s, notice %d", reading("web01", "retired_key", "SHA256:a"), open())
@@ -140,5 +140,11 @@ func TestAFailedOrPartialSetupRunChangesNothingItShouldNot(t *testing.T) {
 		setupMarker(t, "web03", map[string]any{"fips": true}), "failure")
 	if count(`SELECT COUNT(*) FROM runner_tests`) != 0 || count(`SELECT COUNT(*) FROM scope_host_readings WHERE kind = 'fips' AND state = 'on'`) != 0 {
 		t.Errorf("tests %d, fips 'on' readings %d", count(`SELECT COUNT(*) FROM runner_tests`), count(`SELECT COUNT(*) FROM scope_host_readings WHERE kind = 'fips' AND state = 'on'`))
+	}
+	// A run with no host list (the route always writes one) takes no host's
+	// findings: none is not "any" (the review of SC5e).
+	run("f-4", "prepare", `{}`, setupMarker(t, "web01", map[string]any{"fips": true}), "failure")
+	if n := count(`SELECT COUNT(*) FROM scope_host_readings WHERE kind = 'fips' AND state = 'on'`); n != 0 {
+		t.Errorf("a run with no host list gave %d fips readings", n)
 	}
 }

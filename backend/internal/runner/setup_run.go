@@ -122,16 +122,22 @@ func (s *Service) setupPlaybookFor(ctx context.Context, traceID, action, scope, 
 }
 
 // setupInventory is a setup run's Ansible inventory: one line per target the
-// manifest resolved, by its name, with its address and port.
+// manifest resolved, by its name, with its address and port. A target whose
+// name or address an INI line (or the findings' parser) would read as more
+// than it is is left out, never connected to by another address (the review
+// of SC5e, finding 11): it reports nothing, so nothing is read from it.
 func setupInventory(targets []runnerproto.ManifestTarget) string {
 	var b strings.Builder
 	b.WriteString("[all]\n")
 	for _, t := range targets {
-		if t.ResolveErr != "" || strings.TrimSpace(t.Via) != "" || !safeInventoryToken(t.Name) {
+		if t.ResolveErr != "" || strings.TrimSpace(t.Via) != "" || !safeInventoryToken(t.Name, "") {
+			continue
+		}
+		if t.Address != "" && !safeInventoryToken(t.Address, ":") {
 			continue
 		}
 		b.WriteString(t.Name)
-		if t.Address != "" && safeInventoryToken(t.Address) {
+		if t.Address != "" {
 			b.WriteString(" ansible_host=" + t.Address)
 		}
 		if t.Port > 0 {
@@ -142,14 +148,15 @@ func setupInventory(targets []runnerproto.ManifestTarget) string {
 	return b.String()
 }
 
-// safeInventoryToken: a host name or address with nothing an INI line reads
-// as more than one token.
-func safeInventoryToken(v string) bool {
+// safeInventoryToken: a host name (letters, digits, '.', '-', '_') or, with
+// extra ":", an address, with nothing an INI line reads as more than one
+// token or as a range.
+func safeInventoryToken(v, extra string) bool {
 	if v == "" {
 		return false
 	}
 	for _, c := range v {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-_:[]", c)) {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-_"+extra, c)) {
 			return false
 		}
 	}
@@ -194,12 +201,26 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 		Hosts []string `json:"hosts"`
 	}
 	_ = json.Unmarshal([]byte(override.String), &limited)
+	if limited.Hosts == nil {
+		limited.Hosts = []string{} // none written: no host's findings are taken (nil would be any host's)
+	}
 	results := map[string]sshsetup.Findings{}
 	if path, err := s.logPath(entity.String, traceID); err == nil {
 		if f, err := os.Open(path); err == nil {
 			b, _ := io.ReadAll(io.LimitReader(f, maxSetupLogRead))
 			f.Close()
 			results = sshsetup.ParseResults(string(b), limited.Hosts)
+		}
+	}
+	if succeeded {
+		// A run that succeeded and left a host no result was most likely read
+		// in a shape the parser does not know (an agent before 2.5.8 under an
+		// ansible.cfg that changes Ansible's output): its readings stay as they
+		// were, and Retire is refused until a run is read.
+		for _, h := range limited.Hosts {
+			if _, ok := results[h]; !ok {
+				s.log.Error("setup run: no result read for a host", "trace_id", traceID, "host", h)
+			}
 		}
 	}
 	env := SetupEnvelopeOf(override.String)
@@ -215,8 +236,12 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 			if k.CredentialID == "" || !goneEverywhere(results, limited.Hosts, k.Fingerprint) {
 				continue // still on a host, or a host said nothing: not revoked
 			}
-			used, err := settings.KeyUsedByAnotherScope(ctx, s.db, owner, scope.String, k.CredentialLabel)
-			if err != nil || used {
+			used, err := settings.KeyUsedByAnotherScope(ctx, s.db, owner, scope.String, scopeID, k.CredentialID, k.CredentialLabel)
+			if err != nil {
+				s.log.Error("setup run: is a retired key used elsewhere", "trace_id", traceID, "key", k.CredentialLabel, "error", err)
+				continue // kept: not known to be unused
+			}
+			if used {
 				continue // kept: the scope's page lists it (SC-20)
 			}
 			if _, err := settings.RevokeKey(ctx, s.db, k.CredentialID, triggeredBy.String); err != nil {

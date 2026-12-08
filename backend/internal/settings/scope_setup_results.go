@@ -108,6 +108,9 @@ func RecordSetupFindings(ctx context.Context, database *sql.DB, scopeID, runID, 
 			state, detail := "absent", ""
 			if logins := f.RetiredPresent[k.Fingerprint]; len(logins) > 0 {
 				state, detail = "present_again", "in the files of "+strings.Join(logins, ", ")
+			} else if logins := f.RetiredUnread[k.Fingerprint]; len(logins) > 0 {
+				// A file the helper would not read may hold it: not "absent".
+				state, detail = "not_confirmed", "a keys file of "+strings.Join(logins, ", ")+" was not read"
 			}
 			if err := put(host, "retired_key", k.Fingerprint, state, detail); err != nil {
 				return err
@@ -140,23 +143,30 @@ func rank(state string) int {
 	return 0
 }
 
-// KeyUsedByAnotherScope reports whether a job of another scope of the agency
-// still uses the key label (its connect-as key or a key binding): Retire does
-// not revoke such a key (SC-20, RK-14), and the scope's page says so.
-func KeyUsedByAnotherScope(ctx context.Context, q rowQuerier, owner, scope, label string) (bool, error) {
+// KeyUsedByAnotherScope reports whether anything else still uses the key:
+// a job of another scope of the agency (its connect-as key or a key binding,
+// by label), or a host record or bastion that names it (by id, as
+// sshkeys.Usage reads a key's use). Retire does not revoke such a key (SC-20,
+// RK-14), and the scope's page says so. A host record of the retiring scope
+// itself does not count; one written by hand (no scope) does, since any
+// scope of its agency may resolve it.
+func KeyUsedByAnotherScope(ctx context.Context, q rowQuerier, owner, scope, scopeID, credentialID, label string) (bool, error) {
 	var n int
 	// A job's own key (connect-as), a binding of the job by its uid or, from
 	// before the uid, by its source and name, and a binding of its script
-	// (the review of SC5: the name and script arms were missing).
+	// (the review of SC5: the name and script arms were missing); a host
+	// record or bastion naming the key (the review of SC5e, finding 5).
 	err := q.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM jobs j
-		 WHERE j.owner_agency = ? AND COALESCE(j.scope, '') <> ? AND j.deleted_at IS NULL
-		   AND (j.ssh_credential = ?
-		        OR EXISTS (SELECT 1 FROM reference_bindings b WHERE b.ref_kind = 'key' AND b.ref_name = ?
-		                    AND ((b.owner_kind = 'job' AND b.owner_uid = j.uid)
-		                      OR (b.owner_kind = 'job' AND COALESCE(b.owner_uid, '') = '' AND b.owner_source = j.source AND b.owner_name = j.name)
-		                      OR (b.owner_kind = 'script' AND COALESCE(j.script_uid, '') <> '' AND b.owner_uid = j.script_uid))))`,
-		owner, scope, label, label).Scan(&n)
+		SELECT (SELECT COUNT(*) FROM jobs j
+		         WHERE j.owner_agency = ? AND COALESCE(j.scope, '') <> ? AND j.deleted_at IS NULL
+		           AND (j.ssh_credential = ?
+		                OR EXISTS (SELECT 1 FROM reference_bindings b WHERE b.ref_kind = 'key' AND b.ref_name = ?
+		                            AND ((b.owner_kind = 'job' AND b.owner_uid = j.uid)
+		                              OR (b.owner_kind = 'job' AND COALESCE(b.owner_uid, '') = '' AND b.owner_source = j.source AND b.owner_name = j.name)
+		                              OR (b.owner_kind = 'script' AND COALESCE(j.script_uid, '') <> '' AND b.owner_uid = j.script_uid)))))
+		     + (SELECT COUNT(*) FROM ssh_hosts h WHERE h.auth_credential_id = ? AND (h.scope_id IS NULL OR h.scope_id <> ?))
+		     + (SELECT COUNT(*) FROM bastions ba WHERE ba.auth_credential_id = ?)`,
+		owner, scope, label, label, credentialID, scopeID, credentialID).Scan(&n)
 	return n > 0, err
 }
 

@@ -182,6 +182,14 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 		emit("cronomicon: ssh: this run's Ansible connections are its own (" + envControlPathDir + "=" + cpDir + "), closed when it ends")
 	}
 
+	// A scope's setup run (2.5.8 SC-19): the server reads each host's
+	// findings from Ansible's output, so its shape is pinned, last, over the
+	// host's ansible.cfg and anything in the environment before.
+	if m.RunType == "ansible" && m.SetupRun {
+		childEnv = withEnvPinned(childEnv, setupOutputEnv)
+		emit("cronomicon: a setup run: Ansible's output is the default callback's, in JSON, uncoloured")
+	}
+
 	// Tier 2 sandbox (§6.3): wrap the process in a per-run systemd-run scope when
 	// available. The wrapped command stays an ordinary descendant of the agent,
 	// so the cwd/env/stdio/kill machinery below is unchanged. Emit the sandbox
@@ -894,4 +902,38 @@ func resolveLocalScope(inv localInventory, scope string) ([]runnerproto.Manifest
 		return nil, fmt.Errorf("scope %q not found in local inventory", scope)
 	}
 	return hosts, nil
+}
+
+// setupOutputEnv is the Ansible output a setup run's findings are read from
+// (sshsetup.ParseResults): the default callback, each result as indented
+// JSON with OK hosts shown, no colour, verbosity 0. Environment variables
+// beat ansible.cfg.
+var setupOutputEnv = [][2]string{
+	{"ANSIBLE_STDOUT_CALLBACK", "ansible.builtin.default"},
+	{"ANSIBLE_CALLBACK_RESULT_FORMAT", "json"},
+	{"ANSIBLE_CALLBACK_FORMAT_PRETTY", "true"},
+	{"ANSIBLE_CALLBACK_RESULT_INDENTATION", "4"},
+	{"ANSIBLE_DISPLAY_OK_HOSTS", "true"},
+	{"ANSIBLE_NOCOLOR", "1"},
+	{"ANSIBLE_FORCE_COLOR", "0"},
+	{"ANSIBLE_VERBOSITY", "0"},
+}
+
+// withEnvPinned is env with each pair set to its value, any earlier entry of
+// the name dropped.
+func withEnvPinned(env []string, pins [][2]string) []string {
+	drop := map[string]bool{}
+	for _, p := range pins {
+		drop[p[0]] = true
+	}
+	out := make([]string, 0, len(env)+len(pins))
+	for _, e := range env {
+		if k, _, _ := strings.Cut(e, "="); !drop[k] {
+			out = append(out, e)
+		}
+	}
+	for _, p := range pins {
+		out = append(out, p[0]+"="+p[1])
+	}
+	return out
 }

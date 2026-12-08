@@ -621,6 +621,12 @@ type ManifestResponse struct {
 	// signs (the agency's active slot). Set with SSHAuth; the certificate
 	// route refuses a public key of another type (wrong_key_type).
 	SSHKeyType string `json:"sshKeyType,omitempty"`
+	// SetupRun (2.5.8 SC-19) is set on a scope's setup run. The agent pins
+	// Ansible's output to the default callback's JSON shape, uncoloured, at
+	// verbosity 0, over the agent host's ansible.cfg and environment: the
+	// server reads each host's findings from that shape (the review of SC5e,
+	// finding 4: a yaml callback left every reading unread).
+	SetupRun bool `json:"setupRun,omitempty"`
 	// AnsibleOptions carries the per-run advanced ansible flags (protocol v8).
 	// nil ⇒ the operator set none, which is the overwhelmingly common case and is
 	// byte-identical on the wire to a pre-v8 manifest. Values are flags, NAMES and

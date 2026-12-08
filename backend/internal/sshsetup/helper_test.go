@@ -1,6 +1,7 @@
 package sshsetup
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -11,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -63,9 +66,16 @@ func runHelper(t *testing.T, base string, in map[string]any) Findings {
 	}
 	in["test_root"] = base
 	body, _ := json.Marshal(in)
-	cmd := exec.Command("python3", "-c", helperSource(t), "h")
+	// Bounded: a helper that blocks (on a FIFO, say) fails the test, never
+	// hangs the suite.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-c", helperSource(t), "h")
 	cmd.Stdin = strings.NewReader(string(body))
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatal("the helper did not finish")
+	}
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			t.Logf("stderr: %s", ee.Stderr)
@@ -374,5 +384,89 @@ func TestTheInputIsOpaque(t *testing.T) {
 	res, _ := cmd.Output()
 	if f, ok := ParseResults("ok: [h] => {\n    \"msg\": \"CRONOMICON_SETUP_RESULT:h:"+strings.TrimSpace(string(res))+"\"\n}", nil)["h"]; !ok || f.Action != "prepare" {
 		t.Errorf("base64 input not read: %s", res)
+	}
+}
+
+// The review of SC5e, finding 1: a principals file every account shares (an
+// absolute path naming no login) is not written to; a relative one is the
+// login's own, and %U is the login's uid.
+func TestASharedPrincipalsFileIsNotWritten(t *testing.T) {
+	base := t.TempDir()
+	write(t, base, "/etc/ssh/principals", "ops-admin\n")
+	f := runHelper(t, base, map[string]any{
+		"action": "prepare", "agency": "ag-a", "logins": []string{"deploy", "ops", "uid"}, "principals_files": true,
+		"homes": map[string]string{"deploy": "/home/deploy", "ops": "/home/ops", "uid": "/home/uid"},
+		"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"},
+			"user": map[string]any{
+				"deploy": map[string]any{"authorizedprincipalsfile": "/etc/ssh/principals"},
+				"ops":    map[string]any{"authorizedprincipalsfile": ".ssh/principals"},
+				"uid":    map[string]any{"authorizedprincipalsfile": "/etc/ssh/p/%U"},
+			}},
+	})
+	if got := read(t, base, "/etc/ssh/principals"); got != "ops-admin\n" || !strings.HasPrefix(f.Principals["deploy"], "shared_file") {
+		t.Errorf("the shared file: %q %v", got, f.Principals)
+	}
+	if read(t, base, "/home/ops/.ssh/principals") != "ops\n" || f.Principals["ops"] != "added" {
+		t.Errorf("the login's own file: %v", f.Principals)
+	}
+	if read(t, base, "/etc/ssh/p/1000") != "uid\n" {
+		t.Errorf("%%U not expanded: %v", f.Principals)
+	}
+}
+
+// The review of SC5e, findings 2 and 3: a FIFO among a login's keys files is
+// never opened (the helper holds the host's lock), and a byte that is not
+// UTF-8 neither stops the helper nor is lost in a rewrite. A file that could
+// not be read is "not confirmed", never "gone" or absent.
+func TestAFIFOOrAForeignByteDoesNotStopTheHelper(t *testing.T) {
+	base := t.TempDir()
+	old := newKey(t, true, "")
+	other := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl Jos\xe9"
+	write(t, base, "/home/deploy/.ssh/authorized_keys", other+"\n"+old.line+"\n")
+	if err := syscall.Mkfifo(filepath.Join(base, "/home/deploy/.ssh/authorized_keys2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stub := map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"}}
+	f := runHelper(t, base, map[string]any{
+		"action": "retire", "agency": "ag-a", "logins": []string{"deploy"}, "homes": map[string]string{"deploy": "/home/deploy"},
+		"retire_keys":        []map[string]string{{"line": old.line, "fingerprint": old.fp}},
+		"retired_keys_check": []map[string]string{{"line": old.line, "fingerprint": old.fp}},
+		"sshd_effective":     stub,
+	})
+	if f.Error != "" {
+		t.Fatalf("helper error: %s", f.Error)
+	}
+	if got := read(t, base, "/home/deploy/.ssh/authorized_keys"); got != other+"\n" {
+		t.Errorf("authorized_keys now %q", got)
+	}
+	if st := f.Retire["deploy"].Keys[old.fp]; st != "not_confirmed" {
+		t.Errorf("with a file unread, the key is %q", st)
+	}
+	if len(f.RetiredUnread[old.fp]) != 1 {
+		t.Errorf("the re-check did not say a file went unread: %+v", f.RetiredUnread)
+	}
+}
+
+// The review of SC5e, finding 7: a keys directory that is a symlink is not
+// written through, whatever it points at.
+func TestASymlinkedKeysDirectoryIsRefused(t *testing.T) {
+	base := t.TempDir()
+	bg := newKey(t, true, "")
+	write(t, base, "/root/.ssh/authorized_keys", "")
+	_ = os.MkdirAll(filepath.Join(base, "/home/link"), 0o755)
+	if err := os.Symlink(filepath.Join(base, "/root/.ssh"), filepath.Join(base, "/home/link/.ssh")); err != nil {
+		t.Fatal(err)
+	}
+	f := runHelper(t, base, map[string]any{
+		"action": "prepare", "agency": "ag-a", "logins": []string{"link"},
+		"break_glass":    map[string]string{"line": bg.line, "fingerprint": bg.fp},
+		"homes":          map[string]string{"link": "/home/link"},
+		"sshd_effective": map[string]any{"global": map[string]any{"trustedusercakeys": "/etc/ssh/ca", "revokedkeys": "/etc/ssh/rk"}},
+	})
+	if l := f.BreakGlass.Logins; l["link"] != "unsafe_path" {
+		t.Errorf("break-glass %v", l)
+	}
+	if read(t, base, "/root/.ssh/authorized_keys") != "" {
+		t.Error("root's file was written through the login's symlink")
 	}
 }

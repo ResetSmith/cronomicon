@@ -16624,6 +16624,13 @@ components:
             v2.5.8 (SC-13) — with `sshAuth`, the per-run key the agent makes: of
             the type the agency's active CA signs. The certificate route refuses
             another (422 `wrong_key_type`, naming the type wanted).
+        setupRun:
+          type: boolean
+          description: |
+            v2.5.8 (SC-19) — set on a scope's setup run: the agent pins
+            Ansible's output (the default callback, JSON results, no colour,
+            verbosity 0) over its host's ansible.cfg and environment, since the
+            server reads each host's findings from that output. Absent is false.
         sshAuth:
           type: string
           enum: [certificate]

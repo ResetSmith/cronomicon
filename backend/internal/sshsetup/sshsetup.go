@@ -101,6 +101,10 @@ type Findings struct {
 	// RetiredPresent is, per retired key's fingerprint, the logins whose
 	// files still hold it (SC-19's "retired key present again").
 	RetiredPresent map[string][]string `json:"retired_present"`
+	// RetiredUnread is, per retired key's fingerprint, the logins with a file
+	// the helper would not read (not regular, through a symlink): the key may
+	// be there, so it is not read as gone.
+	RetiredUnread map[string][]string `json:"retired_unread"`
 	// Principals is, per login, what principals files were written.
 	Principals map[string]string `json:"principals"`
 }

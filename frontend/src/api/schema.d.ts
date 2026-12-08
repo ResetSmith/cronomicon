@@ -11647,6 +11647,13 @@ export interface components {
              */
             sshKeyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
             /**
+             * @description v2.5.8 (SC-19) — set on a scope's setup run: the agent pins
+             *     Ansible's output (the default callback, JSON results, no colour,
+             *     verbosity 0) over its host's ansible.cfg and environment, since the
+             *     server reads each host's findings from that output. Absent is false.
+             */
+            setupRun?: boolean;
+            /**
              * @description v2.5.8 (SC-8) — `certificate` when the run's scope logs in with SSH
              *     certificates: every host the run reaches, from `targets` or from the
              *     agent's own inventory, logs in with the run's certificate, and no SSH

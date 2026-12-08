@@ -42,6 +42,12 @@ func TestSC5_SetupRuns(t *testing.T) {
 			t.Errorf("%s = %d %s", name, code, body)
 		}
 	}
+	// An agent on its own inventory cannot take a setup run (its manifest
+	// refuses a run's login there): it is not counted (the review of SC5e).
+	exec(`INSERT INTO runners (id, name, status, capabilities, registered_at, created_at, owner_agency, inventory) VALUES ('rn-fin-local', 'fin-local', 'online', '["bash","ansible"]', 't', 't', 'ag:FIN', 'local')`)
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy","sshCredential":"fin_deploy"}`); code < 400 || !strings.Contains(body, "no_ansible_runner") {
+		t.Errorf("only a local-inventory agent = %d %s", code, body)
+	}
 	exec(`INSERT INTO runners (id, name, status, capabilities, registered_at, created_at, owner_agency) VALUES ('rn-fin', 'fin-agent', 'online', '["bash","ansible"]', 't', 't', 'ag:FIN')`)
 	code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy","sshCredential":"fin_deploy","principalsFiles":true}`)
 	if code != http.StatusAccepted || !strings.Contains(body, `"traceId":`) {

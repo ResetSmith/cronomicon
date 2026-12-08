@@ -713,6 +713,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		SSHKeyRef:         manifestSSHKeyRef,               // RP-8 — derived CRONOMICON_KEY_<label>, resolved agent-side
 		SSHAuth:           sshAuthOf(certScope),            // 2.5.8 SC-8: every host logs in with the run's certificate
 		SSHKeyType:        certKeyType,                     // 2.5.8 SC-13: the per-run key the active CA signs
+		SetupRun:          setupAction.Valid,               // 2.5.8 SC-19: Ansible's output pinned to the shape the findings are read from
 		AnsibleOptions:    manifestAnsibleOptions(ansOpts), // RP-17 — advanced ansible flags (nil when none)
 		Limit:             limit,
 		EnvPassthrough:    envPassthrough,

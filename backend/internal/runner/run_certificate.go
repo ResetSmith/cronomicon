@@ -41,8 +41,8 @@ import (
 // IssueSSHCertificate checks what was signed (SC-6) and records it (SC-11)
 // before it is handed out.
 //
-// Not yet: a setup run (SC-19, SC5) gets no certificate; runs.setup_action
-// does not exist before SC5, which adds that refusal here.
+// A setup run (SC-19) is certified as any run, for the setup run's own
+// timeout, its key id naming its action.
 
 // runCertificateGrace is added to a run's timeout for its certificate: the
 // agent's own timeout starts when it executes, after the claim, the manifest
@@ -78,12 +78,12 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 	var (
 		status, runType, jobName string
 		runnerID, jobUID, jobSrc sql.NullString
-		startedAt                sql.NullString
+		startedAt, setupAction   sql.NullString
 	)
 	err := s.db.QueryRowContext(ctx, `
-		SELECT status, run_type, job_name, runner_id, job_uid, job_source, started_at
+		SELECT status, run_type, job_name, runner_id, job_uid, job_source, started_at, setup_action
 		  FROM runs WHERE id = ?`, traceID).
-		Scan(&status, &runType, &jobName, &runnerID, &jobUID, &jobSrc, &startedAt)
+		Scan(&status, &runType, &jobName, &runnerID, &jobUID, &jobSrc, &startedAt, &setupAction)
 	// Not this runner's: 404, as the manifest answers, so a runner cannot
 	// probe for another's runs (R1.4).
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && runnerID.String != callerRunnerID) {
@@ -186,8 +186,12 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 	// agency allows (IssueSSHCertificate caps it either way).
 	now := time.Now()
 	validBefore := now.Add(settings.MaxSSHMaxValidity)
-	if secs, err := s.runTimeoutSeconds(ctx, jobUID.String, jobSrc.String, jobName); err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
+	secs, terr := setupRunTimeoutSeconds, error(nil) // a setup run has no job: its own bound (the review of SC5e, finding 9)
+	if !setupAction.Valid {
+		secs, terr = s.runTimeoutSeconds(ctx, jobUID.String, jobSrc.String, jobName)
+	}
+	if terr != nil {
+		httpx.Fail500(w, s.log, "db_error", terr)
 		return
 	} else if secs > 0 {
 		// An unreadable start fails closed: read as now, every renewal would
@@ -223,8 +227,6 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 		jobPart = runCertificateNoJob
 	}
 	// A setup run names what it is for (SC-10): crn:<trace>:<runner>:setup:<action>.
-	var setupAction sql.NullString
-	_ = s.db.QueryRowContext(ctx, `SELECT setup_action FROM runs WHERE id = ?`, traceID).Scan(&setupAction)
 	if setupAction.Valid {
 		jobPart = "setup:" + setupAction.String
 	}
