@@ -40,6 +40,15 @@ vi.mock("../../api/client", async (importOriginal) => {
         if (path === "/agencies") return { data: AGENCIES };
         if (path === "/agency-matrix") return { data: MATRIX };
         if (path === "/agencies/{agencyId}") return { data: DETAIL };
+        if (path === "/agencies/{agencyId}/ssh-ca")
+          return {
+            data: {
+              cas: [
+                { fingerprint: "SHA256:taxca", algorithm: "ed25519", state: "active" },
+                { fingerprint: "SHA256:wiped", algorithm: "ed25519", state: "retired", keyWipedAt: "t" },
+              ],
+            },
+          };
         if (path === "/agencies/{agencyId}/vault-prefixes") {
           return prefixesForbidden ? { error: { code: "forbidden", message: "no" } } : { data: { agencyId: "ag-tax", prefixes: PREFIXES } };
         }
@@ -328,6 +337,15 @@ describe("agency catalog — global-administrator controls (GC)", () => {
     await openAgency(true, false);
     expect((screen.getByLabelText(/Add a scope to this agency/i) as HTMLSelectElement).disabled).toBe(true);
     expect((screen.getByLabelText(/Add a secret to this agency/i) as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  // "Answers" row 26: the delete names the agency's CAs (not the wiped ones),
+  // so their lines come off the hosts first.
+  it("names the agency's SSH CAs in the delete confirmation", async () => {
+    await openAgency(true, true);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/Its SSH certificate authorities go with it, and nobody holds them after: ed25519 SHA256:taxca \(active\)\./)).toBeTruthy();
+    expect(screen.queryByText(/SHA256:wiped/)).toBeNull();
   });
 
   it("leaves all of it enabled for a global administrator", async () => {

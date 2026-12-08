@@ -561,6 +561,12 @@ export function ReplaceRunnerDialog({
         The replacement must be eligible for each of those scopes' agencies; if it is not for any one of them, nothing
         changes and the scopes in the way are named.
       </p>
+      {/* 2.5.8 SC-25: what else the handover carries, to confirm after. */}
+      <p style={{ margin: "0 0 12px", fontSize: c.fontSm, color: c.textSec }}>
+        {from.name}'s SSH certificate grants move with the scopes, and so do its certificate source addresses when the
+        replacement has none. Confirm the addresses on the replacement's row afterwards: if it reaches the hosts from
+        another address, every certificate it is issued is refused.
+      </p>
       {runnersQ.loading ? (
         <InlineLoading what="runners" />
       ) : (

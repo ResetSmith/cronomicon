@@ -318,6 +318,8 @@ describe("ReplaceRunnerDialog — hand a runner's scopes over", () => {
     const select = (await waitFor(() => dialog.getByRole("combobox"))) as HTMLSelectElement;
     // The runner being replaced is not offered as its own replacement.
     expect([...select.options].map((o) => o.value)).toEqual(["", "id-new"]);
+    // 2.5.8 SC-25: the grants and source addresses go with the scopes, to confirm.
+    expect(dialog.getByText(/SSH certificate grants move with the scopes/)).toBeTruthy();
     const replace = () => dialog.getByRole("button", { name: "Replace" }) as HTMLButtonElement;
     expect(replace().disabled).toBe(true);
     fireEvent.change(select, { target: { value: "id-new" } });

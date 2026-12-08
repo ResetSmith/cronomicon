@@ -24,6 +24,11 @@ const MATCHED = {
     tags: ["rh8"],
     scopes: ["carson-web"],
     keys: ["carson_deploy"],
+    // 2.5.8: grants, the kept-keys switch and source addresses carried.
+    grants: ["deploy on carson-web"],
+    localKeys: false,
+    carriesLocalKeys: true,
+    certSourceAddresses: ["10.142.11.7"],
     deregisteredAt: "2026-08-26T08:36:03Z",
     deregisteredVia: "reaper",
     previousClientIp: "10.142.11.7",
@@ -103,6 +108,16 @@ describe("Runners — placement suggestion (DR-7)", () => {
 
     // DR-Q2: nothing has been applied merely by looking.
     expect(POST).not.toHaveBeenCalled();
+  });
+
+  // 2.5.8 SC-9, SC-24, SC-25: what else accepting carries over, the source
+  // addresses with the reason to confirm them.
+  it("names the certificate grants, the kept-keys switch and the source addresses it carries", async () => {
+    renderRunners();
+    await expand("ansible-rh8");
+    expect(await screen.findByText("deploy on carson-web")).toBeTruthy();
+    expect(screen.getByText(/did not allow keys kept on the runner; restoring sets this runner the same/)).toBeTruthy();
+    expect(screen.getByText(/every certificate it is issued is refused/)).toBeTruthy();
   });
 
   it("labels the name as self-declared and the address as observed", async () => {

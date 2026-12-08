@@ -14,6 +14,7 @@ import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
 import { HostKeysDialog, PendingKeysBanner, TrustedHostKeys, type KeyRunner } from "./runners/HostKeys";
 import { LOCAL_KEYS_LIMIT, RunnerKeysSection } from "./runners/RunnerKeys";
+import { RunnerCertGrantsSection } from "./runners/CertGrants";
 import { ConnectionTestDialog } from "./envvars/KeyRunners";
 import type { components } from "../api/schema";
 import { c } from "../theme";
@@ -109,6 +110,14 @@ interface Runner {
     // 2.5.7 RK-15 — this runner's agency's SSH keys still assigned to the
     // previous id: closed to this runner until accepting moves them.
     keys?: string[];
+    // 2.5.8 SC-9, SC-24, SC-25 — this runner's agency's certificate grants
+    // still on the previous id ("login on scope"), its "Allow keys kept on
+    // this runner" (when the snapshot recorded it) and its source addresses:
+    // accepting carries them over.
+    grants?: string[];
+    localKeys?: boolean;
+    carriesLocalKeys?: boolean;
+    certSourceAddresses?: string[];
     deregisteredAt: string;
     deregisteredVia: "operator" | "reaper";
     previousClientIp?: string | null;
@@ -311,6 +320,25 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
           <strong>{(sugg.keys ?? []).join(", ")}</strong> {(sugg.keys ?? []).length === 1 ? "is" : "are"} still assigned to it,
           so this runner is not handed {(sugg.keys ?? []).length === 1 ? "it" : "them"}. Restoring moves{" "}
           {(sugg.keys ?? []).length === 1 ? "the assignment" : "the assignments"} here.
+        </p>
+      )}
+      {(sugg.grants ?? []).length > 0 && (
+        <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
+          SSH certificate {(sugg.grants ?? []).length === 1 ? "grant" : "grants"} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
+          {(sugg.grants ?? []).length === 1 ? "is" : "are"} still the previous runner's. Restoring moves{" "}
+          {(sugg.grants ?? []).length === 1 ? "it" : "them"} here.
+        </p>
+      )}
+      {sugg.carriesLocalKeys && (
+        <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.textSec }}>
+          It {sugg.localKeys === false ? "did not allow" : "allowed"} keys kept on the runner; restoring sets this runner the same.
+        </p>
+      )}
+      {(sugg.certSourceAddresses ?? []).length > 0 && (
+        <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
+          Its certificates were good only from{" "}
+          <code style={{ fontFamily: c.mono }}>{(sugg.certSourceAddresses ?? []).join(", ")}</code>, which restoring carries over.
+          Confirm them: if this runner reaches its hosts from another address, every certificate it is issued is refused.
         </p>
       )}
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 8, lineHeight: 1.6 }}>
@@ -1144,6 +1172,11 @@ function RunnerDetail({
 
           {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
           <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
+
+          {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
+          {runner.id != null && (
+            <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
+          )}
         </div>
 
         {/* Activity column — what has this runner been doing. */}
@@ -3295,6 +3328,11 @@ function ProvisionPanel({
                 the Runner Registry above; press <strong>Test</strong> on its row to confirm it is checking in.
               </li>
             </ol>
+            {/* 2.5.8 SC-24: the limit first, then the default (the owner's rule). */}
+            <div style={{ marginTop: 8, fontSize: c.fontXs, color: c.textMuted }}>
+              Keys kept on the runner: {LOCAL_KEYS_LIMIT} A runner enrolled now starts with "Allow keys kept on this runner" off,
+              so it uses only the keys Cronomicon hands it until an administrator allows kept keys in its settings.
+            </div>
           </div>
 
           <div>
