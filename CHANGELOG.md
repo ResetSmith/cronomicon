@@ -13,6 +13,244 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.5.6] - 2026-11-25
+
+### Upgrading
+
+**From 2.5.5:** replace the image and start it. Migration **1730** adds one
+column to `jobs`, empty for every job (schema v1730); runner protocol 14 is
+unchanged and no agent needs upgrading. **From an earlier release:** follow
+2.5.5's upgrade with the 2.5.6 image.
+
+**Name each job's Ansible Vault password before you upgrade to 2.5.7.** In
+2.5.7 the runner's own Vault password file is no longer read, and every
+Ansible job that declares `requires: [vault]` fails from its first run after
+that upgrade until it names the secret that holds its password. This release
+lets every job name it, in Git and in the composer, while the runner's file
+still decrypts; it stores the names and uses none of them. The notice
+`vault_password_unnamed` lists, per agency, the jobs still to do. Whether a
+named secret holds the right password is first tried at the job's first run
+after 2.5.7: run one play of each vaulted project then.
+
+**Going back to 2.5.5** drops the new column, and the names composed jobs gave
+with it (a Git job keeps its names in its file).
+
+### Added
+
+- **A job names its Ansible Vault password** (stored, used from 2.5.7).
+  `spec.vault_password_secret: <secret>` in Git YAML, or
+  `spec.vault_passwords: [{id, secret}]` for files encrypted under several
+  vault ids; not both. The composer's *Ansible Vault password (optional)*
+  takes one secret, or a row per vault id after *Several vault ids…*, and
+  says "Used from 2.5.7. Until then the runner's own password file
+  decrypts." The job's panel shows the names, or tells an Ansible job that
+  uses Vault and names none what 2.5.7 will do. The rules are the become
+  password's: Ansible jobs only, a name never a value, resolved for the job's
+  scope, Manage env vars on the secret's agency to set or change it.
+  `cronomicon validate` refuses a malformed list (both forms, an id twice, no
+  id among several, an id that is not a plain label); sync warns and stores
+  none, so a typo does not take a working job out of sync. Nothing on the run
+  path reads the names in 2.5.6, and a test fails if anything does.
+- **The notice `vault_password_unnamed`**, one per agency: its Ansible jobs
+  (not in the recycle bin) that require `vault` and name no password, counted
+  and named. It clears at none.
+- **The New agency form takes the administrators' AD group.** `adminGroup` on
+  `POST /agencies` lists the group on the agency and grants it `admin` there,
+  together, after the agency and its repository are written. Naming a group
+  needs Manage roles on every agency (`403` before anything is written). If
+  that last step fails the agency still stands, and the answer's
+  `adminGroupWarning` says so; the form offers to open the agency.
+  `POST /agencies/{agencyId}/admin-group` does the same for an agency that
+  exists (a global administrator's; it only adds).
+- **The allowed Git hosts list can be switched off.** Settings →
+  Repositories, working in the built-in agency: *Allow only the listed
+  hosts*, on by default for new and upgraded installations
+  (`gitAllowedHostsEnforced`; a change-log row). Off, only the host test is
+  skipped: a repository URL is still http or https with no user or password,
+  and every clone, fetch and push still goes through the egress guard. What
+  it gives up is the guard against an agency administrator aiming the
+  server's Git client at an internal service; the administrator manual (§5.6)
+  and the security review (GR-10) say so. With the switch on, the card names
+  the connected repositories the list as shown would stop, before you save
+  (`GET /settings/git-allowed-hosts/outside`). An agency's repository form
+  shows the list read-only, or "any host".
+
+### Changed
+
+- **A refused Git host names where to fix it**: "…on Settings → Repositories,
+  working in <the built-in agency's name>", not the setting key
+  `gitAllowedHosts`.
+- **An agency with no grants says where it is looking**: "No grants in
+  <agency>. Its people have no access until one exists; global administrators
+  reach it through their grant on every agency."
+
+### Fixed
+
+- **Naming an agency's administrators on a new installation left their grant
+  flagged at once.** *Name your agency* granted the group without listing it
+  on the agency, so the agency's first grant raised `grant_group_unlisted` and
+  its own administrators could delete it but not change it. The card now lists
+  and grants together (`POST /agencies/{agencyId}/admin-group`). The upgrade
+  changes no row: list the group under the agency's **Edit groups** to clear
+  an existing notice.
+- **Saving a job in the composer cleared its `requires`.** The form has no
+  control for requirement tokens and did not send them, and the save
+  replaces the job, so a composed job given `requires: [vault]` through the
+  API lost it on its first save in the composer, and its runs could then be
+  handed to a runner without the Vault password file. The composer now
+  resends what it loaded.
+- **On the repository form, Test and Connect each clear the other's
+  message**, so an old error is not shown beside a new success.
+- The become password's set-or-changed test addressed the job by name (a
+  404, which its "not 403" check took for a pass) as a person who passes the
+  gate either way; it now edits by id as a composer who may not bind a
+  secret, and checks the refusal too.
+
+## [2.5.5] - 2026-11-06
+
+### Upgrading
+
+**From 2.5.3 or 2.5.4:** replace the image and start it. Migration **1720**
+runs first (schema v1720); runner protocol 14 is unchanged. The first start
+then converts each agency's own Vault connection: its AppRole role id and
+secret id, two sealed values, are sealed again as one credential bound to the
+agency. The log says how many were converted; a connection that cannot be
+opened is left as it was, still works, and the next start tries again.
+Nothing changes for an installation where no agency has a Vault of its own.
+**From an earlier release:** follow 2.5.3's upgrade with the 2.5.5 image.
+
+**Going back to 2.5.4 costs each converted agency's Vault credential.** The
+down migration removes the new columns, so 2.5.4 cannot log in to that
+agency's Vault until its administrator enters the role id and secret id again;
+its Vault-backed rows fail meanwhile and are never read from the
+installation's Vault. An AWS connection has no meaning in 2.5.4 and is
+removed. Back up before the upgrade if you may need to go back.
+
+**Migrate to Vault is removed.** To move a stored secret into a secret store,
+put its value there yourself, then edit the secret to reference it.
+
+### Added
+
+- **An agency's secret store may be AWS Secrets Manager.** Settings → Secret
+  store picks the kind: HashiCorp Vault / OpenBao (OpenBao speaks Vault's API)
+  or AWS Secrets Manager. An AWS reference is a secret's name or ARN, with
+  `#key` to read one key of a JSON secret (`myapp/db#password`). The
+  connection is a region, an optional VPC or FIPS endpoint (held to the
+  allowed hosts, with an optional CA bundle), and an access key pair with an
+  optional session token.
+- **Cronomicon never uses the server's own AWS identity.** Only the agency's
+  credential is read: not the environment, an instance role or the metadata
+  service, whose address the HTTP client refuses. Requests are signed with a
+  hand-written SigV4 held to AWS's published test vectors; no AWS SDK is
+  added.
+- **An AWS connection is tested by reading a secret.** AWS has no login, so
+  Test and Save read the agency's first reference or an example reference
+  given on the form, and discard the value. A first connection with nothing
+  to read is refused (`422 example_ref_required`).
+- **The forms ask the server whether a reference may be named.**
+  `POST /agencies/{agencyId}/vault/validate-ref` judges a reference by the
+  agency's kind of store and its prefixes, the same judgement the save makes.
+  The secret form asks it as the field settles and before it saves, and
+  labels the field from the store's `refHint` (`GET
+  …/vault-prefixes`). The TypeScript copy of Vault's path rules is gone.
+- **GET `/agencies/{agencyId}/vault`** reports the kind of store, its plain
+  settings, which credential fields are stored and how many external rows
+  the agency has; never a credential or the CA bundle.
+- **Env Vars opens on a tab**: `/env-vars?tab=secrets` or `?tab=keys`.
+
+### Changed
+
+- **Settings → Agency Vault is now Settings → Secret store, and Settings →
+  Vault is Installation secret store.** The `?tab=` links are unchanged. A
+  Vault-backed secret or key is called *External* on screen (*External
+  (secret store)* on the form, which said *Vault reference*); the API, job
+  files and stored values keep `vault`.
+- **The kind of store does not change while it is in use.** Choosing another
+  kind while the agency owns external secrets or keys is `409 vault_in_use`
+  with their count; the picker is locked and says how many. Moving an
+  external row to an agency whose store is another kind is `422
+  provider_mismatch`.
+- **A new reference is checked against its store's grammar everywhere.** An
+  agency with its own Vault and no prefixes could save any text before; a new
+  or changed malformed reference is now `422 validation_failed` ("Not a valid
+  … reference: …"). One saved before keeps working and stays editable while it
+  is left as it is.
+- **The unreachable-store notice covers AWS.** For a Vault it still asks
+  `sys/health` without logging in. For AWS it opens a TLS connection (no
+  request), and a read that the store refuses (the credential, or no answer)
+  also raises it until a read works or the connection is saved again.
+
+### Removed
+
+- **Migrate to Vault** (`POST /env-secrets/{secretId}/migrate-to-vault` and
+  its dialog). Cronomicon reads from a secret store and never writes to one.
+
+### Fixed
+
+- A sealed setting holding a JSON object would have been masked in logs only
+  as a whole: each string in it is now masked on its own (a credential's
+  secret id, an access key).
+- The agency Vault screen opened an empty confirm dialog for a 409 that was
+  not about unresolved references; it shows the error.
+
+## [2.5.4] - 2026-10-29
+
+### Upgrading
+
+**From 2.5.3:** replace the image and start it. There is no migration (schema
+v1710) and runner protocol 14 is unchanged. **From an earlier release:** follow
+2.5.3's upgrade with the 2.5.4 image.
+
+This release gives an agency's administrators something they did not have:
+anyone who holds **Manage env vars** on an agency can now create, change and
+delete that agency's global variables and secrets. Until 2.5.3 only a global
+administrator could. If your installation relied on that refusal as policy,
+review who holds Manage env vars on each agency before you upgrade.
+`cronomicon preflight` reports what a release takes away and does not list
+this.
+
+### Changed
+
+- **An agency's administrators create its global variables and secrets.** A
+  global (unscoped) row reaches every scope of its agency and, since 2.4.0, no
+  other agency's runs, so creating, changing or deleting one needs **Manage env
+  vars** on the row's agency, not an All-scopes grant. An agency's administrator
+  adding a variable with the dialog's default scope was refused (403 "cannot
+  create an env var in a scope outside your access"). A global row of another
+  agency or of Administration is still refused.
+- **The screens call a row with no scope *agency-wide*, not *global*.** The word
+  read as "every agency", and on an installation that kept the name *Global* it
+  read as the built-in agency. The Variables and Secrets tables, their scope
+  filter (*Agency-wide only*), the row details, the reference-binding chips
+  (*✓ agency-wide*) and the reasons the server gives for them (*resolves to the
+  agency-wide secret*, *shadows the agency-wide variable*) say so, and both
+  manuals with them. The API, job files and stored values keep `global` (a scope
+  of `""`).
+- **The scope picker names the agency and says what it reaches.** The Variables
+  and Secrets dialogs' first choice reads *Agency-wide (every scope in
+  &lt;agency&gt;)*, naming the agency picked on the form where there is no agency
+  in use, and while it is chosen a line under the picker says that every run in
+  the agency that references the row receives it, unless a row in the run's own
+  scope has the same key.
+- **The shadow badge says what it means since 2.5.3.** A scoped row with the
+  same key as an agency-wide row is marked *shadows agency-wide*. A row of
+  Administration's was marked *⚠ shadows global* and announced as shadowing
+  "for every department", but Administration runs nothing, so no run uses it:
+  it now reads *⚠ unused: &lt;Administration's name&gt;'s*.
+- **The user manual's Job Composer screenshot is retaken.** It showed the scope
+  picker's *No scope* choice, gone since 2.5.3.
+
+### For developers
+
+- `auth.RowScopeWritableIn(id, perm, agency, scope)` is the write check for a
+  secret's or a variable's scope; `ScopeWritableIn` keeps its All-scopes rule
+  for jobs (`bindings_mount.go`).
+- `make test` (and so `make verify`) passes `-timeout 20m`: under `-race`,
+  `internal/api` runs close to `go test`'s 10-minute default and a busy machine
+  pushed it over.
+
+---
+
 ## [2.5.3] - 2026-10-27
 
 The built-in agency administers, agencies run. It becomes the installation's

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 )
 
@@ -33,6 +34,61 @@ import (
 // repository can be connected or synced.
 
 const gitAllowedHostsKey = "gitAllowedHosts"
+
+// The list can be switched off (2.5.6 ON-5, the owner's request, 2026-10-27):
+// "gitAllowedHostsEnforced", "true" or "false". ABSENT is on (question 219:
+// for new and existing installations alike), and so is any other value: the
+// switch fails closed. Off, CheckRepoURL skips the host test and nothing else:
+// the scheme and the no-user rules stay, and every fetch and push still goes
+// through httpx.SafeTransport. The list is kept while off and applies again
+// when it is turned on. What it gives up is GR-10's guard: an agency's
+// administrator may aim the server's Git client at any internal http(s)
+// service the egress guard allows. The Vault allowed hosts are not affected
+// (ON-7).
+const gitAllowedHostsEnforcedKey = "gitAllowedHostsEnforced"
+
+// GitAllowedHostsEnforced reports whether the list is in force. Absent, or a
+// value other than "false", is on.
+func GitAllowedHostsEnforced(ctx context.Context, database *sql.DB) (bool, error) {
+	var raw string
+	err := database.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, gitAllowedHostsEnforcedKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return true, fmt.Errorf("read %s: %w", gitAllowedHostsEnforcedKey, err)
+	}
+	return parseEnforced(raw), nil
+}
+
+func parseEnforced(raw string) bool { return strings.TrimSpace(raw) != "false" }
+
+// writeGitAllowedHostsEnforced stores the switch, and records a change of it
+// apart from the general settings' row: turning the list off is the one
+// change on that form that lowers a guard.
+func writeGitAllowedHostsEnforced(ctx context.Context, database *sql.DB, on bool, actor, now string) error {
+	before, err := GitAllowedHostsEnforced(ctx, database)
+	if err != nil {
+		return err
+	}
+	if _, err := database.ExecContext(ctx,
+		`INSERT INTO settings (key, value, last_modified_by, last_modified_at)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value,
+		  last_modified_by=excluded.last_modified_by,
+		  last_modified_at=excluded.last_modified_at`,
+		gitAllowedHostsEnforcedKey, boolStr(on), actor, now); err != nil {
+		return fmt.Errorf("upsert setting %q: %w", gitAllowedHostsEnforcedKey, err)
+	}
+	if before != on {
+		detail := "on: an agency's repository must be on a listed host"
+		if !on {
+			detail = "off: an agency's repository may be on any host the outbound guard allows"
+		}
+		audit(ctx, database, agencyid.Global, actor, "Settings", "git-allowed-hosts", "allowed hosts", detail)
+	}
+	return nil
+}
 
 // ErrRepoURLNotAllowed marks an agency's repository URL that GR-10 refuses.
 // It wraps ErrValidation: a handler answers 422 with the sentence.
@@ -157,10 +213,37 @@ func CheckRepoURL(ctx context.Context, database *sql.DB, repoID, rawURL string) 
 	if u.User != nil {
 		return fmt.Errorf("%w: the URL must not carry a user or a password; the token is entered apart", ErrRepoURLNotAllowed)
 	}
+	enforced, err := GitAllowedHostsEnforced(ctx, database)
+	if err != nil {
+		return err
+	}
+	if !enforced {
+		return nil
+	}
 	allowed, err := GitAllowedHosts(ctx, database)
 	if err != nil {
 		return err
 	}
+	if hostAllowed(u, allowed) {
+		return nil
+	}
+	// 2.5.6 ON-3: the refusal names the screen and the agency it is on, not
+	// the setting's key. An agency's administrator is the one who meets it,
+	// and cannot see the card; the built-in agency's name is read by id (2.5.2
+	// GR), never written as a literal.
+	where := "on Settings → Repositories, working in " + agencyid.CurrentGlobalName(ctx, database)
+	if len(allowed) == 0 {
+		return fmt.Errorf("%w: no host is allowed for an agency's repository yet. A global administrator lists the "+
+			"allowed hosts %s", ErrRepoURLNotAllowed, where)
+	}
+	return fmt.Errorf("%w: the host %s is not on the list of hosts an agency's repository may be on. A global "+
+		"administrator lists it %s", ErrRepoURLNotAllowed, u.Host, where)
+}
+
+// hostAllowed reports whether a parsed URL's host, and port, is on a
+// normalized list: an entry without a port allows the host on any port, one
+// with a port that port alone (the scheme's default when the URL names none).
+func hostAllowed(u *url.URL, allowed []string) bool {
 	host, port := strings.ToLower(u.Hostname()), u.Port()
 	for _, e := range allowed {
 		eh, ep, serr := splitHostEntry(e)
@@ -168,15 +251,58 @@ func CheckRepoURL(ctx context.Context, database *sql.DB, repoID, rawURL string) 
 			continue
 		}
 		if ep == "" || ep == port || (port == "" && ep == defaultPort(u.Scheme)) {
-			return nil
+			return true
 		}
 	}
-	if len(allowed) == 0 {
-		return fmt.Errorf("%w: no host is allowed for an agency's repository yet. A global administrator lists the "+
-			"allowed hosts in Settings (gitAllowedHosts)", ErrRepoURLNotAllowed)
+	return false
+}
+
+// RepoOutsideHosts is an agency's connected repository whose host a list
+// does not allow (ON-6).
+type RepoOutsideHosts struct {
+	RepoID     string `json:"repoId"`
+	AgencyID   string `json:"agencyId"`
+	AgencyName string `json:"agencyName"`
+	RepoURL    string `json:"repoUrl"`
+	Host       string `json:"host"`
+}
+
+// ReposOutsideHosts lists the agencies' connected repositories whose host
+// the given list does not allow, whether or not the list is in force: what
+// turning it on (or saving it) would stop syncing (2.5.6 ON-6). The same host
+// test every sync asks through CheckRepoURL. The list is normalized first, so
+// a bad entry is the validation error a save of it would be. The built-in
+// agency's leftover connection is exempt, as CheckRepoURL exempts it.
+func ReposOutsideHosts(ctx context.Context, database *sql.DB, hosts []string) ([]RepoOutsideHosts, error) {
+	allowed, err := normalizeGitAllowedHosts(hosts)
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Errorf("%w: the host %s is not on the list of hosts an agency's repository may be on. A global "+
-		"administrator maintains it in Settings (gitAllowedHosts)", ErrRepoURLNotAllowed, u.Host)
+	rows, err := database.QueryContext(ctx, `
+		SELECT r.id, r.agency_id, COALESCE(a.name, r.agency_id), COALESCE(r.url, '')
+		  FROM git_repos r LEFT JOIN agencies a ON a.id = r.agency_id
+		 WHERE r.id <> ? AND COALESCE(r.agency_id, '') <> ? AND TRIM(COALESCE(r.url, '')) <> ''
+		 ORDER BY COALESCE(a.name, r.agency_id)`, repoid.Global, agencyid.Global)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories: %w", err)
+	}
+	defer rows.Close()
+	out := []RepoOutsideHosts{}
+	for rows.Next() {
+		var o RepoOutsideHosts
+		if err := rows.Scan(&o.RepoID, &o.AgencyID, &o.AgencyName, &o.RepoURL); err != nil {
+			return nil, fmt.Errorf("list repositories: %w", err)
+		}
+		u, perr := url.Parse(strings.TrimSpace(o.RepoURL))
+		if perr != nil || u.Host == "" {
+			continue // refused by its scheme or shape whatever the list says
+		}
+		if !hostAllowed(u, allowed) {
+			o.Host = u.Host
+			out = append(out, o)
+		}
+	}
+	return out, rows.Err()
 }
 
 func defaultPort(scheme string) string {

@@ -2382,6 +2382,15 @@ export interface paths {
          *     (422 `no_repository`) or be published to, and the notice
          *     `agency_no_repository` says so. A repository is changed afterwards,
          *     never disconnected.
+         *
+         *     **`adminGroup` (v2.5.6, ON-1)** names the directory group that
+         *     administers the new agency: it is put on the agency's group list
+         *     (`GET /agencies/{agencyId}/groups`) and granted the built-in `admin`
+         *     role there, together, after the agency and its repository are
+         *     written. Naming one grants access, so it also needs `manageRoles` on
+         *     every agency (403 before anything is written). If that last write
+         *     fails, the agency stands without its administrators and the answer
+         *     says so in `adminGroupWarning`.
          */
         post: operations["createAgency"];
         delete?: never;
@@ -2845,7 +2854,9 @@ export interface paths {
          *     `vault_path_not_allowed`; a malformed path (an empty, `.` or `..` segment,
          *     a `%`, or a slash at either end: the path is stored and sent as written)
          *     is 422 `validation_failed`. The same rule applies on update, to the path
-         *     the row will name, and on migrate-to-vault.
+         *     the row will name. (Since 2.5.5 a stored secret is not moved to Vault by
+         *     the app: the value is put there by hand and the row changed to a
+         *     reference, SM-8.)
          *
          *     Naming the path also takes the permission on the OWNER agency itself. A
          *     row from before v2.3.0 may be owned by one agency and shared with
@@ -2941,37 +2952,12 @@ export interface paths {
          * Make a stored secret unrevealable
          * @description v2.5.1. One way: no route undoes it. From then on nobody reveals the
          *     secret through Cronomicon (409 `reveal_locked`), global administrators
-         *     included; runs still use it, and it can still be rotated, moved and
-         *     migrated to Vault. manageEnvVars on the agency that owns the secret, as
+         *     included; runs still use it, and it can still be rotated and moved. manageEnvVars on the agency that owns the secret, as
          *     for a reveal (a Global-owned secret is a global administrator's; 404 to
          *     a caller who does not read it). Idempotent. Recorded in the change log
          *     (`reveal-locked`) and raised as `secret-changed`.
          */
         post: operations["lockEnvSecretReveal"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/env-secrets/{secretId}/migrate-to-vault": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Migrate a stored secret to Vault (H10/§8.3)
-         * @description Moves the value to Vault at the given path; the stored ciphertext is zeroed
-         *     and deleted. No undo. The path must be one the secret's owner may name
-         *     (v2.3.0, LR-80; see createEnvSecret): 422 `vault_path_not_allowed`
-         *     otherwise, 403 for a Global secret and a caller who is not a global
-         *     administrator. CSRF required.
-         */
-        post: operations["migrateSecretToVault"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4069,6 +4055,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/git-allowed-hosts/outside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The agencies' repositories a list of allowed hosts would stop (v2.5.6)
+         * @description Judges the list given in `host` (repeated; none is the empty list), not
+         *     the stored one, and whether or not the list is in force: the connected
+         *     repositories of the agencies whose host it does not allow, which a save
+         *     of that list, or turning `gitAllowedHostsEnforced` on, would stop
+         *     syncing (ON-6). The same host test every sync asks. An entry the list
+         *     would refuse is 422. The built-in agency's leftover connection is
+         *     exempt, as it is from the list. A global administrator's: the URLs are
+         *     every agency's.
+         */
+        get: operations["getGitAllowedHostsOutside"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/notifications": {
         parameters: {
             query?: never;
@@ -5097,6 +5110,17 @@ export interface paths {
          *     the list, and nothing is stored, unless `confirmUnresolved` is set.
          *     Connecting moves every one of the agency's Vault references at once.
          *     Logged as `vault-connected` or `vault-updated`. CSRF required.
+         *
+         *     v2.5.5 (SM-3, SM-4, SM-9): `provider` names the kind of store
+         *     (`hashicorp` for HashiCorp Vault and OpenBao, `aws` for AWS Secrets
+         *     Manager), and `settings` / `credential` carry its fields. A provider
+         *     with no login of its own (AWS) is tested by reading a secret: the
+         *     agency's first external reference, else `exampleRef`; with neither the
+         *     answer is 422 `example_ref_required`, and a read the store refuses is
+         *     422 `vault_login_failed`. Changing the provider while the agency owns
+         *     external secrets or SSH keys is 409 `vault_in_use` with their count:
+         *     their references are in the old kind's grammar. The same provider with
+         *     new settings or credentials is an ordinary save.
          */
         put: operations["putAgencyVault"];
         post?: never;
@@ -5129,9 +5153,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Log in to a proposed agency Vault (v2.5.1)
-         * @description An AppRole login with the body's connection (blank credentials are the
-         *     stored ones). Reads nothing. `configureApp` on the agency. CSRF required.
+         * Test a proposed agency secret store connection (v2.5.1; any provider since v2.5.5)
+         * @description HashiCorp: an AppRole login with the body's connection (blank
+         *     credentials are the stored ones); reads nothing. A provider with no
+         *     login of its own (AWS, v2.5.5 SM-5a) reads `exampleRef`, else the
+         *     agency's first external reference, and discards the value: `ok` is
+         *     false when the store refuses the credential or does not answer (and,
+         *     for `exampleRef`, when it does not resolve), and when there is nothing
+         *     to read. `configureApp` on the agency. CSRF required.
          */
         post: operations["testAgencyVault"];
         delete?: never;
@@ -5157,6 +5186,31 @@ export interface paths {
          *     required.
          */
         post: operations["previewAgencyVault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/vault/validate-ref": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * May the agency name this reference (v2.5.5)
+         * @description SM-10: the same judgement the secret and SSH key writes make, asked by
+         *     their forms before they save: the agency's store's grammar and its
+         *     prefixes. Writes nothing. `current` is the reference the row names now
+         *     (a reference left as it was is not judged again where only the grammar
+         *     would judge it); `label` is `key` for an SSH key. `manageEnvVars` or
+         *     `configureApp` on the agency (question 226). CSRF required.
+         */
+        post: operations["validateAgencyStoreRef"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5197,6 +5251,34 @@ export interface paths {
          */
         put: operations["setAgencyGroups"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/admin-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a directory group an agency's administrators (v2.5.6)
+         * @description Puts the group on the agency's group list and grants it the built-in
+         *     `admin` role there, in one write (ON-1). Until 2.5.6 the first-agency
+         *     card made the grant alone, which raised `grant_group_unlisted` at once
+         *     and left the agency's own administrators able to delete their grant
+         *     but not change it. Adds: other groups and grants are untouched, and a
+         *     group already listed or granted is not an error. A global
+         *     administrator's (`manageRoles` on every agency). The group is trimmed
+         *     and otherwise kept as typed (matched exactly). The built-in agency is
+         *     refused (422 `builtin_agency`). CSRF required.
+         */
+        post: operations["setAgencyAdminGroup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6315,6 +6397,14 @@ export interface components {
              */
             readonly becomePasswordSecret?: string | null;
             /**
+             * @description v2.5.6 (VP-1) — the secret(s) holding the job's Ansible Vault password,
+             *     by name (detail responses only). The one-entry form reads back as a list
+             *     of one with no id. Stored and used by nothing in v2.5.6: the runner's own
+             *     Vault password file still decrypts. From v2.5.7 a named password is
+             *     delivered to the run and the runner's file is gone.
+             */
+            readonly vaultPasswords?: components["schemas"]["JobVaultPassword"][];
+            /**
              * @description Job-level environment variables (JC10); present on detail responses.
              *     Merged into every run of this job as the BASE layer beneath schedule
              *     env and per-run override (JC11). Plaintext literals only — not redacted
@@ -6483,6 +6573,12 @@ export interface components {
              */
             readonly requires?: string[];
         };
+        JobVaultPassword: {
+            /** @description The Ansible vault id the password is for (`--vault-id <id>@<file>`). Empty for the one-entry form, Ansible's default vault id. Letters, digits, `.`, `-` and `_`. */
+            id?: string;
+            /** @description The bare key of a Secrets row. A name */
+            secret: string;
+        };
         /**
          * @description Request body for composing (POST) or editing (PUT) an cronomicon-source job (A11).
          *     An `executor` property was accepted here until v2.3.0. It is not part
@@ -6562,12 +6658,36 @@ export interface components {
              *     because failing the sync would take every other job in the repo down with
              *     it and the catalogue row is often created minutes later by a different
              *     person. Dispatch fails closed either way.
+             */
+            becomePasswordSecret?: string;
+            /**
+             * @description v2.5.6 (VP-1) — the bare key of the Secrets row holding this job's
+             *     Ansible Vault password: the one-entry form of `vaultPasswords`, with no
+             *     vault id. Not with `vaultPasswords` (422).
+             *
+             *     The become password's rules (VP-3): Ansible jobs only (422 otherwise); the
+             *     row must resolve for the job's scope (422 when missing or ambiguous);
+             *     setting or changing it needs manageEnvVars on the row's owning agency (403),
+             *     clearing it nothing.
+             *
+             *     Stored and used by nothing in v2.5.6: the runner's own Vault password
+             *     file still decrypts. From v2.5.7 it is delivered to the run, the runner's
+             *     file is gone, and a job that requires `vault` and names none fails.
+             */
+            vaultPasswordSecret?: string;
+            /**
+             * @description v2.5.6 (VP-1) — one Ansible Vault password per vault id, each by the name
+             *     of its Secrets row. With more than one, each names an id, and no id twice.
+             *     Same rules and the same v2.5.6 status as `vaultPasswordSecret`; not with
+             *     it. In Git YAML these are `spec.vault_password_secret` and
+             *     `spec.vault_passwords` ([{id, secret}]); there a malformed list is a
+             *     `cronomicon validate` error and a sync warning (stored as none).
              *
              *     Delivered as a FILE, not an environment value: an env var is readable from
              *     /proc, and piping one into `sudo -S` puts it in the target's process table
              *     where redaction cannot reach.
              */
-            becomePasswordSecret?: string;
+            vaultPasswords?: components["schemas"]["JobVaultPassword"][];
             /**
              * @description Job-level environment variables, merged into every run of this job as the BASE
              *     layer beneath schedule env and per-run override (schedule/override win on key
@@ -8203,7 +8323,7 @@ export interface components {
              *     (written once in the agency it left and once in the one it
              *     reached), `deleted` (the target is the key or label, the id is in
              *     details), `revealed`, `injected` (a run's references; the target
-             *     is the run's trace id), `migrated-to-vault`.
+             *     is the run's trace id), `migrated-to-vault` (before 2.5.5).
              */
             action?: string;
             target?: string;
@@ -8720,6 +8840,15 @@ export interface components {
              *       give each a scope (editing one is compose on its agency); until
              *       then a person may run one on one of the agency's scopes. Subject: the agency's id. Filed under that
              *       agency. It clears when the agency has none.
+             *     - `vault_password_unnamed` — v2.5.6: an agency's Ansible jobs that
+             *       require `vault` and name no Cronomicon secret for their Ansible
+             *       Vault password (`spec.vault_password_secret`,
+             *       `spec.vault_passwords`, the composer's `vaultPasswords`). Nothing
+             *       changes for them in v2.5.6, where the runner's own password file
+             *       still decrypts; from v2.5.7 a runner keeps none, and such a job
+             *       fails until it names one. The detail names the jobs (the first
+             *       ten, and how many more). Subject: the agency's id. Filed under
+             *       that agency. It clears when the agency has none.
              *     - `grant_group_unlisted` — an access grant of an agency names a
              *       directory group that is not on the agency's group list (v2.5.0,
              *       GA-2). The lists started empty, so on the upgrade every agency
@@ -9216,6 +9345,8 @@ export interface components {
             description?: string | null;
             /** @description The agency's repository connection. Optional on create (v2.5.1, SG-40; required from v2.4.0); not read by an update. */
             repository?: components["schemas"]["GitlabConfig"];
+            /** @description On a create only (v2.5.6, ON-1), the directory group that administers the new agency, listed on it and granted `admin` there. Trimmed; empty is none. Needs `manageRoles` on every agency. Not read by an update. */
+            adminGroup?: string;
         };
         EnvSecret: components["schemas"]["RowFlags"] & {
             /**
@@ -9775,6 +9906,15 @@ export interface components {
              *     in its own Vault and are optional, and its `configureApp` sets them.
              */
             ownVault?: boolean;
+            /** @description v2.5.5 — the kind of store the agency's references are in (`hashicorp` for an agency with none of its own). */
+            provider?: string;
+            refHint?: components["schemas"]["StoreRefHint"];
+        };
+        /** @description How a form asks for one of a provider's references (v2.5.5 SM-10). */
+        StoreRefHint: {
+            label: string;
+            placeholder: string;
+            format: string;
         };
         /**
          * @description An agency's own Vault connection (v2.5.1, SG3). Never carries a
@@ -9782,6 +9922,17 @@ export interface components {
          */
         AgencyVault: {
             agencyId: string;
+            /** @description v2.5.5: `hashicorp` or `aws`. */
+            provider?: string;
+            providerLabel?: string;
+            /** @description v2.5.5 — the provider's plain settings (a CA bundle is reported by `caPresent`, not returned). */
+            settings?: {
+                [key: string]: string;
+            };
+            /** @description v2.5.5 — which of the provider's required credential fields are stored. */
+            credentialSet?: {
+                [key: string]: boolean;
+            };
             /** @description `https://` address, on `vaultAllowedHosts`. */
             addr: string;
             /** @description Vault Enterprise namespace */
@@ -9797,15 +9948,40 @@ export interface components {
             agencyId: string;
             /** @description False when the agency uses the installation's Vault. */
             connected: boolean;
+            /**
+             * @description v2.5.5 — how many external secrets and SSH keys the agency owns. The
+             *     kind of store cannot change while it is above zero (409 `vault_in_use`).
+             */
+            externalRows?: number;
             vault?: components["schemas"]["AgencyVault"] | null;
         };
         /**
          * @description AppRole only (SG-23). A blank `roleId` or `secretId` keeps the stored
          *     one; a first connection needs both. `caPem` absent keeps the stored
          *     bundle, an empty string clears it (PEM, 64 KiB at most).
+         *
+         *     v2.5.5: `provider` (absent: the connection's own, else `hashicorp`),
+         *     and the provider's `settings` and `credential`. HashiCorp: settings
+         *     `addr`, `namespace`, `caPem`; credential `roleId`, `secretId` (the
+         *     flat fields still work; the maps win). AWS: settings `region`,
+         *     `endpoint` (optional, https, on `vaultAllowedHosts`), `caPem` (only
+         *     with an endpoint); credential `accessKeyId`, `secretAccessKey`,
+         *     `sessionToken` (optional). A blank credential field keeps the stored
+         *     one when the provider is unchanged; a settings key absent keeps the
+         *     stored value.
          */
         AgencyVaultInput: {
-            addr: string;
+            /** @enum {string} */
+            provider?: "hashicorp" | "aws";
+            settings?: {
+                [key: string]: string;
+            };
+            credential?: {
+                [key: string]: string;
+            };
+            /** @description A reference to read on the test or the save, for a provider tested by a read (v2.5.5 SM-5a). */
+            exampleRef?: string;
+            addr?: string;
             namespace?: string;
             roleId?: string;
             secretId?: string;
@@ -10385,8 +10561,24 @@ export interface components {
              *
              *     Always present when read. On a write, OMITTING the field leaves
              *     the list as it is; an empty list empties it.
+             *
+             *     Not in force while `gitAllowedHostsEnforced` is false (v2.5.6).
              */
             gitAllowedHosts?: string[];
+            /**
+             * @description v2.5.6 (ON-5) — whether `gitAllowedHosts` is in force. True when
+             *     never set, on new and existing installations alike. False skips
+             *     the host test and nothing else: the URL must still be `https://`
+             *     (or `http://`) with no user or password, and every fetch and push
+             *     still goes through the outbound guard (loopback, link-local and
+             *     cloud-metadata addresses refused; private ones by
+             *     `CRONOMICON_OUTBOUND_ALLOW_PRIVATE`). The list is kept while off
+             *     and applies again when the switch is turned on, from the next
+             *     sync. A change is its own change-log row. `vaultAllowedHosts` is
+             *     not affected. Always present when read; omitted on a write, it is
+             *     left as it is.
+             */
+            gitAllowedHostsEnforced?: boolean;
             /**
              * @description v2.5.1 (SG-22) — the hosts an AGENCY's own Vault may be on
              *     (`PUT /agencies/{agencyId}/vault`). The address must be
@@ -10710,7 +10902,7 @@ export interface components {
              *
              *     `sla-breach` and `missed-run` (SL) are NOT run outcomes: one fires mid-run when a job passes its `warnAfterSeconds` or `mustFinishBy` deadline, the other when a schedule expected a fire and none appeared. `any` deliberately does NOT cover them — an operator with an "any run" rule asked about run outcomes, and silently widening it would have turned every such rule into a pager the day SL shipped.
              *
-             *     `secret-revealed`, `secret-changed` and `backup-key-changed` (v2.5.1) are not about runs either: a stored secret was revealed; a secret or SSH key was created, rotated, updated, moved, deleted or migrated to Vault; the installation's backup keys changed. They are matched by a rule whose target is `all` only. An agency's rule hears of its own agency's secrets, Global's of every agency's, and `backup-key-changed` is Global's alone. The message names the actor and says when they are outside the agency.
+             *     `secret-revealed`, `secret-changed` and `backup-key-changed` (v2.5.1) are not about runs either: a stored secret was revealed; a secret or SSH key was created, rotated, updated, moved or deleted; the installation's backup keys changed. They are matched by a rule whose target is `all` only. An agency's rule hears of its own agency's secrets, Global's of every agency's, and `backup-key-changed` is Global's alone. The message names the actor and says when they are outside the agency.
              *     `calendar-update-available` and `calendar-updated` (v2.5.3) are an agency's copy of a calendar from the built-in agency's catalogue falling behind it (update mode ask, or an automatic update its bindings refused), and being updated from it (automatically, or pushed by a global administrator). Matched by a rule whose target is `all`; an agency's rule hears of its own copies, the built-in agency's of every agency's.
              * @enum {string}
              */
@@ -15546,6 +15738,8 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Agency"] & {
                         repository: components["schemas"]["GitRepo"] | null;
+                        /** @description Set when the agency was created and its `adminGroup` could not be listed and granted (v2.5.6, ON-1a). */
+                        adminGroupWarning?: string;
                     };
                 };
             };
@@ -16401,59 +16595,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-        };
-    };
-    migrateSecretToVault: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                secretId: components["parameters"]["secretId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @example secret/data/cronomicon#DB_PASSWORD */
-                    vaultPath: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Migrated; secret is now vault-source. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvSecret"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Already vault-source. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Vault unreachable (§11.4). */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     updateSecretTags: {
@@ -18240,6 +18381,39 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getGitAllowedHostsOutside: {
+        parameters: {
+            query?: {
+                host?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repositories outside the list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            repoId: string;
+                            agencyId: string;
+                            agencyName: string;
+                            repoUrl: string;
+                            host: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
         };
     };
     getNotificationConfig: {
@@ -20121,6 +20295,48 @@ export interface operations {
             422: components["responses"]["Validation"];
         };
     };
+    validateAgencyStoreRef: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ref: string;
+                    current?: string;
+                    /** @enum {string} */
+                    label?: "secret" | "key";
+                };
+            };
+        };
+        responses: {
+            /** @description The verdict. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        /** @description `validation_failed` or `vault_path_not_allowed` when not ok. */
+                        code?: string;
+                        reason?: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
     getAgencyGroups: {
         parameters: {
             query?: never;
@@ -20173,6 +20389,42 @@ export interface operations {
         };
         responses: {
             /** @description The stored list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencyGroups"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    setAgencyAdminGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example SG-Cronomicon-GTO-Admins */
+                    adminGroup: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agency's group list after the write. */
             200: {
                 headers: {
                     [name: string]: unknown;

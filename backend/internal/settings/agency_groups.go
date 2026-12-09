@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/auth"
+	"github.com/ResetSmith/cronomicon/internal/db"
 )
 
 // ErrGlobalHasNoGroups is returned when a group list is set for Global. No
@@ -109,4 +111,75 @@ func SetAgencyGroups(ctx context.Context, database *sql.DB, agencyID string, gro
 		audit(ctx, database, agencyID, actor, "Agencies", "groups-set", ag.Name, detail)
 	}
 	return keep, nil
+}
+
+// AgencyAdminRole is the role SetAgencyAdmins grants (2.5.6 ON-1).
+const AgencyAdminRole = "admin"
+
+// SetAgencyAdmins makes a directory group an agency's administrators (2.5.6
+// ON-1, ON-1a): the group is put on the agency's list (agency_groups) and
+// granted the built-in `admin` role there, in ONE transaction, so a grant
+// never exists without its listing. That is the 2.5.3 defect it closes: the
+// first-agency form made the grant through POST /access-grants and listed
+// nothing, so the agency's first grant raised grant_group_unlisted at once and
+// its own administrators could delete it but not change it.
+//
+// It adds: other groups on the list and other grants are untouched, and a
+// group already listed or granted is not an error. The group is trimmed and
+// otherwise kept as typed (matched exactly, as login matches it). The change
+// log records what was written, on the agency's own rows (C1). The grant
+// snapshot is told after the commit.
+//
+// The caller authorizes: the routes that reach it are a global
+// administrator's (manageRoles on every agency).
+func SetAgencyAdmins(ctx context.Context, database *sql.DB, agencyID, group, actor string) error {
+	group = strings.TrimSpace(group)
+	if group == "" {
+		return fmt.Errorf("%w: the administrators' group is empty", ErrValidation)
+	}
+	if agencyID == agencyid.Global {
+		return ErrGlobalHasNoGroups
+	}
+	ag, err := GetAgency(ctx, database, agencyID)
+	if err != nil {
+		return err
+	}
+	if ag == nil {
+		return ErrUnknownAgency
+	}
+	defer auth.GrantsChanged()
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set agency administrators: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	listed, err := tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO agency_groups (agency_id, ad_group, created_by, created_at) VALUES (?, ?, ?, ?)`,
+		agencyID, group, actor, now)
+	if err != nil {
+		return fmt.Errorf("set agency administrators: list the group: %w", err)
+	}
+	// The dedupe index (ad_group, role, agency, all_scopes) makes a second
+	// identical grant a no-op here, as it is a 409 on POST /access-grants.
+	granted, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO access_grants (id, ad_group, role, agency_id, all_scopes,
+		                                     created_by, created_at, last_modified_by, last_modified_at)
+		VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+		db.NewID(), group, AgencyAdminRole, agencyID, actor, now, actor, now)
+	if err != nil {
+		return fmt.Errorf("set agency administrators: grant the group: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set agency administrators: %w", err)
+	}
+	if n, _ := listed.RowsAffected(); n > 0 {
+		audit(ctx, database, agencyID, actor, "Agencies", "groups-set", ag.Name, "added "+group)
+	}
+	if n, _ := granted.RowsAffected(); n > 0 {
+		// The row handleCreateAccessGrant writes for the same grant.
+		_ = writeChangeLog(ctx, database, agencyID, actor, "Roles", "created",
+			"access grant: "+group, AgencyAdminRole+" on agency "+agencyID)
+	}
+	return nil
 }

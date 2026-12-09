@@ -11,7 +11,6 @@ import { DOC_LINKS } from "../../components/docLinks";
 import { DetailCell, DetailPanel, ExpandChevron, InlineLoading, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
 import { REPAIR_HINT, RepairDialog, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
-import { grantAgencyAdmins } from "../../api/grants";
 import {
   Btn,
   Chevron,
@@ -307,6 +306,7 @@ export function AgenciesTab({
       {(adding || editing) && (
         <AgencyFormModal
           initial={editing}
+          rolesAdmin={rolesAdmin}
           onClose={() => {
             setAdding(false);
             setEditing(null);
@@ -345,15 +345,19 @@ export function AgencyFormModal({
   initial,
   onClose,
   onSaved,
-  withAdminGroup,
+  rolesAdmin = false,
   onCreated,
 }: {
   initial: AgencyRow | null;
   onClose: () => void;
   onSaved: (msg: string) => void;
-  /** 2.5.3 CA-16, question 210: also ask for the administrators' AD group (the first-agency card). */
-  withAdminGroup?: boolean;
-  /** Called with the new agency's id once it is created (and its group granted). */
+  /**
+   * A global administrator for manageRoles: may name the new agency's
+   * administrators' AD group (2.5.6 ON-1). Without it the field is shown
+   * disabled, with the reason.
+   */
+  rolesAdmin?: boolean;
+  /** Called with the new agency's id once it is created; the form then opens it instead of saying it was saved. */
   onCreated?: (id: string) => void;
 }) {
   const isEdit = initial != null;
@@ -383,6 +387,10 @@ export function AgencyFormModal({
     }
     setBusy(true);
     const body = { name: name.trim(), description: description || null };
+    // 2.5.6 ON-1: the server lists the group on the agency and grants it admin
+    // there, after the agency and its repository; a failure of that last step
+    // leaves the agency, and comes back as adminGroupWarning.
+    const group = rolesAdmin ? adminGroup.trim() : "";
     const res =
       isEdit && initial.id != null
         ? await api.PUT("/agencies/{agencyId}", { params: { path: { agencyId: initial.id }, header: csrfHeader }, body })
@@ -390,35 +398,38 @@ export function AgencyFormModal({
             params: { header: csrfHeader },
             body: {
               ...body,
+              ...(group ? { adminGroup: group } : {}),
               ...(withRepo
                 ? { repository: { repoUrl: repoUrl.trim(), pat, writeBranch: branch.trim() || "main", webhookEnabled: true, webhookEvents: { push: true, mr: true, tag: true } } }
                 : {}),
             },
           });
-    if (!res.error && !isEdit && withAdminGroup) {
-      const id = (res.data as { id?: string } | undefined)?.id ?? "";
-      // The agency stands whatever the grant's answer; the form says so.
-      const refused = adminGroup.trim() && id ? await grantAgencyAdmins(id, adminGroup) : null;
+    const created = (!res.error && !isEdit ? (res.data as { id?: string; adminGroupWarning?: string } | undefined) : undefined) ?? {};
+    const warning = created.adminGroupWarning ?? "";
+    if (!res.error && !isEdit && onCreated) {
+      const id = created.id ?? "";
       setBusy(false);
-      if (refused) {
+      if (warning) {
         // Created: a second Save would create it again. The form only opens it.
         setCreatedId(id);
-        setFormError(`${name.trim()} was created, but the administrators' group was not added: ${refused}. Add it in Settings → Users & Access.`);
+        setFormError(warning);
         return;
       }
-      onCreated?.(id);
+      onCreated(id);
       return;
     }
     setBusy(false);
+    const also = warning ? ` ${warning}` : "";
     if (res.error) setFormError(errMsg(res.error));
     else if (isEdit) onSaved(`Agency updated: ${name.trim()}`);
-    else if (withRepo) onSaved(`Agency created: ${name.trim()}`);
+    else if (withRepo) onSaved(`Agency created: ${name.trim()}.${also}`);
     else
       onSaved(
         `Agency created: ${name.trim()}. It has no repository yet: its administrator connects one in Settings → Repositories. ` +
-          "Until then it cannot be given a job or published to.",
+          `Until then it cannot be given a job or published to.${also}`,
       );
   };
+  const groupWhy = globalOnly(rolesAdmin, "Only a global administrator (a role on every agency) can name who administers an agency.");
 
   return (
     <Modal
@@ -466,7 +477,7 @@ export function AgencyFormModal({
             style={inputStyle()}
           />
         </div>
-        {!isEdit && withAdminGroup && (
+        {!isEdit && (
           <div>
             <label style={labelStyle()}>Administrators' AD group (optional)</label>
             <input
@@ -474,8 +485,14 @@ export function AgencyFormModal({
               value={adminGroup}
               onChange={(e) => setAdminGroup(e.target.value)}
               placeholder="e.g. ops-admins"
+              disabled={!!groupWhy}
+              title={groupWhy || undefined}
               style={inputStyle()}
             />
+            <div style={{ fontSize: c.fontSm, color: c.textSec, marginTop: 4 }}>
+              {groupWhy ||
+                "Its members administer the agency: the group is put on the agency's group list and given the admin role there. More groups and roles are added in Settings → Users & Access."}
+            </div>
           </div>
         )}
         {!isEdit && (

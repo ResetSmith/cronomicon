@@ -122,11 +122,12 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/overview/search": {"all-agencies", ""},
 
 	// ── installation ──
-	"/api/v1/settings/vault":         {"installation", ""},
-	"/api/v1/rbac-preflight":         {"installation", ""},
-	"/api/v1/settings/log-storage":   {"installation", ""},
-	"/api/v1/settings/observability": {"installation", ""},
-	"/api/v1/settings/backup":        {"installation", ""},
+	"/api/v1/settings/vault":                     {"installation", ""},
+	"/api/v1/settings/git-allowed-hosts/outside": {"installation", ""},
+	"/api/v1/rbac-preflight":                     {"installation", ""},
+	"/api/v1/settings/log-storage":               {"installation", ""},
+	"/api/v1/settings/observability":             {"installation", ""},
+	"/api/v1/settings/backup":                    {"installation", ""},
 
 	// ── any-session ──
 	"/api/v1/me":                          {"any-session", ""},

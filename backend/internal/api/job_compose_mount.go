@@ -240,6 +240,12 @@ type jobComposeInput struct {
 	// file. Setting it is a grant over stored secret material, so it carries the
 	// same ManageEnvVars rule as sshCredential (CA-Q1).
 	BecomePasswordSecret string `json:"becomePasswordSecret,omitempty"`
+	// 2.5.6 VP-1 — the secret(s) holding this job's Ansible Vault password,
+	// by name: one (vaultPasswordSecret) or one per vault id (vaultPasswords),
+	// never both. Held to the become password's rules (VP-3). Stored and unused
+	// in 2.5.6; delivered from 2.5.7.
+	VaultPasswordSecret string                 `json:"vaultPasswordSecret,omitempty"`
+	VaultPasswords      []gitlab.VaultPassword `json:"vaultPasswords,omitempty"`
 	// RP-14 — env-var NAMES (never values, D1) the runner agent resolves from ITS
 	// OWN environment into a local-toolchain child process (RX.9). Git YAML has
 	// carried this as spec.env_passthrough since protocol v3; without it here an
@@ -838,6 +844,11 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		}
 	}
 
+	vaultPasswords, ok := s.composeVaultPasswords(w, r, in, sc.runType, owner, uid)
+	if !ok {
+		return
+	}
+
 	// Resolve schedule entries: inline + referenced first-class schedules (A10a).
 	entries, verr := s.resolveComposeSchedules(r.Context(), in, owner)
 	if verr != "" {
@@ -925,8 +936,8 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		                 created_by, created_at, last_modified_by, last_modified_at, env_json, prompts_json,
 		                 requires_json, prompt_enforcement, ssh_user, ssh_credential, env_passthrough,
 		                 become_password_secret, uid, script_uid, project_root, owner_agency,
-		                 forbid_calendars, allow_calendars)
-		VALUES(?, 'cronomicon', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		                 forbid_calendars, allow_calendars, vault_passwords_json)
+		VALUES(?, 'cronomicon', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(uid) DO UPDATE SET
 			owner_agency=excluded.owner_agency,
 			run_type=excluded.run_type, description=excluded.description, scope=excluded.scope,
@@ -946,7 +957,8 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 			ssh_user=excluded.ssh_user, ssh_credential=excluded.ssh_credential,
 			become_password_secret=excluded.become_password_secret,
 			env_passthrough=excluded.env_passthrough,
-			forbid_calendars=excluded.forbid_calendars, allow_calendars=excluded.allow_calendars`,
+			forbid_calendars=excluded.forbid_calendars, allow_calendars=excluded.allow_calendars,
+			vault_passwords_json=excluded.vault_passwords_json`,
 		in.Name, sc.runType, nullStrIf(in.Description), nullStrIf(in.scopeOf()), nullStrIf(in.TargetHost),
 		nullStrIf(legacyMirror), string(tagsJSON), enabled, in.TimeoutSeconds, in.Retries, in.BackoffSeconds, continueOnErr, requestable,
 		nullIfZeroInt(in.WarnAfterSeconds), nullStrIf(strings.TrimSpace(in.MustFinishBy)), watchspec.Marshal(watches),
@@ -961,7 +973,8 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		// UPDATE arm. (source, name) stopped being unique for cronomicon rows, so
 		// it can no longer be what an edit converges on.
 		uid, nullStrIf(sc.uid), nullStrIf(sc.projectRoot), owner,
-		nullStrIf(calendar.MarshalNames(in.ForbidCalendars)), nullStrIf(calendar.MarshalNames(in.AllowCalendars)))
+		nullStrIf(calendar.MarshalNames(in.ForbidCalendars)), nullStrIf(calendar.MarshalNames(in.AllowCalendars)),
+		gitlab.MarshalVaultPasswords(vaultPasswords))
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -1273,4 +1286,74 @@ func (s *Server) jobAgencyByRowID(ctx context.Context, rowid string) string {
 		return agencyid.Global
 	}
 	return a.String
+}
+
+// composeVaultPasswords checks the Ansible Vault password(s) a composed job
+// names (2.5.6 VP-1, VP-3), with the become password's rules: an Ansible job
+// only; each a Secret available to the job's scope, resolved through the
+// shared predicate a run would use (ambiguous or missing is 422); naming or
+// changing them needs manageEnvVars on each secret's owning agency, as
+// binding a become password does. Clearing them is not gated. On refusal it
+// has written the answer.
+func (s *Server) composeVaultPasswords(w http.ResponseWriter, r *http.Request, in jobComposeInput, runType, owner, uid string) ([]gitlab.VaultPassword, bool) {
+	list, verrs := gitlab.NormalizeVaultPasswords(in.VaultPasswordSecret, in.VaultPasswords)
+	if len(verrs) > 0 {
+		field := strings.NewReplacer("spec.vault_passwords", "vaultPasswords").Replace(verrs[0].Field)
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", field+": "+verrs[0].Message)
+		return nil, false
+	}
+	if len(list) == 0 {
+		return nil, true
+	}
+	if runType != "ansible" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+			"an Ansible Vault password applies only to ansible jobs, not "+runType+" jobs")
+		return nil, false
+	}
+	scopeAgencies, err := execspec.ScopeAgencies(r.Context(), s.db, owner, in.scopeOf())
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return nil, false
+	}
+	var ids []string
+	for _, name := range gitlab.VaultPasswordSecrets(list) {
+		id, found, lerr := runref.LookupEntityID(r.Context(), s.db, runref.KindSecret, name, in.scopeOf(), scopeAgencies)
+		switch {
+		case errors.Is(lerr, runref.ErrAmbiguousReference):
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+				"more than one Secret named "+name+" is owned by the departments of this job's scope; a run could not choose between them")
+			return nil, false
+		case lerr != nil:
+			httpx.Fail500(w, s.log, "db_error", lerr)
+			return nil, false
+		case !found:
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+				"no Secret named "+name+" is available to this job's scope")
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	// Gated only when set or changed, as the become password: an editor
+	// resending an unchanged job (the full-replace PUT) is not locked out.
+	var current sql.NullString
+	_ = s.db.QueryRowContext(r.Context(), `SELECT vault_passwords_json FROM jobs WHERE uid=?`, uid).Scan(&current)
+	if current.String == gitlab.MarshalVaultPasswords(list) {
+		return list, true
+	}
+	id, _ := auth.IdentityFrom(r.Context())
+	if !id.CanAnywhere(auth.PermManageEnvVars) {
+		if s.auth != nil {
+			s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
+				auditDetails(r, "naming an Ansible Vault password on a job needs the Manage Env Vars permission"))
+		}
+		httpx.Fail(w, http.StatusForbidden, "forbidden",
+			"naming an Ansible Vault password on a job requires the Manage Env Vars permission")
+		return nil, false
+	}
+	for _, secretID := range ids {
+		if !s.requireEntityAgency(w, r, id, auth.PermManageEnvVars, "secret_agencies", "secret_id", secretID, "secret") {
+			return nil, false
+		}
+	}
+	return list, true
 }

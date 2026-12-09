@@ -9,7 +9,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyctx"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
-	"github.com/ResetSmith/cronomicon/internal/vaultpath"
 	"io"
 	"log/slog"
 	"net/http"
@@ -133,9 +132,10 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "key and source required")
 			return
 		}
-		// D3: a scope-restricted manager may not create a secret outside their grants,
-		// NOR in the global scope (a global secret injects into every scope). 403 (not
-		// 404) — the actor supplied the scope, so there is no existence to leak.
+		// D3: a scope-restricted manager may not create a secret outside their grants;
+		// the global scope (every scope of the owner agency) needs the verb on that
+		// agency (auth.RowScopeWritableIn). 403 (not 404) — the actor supplied the
+		// scope, so there is no existence to leak.
 		// RF-Q2(a): a restricted creator names at least one held agency, so the new
 		// secret is born owned — an unmembered secret is RB-Q14 unrestricted-only,
 		// which would lock the creator out of the row they just made. RA-9: when they
@@ -147,7 +147,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		}
 		// The scope is the new row's owner's scope of that name (I2), so the owner
 		// is settled first.
-		if !auth.ScopeWritableIn(id, ownerAgencyFor(agencyIDs), scopeStrOf(inp.Scope)) {
+		if !auth.RowScopeWritableIn(id, auth.PermManageEnvVars, ownerAgencyFor(agencyIDs), scopeStrOf(inp.Scope)) {
 			s.denyScope(w, r, scopeStrOf(inp.Scope), "cannot create a secret in a scope outside your access")
 			return
 		}
@@ -250,19 +250,23 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				httpx.Fail500(w, s.log, "db_error", oerr)
 				return
 			}
-			if !s.requireVaultPath(w, r, id, auth.PermManageEnvVars, owner, path, "secret") {
+			cur := ""
+			if existing.VaultPath != nil {
+				cur = *existing.VaultPath
+			}
+			if !s.requireVaultPathKeeping(w, r, id, auth.PermManageEnvVars, owner, path, cur, "secret") {
 				return
 			}
 		}
-		// The target scope must be writable too (blocks moving it out of reach OR
-		// widening a scoped secret to global). A restricted PUT that omits scope would
-		// globalize the row — ScopeWritable("") rejects that for a restricted actor.
+		// The target scope must be writable too (blocks moving it out of reach). A PUT
+		// that omits scope globalizes the row, which needs the verb on its owner
+		// agency (auth.RowScopeWritableIn).
 		rowOwner, rerr := s.rowOwnerAgency(r.Context(), "secrets", sid)
 		if rerr != nil {
 			httpx.Fail500(w, s.log, "db_error", rerr)
 			return
 		}
-		if !auth.ScopeWritableIn(id, rowOwner, scopeStrOf(inp.Scope)) {
+		if !auth.RowScopeWritableIn(id, auth.PermManageEnvVars, rowOwner, scopeStrOf(inp.Scope)) {
 			s.denyScope(w, r, scopeStrOf(inp.Scope), "cannot move a secret into a scope outside your access")
 			return
 		}
@@ -467,61 +471,6 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		s.raiseSecretAlert(r, notify.TriggerSecretRevealed, "Secret", sc.Key, settings.RowAgency(r.Context(), s.db, "secrets", "owner_agency", sid), "revealed") // SG-17
 		httpx.JSON(w, http.StatusOK, map[string]string{"value": value})
 	})))
-	mux.Handle("POST /api/v1/env-secrets/{secretId}/migrate-to-vault", s.requirePerm("manageEnvVars", permManageEnvVars)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := auth.IdentityFrom(r.Context())
-		if !ok {
-			httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-			return
-		}
-		sid := r.PathValue("secretId")
-		var inp struct {
-			VaultPath string `json:"vaultPath"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
-			return
-		}
-		// D3/H3: enforce write-scope before migrating (404 out-of-scope; 403 on a global
-		// row — re-scoping/capturing a global secret's storage is a restricted-actor no).
-		if _, ok := s.loadSecretWritable(w, r, sec, sid, id); !ok {
-			return
-		}
-		// RB-32 (RF-5): migrating rewrites where the secret's MATERIAL lives — a
-		// write in every sense — so it takes the same departmental gate as PUT.
-		if !s.requireRowOwner(w, r, id, auth.PermManageEnvVars, "secrets", sid, "secret") {
-			return
-		}
-		// LR-80: migration WRITES the value to a caller-supplied Vault path, so
-		// the path must lie inside the owner agency's prefixes.
-		owner, oerr := s.rowOwnerAgency(r.Context(), "secrets", sid)
-		if oerr != nil {
-			httpx.Fail500(w, s.log, "db_error", oerr)
-			return
-		}
-		if !s.requireVaultPath(w, r, id, auth.PermManageEnvVars, owner, inp.VaultPath, "secret") {
-			return
-		}
-		sc, err := sec.MigrateToVault(r.Context(), sid, inp.VaultPath, id.Email)
-		if err != nil {
-			if strings.Contains(err.Error(), "already vault-source") {
-				httpx.Fail(w, http.StatusConflict, "already_vault", err.Error())
-				return
-			}
-			if strings.Contains(err.Error(), "vault unavailable") {
-				httpx.Fail(w, http.StatusServiceUnavailable, "vault_unreachable", err.Error())
-				return
-			}
-			httpx.Fail500(w, s.log, "migrate_failed", err)
-			return
-		}
-		if sc == nil {
-			httpx.Fail(w, http.StatusNotFound, "not_found", "secret not found")
-			return
-		}
-		s.mountWriteChangeLogID(r, settings.RowAgency(r.Context(), s.db, "secrets", "owner_agency", sc.ID), "Secrets", "migrated-to-vault", sc.Key, id.Email, "id="+sc.ID)
-		s.raiseSecretAlert(r, notify.TriggerSecretChanged, "Secret", sc.Key, settings.RowAgency(r.Context(), s.db, "secrets", "owner_agency", sc.ID), "migrated to Vault") // SG-17
-		httpx.JSON(w, http.StatusOK, sc)
-	})))
 	// Tags (migration 470): operator-authored, SQLite-only labels on a secret —
 	// plaintext metadata, never the encrypted envelope; same ManageEnvVars gate.
 	mux.Handle("PUT /api/v1/env-secret-tags/{secretId}", s.requirePerm("manageEnvVars", permManageEnvVars)(http.HandlerFunc(s.updateSecretTags)))
@@ -718,12 +667,12 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		if credentialNamesVault(inp.Source, inp.VaultRef) {
 			cid := r.PathValue("credentialId")
 			ref := inp.VaultRef
+			var cur sql.NullString
+			if qerr := s.db.QueryRowContext(r.Context(), `SELECT vault_ref FROM ssh_credentials WHERE id = ?`, cid).Scan(&cur); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+				httpx.Fail500(w, s.log, "db_error", qerr)
+				return
+			}
 			if ref == "" { // the edit leaves the path alone: judge the one it has
-				var cur sql.NullString
-				if qerr := s.db.QueryRowContext(r.Context(), `SELECT vault_ref FROM ssh_credentials WHERE id = ?`, cid).Scan(&cur); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
-					httpx.Fail500(w, s.log, "db_error", qerr)
-					return
-				}
 				ref = cur.String
 			}
 			owner, oerr := s.rowOwnerAgency(r.Context(), "ssh_credentials", cid)
@@ -731,7 +680,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				httpx.Fail500(w, s.log, "db_error", oerr)
 				return
 			}
-			if !s.requireVaultPath(w, r, id, auth.PermConfigureApp, owner, ref, "SSH key") {
+			if !s.requireVaultPathKeeping(w, r, id, auth.PermConfigureApp, owner, ref, cur.String, "SSH key") {
 				return
 			}
 		}
@@ -852,6 +801,10 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 	// expose connection config); other GETs stay session.
 	mux.Handle("GET /api/v1/settings/general", s.auth.RequireSession(http.HandlerFunc(s.handleGetGeneralSettings)))
 	mux.Handle("PUT /api/v1/settings/general", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleUpdateGeneralSettings)))
+	// 2.5.6 ON-6: the agencies' repositories a list of allowed hosts would stop
+	// syncing, for the card to say before it is saved or turned on. Their URLs
+	// are every agency's, so a global administrator's, as the list is.
+	mux.Handle("GET /api/v1/settings/git-allowed-hosts/outside", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleGitAllowedHostsOutside)))
 	mux.Handle("GET /api/v1/settings/notifications", s.auth.RequireSession(http.HandlerFunc(s.handleGetNotifications)))
 	mux.Handle("PUT /api/v1/settings/notifications", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleUpdateNotifications)))
 	// K-5: a test send. ConfigureApp because it delivers to real people using the
@@ -940,8 +893,9 @@ func (s *Server) loadSecretInScope(w http.ResponseWriter, r *http.Request, sec *
 // (auth.ScopeReadable), which returns true for a GLOBAL (scope "") row, so a
 // scope-restricted manager could otherwise delete, re-scope (capture), migrate, or
 // label a global secret that injects into every scope. This adds
-// auth.ScopeWritable(existing.Scope): a restricted actor is refused on a global
-// row. Ordering matters — loadSecretInScope has already returned 404 for a
+// auth.RowScopeWritableIn(existing.Scope): a global row is refused to anyone
+// without the verb on its owner agency (another agency's, Global's, an unowned
+// one). Ordering matters — loadSecretInScope has already returned 404 for a
 // genuinely out-of-scope non-global row (no existence oracle), so the only row
 // that reaches the writability gate and fails it is a global one, for which 403 is
 // correct (global existence is not scope-secret; it mirrors the create-side 403).
@@ -977,6 +931,16 @@ func (s *Server) loadSecretInScope(w http.ResponseWriter, r *http.Request, sec *
 // refusal. Reading, revealing and consuming an existing Vault-backed row are
 // unchanged, and a path is NOT re-checked when a run resolves it (LR-81).
 func (s *Server) requireVaultPath(w http.ResponseWriter, r *http.Request, id auth.Identity, perm, ownerAgencyID, ref, label string) bool {
+	return s.requireVaultPathKeeping(w, r, id, perm, ownerAgencyID, ref, "", label)
+}
+
+// requireVaultPathKeeping is requireVaultPath for a row that already names
+// current: where nothing but the grammar would be checked (an agency with its
+// own store and no prefixes), a reference left as it was is not judged
+// again. Before 2.5.5 that branch stored any string, and an edit that leaves
+// the path alone must keep working for such a row (the grammar check is for
+// what is written now, SM-1).
+func (s *Server) requireVaultPathKeeping(w http.ResponseWriter, r *http.Request, id auth.Identity, perm, ownerAgencyID, ref, current, label string) bool {
 	if ownerAgencyID == agencyid.Global || ownerAgencyID == "" {
 		if id.GlobalAdmin(perm) {
 			return true
@@ -991,37 +955,13 @@ func (s *Server) requireVaultPath(w http.ResponseWriter, r *http.Request, id aut
 			"this "+label+" is owned by another agency: only that agency's administrators may say which Vault path it names")
 		return false
 	}
-	prefixes, err := settings.ListVaultPrefixes(r.Context(), s.db, ownerAgencyID)
+	v, err := settings.JudgeStoreRef(r.Context(), s.db, ownerAgencyID, ref, current, label)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}
-	// 2.5.1 SG-26: in an agency's own Vault every path is its own, and its
-	// prefixes, if it set any, limit only itself.
-	own, err := settings.AgencyHasOwnVault(r.Context(), s.db, ownerAgencyID)
-	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return false
-	}
-	if own && len(prefixes) == 0 {
-		return true
-	}
-	if len(prefixes) == 0 {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "vault_path_not_allowed",
-			"this "+label+"'s agency has no Vault paths assigned in the installation's Vault, so it cannot name one: "+
-				"a global administrator assigns an agency its Vault path prefixes, or the agency connects a Vault of its own")
-		return false
-	}
-	ok, err := vaultpath.Allowed(ref, prefixes)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
-		return false
-	}
-	if !ok {
-		// The caller administers this agency and may read its prefixes, so the
-		// refusal names them.
-		httpx.Fail(w, http.StatusUnprocessableEntity, "vault_path_not_allowed",
-			"that Vault path is outside the paths assigned to this "+label+"'s agency ("+strings.Join(prefixes, ", ")+")")
+	if !v.OK {
+		httpx.Fail(w, http.StatusUnprocessableEntity, v.Code, v.Reason)
 		return false
 	}
 	return true
@@ -1068,7 +1008,7 @@ func (s *Server) loadSecretWritable(w http.ResponseWriter, r *http.Request, sec 
 		httpx.Fail500(w, s.log, "db_error", oerr)
 		return nil, false
 	}
-	if !auth.ScopeWritableIn(actor, owner, scopeStrOf(sc.Scope)) {
+	if !auth.RowScopeWritableIn(actor, auth.PermManageEnvVars, owner, scopeStrOf(sc.Scope)) {
 		s.denyScope(w, r, scopeStrOf(sc.Scope), "cannot modify a secret in a scope outside your access")
 		return nil, false
 	}
@@ -1081,7 +1021,7 @@ func (s *Server) loadSecretWritable(w http.ResponseWriter, r *http.Request, sec 
 // ordering turns into an INTEGRITY hole (a restricted manager POSTing
 // {key:"DB_HOST", scope:"prod"} makes a prod run's CRONOMICON_VAR_DB_HOST resolve the
 // attacker's value over the global row). 404 on a row out of read scope (no
-// existence oracle), 403 on a global row a restricted actor may not rewrite.
+// existence oracle), 403 on a global row of an agency the actor does not manage.
 func (s *Server) loadEnvVarWritable(w http.ResponseWriter, r *http.Request, evID string, actor auth.Identity) (*settings.EnvVar, bool) {
 	ev, err := settings.GetEnvVar(r.Context(), s.db, evID)
 	if err != nil {
@@ -1101,7 +1041,7 @@ func (s *Server) loadEnvVarWritable(w http.ResponseWriter, r *http.Request, evID
 		httpx.Fail(w, http.StatusNotFound, "not_found", "env var not found")
 		return nil, false
 	}
-	if !auth.ScopeWritableIn(actor, owner, scopeStr) {
+	if !auth.RowScopeWritableIn(actor, auth.PermManageEnvVars, owner, scopeStr) {
 		s.denyScope(w, r, scopeStr, "cannot modify an env var in a scope outside your access")
 		return nil, false
 	}
@@ -1183,9 +1123,9 @@ func (s *Server) handleCreateEnvVar(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "key and value required")
 		return
 	}
-	// M4: a restricted manager may not create a variable outside their grants, NOR in
-	// the global scope (a global var injects into every scope — same rationale as
-	// secrets). 403 (not 404): the actor supplied the scope, so there is nothing to leak.
+	// M4: a restricted manager may not create a variable outside their grants; the
+	// global scope (every scope of the owner agency) needs the verb on that agency,
+	// as for secrets. 403 (not 404): the actor supplied the scope, so there is nothing to leak.
 	// RF-Q2(a): same creation rule as secrets — the new variable is born owned by
 	// at least one of the restricted creator's agencies (RB-Q14 otherwise makes it
 	// unrestricted-only the moment it exists), inherited per RA-9 when unambiguous.
@@ -1194,7 +1134,7 @@ func (s *Server) handleCreateEnvVar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The scope is the new row's owner's scope of that name (I2).
-	if !auth.ScopeWritableIn(id, ownerAgencyFor(agencyIDs), scopeStrOf(inp.Scope)) {
+	if !auth.RowScopeWritableIn(id, auth.PermManageEnvVars, ownerAgencyFor(agencyIDs), scopeStrOf(inp.Scope)) {
 		s.denyScope(w, r, scopeStrOf(inp.Scope), "cannot create an env var in a scope outside your access")
 		return
 	}
@@ -1253,7 +1193,8 @@ func (s *Server) handleUpdateEnvVar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// M4: the actor must be able to WRITE the EXISTING variable (404 out-of-scope,
-	// 403 on a global row) AND may not move it into a scope outside their grants.
+	// 403 on a global row of an agency they do not manage) AND may not move it into
+	// a scope outside their grants.
 	if _, ok := s.loadEnvVarWritable(w, r, evID, id); !ok {
 		return
 	}
@@ -1269,7 +1210,7 @@ func (s *Server) handleUpdateEnvVar(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", rerr)
 		return
 	}
-	if !auth.ScopeWritableIn(id, rowOwner, scopeStrOf(inp.Scope)) {
+	if !auth.RowScopeWritableIn(id, auth.PermManageEnvVars, rowOwner, scopeStrOf(inp.Scope)) {
 		s.denyScope(w, r, scopeStrOf(inp.Scope), "cannot move an env var into a scope outside your access")
 		return
 	}
@@ -2643,6 +2584,26 @@ func (s *Server) handleTestBastion(w http.ResponseWriter, r *http.Request) {
 }
 
 // ── Global Settings handlers ─────────────────────────────────────────────────
+
+// handleGitAllowedHostsOutside answers which connected repositories the list
+// in `host` (repeated; none is the empty list) would not allow: what turning
+// the list on, or saving it, stops syncing (2.5.6 ON-6). It judges the list
+// it is given, not the stored one, so the card can say it about what is on
+// the screen.
+func (s *Server) handleGitAllowedHostsOutside(w http.ResponseWriter, r *http.Request) {
+	out, err := settings.ReposOutsideHosts(r.Context(), s.db, r.URL.Query()["host"])
+	if errors.Is(err, settings.ErrValidation) {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
+		return
+	}
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, struct {
+		Items []settings.RepoOutsideHosts `json:"items"`
+	}{out})
+}
 
 func (s *Server) handleGetGeneralSettings(w http.ResponseWriter, r *http.Request) {
 	gs, err := settings.GetGlobalSettings(r.Context(), s.db)

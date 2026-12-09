@@ -1,0 +1,13 @@
+-- 1730_job_vault_passwords (2.5.6 VP-1).
+--
+-- A job names the Cronomicon secret (or secrets, one per Ansible vault id)
+-- that holds its Ansible Vault password: spec.vault_password_secret, or
+-- spec.vault_passwords [{id, secret}], in Git YAML and in the composer. A JSON
+-- list of {"id","secret"}; '[]' is none, which every existing job is.
+--
+-- Stored and unused in 2.5.6: dispatch, the manifest, the claim and the agent
+-- do not read it, and the runner's own -vault-password-file still decrypts.
+-- 2.5.7 (RK-20, RK-21) delivers it and removes the runner's file; it is
+-- stored a release early so that every job can name its password before that
+-- upgrade.
+ALTER TABLE jobs ADD COLUMN vault_passwords_json TEXT NOT NULL DEFAULT '[]';
