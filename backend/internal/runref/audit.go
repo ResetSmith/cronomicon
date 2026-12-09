@@ -104,8 +104,8 @@ func RecordUses(ctx context.Context, database *sql.DB, traceID string, refs []Re
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO secret_uses
-			  (at, trace_id, kind, row_id, owner_agency, via, ref_name, job_uid, job_name, runner_id, runner_name)
-			SELECT ?, ?, ?, ?, ?, ?, ?, runs.job_uid, runs.job_name, runs.runner_id, runs.runner_name
+			  (at, trace_id, kind, row_id, owner_agency, via, ref_name, job_uid, job_name, runner_id, runner_name, scope)
+			SELECT ?, ?, ?, ?, ?, ?, ?, runs.job_uid, runs.job_name, runs.runner_id, runs.runner_name, NULLIF(runs.scope, '')
 			  FROM runs WHERE runs.id = ?`,
 			now, traceID, string(r.Kind), r.RowID, ownerOrGlobal(r.Owner), via, r.Name, traceID); err != nil {
 			return fmt.Errorf("record secret uses: %w", err)
@@ -113,6 +113,43 @@ func RecordUses(ctx context.Context, database *sql.DB, traceID string, refs []Re
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("record secret uses: %w", err)
+	}
+	return nil
+}
+
+// TestUse is a connection test's use of a key (2.5.7 RK-8): who tested, which
+// runner, which key and where. It has no run, so it is not RecordUses'.
+type TestUse struct {
+	TestID       string // the runner_tests id; the row's trace_id is "test:<id>"
+	CredentialID string
+	Label        string
+	Owner        string // the key's owner agency
+	RunnerID     string
+	RunnerName   string
+	Scope        string // the scope the host was taken from; "" for a host record of the agency
+}
+
+// TestTraceID is the secret_uses trace_id of a connection test.
+func TestTraceID(testID string) string { return "test:" + testID }
+
+// RecordTestUse writes the secret_uses row of a connection test's key, at the
+// moment its material is handed over (via 'test'; no job). Idempotent, as
+// RecordUses is. x is the handover's transaction, so the row and the handover
+// are one write.
+func RecordTestUse(ctx context.Context, x interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, u TestUse) error {
+	var scope any
+	if u.Scope != "" {
+		scope = u.Scope
+	}
+	if _, err := x.ExecContext(ctx, `
+		INSERT OR IGNORE INTO secret_uses
+		  (at, trace_id, kind, row_id, owner_agency, via, ref_name, runner_id, runner_name, scope)
+		VALUES (?, ?, 'key', ?, ?, 'test', ?, ?, ?, ?)`,
+		time.Now().UTC().Format(time.RFC3339), TestTraceID(u.TestID), u.CredentialID, ownerOrGlobal(u.Owner),
+		u.Label, u.RunnerID, u.RunnerName, scope); err != nil {
+		return fmt.Errorf("record a connection test's key use: %w", err)
 	}
 	return nil
 }

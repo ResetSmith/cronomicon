@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,10 +31,27 @@ import (
 // EVERY exit path — success, failure, and kill (the process dies via ctx; the
 // defer still runs). Previously only the inventory temp file was cleaned.
 func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) int {
+	code, _ := runLocalToolchainReason(ctx, m, cfg, emit)
+	return code
+}
+
+// localKeysReason is the status reason of a run that stopped because a key it
+// needed is kept on this runner and the runner may not use one (RK-11).
+func localKeysReason(err error) string {
+	if errors.Is(err, errLocalKeysOff) {
+		return ReasonLocalKeysOff
+	}
+	return ""
+}
+
+// runLocalToolchainReason is runLocalToolchain with the run's status reason
+// (2.5.7): ReasonLocalKeysOff when the run stopped for a key kept on this
+// runner, else none.
+func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) (int, string) {
 	workdir, err := os.MkdirTemp(cfg.StateDir, "cronomicon-run-*")
 	if err != nil {
 		emit("cronomicon: create run workdir: " + err.Error())
-		return -1
+		return -1, ""
 	}
 	defer func() { _ = os.RemoveAll(workdir) }()
 
@@ -45,7 +63,7 @@ func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg
 	if m.Checkout != nil {
 		if cerr := materializeCheckout(ctx, m, cfg, workdir, emit); cerr != nil {
 			emit("cronomicon: " + cerr.Error())
-			return -1
+			return -1, ""
 		}
 		emitAnsibleCoreVersion(ctx, emit) // provenance (RX.12)
 		// Per-run galaxy install (RX.4): a project's requirements.yml is a
@@ -57,7 +75,7 @@ func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg
 				ge, gerr := galaxyInstall(ctx, cfg, workdir, m.Checkout.ReqPath, emit)
 				if gerr != nil {
 					emit("cronomicon: " + gerr.Error())
-					return -1
+					return -1, ""
 				}
 				galaxyEnv = ge
 			}
@@ -67,7 +85,7 @@ func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg
 	argv, stdinBody, cmdProv, err := localCommand(m, cfg, workdir)
 	if err != nil {
 		emit("cronomicon: " + err.Error())
-		return -1
+		return -1, localKeysReason(err)
 	}
 	// Argv-shaping provenance (Phase 3): the auto --private-key decision (wired,
 	// or skipped-and-why for a multi-key run).
@@ -84,13 +102,32 @@ func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg
 	childEnv, provenance, err := buildChildEnv(m, cfg, os.Environ(), galaxyEnv)
 	if err != nil {
 		emit("cronomicon: " + err.Error())
-		return -1
+		return -1, localKeysReason(err)
 	}
 	// Auth/trust provenance (Phase 1): show exactly which local key each bridged
 	// name resolved to and which known_hosts store verifies the hosts, so a run's
 	// log — not a post-mortem — reveals what authenticated it.
 	for _, line := range provenance {
 		emit(line)
+	}
+
+	// The run's own Ansible connections (2.5.7, ansible_controlpath.go): a
+	// control-path directory of its own, its masters ended when it ends. The
+	// defer is registered after the workdir's, so it runs before the removal.
+	if m.RunType == "ansible" {
+		cpDir, removeAfter, cerr := ansibleControlPathDir(workdir)
+		if cerr != nil {
+			emit("cronomicon: create the run's SSH control-path directory: " + cerr.Error())
+			return -1, ""
+		}
+		defer func() {
+			endControlMasters(cpDir)
+			if removeAfter != "" {
+				_ = os.RemoveAll(removeAfter)
+			}
+		}()
+		childEnv = ansibleControlPathEnv(childEnv, cpDir)
+		emit("cronomicon: ssh: this run's Ansible connections are its own (" + envControlPathDir + "=" + cpDir + "), closed when it ends")
 	}
 
 	// Tier 2 sandbox (§6.3): wrap the process in a per-run systemd-run scope when
@@ -118,16 +155,16 @@ func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		emit("cronomicon: stdout pipe: " + err.Error())
-		return -1
+		return -1, ""
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		emit("cronomicon: stderr pipe: " + err.Error())
-		return -1
+		return -1, ""
 	}
 	if err := cmd.Start(); err != nil {
 		emit("cronomicon: start " + argv[0] + ": " + err.Error())
-		return -1
+		return -1, ""
 	}
 
 	var wg sync.WaitGroup
@@ -138,12 +175,12 @@ func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg
 
 	if err := cmd.Wait(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
+			return ee.ExitCode(), ""
 		}
 		emit("cronomicon: " + err.Error())
-		return -1
+		return -1, ""
 	}
-	return 0
+	return 0, ""
 }
 
 // localCommand maps a local run-type manifest to an argv and optional stdin.
@@ -253,17 +290,26 @@ func localCommand(m *runnerproto.ManifestResponse, cfg Config, workdir string) (
 			}
 			argv = append(argv, "--become-password-file", path)
 		}
-		if m.Checkout != nil {
-			// Vault opt-in (RX.13): a run that requested vault must find a
-			// runner-local password file. If UsesVault arrives without one, refuse
-			// loudly — same defense-in-depth shape as the checkout refusal gates.
-			// The password never travels (D1); the agent supplies it from ITS config.
-			if m.Checkout.UsesVault {
-				if cfg.VaultPasswordFile == "" {
-					return nil, "", nil, fmt.Errorf("run requires Ansible Vault but this runner has no -vault-password-file configured")
-				}
-				argv = append(argv, "--vault-password-file", cfg.VaultPasswordFile)
+		// 2.5.7 RK-20 — the Ansible Vault passwords the job names, each a
+		// delivered secret file, on every Ansible run that names one, checkout or
+		// body-only (inline !vault values, question 251). Refused loudly when one
+		// did not arrive, as the become password is: a play that cannot decrypt
+		// fails anyway, and says less. The runner keeps no password of its own
+		// any more (RK-21, cfg.VaultPasswordFile is ignored).
+		for _, vp := range m.VaultPasswords {
+			path := m.Secrets[vp.Reference]
+			if path == "" {
+				return nil, "", nil, fmt.Errorf("run names an Ansible Vault password (%s) but the runner received no such secret file; "+
+					"the runner may not be flagged for secret injection", vp.Reference)
 			}
+			if vp.ID == "" {
+				argv = append(argv, "--vault-password-file", path)
+			} else {
+				argv = append(argv, "--vault-id", vp.ID+"@"+path)
+			}
+			provenance = append(provenance, "cronomicon: ansible: Ansible Vault password "+vaultIDLabel(vp.ID)+" ← "+vp.Reference+" (delivered file)")
+		}
+		if m.Checkout != nil {
 			// Checkout mode (§7): the tree was materialized into workdir (the cwd);
 			// run the entry playbook FROM it. Body is ignored — no /dev/stdin.
 			argv = append(argv, m.Checkout.Entry)
@@ -369,6 +415,9 @@ func identityArgs(m *runnerproto.ManifestResponse, cfg Config) (args []string, p
 	}
 	if m.SSHKeyRef != "" {
 		path, src, ok := resolveKeyPath(cfg.KeyMap, cfg.KeyDir, m.SSHKeyRef)
+		if !ok && cfg.refusedLocalKey(m.SSHKeyRef) {
+			return nil, nil, localKeyRefusal(m.SSHKeyRef)
+		}
 		if !ok {
 			return nil, nil, fmt.Errorf("run carries an SSH key override (%s) but no key material was delivered to this runner and no local key file matches; the run would have connected with the inventory's key instead", m.SSHKeyRef)
 		}
@@ -376,6 +425,14 @@ func identityArgs(m *runnerproto.ManifestResponse, cfg Config) (args []string, p
 		provenance = append(provenance, fmt.Sprintf("cronomicon: auth: -e ansible_ssh_private_key_file %s → %s (%s, overrides inventory)", m.SSHKeyRef, path, src))
 	}
 	return args, provenance, nil
+}
+
+// vaultIDLabel names a vault id in a log line ("default" for Ansible's own).
+func vaultIDLabel(id string) string {
+	if id == "" {
+		return "(default vault id)"
+	}
+	return "for vault id " + id
 }
 
 // noInventoryNote is the log line of an Ansible run that was given no
@@ -406,6 +463,11 @@ func privateKeyArgs(m *runnerproto.ManifestResponse, cfg Config) (args []string,
 	case 1:
 		if path, src, ok := resolveKeyPath(cfg.KeyMap, cfg.KeyDir, names[0]); ok {
 			return []string{"--private-key", path}, fmt.Sprintf("cronomicon: auth: --private-key %s → %s (%s)", names[0], path, src)
+		}
+		if cfg.refusedLocalKey(names[0]) {
+			// Not an error here: the inventory may name its own key file, which
+			// the switch cannot see (RK-11). Said, so a failed login reads right.
+			return nil, "cronomicon: auth: --private-key not wired: " + names[0] + " is a key kept on this runner, and its setting \"Allow keys kept on this runner\" is off"
 		}
 		// Single key but no local FILE (env-PEM, or unresolved): the env bridge and
 		// inventory lookup still apply — nothing to auto-wire, nothing to warn.
@@ -517,7 +579,9 @@ func buildChildEnv(m *runnerproto.ManifestResponse, cfg Config, environ []string
 		}
 		base[n] = true
 	}
-	if !cfg.ExcludeSSHAuthSock {
+	// With "Allow keys kept on this runner" off (2.5.7 RK-11) the socket goes
+	// too: the keys an ssh-agent on this host holds are keys kept on it.
+	if !cfg.ExcludeSSHAuthSock && !cfg.localKeysOff {
 		base["SSH_AUTH_SOCK"] = true
 	}
 	for _, n := range refusedBase {
@@ -544,7 +608,7 @@ func buildChildEnv(m *runnerproto.ManifestResponse, cfg Config, environ []string
 	// resolves the deps installed into the workdir.
 	out = append(out, envSlice(extra)...)
 
-	var missing, denied []string
+	var missing, denied, refused []string
 	for _, n := range m.EnvPassthrough {
 		if envref.IsAgentConfig(n) {
 			// DR-1: refused BEFORE any lookup, so no resolution path — agent env,
@@ -566,7 +630,12 @@ func buildChildEnv(m *runnerproto.ManifestResponse, cfg Config, environ []string
 		}
 		if v, ok := agentEnv[n]; ok {
 			// An explicit env value (including a field-provisioned NAME=path or a
-			// PEM) always wins over the bridge.
+			// PEM) always wins over the bridge. A PEM is a key kept on this
+			// runner, and not passed on while those are switched off (RK-11).
+			if cfg.localKeysOff && isPrivateKeyPEM(v) {
+				refused = append(refused, n)
+				continue
+			}
 			out = append(out, n+"="+v)
 			continue
 		}
@@ -606,6 +675,10 @@ func buildChildEnv(m *runnerproto.ManifestResponse, cfg Config, environ []string
 				provenance = append(provenance, fmt.Sprintf("cronomicon: auth: key %q → %s (%s)", n, path, src))
 				continue
 			}
+			if cfg.refusedLocalKey(n) {
+				refused = append(refused, n)
+				continue
+			}
 		}
 		missing = append(missing, n)
 	}
@@ -615,6 +688,9 @@ func buildChildEnv(m *runnerproto.ManifestResponse, cfg Config, environ []string
 		// would walk an operator into putting the token back where it can leak.
 		return nil, nil, fmt.Errorf("env passthrough var(s) refused: %s — %s is the runner agent's own configuration namespace and can never be read by a job. Rename the variable, or bind the value as a reference (%sNAME / %sNAME)",
 			strings.Join(denied, ", "), envref.PrefixRunnerConfig, envref.PrefixSecret, envref.PrefixVar)
+	}
+	if len(refused) > 0 {
+		return nil, nil, localKeyRefusal(strings.Join(refused, ", "))
 	}
 	if len(missing) > 0 {
 		return nil, nil, fmt.Errorf("env passthrough var(s) not resolvable on this runner: %s — set each as an env var, add a -key-map entry (NAME=path), or drop a key file named <NAME>{,.pem,.key} in -key-dir; or remove them from the job's env_passthrough / inventory env lookups",

@@ -757,7 +757,7 @@ func (e *Engine) runJob(
 			return "danger", false
 		}
 		if len(keys) > 0 {
-			stepStatus, stepQueuedReason = "failure", runref.ReasonKeyBindingNeedsAgent
+			stepStatus, stepQueuedReason = "failure", runref.KeyBindingReason(keys)
 			e.log.Warn("workflow: step binds an SSH key and no agent serves its scope",
 				"job", step.Name, "reference", keys[0].Reference, "detail", runref.KeyBindingRefusal(keys))
 		}

@@ -5,13 +5,16 @@ import type { components } from "../../api/schema";
 
 // 2.5.6 VP-1, VP-2 — the Ansible Vault password(s) a job names: the secret that
 // holds each one and, when there are several, the vault id each is for. Names
-// only, as the become password is. Nothing uses them in 2.5.6: the runner's own
-// password file still decrypts, and every place the field is shown says so.
+// only, as the become password is. From 2.5.7 (RK-20, RK-21) they are what
+// decrypts: delivered to the runner for the one run, and the runner's own
+// password file is ignored. Every place the field is shown says so.
 
 export type VaultPassword = components["schemas"]["JobVaultPassword"];
 
-/** VP-2's sentence, stated once so the composer and the job's panel agree. */
-export const VAULT_PASSWORD_NOT_YET_USED = "Used from 2.5.7. Until then the runner's own password file decrypts.";
+/** RK-20's sentence, stated once so the composer, the job's panel and the Run
+ * dialog agree. */
+export const VAULT_PASSWORD_DELIVERED =
+  "Given to the run for that run only; a run whose password cannot be read does not start. The runner's own password file is not used.";
 
 /**
  * The list the composer sends: trimmed, blank rows dropped. Always a list, so
@@ -152,7 +155,7 @@ export function VaultPasswordsValue({ passwords }: { passwords: VaultPassword[] 
           {p.secret}
         </span>
       ))}
-      <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{VAULT_PASSWORD_NOT_YET_USED}</span>
+      <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{VAULT_PASSWORD_DELIVERED}</span>
     </div>
   );
 }

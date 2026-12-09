@@ -124,8 +124,12 @@ type placementSuggestion struct {
 	Tags     []string    `json:"tags"`
 	// Scopes are the names of the scopes of this runner's agency still bound to
 	// the PREVIOUS runner id (SB-1). They are closed until the bindings are
-	// re-pointed — accepting does that. Never empty: with none there is no offer.
+	// re-pointed — accepting does that. Keys (2.5.7 RK-15) are the labels of
+	// this runner's agency's SSH keys still assigned to the previous id: closed
+	// to this runner until accepting moves the assignments. One of the two is
+	// never empty: with neither there is no offer.
 	Scopes          []string `json:"scopes"`
+	Keys            []string `json:"keys"`
 	DeregisteredAt  string   `json:"deregisteredAt"`
 	DeregisteredVia string   `json:"deregisteredVia"`
 	// DR-Q7: the observed client IP is the ONE signal the agent cannot freely
@@ -147,6 +151,21 @@ type placementSuggestion struct {
 //
 // It is the one statement of the rule, shared by the offer and the accept, so
 // the two cannot disagree about what "restorable" means.
+// restorableKeysSQL is restorableBindingsSQL for SSH key assignments (2.5.7
+// RK-15): those the previous id (?1) holds on keys owned by the live runner's
+// (?2) owner, which it in fact serves. A key of another agency stays with the
+// previous id: an assignment's runner is always its key's agency's (RK-3).
+const restorableKeysSQL = `
+	SELECT rk.credential_id, c.label
+	  FROM runner_keys rk
+	  JOIN ssh_credentials c ON c.id = rk.credential_id
+	  JOIN runners rn ON rn.id = ?2
+	 WHERE rk.runner_id = ?1
+	   AND c.owner_agency = rn.owner_agency
+	   AND EXISTS (SELECT 1 FROM runner_agencies ra
+	                WHERE ra.runner_id = rn.id AND ra.agency_id = rn.owner_agency)
+	 ORDER BY c.label`
+
 const restorableBindingsSQL = `
 	SELECT sr.scope_id, sc.name
 	  FROM scope_runners sr
@@ -197,6 +216,32 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return nil, fmt.Errorf("read orphaned bindings: %w", err)
+	}
+	rows.Close()
+	// RK-15: key assignments held by a runner id that has no row, by the key's
+	// agency (an assignment's runner is always its key's agency's).
+	orphanKeys := map[orphanKey][]string{}
+	rows, err = q.QueryContext(ctx, `
+		SELECT rk.runner_id, c.owner_agency, c.label
+		  FROM runner_keys rk JOIN ssh_credentials c ON c.id = rk.credential_id
+		 WHERE NOT EXISTS (SELECT 1 FROM runners rn WHERE rn.id = rk.runner_id)
+		 ORDER BY c.label`)
+	if err != nil {
+		return nil, fmt.Errorf("read orphaned key assignments: %w", err)
+	}
+	for rows.Next() {
+		var k orphanKey
+		var label string
+		if err := rows.Scan(&k.runnerID, &k.agencyID, &label); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read orphaned key assignments: %w", err)
+		}
+		orphanKeys[k] = append(orphanKeys[k], label)
+		orphanIDs[k.runnerID] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("read orphaned key assignments: %w", err)
 	}
 	rows.Close()
 	if len(orphanIDs) == 0 {
@@ -274,11 +319,18 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 		}
 		for _, sn := range byName[name] {
 			scopes := orphan[orphanKey{sn.s.PreviousRunnerID, owner}]
-			if len(scopes) == 0 {
+			keys := orphanKeys[orphanKey{sn.s.PreviousRunnerID, owner}]
+			if len(scopes) == 0 && len(keys) == 0 {
 				continue
 			}
 			s := sn.s // copy: one snapshot may match several same-named runners
-			s.Scopes = scopes
+			s.Scopes, s.Keys = scopes, keys
+			if s.Scopes == nil {
+				s.Scopes = []string{}
+			}
+			if s.Keys == nil {
+				s.Keys = []string{}
+			}
 			s.Agencies = []agencyRef{{ID: owner, Name: ownerName}}
 			s.Tags = []string{}
 			_ = json.Unmarshal([]byte(sn.tags), &s.Tags)
@@ -401,7 +453,27 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 		return fmt.Errorf("read scope bindings: %w", err)
 	}
 	rows.Close()
-	if len(restore) == 0 {
+	// RK-15: the key assignments of this runner's agency, the same way.
+	type keyAssignment struct{ credentialID, label string }
+	var restoreKeys []keyAssignment
+	rows, err = tx.QueryContext(ctx, restorableKeysSQL, prevRunnerID, runnerID)
+	if err != nil {
+		return fmt.Errorf("read key assignments: %w", err)
+	}
+	for rows.Next() {
+		var k keyAssignment
+		if err := rows.Scan(&k.credentialID, &k.label); err != nil {
+			rows.Close()
+			return fmt.Errorf("read key assignments: %w", err)
+		}
+		restoreKeys = append(restoreKeys, k)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("read key assignments: %w", err)
+	}
+	rows.Close()
+	if len(restore) == 0 && len(restoreKeys) == 0 {
 		return ErrPlacementGone // nothing of this runner's agency is left to restore
 	}
 
@@ -437,8 +509,30 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 		scopeNames = append(scopeNames, b.scopeName)
 	}
 
+	// The key assignments, key by key, each with its change-log row under the
+	// key's agency: a key reaching another runner is a change to who holds it.
+	keyLabels := make([]string, 0, len(restoreKeys))
+	for _, k := range restoreKeys {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE OR IGNORE runner_keys
+			   SET runner_id = ?, runner_name = ?, granted_by = ?, granted_at = ?
+			 WHERE runner_id = ? AND credential_id = ?`, runnerID, curName, actor, ts, prevRunnerID, k.credentialID); err != nil {
+			return fmt.Errorf("restore key assignments: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM runner_keys WHERE runner_id = ? AND credential_id = ?`, prevRunnerID, k.credentialID); err != nil {
+			return fmt.Errorf("restore key assignments: %w", err)
+		}
+		if err := auditlog.WriteChangeLog(ctx, tx, runnerAgency(ctx, tx, runnerID), actor, "SSH Keys", "runners assigned", k.label,
+			"id="+k.credentialID+" moved from the previous enrolment "+prevRunnerID+" to runner "+curName+" (placement restored)"); err != nil {
+			return fmt.Errorf("record key assignment: %w", err)
+		}
+		keyLabels = append(keyLabels, k.label)
+	}
+
 	summary := "placement restored: scopes " + strings.Join(scopeNames, ", ") +
-		" re-bound from this runner's previous enrolment (tags: " + strings.Join(merged, ", ") + ")"
+		"; SSH keys " + strings.Join(keyLabels, ", ") +
+		" re-pointed from this runner's previous enrolment (tags: " + strings.Join(merged, ", ") + ")"
 	if err := auditlog.WriteActivity(ctx, tx, auditlog.ActivityParams{
 		AgencyID:   runnerAgency(ctx, tx, runnerID),
 		At:         ts,
@@ -496,11 +590,15 @@ func (s *Service) DismissPlacement(ctx context.Context, runnerID string, history
 	}
 	var restorable, held int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM (`+restorableBindingsSQL+`)`, prevRunnerID, runnerID).Scan(&restorable); err != nil {
+		`SELECT (SELECT COUNT(*) FROM (`+restorableBindingsSQL+`)) + (SELECT COUNT(*) FROM (`+restorableKeysSQL+`))`,
+		prevRunnerID, runnerID).Scan(&restorable); err != nil {
 		return err
 	}
+	// Held: the scope bindings and key assignments the previous id keeps, of
+	// every agency (RK-15 counts keys as SB counts scopes).
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM scope_runners WHERE runner_id = ?`, prevRunnerID).Scan(&held); err != nil {
+		`SELECT (SELECT COUNT(*) FROM scope_runners WHERE runner_id = ?1) + (SELECT COUNT(*) FROM runner_keys WHERE runner_id = ?1)`,
+		prevRunnerID).Scan(&held); err != nil {
 		return err
 	}
 	if restorable == 0 || prevRunnerID == runnerID {

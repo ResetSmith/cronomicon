@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/inventory"
@@ -597,6 +598,20 @@ const executorRetired = "`executor` is no longer used and is ignored: every job 
 	"serves its scope asks first — an agent, or the server itself as the local runner. Remove the line, and to " +
 	"decide where this job runs bind its scope to the runners that should serve it (Scopes → Runners)"
 
+// vaultTokenRetired is the warning for a Job that still requires the `vault`
+// token (2.5.7 RK-21). A runner keeps no Ansible Vault password of its own any
+// more, so the token gates nothing; what decrypts a play is the password the
+// job names. A warning, never an error (the `types` pragma and `runner_tag`
+// precedent): the job syncs either way.
+const vaultTokenRetired = "`requires: [vault]` is no longer used and is ignored: a runner keeps no Ansible Vault password " +
+	"of its own. The job names the Cronomicon secret that holds its password (spec.vault_password_secret, or " +
+	"spec.vault_passwords for several vault ids), delivered for each run. Remove `vault` from requires"
+
+// vaultTokenNoPassword is vaultTokenRetired for a job that names no password:
+// each of its runs fails (vault_password_required) until it does.
+const vaultTokenNoPassword = vaultTokenRetired + ". THIS JOB NAMES NO PASSWORD: each of its runs fails until it names one " +
+	"in spec.vault_password_secret"
+
 // retiredJobKeyWarnings returns the non-fatal notes for a Job document, or a
 // Script sidecar, that still uses a key the product has retired. Anything that
 // is not parseable as one yields nothing — its problems are
@@ -623,6 +638,13 @@ func retiredJobKeyWarnings(path string, data []byte) []ValidationError {
 	}
 	if strings.TrimSpace(j.Spec.Executor) != "" {
 		out = append(out, ValidationError{File: path, Line: lineOf("executor"), Field: "spec.executor", Message: executorRetired})
+	}
+	if j.Kind == "Job" && slices.Contains(j.Spec.Requires, "vault") {
+		msg := vaultTokenRetired
+		if strings.TrimSpace(j.Spec.VaultPasswordSecret) == "" && len(j.Spec.VaultPasswords) == 0 {
+			msg = vaultTokenNoPassword
+		}
+		out = append(out, ValidationError{File: path, Line: lineOf("requires"), Field: "spec.requires", Message: msg})
 	}
 	return out
 }

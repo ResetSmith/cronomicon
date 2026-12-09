@@ -6,12 +6,13 @@
 // distroless image lacks) and to reach network-isolated targets the server
 // can't.
 //
-// Key-custody posture — credential model (b) (runners-update.md D1): the server
-// NEVER decrypts or ships private-key bytes. The execution manifest carries host
-// *references only* (a target's AuthKeyEnvVar is the NAME of an env var / key
-// file, never the key itself). This agent holds its OWN keys and resolves those
-// names against local custody (a key-map, an env var, or a key directory). No
-// secret or KEK material ever flows server→agent.
+// Key custody: a target's AuthKeyEnvVar is the NAME of a key. A key bound to
+// the job, or the run's connect-as key, is handed to the run in its manifest
+// (only to a runner it is assigned to, when the key is restricted, 2.5.7) and
+// written to memory-backed storage for the run's length; any other name is
+// resolved against this agent's own keys (a key-map, an env var, or a key
+// directory), which the "Allow keys kept on this runner" setting can refuse.
+// No KEK material ever flows server→agent.
 //
 // Lifecycle: register (or resume a persisted identity) → poll on a cadence
 // (default 60s, which doubles as heartbeat and the kill/drain control channel)
@@ -56,6 +57,11 @@ func main() {
 		os.Exit(runDoctor(os.Args[2:]))
 	}
 
+	// Before anything is read or handed over: no core of this process, and its
+	// environment and memory closed to a job's processes, which run as the same
+	// user (RK-16). Refused, the agent still starts, and says so below.
+	undumpableErr := agent.MakeUndumpable()
+
 	cfg, err := agent.Resolve(os.Args[1:], os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cronomicon-runner: "+err.Error())
@@ -65,6 +71,10 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log) // so best-effort helpers (e.g. capability probes) log to the same sink
 	agent.SetVersion(version)
+	if undumpableErr != nil {
+		log.Warn("could not make the agent undumpable (prctl PR_SET_DUMPABLE): a crash may write its memory to disk, and a job's processes may read its environment",
+			"error", undumpableErr)
+	}
 
 	a, err := agent.New(cfg, log)
 	if err != nil {

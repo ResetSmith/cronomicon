@@ -260,11 +260,13 @@ func TestLocalCommandPrivateKeyCheckout(t *testing.T) {
 	// flag ordering preserved.
 	dir, keyPath := keyDirWith(t, "DEPLOY")
 	m := &runnerproto.ManifestResponse{
-		RunType:  "ansible",
-		Checkout: &runnerproto.ManifestCheckout{Entry: "site.yml", UsesVault: true},
-		Targets:  []runnerproto.ManifestTarget{{Name: "h1", AuthKeyEnvVar: "DEPLOY"}},
+		RunType:        "ansible",
+		Checkout:       &runnerproto.ManifestCheckout{Entry: "site.yml"},
+		Targets:        []runnerproto.ManifestTarget{{Name: "h1", AuthKeyEnvVar: "DEPLOY"}},
+		VaultPasswords: []runnerproto.ManifestVaultPassword{{Reference: "CRONOMICON_SECRET_VP"}},
+		Secrets:        map[string]string{"CRONOMICON_SECRET_VP": "/run/delivered/vp"},
 	}
-	cfg := Config{KeyDir: dir, VaultPasswordFile: "/etc/cronomicon/vault.pw"}
+	cfg := Config{KeyDir: dir}
 	argv, stdin, _, err := localCommand(m, cfg, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -765,6 +767,18 @@ func TestBuildChildEnvExcludeSSHAuthSock(t *testing.T) {
 	}
 	if _, present := envNames(env)["SSH_AUTH_SOCK"]; present {
 		t.Errorf("ExcludeSSHAuthSock must drop SSH_AUTH_SOCK: %v", env)
+	}
+	// 2.5.7 RK-11: with keys kept on this runner switched off, so does it.
+	env, _, err = buildChildEnv(m, withoutLocalKeys(Config{}), environ, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := envNames(env)["SSH_AUTH_SOCK"]; present {
+		t.Errorf("local keys off must drop SSH_AUTH_SOCK: %v", env)
+	}
+	env, _, _ = buildChildEnv(m, Config{}, environ, nil)
+	if _, present := envNames(env)["SSH_AUTH_SOCK"]; !present {
+		t.Errorf("by default SSH_AUTH_SOCK is passed: %v", env)
 	}
 }
 

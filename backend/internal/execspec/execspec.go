@@ -769,7 +769,7 @@ func EligibleOnlineRunnerForRun(ctx context.Context, db *sql.DB, runID string) (
 			  AND ? IN `+caps+`
 			  AND NOT EXISTS (
 			    SELECT 1 FROM json_each(?) je
-			    WHERE je.value NOT IN `+caps+`)
+			    WHERE je.value NOT IN `+caps+` AND `+RequirementCountsSQL("je.value")+`)
 			  AND EXISTS (SELECT 1 FROM runner_agencies ra JOIN agencies a ON a.id = ra.agency_id
 			               WHERE ra.runner_id = rn.id AND ra.agency_id = rn.owner_agency AND a.name IN (SELECT value FROM json_each(?)))
 			  -- SB-1 binding parity (mig. 1180): an unrestricted scope passes, a
@@ -782,7 +782,9 @@ func EligibleOnlineRunnerForRun(ctx context.Context, db *sql.DB, runID string) (
 			                   WHERE sc.name = ? AND sc.owner_agency = ? AND sr.runner_id = rn.id))
 			  AND (? = 0 OR rn.allow_secret_injection = 1)
 			  AND `+localRunnerCannotSQL("rn")+`
-		)`, runType.String, reqJSON, ag, scope.String, scopeOwner, scope.String, scopeOwner, needsInjection, bindsKey).Scan(&ok)
+			  -- 2.5.7 RK-6, RK-10: the claim's delivery rule, over the run's row
+			  AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND `+DeliveryRuleSQL("dr", "rn.id", injectionGateArmed.Load())+`)
+		)`, runType.String, reqJSON, ag, scope.String, scopeOwner, scope.String, scopeOwner, needsInjection, bindsKey, runID).Scan(&ok)
 	if err != nil {
 		return false, requires, err
 	}

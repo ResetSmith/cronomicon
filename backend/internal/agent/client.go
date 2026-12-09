@@ -220,6 +220,54 @@ func (c *Client) UploadKnownHosts(ctx context.Context, id Identity, entries []kn
 	return nil
 }
 
+// ConnectionTestMaterial fetches a connection test's host and key (2.5.7
+// RK-8), once. The server answers 409 for a test that is not waiting for it.
+func (c *Client) ConnectionTestMaterial(ctx context.Context, id Identity, testID string) (*runnerproto.ConnectionTestMaterial, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.baseURL+"/api/v1/runners/"+id.ID+"/connection-tests/"+url.PathEscape(testID)+"/material", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+id.APIKey)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("connection test material request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("connection test material: server returned %s: %s", resp.Status, readSnippet(resp.Body))
+	}
+	var m runnerproto.ConnectionTestMaterial
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
+		return nil, fmt.Errorf("decode connection test material: %w", err)
+	}
+	return &m, nil
+}
+
+// ConnectionTestResult sends the answer to a connection test.
+func (c *Client) ConnectionTestResult(ctx context.Context, id Identity, testID string, res runnerproto.ConnectionTestResult) error {
+	buf, err := json.Marshal(res)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.baseURL+"/api/v1/runners/"+id.ID+"/connection-tests/"+url.PathEscape(testID)+"/result", bytes.NewReader(buf))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+id.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("connection test result request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("connection test result: server returned %s: %s", resp.Status, readSnippet(resp.Body))
+	}
+	return nil
+}
+
 func (c *Client) Redeclare(ctx context.Context, id Identity, cfg Config, caps []string, tc Toolchains) error {
 	buf := declareBody(cfg, caps, tc)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
@@ -291,6 +339,9 @@ func (c *Client) Poll(ctx context.Context, id Identity, configDigest string, set
 	if st.process != "" {
 		q.Set(runnerproto.PollParamProcess, st.process)
 	}
+	// The protocol this binary speaks (15): a row a server upgrade left at an
+	// older number is then answered with re-register, not refused.
+	q.Set(runnerproto.PollParamProtocol, strconv.Itoa(runnerproto.ProtocolVersion))
 	// Always present (even "0") so the server can tell a Phase-4 agent from an
 	// older one and only then include managed settings in the response.
 	q.Set("settingsVersion", strconv.Itoa(settingsVersion))
@@ -370,8 +421,17 @@ func (c *Client) Manifest(ctx context.Context, id Identity, traceID string) (*ru
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("manifest %s: server returned %s: %s",
-			traceID, resp.Status, readSnippet(resp.Body))
+		body := readSnippet(resp.Body)
+		err := fmt.Errorf("manifest %s: server returned %s: %s", traceID, resp.Status, body)
+		// Cronomicon's own refusal of the run (a 4xx with its {"code": …} body:
+		// key_not_assigned, secret_injection_not_allowed, …) is why the run
+		// ends; the code becomes the run's status reason (2.5.7 RK1).
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+			if code := refusalCode(body); code != "" {
+				return nil, &manifestRefusal{code: code, err: err}
+			}
+		}
+		return nil, err
 	}
 	var m runnerproto.ManifestResponse
 	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
@@ -464,6 +524,33 @@ func (e *logStatusError) Error() string { return e.msg }
 // JSON object with a non-empty "code", as every refusal of the server is
 // written (httpx.Fail). A proxy in front of the server writes its own body
 // (Traefik's "404 page not found" while the server's container is stopped).
+// manifestRefusal is the server refusing a run's manifest, with its code.
+type manifestRefusal struct {
+	code string
+	err  error
+}
+
+func (e *manifestRefusal) Error() string { return e.err.Error() }
+func (e *manifestRefusal) Unwrap() error { return e.err }
+
+// refusalCode is the code of Cronomicon's {"code": …} refusal body, when it is
+// one and the code is a plain reason code (lower case, digits, underscores, at
+// most 64): it is stored as a run's status reason, so nothing else passes.
+func refusalCode(body string) string {
+	var e struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(body)), &e) != nil || e.Code == "" || len(e.Code) > 64 {
+		return ""
+	}
+	for _, c := range e.Code {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return ""
+		}
+	}
+	return e.Code
+}
+
 func isServerRefusal(body string) bool {
 	var e struct {
 		Code string `json:"code"`

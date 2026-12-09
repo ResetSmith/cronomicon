@@ -6,6 +6,7 @@ import {
   KILLMODE_DROPIN,
   RESTART_WATCH_SECONDS,
   STATEDIR_DROPIN,
+  COREDUMP_DROPIN,
   SYSCALL_DROPIN,
   upgradeCommand,
 } from "./runner-upgrade-cmd";
@@ -118,6 +119,16 @@ describe("upgradeCommand", () => {
       `printf '[Service]\\nStateDirectoryMode=0750\\n' > "/etc/systemd/system/\${U}.d/${STATEDIR_DROPIN}"`,
     );
     expect(cmd.indexOf("StateDirectoryMode=0750")).toBeLessThan(cmd.indexOf("systemctl daemon-reload"));
+  });
+
+  // 2.5.7 RK-16: a unit from before 2.5.7 names no LimitCORE; the upgrade
+  // gives it LimitCORE=0, and leaves a unit that names one alone.
+  it("adds LimitCORE=0 to a unit that names no LimitCORE", () => {
+    const cmd = upgradeCommand(ORIGIN);
+    expect(COREDUMP_DROPIN).toBe("40-no-coredump.conf");
+    expect(cmd).toContain(`if [ -n "$CONF" ] && ! grep -q '^LimitCORE=' <<<"$CONF"; then`);
+    expect(cmd).toContain(`printf '[Service]\\nLimitCORE=0\\n' > "/etc/systemd/system/\${U}.d/${COREDUMP_DROPIN}"`);
+    expect(cmd.indexOf("LimitCORE=0")).toBeLessThan(cmd.indexOf("systemctl daemon-reload"));
   });
 
   it("fetches the binary and its checksums from the given origin's /agents/", () => {

@@ -19,7 +19,7 @@ import (
 func TestMaterializeSecretFilesWritesLockedDownFiles(t *testing.T) {
 	fileEnv, cleanup, err := materializeSecretFiles([]runnerproto.ManifestSecretFile{
 		{Name: "BECOME_PASSWORD", Reference: "CRONOMICON_SECRET_BECOME_PASSWORD", Value: "s3cr3t"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("materializeSecretFiles: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestMaterializeSecretFilesPreservesAwkwardValues(t *testing.T) {
 	for _, want := range []string{"trailing-space ", "has\nnewline", "no-trailing-newline", " "} {
 		fileEnv, cleanup, err := materializeSecretFiles([]runnerproto.ManifestSecretFile{
 			{Name: "P", Reference: "CRONOMICON_SECRET_P", Value: want},
-		})
+		}, false)
 		if err != nil {
 			t.Fatalf("materializeSecretFiles(%q): %v", want, err)
 		}
@@ -83,7 +83,7 @@ func TestMaterializeSecretFilesPreservesAwkwardValues(t *testing.T) {
 func TestMaterializeSecretFilesCleanupWipes(t *testing.T) {
 	fileEnv, cleanup, err := materializeSecretFiles([]runnerproto.ManifestSecretFile{
 		{Name: "P", Reference: "CRONOMICON_SECRET_P", Value: "gone-after-cleanup"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("materializeSecretFiles: %v", err)
 	}
@@ -97,9 +97,9 @@ func TestMaterializeSecretFilesCleanupWipes(t *testing.T) {
 // TestMaterializeSecretFilesNoFilesIsANoOp — the overwhelmingly common case. No
 // directory is created and the returned cleanup is safe to defer unconditionally.
 func TestMaterializeSecretFilesNoFilesIsANoOp(t *testing.T) {
-	fileEnv, cleanup, err := materializeSecretFiles(nil)
+	fileEnv, cleanup, err := materializeSecretFiles(nil, false)
 	if err != nil {
-		t.Fatalf("materializeSecretFiles(nil): %v", err)
+		t.Fatalf("materializeSecretFiles(nil, false): %v", err)
 	}
 	if fileEnv != nil {
 		t.Errorf("expected no env for no files, got %v", fileEnv)

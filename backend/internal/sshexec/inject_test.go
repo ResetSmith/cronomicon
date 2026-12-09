@@ -579,3 +579,54 @@ func TestSSHExecutorFailsBeforeConnectingOnKeyBinding(t *testing.T) {
 		t.Errorf("audit details missing the key reference: %s", details)
 	}
 }
+
+// TestTheLocalRunnerFailsARunBoundToASecretFile: 2.5.7 RK-12's backstop on the
+// local runner. A shell run whose secret is bound for file delivery (queued
+// before the refusals could see it) fails before it connects, saying why,
+// rather than running without its secret.
+func TestTheLocalRunnerFailsARunBoundToASecretFile(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "ssh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.Migrate(pool); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	const scope = "testscope"
+	cfg := &config.Config{SSHExecutorEnabled: true, SSHExecutorConcurrency: 2, SecretsInjectionEnabled: true,
+		SecretKEKEnv: "YTM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM="}
+	sec := secrets.New(pool, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := sec.Create(context.Background(), secrets.CreateInput{Key: "DB_PASS", Source: "stored", Scope: new(scope), Value: "FILE-SECRET-VALUE"}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO jobs(name, source, run_type, command, concurrency_policy, synced_at) VALUES('j1','cronomicon','bash','echo hi','Allow','` + now + `')`,
+		`INSERT INTO reference_bindings(owner_kind, owner_source, owner_name, ref_kind, ref_name, delivery, created_at) VALUES('job','cronomicon','j1','secret','DB_PASS','file','` + now + `')`,
+		`INSERT INTO runs(id, job_name, job_source, run_type, scope, target_host, status, triggered_by, trigger_kind, executor, created_at)
+		 VALUES('run-1','j1','cronomicon','bash','` + scope + `','testhost','queued','ops@x','manual','runner','` + now + `')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	logDir := t.TempDir()
+	svc := New(pool, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir(), logDir)
+	endWG := &sync.WaitGroup{}
+	svc.WithShutdownWG(endWG)
+	t.Cleanup(endWG.Wait)
+	claimed, err := claimAsLocal(t, svc, pool)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: run=%v err=%v", claimed, err)
+	}
+	svc.execute(context.Background(), *claimed)
+	var status string
+	if err := pool.QueryRow(`SELECT status FROM runs WHERE id='run-1'`).Scan(&status); err != nil || status != "failure" {
+		t.Fatalf("status %q (%v), want failure", status, err)
+	}
+	logStr := readLog(t, logDir, "run-1")
+	if !strings.Contains(logStr, "file_delivery_local_only") || strings.Contains(logStr, "cmd: ") || strings.Contains(logStr, "FILE-SECRET-VALUE") {
+		t.Errorf("run log:\n%s", logStr)
+	}
+}

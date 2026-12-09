@@ -461,6 +461,14 @@ describe("RunDialog — the recap line", () => {
     expect(recap(q)).toContain("on an agent");
   });
 
+  // 2.5.7 RK-17: the claim counts the run's connect-as key too (a restricted
+  // one goes only to its assigned runners), without making the run an agent's.
+  it("names the connect-as key a runner must be able to be handed", () => {
+    const job = { ...makeJob([]), sshCredential: "deploy" } as unknown as Job;
+    const { q } = renderDialog(job);
+    expect(recap(q)).toContain("on any runner that may be handed deploy");
+  });
+
   it("carries the missing-answer count", () => {
     const { q } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
@@ -1338,10 +1346,10 @@ describe("RunDialog — per-run reference additions", () => {
     // ...and "Runs on" follows it. A dialog that went on saying "any runner …
     // or the local runner" beside that notice would contradict itself: the
     // claim never gives a key-bound run to the local runner (LR-47).
-    expect(q.getByText("Any agent that serves this scope")).toBeTruthy();
+    expect(q.getByText("Any agent that serves this scope that may be handed deploy")).toBeTruthy();
     expect(q.queryByText("Any runner that serves this scope")).toBeNull();
     expect(q.getByText(/The local runner \(this\s+server\) does not take a run that binds one/)).toBeTruthy();
-    expect((q.getByText("deploy-api").parentElement as HTMLElement).textContent).toContain("on an agent");
+    expect((q.getByText("deploy-api").parentElement as HTMLElement).textContent).toContain("on an agent that may be handed deploy");
   });
 
   // LR-47 — the server refuses a key-bound shell run that no agent can take

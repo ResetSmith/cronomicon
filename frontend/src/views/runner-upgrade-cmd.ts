@@ -2,11 +2,12 @@
 //
 // Upgrading an installed agent is binary-swap + restart: the runner keeps its
 // id, API key, config and unit — only /usr/local/bin/cronomicon-runner changes.
-// The exceptions are three drop-ins, each for a unit written by an installer
+// The exceptions are four drop-ins, each for a unit written by an installer
 // that did not yet know the line: SYSCALL_DROPIN (a unit that filters system
 // calls without an error number, every one written before 2.3.0),
 // KILLMODE_DROPIN (a unit that names no KillMode, every one written before
-// 2.3.2) and STATEDIR_DROPIN (a state directory with no mode, before 2.3.0).
+// 2.3.2), STATEDIR_DROPIN (a state directory with no mode, before 2.3.0) and
+// COREDUMP_DROPIN (a unit that names no LimitCORE, every one before 2.5.7).
 //
 // The command upgrades a MACHINE, not a runner (MA-22). A machine may run
 // several agents (runner-install.sh --instance), each with a unit of its own,
@@ -72,6 +73,15 @@ export const KILLMODE_DROPIN = "20-killmode.conf";
  * the installer carried it, and an upgraded agent kept 0755).
  */
 export const STATEDIR_DROPIN = "30-statedir-mode.conf";
+/**
+ * The fourth drop-in (2.5.7 RK-16), beside a unit that names no LimitCORE
+ * (every unit written before 2.5.7): a crash of the agent, or of a run it
+ * holds a delivered key or secret for, may otherwise write its memory to a core
+ * file on disk. runner-install.sh writes `LimitCORE=0` into the unit from
+ * 2.5.7; the agent also marks itself undumpable at start. A unit that names a
+ * LimitCORE, whatever it is, is the operator's and is left alone.
+ */
+export const COREDUMP_DROPIN = "40-no-coredump.conf";
 /** How long each restarted unit is watched before it is reported, in seconds. */
 export const RESTART_WATCH_SECONDS = 20;
 
@@ -103,6 +113,8 @@ export const RESTART_WATCH_SECONDS = 20;
  *     that can drain; a unit that names one is left alone.
  *   - a unit with a StateDirectory and no StateDirectoryMode gets the
  *     STATEDIR_DROPIN drop-in (0750); a unit that names a mode is left alone.
+ *   - a unit that names no LimitCORE gets the COREDUMP_DROPIN drop-in
+ *     (LimitCORE=0); a unit that names one is left alone.
  *   - every agent unit that is ENABLED OR RUNNING is restarted, and each is
  *     watched and reported on its own line. "Active" at one moment proves
  *     nothing: an agent that exits some seconds in is started again by systemd
@@ -182,6 +194,15 @@ export function upgradeCommand(origin: string): string {
     `    mkdir -p "/etc/systemd/system/\${U}.d"`,
     `    printf '[Service]\\nStateDirectoryMode=0750\\n' > "/etc/systemd/system/\${U}.d/${STATEDIR_DROPIN}"`,
     `    echo ">> Added StateDirectoryMode=0750 to \${U} (/etc/systemd/system/\${U}.d/${STATEDIR_DROPIN})"`,
+    `    RELOAD=1`,
+    `  fi`,
+    `  # A unit from an installer older than 2.5.7 names no LimitCORE: a crash`,
+    `  # could write the agent's memory, keys and secrets it was handed included,`,
+    `  # to a core file on disk.`,
+    `  if [ -n "$CONF" ] && ! grep -q '^LimitCORE=' <<<"$CONF"; then`,
+    `    mkdir -p "/etc/systemd/system/\${U}.d"`,
+    `    printf '[Service]\\nLimitCORE=0\\n' > "/etc/systemd/system/\${U}.d/${COREDUMP_DROPIN}"`,
+    `    echo ">> Added LimitCORE=0 to \${U} (/etc/systemd/system/\${U}.d/${COREDUMP_DROPIN})"`,
     `    RELOAD=1`,
     `  fi`,
     `done`,

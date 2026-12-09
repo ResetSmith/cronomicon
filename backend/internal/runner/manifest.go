@@ -434,12 +434,38 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		if projectRoot.Valid && projectRoot.String != "" {
 			checkout.ReqPath = projectRoot.String + "/requirements.yml"
 		}
-		// Vault opt-in (RX.13): the run's `vault` requirement token sets UsesVault
-		// so the agent passes --vault-password-file from ITS OWN config. The
-		// password never travels (D1).
-		if requiresContains(requiresJSON.String, "vault") {
-			checkout.UsesVault = true
-		}
+	}
+
+	// 2.5.7 RK-20/RK-21: the Ansible Vault password is a secret the job names,
+	// delivered as a file (collectReferenceBindings adds it as a binding, so
+	// it is resolved, recorded and masked as any secret is). A runner keeps no
+	// password of its own any more, so a run that requires `vault` (the token
+	// is retired) and names none cannot decrypt: it ends here, with the reason,
+	// which also covers runs queued across the upgrade. And with the
+	// installation's injection switch off nothing is delivered, so a run that
+	// names one cannot be given it.
+	vaultPasswords := vaultPasswordsFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String)
+	if runType == "ansible" && len(vaultPasswords) == 0 && requiresContains(requiresJSON.String, "vault") {
+		httpx.Fail(w, http.StatusConflict, "vault_password_required",
+			"this job uses Ansible Vault and names no password: from 2.5.7 a runner keeps no Vault password of its own; "+
+				"name the Cronomicon secret that holds it on the job (spec.vault_password_secret, or the composer)")
+		return
+	}
+	if len(vaultPasswords) > 0 && !s.cfg.SecretsInjectionEnabled {
+		httpx.Fail(w, http.StatusConflict, runref.CodeSecretsInjectionOff,
+			"this job names its Ansible Vault password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
+		return
+	}
+	// 2.5.7 RK-22: the become password the same way. Until 2.5.7 the run
+	// started without it (no becomePasswordRef), and `become: true` then hung on
+	// a sudo prompt or escalated by whatever rule the target had, while the
+	// run's record said it used the job's password. Every producer refuses
+	// such a run (runref.KeyBindingsNeedAgent); this is the backstop for a run
+	// queued before the switch was turned off.
+	if bs := becomeSecretFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && !s.cfg.SecretsInjectionEnabled {
+		httpx.Fail(w, http.StatusConflict, runref.CodeSecretsInjectionOff,
+			"this job names its become password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
+		return
 	}
 
 	// Dispatch-time reference injection (P1.4, D1 = 1C). Resolve the run's declared
@@ -464,10 +490,48 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 2.5.7 RK-5 — keys by runner. Delivery is the authoritative check: every
+	// SSH key this run would be handed (a declared binding, a per-run reference,
+	// connect-as), resolved to its row, must be one THIS runner may hold. A
+	// restricted key not assigned to it ends the run here, before the injection
+	// audit and secret_uses are written and before anything is sent. The claim
+	// narrows towards this from RK2; until then a restricted key's run may be
+	// claimed by the wrong agent and fail here, which is the safe direction.
+	for _, ref := range resolved.Refs {
+		if ref.Kind != runref.KindKey || ref.RowID == "" {
+			continue
+		}
+		ok, kerr := execspec.RunnerMayHoldKey(r.Context(), s.db, runnerID.String, ref.RowID)
+		if kerr != nil {
+			s.log.Error("manifest key assignment check", "trace_id", traceID, "error", kerr)
+			httpx.Fail500(w, s.log, "db_error", kerr)
+			return
+		}
+		if !ok {
+			s.log.Warn("manifest refused: key not assigned to this runner",
+				"trace_id", traceID, "runner_id", runnerID.String, "key", ref.Name)
+			httpx.Fail(w, http.StatusConflict, "key_not_assigned",
+				"the SSH key "+ref.Name+" is restricted to the runners it is assigned to, and this runner is not one of them: "+
+					"assign it to this runner under Env Vars → SSH Keys, or bind the job's scope to a runner it is assigned to")
+			return
+		}
+	}
+
 	// D8: key MATERIAL is as sensitive as a secret value, so the same gates cover it —
 	// a run that ships secret values OR key material must go only to a flagged, v6+
 	// runner.
 	hasSecrets := len(resolved.Env) > 0 || len(resolved.Keys) > 0 || len(resolved.Files) > 0
+
+	// 2.5.7 RK-12, the backstop: a shell run handed a secret FILE. Every
+	// producer refuses one (runref.KeyBindingsNeedAgent) and the binding was
+	// refused when it was saved; this is for a run queued before either could
+	// see it. The file would be written on the runner, and the script runs on
+	// its target. Nothing is sent; the run ends with the code as its reason.
+	if execspec.SupportedRunType(runType) && len(resolved.Files) > 0 {
+		httpx.Fail(w, http.StatusConflict, runref.CodeFileDeliveryLocalOnly,
+			"this shell run binds a secret delivered as a file, which only an Ansible or Terraform run can use")
+		return
+	}
 
 	// Defense-in-depth: never ship resolved secret values / key material to a runner
 	// the operator has NOT flagged for secret injection. The claim gate (poll.go)
@@ -479,6 +543,20 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "secret_injection_not_allowed",
 			"this run injects secrets but the assigned runner is not permitted to receive them")
 		return
+	}
+	// RK-10: the run's agency, or the installation, refuses runners without
+	// memory-backed storage. The claim gave the run to a runner that reported
+	// memory when it delivers files; the agent is told too, so a report gone
+	// stale since does not put a key on disk. Fail closed: an unreadable
+	// answer withholds the manifest.
+	var requireMemory bool
+	if hasSecrets {
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT `+execspec.RunRefusesDiskSQL("runs")+` FROM runs WHERE id = ?`, traceID).Scan(&requireMemory); err != nil {
+			s.log.Error("manifest: read the storage refusal — withholding manifest", "trace_id", traceID, "error", err)
+			httpx.Fail(w, http.StatusInternalServerError, "internal", "could not read the run's storage rule; manifest withheld")
+			return
+		}
 	}
 	// (The v6/v9 agent_too_old backstops — an old agent dropping Secrets/Keys or
 	// SecretFiles/BecomePasswordRef — went with the protocol floor; the
@@ -564,6 +642,9 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		Limit:             limit,
 		EnvPassthrough:    envPassthrough,
 		Checkout:          checkout,
+
+		RequireMemoryStorage: requireMemory,
+		VaultPasswords:       manifestVaultPasswords(vaultPasswords),
 	}
 	httpx.JSON(w, http.StatusOK, manifest)
 }
@@ -694,6 +775,12 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	if bs := becomeSecretFor(ctx, s.db, jobName, js, jobUID.String); bs != "" {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: bs, File: true, Origin: runref.OriginBecome}})
 	}
+	// 2.5.7 RK-20 — the job's Ansible Vault passwords, the same way: implicit
+	// FILE-delivered secret bindings, so each is resolved under the run's
+	// agency and scope, recorded (via vault_password) and masked in the log.
+	for _, vp := range vaultPasswordsFor(ctx, s.db, jobName, js, jobUID.String) {
+		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: vp.Secret, File: true, Origin: runref.OriginVaultPassword}})
+	}
 	sets = append(sets, runref.OverrideBindings(overrideJSON.String))
 	// CA-3b — a per-run "connect as" credential is an implicit key binding: going
 	// through the normal binding path buys the agency check, the fail-closed
@@ -806,6 +893,50 @@ func becomeSecretFor(ctx context.Context, database *sql.DB, jobName, jobSource, 
 		return ""
 	}
 	return name.String
+}
+
+// vaultPassword is one entry of jobs.vault_passwords_json (2.5.6 VP-1).
+type vaultPassword struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+}
+
+// vaultPasswordsFor is the Ansible Vault passwords an Ansible job names
+// (2.5.7 RK-20), found as becomeSecretFor finds the become password: by the
+// run's frozen uid, else by source and name. None for another run type (the
+// names are an Ansible job's only) or a list that does not parse.
+func vaultPasswordsFor(ctx context.Context, database *sql.DB, jobName, jobSource, jobUID string) []vaultPassword {
+	var raw sql.NullString
+	if err := database.QueryRowContext(ctx,
+		`SELECT vault_passwords_json FROM jobs
+		  WHERE run_type = 'ansible' AND CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
+		jobUID, jobUID, jobSource, jobName).Scan(&raw); err != nil || raw.String == "" {
+		return nil
+	}
+	var out []vaultPassword
+	if json.Unmarshal([]byte(raw.String), &out) != nil {
+		return nil
+	}
+	kept := out[:0]
+	for _, vp := range out {
+		if vp.Secret != "" {
+			kept = append(kept, vp)
+		}
+	}
+	return kept
+}
+
+// manifestVaultPasswords is the wire form: each id with its secret's derived
+// reference, whose delivered file the agent passes by path.
+func manifestVaultPasswords(vps []vaultPassword) []runnerproto.ManifestVaultPassword {
+	if len(vps) == 0 {
+		return nil
+	}
+	out := make([]runnerproto.ManifestVaultPassword, 0, len(vps))
+	for _, vp := range vps {
+		out = append(out, runnerproto.ManifestVaultPassword{ID: vp.ID, Reference: envref.SecretReference(vp.Secret)})
+	}
+	return out
 }
 
 // jobSourceOrGit normalizes a run's job_source the way every owner lookup in this

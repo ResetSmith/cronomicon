@@ -97,10 +97,11 @@ func TestEligibleOnlineRunnerForRun(t *testing.T) {
 		exec(`INSERT INTO runs(id,job_name,run_type,scope,status,triggered_by,trigger_kind,executor,requires_json,created_at)
 		      VALUES(?, 'j', ?, 'prod', 'queued', 't', 'manual', 'runner', ?, 't')`, id, runType, req)
 	}
-	mkRun("ok", "ansible", `["checkout"]`)   // satisfied
-	mkRun("novault", "ansible", `["vault"]`) // requires vault → no eligible runner
-	mkRun("bare", "ansible", "")             // no requires → eligible
-	mkRun("wrongtype", "terraform", "")      // run_type not in caps → not eligible
+	mkRun("ok", "ansible", `["checkout"]`)                        // satisfied
+	mkRun("nocoll", "ansible", `["collection:community.vmware"]`) // an unmet requirement → no eligible runner
+	mkRun("vault", "ansible", `["vault"]`)                        // the retired token (2.5.7 RK-21) → eligible
+	mkRun("bare", "ansible", "")                                  // no requires → eligible
+	mkRun("wrongtype", "terraform", "")                           // run_type not in caps → not eligible
 
 	ctx := context.Background()
 	check := func(id string, wantOK bool, wantReq []string) {
@@ -117,7 +118,8 @@ func TestEligibleOnlineRunnerForRun(t *testing.T) {
 		}
 	}
 	check("ok", true, []string{"checkout"})
-	check("novault", false, []string{"vault"}) // returns the unmet requirement for the hint
+	check("nocoll", false, []string{"collection:community.vmware"}) // returns the unmet requirement for the hint
+	check("vault", true, []string{"vault"})                         // asked of nobody, still returned as the run's
 	check("bare", true, nil)
 	check("wrongtype", false, nil)
 }

@@ -79,14 +79,14 @@ const openJob = async (name: string) => {
   return q;
 };
 
-const NOT_YET = "Used from 2.5.7. Until then the runner's own password file decrypts.";
+const DELIVERED = "Given to the run for that run only; a run whose password cannot be read does not start. The runner's own password file is not used.";
 
 describe("Jobs — the panel's Ansible Vault password row (VP)", () => {
   it("shows the one-entry form's secret and VP-2's sentence", async () => {
     const q = await openJob("named-job");
     await waitFor(() => expect(q.getByText("Ansible Vault password")).toBeTruthy());
     expect(q.getByText("VAULT_PROD")).toBeTruthy();
-    expect(q.getByText(NOT_YET)).toBeTruthy();
+    expect(q.getByText(DELIVERED)).toBeTruthy();
   });
 
   it("names each password's vault id", async () => {

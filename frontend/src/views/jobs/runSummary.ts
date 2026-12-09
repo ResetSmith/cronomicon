@@ -119,6 +119,12 @@ export type RunSummaryInput = {
    * server ignores a stored one outright — see the fold in `where` below.
    */
   identityCapable: boolean;
+  /**
+   * 2.5.7 RK-20 — the Ansible Vault password(s) the job names: what the run is
+   * given to decrypt with (the runner's own file is ignored). Empty for none,
+   * and for every run type but ansible.
+   */
+  vaultPasswords?: { id?: string | null; secret: string }[];
   // When
   whenPhrase: string;
   deferred: boolean;
@@ -239,6 +245,18 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
         note: changed ? `job default: ${jobPhrase}` : "job default",
       });
     }
+  }
+
+  // RK-20 — a fact of the job, stated (never accented): which password the
+  // run is handed. The secret's NAME only, as the job names it.
+  const vp = i.vaultPasswords ?? [];
+  if (vp.length > 0) {
+    where.push({
+      key: "vaultPassword",
+      label: vp.length === 1 ? "Vault password" : "Vault passwords",
+      value: truncate(vp.map((p) => (p.id ? `${p.id}: ${p.secret}` : p.secret)).join(", ")),
+      note: "the job's; given for this run only",
+    });
   }
 
   // ── When ───────────────────────────────────────────────────────────────────

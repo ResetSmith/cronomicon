@@ -170,7 +170,28 @@ import (
 //	      is one an agent of this build never meets: the upgrade command moves
 //	      the agents after the server, and the agent drops an assignment it is
 //	      handed while stopping, as it always has.
-const ProtocolVersion = 14
+//	v15 — keys by runner (2.5.7 RK). The toolchains report becomes more than
+//	      display: secretStorage ("memory" | "disk", where the agent writes
+//	      delivered keys and secret files) is read by the claim, localKeys
+//	      lists the keys the agent keeps itself by fingerprint, and features
+//	      lists the abilities the agent has (Feature* below). A managed
+//	      setting, LocalKeys (false: use no key kept on this runner), and a
+//	      manifest field, RequireMemoryStorage (the run's agency, or the
+//	      installation, refuses runners without memory-backed storage). The
+//	      agent sends
+//	      PollParamProtocol on every poll, so a row a server upgrade left at an
+//	      older protocol is answered with re-register rather than 426 when the
+//	      agent itself is current. A real bump: an agent that dropped the two
+//	      fields would use a key it was told not to, or write to disk where
+//	      its agency forbids it. ManifestResponse.VaultPasswords (RK-20)
+//	      carries a job's Ansible Vault passwords by reference, delivered as
+//	      secret files; Checkout.UsesVault and the agent's own password file
+//	      are gone (RK-21). The "test-connection" op (RK-8) hands an
+//	      agent a connection test's id only; it fetches the host and the key
+//	      itself (ConnectionTestMaterial) and answers (ConnectionTestResult).
+//	      From 15 a new ABILITY is a feature name, not a version; the version
+//	      still moves for a change of wire shape.
+const ProtocolVersion = 15
 
 // Poll query params (2.3.2, and process in 2.5.0), beside configDigest and
 // settingsVersion.
@@ -203,7 +224,49 @@ const (
 	// closing the other's runs. Additive within v14, like the two above: an
 	// agent that sends none is treated as 2.3.2 treated every agent.
 	PollParamProcess = "process"
+	// PollParamProtocol ("protocol=<n>", 15) is the protocol the polling
+	// binary speaks. The floor is judged on the row, which only a register or
+	// redeclare writes, and an agent resumes its identity without either: so an
+	// agent upgraded with its server would be refused (426) on a row still at
+	// the old number, for ever. A poll that names a current protocol on such a
+	// row is answered with re-register instead, and the redeclare moves the row.
+	PollParamProtocol = "protocol"
 )
+
+// Features an agent declares in its toolchains report (15, RK-9). 2.5.7 gates
+// nothing on them: every agent that polls speaks 15. A later release adds an
+// ability by adding a name here and asking for it at the claim or a route.
+const (
+	FeatureStorageReport   = "storage-report"    // reports secretStorage (RK-10)
+	FeatureLocalKeysSwitch = "local-keys-switch" // honours PollSettingsValues.LocalKeys (RK-11)
+	FeatureTestConnection  = "test-connection"   // runs the test-connection op (RK-8)
+	// FeatureVaultPasswordDelivery: passes ManifestResponse.VaultPasswords
+	// (RK-20). Declared, not asked for: every agent that polls 2.5.7 has it.
+	FeatureVaultPasswordDelivery = "vault-password-delivery"
+)
+
+// Where an agent writes delivered keys and secret files (RK-10): memory is a
+// tmpfs or ramfs, disk anything else. The server stores what the agent says,
+// and reads an agent that said nothing as disk.
+const (
+	StorageMemory = "memory"
+	StorageDisk   = "disk"
+)
+
+// LocalKey is one key the agent keeps on its own host (RK-11): from its
+// key-map, its key-dir or an environment variable holding a PEM. The name the
+// resolver matches, where it came from, and the public half's SHA-256
+// fingerprint ("unreadable" when the agent could not derive it, as for a
+// passphrase-protected key with no .pub beside it). Never a path or material.
+type LocalKey struct {
+	Name        string `json:"name"`
+	Source      string `json:"source"` // "key-map" | "key-dir" | "env"
+	Fingerprint string `json:"fingerprint"`
+}
+
+// LocalKeyUnreadable is LocalKey.Fingerprint for a key whose public half the
+// agent could not derive.
+const LocalKeyUnreadable = "unreadable"
 
 // BusyHeartbeat is the longest an agent holding a run waits between the
 // answer to one poll and its next (2.3.2). The server adds its own hold to
@@ -350,6 +413,10 @@ type PollSettingsValues struct {
 	// agent older than 2.3.2 drops the field and keeps its local interval.
 	// The server holds it within Min/MaxManagedPollIntervalSeconds.
 	PollIntervalSeconds *int `json:"pollIntervalSeconds,omitempty"`
+	// LocalKeys (15, RK-11) is "Allow keys kept on this runner": false makes
+	// the agent refuse its key-map, its key-dir and a PEM in its environment,
+	// so only delivered keys are used. Nil or true: allowed (question 230).
+	LocalKeys *bool `json:"localKeys,omitempty"`
 }
 
 // Bounds of a server-managed poll interval. The interval is how often a poll
@@ -382,7 +449,7 @@ type PollAssignment struct {
 // v5 host-key ops). The extra payload fields are omitempty, so an op that
 // doesn't use them stays wire-clean.
 type PollControl struct {
-	Op      string  `json:"op"` // "kill" | "drain" | "re-register" (v4) | "keyscan" | "trust-hosts" (v5) | "untrust-hosts" | "known-hosts-report" (v14)
+	Op      string  `json:"op"` // "kill" | "drain" | "re-register" (v4) | "keyscan" | "trust-hosts" (v5) | "untrust-hosts" | "known-hosts-report" (v14) | "test-connection" (v15)
 	TraceID *string `json:"traceId,omitempty"`
 	// Hosts is the target list for a "keyscan" op — the agent scans each from
 	// its own vantage and uploads the presented host keys (v5).
@@ -391,7 +458,50 @@ type PollControl struct {
 	// appends each to its known_hosts file, v5) or an "untrust-hosts" op (the
 	// agent removes each, v14).
 	Entries []string `json:"entries,omitempty"`
+	// TestID names a connection test for a "test-connection" op (15, RK-8):
+	// an id only. The agent fetches the test's material itself, once, with its
+	// own key (GET /runners/{id}/connection-tests/{testId}/material), and
+	// answers on POST …/{testId}/result.
+	TestID string `json:"testId,omitempty"`
 }
+
+// ConnectionTestMaterial is what an agent fetches for a connection test (15,
+// RK-8): the host to log in to, as a run's target is resolved, and the key to
+// log in with. Handed over once; the agent holds the key in memory only.
+type ConnectionTestMaterial struct {
+	TestID string         `json:"testId"`
+	Target ManifestTarget `json:"target"`
+	Key    ManifestKey    `json:"key"`
+}
+
+// The answers of a connection test (RK-8). TestTimedOut is also the server's,
+// for a test not answered within ConnectionTestTimeout.
+const (
+	TestConnected        = "connected"
+	TestHostKeyUntrusted = "host_key_untrusted"
+	TestAuthRefused      = "auth_refused"
+	TestUnreachable      = "unreachable"
+	TestTimedOut         = "timed_out"
+)
+
+// ConnectionTestResult is an agent's answer to a connection test.
+type ConnectionTestResult struct {
+	Result string `json:"result"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// ConnectionTestTimeout is how long a connection test may take from the
+// agent hearing of it (the poll that hands it the id) to its answer (RK-8).
+// The agent bounds its own attempt well inside it. Counted from delivery, not
+// from the request: an idle agent hears of a test only when it next polls,
+// which at the slowest managed interval (90 s, its last 30 held) can be a
+// minute away.
+const ConnectionTestTimeout = 60 * time.Second
+
+// ConnectionTestQueueTimeout is how long a test may wait for its runner to
+// poll at all: two minutes, after which the Runners view shows a runner that
+// has not polled as degraded. A test not picked up by then is timed out.
+const ConnectionTestQueueTimeout = 2 * time.Minute
 
 // TrailingEnvelope is the JSON object the runner appends as the last line of the
 // log stream (§6.3). exitCode -1 means the field was absent.
@@ -516,6 +626,17 @@ type ManifestResponse struct {
 	// (RA-12, protocol v9). nil when none, keeping a file-free manifest wire-
 	// identical to v8.
 	SecretFiles []ManifestSecretFile `json:"secretFiles,omitempty"`
+	// RequireMemoryStorage (15, RK-10): the run's agency, or the installation,
+	// refuses runners without memory-backed storage. The claim already gave
+	// the run only to a runner that reported memory; the agent still writes
+	// Keys and SecretFiles to memory or not at all, so a report gone stale
+	// since does not put them on disk. Per run, not a managed setting: it is
+	// the run's agency's, and a runner placed before 2.3.0 may serve several.
+	RequireMemoryStorage bool `json:"requireMemoryStorage,omitempty"`
+	// VaultPasswords (15, RK-20) are the Ansible Vault passwords the job names,
+	// each delivered as a secret file. The agent passes each by path; it keeps
+	// no Vault password of its own (RK-21).
+	VaultPasswords []ManifestVaultPassword `json:"vaultPasswords,omitempty"`
 	// BecomePasswordRef is the DERIVED REFERENCE (e.g. CRONOMICON_SECRET_BECOME_PASSWORD)
 	// whose materialized file path the agent passes to
 	// `ansible-playbook --become-password-file` (RA-12). Empty ⇒ no become password,
@@ -567,10 +688,19 @@ type ManifestCheckout struct {
 	// ReqPath is the repo-relative requirements.yml the agent installs per run
 	// into the ephemeral workdir (RX.4). Populated in Phase 3; empty ⇒ none.
 	ReqPath string `json:"requirementsPath,omitempty"`
-	// UsesVault derives from the job's `vault` requirement token (RX.13, Phase
-	// 3): when true the agent passes --vault-password-file from ITS OWN config —
-	// the password never travels (D1). Empty until Phase 3 ships vault opt-in.
-	UsesVault bool `json:"usesVault,omitempty"`
+	// (UsesVault, the runner-local Vault password's switch since RX.13, is gone
+	// with that file in 2.5.7, RK-21: the password is ManifestResponse's
+	// VaultPasswords, on every Ansible run that names one, checkout or not.)
+}
+
+// ManifestVaultPassword is one Ansible Vault password a run is given (15,
+// RK-20): the vault id ("" for Ansible's default, `--vault-password-file`;
+// else `--vault-id <id>@<file>`) and the derived reference whose delivered
+// file (ManifestResponse.SecretFiles) holds it. Names only; the value rides
+// SecretFiles, under every gate a secret file has.
+type ManifestVaultPassword struct {
+	ID        string `json:"id,omitempty"`
+	Reference string `json:"reference"`
 }
 
 // ManifestAnsibleOptions is the per-run advanced ansible option set (protocol

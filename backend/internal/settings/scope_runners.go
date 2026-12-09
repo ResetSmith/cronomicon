@@ -239,7 +239,10 @@ func SetScopeRunners(ctx context.Context, database *sql.DB, scopeID string, runn
 //
 // All or nothing: the replacement must be eligible for every affected scope, and
 // a refusal names the scopes it is not eligible for so the operator can fix its
-// agency membership first. Returns the affected scope names, sorted.
+// agency membership first. Returns the affected scope names, sorted. Since
+// 2.5.7 (RK-15) the SSH key assignments of the replacement's agency are handed
+// over too, each with its change-log row; a runner with assignments and no
+// binding may be replaced as well.
 func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toRunnerID, actor string) ([]string, error) {
 	fromRunnerID, toRunnerID = strings.TrimSpace(fromRunnerID), strings.TrimSpace(toRunnerID)
 	if fromRunnerID == "" || toRunnerID == "" || fromRunnerID == toRunnerID {
@@ -282,7 +285,33 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("replace scope runner: %w", err)
 	}
-	if len(affected) == 0 {
+	// 2.5.7 RK-15: the SSH key assignments go with the scopes, those of the
+	// replacement's own agency (an assignment's runner is always its key's
+	// agency's, RK-3); another agency's stay with the runner replaced.
+	type keyAssignment struct{ credentialID, label, owner string }
+	var keys []keyAssignment
+	krows, err := tx.QueryContext(ctx, `
+		SELECT rk.credential_id, c.label, c.owner_agency
+		  FROM runner_keys rk JOIN ssh_credentials c ON c.id = rk.credential_id
+		  JOIN runners rn ON rn.id = ?
+		 WHERE rk.runner_id = ? AND c.owner_agency = rn.owner_agency
+		 ORDER BY c.label`, toRunnerID, fromRunnerID)
+	if err != nil {
+		return nil, fmt.Errorf("replace scope runner: %w", err)
+	}
+	for krows.Next() {
+		var k keyAssignment
+		if err := krows.Scan(&k.credentialID, &k.label, &k.owner); err != nil {
+			krows.Close()
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		keys = append(keys, k)
+	}
+	krows.Close()
+	if err := krows.Err(); err != nil {
+		return nil, fmt.Errorf("replace scope runner: %w", err)
+	}
+	if len(affected) == 0 && len(keys) == 0 {
 		return nil, ErrNoBindings
 	}
 
@@ -313,8 +342,26 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 	if _, err := tx.ExecContext(ctx, `DELETE FROM scope_runners WHERE runner_id = ?`, fromRunnerID); err != nil {
 		return nil, fmt.Errorf("replace scope runner: %w", err)
 	}
+	for _, k := range keys {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE OR IGNORE runner_keys SET runner_id = ?, runner_name = ?, granted_by = ?, granted_at = ?
+			 WHERE runner_id = ? AND credential_id = ?`, toRunnerID, toName, actor, now, fromRunnerID, k.credentialID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runner_keys WHERE runner_id = ? AND credential_id = ?`, fromRunnerID, k.credentialID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	fromName := ""
+	if len(affected) > 0 {
+		fromName = affected[0].fromName
+	}
+	for _, k := range keys {
+		audit(ctx, database, k.owner, actor, "SSH Keys", "runners assigned", k.label,
+			"id="+k.credentialID+" moved from runner "+fromRunnerID+" "+fromName+" to "+toName+" (runner replaced)")
 	}
 
 	// One row per scope, each its own agency's (D2): the scopes may be several

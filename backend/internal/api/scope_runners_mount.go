@@ -141,6 +141,21 @@ func (s *Server) handleReplaceScopeRunner(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	// 2.5.7 RK-15: the SSH key assignments of the replacement's agency go with
+	// the scopes; they are that agency's keys, so the caller needs authority
+	// over it (the replacement's owner). Without this a runner holding keys and
+	// no binding could be replaced by anyone who holds configureApp anywhere.
+	var keys int
+	if err := s.db.QueryRowContext(r.Context(), `
+		SELECT COUNT(*) FROM runner_keys rk JOIN ssh_credentials c ON c.id = rk.credential_id
+		  JOIN runners rn ON rn.id = ?
+		 WHERE rk.runner_id = ? AND c.owner_agency = rn.owner_agency`, inp.ToRunnerID, inp.FromRunnerID).Scan(&keys); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if keys > 0 && !s.requireRunnerOwner(w, r, id, inp.ToRunnerID) {
+		return
+	}
 	scopes, err := settings.ReplaceScopeRunner(r.Context(), s.db, inp.FromRunnerID, inp.ToRunnerID, id.Email)
 	if s.failScopeRunners(w, err) {
 		return

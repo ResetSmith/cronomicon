@@ -28,9 +28,10 @@ func OverrideBindings(overrideJSON string) []Binding {
 	}
 	var envelope struct {
 		References []struct {
-			Kind string `json:"kind"`
-			Name string `json:"name"`
-			As   string `json:"as"`
+			Kind     string `json:"kind"`
+			Name     string `json:"name"`
+			As       string `json:"as"`
+			Delivery string `json:"delivery"`
 		} `json:"references"`
 	}
 	if err := json.Unmarshal([]byte(overrideJSON), &envelope); err != nil {
@@ -47,7 +48,8 @@ func OverrideBindings(overrideJSON string) []Binding {
 		if alias != "" && ValidateName(k, alias) != nil {
 			alias = ""
 		}
-		b := Binding{Kind: k, Name: r.Name, As: alias, Reference: k.Reference(r.Name), Origin: OriginOverride}
+		b := Binding{Kind: k, Name: r.Name, As: alias, Reference: k.Reference(r.Name), Origin: OriginOverride,
+			File: k == KindSecret && r.Delivery == DeliveryFile} // 2.5.7 RK-12
 		key := DedupeKey(b)
 		if seen[key] {
 			continue

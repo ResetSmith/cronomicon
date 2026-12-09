@@ -58,7 +58,8 @@ check "help lists --download" bash -c "bash '$SCRIPT' --help | grep -q -- --down
 check "help lists --allow-checkout" bash -c "bash '$SCRIPT' --help | grep -q -- --allow-checkout"
 check "help lists --checkout-repos" bash -c "bash '$SCRIPT' --help | grep -q -- --checkout-repos"
 check "help lists --checkout-token-file" bash -c "bash '$SCRIPT' --help | grep -q -- --checkout-token-file"
-check "help lists --vault-pass-file" bash -c "bash '$SCRIPT' --help | grep -q -- --vault-pass-file"
+# The runner-local Ansible Vault password file was removed in 2.5.7 (RK-21).
+check "help no longer lists --vault-pass-file" bash -c "! bash '$SCRIPT' --help | grep -q -- --vault-pass"
 check "help lists --instance" bash -c "bash '$SCRIPT' --help | grep -q -- --instance"
 
 # --- Required args ---
@@ -191,6 +192,10 @@ check "the reference unit answers EPERM for a filtered syscall" grep -qxF "Syste
 check "a stop signals the agent alone, not the runs it is finishing" unit_has "$unit_default" "KillMode=mixed"
 check "an instance's unit does too" unit_has "$unit_tax" "KillMode=mixed"
 check "the reference unit does too" grep -qxF "KillMode=mixed" "$REFERENCE_UNIT"
+# No core dumps (2.5.7, RK-16): a dump writes what a run was handed to disk.
+check "the unit forbids core dumps" unit_has "$unit_default" "LimitCORE=0"
+check "an instance's unit does too" unit_has "$unit_tax" "LimitCORE=0"
+check "the reference unit does too" grep -qxF "LimitCORE=0" "$REFERENCE_UNIT"
 # cronomicon-runner.service is a second copy of the unit the installer writes.
 # They must carry the same directives, apart from two lines that are each in
 # one of them on purpose: the reference unit points at its own documentation,
@@ -267,13 +272,9 @@ fi
 # --- Secrets are never accepted as a flag VALUE (ps/history exposure) ---
 check_rejects "--checkout-token with a value rejected" "refusing to read a secret" \
   bash "$SCRIPT" -s https://x -t crn_reg_x --checkout-token ghp_secretvalue
-check_rejects "--vault-pass with a value rejected" "refusing to read a secret" \
-  bash "$SCRIPT" -s https://x -t crn_reg_x --vault-pass hunter2
 # A stdin prompt needs a terminal; piped (no TTY) must reject and point at the file flag.
 check_rejects "--checkout-token - without a TTY rejected" "not a terminal" \
   bash -c "printf '' | bash '$SCRIPT' -s https://x -t crn_reg_x --checkout-token -"
-check_rejects "--vault-pass - without a TTY rejected" "not a terminal" \
-  bash -c "printf '' | bash '$SCRIPT' -s https://x -t crn_reg_x --vault-pass -"
 check_rejects "--checkout-token-file + --checkout-token - conflict rejected" "not both" \
   bash -c "printf '' | bash '$SCRIPT' -s https://x -t crn_reg_x --checkout-token-file /tmp/tok --checkout-token -"
 # A mistaken --checkout-token=SECRET (=-form) must be rejected WITHOUT echoing the secret.
@@ -283,6 +284,19 @@ if grep -q "SUPERSECRET" <<< "$_ct_out"; then
   FAILURES=$((FAILURES + 1))
 else
   echo "ok   --checkout-token=value does not echo the secret"
+fi
+
+# --- The removed Vault password flags say why, and echo nothing after them ---
+check_rejects "--vault-pass-file is refused as removed" "removed in 2.5.7" \
+  bash "$SCRIPT" -s https://x -t crn_reg_x --vault-pass-file /tmp/vp
+check_rejects "--vault-pass is refused as removed" "removed in 2.5.7" \
+  bash "$SCRIPT" -s https://x -t crn_reg_x --vault-pass -
+_vp_out=$(bash "$SCRIPT" -s https://x -t crn_reg_x --vault-pass=SUPERSECRET 2>&1 || true)
+if grep -q "SUPERSECRET" <<< "$_vp_out" || ! grep -q "removed in 2.5.7" <<< "$_vp_out"; then
+  echo "FAIL --vault-pass=value must be refused as removed without echoing the value" >&2
+  FAILURES=$((FAILURES + 1))
+else
+  echo "ok   --vault-pass=value is refused as removed and does not echo the value"
 fi
 
 # --- Root gate still holds after valid args (when run unprivileged) ---

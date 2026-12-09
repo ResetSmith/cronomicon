@@ -304,6 +304,39 @@ describe("Runners — owner and serves (MA-26)", () => {
     expect(init.body).toEqual({ pollIntervalSeconds: 45 });
   });
 
+  // 2.5.7 RK-11: "Allow keys kept on this runner" has no control in the drawer
+  // yet, and the PATCH replaces the whole set: a save sends it back unchanged.
+  it("keeps the local-keys setting when the drawer saves", async () => {
+    PATCH.mockClear();
+    RUNNERS = [{ ...AGENT, managedSettings: { pollIntervalSeconds: 30, localKeys: false } }];
+    renderRunners();
+    await expand("fin-agent");
+    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.change(await screen.findByLabelText("Poll interval in seconds"), { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(PATCH).toHaveBeenCalledTimes(1));
+    const [, init] = PATCH.mock.calls[0] as [string, { body: unknown }];
+    expect(init.body).toEqual({ pollIntervalSeconds: 45, localKeys: false });
+  });
+
+  // 2.5.7 RK-11: the switch, with its one limit beside it; off is the only
+  // value sent (allowed is the default, question 230).
+  it("switches off the keys kept on a runner", async () => {
+    PATCH.mockClear();
+    RUNNERS = [{ ...AGENT, managedSettings: { pollIntervalSeconds: 30 } }];
+    renderRunners();
+    await expand("fin-agent");
+    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    const box = (await screen.findByLabelText("Allow keys kept on this runner")) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(screen.getAllByText(/default keys in ~\/\.ssh/).length).toBeGreaterThan(0);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(PATCH).toHaveBeenCalledTimes(1));
+    const [, init] = PATCH.mock.calls[0] as [string, { body: unknown }];
+    expect(init.body).toEqual({ pollIntervalSeconds: 30, localKeys: false });
+  });
+
   it("builds the command that sets a runner's unit limits, and sends nothing to the server", async () => {
     const id = "01a11cd7-2939-7abe-ae1b-8862a7262645";
     RUNNERS = [{ ...AGENT, id, toolchains: { sandboxed: false } }];

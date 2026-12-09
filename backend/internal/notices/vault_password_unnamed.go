@@ -8,10 +8,10 @@ import (
 
 // KindVaultPasswordUnnamed — an agency's Ansible jobs use Ansible Vault (they
 // require `vault`) and name no Cronomicon secret for its password (2.5.6
-// VP-4). In 2.5.6 nothing changes for them: the runner's own
-// -vault-password-file still decrypts. 2.5.7 removes that file (RK-21) and
-// delivers only a named password, so from that upgrade such a job fails
-// until it names one. This lists them while there is time.
+// VP-4). Since 2.5.7 a runner keeps no Vault password of its own (RK-21), so
+// each run of such a job fails (vault_password_required) until it names one.
+// Kept after the upgrade (the owner, 2026-11-30): it is the one warning before
+// a run fails.
 //
 // One finding per agency, naming its jobs (the first ten, and how many more),
 // from Git and from the app alike. Subject: the agency's id. Filed under the
@@ -64,11 +64,10 @@ func checkVaultPasswordUnnamed(ctx context.Context, database *sql.DB) error {
 		found = append(found, Finding{
 			AgencyID: agency,
 			Subject:  agency,
-			Detail: whose + ": " + list + ". Today the runner's own Vault password file decrypts them. From 2.5.7 a runner " +
-				"keeps no Vault password of its own: a job names the Cronomicon secret that holds it, and one that names none " +
-				"fails. Store the password as a secret of " + name + " and name it on each job: in its YAML " +
-				"(spec.vault_password_secret, or spec.vault_passwords for several vault ids), or in the composer. " +
-				"Naming it changes nothing until 2.5.7.",
+			Detail: whose + ": " + list + ". A runner keeps no Vault password of its own since 2.5.7: a job names the " +
+				"Cronomicon secret that holds it, and each run of one that names none fails (vault_password_required). " +
+				"Store the password as a secret of " + name + " and name it on each job: in its YAML " +
+				"(spec.vault_password_secret, or spec.vault_passwords for several vault ids), or in the composer.",
 		})
 	}
 	if err := rows.Err(); err != nil {

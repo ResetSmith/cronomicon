@@ -29,13 +29,19 @@ import (
 // The whole point over an environment variable: an env var is readable from /proc by
 // anything that can see the process, and an operator who pipes one into `sudo -S`
 // puts it in the target's process table, where redaction cannot reach.
-func materializeSecretFiles(files []runnerproto.ManifestSecretFile) (fileEnv map[string]string, cleanup func(), err error) {
+//
+// requireMemory: as materializeKeys (2.5.7 RK-10).
+func materializeSecretFiles(files []runnerproto.ManifestSecretFile, requireMemory bool) (fileEnv map[string]string, cleanup func(), err error) {
 	cleanup = func() {}
 	if len(files) == 0 {
 		return nil, cleanup, nil
 	}
 
-	dir, err := os.MkdirTemp(keyBaseDir(), "cronomicon-secretfiles-")
+	base, err := deliveryDir(requireMemory)
+	if err != nil {
+		return nil, cleanup, err
+	}
+	dir, err := os.MkdirTemp(base, "cronomicon-secretfiles-")
 	if err != nil {
 		return nil, cleanup, fmt.Errorf("create secret-file dir: %w", err)
 	}

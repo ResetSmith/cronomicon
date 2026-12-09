@@ -332,6 +332,9 @@ type bindingsBody struct {
 		Kind string `json:"kind"`
 		Name string `json:"name"`
 		As   string `json:"as"`
+		// Delivery "file" (2.5.7 RK-12): a secret delivered as a 0600 file on
+		// the runner. Ansible and Terraform only; absent or "env" is a value.
+		Delivery string `json:"delivery"`
 	} `json:"bindings"`
 }
 
@@ -343,9 +346,30 @@ func decodeBindings(w http.ResponseWriter, r *http.Request) ([]runref.Binding, b
 	}
 	out := make([]runref.Binding, 0, len(body.Bindings))
 	for _, b := range body.Bindings {
-		out = append(out, runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As)})
+		file, ok := runref.ParseDelivery(b.Delivery)
+		if !ok {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_binding", "delivery must be env or file")
+			return nil, false
+		}
+		out = append(out, runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As), File: file})
 	}
 	return out, true
+}
+
+// refuseFileOnShell answers 422 when a shell job's or script's binding set
+// asks for a secret file (2.5.7 RK-12, question 232): the file is written on
+// the runner, and a shell script runs on its target.
+func refuseFileOnShell(w http.ResponseWriter, runType string, in []runref.Binding) bool {
+	if !execspec.SupportedRunType(runType) {
+		return false
+	}
+	for _, b := range in {
+		if b.File {
+			httpx.Fail(w, http.StatusUnprocessableEntity, runref.CodeFileDeliveryLocalOnly, runref.FileDeliveryRefusal(b))
+			return true
+		}
+	}
+	return false
 }
 
 // writeBindings maps ReplaceBindings' validation errors (*envref.Error → 422),
@@ -457,6 +481,9 @@ func (s *Server) putJobBindings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if refuseFileOnShell(w, jr.Type, in) {
+		return
+	}
 	// R2F-1 — the owner is the job's IDENTITY, not its name: this full replace
 	// deletes the owner's rows first, and keyed by name it would take a same-named
 	// sibling department's bindings with it.
@@ -509,6 +536,14 @@ func (s *Server) putScriptBindings(w http.ResponseWriter, r *http.Request) {
 	}
 	in, ok := decodeBindings(w, r)
 	if !ok {
+		return
+	}
+	var scriptType string
+	if err := s.db.QueryRowContext(r.Context(), `SELECT run_type FROM scripts WHERE uid = ?`, uid).Scan(&scriptType); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if refuseFileOnShell(w, scriptType, in) {
 		return
 	}
 	s.writeBindings(w, r, runref.Owner{Kind: "script", Name: name, UID: uid}, in, actor.Email, "Scripts", name)

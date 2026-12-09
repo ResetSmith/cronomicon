@@ -94,6 +94,17 @@ func (s *settingsStore) masks(runType string) bool {
 	return slices.Contains(s.vals.CapabilityMask, runType)
 }
 
+// localKeysAllowed is "Allow keys kept on this runner" (2.5.7 RK-11): true
+// unless the server has said false (question 230: allowed by default).
+func (s *settingsStore) localKeysAllowed() bool {
+	if s == nil {
+		return true
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.vals.LocalKeys == nil || *s.vals.LocalKeys
+}
+
 // effectiveConfig returns base with the managed sandbox/checkout overrides
 // layered on — a per-run snapshot, so the executor's existing lock-free reads
 // of the returned value are race-free (the value doesn't change mid-run).
@@ -118,6 +129,9 @@ func (s *settingsStore) effectiveConfig(base Config) Config {
 	}
 	if v.CheckoutRepos != nil {
 		base.CheckoutRepos = *v.CheckoutRepos
+	}
+	if v.LocalKeys != nil && !*v.LocalKeys {
+		base = withoutLocalKeys(base)
 	}
 	return base
 }

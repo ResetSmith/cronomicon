@@ -549,6 +549,18 @@ func (s *Server) mountRunners(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/runners/{id}/known-hosts",
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleUploadKnownHosts)))
 
+	// ── Connection tests (2.5.7 RK-8) ─────────────────────────────────────
+	// A person who manages the runner asks for one and reads it; the agent
+	// fetches its material once and answers, with its own key.
+	mux.Handle("POST /api/v1/runners/{id}/connection-tests",
+		s.requirePerm("configureApp", permConfigureApp)(s.requireRunnerAgency("id", s.agentOnly("id", http.HandlerFunc(svc.HandleRequestConnectionTest)))))
+	mux.Handle("GET /api/v1/runners/{id}/connection-tests/{testId}",
+		s.requirePerm("configureApp", permConfigureApp)(s.requireRunnerAgency("id", http.HandlerFunc(svc.HandleGetConnectionTest))))
+	mux.Handle("GET /api/v1/runners/{id}/connection-tests/{testId}/material",
+		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestMaterial)))
+	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/result",
+		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestResult)))
+
 	// ── Runner: id-preserving re-declare (protocol v4) ────────────────────
 	// Authenticated by the runner's own crn_run_* key (never a registration
 	// token — D6); ownership guard inside the handler, like poll.

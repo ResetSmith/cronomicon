@@ -97,14 +97,15 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 			SELECT 1 FROM runners rn
 			 WHERE rn.kind = 'server' AND rn.status <> 'online'
 			   AND ? IN `+lcaps+`
-			   AND NOT EXISTS (SELECT 1 FROM json_each(?) je WHERE je.value NOT IN `+lcaps+`)
+			   AND NOT EXISTS (SELECT 1 FROM json_each(?) je WHERE je.value NOT IN `+lcaps+` AND `+RequirementCountsSQL("je.value")+`)
 			   AND EXISTS (SELECT 1 FROM runner_agencies ra JOIN agencies a ON a.id = ra.agency_id
 			                WHERE ra.runner_id = rn.id AND ra.agency_id = rn.owner_agency AND a.name IN (SELECT value FROM json_each(?)))
 			   AND (NOT EXISTS (SELECT 1 FROM scope_runners sr JOIN scopes sc ON sc.id = sr.scope_id WHERE sc.name = ? AND sc.owner_agency = ?)
 			        OR EXISTS (SELECT 1 FROM scope_runners sr JOIN scopes sc ON sc.id = sr.scope_id
 			                    WHERE sc.name = ? AND sc.owner_agency = ? AND sr.runner_id = rn.id))
+			   AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND `+DeliveryRuleSQL("dr", "rn.id", injectionGateArmed.Load())+`)
 			   AND ? = 0)`,
-		runType.String, reqJSON, ag, scope.String, scopeOwner, scope.String, scopeOwner, bindsKey).Scan(&localOff); err != nil {
+		runType.String, reqJSON, ag, scope.String, scopeOwner, scope.String, scopeOwner, runID, bindsKey).Scan(&localOff); err != nil {
 		return "", err
 	}
 	if localOff {
@@ -231,6 +232,34 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 		return "this run carries credentials, and no eligible runner is flagged for secret injection", nil
 	}
 
+	// 2.5.7 RK-6: every restricted SSH key the run names is assigned to the
+	// runner (with the kill switch off, asked of the local runner only).
+	armed := injectionGateArmed.Load()
+	assignPart := DeliveryRuleSQL("dr", "rn.id", false)
+	if armed {
+		assignPart = AssignmentRuleSQL("dr", "rn.id")
+	}
+	assignClause := injectionClause + ` AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND ` + assignPart + `)`
+	assignArgs := append(append([]any{}, injectionArgs...), runID)
+	n, err = count(assignClause, assignArgs...)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return unassignedKeysReason(ctx, database, runID)
+	}
+	// 2.5.7 RK-10: the run's files go to memory-backed storage when its agency
+	// or the installation refuses disk.
+	deliveryClause := injectionClause + ` AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND ` + DeliveryRuleSQL("dr", "rn.id", armed) + `)`
+	deliveryArgs := append(append([]any{}, injectionArgs...), runID)
+	n, err = count(deliveryClause, deliveryArgs...)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return ReasonStorageRefused, nil
+	}
+
 	// 5. Requirement tokens — whatever is left. Named individually, because
 	// "requirements unmet" sends an operator to read JSON.
 	var requires []string
@@ -239,8 +268,11 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	}
 	var missing []string
 	for _, tok := range requires {
-		n, err = count(injectionClause+` AND ? IN `+caps,
-			append(append([]any{}, injectionArgs...), tok)...)
+		if !RequirementCounts(tok) {
+			continue // retired (RK-21): asked of nobody
+		}
+		n, err = count(deliveryClause+` AND ? IN `+caps,
+			append(append([]any{}, deliveryArgs...), tok)...)
 		if err != nil {
 			return "", err
 		}
@@ -266,6 +298,51 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	// plainly rather than guessing.
 	return "no single online runner satisfies all of this run's requirements", nil
 }
+
+// unassignedKeysReason names the restricted keys the run names and the runners
+// each is assigned to (RK-17): selected by the claim's own fragments
+// (keyCandidateSQL, the one-row rule of keyMissingSQL), not re-derived.
+func unassignedKeysReason(ctx context.Context, database *sql.DB, runID string) (string, error) {
+	rows, err := database.QueryContext(ctx, `
+		SELECT kc.label,
+		       COALESCE((SELECT group_concat(COALESCE(rn.name, rk.runner_name), ', ')
+		                   FROM runner_keys rk LEFT JOIN runners rn ON rn.id = rk.runner_id
+		                  WHERE rk.credential_id = kc.id), '')
+		  FROM runs r JOIN ssh_credentials kc
+		 WHERE r.id = ? AND kc.runner_restricted = 1
+		   AND kc.label IN (`+runBindingNamesSQL("ab", "r", "ab.ref_kind = 'key'")+`
+		                    UNION SELECT json_extract(ar.value, '$.name') FROM `+runReferencesSQL("r")+` ar WHERE json_extract(ar.value, '$.kind') = 'key'
+		                    UNION SELECT r.ssh_credential WHERE COALESCE(r.ssh_credential, '') <> '')
+		   AND `+keyCandidateSQL("kc", "r")+`
+		   AND (SELECT COUNT(*) FROM ssh_credentials k2 WHERE k2.label = kc.label AND `+keyCandidateSQL("k2", "r")+`) = 1
+		 ORDER BY kc.label`, runID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var parts []string
+	for rows.Next() {
+		var label, holders string
+		if err := rows.Scan(&label, &holders); err != nil {
+			return "", err
+		}
+		if holders == "" {
+			parts = append(parts, label+" (assigned to no runner)")
+		} else {
+			parts = append(parts, label+" (assigned to "+holders+")")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return "this run hands over the SSH key " + strings.Join(parts, "; ") +
+		", which is restricted to the runners it is assigned to, and none of them can take this run — " +
+		"assign the key to a runner that serves the scope (Env Vars → SSH Keys)", nil
+}
+
+// ReasonStorageRefused is RK-10's gate, as a sentence.
+const ReasonStorageRefused = "this run writes key or secret files on its runner, its agency (or the installation) " +
+	"refuses runners without memory-backed storage, and no runner that could take it reports any"
 
 // The three reasons 2.3.0 added with the local runner. Sentences, shown
 // verbatim (there is no token-to-text map on the frontend).

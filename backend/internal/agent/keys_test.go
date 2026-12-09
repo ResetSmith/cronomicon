@@ -15,7 +15,7 @@ func TestMaterializeKeys(t *testing.T) {
 		{Name: "deploy_key", Reference: "CRONOMICON_KEY_deploy_key", Material: "PEM-DEPLOY"},
 		{Name: "backup_key", Reference: "CRONOMICON_KEY_backup_key", Material: "PEM-BACKUP"},
 	}
-	keyMap, keyEnv, cleanup, err := materializeKeys(keys)
+	keyMap, keyEnv, cleanup, err := materializeKeys(keys, false)
 	if err != nil {
 		t.Fatalf("materializeKeys: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestMaterializeKeysNormalizesLineEndings(t *testing.T) {
 	} {
 		keyMap, _, cleanup, err := materializeKeys([]runnerproto.ManifestKey{
 			{Name: "k", Reference: "CRONOMICON_KEY_k", Material: material},
-		})
+		}, false)
 		if err != nil {
 			t.Fatalf("%s: materializeKeys: %v", name, err)
 		}
@@ -75,7 +75,7 @@ func TestMaterializeKeysNormalizesLineEndings(t *testing.T) {
 
 // TestMaterializeKeysEmpty: no delivered keys ⇒ nil maps and a safe no-op cleanup.
 func TestMaterializeKeysEmpty(t *testing.T) {
-	keyMap, keyEnv, cleanup, err := materializeKeys(nil)
+	keyMap, keyEnv, cleanup, err := materializeKeys(nil, false)
 	if err != nil || keyMap != nil || keyEnv != nil {
 		t.Fatalf("empty materializeKeys = %v, %v, err=%v", keyMap, keyEnv, err)
 	}

@@ -53,7 +53,7 @@ func resolveUniqueJobUID(ctx context.Context, database *sql.DB, name, source str
 // by the query. The derived Reference is populated on each row. Never nil.
 func ListBindings(ctx context.Context, database *sql.DB, owner Owner) ([]Binding, error) {
 	rows, err := database.QueryContext(ctx,
-		`SELECT ref_kind, ref_name, COALESCE(alias,'') FROM reference_bindings
+		`SELECT ref_kind, ref_name, COALESCE(alias,''), delivery FROM reference_bindings
 		 WHERE `+ownerMatch+`
 		 ORDER BY ref_kind, ref_name, alias`,
 		ownerArgs(owner)...)
@@ -63,14 +63,14 @@ func ListBindings(ctx context.Context, database *sql.DB, owner Owner) ([]Binding
 	defer rows.Close()
 	out := []Binding{}
 	for rows.Next() {
-		var k, n, a string
-		if err := rows.Scan(&k, &n, &a); err != nil {
+		var k, n, a, delivery string
+		if err := rows.Scan(&k, &n, &a, &delivery); err != nil {
 			return nil, err
 		}
 		// Reference stays the row's OWN derived form — the binding's identity, which
 		// is what the authoring surfaces label the chip with. The aliased destination
 		// is InjectReference(), derived at the injection seam, never stored.
-		b := Binding{Kind: Kind(k), Name: n, As: a}
+		b := Binding{Kind: Kind(k), Name: n, As: a, File: delivery == DeliveryFile}
 		b.Reference = b.Kind.Reference(n)
 		out = append(out, b)
 	}
@@ -185,10 +185,10 @@ func ReplaceBindings(ctx context.Context, database *sql.DB, owner Owner, binding
 			// 1290). See ownerUID above for where it comes from and why the
 			// caller's beats a subquery's.
 			`INSERT INTO reference_bindings
-			   (owner_kind, owner_source, owner_name, ref_kind, ref_name, alias, created_by, created_at, owner_uid)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
+			   (owner_kind, owner_source, owner_name, ref_kind, ref_name, alias, created_by, created_at, owner_uid, delivery)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?)`,
 			owner.Kind, owner.Source, owner.Name, string(b.Kind), b.Name, b.As, actor, now,
-			ownerUID); err != nil {
+			ownerUID, b.Delivery()); err != nil {
 			return fmt.Errorf("insert binding: %w", err)
 		}
 	}
