@@ -53,11 +53,16 @@ const runCertificateGrace = 2 * time.Minute
 // notHandedOut begins the revoked_by of a certificate signed and then not
 // handed out (its grant or its run went while it was signed): it is not
 // evidence that a run had a certificate (the review of SC3e, finding 2).
-const notHandedOut = "system: not handed out "
+const notHandedOut = settings.SSHNotHandedOut
 
 // testHookAfterRunCertificateSigned runs between the signature and the
 // re-check, in tests only.
 var testHookAfterRunCertificateSigned func()
+
+// testHookBeforeRunCertificateSigned runs between the route's own key-type
+// check and the signature: what a test changes there happens after the route
+// judged the request (the review of 2.5.8, item 8).
+var testHookBeforeRunCertificateSigned func()
 
 // runCertificateNoJob is the key id's last field for a run that records no
 // job uid (a run from before R2 still running is not possible, but the key id
@@ -234,6 +239,9 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 
 	var runnerName string
 	_ = s.db.QueryRowContext(ctx, `SELECT name FROM runners WHERE id = ?`, callerRunnerID).Scan(&runnerName)
+	if testHookBeforeRunCertificateSigned != nil {
+		testHookBeforeRunCertificateSigned()
+	}
 	cert, _, err := settings.IssueSSHCertificate(ctx, s.db, s.cfg, agency, "active", sshca.Request{
 		PublicKey:       pub,
 		KeyID:           keyID,
@@ -245,6 +253,18 @@ func (s *Service) HandleRunCertificate(w http.ResponseWriter, r *http.Request) {
 		Purpose: purpose, TraceID: traceID, RunnerID: callerRunnerID, RunnerName: runnerName,
 		JobUID: jobUID.String, JobName: jobName, ScopeID: scopeID, ScopeName: scopeName,
 	})
+	if errors.Is(err, settings.ErrSSHIssuanceRevokedMeanwhile) {
+		// Another stamp revoked it while it was signed: the run ended (a
+		// deregister), or the grant went. Said as the route's own re-check
+		// below says each (the review of SC7f, finding 2).
+		var running bool
+		if rerr := s.db.QueryRowContext(ctx, `SELECT COUNT(*) > 0 FROM runs WHERE id = ? AND status = 'running' AND runner_id = ?`,
+			traceID, callerRunnerID).Scan(&running); rerr == nil && !running {
+			httpx.Fail(w, http.StatusConflict, "run_not_running",
+				"the run ended, or its runner was deregistered, while the certificate was signed; it is revoked")
+			return
+		}
+	}
 	if err != nil {
 		s.failRunCertificate(w, traceID, err)
 		return
@@ -350,10 +370,22 @@ func (s *Service) runTimeoutSeconds(ctx context.Context, jobUID, jobSource, jobN
 // failRunCertificate answers a signature that did not happen. The agent ends
 // what needs the certificate with the answer in its log.
 func (s *Service) failRunCertificate(w http.ResponseWriter, traceID string, err error) {
+	var wrongType *settings.ErrWrongSSHKeyType
 	switch {
 	case errors.Is(err, settings.ErrSSHCertificatesOff):
 		// The installation's stop for signing ("Answers" row 28).
 		httpx.Fail(w, http.StatusConflict, "ssh_certificates_off", err.Error())
+	case errors.As(err, &wrongType):
+		// The slot's CA changed type between the route's check and the
+		// signature (the review of 2.5.8, item 8): the agent makes a key of
+		// this type and asks again.
+		httpx.JSON(w, http.StatusUnprocessableEntity, runnerproto.WrongKeyTypeResponse{
+			Code: "wrong_key_type", Message: err.Error(), KeyType: wrongType.Wanted,
+		})
+	case errors.Is(err, settings.ErrSSHCARetiredDuringSigning):
+		httpx.Fail(w, http.StatusConflict, "ssh_ca_retired", err.Error())
+	case errors.Is(err, settings.ErrSSHIssuanceRevokedMeanwhile):
+		httpx.Fail(w, http.StatusForbidden, "no_certificate_grant", err.Error())
 	case errors.Is(err, settings.ErrNoSSHIssuer):
 		httpx.Fail(w, http.StatusConflict, "no_ssh_issuer",
 			"the scope's agency has no SSH certificate issuer, so nothing can sign this run's certificate")

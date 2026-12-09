@@ -358,11 +358,18 @@ func TrustedUserCAKeysFile(ctx context.Context, database *sql.DB, agency string)
 // RevokedSSHKeysFile lists the public keys of the agency's revoked
 // certificates that have not expired, one per line, the form sshd's
 // RevokedKeys reads (SC-15). Distributing it is a job the agency runs.
+//
+// A certificate revoked as not handed out (SSHNotHandedOut) is left out: it
+// never left the server, and its key is the run's per-run key, which a
+// certificate the run does hold may carry, so listing it would cut that one
+// off (the review of 2.5.8, item 9, brought into SC7f by its review, finding
+// 5: a renewal signed while certificates were turned off).
 func RevokedSSHKeysFile(ctx context.Context, database *sql.DB, agency string) (string, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	rows, err := database.QueryContext(ctx, `
 		SELECT DISTINCT public_key FROM ssh_cert_issuances
-		 WHERE agency_id = ? AND revoked_at IS NOT NULL AND valid_before > ? ORDER BY public_key`, agency, now)
+		 WHERE agency_id = ? AND revoked_at IS NOT NULL AND valid_before > ?
+		   AND COALESCE(revoked_by, '') NOT LIKE ? || '%' ORDER BY public_key`, agency, now, SSHNotHandedOut)
 	if err != nil {
 		return "", err
 	}

@@ -122,7 +122,30 @@ func ListRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string
 // certificates it covered revoked (SC-15), except those a grant the runner
 // keeps still covers. The caller has authorized the change on the runner's
 // owner.
+//
+// A route calls SetRunnerCertGrantsOwnedBy, with the owner it authorized the
+// caller on; this form judges no owner, for callers with none to compare.
 func SetRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string, want []CertGrantInput, actor string) (*CertGrantsChange, error) {
+	return setRunnerCertGrants(ctx, database, runnerID, "", want, actor)
+}
+
+// ErrRunnerOwnerChanged: 409 runner_owner_changed. The runner's owner is not
+// the one the caller was authorized on: it changed between the route's gate
+// and the write (the review of 2.5.8, item 13), and a grant on every scope of
+// "the agency" would otherwise land on the new owner's scopes.
+var ErrRunnerOwnerChanged = errors.New("the runner was given to another agency while its grants were being saved: reload and try again")
+
+// SetRunnerCertGrantsOwnedBy is SetRunnerCertGrants for a route: the runner's
+// owner, read in the transaction that writes, must still be expectedOwner
+// (the agency the caller was authorized on), else ErrRunnerOwnerChanged.
+func SetRunnerCertGrantsOwnedBy(ctx context.Context, database *sql.DB, runnerID, expectedOwner string, want []CertGrantInput, actor string) (*CertGrantsChange, error) {
+	if expectedOwner == "" {
+		return nil, ErrRunnerOwnerChanged // fails closed: no owner to hold it to
+	}
+	return setRunnerCertGrants(ctx, database, runnerID, expectedOwner, want, actor)
+}
+
+func setRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID, expectedOwner string, want []CertGrantInput, actor string) (*CertGrantsChange, error) {
 	seen := map[CertGrantInput]bool{}
 	for _, g := range want {
 		if err := ValidLoginName(g.Principal); err != nil {
@@ -144,6 +167,9 @@ func SetRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID string,
 	}
 	if f.kind == "server" {
 		return nil, ErrLocalRunnerNoCertificates
+	}
+	if expectedOwner != "" && f.owner != expectedOwner {
+		return nil, ErrRunnerOwnerChanged
 	}
 	if f.owner == "" || f.owner == agencyid.Global {
 		return nil, fmt.Errorf("%w: the built-in agency runs nothing; give the runner to an agency first", ErrValidation)
@@ -377,7 +403,17 @@ func RunnerCertSourceAddresses(ctx context.Context, q rowQuerier, runnerID strin
 		return nil, err
 	}
 	out := []string{}
-	_ = json.Unmarshal([]byte(raw), &out)
+	if strings.TrimSpace(raw) == "" {
+		return out, nil
+	}
+	// Fails closed (the review of 2.5.8, item 10): a list that cannot be read
+	// is not "none", which would sign with no source-address at all.
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("the runner's certificate source addresses cannot be read: %w", err)
+	}
+	if out == nil { // JSON null: not a list, so not "none" either
+		return nil, errors.New("the runner's certificate source addresses cannot be read: not a list")
+	}
 	return out, nil
 }
 

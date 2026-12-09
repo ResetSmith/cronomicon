@@ -426,8 +426,8 @@ function StoreForm({
         </label>
       </div>
       <Para tone="muted">
-        Test signing asks for a certificate for this login, for the agency's maximum validity, as a shell run and as an Ansible
-        run would, and throws both away. Name a login the role allows and the agency uses on every host; raising the maximum
+        Test signing asks for a certificate for this login, for the agency's maximum validity, as a shell run, as an Ansible
+        run and as a runner with source addresses would, and throws all three away. Name a login the role allows and the agency uses on every host; raising the maximum
         later tests each Vault / OpenBao slot again with a login.
       </Para>
       {test && (
@@ -801,7 +801,7 @@ function EmergencyRetireDialog({
   const scopes = useGet<Scope[]>(() => api.GET("/scopes"), []);
   const certScopes = (Array.isArray(scopes.data) ? scopes.data : [])
     .filter((s) => s.sshAuth === "certificate" && s.agencies?.[0]?.id === agency)
-    .map((s) => s.name ?? s.scope ?? "");
+    .map((s) => s.scope ?? "");
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

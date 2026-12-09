@@ -74,7 +74,23 @@ func (s *Server) handlePutCertGrants(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "the body names `grants` (an empty list removes every grant)")
 		return
 	}
-	ch, err := settings.SetRunnerCertGrants(r.Context(), s.db, runnerID, *in.Grants, id.Email)
+	// The owner the caller is authorized on, read here and held to in the
+	// write's transaction (the review of 2.5.8, item 13): the gate read it
+	// before this handler, and a change of owner since must not carry the
+	// grants to the new agency's scopes.
+	owner, found, err := s.runnerOwner(r.Context(), runnerID)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "runner not found")
+		return
+	}
+	if !s.requireRunnerOwnedBy(w, r, id, owner) {
+		return
+	}
+	ch, err := settings.SetRunnerCertGrantsOwnedBy(r.Context(), s.db, runnerID, owner, *in.Grants, id.Email)
 	if err != nil {
 		s.failCertGrants(w, err)
 		return
@@ -103,6 +119,8 @@ func (s *Server) failCertGrants(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, settings.ErrRunnerNotFound):
 		httpx.Fail(w, http.StatusNotFound, "not_found", "runner not found")
+	case errors.Is(err, settings.ErrRunnerOwnerChanged):
+		httpx.Fail(w, http.StatusConflict, "runner_owner_changed", err.Error())
 	case errors.Is(err, settings.ErrValidation):
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 	default:

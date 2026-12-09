@@ -34,4 +34,15 @@ describe("GeneralSection", () => {
     expect(path).toBe("/settings/general");
     expect(init.body.sshCertificatesEnabled).toBe(true);
   });
+
+  it("says how many waiting setup runs turning certificates off cancelled (Answers row 32)", async () => {
+    GET.mockResolvedValue({ data: { appName: "C", timezone: "UTC", maxConcurrent: 4, sshCertificatesEnabled: true } });
+    PUT.mockResolvedValueOnce({ data: { sshCertificatesEnabled: false, cancelledSetupRuns: 2 } as object, error: undefined });
+    render(<GeneralSection canWrite />);
+    const box = (await screen.findByLabelText("Allow SSH certificates")) as HTMLInputElement;
+    expect(screen.getByText(/cancels the scopes' setup runs still waiting/)).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(await screen.findByText(/2 setup runs waiting to log in with a certificate were cancelled/)).toBeTruthy();
+  });
 });

@@ -2719,7 +2719,13 @@ paths:
         `no_ssh_issuer`; SSH certificates off for the installation 409
         `ssh_certificates_off`; an issuer that does not sign 502
         `issuer_failed`. A certificate signed while its grant was removed, or
-        its run ended, is revoked and not returned (403 / 409).
+        its run ended, is revoked and not returned (403 / 409); so is one
+        whose CA was retired in an emergency while it was signed (409
+        `ssh_ca_retired`) or signed while certificates were turned off (409
+        `ssh_certificates_off`). A CA of another type made active between the
+        route's check and the signature is 422 `wrong_key_type` too. A run
+        whose agency was renamed after it started keeps its renewals (its
+        agency is found by its stamped owner).
         The certificate lasts to the run's timeout, capped by the agency's
         maximum validity; it names the run in its key id
         (`crn:<trace>:<runner>:<job uid>`) and is recorded in the issuance
@@ -2815,7 +2821,13 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Run is not a claimed, running runner run.
+          description: |
+            Run is not a claimed, running runner run; or it may not go ahead
+            as its row now stands (the agent ends it as failed, with the
+            reason in its log): `repo_scope_mismatch`, `script_gone`,
+            `no_checkout_sha`, and for a setup run started to log in with a
+            certificate whose scope has since switched to keys,
+            `setup_run_scope_switched` (v2.5.8).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4482,7 +4494,11 @@ paths:
         key the scope's agency may use; Manage Env Vars on its agency; 422
         `key_not_assigned` for a key restricted to no runner); on a
         `certificate` scope, `login` alone, which a runner's grant must cover
-        (422 `login_not_granted`). `becomeSecret` names how it becomes root
+        (422 `login_not_granted`). A run that logs in with a certificate
+        (every action on a certificate scope but `prepare_new`) is refused
+        while the installation has SSH certificates off (409
+        `ssh_certificates_off`), and turning them off cancels those still
+        waiting. `becomeSecret` names how it becomes root
         (question 258; none means the login is root or has passwordless
         sudo; 409 `secret_injection_off` while injection is off).
 
@@ -4493,8 +4509,10 @@ paths:
         409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
         409 `setup_run_busy` (one at a time per scope); 422
         `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
-        agency that runs Ansible may serve the scope); 409 `gate_calendar`
-        (a freeze); for `retire`, 409 `hosts_not_ready` and
+        agency that runs Ansible may serve the scope); the gate's refusals
+        with the job route's codes: 409 `suppressed_by_calendar` (a freeze),
+        `concurrency_cap` (the installation's or the agency's cap) and
+        `run_refused` (any other); for `retire`, 409 `hosts_not_ready` and
         `break_glass_not_present` (every host ready, the break-glass key
         present on each), and `retireKeys` (stored keys, never the
         break-glass key). Hosts behind a bastion are skipped, and Retire
@@ -4565,7 +4583,14 @@ paths:
         `refused:<login>` (each file or directory the setup would not read or
         edit for the login, with why and where: `unsafe_path: /opt/app/users`;
         a Retire run replaces these and leaves the others).
-        Also the scope's break-glass key and the keys it retired.
+        Also the scope's break-glass key and the keys it retired. With no CA
+        in the slot (an emergency retirement of the agency's only CA) the
+        hosts are still listed, with their readings and notes, each
+        `not_tested`, and no `caFingerprint` or `allReady`: the panel names the
+        hosts that still trust the retired CA from them. `certificatesOff` is
+        the installation's switch (SSH certificates off), which an agency's
+        administrator cannot read from the settings: the setup runs that log
+        in with a certificate are refused while it is true.
         `configureApp` on the scope's agency.
       parameters:
         - { name: scopeId, in: path, required: true, schema: { type: string } }
@@ -4598,8 +4623,10 @@ paths:
         (with `hosts`, each with its state) until every host's latest
         certificate connection test showed it ready for the agency's active
         CA (v2.5.8 SC-19; a host in FIPS mode is not ready for an ed25519 CA).
-        Switching back to `key` is allowed at any time, and clears the scope's
-        list of retired keys. A certificate scope is not moved to another
+        Switching back to `key` asks nothing of the hosts, and clears the
+        scope's list of retired keys. Neither switch is made while the scope
+        has a setup run waiting or running (409 `setup_run_busy`, said before
+        the switch's other refusals): cancel it or let it finish. A certificate scope is not moved to another
         agency (409 `certificate_scope_fixed`), and is not renamed or deleted
         while runs wait under its name (409 `scope_bound_busy`). Logged as
         `ssh-auth`.
@@ -6799,12 +6826,28 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/GeneralSettings' }
+      description: |
+        A global administrator's (`configureApp` on every agency). Turning
+        `sshCertificatesEnabled` from on to off also cancels every setup run
+        still waiting for a runner that would log in with a certificate (v2.5.8,
+        the review of 2.5.8): each is stopped as a person's stop of a queued
+        run is, by the caller, with its reason. The answer then carries
+        `cancelledSetupRuns` (how many; absent when the save did not turn
+        certificates off). Runs already running, job runs and Prepare new hosts
+        (which logs in with a key) are left alone.
       responses:
         '200':
           description: Updated (Change Log entry written).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/GeneralSettings' }
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/GeneralSettings' }
+                  - type: object
+                    properties:
+                      cancelledSetupRuns:
+                        type: integer
+                        description: Setup runs this save cancelled by turning SSH certificates off.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
@@ -8135,7 +8178,10 @@ paths:
         built-in agency take none (422). **Removing a grant is the revoke**
         (SC-15): the runner's unexpired certificates it covered are stamped
         revoked in the ledger, unless a grant it keeps still covers them;
-        `revoked` counts them. Logged as `certificate grants`. CSRF required.
+        `revoked` counts them. The write is held to the owner the caller was
+        authorized on: a runner given to another agency meanwhile is 409
+        `runner_owner_changed`, nothing written. Logged as `certificate
+        grants`. CSRF required.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/csrf' }
@@ -8159,6 +8205,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
   /runners/{id}/cert-source-addresses:
     put:

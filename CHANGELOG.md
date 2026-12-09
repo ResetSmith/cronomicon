@@ -111,7 +111,10 @@ the scopes on keys, before going back.
   the ticked keys' lines from every file `sshd` reads for each login and reads
   them back ("retired as far as the files show"), then revokes each key
   unless a job or host record of another scope, or any bastion, still uses it,
-  or a host did not read it gone. That is route A; route B is the agency's own
+  or a host did not read it gone. A scope is not switched between keys and
+  certificates while it has a setup run waiting or running (`409
+  setup_run_busy`). A setup run's gate refusals use the codes a job's Run
+  answers (`suppressed_by_calendar`, `concurrency_cap`, `run_refused`). That is route A; route B is the agency's own
   configuration management, and route C its baked images, which need only the
   published files and the playbook.
 - **Readiness.** A scope's hosts are each tested with a certificate (the
@@ -123,7 +126,11 @@ the scopes on keys, before going back.
   installed by Prepare hosts and never removed by Retire.
 - **The installation's switch** `sshCertificatesEnabled` is also its stop for
   signing: off, nothing is signed for anyone to use and certificate runs wait,
-  saying why. Certificates already signed last until they expire.
+  saying why. A scope's setup run that logs in with a certificate is refused
+  when started while it is off (`409 ssh_certificates_off`), and turning it
+  off cancels those still waiting (the save says how many); Prepare new hosts,
+  which logs in with a key, is not stopped. Certificates already signed last
+  until they expire.
 - **Notices:** `agency_ssh_issuer_failing`, `ssh_ca_in_plain_backups`,
   `cert_source_address_unset`, `key_binding_unused`, `bastion_in_use`,
   `retired_key_present`, `revoked_keys_not_applied`.

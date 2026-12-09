@@ -190,10 +190,15 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 		s.log.Error("setup run: its scope's agency", "trace_id", traceID, "error", err)
 		return
 	}
-	var scopeID string
-	if err := s.db.QueryRowContext(ctx, `SELECT id FROM scopes WHERE name = ? AND owner_agency = ?`, scope.String, owner).Scan(&scopeID); err != nil {
+	var scopeID, sshAuth string
+	if err := s.db.QueryRowContext(ctx, `SELECT id, ssh_auth FROM scopes WHERE name = ? AND owner_agency = ?`, scope.String, owner).Scan(&scopeID, &sshAuth); err != nil {
 		return // the scope went meanwhile
 	}
+	// Retire's keys are recorded and revoked only while the scope still logs
+	// in with certificates (the review of 2.5.8, item 1): on a scope switched
+	// back to keys they are the keys its jobs use again, and the switch has
+	// cleared its retired keys ("Answers" row 21).
+	stillCertificate := sshAuth == settings.SSHAuthCertificate
 	succeeded := status == "success"
 	// The hosts the run was given (always written by the route): findings for
 	// any other host are not taken.
@@ -226,12 +231,15 @@ func (s *Service) afterSetupRun(ctx context.Context, traceID, status string) {
 	env := SetupEnvelopeOf(override.String)
 	retired := make([]settings.RetiredKeyIn, 0, len(env.RetireKeys))
 	for _, k := range env.RetireKeys {
+		if !stillCertificate {
+			break
+		}
 		retired = append(retired, settings.RetiredKeyIn{Fingerprint: k.Fingerprint, PublicKey: k.Line, CredentialID: k.CredentialID, CredentialLabel: k.CredentialLabel})
 	}
 	if err := settings.RecordSetupFindings(ctx, s.db, scopeID, traceID, action.String, succeeded, results, retired, triggeredBy.String); err != nil {
 		s.log.Error("setup run: record its findings", "trace_id", traceID, "error", err)
 	}
-	if action.String == sshsetup.ActionRetire && succeeded {
+	if action.String == sshsetup.ActionRetire && succeeded && stillCertificate {
 		for _, k := range env.RetireKeys {
 			if k.CredentialID == "" || !goneEverywhere(results, limited.Hosts, k.Fingerprint) {
 				continue // still on a host, or a host said nothing: not revoked

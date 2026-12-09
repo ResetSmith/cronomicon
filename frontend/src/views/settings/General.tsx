@@ -3,7 +3,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { InlineLoading } from "../../components/ui";
+import { InlineLoading, Toast } from "../../components/ui";
 import { setAppZone } from "../../utils/datetime";
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, ReadOnlyFields, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
@@ -41,6 +41,9 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  // Turning SSH certificates off cancels the certificate setup runs still
+  // waiting ("Answers" row 32): the save's answer says how many.
+  const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (data) setForm(data);
@@ -60,11 +63,20 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
     if (!form) return;
     setSaving(true);
     setSaveErr(null);
-    const { error: putErr } = await api.PUT("/settings/general", { params: { header: csrfHeader }, body: form });
+    const { data: putData, error: putErr } = await api.PUT("/settings/general", { params: { header: csrfHeader }, body: form });
     setSaving(false);
     if (putErr) {
       setSaveErr(errMsg(putErr));
     } else {
+      const cancelled = (putData as { cancelledSetupRuns?: number } | undefined)?.cancelledSetupRuns;
+      if (typeof cancelled === "number") {
+        setToast(
+          cancelled === 0
+            ? "SSH certificates are off: no setup run was waiting for them."
+            : `SSH certificates are off: ${cancelled} setup run${cancelled === 1 ? "" : "s"} waiting to log in with a certificate ${cancelled === 1 ? "was" : "were"} cancelled.`,
+        );
+        setTimeout(() => setToast(null), 6000);
+      }
       setSaved(true);
       setTimeout(() => setSaved(false), 2200);
       setBump((b) => b + 1);
@@ -87,6 +99,7 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
         {loading && <InlineLoading />}
         {error && <div style={{ color: c.danger }}>Error: {error}</div>}
         {saveErr && <div style={{ color: c.danger, marginBottom: 10, fontSize: c.fontSm }}>Save failed: {saveErr}</div>}
+        <Toast message={toast} />
         {!loading && !error && form && (
           <ReadOnlyFields readOnly={!canWrite}>
           <div style={{ fontSize: c.fontSm }}>
@@ -166,7 +179,7 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
                 certificates, and its stop for signing. */}
             <SettingRow
               label="SSH certificates"
-              hint="On, agencies may make a certificate authority and move scopes to certificates. Off stops all signing: no certificate is signed for any run, renewal or connection test, runs of certificate scopes wait and say why, and nothing falls back to a key. Certificates already signed last until they expire."
+              hint="On, agencies may make a certificate authority and move scopes to certificates. Off stops all signing: no certificate is signed for any run, renewal or connection test, runs of certificate scopes wait and say why, and nothing falls back to a key. Turning it off also cancels the scopes' setup runs still waiting to log in with a certificate, and refuses new ones (Prepare new hosts, which logs in with a key, is not stopped). Certificates already signed last until they expire."
             >
               <input
                 type="checkbox"

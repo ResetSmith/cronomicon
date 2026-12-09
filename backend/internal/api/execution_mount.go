@@ -2376,6 +2376,10 @@ type runStop struct {
 	Actor, Disposition             string
 	// Why, when set, is the change-log line's reason instead of the plain stop.
 	Why string
+	// OnlyQueued stops the run only while no runner has taken it: a caller
+	// that judged "waiting" must not stop a run claimed since (the
+	// cancellation when certificates are turned off).
+	OnlyQueued bool
 }
 
 // stopRun ends a queued or running run as a person's stop does, and nothing
@@ -2414,10 +2418,14 @@ func (s *Server) stopRun(ctx context.Context, st runStop) (bool, error) {
 		}
 	}
 
+	statuses := `('queued','running')`
+	if st.OnlyQueued {
+		statuses = `('queued')`
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET status = ?, killed_by = ?, completed_at = ?,
 		    duration_ms = COALESCE(duration_ms, ?)
-		WHERE id = ? AND status IN ('queued','running')
+		WHERE id = ? AND status IN `+statuses+`
 	`, st.Disposition, st.Actor, now, durationVal, st.TraceID)
 	if err != nil {
 		return false, err

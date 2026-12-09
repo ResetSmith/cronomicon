@@ -48,6 +48,8 @@ type Readiness = {
   caFingerprint?: string;
   caAlgorithm?: string;
   allReady?: boolean;
+  /** The installation has SSH certificates off: setup runs that log in with a certificate are refused ("Answers" row 32). */
+  certificatesOff?: boolean;
   hosts: HostRow[];
   breakGlass?: BreakGlass;
   retiredKeys?: RetiredKey[];
@@ -83,6 +85,11 @@ const REMOVE_WIPED_HELP =
   "Rewrites each host's CA file and revoked keys: the line of every CA the agency retired and wiped is removed, and the agency's " +
   "revoked keys are written. It is a Prepare hosts run, so it also keeps sshd's options and the break-glass key as they should be. " +
   "Retire does not do this: it removes static keys only.";
+/** The same, on a certificate scope whose hosts do not trust the active CA yet (after an emergency retirement and a new CA). */
+const REMOVE_WIPED_NEW_HELP =
+  "Rewrites the CA file and revoked keys of each host not ready for the active CA: the line of every CA the agency retired and wiped " +
+  "is removed, and the active CA's is written. It is a Prepare new hosts run, so it logs in with a key that is still on the hosts " +
+  "(one Retire has not removed); the scope stays on certificates, and the hosts are tested with the new CA after it.";
 
 /** Where a note on a host says something an administrator must act on. */
 function noteWords(n: Note): { text: string; warn: boolean } {
@@ -110,16 +117,18 @@ function noteWords(n: Note): { text: string; warn: boolean } {
 function errParts(error: unknown): { code: string; items: string[] } {
   const out = { code: "", items: [] as string[] };
   if (!error || typeof error !== "object") return out;
-  const e = error as { code?: unknown; hosts?: unknown; runners?: unknown };
+  const e = error as { code?: unknown; hosts?: unknown; runners?: unknown; skipped?: unknown };
   if (typeof e.code === "string") out.code = e.code;
-  for (const list of [e.hosts, e.runners]) {
+  // skipped: no_host_to_set_up's hosts, each with why it was left out (the
+  // review of 2.5.8, item 14).
+  for (const list of [e.hosts, e.runners, e.skipped]) {
     if (!Array.isArray(list)) continue;
     for (const x of list) {
       if (typeof x === "string") out.items.push(x);
       else if (x && typeof x === "object") {
-        const h = x as { host?: string; name?: string; state?: string; detail?: string };
+        const h = x as { host?: string; name?: string; state?: string; detail?: string; reason?: string };
         const what = h.host ?? h.name ?? "";
-        const why = h.state ? READINESS_WORDS[h.state] ?? h.state : h.detail ?? "";
+        const why = h.state ? READINESS_WORDS[h.state] ?? h.state : h.detail ?? h.reason ?? "";
         out.items.push(why ? `${what}: ${why}` : what);
       }
     }
@@ -242,6 +251,13 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
     .map((h) => ({ host: h.host, cas: (linesOf(h)?.detail ?? "").split(",").filter((fp) => wiped.includes(fp)) }))
     .filter((x) => x.cas.length > 0);
   const unrecorded = actHosts.filter((h) => !linesOf(h)).length;
+  // On a certificate scope whose hosts do not all trust the active CA (an
+  // emergency retirement, then a new CA), a run that logs in with a
+  // certificate cannot reach them: the removal is a Prepare new hosts run,
+  // which logs in with a key and takes exactly the hosts not ready (its CA
+  // file is rewritten as Prepare hosts rewrites it). The scope stays on
+  // certificates.
+  const removeAction: Action = mode === "certificate" && actHosts.some((h) => h.state !== "ready") ? "prepare_new" : "prepare";
   const offerRemoveWiped = wiped.length > 0 && (stillTrusting.length > 0 || (mode === "certificate" && unrecorded > 0));
   const agents = Array.isArray(runners.data) ? setupAgents(scope, runners.data) : null;
   const noAgent =
@@ -253,8 +269,14 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
     mode === "certificate"
       ? ["prepare", "prepare_new", ...(hasNext ? (["publish_next"] as Action[]) : []), "break_glass", "retire"]
       : ["prepare", ...(hasNext ? (["publish_next"] as Action[]) : []), "break_glass"];
+  const certificatesOff = !!act?.certificatesOff;
   const actionWhy = (a: Action): string => {
     if (noAgent) return noAgent;
+    // A run that logs in with a certificate is refused while certificates are
+    // off (every action of a certificate scope but Prepare new hosts).
+    if (certificatesOff && mode === "certificate" && a !== "prepare_new") {
+      return "SSH certificates are turned off for this installation (Settings → General): a setup run that logs in with a certificate cannot be started until a global administrator turns them on";
+    }
     // With no active issuer the route takes only a keyed Prepare hosts or
     // break-glass run, and only while the agency has CAs (one retired in an
     // emergency, whose line such a run removes).
@@ -271,7 +293,17 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 8 }}>
       {!hasActive && !ca.loading && (
         <Para tone="muted">
-          The agency has no SSH certificate issuer yet: make one on Settings → SSH certificates before preparing the hosts.
+          {!anyCA
+            ? "The agency has no SSH certificate issuer yet: make one on Settings → SSH certificates before preparing the hosts."
+            : mode === "certificate"
+              ? "The agency has no active CA (an emergency retirement of its only CA leaves none), so no certificate can be signed. Make a new CA on Settings → SSH certificates: Remove retired CAs from the hosts then runs as Prepare new hosts, logging in with a key still on the hosts, takes the retired CA's line off and puts the new one's on, and the scope stays on certificates. If the CA leaked through Cronomicon itself and a new CA kept here is no answer, switch the scope back to keys instead: the removal then runs with a key and no CA. After a Retire neither has a key to log in with: run the published playbook by hand with the break-glass key (the administrator manual says how)."
+              : "The agency has no active CA (an emergency retirement of its only CA leaves none). Remove retired CAs from the hosts, a Prepare hosts run that logs in with a key, takes the retired CA's line off; make a new CA on Settings → SSH certificates before preparing the hosts for certificates."}
+        </Para>
+      )}
+      {certificatesOff && mode === "certificate" && (
+        <Para tone="muted">
+          SSH certificates are turned off for this installation (Settings → General): the setup runs that log in with a certificate cannot
+          be started, and turning them off cancelled any that were waiting. Prepare new hosts logs in with a key and is not stopped.
         </Para>
       )}
 
@@ -295,10 +327,15 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
               primary={stillTrusting.length > 0}
               onClick={() => {
                 setRemoveWiped(true);
-                setAction("prepare");
+                setAction(removeAction);
               }}
-              disabled={!!actionWhy("prepare")}
-              title={actionWhy("prepare") || "A setup run that rewrites the hosts' CA file and revoked keys"}
+              disabled={!!actionWhy(removeAction)}
+              title={
+                actionWhy(removeAction) ||
+                (removeAction === "prepare_new"
+                  ? "A Prepare new hosts run, logging in with a key, that rewrites the CA file and revoked keys of the hosts not ready for the active CA"
+                  : "A setup run that rewrites the hosts' CA file and revoked keys")
+              }
             >
               Remove retired CAs from the hosts
             </Btn>
@@ -415,7 +452,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
       )}
       {testing && (
         <ReadinessTestDialog
-          scopeName={scope.name ?? scope.scope ?? ""}
+          scopeName={scope.scope ?? ""}
           slot={slot}
           agents={Array.isArray(runners.data) ? certTestAgents(scope, runners.data) : []}
           onClose={() => setTesting(false)}
@@ -646,7 +683,7 @@ function SetupRunDialog({
   const words = removeWiped ? REMOVE_WIPED_WORDS : ACTION_WORDS[action];
   return (
     <Modal
-      title={`${words} — ${scope.name ?? scope.scope}`}
+      title={`${words} — ${scope.scope}`}
       onClose={onClose}
       footer={
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -664,7 +701,7 @@ function SetupRunDialog({
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <Para>{removeWiped ? REMOVE_WIPED_HELP : ACTION_HELP[action]}</Para>
+        <Para>{removeWiped ? (action === "prepare_new" ? REMOVE_WIPED_NEW_HELP : REMOVE_WIPED_HELP) : ACTION_HELP[action]}</Para>
         <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
           Log in as
           <input aria-label="Log in as" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="deploy" style={{ ...inputStyle(), width: 200 }} />

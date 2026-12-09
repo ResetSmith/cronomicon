@@ -116,6 +116,17 @@ func RunScopeIsCertificateSQL(r string) string {
 	                   AND ccs.ssh_auth = 'certificate'))`
 }
 
+// RunScopeIsCertificateStartedSQL is RunScopeIsCertificateSQL for a run that
+// has started (its manifest, its certificate, its handover): the run's agency
+// is found by its stamped owner first, so a rename after the claim does not
+// lose the scope (the review of 2.5.8, item 7). Before a rename it answers as
+// RunScopeIsCertificateSQL.
+func RunScopeIsCertificateStartedSQL(r string) string {
+	return `(COALESCE(` + r + `.setup_action, '') <> 'prepare_new' AND EXISTS (SELECT 1 FROM scopes ccs
+	                 WHERE ccs.name = ` + r + `.scope AND ccs.owner_agency = ` + agencyid.RunScopeOwnerStampedSQL(r+".agencies_json", r+".owner_agency") + `
+	                   AND ccs.ssh_auth = 'certificate'))`
+}
+
 // CertificateRuleSQL (2.5.8 SC-12): a run of a certificate scope is an
 // agent's (never the local runner's in 2.5.8) that declares the feature
 // ssh-certificates and holds a grant for the scope: a grant of the scope's
@@ -146,7 +157,14 @@ func CertificateRuleSQL(r, runnerID string) string {
 // principal to sign. Binds the runner's id once; aliases cg (the grant) and
 // cgs (the scope).
 func runCertGrantsSQL(r, runnerID string) string {
-	owner := agencyid.RunScopeOwnerSQL(r + ".agencies_json")
+	return runCertGrantsSQLIn(r, runnerID, agencyid.RunScopeOwnerSQL(r+".agencies_json"))
+}
+
+// runCertGrantsSQLIn is runCertGrantsSQL with the run's agency given as an
+// expression: RunCertGrants, for a run that has started, finds it by the
+// stamped owner when a rename has left the snapshot's name behind (the review
+// of 2.5.8, item 7).
+func runCertGrantsSQLIn(r, runnerID, owner string) string {
 	return `runner_cert_grants cg
 	          JOIN scopes cgs ON cgs.name = ` + r + `.scope AND cgs.owner_agency = ` + owner + `
 	         WHERE cg.runner_id = ` + runnerID + `
@@ -235,13 +253,16 @@ type RunCertGrant struct {
 // RunCertGrants are the principals runnerID is granted for the run (the
 // claim's own arm, runCertGrantsSQL), sorted and each once: a certificate's
 // principals (SC-9, narrowed to the run's login where the server knows it).
-// None means the runner may not be certified for the run.
+// None means the runner may not be certified for the run. The run's agency is
+// found as the claim finds it, or by its stamped owner when a rename has left
+// the snapshot's name behind: a started run keeps its renewals (the review of
+// 2.5.8, item 7).
 func RunCertGrants(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, runID, runnerID string) ([]RunCertGrant, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT DISTINCT cg.principal, cgs.id, cgs.name, cgs.owner_agency
-		  FROM runs r, `+runCertGrantsSQL("r", "?")+`
+		  FROM runs r, `+runCertGrantsSQLIn("r", "?", agencyid.RunScopeOwnerStampedSQL("r.agencies_json", "r.owner_agency"))+`
 		   AND r.id = ?
 		 ORDER BY cg.principal`, runnerID, runID)
 	if err != nil {
@@ -259,10 +280,11 @@ func RunCertGrants(ctx context.Context, q interface {
 	return out, rows.Err()
 }
 
-// RunScopeIsCertificate is RunScopeIsCertificateSQL for one run.
+// RunScopeIsCertificate is RunScopeIsCertificateStartedSQL for one run: its
+// callers (the manifest, the certificate route) judge a run that has started.
 func RunScopeIsCertificate(ctx context.Context, database *sql.DB, runID string) (bool, error) {
 	var cert bool
-	err := database.QueryRowContext(ctx, `SELECT `+RunScopeIsCertificateSQL("r")+` FROM runs r WHERE r.id = ?`, runID).Scan(&cert)
+	err := database.QueryRowContext(ctx, `SELECT `+RunScopeIsCertificateStartedSQL("r")+` FROM runs r WHERE r.id = ?`, runID).Scan(&cert)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

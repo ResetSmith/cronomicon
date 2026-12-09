@@ -35,7 +35,27 @@ var (
 	ErrScopeListsNoHosts = errors.New("the scope lists no hosts: a scope switches to certificates once its hosts are listed and ready")
 	// ErrCertificateScopeFixed: 409 certificate_scope_fixed.
 	ErrCertificateScopeFixed = errors.New("a scope that logs in with certificates stays in its agency (its CA and grants are the agency's): switch it back to keys before moving it")
+	// ErrSetupRunBusy: 409 setup_run_busy. The scope has a setup run waiting
+	// or running: one at a time, and no switch between keys and certificates
+	// under one (the review of 2.5.8, item 1: a Retire started for
+	// certificates and taken after a switch back to keys would log in with
+	// the agent account's own identity and remove the keys the scope uses).
+	ErrSetupRunBusy = errors.New("the scope has a setup run waiting or running: cancel it or let it finish first")
 )
+
+// ScopeSetupRunBusy reports whether the scope (by name, in its owner agency,
+// an id) has a setup run queued or running. Read by the agency's id on the
+// run (runs.owner_agency, stamped from the scope's one agency), which a
+// rename of the agency does not change. The setup route and the switch ask it.
+func ScopeSetupRunBusy(ctx context.Context, q rowQuerier, scopeName, owner string) (bool, error) {
+	var busy int
+	if err := q.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM runs WHERE scope = ? AND owner_agency = ? AND setup_action IS NOT NULL
+		                  AND status IN ('queued', 'running'))`, scopeName, owner).Scan(&busy); err != nil {
+		return false, err
+	}
+	return busy == 1, nil
+}
 
 // ErrBastionHostNeedsKey names the scope's hosts behind a bastion: 422
 // bastion_host_needs_key (SC-22).
@@ -72,6 +92,13 @@ func SetScopeSSHAuth(ctx context.Context, database *sql.DB, scopeID, auth, actor
 	if current == auth {
 		return GetScope(ctx, database, scopeID)
 	}
+	// Said first, before the switch's other refusals: whatever else holds, a
+	// waiting setup run must be dealt with (asked again in the transaction).
+	if busy, err := ScopeSetupRunBusy(ctx, database, name, owner); err != nil {
+		return nil, fmt.Errorf("read the scope's setup runs: %w", err)
+	} else if busy {
+		return nil, ErrSetupRunBusy
+	}
 	if auth == SSHAuthCertificate {
 		if err := certificateSwitchAllowed(ctx, database, scopeID, name, owner); err != nil {
 			return nil, err
@@ -82,6 +109,15 @@ func SetScopeSSHAuth(ctx context.Context, database *sql.DB, scopeID, auth, actor
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Read in the transaction that writes the switch, so a setup run that is
+	// queued now is seen (the review of 2.5.8, item 1). A run whose route read
+	// the scope before this commits is refused at its handover instead
+	// (runref.RefuseDispatch).
+	if busy, err := ScopeSetupRunBusy(ctx, tx, name, owner); err != nil {
+		return nil, fmt.Errorf("read the scope's setup runs: %w", err)
+	} else if busy {
+		return nil, ErrSetupRunBusy
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE scopes SET ssh_auth = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
 		auth, actor, time.Now().UTC().Format(time.RFC3339), scopeID); err != nil {
 		return nil, fmt.Errorf("set the scope's SSH authentication: %w", err)

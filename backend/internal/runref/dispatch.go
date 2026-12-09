@@ -45,6 +45,14 @@ const (
 	// job's run always records its entry, and since 2.4.0 its repository; it
 	// records no commit when that repository had not been synced when the run
 	// was queued.
+	// CodeSetupRunScopeSwitched: a setup run started to log in with a
+	// certificate (it names no key) whose scope was switched back to keys
+	// before a runner took it. Handed out, it would carry neither a key nor a
+	// certificate, and Ansible would log in with the agent account's own
+	// identity (the review of 2.5.8, item 1).
+	CodeSetupRunScopeSwitched   = "setup_run_scope_switched"
+	ReasonSetupRunScopeSwitched = "this setup run was started to log in with a certificate, and its scope was switched to keys " +
+		"before a runner took it: start it again from the scope's panel"
 	CodeNoCheckoutSHA   = "no_checkout_sha"
 	ReasonNoCheckoutSHA = "this run is of a project and was queued with no pinned commit: its repository had not been synced. " +
 		"Sync the repository and run the job again"
@@ -65,6 +73,10 @@ const (
 //     longer there (present defects 41 and 45).
 //  5. A run of a project with no pinned commit.
 //
+// A setup run (2.5.8 SC-19) is asked none of these, only whether it was
+// started to log in with a certificate on a scope that has since switched to
+// keys (CodeSetupRunScopeSwitched).
+//
 // A run that is not there is not refused here: the caller has just read or
 // claimed it, and says what it finds.
 func RefuseDispatch(ctx context.Context, database *sql.DB, traceID string) (*DispatchRefusal, error) {
@@ -81,8 +93,21 @@ func RefuseDispatch(ctx context.Context, database *sql.DB, traceID string) (*Dis
 		return nil, err
 	}
 	// A setup run (2.5.8 SC-19) has no job, script, repository or pin: what
-	// these ask is a job's question. Its scope is asked where it is made.
+	// these ask is a job's question. Its scope is asked where it is made, and
+	// once more here: one that names no key logs in with a certificate, so
+	// its scope must still be a certificate scope (the review of 2.5.8, item
+	// 1; the switch refuses while a setup run waits, and this closes the
+	// moment between the route's read and its enqueue).
 	if setupAction.Valid {
+		var switched int
+		if err := database.QueryRowContext(ctx, `
+			SELECT COALESCE(r.ssh_credential, '') = '' AND NOT `+execspec.RunScopeIsCertificateStartedSQL("r")+`
+			  FROM runs r WHERE r.id = ?`, traceID).Scan(&switched); err != nil {
+			return nil, err
+		}
+		if switched == 1 {
+			return &DispatchRefusal{Code: CodeSetupRunScopeSwitched, Reason: ReasonSetupRunScopeSwitched}, nil
+		}
 		return nil, nil
 	}
 

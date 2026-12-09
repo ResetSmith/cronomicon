@@ -18,6 +18,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
@@ -2696,6 +2697,13 @@ func (s *Server) handleUpdateGeneralSettings(w http.ResponseWriter, r *http.Requ
 		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 		return
 	}
+	// Whether SSH certificates were on before this save: turning them off
+	// cancels the certificate setup runs still waiting ("Answers" row 32).
+	certsWereOn, err := settings.SSHCertificatesEnabled(r.Context(), s.db)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	gs, err := settings.UpdateGlobalSettings(r.Context(), s.db, inp, id.Email)
 	if err != nil {
 		// A bad input value (an invalid timezone) is a 422, not a
@@ -2727,7 +2735,85 @@ func (s *Server) handleUpdateGeneralSettings(w http.ResponseWriter, r *http.Requ
 		}
 		s.appLoc.Store(newLoc)
 	}
-	httpx.JSON(w, http.StatusOK, gs)
+	out := generalSettingsAnswer{GlobalSettings: gs}
+	if certsWereOn && inp.SSHCertificatesEnabled != nil && !*inp.SSHCertificatesEnabled {
+		// Not cut short by the client going away: the switch is saved.
+		n, cerr := s.cancelCertificateSetupRuns(context.WithoutCancel(r.Context()), id.Email)
+		if cerr != nil {
+			// The switch is saved, and the claim takes no certificate run
+			// while it is off: a run left waiting is the old behaviour, logged.
+			s.log.Error("settings: cancel the waiting certificate setup runs", "err", cerr)
+		}
+		out.CancelledSetupRuns = &n
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+// generalSettingsAnswer is PUT /settings/general's answer: the settings, and
+// when the save turned SSH certificates off, how many waiting certificate
+// setup runs it cancelled.
+type generalSettingsAnswer struct {
+	*settings.GlobalSettings
+	CancelledSetupRuns *int `json:"cancelledSetupRuns,omitempty"`
+}
+
+// cancelCertificateSetupRuns ends every setup run still waiting for a runner
+// that would log in with a certificate ("Answers" row 32, the review of
+// 2.5.8): turning certificates off would otherwise leave it waiting, with no
+// expiry, to start unannounced when they came back on. Each is ended as a
+// person's stop of a queued run is (stopRun, held to runs still queued), by
+// the person who turned them off. A run already running is not stopped (its
+// next signature is refused), and Prepare new hosts, which logs in with a
+// key, is not a certificate run. The set is exactly the claim's certificate
+// runs among the setup runs (execspec.RunScopeIsCertificateSQL), so a keyed
+// run whose scope switched to certificates while it waited is one too. The
+// setting is written before this runs, so the claim takes none of these
+// meanwhile.
+func (s *Server) cancelCertificateSetupRuns(ctx context.Context, actor string) (int, error) {
+	type waiting struct{ id, job, scope, agency string }
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.id, r.job_name, COALESCE(r.scope, ''), COALESCE(r.owner_agency, '')
+		  FROM runs r
+		 WHERE r.status = 'queued' AND r.setup_action IS NOT NULL
+		   AND `+execspec.RunScopeIsCertificateSQL("r")+`
+		 ORDER BY r.created_at, r.id`)
+	if err != nil {
+		return 0, err
+	}
+	var runs []waiting
+	for rows.Next() {
+		var w waiting
+		if err := rows.Scan(&w.id, &w.job, &w.scope, &w.agency); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		runs = append(runs, w)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	const why = "SSH certificates were turned off"
+	n := 0
+	for _, w := range runs {
+		stopped, err := s.stopRun(ctx, runStop{
+			TraceID: w.id, JobName: w.job, Scope: w.scope, Agency: w.agency,
+			Actor: actor, Disposition: "killed", Why: why, OnlyQueued: true,
+		})
+		if err != nil {
+			return n, err
+		}
+		if !stopped {
+			continue // taken or ended meanwhile
+		}
+		n++
+		// The run's own reason, which History and the scope's panel show.
+		if _, err := s.db.ExecContext(ctx, `UPDATE runs SET queued_reason = ? WHERE id = ? AND status = 'killed' AND killed_by = ?`,
+			"Cancelled: "+why+" (by "+actor+") before a runner took it", w.id, actor); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // handleCapabilities reports which optional integrations are configured AND the

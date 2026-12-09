@@ -139,8 +139,9 @@ type placementSuggestion struct {
 	// the PREVIOUS runner id (SB-1). They are closed until the bindings are
 	// re-pointed — accepting does that. Keys (2.5.7 RK-15) are the labels of
 	// this runner's agency's SSH keys still assigned to the previous id: closed
-	// to this runner until accepting moves the assignments. One of the two is
-	// never empty: with neither there is no offer.
+	// to this runner until accepting moves the assignments. With Grants
+	// below, at least one of the three is not empty: with none there is no
+	// offer.
 	Scopes []string `json:"scopes"`
 	Keys   []string `json:"keys"`
 	// Grants (2.5.8 SC-9) are the certificate grants of this runner's agency

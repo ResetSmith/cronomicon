@@ -137,6 +137,13 @@ func (s *Server) requireRunnerOwner(w http.ResponseWriter, r *http.Request, id a
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}
+	return s.requireRunnerOwnedBy(w, r, id, owner)
+}
+
+// requireRunnerOwnedBy is requireRunnerOwner's judgement of an owner the
+// caller has already read: for a handler that holds the write to that owner
+// (the review of 2.5.8, item 13).
+func (s *Server) requireRunnerOwnedBy(w http.ResponseWriter, r *http.Request, id auth.Identity, owner string) bool {
 	if id.CanAgency(auth.PermConfigureApp, owner) {
 		return true
 	}

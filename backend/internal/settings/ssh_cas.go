@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -445,7 +446,10 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 		return fail(fmt.Errorf("%w: %w", sshca.ErrIssuerUnusable, err))
 	}
 	if sshca.KeyTypeOf(r.PublicKey) != wanted {
-		return sshca.Certificate{}, sl, fmt.Errorf("%w: the CA signs %s per-run keys", sshca.ErrInvalidRequest, wanted)
+		// Its own error, so a caller answers wrong_key_type with the type and
+		// the agent makes a key of it (the review of 2.5.8, item 8): the
+		// slot's CA changed between the caller's check and this one.
+		return sshca.Certificate{}, sl, &ErrWrongSSHKeyType{Wanted: wanted}
 	}
 	cert, err := iss.Sign(ctx, r)
 	if err != nil {
@@ -460,7 +464,82 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 	if err := recordSSHIssuance(ctx, database, sl, recorded, cert, f); err != nil {
 		return sshca.Certificate{}, sl, err
 	}
+	// Judged again now that it is recorded (the review of 2.5.8, item 4): an
+	// emergency retirement that committed while the issuer signed stamped
+	// the certificates the ledger held then, and this one was not among them;
+	// certificates turned off meanwhile stop signing. Either way it is
+	// stamped revoked, not handed out. A routine switch of the slot is not a
+	// reason: the CA it signed with stays trusted until its key is wiped.
+	if testHookAfterSSHSignatureRecorded != nil {
+		testHookAfterSSHSignatureRecorded()
+	}
+	if err := sshIssuanceStillGood(ctx, database, sl, cert); err != nil {
+		if rerr := RevokeSSHIssuance(context.WithoutCancel(ctx), database, cert.Cert.KeyId, cert.Cert.Serial,
+			SSHNotHandedOut+"("+err.Error()+")"); rerr != nil {
+			return sshca.Certificate{}, sl, fmt.Errorf("%w (and it could not be stamped revoked: %w)", err, rerr)
+		}
+		return sshca.Certificate{}, sl, err
+	}
 	return cert, sl, nil
+}
+
+// testHookAfterSSHSignatureRecorded runs between a certificate's ledger row
+// and the re-check after it: what a test commits there happens "while the
+// issuer signed".
+var testHookAfterSSHSignatureRecorded func()
+
+// SSHNotHandedOut begins the revoked_by of a certificate that was signed and
+// recorded and then not handed out: a ledger reader does not count it as a
+// run's earlier certificate (runner.runHadCertificate).
+const SSHNotHandedOut = "system: not handed out "
+
+// ErrWrongSSHKeyType: the per-run key is not of the type the slot's CA
+// signs (SC-13): 422 wrong_key_type, naming Wanted.
+type ErrWrongSSHKeyType struct{ Wanted string }
+
+func (e *ErrWrongSSHKeyType) Error() string {
+	return "the agency's CA signs " + e.Wanted + " per-run keys; make a key of that type and ask again"
+}
+
+// Is makes it an invalid request for a caller that does not ask for it by
+// type: the request, not the issuer, is at fault.
+func (e *ErrWrongSSHKeyType) Is(target error) bool { return target == sshca.ErrInvalidRequest }
+
+// ErrSSHCARetiredDuringSigning: 409 ssh_ca_retired. The CA that signed was
+// retired in an emergency (its key wiped) while the issuer signed.
+var ErrSSHCARetiredDuringSigning = errors.New("the agency's CA was retired in an emergency while it was signed: the certificate is revoked and not handed out")
+
+// ErrSSHIssuanceRevokedMeanwhile: the certificate's own ledger row was
+// revoked by another stamp while it was signed (a grant removed, a runner
+// deregistered). The caller says which, from its own re-check.
+var ErrSSHIssuanceRevokedMeanwhile = errors.New("the certificate was revoked while it was signed (a grant removed, or the runner deregistered): it is not handed out")
+
+// sshIssuanceStillGood re-reads, after the signature, what an emergency
+// retirement or the installation's switch changes: certificates are on, the
+// CA's key is not wiped, and the certificate's own ledger row is not revoked.
+// A read error fails closed.
+func sshIssuanceStillGood(ctx context.Context, database *sql.DB, sl *SSHIssuerSlot, cert sshca.Certificate) error {
+	on, err := SSHCertificatesEnabled(ctx, database)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSSHIssuerRead, err)
+	}
+	if !on {
+		return ErrSSHCertificatesOff
+	}
+	var caLive, rowRevoked int
+	if err := database.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM agency_ssh_cas WHERE id = ? AND agency_id = ? AND key_wiped_at IS NULL),
+		       EXISTS (SELECT 1 FROM ssh_cert_issuances WHERE key_id = ? AND serial = ? AND revoked_at IS NOT NULL)`,
+		sl.CAID, sl.AgencyID, cert.Cert.KeyId, strconv.FormatUint(cert.Cert.Serial, 10)).Scan(&caLive, &rowRevoked); err != nil {
+		return fmt.Errorf("%w: %w", errSSHIssuerRead, err)
+	}
+	if caLive != 1 {
+		return ErrSSHCARetiredDuringSigning
+	}
+	if rowRevoked == 1 {
+		return ErrSSHIssuanceRevokedMeanwhile
+	}
+	return nil
 }
 
 // AgencySSHMaxValidity is agencySSHMaxValidity for the routes.

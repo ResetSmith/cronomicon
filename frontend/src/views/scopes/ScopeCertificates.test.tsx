@@ -375,3 +375,135 @@ describe("ScopeCertificatesField — removing retired CAs", () => {
     expect(screen.queryByRole("button", { name: "Remove retired CAs from the hosts" })).toBeNull();
   });
 });
+
+// The review of 2.5.8 (SC7f).
+describe("ScopeCertificatesField — the review of 2.5.8", () => {
+  it("tests a Git scope's hosts under the scope's name, not its file's (item 2)", async () => {
+    const certAgent: Runner = { ...agent, id: "r2", name: "agent-cert", features: ["test-connection", "ssh-certificates"] };
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] }, [agent, certAgent]);
+    POST.mockResolvedValueOnce({ data: { id: "t-1" }, error: undefined });
+    renderField(scope({ source: "git", name: "web.yml" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Test the hosts…" }));
+    fireEvent.change(await screen.findByLabelText("The agent to test with"), { target: { value: "r2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    await waitFor(() => expect(POST).toHaveBeenCalled());
+    expect((POST.mock.calls[0] as unknown as [string, { body: { scope: string } }])[1].body.scope).toBe("web");
+  });
+
+  it("names the hosts still trusting a CA retired in an emergency when the agency has no CA left (item 3)", async () => {
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/scopes/{scopeId}/certificate-readiness")
+        return {
+          data: {
+            sshAuth: "key",
+            slot: "active",
+            hosts: [{ host: "web01", state: "not_tested", notes: [{ subject: "ca_lines", state: "written", detail: "SHA256:leaked" }] }],
+          },
+        };
+      if (path === "/agencies/{agencyId}/ssh-ca")
+        return { data: { issuers: [], cas: [{ id: "ca1", state: "retired", keyWipedAt: "t" }], wipedFingerprints: ["SHA256:leaked"] } };
+      if (path === "/runners") return { data: [agent] };
+      if (path === "/ssh/credentials") return { data: [] };
+      return { data: undefined };
+    });
+    renderField();
+    expect(await screen.findByText(/These hosts still trust a CA the agency retired: web01 \(SHA256:leaked\)\./)).toBeTruthy();
+    expect(screen.getByText(/no active CA \(an emergency retirement of its only CA leaves none\)/)).toBeTruthy();
+    const remove = screen.getByRole("button", { name: "Remove retired CAs from the hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(remove.disabled).toBe(false));
+  });
+
+  it("on a certificate scope with no CA left, says to switch back to keys first (item 3)", async () => {
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/scopes/{scopeId}/certificate-readiness")
+        return { data: { sshAuth: "certificate", slot: "active", hosts: [{ host: "web01", state: "not_tested", notes: [{ subject: "ca_lines", state: "written", detail: "SHA256:leaked" }] }] } };
+      if (path === "/agencies/{agencyId}/ssh-ca")
+        return { data: { issuers: [], cas: [{ id: "ca1", state: "retired", keyWipedAt: "t" }], wipedFingerprints: ["SHA256:leaked"] } };
+      if (path === "/runners") return { data: [agent] };
+      return { data: undefined };
+    });
+    renderField(scope({ sshAuth: "certificate" }));
+    expect(await screen.findByText(/Make a new CA on Settings → SSH certificates: Remove retired CAs from the hosts then runs as Prepare new hosts/)).toBeTruthy();
+    // With no CA nothing can run yet: the removal waits for the new CA.
+    const remove = screen.getByRole("button", { name: "Remove retired CAs from the hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(remove.title).toMatch(/no SSH certificate issuer/));
+    expect(remove.disabled).toBe(true);
+  });
+
+  it("after a new CA, removes the retired CA's line from a certificate scope's hosts with Prepare new hosts and a key (item 3)", async () => {
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/scopes/{scopeId}/certificate-readiness")
+        return {
+          data: {
+            sshAuth: "certificate",
+            slot: "active",
+            caFingerprint: "SHA256:new",
+            hosts: [{ host: "web01", state: "not_tested", notes: [{ subject: "ca_lines", state: "written", detail: "SHA256:leaked" }] }],
+          },
+        };
+      if (path === "/agencies/{agencyId}/ssh-ca")
+        return {
+          data: {
+            issuers: [{ slot: "active", issuer: "builtin", caId: "ca2" }],
+            cas: [{ id: "ca1", state: "retired", keyWipedAt: "t" }, { id: "ca2", state: "active" }],
+            wipedFingerprints: ["SHA256:leaked"],
+          },
+        };
+      if (path === "/runners") return { data: [agent] };
+      if (path === "/ssh/credentials") return { data: [{ id: "k1", label: "deploy_key", publicKey: "ssh-ed25519 AAAAk1", fingerprint: "SHA256:k1", ownerAgency: "Finance" }] };
+      return { data: undefined };
+    });
+    renderField(scope({ sshAuth: "certificate" }));
+    const remove = (await screen.findByRole("button", { name: "Remove retired CAs from the hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(remove.disabled).toBe(false));
+    fireEvent.click(remove);
+    expect(screen.getByText(/It is a Prepare new hosts run, so it logs in with a key/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
+    await screen.findByRole("option", { name: "deploy_key" });
+    fireEvent.change(screen.getByLabelText("With the key"), { target: { value: "deploy_key" } });
+    const start = screen.getByRole("button", { name: "Start: Remove retired CAs from the hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    await waitFor(() => expect(POST).toHaveBeenCalled());
+    const body = (POST.mock.calls[0] as unknown as [string, { body: { action: string; sshCredential?: string } }])[1].body;
+    expect(body.action).toBe("prepare_new");
+    expect(body.sshCredential).toBe("deploy_key");
+  });
+
+  it("holds back the setup runs that log in with a certificate while certificates are off, not Prepare new hosts (Answers row 32)", async () => {
+    serve({ sshAuth: "certificate", slot: "active", caFingerprint: "SHA256:ca", allReady: true, breakGlass: bg, certificatesOff: true,
+      hosts: [{ host: "web01", state: "ready", breakGlass: "present" }] });
+    renderField(scope({ sshAuth: "certificate" }));
+    for (const name of ["Prepare hosts", "Break-glass key", "Retire the static key"]) {
+      const b = screen.queryByRole("button", { name }) as HTMLButtonElement | null;
+      if (!b) continue;
+      await waitFor(() => expect(b.disabled).toBe(true));
+      expect(b.title).toMatch(/SSH certificates are turned off/);
+    }
+    const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(true));
+    expect(prepare.title).toMatch(/SSH certificates are turned off/);
+    const prepNew = screen.getByRole("button", { name: "Prepare new hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(prepNew.disabled).toBe(false));
+    expect(screen.getByText(/turning them off cancelled any that were waiting/)).toBeTruthy();
+  });
+
+  it("names each host a setup run left out, with why, when none is left (item 14)", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] });
+    POST.mockResolvedValueOnce({
+      data: undefined,
+      error: { code: "no_host_to_set_up", message: "no host of the scope is left for this action", skipped: [{ host: "web01", reason: "reached through a bastion" }] },
+    });
+    renderField();
+    const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
+    await screen.findByRole("option", { name: "deploy_key" });
+    fireEvent.change(screen.getByLabelText("With the key"), { target: { value: "deploy_key" } });
+    const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    expect(await screen.findByText(/web01: reached through a bastion/)).toBeTruthy();
+  });
+});

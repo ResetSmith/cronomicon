@@ -124,7 +124,7 @@ func TestSC5_SetupRuns(t *testing.T) {
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":true,"reason":"change freeze"}`); rec.Code/100 != 2 {
 		t.Fatalf("freeze = %d %s", rec.Code, rec.Body)
 	}
-	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "gate_calendar") {
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "suppressed_by_calendar") {
 		t.Errorf("under a freeze = %d %s", code, body)
 	}
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":false}`); rec.Code/100 != 2 {
@@ -135,7 +135,7 @@ func TestSC5_SetupRuns(t *testing.T) {
 	exec(`UPDATE agencies SET max_concurrent = 1 WHERE id = 'ag:FIN'`)
 	exec(`INSERT INTO runs (id, job_name, run_type, scope, status, triggered_by, trigger_kind, executor, agencies_json, owner_agency, created_at)
 	      VALUES ('busy-fin', 'x', 'bash', 'other', 'running', 't', 'manual', 'runner', '["FIN"]', 'ag:FIN', 't')`)
-	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "gate_cap") {
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "concurrency_cap") {
 		t.Errorf("at FIN's cap = %d %s", code, body)
 	}
 	exec(`UPDATE agencies SET max_concurrent = NULL WHERE id = 'ag:FIN'`)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -84,6 +85,23 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	keyed := !cert || in.Action == sshsetup.ActionPrepareNew
+	// A run that logs in with a certificate is refused while certificates are
+	// off ("Answers" row 32), rather than accepted to wait for them: a waiting
+	// setup run never expires, and would start unannounced when they came back
+	// on. Prepare new hosts and a key scope's runs log in with a key.
+	if !keyed {
+		on, err := settings.SSHCertificatesEnabled(ctx, s.db)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if !on {
+			httpx.Fail(w, http.StatusConflict, "ssh_certificates_off",
+				"SSH certificates are turned off for this installation (Settings → General), so a setup run that logs in with a certificate cannot be started: "+
+					"a global administrator turns them on again. Prepare new hosts, which logs in with a key, is not stopped")
+			return
+		}
+	}
 	if in.Login == "" || settings.ValidLoginName(in.Login) != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "login: a plain login name")
 		return
@@ -132,14 +150,10 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	// One setup run at a time per scope.
 	var ownerName string
 	_ = s.db.QueryRowContext(ctx, `SELECT name FROM agencies WHERE id = ?`, owner).Scan(&ownerName)
-	var busy int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM runs r JOIN run_agencies ra ON ra.run_id = r.id
-		 WHERE r.scope = ? AND r.setup_action IS NOT NULL AND r.status IN ('queued', 'running') AND ra.agency = ?`, name, ownerName).Scan(&busy); err != nil {
+	if busy, err := settings.ScopeSetupRunBusy(ctx, s.db, name, owner); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
-	}
-	if busy > 0 {
+	} else if busy {
 		httpx.Fail(w, http.StatusConflict, "setup_run_busy", "the scope has a setup run waiting or running: one at a time")
 		return
 	}
@@ -329,7 +343,20 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	if g := scheduler.Evaluate(ctx, s.db, s.log, scheduler.GateRequest{
 		Origin: scheduler.OriginSetup, Source: "cronomicon", OwnerKind: "job", Name: scheduler.SetupJobName(in.Action), Agency: owner,
 	}, s.appLocation()); !g.Allowed {
-		httpx.JSON(w, http.StatusConflict, map[string]any{"code": "gate_" + g.Gate, "message": g.Reason})
+		// The job route's codes (2.5.9's question 265): one code per refusal
+		// for every screen and client. The setup origin's pause finds nothing
+		// to pause, its policy skips the disabled check, and Central was
+		// refused above, so no gate reaches run_refused today: it is the
+		// default for a gate added later, deliberately untested (SC7f's
+		// review).
+		switch g.Gate {
+		case "calendar":
+			httpx.Fail(w, http.StatusConflict, "suppressed_by_calendar", g.Reason)
+		case "cap":
+			httpx.Fail(w, http.StatusConflict, "concurrency_cap", capMessage(g.CapAgency))
+		default:
+			httpx.Fail(w, http.StatusConflict, "run_refused", g.Reason)
+		}
 		return
 	}
 
@@ -353,6 +380,28 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Fail500(w, s.log, "enqueue_failed", err)
 		return
+	}
+	// Certificates turned off between the check above and this enqueue: the
+	// cancellation that turning them off runs may have looked before this run
+	// was written, so the run stops itself (the review of SC7f, finding 1).
+	// The setting is written before the cancellation reads, so one side
+	// always sees the other.
+	if !keyed {
+		if on, err := settings.SSHCertificatesEnabled(ctx, s.db); err != nil || !on {
+			if _, serr := s.stopRun(context.WithoutCancel(ctx), runStop{
+				TraceID: traceID, JobName: scheduler.SetupJobName(in.Action), Scope: name, Agency: owner,
+				Actor: id.Email, Disposition: "killed", Why: "SSH certificates were turned off as it was started", OnlyQueued: true,
+			}); serr != nil {
+				s.log.Error("setup run: stop one started as certificates were turned off", "trace_id", traceID, "error", serr)
+			}
+			if err != nil {
+				httpx.Fail500(w, s.log, "db_error", err)
+				return
+			}
+			httpx.Fail(w, http.StatusConflict, "ssh_certificates_off",
+				"SSH certificates were turned off as this setup run was started, so it was not left waiting for them: start it again once they are on")
+			return
+		}
 	}
 	_ = auditlog.WriteChangeLog(ctx, s.db, owner, id.Email, "Scopes", "setup-run", name, "action="+in.Action+" trace="+traceID)
 	httpx.JSON(w, http.StatusAccepted, map[string]any{"traceId": traceID, "hosts": limit, "skipped": skipped})

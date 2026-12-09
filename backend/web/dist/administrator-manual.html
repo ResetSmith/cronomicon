@@ -6529,8 +6529,16 @@ sudo ls -la /var/lib/cronomicon-runner-&lt;instance&gt;/.ssh   # one per --insta
                         certificates are off, and a certificate connection test is refused. Nothing falls back to a
                         key.</li>
                 </ul>
-                <p>A next issuer, rotation, grants and setup runs are not refused by it (a setup run on a certificate
-                    scope then waits, as every certificate run does; one that logs in with a key goes ahead). Test
+                <p>A next issuer, rotation and grants are not refused by it. <strong>A setup run that logs in with a
+                        certificate</strong> (every action on a certificate scope but Prepare new hosts) <strong>is
+                        refused when it is started</strong> while certificates are off (<code>409
+                        ssh_certificates_off</code>; the scope's panel disables those actions and says why), and
+                    <strong>turning certificates off cancels the ones still waiting for a runner</strong>: each is
+                    stopped as a person's stop of a waiting run is, by the administrator who turned them off, with the
+                    reason in History, and Settings &rarr; General says how many. A waiting setup run never expires, so
+                    left alone it would start, unannounced, whenever certificates came back on. A setup run already
+                    running is not stopped (its next signature is refused), a job's run waits as above, and Prepare new
+                    hosts, which logs in with a key, goes ahead. Test
                     signing (below) still runs, since it signs three throwaway
                     certificates for a key it discards. <strong>Certificates already signed stay valid until they
                         expire</strong> (the agency's maximum validity at most): off stops signing, it does not
@@ -6778,7 +6786,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <h4 id="cert-emergency">Retiring a CA in an emergency</h4>
                 <p><strong>CA keys &rarr; Retire in an emergency</strong> is for a CA believed compromised. It wipes
                     the key at once (a store's CA stops being trusted at once), stamps every unexpired certificate it
-                    signed revoked. <strong>Removing its line from the hosts is a separate step, and yours</strong>: on
+                    signed revoked; one it was signing at that moment is revoked too, and not handed out. <strong>Removing its line from the hosts is a separate step, and yours</strong>: on
                     Scopes, run <strong>Remove retired CAs from the hosts</strong> on each scope whose hosts trust it,
                     which cuts off what it signed. Retire does not do it (it writes neither the CA file nor the revoked
                     keys). The page says so after the retirement, and each scope's panel names the hosts that still
@@ -6790,15 +6798,21 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <div class="callout danger">
                     <div class="ct"><span class="em">🚨</span> An emergency retirement of the agency's only CA leaves its
                         certificate scopes with no route to their hosts</div>
-                    <p>A setup run on a certificate scope logs in with a certificate, and nothing can be signed. This
-                        is a documented limitation, and there is no route around it: after Retire the only key left on
-                        the hosts is the break-glass key, whose private half Cronomicon never holds. The ways back,
-                        for each such scope:</p>
+                    <p>A setup run on a certificate scope logs in with a certificate, and nothing can be signed. After
+                        Retire the only key left on the hosts is the break-glass key, whose private half Cronomicon
+                        never holds, so there is then no route through Cronomicon: that is a documented limitation.
+                        The ways back, for each such scope:</p>
                     <ol>
-                        <li><strong>Switch the scope back to keys</strong> while its static key is still on its hosts
-                            (before a Retire, or after one if the keys were put back). A keyed <strong>Prepare
-                                hosts</strong> may then run with no active issuer: it removes the wiped CA's line, and
-                            once the agency has a new CA, it puts that one on the hosts.</li>
+                        <li><strong>Make a new CA, then run <em>Remove retired CAs from the hosts</em></strong> while
+                            the scope's static key is still on its hosts (before a Retire, or after one if the keys
+                            were put back). On a certificate scope whose hosts do not trust the active CA, the panel
+                            runs it as <strong>Prepare new hosts</strong>, which logs in with a key: it removes the
+                            wiped CA's line, puts the new CA's on, and the hosts are then tested with it. The scope
+                            stays on certificates.</li>
+                        <li><strong>Switch the scope back to keys</strong>, with the static key still on its hosts,
+                            when a new CA kept in Cronomicon is no answer (the leak was through Cronomicon). A keyed
+                            <strong>Prepare hosts</strong> may then run with no active issuer: it removes the wiped
+                            CA's line, and once the agency has a new CA, it puts that one on the hosts.</li>
                         <li><strong>Run the published playbook by hand with the break-glass key</strong>
                             (&sect;7.5e), with the new CA's lines, from a machine that holds that key.</li>
                     </ol>
@@ -7068,9 +7082,11 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     <li><strong>What else refuses one</strong> (<code>POST /api/v1/scopes/{scopeId}/setup-runs</code>):
                         <code>409 no_ssh_issuer</code> (except Prepare hosts and the break-glass key over a key while the
                         agency still has CAs, after an emergency retirement); <code>409 no_next_issuer</code> (Publish
-                        the next CA); <code>409 setup_run_busy</code>; <code>409 secret_injection_off</code> (a become
-                        secret while the installation hands out none); <code>409 gate_&lt;gate&gt;</code> (a freeze is
-                        <code>gate_calendar</code>); for Retire, <code>409 hosts_not_ready</code> and <code>409
+                        the next CA); <code>409 setup_run_busy</code>; <code>409 ssh_certificates_off</code> (a run that
+                        logs in with a certificate while certificates are off); <code>409 secret_injection_off</code> (a
+                        become secret while the installation hands out none); the gate's refusals, with the codes a job's
+                        Run answers: <code>409 suppressed_by_calendar</code> (a freeze), <code>409 concurrency_cap</code>
+                        and <code>409 run_refused</code>; for Retire, <code>409 hosts_not_ready</code> and <code>409
                         break_glass_not_present</code>; <code>409 no_host_to_set_up</code> when every host was skipped;
                         <code>422 scope_lists_no_hosts</code>; <code>422 no_ansible_runner</code>.</li>
                     <li><strong>How it becomes root:</strong> <em>no password</em> (the login is root, or has
@@ -7166,7 +7182,11 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         delete while runs wait under its name is refused (<code>409 scope_bound_busy</code>), and a Git
                         prune waits, as for a bound scope (&sect;7.10).</li>
                 </ul>
-                <p><strong>Switch back to keys</strong> is allowed at any time. Runs log in with keys again; a run
+                <p><strong>Switch back to keys</strong> asks nothing of the hosts. Neither switch is made while the
+                    scope has a setup run waiting or running (<code>409 setup_run_busy</code>): cancel it in History or
+                    let it finish. (A Retire started for certificates and taken after a switch back would carry neither
+                    a key nor a certificate, and Ansible would log in as the agent account's own identity; one that
+                    slips past the switch is refused when a runner takes it, <code>setup_run_scope_switched</code>, and ends as failed with the reason in its log.) Runs log in with keys again; a run
                     started under certificates keeps renewing its certificate; the scope's list of retired keys is
                     cleared. <strong>After a Retire, the scope's static keys are no longer on its hosts</strong>: its
                     runs fail until the keys are put back outside Cronomicon, and a key that Retire revoked reaches no

@@ -141,7 +141,8 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
         <Para>
           A grant lets this runner be certified for a login on a scope of its agency, or on every scope of it. A scope that logs in
           with certificates runs only on a runner holding a grant for it. Removing a grant is the revoke: the runner's unexpired
-          certificates it covered are revoked.
+          certificates it covered are revoked, and stop working on a host once the agency's revoked-keys file reaches it (a
+          setup run writes it); until then they work until they expire.
         </Para>
         <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
           {list.length === 0 && <Para tone="muted">No grants.</Para>}
@@ -164,7 +165,7 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
               <option value="">Every scope of the agency</option>
               {ownScopes.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name ?? s.scope}
+                  {s.scope}
                 </option>
               ))}
             </select>

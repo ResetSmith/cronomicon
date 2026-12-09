@@ -103,15 +103,24 @@ func recordSSHIssuance(ctx context.Context, database *sql.DB, sl *SSHIssuerSlot,
 	return nil
 }
 
-// RevokeSSHIssuance stamps one recorded certificate revoked, found by its key
-// id and serial (SC-15): for a certificate signed while what allowed it was
-// taken away (a grant removed during a store's signature), which the
-// removal's own stamp ran too early to see.
+// RevokeSSHIssuance stamps one recorded certificate revoked as NOT HANDED OUT,
+// found by its key id and serial (SC-15): for a certificate signed while what
+// allowed it was taken away (a grant removed during a store's signature, an
+// emergency retirement, certificates turned off), which nobody holds. actor
+// begins SSHNotHandedOut. A row another stamp revoked first (the removal's,
+// the retirement's, a deregister's) keeps its time and is re-said as not
+// handed out, the first stamp kept inside the text: a ledger reader must not
+// count it as a certificate the run held (runner.runHadCertificate), and the
+// revoked-keys file must not list its key (the review of SC7f, findings 2
+// and 5).
 func RevokeSSHIssuance(ctx context.Context, database *sql.DB, keyID string, serial uint64, actor string) error {
 	_, err := database.ExecContext(ctx, `
-		UPDATE ssh_cert_issuances SET revoked_at = ?, revoked_by = ?
-		 WHERE key_id = ? AND serial = ? AND revoked_at IS NULL`,
-		time.Now().UTC().Format(time.RFC3339), actor, keyID, strconv.FormatUint(serial, 10))
+		UPDATE ssh_cert_issuances SET revoked_at = COALESCE(revoked_at, ?),
+		       revoked_by = CASE WHEN revoked_by LIKE ? || '%' THEN revoked_by
+		                         WHEN revoked_by IS NULL OR revoked_by = '' THEN ?
+		                         ELSE ? || ' [first revoked by: ' || revoked_by || ']' END
+		 WHERE key_id = ? AND serial = ?`,
+		time.Now().UTC().Format(time.RFC3339), SSHNotHandedOut, actor, actor, keyID, strconv.FormatUint(serial, 10))
 	return err
 }
 

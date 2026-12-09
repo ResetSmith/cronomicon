@@ -22,9 +22,9 @@ vi.mock("../api/client", async (importOriginal) => {
         if (path === "/scopes")
           return {
             data: [
-              { id: "s1", name: "fin-hosts", agencies: [{ id: "ag-fin", name: "Finance" }], tags: [] },
-              { id: "s2", name: "shared", agencies: [{ id: "ag-fin", name: "Finance" }, { id: "ag-tax", name: "Tax" }], tags: [] },
-              { id: "s3", name: "tax-hosts", agencies: [{ id: "ag-tax", name: "Tax" }], tags: [] },
+              { id: "s1", scope: "fin-hosts", source: "git", name: "fin-hosts.yml", agencies: [{ id: "ag-fin", name: "Finance" }], tags: [] },
+              { id: "s2", scope: "shared", agencies: [{ id: "ag-fin", name: "Finance" }, { id: "ag-tax", name: "Tax" }], tags: [] },
+              { id: "s3", scope: "tax-hosts", agencies: [{ id: "ag-tax", name: "Tax" }], tags: [] },
             ],
           };
         return { data: [] };

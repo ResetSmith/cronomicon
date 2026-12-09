@@ -23,7 +23,7 @@ function serve(grants: object[], addresses: string[] = []) {
     if (path === "/scopes")
       return {
         data: [
-          { id: "sc-web", name: "web", agencies: [{ id: "ag:FIN", name: "Finance" }] },
+          { id: "sc-web", scope: "web", source: "git", name: "web.yml", agencies: [{ id: "ag:FIN", name: "Finance" }] },
           { id: "sc-tax", name: "tax", agencies: [{ id: "ag:TAX", name: "Tax" }] },
         ],
       };

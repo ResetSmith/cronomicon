@@ -194,10 +194,10 @@ describe("SshCertificatesSection", () => {
         cas: [ed],
       }),
       [
-        { name: "web", sshAuth: "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }] },
-        { name: "db", sshAuth: "key", agencies: [{ id: "ag:FIN", name: "Finance" }] },
+        { scope: "web", source: "git", name: "web.yml", sshAuth: "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }] },
+        { scope: "db", sshAuth: "key", agencies: [{ id: "ag:FIN", name: "Finance" }] },
         // Another agency's certificate scope is not this CA's to cut off.
-        { name: "tax-web", sshAuth: "certificate", agencies: [{ id: "ag:TAX", name: "Tax" }] },
+        { scope: "tax-web", sshAuth: "certificate", agencies: [{ id: "ag:TAX", name: "Tax" }] },
       ],
     );
     render(<SshCertificatesSection isGlobal />);

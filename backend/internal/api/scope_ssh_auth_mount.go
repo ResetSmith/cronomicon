@@ -73,14 +73,28 @@ func (s *Server) handleScopeReadiness(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	out := map[string]any{"scopeId": scopeID, "sshAuth": sshAuth, "slot": slot, "hosts": []settings.HostReadiness{}}
+	on, err := settings.SSHCertificatesEnabled(ctx, s.db)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	// certificatesOff: the installation's switch, which an agency's
+	// administrator may not read from the settings, so the panel can disable
+	// the setup actions the route refuses ("Answers" row 32).
+	out := map[string]any{"scopeId": scopeID, "sshAuth": sshAuth, "slot": slot, "hosts": []settings.HostReadiness{}, "certificatesOff": !on}
+	// The hosts with their readings and notes, whether or not the slot holds
+	// a CA (the review of 2.5.8, item 3): after an emergency retirement of the
+	// agency's only CA the panel must still name the hosts that trust the
+	// retired one, and offer the run that takes its line off them. With no CA
+	// each host is untested against none; nothing is ready.
+	hosts, err := settings.ScopeReadiness(ctx, s.db, scopeID, fp, alg)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	out["hosts"] = hosts
 	if fp != "" {
-		hosts, err := settings.ScopeReadiness(ctx, s.db, scopeID, fp, alg)
-		if err != nil {
-			httpx.Fail500(w, s.log, "db_error", err)
-			return
-		}
-		out["hosts"], out["caFingerprint"], out["caAlgorithm"] = hosts, fp, alg
+		out["caFingerprint"], out["caAlgorithm"] = fp, alg
 		ready := len(hosts) > 0
 		for _, h := range hosts {
 			if h.State != settings.ReadyReady {
@@ -132,6 +146,8 @@ func (s *Server) handleSetScopeSSHAuth(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "bound_runner_without_grant", "message": err.Error(), "runners": ungranted.Runners})
 	case errors.Is(err, settings.ErrScopeListsNoHosts):
 		httpx.Fail(w, http.StatusUnprocessableEntity, "scope_lists_no_hosts", err.Error())
+	case errors.Is(err, settings.ErrSetupRunBusy):
+		httpx.Fail(w, http.StatusConflict, "setup_run_busy", err.Error())
 	case errors.Is(err, settings.ErrSSHCertificatesOff):
 		httpx.Fail(w, http.StatusConflict, "ssh_certificates_off", err.Error())
 	case errors.Is(err, settings.ErrNoSSHIssuer):
