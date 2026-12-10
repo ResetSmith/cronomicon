@@ -2460,6 +2460,14 @@ func (s *Server) stopRun(ctx context.Context, st runStop) (bool, error) {
 	}
 	_ = workflow.InsertChangeLog(ctx, s.db, st.Agency, st.Actor, "Jobs", "Killed", st.JobName, why)
 
+	// A setup run stopped after a runner took it: its final upload will be
+	// refused, so what it reported so far is read now and the hosts it did not
+	// report for are noted (the review of 2.5.8, item 11). Nothing for any
+	// other run, or one no runner took.
+	if s.runnerSvc != nil {
+		s.runnerSvc.SetupRunEndedUnreported(context.WithoutCancel(ctx), st.TraceID)
+	}
+
 	return true, nil
 }
 

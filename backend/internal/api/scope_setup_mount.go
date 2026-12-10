@@ -32,6 +32,55 @@ import (
 func (s *Server) mountScopeSetup(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/scopes/{scopeId}/setup-runs",
 		s.requirePerm("configureApp", permConfigureApp)(s.requireScopeAgency("scopeId", http.HandlerFunc(s.handleStartSetupRun))))
+	// 2.5.9 FOa: a setup run has no job, so the job's Stop never reached it;
+	// it is stopped from its scope, by whoever may start one there.
+	mux.Handle("POST /api/v1/scopes/{scopeId}/setup-runs/{traceId}/stop",
+		s.requirePerm("configureApp", permConfigureApp)(s.requireScopeAgency("scopeId", http.HandlerFunc(s.handleStopSetupRun))))
+}
+
+// handleStopSetupRun stops a scope's waiting or running setup run as a
+// person's Stop of a run does (stopRun: the guarded write, the kill queued for
+// its runner, the run-end activity, the change-log row), recorded `killed`.
+// A run a runner had taken leaves its hosts the note that their readings may
+// be out of date, and its final upload is still read (the review of 2.5.8,
+// item 11). A run that is not this scope's setup run is 404; one that has
+// ended is 409 run_not_active.
+func (s *Server) handleStopSetupRun(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, _ := auth.IdentityFrom(ctx)
+	scopeID, traceID := r.PathValue("scopeId"), r.PathValue("traceId")
+	var name, owner string
+	if err := s.db.QueryRowContext(ctx, `SELECT name, owner_agency FROM scopes WHERE id = ?`, scopeID).Scan(&name, &owner); err != nil {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
+		return
+	}
+	ok, run, err := settings.SetupRunOfScope(ctx, s.db, traceID, scopeID, name, owner)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no setup run of this scope by that id")
+		return
+	}
+	if run.Status != "queued" && run.Status != "running" {
+		httpx.Fail(w, http.StatusConflict, "run_not_active", "the setup run has already ended ("+run.Status+")")
+		return
+	}
+	stopped, err := s.stopRun(ctx, runStop{
+		TraceID: traceID, StartedAt: run.StartedAt, RunnerName: run.RunnerName,
+		JobName: scheduler.SetupJobName(run.Action), Scope: name, Agency: owner,
+		Actor: id.Email, Disposition: "killed", Why: "a setup run stopped from its scope",
+	})
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if !stopped {
+		httpx.Fail(w, http.StatusConflict, "run_not_active", "the setup run ended as it was stopped")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"traceId": traceID, "stopped": true, "wasRunning": run.Status == "running"})
 }
 
 type setupRunBody struct {
@@ -258,8 +307,19 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 				httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "Retire never removes the break-glass key")
 				return
 			}
+			// The run revokes a key it took off every host (RK-14) as the
+			// person who started it: only one POST …/revoke would let them
+			// revoke (the review of 2.5.8, item 5). Another's key is still
+			// taken off the scope's own hosts, and kept.
+			notRevoked := ""
+			if can, cerr := s.canAssignKey(ctx, id, credID); cerr != nil {
+				httpx.Fail500(w, s.log, "db_error", cerr)
+				return
+			} else if !can {
+				notRevoked = "shared with an agency, or held by one, whose keys the person who started the run does not administer"
+			}
 			retire = append(retire, runner.SetupRetiredKey{Line: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Fingerprint: fp,
-				CredentialID: credID, CredentialLabel: label})
+				CredentialID: credID, CredentialLabel: label, NotRevoked: notRevoked})
 		}
 	}
 
@@ -339,6 +399,36 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The hosts are always written: the run is of the hosts judged here,
+	// never of hosts a sync adds while it waits (the review of SC5, finding 6).
+	override := map[string]any{"hosts": limit,
+		"setup": runner.SetupEnvelope{ScopeID: scopeID, Logins: in.Logins, PrincipalsFiles: in.PrincipalsFiles, RetireKeys: retire, Skipped: skipped}}
+	ov, _ := json.Marshal(override)
+	sshCred := ""
+	if keyed {
+		sshCred = in.SSHCredential
+	}
+	agenciesJSON := execspec.MarshalAgencies(runAgencies)
+
+	// One runner that could take the run, by the claim's own rule over the run
+	// about to be written (the review of 2.5.8, item 6): the checks above ask
+	// each condition of ANY runner (Ansible, a grant for the login, a key
+	// assigned to some runner), so one runner may hold the grant and another
+	// the feature, and the run would wait for good, holding the scope's one
+	// setup slot. Offline is an ordinary wait: every registered runner counts.
+	if could, err := execspec.RegisteredRunnerCouldClaim(ctx, s.db, execspec.ProspectiveRun{
+		Scope: name, AgenciesJSON: agenciesJSON, OwnerAgency: owner, RunType: "ansible",
+		RequiresJSON: scheduler.SetupRequires(in.BecomeSecret), SetupAction: in.Action,
+		SSHCredential: sshCred, SSHUser: in.Login, BecomeSecret: in.BecomeSecret, OverrideJSON: string(ov),
+		JobName: scheduler.SetupJobName(in.Action), JobSource: "cronomicon",
+	}); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	} else if !could {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "no_runner_for_setup_run", noRunnerForSetupRunMessage(keyed, in))
+		return
+	}
+
 	// The gate, with the scope's agency (a freeze stops it).
 	if g := scheduler.Evaluate(ctx, s.db, s.log, scheduler.GateRequest{
 		Origin: scheduler.OriginSetup, Source: "cronomicon", OwnerKind: "job", Name: scheduler.SetupJobName(in.Action), Agency: owner,
@@ -360,20 +450,11 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The hosts are always written: the run is of the hosts judged here,
-	// never of hosts a sync adds while it waits (the review of SC5, finding 6).
-	override := map[string]any{"hosts": limit,
-		"setup": runner.SetupEnvelope{Logins: in.Logins, PrincipalsFiles: in.PrincipalsFiles, RetireKeys: retire, Skipped: skipped}}
-	ov, _ := json.Marshal(override)
-	sshCred := ""
-	if keyed {
-		sshCred = in.SSHCredential
-	}
 	traceID, err := scheduler.EnqueueRowWithID(ctx, s.db, scheduler.RunRow{
 		EnqueueParams: scheduler.EnqueueParams{
 			JobName: scheduler.SetupJobName(in.Action), JobSource: "cronomicon", RunType: "ansible", Scope: name,
 			TriggeredBy: id.Email, TriggerKind: "manual", OverrideJSON: string(ov),
-			SSHUser: in.Login, SSHCredential: sshCred, AgenciesJSON: execspec.MarshalAgencies(runAgencies),
+			SSHUser: in.Login, SSHCredential: sshCred, AgenciesJSON: agenciesJSON,
 		},
 		NoDefinition: true, SetupAction: in.Action, BecomeSecret: in.BecomeSecret,
 	})
@@ -405,6 +486,22 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = auditlog.WriteChangeLog(ctx, s.db, owner, id.Email, "Scopes", "setup-run", name, "action="+in.Action+" trace="+traceID)
 	httpx.JSON(w, http.StatusAccepted, map[string]any{"traceId": traceID, "hosts": limit, "skipped": skipped})
+}
+
+// noRunnerForSetupRunMessage says what one runner must have for the run, so
+// the person can tell which is missing (the review of 2.5.8, item 6).
+func noRunnerForSetupRunMessage(keyed bool, in setupRunBody) string {
+	need := []string{"runs Ansible", "serves this scope (its agency, and the scope's runners when it names any)"}
+	if keyed {
+		need = append(need, "may be handed the key "+in.SSHCredential+" (assigned to it when the key is restricted to runners; one that accepts secrets, and keeps them in memory where the agency or the installation asks)")
+	} else {
+		need = append(need, "declares SSH certificates (an agent of 2.5.8 or later)", "holds a certificate grant for "+in.Login+" on this scope")
+	}
+	if in.BecomeSecret != "" {
+		need = append(need, "can be handed the become password "+in.BecomeSecret)
+	}
+	return "no runner of the agency could take this setup run: one runner must do all of this at once: " + strings.Join(need, "; ") +
+		". Nothing was started"
 }
 
 // patternsOfOtherKeyScopes is, for every host another scope of the agency

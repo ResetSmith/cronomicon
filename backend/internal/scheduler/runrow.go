@@ -110,7 +110,17 @@ func SetupJobName(action string) string { return "cronomicon:setup:" + action }
 // setupRequires is a setup run's requirement tokens: 'become-file' when it
 // names a become password, else none ("" lets the job's snapshot stand).
 func (r RunRow) setupRequires() string {
-	if r.SetupAction != "" && r.BecomeSecret != "" && !r.Terminal {
+	if r.SetupAction != "" && !r.Terminal {
+		return SetupRequires(r.BecomeSecret)
+	}
+	return ""
+}
+
+// SetupRequires is the requirement tokens a setup run is written with:
+// 'become-file' when it names a become password, else none (""). The setup
+// route asks the claim rule about the run before it writes it, with these.
+func SetupRequires(becomeSecret string) string {
+	if becomeSecret != "" {
 		return `["become-file"]`
 	}
 	return ""

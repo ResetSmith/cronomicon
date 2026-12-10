@@ -57,6 +57,59 @@ func ScopeSetupRunBusy(ctx context.Context, q rowQuerier, scopeName, owner strin
 	return busy == 1, nil
 }
 
+// ActiveSetupRun is the setup run holding a scope's one setup slot (queued
+// or running), as its panel shows it with a Stop (2.5.9 FOa).
+type ActiveSetupRun struct {
+	TraceID      string `json:"traceId"`
+	Action       string `json:"action"`
+	Status       string `json:"status"`
+	TriggeredBy  string `json:"triggeredBy,omitempty"`
+	CreatedAt    string `json:"createdAt,omitempty"`
+	StartedAt    string `json:"startedAt,omitempty"`
+	RunnerName   string `json:"runnerName,omitempty"`
+	QueuedReason string `json:"queuedReason,omitempty"`
+}
+
+// setupRunOfScopeSQL: the setup run aliased r is of the scope (?1 its id, ?2
+// its name, ?3 its owner): by the id it recorded (2.5.9 FOa, the review of
+// 2.5.8, item 12), else, for a run that recorded none, by name and owner as
+// ScopeSetupRunBusy reads it.
+const setupRunOfScopeSQL = `r.setup_action IS NOT NULL
+	   AND (CASE WHEN json_valid(r.override_json) THEN COALESCE(json_extract(r.override_json, '$.setup.scopeId'), '') ELSE '' END = ?1
+	        OR (r.scope = ?2 AND r.owner_agency = ?3))`
+
+// ScopeActiveSetupRun is the scope's waiting or running setup run, nil for none.
+func ScopeActiveSetupRun(ctx context.Context, q rowQuerier, scopeID, scopeName, owner string) (*ActiveSetupRun, error) {
+	var a ActiveSetupRun
+	err := q.QueryRowContext(ctx, `
+		SELECT r.id, r.setup_action, r.status, COALESCE(r.triggered_by, ''), COALESCE(r.created_at, ''), COALESCE(r.started_at, ''),
+		       COALESCE(r.runner_name, ''), COALESCE(r.queued_reason, '')
+		  FROM runs r
+		 WHERE r.status IN ('queued', 'running') AND `+setupRunOfScopeSQL+`
+		 ORDER BY r.created_at, r.id LIMIT 1`, scopeID, scopeName, owner).
+		Scan(&a.TraceID, &a.Action, &a.Status, &a.TriggeredBy, &a.CreatedAt, &a.StartedAt, &a.RunnerName, &a.QueuedReason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// SetupRunOfScope reports whether run traceID is a setup run of the scope
+// (whatever its status), with its status and started_at.
+func SetupRunOfScope(ctx context.Context, q rowQuerier, traceID, scopeID, scopeName, owner string) (ok bool, a ActiveSetupRun, err error) {
+	err = q.QueryRowContext(ctx, `
+		SELECT r.id, r.setup_action, r.status, COALESCE(r.started_at, ''), COALESCE(r.runner_name, '')
+		  FROM runs r WHERE r.id = ?4 AND `+setupRunOfScopeSQL, scopeID, scopeName, owner, traceID).
+		Scan(&a.TraceID, &a.Action, &a.Status, &a.StartedAt, &a.RunnerName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, a, nil
+	}
+	return err == nil, a, err
+}
+
 // ErrBastionHostNeedsKey names the scope's hosts behind a bastion: 422
 // bastion_host_needs_key (SC-22).
 type ErrBastionHostNeedsKey struct{ Hosts []string }

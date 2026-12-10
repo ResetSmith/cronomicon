@@ -116,3 +116,27 @@ describe("RunnerCertGrantsSection — each half keeps its own edits", () => {
     expect((screen.getByRole("button", { name: "Save grants" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+// 2.5.9 FOa (SC7f's review, carried): a stored list that does not parse is
+// said to be unreadable, not shown as "none", and the repair names at least
+// one address: an untouched Save would sign from anywhere.
+describe("RunnerCertGrantsSection — unreadable source addresses", () => {
+  it("says the list cannot be read and saves only a list with an address", async () => {
+    GET.mockImplementation(async (path: string) => {
+      if (path === "/runners/{id}/cert-grants")
+        return { data: { runnerId: "r1", grants: [{ scopeId: "", principal: "deploy" }], certSourceAddresses: [], certSourceAddressesUnreadable: true } };
+      if (path === "/scopes") return { data: [] };
+      return { data: undefined };
+    });
+    render(<RunnerCertGrantsSection runnerId="r1" kind="agent" ownerAgencyId="ag:FIN" canConfig />);
+    expect(await screen.findByText(/stored source addresses cannot be read/)).toBeTruthy();
+    expect(screen.queryByText(/good from anywhere/)).toBeNull();
+    const save = screen.getByRole("button", { name: "Save addresses" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Certificate source addresses"), { target: { value: "10.20.0.0/16" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(PUT).toHaveBeenCalled());
+    expect((PUT.mock.calls[0] as unknown as [string, { body: object }])[1].body).toEqual({ addresses: ["10.20.0.0/16"] });
+  });
+});

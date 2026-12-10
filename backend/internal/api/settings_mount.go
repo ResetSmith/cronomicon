@@ -1341,8 +1341,13 @@ func (s *Server) handleListScopes(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	rows, err := withRowFlags(list, func(sc settings.Scope) (rowFlags, error) {
 		fl, err := s.flagsByMembership(r.Context(), id, auth.PermConfigureApp, "scope_agencies", "scope_id", sc.ID)
-		if err != nil || sc.Source != "git" {
+		if err != nil {
 			return fl, err
+		}
+		configure := fl.CanEdit
+		fl.CanConfigure = &configure
+		if sc.Source != "git" {
+			return fl, nil
 		}
 		// A scope from Git is edited and deleted in its repository: the routes
 		// answer 409 for anything but a scope built in the app. It belongs to

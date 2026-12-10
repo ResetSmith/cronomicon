@@ -216,6 +216,7 @@ var writeRouteGates = map[string]routeGate{
 	"PUT /api/v1/scopes/{scopeId}/ssh-auth":                               {clsObject, "requireScopeAgency (2.5.8 SC-8)"},
 	"PUT /api/v1/scopes/{scopeId}/break-glass":                            {clsObject, "configureApp on the scope's agency (requireScopeAgency, 2.5.8 SC5, SC-21)"},
 	"POST /api/v1/scopes/{scopeId}/setup-runs":                            {clsObject, "configureApp on the scope's agency (requireScopeAgency, 2.5.8 SC5, SC-19); a key or a secret named needs manageEnvVars on its agency"},
+	"POST /api/v1/scopes/{scopeId}/setup-runs/{traceId}/stop":             {clsObject, "configureApp on the scope's agency (requireScopeAgency, 2.5.9 FOa), as starting one; the run must be that scope's setup run"},
 	"POST /api/v1/alert-targets":                                          {clsObject, "AL-3: requireRecordOwnerChoice — the agency administered, Global for a global admin"},
 	"PUT /api/v1/alert-targets/{targetId}":                                {clsObject, "AL-3: configureApp on the target's agency (alertTargetFor)"},
 	"DELETE /api/v1/alert-targets/{targetId}":                             {clsObject, "AL-3: configureApp on the target's agency (alertTargetFor)"},

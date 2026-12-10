@@ -29,7 +29,7 @@ const agent: Runner = { id: "r1", name: "r1", kind: "agent", ownerAgency: { id: 
 const bg = { publicKey: "ssh-ed25519 AAAAbg", fingerprint: "SHA256:bg", recordedBy: "alice", recordedAt: "t" };
 
 function scope(over: Record<string, unknown> = {}) {
-  return { id: "sc-web", scope: "web", name: "web", sshAuth: "key" as "key" | "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }], boundRunners: [], ...over };
+  return { id: "sc-web", scope: "web", name: "web", sshAuth: "key" as "key" | "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }], boundRunners: [], certLogins: ["deploy"], ...over };
 }
 
 function serve(
@@ -506,4 +506,62 @@ describe("ScopeCertificatesField — the review of 2.5.8", () => {
     fireEvent.click(start);
     expect(await screen.findByText(/web01: reached through a bastion/)).toBeTruthy();
   });
+
+  // 2.5.9 FOa (the review of 2.5.8, item 6): a certificate setup run logs in
+  // as a login a runner's grant covers on the scope, offered rather than typed;
+  // with none, the dialog says so and cannot start.
+  it("offers the scope's granted logins for a certificate setup run, and says when there are none", async () => {
+    serve({ sshAuth: "certificate", slot: "active", caFingerprint: "SHA256:ca", allReady: true, breakGlass: bg,
+      hosts: [{ host: "web01", state: "ready", breakGlass: "present" }] });
+    const { unmount } = renderField(scope({ sshAuth: "certificate", certLogins: ["deploy", "ops"] }));
+    let prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    const login = screen.getByLabelText("Log in as") as HTMLSelectElement;
+    expect([...login.options].map((o) => o.value)).toEqual(["", "deploy", "ops"]);
+    unmount();
+
+    renderField(scope({ sshAuth: "certificate", certLogins: [] }));
+    prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    expect((screen.getByLabelText("Log in as") as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.getAllByText(/No runner holds a certificate grant on this scope/).length).toBeGreaterThan(0);
+    expect((screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // 2.5.9 FOa (the review of 2.5.8, item 11): a host a setup run was given and
+  // did not report for says its readings may be out of date.
+  it("warns on a host a setup run ended before reporting for", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca",
+      hosts: [{ host: "web01", state: "ready", notes: [{ subject: "setup_unreported", state: "present", detail: "run t-123" }] }] });
+    renderField();
+    const web01 = await screen.findByTestId("readiness-web01");
+    expect(within(web01).getByText(/A setup run \(run t-123\) was given this host and ended before it reported for it/)).toBeTruthy();
+  });
+
+  // 2.5.9 FOa: the setup run that holds the scope's one slot is named, the
+  // other setup runs and the switch are held with the reason, and it is
+  // stopped from here (a setup run has no job, so the job's Stop never
+  // reached it).
+  it("names the setup run holding the scope, holds the others, and stops it", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", allReady: true, hosts: [{ host: "web01", state: "ready" }],
+      activeSetupRun: { traceId: "t-9", action: "prepare", status: "queued", triggeredBy: "alice", queuedReason: "no runner online" } });
+    renderField();
+    expect(await screen.findByText(/is waiting for a runner, started by alice/)).toBeTruthy();
+    const prepare = screen.getByRole("button", { name: "Prepare hosts" }) as HTMLButtonElement;
+    expect(prepare.disabled).toBe(true);
+    expect(prepare.title).toMatch(/is waiting on this scope: stop it, or let it finish/);
+    expect((screen.getByRole("button", { name: "Switch to certificates" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stop this setup run…" }));
+    expect(screen.getByText(/has touched no host/)).toBeTruthy();
+    POST.mockResolvedValueOnce({ data: { traceId: "t-9", stopped: true, wasRunning: false }, error: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Stop the setup run" }));
+    await waitFor(() => expect(POST).toHaveBeenCalled());
+    const [path, init] = POST.mock.calls[0] as unknown as [string, { params: { path: { scopeId: string; traceId: string } } }];
+    expect(path).toBe("/scopes/{scopeId}/setup-runs/{traceId}/stop");
+    expect(init.params.path).toEqual({ scopeId: "sc-web", traceId: "t-9" });
+    expect(await screen.findByText(/Stopped Prepare hosts/)).toBeTruthy();
+  });
 });
+

@@ -49,6 +49,13 @@ func TestSC5_SetupRuns(t *testing.T) {
 		t.Errorf("only a local-inventory agent = %d %s", code, body)
 	}
 	exec(`INSERT INTO runners (id, name, status, capabilities, registered_at, created_at, owner_agency) VALUES ('rn-fin', 'fin-agent', 'online', '["bash","ansible"]', 't', 't', 'ag:FIN')`)
+	// A keyed setup run delivers its key: the runner that takes it accepts
+	// secrets, as the claim asks (the route asks the claim's question first,
+	// the review of 2.5.8, item 6).
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy","sshCredential":"fin_deploy"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "no_runner_for_setup_run") {
+		t.Errorf("an agent that does not accept secrets = %d %s", code, body)
+	}
+	exec(`UPDATE runners SET allow_secret_injection = 1 WHERE id = 'rn-fin'`)
 	code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy","sshCredential":"fin_deploy","principalsFiles":true}`)
 	if code != http.StatusAccepted || !strings.Contains(body, `"traceId":`) {
 		t.Fatalf("prepare = %d %s", code, body)
@@ -83,6 +90,12 @@ func TestSC5_SetupRuns(t *testing.T) {
 		t.Errorf("no grant = %d %s", code, body)
 	}
 	exec(`INSERT INTO runner_cert_grants (runner_id, scope_id, principal, agency_id, granted_by, granted_at) VALUES ('rn-fin', 'sc:fin', 'deploy', 'ag:FIN', 't', 't')`)
+	// The grant is on an agent that does not declare certificates: no runner
+	// could take the run (the review of 2.5.8, item 6).
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "no_runner_for_setup_run") {
+		t.Errorf("a grant on an agent without the feature = %d %s", code, body)
+	}
+	exec(`UPDATE runners SET features = '["ssh-certificates"]' WHERE id = 'rn-fin'`)
 	if code, body := post(gFinAdmin, `{"action":"retire","login":"deploy","retireKeys":["fin_deploy"]}`); code != http.StatusConflict || !strings.Contains(body, "hosts_not_ready") {
 		t.Errorf("Retire before ready = %d %s", code, body)
 	}
@@ -116,9 +129,24 @@ func TestSC5_SetupRuns(t *testing.T) {
 	}
 	var ov string
 	_ = pool.QueryRow(`SELECT override_json FROM runs WHERE setup_action = 'retire'`).Scan(&ov)
-	if !strings.Contains(ov, `"hosts":["fin02"]`) || !strings.Contains(ov, `"credentialLabel":"fin_deploy"`) {
+	if !strings.Contains(ov, `"hosts":["fin02"]`) || !strings.Contains(ov, `"credentialLabel":"fin_deploy"`) ||
+		strings.Contains(ov, "notRevoked") || !strings.Contains(ov, `"scopeId":"sc:fin"`) {
 		t.Errorf("override %s", ov)
 	}
+	exec(`UPDATE runs SET status = 'success' WHERE setup_action IS NOT NULL`)
+	// The review of 2.5.8, item 5: a key still shared with TAX (from before
+	// 2.3.0) is one FIN's administrator could not revoke (POST …/revoke): the
+	// Retire still takes its line off the scope's hosts, and keeps the key.
+	exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES ('k-fin','ag:TAX')`)
+	if code, body := post(gFinAdmin, `{"action":"retire","login":"deploy","retireKeys":["fin_deploy"]}`); code != http.StatusAccepted {
+		t.Fatalf("Retire of a shared key = %d %s", code, body)
+	}
+	ov = ""
+	_ = pool.QueryRow(`SELECT override_json FROM runs WHERE setup_action = 'retire' AND status = 'queued'`).Scan(&ov)
+	if !strings.Contains(ov, `"notRevoked":`) {
+		t.Errorf("a shared key's Retire: override %s", ov)
+	}
+	exec(`DELETE FROM ssh_credential_agencies WHERE credential_id = 'k-fin' AND agency_id = 'ag:TAX'`)
 	exec(`UPDATE runs SET status = 'success' WHERE setup_action IS NOT NULL`)
 	// A freeze stops a setup run (OriginSetup, judged with the scope's agency).
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":true,"reason":"change freeze"}`); rec.Code/100 != 2 {

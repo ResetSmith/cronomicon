@@ -2654,7 +2654,12 @@ export interface paths {
          *     409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
          *     409 `setup_run_busy` (one at a time per scope); 422
          *     `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
-         *     agency that runs Ansible may serve the scope); the gate's refusals
+         *     agency that runs Ansible may serve the scope); 422
+         *     `no_runner_for_setup_run` (v2.5.9: no ONE registered runner, online
+         *     or not, passes the claim's rule for the run as it would be written:
+         *     Ansible, the scope, and for a certificate the ssh-certificates
+         *     feature with a grant for the login, for a key its assignment and the
+         *     secrets rules; nothing is written); the gate's refusals
          *     with the job route's codes: 409 `suppressed_by_calendar` (a freeze),
          *     `concurrency_cap` (the installation's or the agency's cap) and
          *     `run_refused` (any other); for `retire`, 409 `hosts_not_ready` and
@@ -2669,6 +2674,35 @@ export interface paths {
          *     CSRF required.
          */
         post: operations["startScopeSetupRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/setup-runs/{traceId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a scope's waiting or running setup run (v2.5.9)
+         * @description A setup run has no job, so the job route's Stop never reaches it; it
+         *     is stopped here, by whoever may start one on the scope
+         *     (`configureApp` on the scope's agency), as a person's Stop of a run:
+         *     recorded `killed`, its runner told to kill it, the run-end activity
+         *     and a change-log row. It frees the scope's one setup slot. A run a
+         *     runner had taken leaves each host it had not reported for the note
+         *     `setup_unreported`, and its runner's final upload is still read for
+         *     15 minutes. 404 when the run is not a setup run of this scope; 409
+         *     `run_not_active` when it has ended. The readiness answer's
+         *     `activeSetupRun` names the run to stop. CSRF required.
+         */
+        post: operations["stopScopeSetupRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2698,7 +2732,11 @@ export interface paths {
          *     `fips_ed25519_skipped`, `sshd_options_set`, `principals:<login>` and
          *     `refused:<login>` (each file or directory the setup would not read or
          *     edit for the login, with why and where: `unsafe_path: /opt/app/users`;
-         *     a Retire run replaces these and leaves the others).
+         *     a Retire run replaces these and leaves the others), and
+         *     `setup_unreported` (v2.5.9; detail `run <trace id>`: a setup run was
+         *     given the host and ended before it reported for it, stopped or its
+         *     runner lost, so the readings may be out of date; replaced when a
+         *     later setup run, a Retire included, reports for the host).
          *     Also the scope's break-glass key and the keys it retired. With no CA
          *     in the slot (an emergency retirement of the agency's only CA) the
          *     hosts are still listed, with their readings and notes, each
@@ -2707,6 +2745,10 @@ export interface paths {
          *     the installation's switch (SSH certificates off), which an agency's
          *     administrator cannot read from the settings: the setup runs that log
          *     in with a certificate are refused while it is true.
+         *     `activeSetupRun` (v2.5.9; absent when none) is the setup run that holds
+         *     the scope's one setup slot, waiting or running: `traceId`, `action`,
+         *     `status`, `triggeredBy`, `createdAt`, `startedAt`, `runnerName`,
+         *     `queuedReason`; POST …/setup-runs/{traceId}/stop stops it.
          *     `configureApp` on the scope's agency.
          */
         get: operations["getScopeCertificateReadiness"];
@@ -2747,7 +2789,8 @@ export interface paths {
          *     Switching back to `key` asks nothing of the hosts, and clears the
          *     scope's list of retired keys. Neither switch is made while the scope
          *     has a setup run waiting or running (409 `setup_run_busy`, said before
-         *     the switch's other refusals): cancel it or let it finish. A certificate scope is not moved to another
+         *     the switch's other refusals): stop it (v2.5.9, POST
+         *     …/setup-runs/{traceId}/stop) or let it finish. A certificate scope is not moved to another
          *     agency (409 `certificate_scope_fixed`), and is not renamed or deleted
          *     while runs wait under its name (409 `scope_bound_busy`). Logged as
          *     `ssh-auth`.
@@ -5038,7 +5081,9 @@ export interface paths {
          *     is recorded in the issuance ledger (`purpose: test`) and the change
          *     log. SSH certificates off for the installation is 409
          *     `ssh_certificates_off`; a CA other than the one the test recorded is
-         *     409 `ssh_ca_changed`. A failure ends the test `refused`.
+         *     409 `ssh_ca_changed`, also when the slot's CA changes type while the
+         *     certificate is signed (v2.5.9; not `wrong_key_type`, since the test
+         *     is of the CA it recorded). A failure ends the test `refused`.
          */
         post: operations["postConnectionTestSSHCertificate"];
         delete?: never;
@@ -10064,6 +10109,13 @@ export interface components {
             runnerId: string;
             grants: components["schemas"]["CertGrant"][];
             certSourceAddresses: string[];
+            /**
+             * @description v2.5.9: the stored list does not parse (only a hand edit gets
+             *     there). `certSourceAddresses` is then empty, which is NOT "none":
+             *     no certificate is signed for the runner until PUT
+             *     …/cert-source-addresses replaces the list.
+             */
+            certSourceAddressesUnreadable?: boolean;
             added?: components["schemas"]["CertGrantInput"][];
             removed?: components["schemas"]["CertGrantInput"][];
             /** @description How many unexpired certificates the removals stamped revoked. */
@@ -11405,6 +11457,13 @@ export interface components {
             readonly canDelete: boolean;
             /** @description A change of its agency would pass: a global administrator's repair (IN-7). */
             readonly canRepair: boolean;
+            /**
+             * @description v2.5.9, scope rows only: the operator overlays on the scope (its
+             *     SSH certificates and setup runs, tags, bound runners, inventory)
+             *     would pass their agency gate, a Git scope's too (its `canEdit` is
+             *     false for the definition alone).
+             */
+            readonly canConfigure?: boolean;
         };
         /**
          * @description One entity's agency (migration 670). `id` is the scope / secret / env-var /
@@ -16035,7 +16094,9 @@ export interface operations {
              *     reason in its log): `repo_scope_mismatch`, `script_gone`,
              *     `no_checkout_sha`, and for a setup run started to log in with a
              *     certificate whose scope has since switched to keys,
-             *     `setup_run_scope_switched` (v2.5.8).
+             *     `setup_run_scope_switched` (v2.5.8), and for a setup run whose
+             *     scope was renamed, or deleted and made again under its name,
+             *     after it was started, `setup_run_scope_changed` (v2.5.9).
              */
             409: {
                 headers: {
@@ -17669,6 +17730,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
+        };
+    };
+    stopScopeSetupRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+                traceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        traceId: string;
+                        stopped: boolean;
+                        /** @description A runner had taken it. */
+                        wasRunning: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getScopeCertificateReadiness: {

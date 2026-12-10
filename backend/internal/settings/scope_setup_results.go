@@ -63,6 +63,12 @@ func RecordSetupFindings(ctx context.Context, database *sql.DB, scopeID, runID, 
 		if f.Error != "" {
 			continue // the host's setup did not finish: no reading from it counts
 		}
+		// A run that reports for the host replaces an earlier run's "ended
+		// before it reported" note, whatever its action (Retire included).
+		if _, err := tx.ExecContext(ctx, `DELETE FROM scope_host_readings WHERE scope_id = ? AND host = ? AND kind = 'note' AND subject = ?`,
+			scopeID, host, NoteSetupUnreported); err != nil {
+			return err
+		}
 		fips := "off"
 		if f.FIPS {
 			fips = "on"
@@ -175,7 +181,38 @@ const (
 	// NoteRefusedPrefix + a login: what the helper would not read or edit
 	// for it, each with its path (the review of SC5g, finding 4).
 	NoteRefusedPrefix = "refused:"
+	// NoteSetupUnreported: a setup run was given the host and ended before it
+	// reported for it (a Stop, its runner lost or deregistered, a drain that
+	// timed out: the review of 2.5.8, item 11), so the host's files may have
+	// been changed and its readings are not known to be current. Replaced
+	// when a later setup run reports for the host; detail names the run.
+	NoteSetupUnreported = "setup_unreported"
 )
+
+// RecordSetupRunUnreported notes on each host a setup run was given and did
+// not report for that its readings may be out of date (NoteSetupUnreported).
+func RecordSetupRunUnreported(ctx context.Context, database *sql.DB, scopeID, runID string, hosts []string) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, h := range hosts {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO scope_host_readings (scope_id, host, kind, subject, state, detail, run_id, at)
+			VALUES (?, ?, 'note', ?, 'present', ?, ?, ?)
+			ON CONFLICT (scope_id, host, kind, subject) DO UPDATE SET state = excluded.state, detail = excluded.detail,
+			       run_id = excluded.run_id, at = excluded.at`,
+			scopeID, h, NoteSetupUnreported, "run "+runID, runID, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
 // setupNotes is what the helper noted on a host, as readings.
 func setupNotes(f sshsetup.Findings) []SetupNote {
@@ -249,8 +286,10 @@ func rank(state string) int {
 }
 
 // KeyUsedByAnotherScope reports whether anything else still uses the key:
-// a job of another scope of the agency (its connect-as key or a key binding,
-// by label), or a host record or bastion that names it (by id, as
+// a job of another scope of the agency, or any job of the key's owner or an
+// agency it is still shared with from before 2.3.0 (the review of 2.5.8, item
+// 5) (its connect-as key or a key binding, by label; a label another agency
+// also gives its own key keeps this one, the safe side), or a host record or bastion that names it (by id, as
 // sshkeys.Usage reads a key's use). Retire does not revoke such a key (SC-20,
 // RK-14), and the scope's page says so. A host record of the retiring scope
 // itself does not count; one written by hand (no scope) does, since any
@@ -263,15 +302,18 @@ func KeyUsedByAnotherScope(ctx context.Context, q rowQuerier, owner, scope, scop
 	// record or bastion naming the key (the review of SC5e, finding 5).
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT COUNT(*) FROM jobs j
-		         WHERE j.owner_agency = ? AND COALESCE(j.scope, '') <> ? AND j.deleted_at IS NULL
-		           AND (j.ssh_credential = ?
-		                OR EXISTS (SELECT 1 FROM reference_bindings b WHERE b.ref_kind = 'key' AND b.ref_name = ?
+		         WHERE (j.owner_agency = ?1
+		                OR j.owner_agency IN (SELECT agency_id FROM ssh_credential_agencies WHERE credential_id = ?5)
+		                OR j.owner_agency = (SELECT owner_agency FROM ssh_credentials WHERE id = ?5))
+		           AND NOT (j.owner_agency = ?1 AND COALESCE(j.scope, '') = ?2) AND j.deleted_at IS NULL
+		           AND (j.ssh_credential = ?3
+		                OR EXISTS (SELECT 1 FROM reference_bindings b WHERE b.ref_kind = 'key' AND b.ref_name = ?4
 		                            AND ((b.owner_kind = 'job' AND b.owner_uid = j.uid)
 		                              OR (b.owner_kind = 'job' AND COALESCE(b.owner_uid, '') = '' AND b.owner_source = j.source AND b.owner_name = j.name)
 		                              OR (b.owner_kind = 'script' AND COALESCE(j.script_uid, '') <> '' AND b.owner_uid = j.script_uid)))))
-		     + (SELECT COUNT(*) FROM ssh_hosts h WHERE h.auth_credential_id = ? AND (h.scope_id IS NULL OR h.scope_id <> ?))
-		     + (SELECT COUNT(*) FROM bastions ba WHERE ba.auth_credential_id = ?)`,
-		owner, scope, label, label, credentialID, scopeID, credentialID).Scan(&n)
+		     + (SELECT COUNT(*) FROM ssh_hosts h WHERE h.auth_credential_id = ?5 AND (h.scope_id IS NULL OR h.scope_id <> ?6))
+		     + (SELECT COUNT(*) FROM bastions ba WHERE ba.auth_credential_id = ?5)`,
+		owner, scope, label, label, credentialID, scopeID).Scan(&n)
 	return n > 0, err
 }
 

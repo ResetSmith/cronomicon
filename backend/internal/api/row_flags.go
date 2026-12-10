@@ -31,6 +31,11 @@ type rowFlags struct {
 	CanEdit   bool `json:"canEdit"`
 	CanDelete bool `json:"canDelete"`
 	CanRepair bool `json:"canRepair"`
+	// CanConfigure (scopes only, 2.5.9 FOa; the review of 2.5.8, item 16):
+	// the operator overlays on the row would pass their agency gate (its SSH
+	// certificates and setup runs, tags, runners), Git scope or not. canEdit
+	// is false on a Git scope for the definition alone.
+	CanConfigure *bool `json:"canConfigure,omitempty"`
 }
 
 // withRowFlags writes each row with its flags beside its own fields.
