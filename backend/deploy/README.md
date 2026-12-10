@@ -34,7 +34,7 @@ first. Every name an install owns comes from one value:
 | OS user and group | `cronomicon-runner` | `cronomicon-runner-tax` |
 | unit | `cronomicon-runner.service` | `cronomicon-runner-tax.service` |
 | state (identity, keys, `known_hosts`, mirrors, run directories) | `/var/lib/cronomicon-runner` | `/var/lib/cronomicon-runner-tax` |
-| config (`runner.env`, checkout token, vault password, CA) | `/etc/cronomicon-runner` | `/etc/cronomicon-runner-tax` |
+| config (`runner.env`, checkout token, CA) | `/etc/cronomicon-runner` | `/etc/cronomicon-runner-tax` |
 | default runner name | `<hostname>` | `<hostname>-tax` |
 | binary | `/usr/local/bin/cronomicon-runner` | the same file |
 

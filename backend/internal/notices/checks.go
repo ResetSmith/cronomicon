@@ -63,6 +63,12 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindJobWithoutScope, checkJobWithoutScope},
 		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},
+		{KindKeyUnrestricted, checkKeyUnrestricted},
+		{KindKeyUnassignedInUse, checkKeyUnassignedInUse},
+		{KindKeyRunnerGone, checkKeyRunnerGone},
+		{KindRunnerStorageOnDisk, checkRunnerStorageOnDisk},
+		{KindRunnerLocalKeys, checkRunnerLocalKeys},
+		{KindRunnerVaultFileIgnored, checkRunnerVaultFileIgnored},
 	} {
 		if err := c.run(ctx, database); err != nil {
 			errs = append(errs, c.name+": "+err.Error())

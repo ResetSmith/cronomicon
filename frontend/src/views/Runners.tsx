@@ -13,6 +13,8 @@ import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
 import { HostKeysDialog, PendingKeysBanner, TrustedHostKeys, type KeyRunner } from "./runners/HostKeys";
+import { LOCAL_KEYS_LIMIT, RunnerKeysSection } from "./runners/RunnerKeys";
+import { ConnectionTestDialog } from "./envvars/KeyRunners";
 import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
@@ -73,6 +75,10 @@ interface Runner {
   // one. It has no agent: nothing to deregister, drain, re-declare, test or
   // upgrade, and it is turned on and off under Settings → Local runner.
   kind?: "agent" | "server" | string;
+  // 2.5.7 RK-9/RK-10 — where the agent writes delivered keys and secret files
+  // (absent: not reported, counted as disk), and the abilities it declared.
+  secretStorage?: "memory" | "disk" | null;
+  features?: string[];
   // What the runner SERVES: the agencies whose runs it claims. For an agent this
   // is exactly its owner (v2.3.0).
   agencies?: { id: string; name: string }[];
@@ -100,6 +106,9 @@ interface Runner {
     // runner id. A binding outlives its runner, so these are closed until
     // accepting re-points them here.
     scopes?: string[];
+    // 2.5.7 RK-15 — this runner's agency's SSH keys still assigned to the
+    // previous id: closed to this runner until accepting moves them.
+    keys?: string[];
     deregisteredAt: string;
     deregisteredVia: "operator" | "reaper";
     previousClientIp?: string | null;
@@ -117,7 +126,8 @@ interface Runner {
     ansibleCore?: string;
     collections?: Record<string, string>;
     checkout?: boolean;
-    vault?: boolean;
+    // 2.5.7 RK-21: a vault password file is still configured, and ignored.
+    legacyVaultFile?: boolean;
     sandboxed?: boolean;
     // Credential NAMES the runner can resolve to a local key (R6/Phase 4);
     // display-only, names only. Absent until a post-Phase-4 agent re-declares.
@@ -166,6 +176,8 @@ interface ManagedSettings {
   allowCheckout?: boolean;
   checkoutRepos?: string[];
   capabilityMask?: RunTypeName[];
+  // 2.5.7 RK-11, "Allow keys kept on this runner" (false: only delivered keys).
+  localKeys?: boolean;
 }
 
 // capabilityHint explains a NON-run-type capability token (RA-20d). Run types
@@ -180,8 +192,6 @@ function capabilityHint(cap: string): string | undefined {
   switch (cap) {
     case "become-file":
       return "Supports --become-password-file (ansible-core ≥ 2.12), so this runner can claim a job that names a become password. A runner without it makes those runs wait rather than run without escalation.";
-    case "vault":
-      return "A vault password file is configured, so this runner can claim a job declaring requires: [vault].";
     case "checkout":
       return "Checkout projects are enabled (-allow-checkout), so this runner can materialize a playbook repo at a pinned commit.";
     default:
@@ -190,7 +200,7 @@ function capabilityHint(cap: string): string | undefined {
 }
 
 // toolchainSummary renders the compact detail line under a runner's capability
-// badges (ansible-core version, collection count, checkout/vault flags).
+// badges (ansible-core version, collection count, checkout, an ignored vault file).
 function toolchainSummary(tc: Runner["toolchains"]): string {
   if (!tc) return "";
   const parts: string[] = [];
@@ -198,7 +208,7 @@ function toolchainSummary(tc: Runner["toolchains"]): string {
   const n = tc.collections ? Object.keys(tc.collections).length : 0;
   if (n > 0) parts.push(`${n} collection${n === 1 ? "" : "s"}`);
   if (tc.checkout) parts.push("checkout");
-  if (tc.vault) parts.push("vault");
+  if (tc.legacyVaultFile) parts.push("vault password file ignored (a job names its password)");
   if (tc.checkout) parts.push(tc.sandboxed ? "sandboxed" : "unsandboxed");
   return parts.join(" · ");
 }
@@ -293,6 +303,14 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
           <strong>{(sugg.scopes ?? []).join(", ")}</strong> {(sugg.scopes ?? []).length === 1 ? "is" : "are"} still bound to it,
           so {(sugg.scopes ?? []).length === 1 ? "its" : "their"} runs are waiting. Restoring re-points{" "}
           {(sugg.scopes ?? []).length === 1 ? "it" : "them"} at this runner.
+        </p>
+      )}
+      {(sugg.keys ?? []).length > 0 && (
+        <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
+          {(sugg.keys ?? []).length === 1 ? "SSH key " : "SSH keys "}
+          <strong>{(sugg.keys ?? []).join(", ")}</strong> {(sugg.keys ?? []).length === 1 ? "is" : "are"} still assigned to it,
+          so this runner is not handed {(sugg.keys ?? []).length === 1 ? "it" : "them"}. Restoring moves{" "}
+          {(sugg.keys ?? []).length === 1 ? "the assignment" : "the assignments"} here.
         </p>
       )}
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 8, lineHeight: 1.6 }}>
@@ -814,6 +832,7 @@ function RunnerDetail({
   onEditSettings,
   onScrollToToken,
   onSaved,
+  onTestConnection,
 }: {
   runner: Runner;
   serverVersion?: string | null;
@@ -830,6 +849,9 @@ function RunnerDetail({
   onEditSettings: () => void;
   onScrollToToken: (tokenId: string) => void;
   onSaved: () => void;
+  /** 2.5.7 RK-8: opens the connection test, whose state is the view's (the
+   * Runners view's remount gotcha: a refetch unmounts this detail). */
+  onTestConnection: (runner: { id: string; name: string }, keys: { id: string; label: string }[]) => void;
 }) {
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so the runner's full job history stays reachable past the former
@@ -1026,6 +1048,7 @@ function RunnerDetail({
                   value={[ms.sandboxMemoryMax && `mem ${ms.sandboxMemoryMax}`, ms.sandboxCpuQuota && `cpu ${ms.sandboxCpuQuota}`, ms.sandboxTasksMax && `tasks ${ms.sandboxTasksMax}`].filter(Boolean).join(" · ") || "—"}
                   mono
                 />
+                <Field label="Keys kept on runner" value={ms.localKeys === false ? "not used" : "allowed"} />
                 <Field
                   label="Checkout policy"
                   value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${ms.checkoutRepos.length === 1 ? "" : "s"})` : "allowed") : "denied"}
@@ -1118,6 +1141,9 @@ function RunnerDetail({
               </div>
             )}
           </Section>
+
+          {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
+          <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
         </div>
 
         {/* Activity column — what has this runner been doing. */}
@@ -1646,6 +1672,10 @@ export function Runners() {
   // SB — a completed "Replace this runner": who handed over, and to whom. It
   // lives here because the hand-over reloads the list, which remounts the row.
   const [handover, setHandover] = useState<{ from: string; to: KeyRunner } | null>(null);
+  // 2.5.7 RK-8 — the connection test dialog, here and not in the runner's
+  // detail: a list refetch unmounts the detail, and a test in flight must not
+  // vanish with it.
+  const [connTest, setConnTest] = useState<{ runner: { id: string; name: string }; keys: { id: string; label: string }[] } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const tokenOwnerSelect = (
     <select
@@ -1982,6 +2012,7 @@ export function Runners() {
                                 onEditSettings={() => setSettingsTarget(r)}
                                 onScrollToToken={scrollToToken}
                                 onSaved={refetchList}
+                                onTestConnection={(runner, keys) => setConnTest({ runner, keys })}
                                 actions={
                                   // Nothing here is for the local runner: there is no
                                   // agent to resync, drain or upgrade. (Its host keys
@@ -2549,6 +2580,7 @@ export function Runners() {
           onCancel={() => setDeregTarget(null)}
         />
       )}
+      {connTest && <ConnectionTestDialog runner={connTest.runner} keys={connTest.keys} onClose={() => setConnTest(null)} />}
       {settingsTarget && (
         <RunnerSettingsDrawer
           runner={settingsTarget}
@@ -2721,6 +2753,7 @@ function RunnerSettingsDrawer({
   const [sbMem, setSbMem] = useState(ms.sandboxMemoryMax ?? "");
   const [sbCpu, setSbCpu] = useState(ms.sandboxCpuQuota ?? "");
   const [sbTasks, setSbTasks] = useState(ms.sandboxTasksMax ?? "");
+  const [allowLocalKeys, setAllowLocalKeys] = useState(ms.localKeys !== false);
   const [checkout, setCheckout] = useState<"inherit" | "on" | "off">(
     ms.allowCheckout == null ? "inherit" : ms.allowCheckout ? "on" : "off",
   );
@@ -2756,6 +2789,9 @@ function RunnerSettingsDrawer({
     if (checkout !== "inherit") body.allowCheckout = checkout === "on";
     if (repos.length) body.checkoutRepos = repos;
     if (mask.length) body.capabilityMask = mask;
+    // 2.5.7 RK-11 — "Allow keys kept on this runner": allowed unless said
+    // otherwise (question 230), so only "off" is sent.
+    if (!allowLocalKeys) body.localKeys = false;
     return body;
   };
 
@@ -2909,6 +2945,18 @@ function RunnerSettingsDrawer({
               <strong>Unit limits</strong>, below.
             </>
           )}
+        </>,
+      )}
+
+      {row(
+        "Keys kept on this runner",
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, color: c.text }}>
+          <input type="checkbox" checked={allowLocalKeys} onChange={(e) => setAllowLocalKeys(e.target.checked)} aria-label="Allow keys kept on this runner" />
+          Allow keys kept on this runner
+        </label>,
+        <>
+          Off: the agent uses no key from its own key-map, key-dir, environment or ssh-agent, only the keys Cronomicon delivers;
+          a run that needed one ends with <code>local_keys_disallowed</code>. {LOCAL_KEYS_LIMIT}
         </>,
       )}
 
@@ -3069,7 +3117,6 @@ function ProvisionPanel({
   // Max jobs, sandbox caps, and checkout policy moved to the per-runner Settings
   // drawer (Phase 4). The helper keeps only the install-time secret-file inputs.
   const [checkoutTokenFile, setCheckoutTokenFile] = useState("");
-  const [vaultPasswordFile, setVaultPasswordFile] = useState("");
 
   // The verbatim env skeleton, fetched once on first expand (same bytes the
   // manuals plugin publishes into dist from backend/deploy).
@@ -3100,7 +3147,6 @@ function ProvisionPanel({
     // Only the secret-file installs remain here (Phase 3).
     checkout: false,
     checkoutTokenFile: checkoutTokenFile.trim() || undefined,
-    vaultPasswordFile: vaultPasswordFile.trim() || undefined,
   };
 
   // An override with nothing picked is the only invalid capability state —
@@ -3444,20 +3490,15 @@ function ProvisionPanel({
                 onChange={(e) => setCheckoutTokenFile(e.target.value)}
                 placeholder="deploy-token file to install (path on this host)"
               />
-              <input
-                style={{ ...inputStyle, width: 250 }}
-                value={vaultPasswordFile}
-                onChange={(e) => setVaultPasswordFile(e.target.value)}
-                placeholder="vault password file to install (path on this host)"
-              />
             </div>
             <div style={hintStyle}>
               Leave blank for non-ansible runners. These are <strong>source files on this host</strong> the
               installer copies to <code>/etc/cronomicon-runner/</code> at <code>0640</code> — the server never ships
               secret bytes. The checkout <strong>policy</strong> (allow-checkout + the repo allowlist), max jobs,
               and sandbox caps are no longer set here: enable and tune them on the runner's row (
-              <strong>⚙ Settings</strong>) once it registers, and they apply on the next poll (v0.47.12). Register
-              the vault password as an Cronomicon stored secret too, so log redaction masks it.
+              <strong>⚙ Settings</strong>) once it registers, and they apply on the next poll (v0.47.12). An
+              Ansible Vault password is not installed on the runner: a job names the secret that holds it, and
+              each run is given it (2.5.7).
             </div>
           </div>
           )}
@@ -3489,7 +3530,7 @@ function ProvisionPanel({
                 <>
                   Run as root on the runner host: downloads the agent binary from this server, creates the
                   service user and <code>cronomicon-runner</code> systemd unit, installs any referenced files
-                  (known_hosts, keys, inventory, checkout token, vault password) into the standard paths, writes
+                  (known_hosts, keys, inventory, checkout token) into the standard paths, writes
                   the env, and starts the agent. Max jobs, sandbox caps, and checkout policy are then tuned on the
                   runner's row — no env merge, no restart.
                 </>,

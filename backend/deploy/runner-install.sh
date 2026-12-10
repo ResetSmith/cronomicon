@@ -30,15 +30,14 @@ GENERATE_KEY_NAME=""
 CA_CERT_SRC=""
 INVENTORY=""
 LOCAL_INVENTORY_SRC=""
-# Ansible checkout/vault (Phase 3). Secrets are NEVER accepted as flag values
+# Ansible checkout (Phase 3). Secrets are NEVER accepted as flag values
 # (ps/shell-history exposure) — only as a file to install or a hidden stdin
-# prompt.
+# prompt. The Ansible Vault password file (--vault-pass-file, --vault-pass) was
+# removed in 2.5.7: a job names its password and each run is handed it.
 ALLOW_CHECKOUT=0
 CHECKOUT_REPOS=""
 CHECKOUT_TOKEN_SRC=""
 CHECKOUT_TOKEN_STDIN=0
-VAULT_PASS_SRC=""
-VAULT_PASS_STDIN=0
 # Resource limits on the agent's unit: this agent and everything it runs,
 # together. Empty = none, and the unit is written exactly as before. The agent
 # cannot cap its own runs one by one (its per-run `systemd-run --scope` needs a
@@ -58,8 +57,8 @@ TASKS_MAX=""
 # The separate user AND group are the isolation, not a convenience: /dev/shm,
 # where an agent writes key material for a run, is one directory for the whole
 # machine and is separated only by the owning user; and the files under the
-# config directory (the registration token, the checkout token, the vault
-# password) are readable by the group. There is deliberately no option to share
+# config directory (the registration token, the checkout token) are readable
+# by the group. There is deliberately no option to share
 # either between instances.
 set_layout() {
   SVC="cronomicon-runner${1:+-$1}"
@@ -73,7 +72,6 @@ set_layout() {
   CA_CERT_DEST="${CONF_DIR}/ca.pem"
   LOCAL_INVENTORY_DEST="${CONF_DIR}/inventory.json"
   CHECKOUT_TOKEN_DEST="${CONF_DIR}/checkout-token"
-  VAULT_PASS_DEST="${CONF_DIR}/vault-pass"
 }
 set_layout ""
 
@@ -129,10 +127,6 @@ usage() {
   echo "      --checkout-token -     Prompt for the deploy token on stdin (input hidden) and"
   echo "                             write it to ${CHECKOUT_TOKEN_DEST}. NEVER pass the token"
   echo "                             as a flag value (visible in ps / shell history)."
-  echo "      --vault-pass-file <path>"
-  echo "                             Install an Ansible Vault password file to"
-  echo "                             ${VAULT_PASS_DEST} (0640 root:${RUNNER_GROUP})"
-  echo "      --vault-pass -         Prompt for the vault password on stdin (input hidden)."
   echo "      --memory-max <size>    Limit the memory of this agent and everything it runs,"
   echo "                             together (the unit's MemoryMax): a whole number with"
   echo "                             K, M, G or T, e.g. 4G. Default: no limit."
@@ -203,14 +197,13 @@ while [[ "$#" -gt 0 ]]; do
         -*) CHECKOUT_TOKEN_STDIN=1 ;;
         *)  reject_secret_value "--checkout-token" "--checkout-token-file" ;;
       esac ;;
-    --vault-pass-file) require_value "$1" "${2:-}"; VAULT_PASS_SRC="$2"; shift ;;
-    --vault-pass)
-      case "${2:-}" in
-        "") VAULT_PASS_STDIN=1 ;;
-        -)  VAULT_PASS_STDIN=1; shift ;;
-        -*) VAULT_PASS_STDIN=1 ;;
-        *)  reject_secret_value "--vault-pass" "--vault-pass-file" ;;
-      esac ;;
+    # Removed in 2.5.7 (RK-21). Refused by name, so an old install command says
+    # why rather than "Unknown parameter"; nothing after the flag is echoed.
+    --vault-pass-file|--vault-pass-file=*|--vault-pass|--vault-pass=*)
+      echo "Error: ${1%%=*} was removed in 2.5.7: a runner no longer keeps an Ansible Vault password." >&2
+      echo "       Name the password on the job instead (spec.vault_password_secret, or the" >&2
+      echo "       composer's Vault password field); each run is handed it. Install without it." >&2
+      exit 1 ;;
     --memory-max) require_value "$1" "${2:-}"; MEMORY_MAX="$2"; shift ;;
     --cpu-quota) require_value "$1" "${2:-}"; CPU_QUOTA="$2"; shift ;;
     --tasks-max) require_value "$1" "${2:-}"; TASKS_MAX="$2"; shift ;;
@@ -347,15 +340,11 @@ if [ -n "$LOCAL_INVENTORY_SRC" ] && [ "$INVENTORY" != "local" ]; then
   exit 1
 fi
 
-# --- Checkout / vault validation (Phase 3) ---
+# --- Checkout validation (Phase 3) ---
 # A file source and a stdin prompt for the same secret is a usage error (check
 # before the TTY guard so the message is specific).
 if [ -n "$CHECKOUT_TOKEN_SRC" ] && [ "$CHECKOUT_TOKEN_STDIN" = 1 ]; then
   echo "Error: pass a checkout token either as --checkout-token-file <path> OR --checkout-token - (not both)." >&2
-  exit 1
-fi
-if [ -n "$VAULT_PASS_SRC" ] && [ "$VAULT_PASS_STDIN" = 1 ]; then
-  echo "Error: pass a vault password either as --vault-pass-file <path> OR --vault-pass - (not both)." >&2
   exit 1
 fi
 # A stdin prompt needs a real terminal; a piped install (curl | sudo bash) has
@@ -369,11 +358,6 @@ fi
 if [ "$CHECKOUT_TOKEN_STDIN" = 1 ] && [ ! -t 0 ]; then
   echo "Error: cannot prompt for the checkout token — stdin is not a terminal (piped install?)." >&2
   echo "       Use --checkout-token-file <path> to install a pre-existing file instead." >&2
-  exit 1
-fi
-if [ "$VAULT_PASS_STDIN" = 1 ] && [ ! -t 0 ]; then
-  echo "Error: cannot prompt for the vault password — stdin is not a terminal (piped install?)." >&2
-  echo "       Use --vault-pass-file <path> to install a pre-existing file instead." >&2
   exit 1
 fi
 
@@ -452,10 +436,6 @@ if [ -n "$CHECKOUT_TOKEN_SRC" ] && [ ! -f "$CHECKOUT_TOKEN_SRC" ]; then
   exit 1
 fi
 
-if [ -n "$VAULT_PASS_SRC" ] && [ ! -f "$VAULT_PASS_SRC" ]; then
-  echo "Error: vault password file not found: $VAULT_PASS_SRC" >&2
-  exit 1
-fi
 
 # --- OS Detection ---
 if [ -f /etc/os-release ]; then
@@ -470,19 +450,19 @@ fi
 echo ">> Detected OS: $NAME ($VERSION)"
 
 # --- Missing-toolchain remediation (Phase 3) ---
-# Checkout/vault imply this is meant to be an Ansible runner. If ansible-core
+# Checkout implies this is meant to be an Ansible runner. If ansible-core
 # isn't installed, capability auto-detection (Phase 1) won't claim `ansible` and
 # such jobs will queue forever. Print a distro-matched hint — do NOT install:
 # package management belongs to config management, not this script.
 if [ "$ALLOW_CHECKOUT" = 1 ] || [ -n "$CHECKOUT_REPOS" ] || [ -n "$CHECKOUT_TOKEN_SRC" ] || \
-   [ "$CHECKOUT_TOKEN_STDIN" = 1 ] || [ -n "$VAULT_PASS_SRC" ] || [ "$VAULT_PASS_STDIN" = 1 ]; then
+   [ "$CHECKOUT_TOKEN_STDIN" = 1 ]; then
   if ! command -v ansible-playbook >/dev/null 2>&1; then
     case "${OS_ID} ${OS_LIKE}" in
       *debian*|*ubuntu*) install_hint="sudo apt update && sudo apt install -y ansible-core" ;;
       *rhel*|*fedora*|*centos*|*rocky*|*almalinux*) install_hint="sudo dnf install -y ansible-core" ;;
       *) install_hint="install ansible-core with your package manager" ;;
     esac
-    echo "!! NOTE: checkout/vault flags were given but 'ansible-playbook' is not on PATH."
+    echo "!! NOTE: checkout flags were given but 'ansible-playbook' is not on PATH."
     echo "!!       Capability auto-detection will NOT claim 'ansible', so ansible jobs"
     echo "!!       will stay queued. Install the toolchain, then restart the service:"
     echo "!!         ${install_hint}"
@@ -677,7 +657,7 @@ if [ -n "$LOCAL_INVENTORY_SRC" ]; then
   LOCAL_INVENTORY_LINE="CRONOMICON_RUNNER_LOCAL_INVENTORY=${LOCAL_INVENTORY_DEST}"
 fi
 
-# --- Install Ansible secrets (Phase 3 — checkout deploy token, vault password) ---
+# --- Install Ansible secrets (Phase 3 — the checkout deploy token) ---
 # Same custody posture as runner.env: 0640 root:<the install's group>, so the
 # agent (in that group) can read but the file is never world-readable. The
 # server never sees these bytes. Two paths: install a file the operator staged,
@@ -738,15 +718,6 @@ elif [ "$CHECKOUT_TOKEN_STDIN" = 1 ]; then
   CHECKOUT_TOKEN_FILE_LINE="CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE=${CHECKOUT_TOKEN_DEST}"
 fi
 
-VAULT_PASS_LINE=""
-if [ -n "$VAULT_PASS_SRC" ]; then
-  install_secret_file "$VAULT_PASS_SRC" "$VAULT_PASS_DEST" "vault password"
-  VAULT_PASS_LINE="CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=${VAULT_PASS_DEST}"
-elif [ "$VAULT_PASS_STDIN" = 1 ]; then
-  prompt_secret "$VAULT_PASS_DEST" "vault password"
-  VAULT_PASS_LINE="CRONOMICON_RUNNER_VAULT_PASSWORD_FILE=${VAULT_PASS_DEST}"
-fi
-
 # Checkout opt-in + repo allowlist are plain env writes (not secrets).
 ALLOW_CHECKOUT_LINE=""
 [ "$ALLOW_CHECKOUT" = 1 ] && ALLOW_CHECKOUT_LINE="CRONOMICON_RUNNER_ALLOW_CHECKOUT=true"
@@ -776,7 +747,6 @@ install -o root -g "$RUNNER_GROUP" -m 0640 /dev/null "${CONF_DIR}/runner.env"
   [ -n "$ALLOW_CHECKOUT_LINE" ] && echo "$ALLOW_CHECKOUT_LINE"
   [ -n "$CHECKOUT_REPOS_LINE" ] && echo "$CHECKOUT_REPOS_LINE"
   [ -n "$CHECKOUT_TOKEN_FILE_LINE" ] && echo "$CHECKOUT_TOKEN_FILE_LINE"
-  [ -n "$VAULT_PASS_LINE" ] && echo "$VAULT_PASS_LINE"
   true
 } > "${CONF_DIR}/runner.env"
 
@@ -865,6 +835,12 @@ TimeoutStopSec=300
 
 Restart=on-failure
 RestartSec=10s
+
+# No core dumps, by this agent or anything it runs: a dump would write the
+# keys and secrets a run was handed to disk. The hard limit is 0, so no process
+# of the unit can raise its own. (The agent also makes itself undumpable at
+# start, which keeps a job's processes from reading its memory.)
+LimitCORE=0
 
 EOF
 
@@ -990,7 +966,6 @@ echo "Inventory:    ${INVENTORY}"
 [ -n "$ALLOW_CHECKOUT_LINE" ]  && echo "Checkout:     enabled"
 [ -n "$CHECKOUT_REPOS_LINE" ]  && echo "Checkout repos: ${CHECKOUT_REPOS}"
 [ -n "$CHECKOUT_TOKEN_FILE_LINE" ] && echo "Checkout tok: ${CHECKOUT_TOKEN_DEST}"
-[ -n "$VAULT_PASS_LINE" ]      && echo "Vault pass:   ${VAULT_PASS_DEST}"
 echo "Status:       $(systemctl is-active "$SVC")"
 echo ""
 

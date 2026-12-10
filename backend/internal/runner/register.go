@@ -50,6 +50,11 @@ type runnerRow struct {
 	// this runner may claim runs whose job/script declares reference bindings and
 	// receive injected secret material in the manifest (P1.4). Defaults false.
 	AllowSecretInjection bool
+	// SecretStorage and Features are the agent's report (2.5.7 RK-9, migration
+	// 1750): where it writes delivered keys and secret files (NULL: not
+	// reported, read as disk), and the abilities it declared (JSON []string).
+	SecretStorage *string
+	Features      string
 }
 
 // agencyRef is the lightweight {id,name} of an agency a runner belongs to (M2).
@@ -128,6 +133,13 @@ type runnerResponse struct {
 	// Tags is the operator-authored tag set (migration 580), SQLite-only, edited
 	// from the runner's expanded row. Always present ([] when none).
 	Tags []string `json:"tags"`
+	// SecretStorage is where the agent writes delivered keys and secret files,
+	// as it last reported (2.5.7 RK-10): memory or disk; absent when it has not
+	// reported, which the claim reads as disk, and for the local runner, which
+	// writes none. RegisteredAt is when it last reported.
+	SecretStorage *string `json:"secretStorage,omitempty"`
+	// Features are the abilities the agent declared (RK-9); absent for none.
+	Features []string `json:"features,omitempty"`
 	// AllowSecretInjection is the operator trust flag (migration 600) permitting
 	// this runner to receive injected secret material (P1.4). Edited from the
 	// runner's expanded row; defaults false.
@@ -199,6 +211,10 @@ func rowToResponse(r runnerRow, offlineAfter time.Duration) (runnerResponse, err
 	if r.ManagedSettings != nil && *r.ManagedSettings != "" {
 		managed = json.RawMessage(*r.ManagedSettings)
 	}
+	var features []string
+	if r.Features != "" {
+		_ = json.Unmarshal([]byte(r.Features), &features)
+	}
 	tags := []string{}
 	if r.Tags != "" {
 		if err := json.Unmarshal([]byte(r.Tags), &tags); err != nil || tags == nil {
@@ -226,6 +242,8 @@ func rowToResponse(r runnerRow, offlineAfter time.Duration) (runnerResponse, err
 		SettingsAckedVersion: r.SettingsAckedVersion,
 		Tags:                 tags,
 		AllowSecretInjection: r.AllowSecretInjection,
+		SecretStorage:        r.SecretStorage,
+		Features:             features,
 	}, nil
 }
 
@@ -273,7 +291,7 @@ func (s *Service) HandleListRunners(w http.ResponseWriter, r *http.Request) {
 		       inventory, toolchains, protocol_version, last_seen_at, drain_deadline_at,
 		       registered_at, created_at, registration_token_id,
 		       managed_settings, settings_version, settings_acked_version, tags,
-		       allow_secret_injection
+		       allow_secret_injection, secret_storage, features
 		FROM runners ORDER BY registered_at DESC`)
 	if err != nil {
 		s.log.Error("list runners", "error", err)
@@ -292,7 +310,7 @@ func (s *Service) HandleListRunners(w http.ResponseWriter, r *http.Request) {
 			&row.Inventory, &row.Toolchains, &row.ProtocolVersion, &row.LastSeenAt,
 			&row.DrainDeadlineAt, &row.RegisteredAt, &row.CreatedAt, &regTokID,
 			&row.ManagedSettings, &row.SettingsVersion, &row.SettingsAckedVersion, &row.Tags,
-			&row.AllowSecretInjection,
+			&row.AllowSecretInjection, &row.SecretStorage, &row.Features,
 		); err != nil {
 			s.log.Error("scan runner row", "error", err)
 			continue
@@ -535,6 +553,7 @@ func (s *Service) HandleRegisterRunner(w http.ResponseWriter, r *http.Request) {
 	if len(req.Toolchains) > 0 && string(req.Toolchains) != "null" {
 		toolchainsVal = string(req.Toolchains)
 	}
+	storage, features := reportColumns(req.Toolchains) // RK-9
 	ts := now()
 	runnerID := db.NewID()
 
@@ -582,14 +601,16 @@ func (s *Service) HandleRegisterRunner(w http.ResponseWriter, r *http.Request) {
 	if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO runners(id, name, status, os, capabilities, load,
 		                    max_concurrent, version, inventory, toolchains, protocol_version, config_digest,
-		                    registered_at, created_at, registration_token_id, owner_agency, last_client_ip)
-		VALUES (?, ?, 'online', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                    registered_at, created_at, registration_token_id, owner_agency, last_client_ip,
+		                    secret_storage, features)
+		VALUES (?, ?, 'online', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		runnerID, req.Name, req.OS, string(capsJSON),
 		req.MaxConcurrent, req.Version, req.Inventory, toolchainsVal, req.ProtocolVersion, configDigest, ts, ts, regTokID, owner,
 		// DR-Q7: the one signal a re-registering agent cannot freely assert.
 		// Resolved through the trusted-proxy allowlist — NEVER r.RemoteAddr,
 		// which behind a reverse proxy is the proxy for every runner.
 		nullStrOrNil(httpx.ClientIP(r, s.cfg.TrustedProxyNets())),
+		storage, features,
 	); err != nil {
 		s.log.Error("insert runner", "error", err)
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")

@@ -788,7 +788,7 @@ func (s *Scheduler) fire(source, jobName, jobUID, runType, scope, policy, concKe
 		if err := s.recordSuppression(ctx, EnqueueParams{
 			JobName: jobName, JobSource: source, JobUID: jobUID, RunType: runType, Scope: scope,
 			TargetHost: jobTargetHost.String, ScheduleName: scheduleName, Executor: executor,
-		}, s.standingRefusal(runref.ReasonKeyBindingNeedsAgent)); err != nil {
+		}, s.standingRefusal(runref.KeyBindingReason(keys))); err != nil {
 			s.log.Error("scheduler: record key-binding skip", "job", jobName, "err", err)
 		}
 		return

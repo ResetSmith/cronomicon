@@ -289,3 +289,17 @@ describe("buildRunSummary — where a bound scope's run lands (SB)", () => {
     expect(r.note).toBeUndefined();
   });
 });
+
+// 2.5.7 RK-20 — the Vault password a run is given is the job's, stated by name.
+describe("buildRunSummary — the Ansible Vault password", () => {
+  it("names the job's password, or each with its vault id, and is absent with none", () => {
+    expect(row(base({}), "method", "vaultPassword")).toBeUndefined();
+    const one = row(base({ vaultPasswords: [{ secret: "VAULT_PROD" }] }), "method", "vaultPassword")!;
+    expect(one.label).toBe("Vault password");
+    expect(one.value).toBe("VAULT_PROD");
+    expect(one.accent).toBeUndefined();
+    const two = row(base({ vaultPasswords: [{ id: "prod", secret: "VP" }, { id: "dev", secret: "VD" }] }), "method", "vaultPassword")!;
+    expect(two.label).toBe("Vault passwords");
+    expect(two.value).toBe("prod: VP, dev: VD");
+  });
+});

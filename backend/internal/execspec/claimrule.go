@@ -3,6 +3,8 @@ package execspec
 import (
 	"context"
 	"database/sql"
+	"slices"
+	"strings"
 	"sync/atomic"
 )
 
@@ -82,15 +84,7 @@ func RunBindsKeySQL(alias string) string {
 	       SELECT 1 FROM json_each(CASE WHEN json_valid(` + alias + `.override_json)
 	                                    THEN ` + alias + `.override_json ELSE '{}' END, '$.references') pr
 	        WHERE json_extract(pr.value, '$.kind') = 'key')
-	    OR EXISTS (
-	       SELECT 1 FROM reference_bindings kb
-	        WHERE kb.ref_kind = 'key'
-	          AND ((kb.owner_kind = 'job'
-	                AND CASE WHEN COALESCE(` + alias + `.job_uid, '') <> ''
-	                         THEN kb.owner_uid = ` + alias + `.job_uid
-	                         ELSE kb.owner_source = COALESCE(NULLIF(` + alias + `.job_source, ''), 'git')
-	                              AND kb.owner_name = ` + alias + `.job_name END)
-	            OR (kb.owner_kind = 'script' AND kb.owner_uid = ` + alias + `.script_uid))))`
+	    OR ` + runBindingExistsSQL("kb", alias, "kb.ref_kind = 'key'") + `)`
 }
 
 // runBindsKey is RunBindsKeySQL for one run.
@@ -123,30 +117,264 @@ func init() { injectionGateArmed.Store(true) }
 // as waiting for an injection-flagged runner while an ordinary one claimed it.
 func SetInjectionGateArmed(armed bool) { injectionGateArmed.Store(armed) }
 
+// InjectionGateArmed reports the secret-injection kill switch as the mirrors
+// see it: for a question asked outside the claim that must agree with it
+// (runref.KeyBindingsNeedAgent's assignment clause, 2.5.7 RK-7).
+func InjectionGateArmed() bool { return injectionGateArmed.Load() }
+
 // runNeedsInjectionRunner reports whether the claim query's injection gate
-// applies to this run: the kill switch is on, and the run carries a per-run SSH
-// credential (an implicit key binding, CA-3b) or its job or script declares
-// reference bindings. The job is identified by the run's frozen uid when it has
-// one (R2F-1: a same-named sibling's bindings must not decide this run's gate)
-// and by source and name for a run that predates the uid. The SCRIPT is
-// identified by the run's frozen script_uid and never by name (1290): a run
-// with no script_uid matches no script's bindings, which is the truth for a
-// run whose script had gone and the safe answer for anything else.
+// applies to this run: the kill switch is on, and the run delivers material
+// (RunDeliversMaterialSQL). Until 2.5.7 it asked about declared bindings and a
+// per-run SSH credential only, so a run whose one secret was a per-run
+// reference or a become password was claimed by an unflagged runner and then
+// failed at its manifest (RK0 item 3).
 func runNeedsInjectionRunner(ctx context.Context, database *sql.DB, runID string) (bool, error) {
 	if !injectionGateArmed.Load() {
 		return false, nil
 	}
 	var needs bool
-	err := database.QueryRowContext(ctx, `
-		SELECT COALESCE(r.ssh_credential, '') <> ''
-		    OR EXISTS (
-		       SELECT 1 FROM reference_bindings rb
-		        WHERE (rb.owner_kind = 'job'
-		                AND CASE WHEN COALESCE(r.job_uid, '') <> ''
-		                         THEN rb.owner_uid = r.job_uid
-		                         ELSE rb.owner_source = COALESCE(NULLIF(r.job_source, ''), 'git')
-		                              AND rb.owner_name = r.job_name END)
-		           OR (rb.owner_kind = 'script' AND rb.owner_uid = r.script_uid))
-		  FROM runs r WHERE r.id = ?`, runID).Scan(&needs)
+	err := database.QueryRowContext(ctx,
+		`SELECT `+RunDeliversMaterialSQL("r")+` FROM runs r WHERE r.id = ?`, runID).Scan(&needs)
 	return needs, err
 }
+
+// ── The delivery rule (2.5.7 RK2: RK-6, RK-10, RK-21) ───────────────────────
+//
+// "May this runner receive what this run delivers?" in one spelling for the
+// claim and both mirrors: the material the run delivers (for the injection
+// flag), the SSH keys it names (each a restricted key must be assigned to the
+// runner, RK-6), and the files it writes on the runner (memory-backed storage
+// when the run's agency or the installation refuses disk, RK-10). Each fragment
+// is SQL over a runs row aliased by the caller and a runner named by an id
+// EXPRESSION (`rn.id` in a mirror; `?` in the claim, which binds the claiming
+// runner's id once per occurrence: RunnerIDPlaceholders counts them). None
+// carries a bound parameter of its own.
+//
+// The claim may be LOOSER than delivery and never stricter: a label it cannot
+// resolve to one row (missing, or ambiguous between two of the run's agencies)
+// passes here and fails at the manifest with the resolver's error, so a run
+// never waits for ever with a reason that is not the reason.
+//
+// The Ansible Vault password names (jobs.vault_passwords_json) join "delivers
+// material" and "delivers files" in RK5, when they are delivered; until then
+// runner/dispatch_reads_no_vault_passwords_test.go keeps them out of this file.
+
+// RefuseDiskStorageKey is the settings row of the installation's override
+// (RK-10, question 233): "true" refuses runners without memory-backed storage
+// for every agency, whatever its own switch says.
+const RefuseDiskStorageKey = "runners.refuseDiskStorage"
+
+// bindingArmsSQL is "the reference_bindings row aliased b is the run's" as
+// three arms, each a condition SQLite answers with a keyed seek: the run's job
+// by its frozen uid (uq_reference_bindings_job), a run from before the uid by
+// source and name (idx_reference_bindings_owner), and its script by its frozen
+// script_uid only (1290). Written as one CASE (as until 2.5.7) the job arm
+// sought by owner_kind alone and walked every job binding for every candidate
+// run of every claim (RK2's query plan).
+func bindingArmsSQL(b, r string) []string {
+	return []string{
+		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') <> '' AND ` + b + `.owner_uid = ` + r + `.job_uid`,
+		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') = '' AND ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND ` + b + `.owner_name = ` + r + `.job_name`,
+		b + `.owner_kind = 'script' AND ` + b + `.owner_uid = ` + r + `.script_uid`,
+	}
+}
+
+// runBindingExistsSQL: some binding of the run's job or script, aliased b,
+// satisfies cond (a condition over b; "1" for any).
+func runBindingExistsSQL(b, r, cond string) string {
+	arms := bindingArmsSQL(b, r)
+	out := make([]string, len(arms))
+	for i, arm := range arms {
+		out[i] = `EXISTS (SELECT 1 FROM reference_bindings ` + b + ` WHERE ` + arm + ` AND ` + cond + `)`
+	}
+	return `(` + strings.Join(out, ` OR `) + `)`
+}
+
+// runBindingNamesSQL is the ref_name of every binding of the run's job or
+// script that satisfies cond, as a compound SELECT (for a cold path).
+func runBindingNamesSQL(b, r, cond string) string {
+	arms := bindingArmsSQL(b, r)
+	out := make([]string, len(arms))
+	for i, arm := range arms {
+		out[i] = `SELECT ` + b + `.ref_name FROM reference_bindings ` + b + ` WHERE ` + arm + ` AND ` + cond
+	}
+	return strings.Join(out, ` UNION `)
+}
+
+// runReferencesSQL is the run's own references (the Run dialog's, in its
+// override envelope) as a table-valued json_each; value is one reference.
+func runReferencesSQL(r string) string {
+	return `json_each(CASE WHEN json_valid(` + r + `.override_json) THEN ` + r + `.override_json ELSE '{}' END, '$.references')`
+}
+
+// runHasBecomeSQL: the run's job names a become-password secret (RA-12, an
+// implicit file-delivered secret), found as the manifest's becomeSecretFor
+// finds it: by the run's frozen uid, else by source and name. Two arms, each a
+// keyed seek (idx_jobs_uid, idx_jobs_source_name); one CASE scanned jobs.
+func runHasBecomeSQL(r string) string {
+	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
+	                  AND COALESCE(bj.become_password_secret, '') <> '')
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
+	                  AND COALESCE(bj.become_password_secret, '') <> ''))`
+}
+
+// runHasVaultPasswordSQL: the run's Ansible job names an Ansible Vault password
+// (2.5.7 RK-20, implicit file-delivered secrets), found as the manifest's
+// vaultPasswordsFor finds them: by the frozen uid, else by source and name.
+// The become password's two keyed arms.
+func runHasVaultPasswordSQL(r string) string {
+	has := `bj.run_type = 'ansible' AND COALESCE(bj.vault_passwords_json, '[]') NOT IN ('', '[]')`
+	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
+	                  AND ` + has + `)
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
+	                  AND ` + has + `))`
+}
+
+// RunDeliversMaterialSQL: the manifest would hand this run secret material or
+// key material, so only a runner flagged allow_secret_injection may take it: a
+// declared binding of the job or script (any kind), a per-run reference, a
+// per-run SSH credential (connect-as, CA-3b), a become password, or (2.5.7) an
+// Ansible Vault password.
+func RunDeliversMaterialSQL(r string) string {
+	return `(COALESCE(` + r + `.ssh_credential, '') <> ''
+	    OR ` + runBindingExistsSQL("mb", r, "1") + `
+	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` mr
+	                WHERE json_extract(mr.value, '$.kind') IN ('secret', 'var', 'key')
+	                  AND COALESCE(json_extract(mr.value, '$.name'), '') <> '')
+	    OR ` + runHasBecomeSQL(r) + `
+	    OR ` + runHasVaultPasswordSQL(r) + `)`
+}
+
+// RunDeliversFileSQL: the run writes key or secret FILES on the runner: an SSH
+// key (declared, per-run or connect-as), a become password, an Ansible Vault
+// password (2.5.7), or a secret bound
+// for file delivery (reference_bindings.delivery, or "delivery": "file" on a
+// per-run reference; written from RK5).
+func RunDeliversFileSQL(r string) string {
+	return `(` + RunBindsKeySQL(r) + `
+	    OR COALESCE(` + r + `.ssh_credential, '') <> ''
+	    OR ` + runHasBecomeSQL(r) + `
+	    OR ` + runHasVaultPasswordSQL(r) + `
+	    OR ` + runBindingExistsSQL("fb", r, "fb.ref_kind = 'secret' AND fb.delivery = 'file'") + `
+	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` fr
+	                WHERE json_extract(fr.value, '$.kind') = 'secret' AND json_extract(fr.value, '$.delivery') = 'file'))`
+}
+
+// RunRefusesDiskSQL: the installation's override, or the run's agency's own
+// switch, refuses runners without memory-backed storage for this run.
+func RunRefusesDiskSQL(r string) string {
+	return `(COALESCE((SELECT value FROM settings WHERE key = '` + RefuseDiskStorageKey + `'), '') = 'true'
+	    OR EXISTS (SELECT 1 FROM agencies da WHERE da.id = ` + r + `.owner_agency AND da.refuse_disk_storage = 1))`
+}
+
+// StorageRuleSQL (RK-10): the runner may receive this run's files. The local
+// runner writes none (it dials from the server's memory), an agent that reports
+// memory-backed storage may, and otherwise only when neither the run's agency
+// nor the installation refuses disk, or the run writes no file. An agent that
+// has not reported (NULL) is disk.
+func StorageRuleSQL(r, runnerID string) string {
+	return `(NOT EXISTS (SELECT 1 FROM runners sr WHERE sr.id = ` + runnerID + `
+	                       AND sr.kind <> 'server' AND COALESCE(sr.secret_storage, '') <> 'memory')
+	    OR NOT (` + RunRefusesDiskSQL(r) + ` AND ` + RunDeliversFileSQL(r) + `))`
+}
+
+// runNamesSQL is the run's agency NAMES as the resolver reads them
+// (runref.RunAgencies, then marshalNames): its frozen agencies_json, and the
+// built-in agency's name when that is empty.
+func runNamesSQL(r string) string {
+	return `(CASE WHEN COALESCE(` + r + `.agencies_json, '') IN ('', '[]')
+	              THEN json_array((SELECT name FROM agencies WHERE id = 'global'))
+	              ELSE ` + r + `.agencies_json END)`
+}
+
+// keyCandidateSQL: the ssh_credentials row aliased c is one the resolver
+// (runref.lookupKeyID, pickOwned) would consider for this run: a member of one
+// of the run's agencies, and owned by one of them (the built-in agency's own
+// only for the built-in agency's run; a dangling owner by nobody's). Keys have
+// no scope, so pickOwned's tier is this set and nothing narrows it further.
+func keyCandidateSQL(c, r string) string {
+	names := runNamesSQL(r)
+	return `EXISTS (SELECT 1 FROM ssh_credential_agencies km JOIN agencies ka ON ka.id = km.agency_id
+	                 WHERE km.credential_id = ` + c + `.id AND ka.name IN (SELECT value FROM json_each(` + names + `)))
+	    AND (SELECT name FROM agencies WHERE id = ` + c + `.owner_agency) IN (SELECT value FROM json_each(` + names + `))`
+}
+
+// keyMissingSQL: label resolves, for this run, to exactly ONE key, and that key
+// is restricted and not assigned to the runner. A label that resolves to none
+// or to several is not this rule's (the manifest refuses it).
+func keyMissingSQL(label, r, runnerID string) string {
+	return `(SELECT CASE WHEN COUNT(*) = 1
+	                     THEN MAX(kc.runner_restricted = 1 AND NOT EXISTS (
+	                              SELECT 1 FROM runner_keys rk WHERE rk.credential_id = kc.id AND rk.runner_id = ` + runnerID + `))
+	                     ELSE 0 END
+	     FROM ssh_credentials kc WHERE kc.label = ` + label + ` AND ` + keyCandidateSQL("kc", r) + `) = 1`
+}
+
+// AssignmentRuleSQL (RK-6): no SSH key the run names — a declared binding of
+// its job or script, a per-run reference, or connect-as — resolves to a
+// restricted key the runner is not assigned. execspec.RunnerMayHoldKey is the
+// same question asked of one row at delivery.
+func AssignmentRuleSQL(r, runnerID string) string {
+	return noKeyNamedSQL(r, func(label string) string { return keyMissingSQL(label, r, runnerID) })
+}
+
+// noKeyNamedSQL: none of the keys the run names — a declared binding of its
+// job or script, a per-run reference, or connect-as — is one that missing
+// says is missing. The three ways a run names a key, written once.
+func noKeyNamedSQL(r string, missing func(label string) string) string {
+	return `(NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+missing("ab.ref_name")) + `
+	    AND NOT EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` ar
+	                     WHERE json_extract(ar.value, '$.kind') = 'key'
+	                       AND ` + missing("json_extract(ar.value, '$.name')") + `)
+	    AND NOT (COALESCE(` + r + `.ssh_credential, '') <> '' AND ` + missing(r+".ssh_credential") + `))`
+}
+
+// RunNamesUnheldKeySQL: the run aliased r names the key aliased c (a binding,
+// a per-run reference or connect-as), its label resolves for the run to that
+// one key as the claim resolves it, and c is restricted and assigned to no
+// runner that exists. No runner can claim such a run (RK-7's notice,
+// key_unassigned_in_use). Selected as unassignedKeysReason selects.
+func RunNamesUnheldKeySQL(c, r string) string {
+	return c + `.runner_restricted = 1
+	   AND NOT EXISTS (SELECT 1 FROM runner_keys rk JOIN runners hr ON hr.id = rk.runner_id WHERE rk.credential_id = ` + c + `.id)
+	   AND ` + c + `.label IN (` + runBindingNamesSQL("ab", r, "ab.ref_kind = 'key'") + `
+	                    UNION SELECT json_extract(ar.value, '$.name') FROM ` + runReferencesSQL(r) + ` ar WHERE json_extract(ar.value, '$.kind') = 'key'
+	                    UNION SELECT ` + r + `.ssh_credential WHERE COALESCE(` + r + `.ssh_credential, '') <> '')
+	   AND ` + keyCandidateSQL(c, r) + `
+	   AND (SELECT COUNT(*) FROM ssh_credentials k2 WHERE k2.label = ` + c + `.label AND ` + keyCandidateSQL("k2", r) + `) = 1`
+}
+
+// DeliveryRuleSQL is the whole rule. With the injection kill switch off an
+// agent is handed nothing, so nothing is asked of it; the local runner still
+// loads a connect-as key itself, and the assignment part still holds for it.
+func DeliveryRuleSQL(r, runnerID string, armed bool) string {
+	if armed {
+		return `(` + AssignmentRuleSQL(r, runnerID) + ` AND ` + StorageRuleSQL(r, runnerID) + `)`
+	}
+	return `(NOT EXISTS (SELECT 1 FROM runners kr WHERE kr.id = ` + runnerID + ` AND kr.kind = 'server')
+	    OR ` + AssignmentRuleSQL(r, runnerID) + `)`
+}
+
+// RunnerIDPlaceholders is how many times a fragment built with runnerID "?"
+// binds it: the claim appends the claiming runner's id that many times.
+func RunnerIDPlaceholders(fragment string) int { return strings.Count(fragment, "?") }
+
+// RetiredRequirementTokens are requirement tokens no runner is asked for any
+// more (RK-21: `vault`, the runner-local password file, which 2.5.7 removes).
+// A run may still carry one (Git, or queued across the upgrade); the claim and
+// both mirrors leave it out of "requires ⊆ capabilities".
+var RetiredRequirementTokens = []string{"vault"}
+
+// RequirementCountsSQL: the requirement token expr is one a runner is asked for.
+func RequirementCountsSQL(expr string) string {
+	quoted := make([]string, len(RetiredRequirementTokens))
+	for i, t := range RetiredRequirementTokens {
+		quoted[i] = "'" + t + "'"
+	}
+	return expr + ` NOT IN (` + strings.Join(quoted, ", ") + `)`
+}
+
+// RequirementCounts is RequirementCountsSQL in Go.
+func RequirementCounts(tok string) bool { return !slices.Contains(RetiredRequirementTokens, tok) }

@@ -774,8 +774,9 @@ func TestManifestCheckout(t *testing.T) {
 }
 
 // TestManifestCheckoutVaultAndReqPath (Phase 3): a checkout run whose job is a
-// project with requires:[vault] ships UsesVault + a ReqPath candidate derived
-// from project_root.
+// project ships a ReqPath candidate derived from project_root. (Until 2.5.7 a
+// requires:[vault] project also set Checkout.UsesVault; a run that requires
+// vault and names no password is now refused, TestAVaultRunThatNamesNoPassword.)
 func TestManifestCheckoutVaultAndReqPath(t *testing.T) {
 	svc := newTestService(t)
 	seedOpsRepo(t, svc)
@@ -791,7 +792,7 @@ func TestManifestCheckoutVaultAndReqPath(t *testing.T) {
 	sha := "0123456789abcdef0123456789abcdef01234567"
 	if _, err := svc.db.Exec(`
 		INSERT INTO jobs(name, run_type, command, script_path, project_root, requires_json, owner_agency, synced_at)
-		VALUES ('proj', 'ansible', ?, 'scripts/proj/site.yml', 'scripts/proj', '["vault"]', ?, ?)`,
+		VALUES ('proj', 'ansible', ?, 'scripts/proj/site.yml', 'scripts/proj', '[]', ?, ?)`,
 		"- hosts: all\n", opsAgencyID, now()); err != nil {
 		t.Fatalf("insert project job: %v", err)
 	}
@@ -799,7 +800,7 @@ func TestManifestCheckoutVaultAndReqPath(t *testing.T) {
 	if _, err := svc.db.Exec(`
 		INSERT INTO runs(id, job_name, run_type, scope, status, runner_id, executor,
 		                 checkout_repo, checkout_sha, checkout_entry, requires_json, triggered_by, trigger_kind, started_at, created_at, agencies_json)
-		VALUES (?, 'proj', 'ansible', ?, 'running', ?, 'runner', ?, ?, 'scripts/proj/site.yml', '["vault"]', 'test', 'manual', ?, ?, ?)`,
+		VALUES (?, 'proj', 'ansible', ?, 'running', ?, 'runner', ?, ?, 'scripts/proj/site.yml', '[]', 'test', 'manual', ?, ?, ?)`,
 		traceID, opsScopeName, runnerID, opsRepoID, sha, now(), now(), `["`+opsAgencyName+`"]`); err != nil {
 		t.Fatalf("insert checkout run: %v", err)
 	}
@@ -807,9 +808,6 @@ func TestManifestCheckoutVaultAndReqPath(t *testing.T) {
 	m := getManifest(t, svc, as, traceID, tok)
 	if m.Checkout == nil {
 		t.Fatalf("expected a checkout spec")
-	}
-	if !m.Checkout.UsesVault {
-		t.Errorf("requires:[vault] should set Checkout.UsesVault")
 	}
 	if m.Checkout.ReqPath != "scripts/proj/requirements.yml" {
 		t.Errorf("ReqPath = %q, want the project_root candidate scripts/proj/requirements.yml", m.Checkout.ReqPath)

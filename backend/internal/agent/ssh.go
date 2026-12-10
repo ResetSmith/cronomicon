@@ -46,6 +46,32 @@ type sshRunner struct {
 	keyDir         string            // fallback dir searched by name
 	knownHostsFile string            // optional OpenSSH known_hosts for verification
 	fanOutN        int               // max parallel targets within a run
+
+	// localKeysOff (2.5.7 RK-11): keyMap holds only the run's delivered keys,
+	// and the runner's own (offKeyMap, offKeyDir, its environment) are kept
+	// only to tell a refused key from a missing one.
+	localKeysOff bool
+	offKeyMap    map[string]string
+	offKeyDir    string
+}
+
+// withoutLocalKeys is a per-run copy of r that resolves the delivered keys and
+// nothing the runner keeps itself.
+func (r *sshRunner) withoutLocalKeys(delivered map[string]string) *sshRunner {
+	clone := *r
+	clone.offKeyMap, clone.offKeyDir = r.keyMap, r.keyDir
+	clone.keyMap, clone.keyDir = delivered, ""
+	clone.localKeysOff = true
+	return &clone
+}
+
+// refusedLocalKey: would name have resolved to a key kept on this runner, by
+// any of loadSigner's three ways, had the switch been on?
+func (r *sshRunner) refusedLocalKey(name string) bool {
+	if _, _, ok := resolveKeyPath(r.offKeyMap, r.offKeyDir, name); ok {
+		return true
+	}
+	return isPrivateKeyPEM(os.Getenv(name))
 }
 
 // resolveKeyPath resolves a credential NAME to a local private-key FILE path
@@ -141,6 +167,16 @@ func (r *sshRunner) loadSigner(authKeyEnvVar string) (ssh.Signer, error) {
 	if path, _, ok := resolveKeyPath(r.keyMap, "", authKeyEnvVar); ok {
 		return signerFromFile(path)
 	}
+	// With the runner's own keys switched off, the key-map above held only the
+	// delivered keys, and that was the one place to look (RK-11).
+	if r.localKeysOff {
+		if r.refusedLocalKey(authKeyEnvVar) {
+			return nil, localKeyRefusal(authKeyEnvVar)
+		}
+		return nil, fmt.Errorf("no key was delivered for %q, and this runner uses only keys Cronomicon delivers "+
+			"(its setting \"Allow keys kept on this runner\" is off): assign a stored key to this runner and bind it to the job",
+			authKeyEnvVar)
+	}
 	// 2. Env var of that NAME holding a PEM (the agent's local environment). This
 	// is Go-SSH only: a PEM in env cannot be bridged to ansible (see resolveKeyPath).
 	if pem := os.Getenv(authKeyEnvVar); pem != "" {
@@ -224,6 +260,9 @@ type hostResult struct {
 	// (what the known_hosts verifier keys on).
 	hostKeyUnverified bool
 	scanTarget        string
+	// localKeysOff: the host needed a key kept on this runner, and the runner
+	// may not use one (RK-11).
+	localKeysOff bool
 }
 
 // fanOut runs cmd across the targets with bounded parallelism, prefixing each
@@ -267,6 +306,11 @@ func (r *sshRunner) fanOut(ctx context.Context, targets []runnerproto.ManifestTa
 			return aggregateExit(results), "host_key_unverified: " + res.scanTarget
 		}
 	}
+	for _, res := range results {
+		if res.localKeysOff {
+			return aggregateExit(results), ReasonLocalKeysOff
+		}
+	}
 	return aggregateExit(results), ""
 }
 
@@ -282,7 +326,7 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 	signer, err := r.loadSigner(t.AuthKeyEnvVar)
 	if err != nil {
 		emit(t.Name, "cronomicon: auth: "+err.Error())
-		return hostResult{host: t.Name, exitCode: -1, err: err}
+		return hostResult{host: t.Name, exitCode: -1, err: err, localKeysOff: errors.Is(err, errLocalKeysOff)}
 	}
 	client, closeFn, err := r.dial(ctx, t, signer)
 	if err != nil {
@@ -444,11 +488,18 @@ func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.
 	if err != nil {
 		return nil, err
 	}
+	// The handshake does not read ctx: a host that accepts the connection and
+	// never speaks would hold it for ever. Bounded by ctx's deadline when it
+	// has one (a connection test's, a job's timeout), and cleared after.
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		conn.Close()
 		return nil, err
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
 }
 

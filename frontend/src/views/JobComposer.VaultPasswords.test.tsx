@@ -88,7 +88,7 @@ describe("JobComposer — the Ansible Vault password (VP)", () => {
     });
     const q = renderEdit();
     await waitFor(() => expect((q.getByLabelText("Vault id 2") as HTMLInputElement).value).toBe("prod"));
-    expect(q.getByText("Used from 2.5.7. Until then the runner's own password file decrypts.")).toBeTruthy();
+    expect(q.getByText("Given to the run for that run only; a run whose password cannot be read does not start. The runner's own password file is not used.")).toBeTruthy();
 
     fireEvent.click(q.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(jobPut()).toHaveLength(1));

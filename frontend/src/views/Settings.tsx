@@ -1,3 +1,4 @@
+import { InstallationRunnerStorageSection, RunnerStorageSection } from "./settings/RunnerStorage";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { c } from "../theme";
@@ -55,6 +56,8 @@ const SECTIONS = [
   // This server running shell jobs itself: its switch, its concurrency and the
   // agencies it serves (LR-1, LR-43).
   { group: "Installation", key: "localrunner", label: "Local runner", requires: "configureAppGlobal", global: "configureAppGlobal" },
+  // 2.5.7 RK-10: refuse runners without memory-backed storage for every agency.
+  { group: "Installation", key: "runnerstorageall", label: "Runner storage", requires: "configureAppGlobal", global: "configureAppGlobal" },
   { group: "Agency", key: "users", label: "Users & Access", requires: "manageRoles", global: "manageRolesGlobal" },
   // ET-C: minting one IS granting a role, so it sits behind manageRoles rather
   // than configureApp — the same permission that edits access grants.
@@ -71,6 +74,8 @@ const SECTIONS = [
   // administrators' to change. The relay they send through stays on
   // Notifications, in the Installation group.
   { group: "Agency", key: "alerts", label: "Alerts", requires: "configureApp", global: "configureAppGlobal" },
+  // 2.5.7 RK-10: the agency's own "Refuse runners without memory-backed storage".
+  { group: "Agency", key: "runnerstorage", label: "Runner storage", requires: "configureApp", global: "configureAppGlobal" },
   // 2.5.0 C7 (C1, CF-5): an agency's administrator exports their agencies'
   // audit rows. A global administrator has the whole trail in Audit &
   // Compliance, so this one is not listed for them (`unless`).
@@ -211,6 +216,8 @@ export function Settings() {
           {section === "localrunner" && <LocalRunnerSection canWrite={isGlobal} />}
           {section === "backups" && <BackupsSection canWrite={isGlobal} />}
           {section === "recyclebin" && <RecycleBinSection />}
+          {section === "runnerstorage" && <RunnerStorageSection isGlobal={isGlobal} />}
+          {section === "runnerstorageall" && <InstallationRunnerStorageSection canWrite={isGlobal} />}
         </div>
       </div>
     </div>

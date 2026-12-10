@@ -9,7 +9,7 @@ import { guideForRunType } from "../components/docLinks";
 import { EnvRowsEditor, Btn, InfoBody, InfoToggle, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
   DocLink,
 } from "../components/ui";
-import { ComposeKeyPicker, ComposeReferencePicker, putBindings } from "../components/ReferenceBindings";
+import { ComposeKeyPicker, ComposeReferencePicker, bkeyDelivery, putBindings } from "../components/ReferenceBindings";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ScriptPicker } from "../components/ScriptPicker";
 import { ScopePicker } from "../components/ScopePicker";
@@ -20,7 +20,7 @@ import { ReactionsEditor, reactionsError, saveReactionsFor, useLoadedReactions }
 import { deleteBlockedNote, reactionsWatchingRefusal } from "./scheduling/reactions";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
-import { VAULT_PASSWORD_NOT_YET_USED, VaultPasswordsField, vaultPasswordsToWire, type VaultPassword } from "./jobs/VaultPasswords";
+import { VAULT_PASSWORD_DELIVERED, VaultPasswordsField, vaultPasswordsToWire, type VaultPassword } from "./jobs/VaultPasswords";
 import type { components } from "../api/schema";
 
 type Script = components["schemas"]["Script"];
@@ -791,7 +791,8 @@ export function JobComposer() {
     // preserve-other-kinds merge — it is shared with the Scripts editor and
     // JobKeyField, and its fresh-read-abort is what stops a failed re-read from
     // deleting the kinds we did not send.
-    const refKey = (b: ReferenceBinding) => `${b.kind} ${b.name} ${b.as ?? ""}`;
+    // Delivery is part of it (2.5.7 RK-12): a change of delivery alone is a change.
+    const refKey = bkeyDelivery;
     const keysDirty = [...sshKeys].sort().join("|") !== [...loadedKeys].sort().join("|");
     const refsDirty =
       refBindings.map(refKey).sort().join("|") !== loadedRefs.map(refKey).sort().join("|");
@@ -1084,7 +1085,7 @@ export function JobComposer() {
             enabled={canManageEnv}
             disabledReason="Naming an Ansible Vault password on a job requires the Manage Env Vars permission."
           />
-          <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>{VAULT_PASSWORD_NOT_YET_USED}</div>
+          <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>{VAULT_PASSWORD_DELIVERED}</div>
         </Field>
       )}
 
@@ -1188,6 +1189,7 @@ export function JobComposer() {
           onChange={setRefBindings}
           scope={scope}
           canManage={canManageEnv}
+          runType={runType}
         />
         {!canManageEnv && refBindings.length === 0 && (
           <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>

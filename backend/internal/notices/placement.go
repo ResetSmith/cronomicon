@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
 // Where a shell job runs changed in 2.3.0 (LR-40, LR-42). Until then a shell
@@ -313,7 +314,9 @@ func checkShellJobRequires(ctx context.Context, database *sql.DB) error {
 		                                           WHERE sc.name = j.scope AND sc.owner_agency = COALESCE(`+agencyid.JobSQL("j")+`, '`+agencyid.Global+`'))))
 		          AND NOT EXISTS (
 		              SELECT 1 FROM json_each(CASE WHEN json_valid(j.requires_json) THEN j.requires_json ELSE '[]' END) need
-		               WHERE need.value NOT IN (SELECT have.value FROM json_each(COALESCE(rn.capabilities, '[]')) have)))
+		               WHERE need.value NOT IN (SELECT have.value FROM json_each(COALESCE(rn.capabilities, '[]')) have)
+		                 -- a retired token (2.5.7 RK-21: vault) is asked of nobody, as in the claim
+		                 AND `+execspec.RequirementCountsSQL("need.value")+`))
 		 ORDER BY j.name, j.source`, agencyid.Global, agencyid.Global)
 	if err != nil {
 		return err

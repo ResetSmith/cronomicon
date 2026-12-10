@@ -53,11 +53,16 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 	// deliveredKeys (bare NAME → path) feeds the key resolver (delivered wins,
 	// key-dir is the fallback); keyEnv (CRONOMICON_KEY_<name> → path) is exposed in the
 	// run env. cleanup wipes the files when run returns — including on early error.
-	deliveredKeys, keyEnv, cleanupKeys, kerr := materializeKeys(m.Keys)
+	//
+	// 2.5.7 RK-10: when the run's agency (or the installation) refuses runners
+	// without memory-backed storage, neither writer writes anywhere but memory,
+	// whatever this agent last reported, and the run ends with the reason.
+	requireMemory := m.RequireMemoryStorage
+	deliveredKeys, keyEnv, cleanupKeys, kerr := materializeKeys(m.Keys, requireMemory)
 	defer cleanupKeys()
 	if kerr != nil {
 		emit("cronomicon: " + kerr.Error())
-		buf.seal(makeEnvelope(-1, start, time.Now(), ""))
+		buf.seal(makeEnvelope(-1, start, time.Now(), deliveryReason(kerr)))
 		return -1
 	}
 	if len(keyEnv) > 0 {
@@ -71,11 +76,11 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 	// RA-12: the same treatment for file-delivered secrets. Their references land in
 	// m.Secrets as PATHS, which is how exec_local resolves BecomePasswordRef to the
 	// file it passes to --become-password-file.
-	fileEnv, cleanupFiles, ferr := materializeSecretFiles(m.SecretFiles)
+	fileEnv, cleanupFiles, ferr := materializeSecretFiles(m.SecretFiles, requireMemory)
 	defer cleanupFiles()
 	if ferr != nil {
 		emit("cronomicon: " + ferr.Error())
-		buf.seal(makeEnvelope(-1, start, time.Now(), ""))
+		buf.seal(makeEnvelope(-1, start, time.Now(), deliveryReason(ferr)))
 		return -1
 	}
 	if len(fileEnv) > 0 {
@@ -93,9 +98,13 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 		// overrides) once here, so the per-run reads downstream see a stable,
 		// race-free value (Phase 4). D8: overlay delivered keys onto the key-map so
 		// ansible's private-key bridge resolves a bound key to its delivered path.
+		//
+		// 2.5.7 RK-11: with "Allow keys kept on this runner" off, effectiveConfig
+		// has emptied the key-map and key-dir, so the delivered keys are all the
+		// run may resolve.
 		cfg := e.settings.effectiveConfig(e.cfg)
 		cfg.KeyMap = mergeKeyMap(cfg.KeyMap, deliveredKeys)
-		exitCode = runLocalToolchain(runCtx, m, cfg, emit)
+		exitCode, reason = runLocalToolchainReason(runCtx, m, cfg, emit)
 	} else {
 		// SSH run-types (bash/perl/powershell/python) fan out to targets.
 		targets, err := e.resolveTargets(m)
@@ -107,8 +116,15 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 			// D8: a per-run runner whose key-map includes the delivered keys, so a
 			// target's auth key resolves to the delivered material (delivered wins over
 			// the runner's own key custody; key-dir remains the fallback).
+			//
+			// 2.5.7 RK-11: with "Allow keys kept on this runner" off, the per-run
+			// runner holds the delivered keys and nothing else: no key-map, no
+			// key-dir, no PEM from the agent's environment.
 			runner := e.ssh
-			if len(deliveredKeys) > 0 {
+			switch {
+			case !e.settings.localKeysAllowed():
+				runner = e.ssh.withoutLocalKeys(deliveredKeys)
+			case len(deliveredKeys) > 0:
 				clone := *e.ssh
 				clone.keyMap = mergeKeyMap(e.ssh.keyMap, deliveredKeys)
 				runner = &clone
@@ -135,6 +151,16 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 
 	buf.seal(makeEnvelope(exitCode, start, time.Now(), reason))
 	return exitCode
+}
+
+// deliveryReason is the run's status reason for a delivery the agent did not
+// write: storage_refused for the agency's refusal (RK-10), none otherwise.
+func deliveryReason(err error) string {
+	var refused *storageRefusedError
+	if errors.As(err, &refused) {
+		return ReasonStorageRefused
+	}
+	return ""
 }
 
 // resolveTargets picks the host list for an SSH run. In "cronomicon" mode the

@@ -258,6 +258,8 @@ func runSweep(ctx context.Context, pool *sql.DB, p RetentionPolicy, log *slog.Lo
 		{"schedule_pushes", "created_at", p.SchedulePushesDays},
 		// 2.5.1 SG2.1: which runs used which secret and key, on its own window.
 		{"secret_uses", "at", p.SecretUsesDays},
+		// 2.5.7 RK4: connection tests are a key's uses too, and share the window.
+		{"runner_tests", "requested_at", p.SecretUsesDays},
 		// RX — the reaction delivery log is a delivery log, not a permanent
 		// record: History owns the permanent trail, and a fired reaction's run
 		// carries reacted_to_run_id on the run row precisely so the because-of

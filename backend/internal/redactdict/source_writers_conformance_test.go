@@ -34,7 +34,10 @@ func TestEveryRedactionSourceWriterNotifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exempt := map[string]bool{"cmd/cronomicon/rewrap.go": true, "internal/secrets/blob.go": true}
+	exempt := map[string]bool{"cmd/cronomicon/rewrap.go": true, "internal/secrets/blob.go": true,
+		// 2.5.7 RK1: its one UPDATE of ssh_credentials sets runner_restricted, a
+		// flag; no value the dictionary holds is written there.
+		"internal/settings/runner_keys.go": true}
 	var silent []string
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {

@@ -43,6 +43,14 @@ type usageUse struct {
 	JobUID     string `json:"jobUid,omitempty"`
 	JobName    string `json:"jobName,omitempty"`
 	RunnerName string `json:"runnerName,omitempty"`
+	// 2.5.7: the run's scope when it used the row (RK-19; absent on a use from
+	// before 2.5.7), and, for a connection test's use (via "test", RK-8), the
+	// runner, who asked for the test and how it ended. A test is not a run:
+	// its traceId ("test:<id>") is not one History knows.
+	Scope      string `json:"scope,omitempty"`
+	RunnerID   string `json:"runnerId,omitempty"`
+	TestedBy   string `json:"testedBy,omitempty"`
+	TestResult string `json:"testResult,omitempty"`
 }
 
 // usageCounts are the uses in the last 7, 30 and 90 days.
@@ -316,15 +324,19 @@ func (s *Server) rowUses(ctx context.Context, kind runref.Kind, id, owner string
 		return err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT at, trace_id, via, COALESCE(job_uid, ''), COALESCE(job_name, ''), COALESCE(runner_name, '')
-		  FROM secret_uses WHERE kind = ? AND row_id = ? AND owner_agency = ? ORDER BY at DESC, id DESC LIMIT ?`, string(kind), id, owner, usageRecentLimit)
+		SELECT su.at, su.trace_id, su.via, COALESCE(su.job_uid, ''), COALESCE(su.job_name, ''), COALESCE(su.runner_name, ''),
+		       COALESCE(su.scope, ''), COALESCE(su.runner_id, ''), COALESCE(rt.requested_by, ''), COALESCE(rt.status, '')
+		  FROM secret_uses su
+		  LEFT JOIN runner_tests rt ON su.via = 'test' AND rt.id = substr(su.trace_id, 6)
+		 WHERE su.kind = ? AND su.row_id = ? AND su.owner_agency = ? ORDER BY su.at DESC, su.id DESC LIMIT ?`, string(kind), id, owner, usageRecentLimit)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var r usageUse
-		if err := rows.Scan(&r.At, &r.TraceID, &r.Via, &r.JobUID, &r.JobName, &r.RunnerName); err != nil {
+		if err := rows.Scan(&r.At, &r.TraceID, &r.Via, &r.JobUID, &r.JobName, &r.RunnerName,
+			&r.Scope, &r.RunnerID, &r.TestedBy, &r.TestResult); err != nil {
 			return err
 		}
 		u.Recent = append(u.Recent, r)

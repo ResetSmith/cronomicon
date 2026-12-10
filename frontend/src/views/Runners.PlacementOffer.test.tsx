@@ -23,6 +23,7 @@ const MATCHED = {
     agencies: [{ id: "ag-carson", name: "Carson" }],
     tags: ["rh8"],
     scopes: ["carson-web"],
+    keys: ["carson_deploy"],
     deregisteredAt: "2026-08-26T08:36:03Z",
     deregisteredVia: "reaper",
     previousClientIp: "10.142.11.7",
@@ -96,6 +97,9 @@ describe("Runners — placement suggestion (DR-7)", () => {
     // And it says what it will NOT do: the runner's agency does not change.
     expect(screen.getByText("carson-web")).toBeTruthy();
     expect(screen.getByText(/already serves\s+Carson; restoring changes nothing about that/)).toBeTruthy();
+    // 2.5.7 RK-15: and the SSH key assignments it moves.
+    expect(screen.getByText("carson_deploy")).toBeTruthy();
+    expect(screen.getByText(/still assigned to it,\s+so this runner is not handed it/)).toBeTruthy();
 
     // DR-Q2: nothing has been applied merely by looking.
     expect(POST).not.toHaveBeenCalled();

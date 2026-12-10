@@ -56,6 +56,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import {
+  ComposeReferencePicker,
   JobKeyField,
   ReferenceBindingsEditor,
   ReferencePreflightPanel,
@@ -638,5 +639,67 @@ describe("script reference bindings need a global manager (GC-3)", () => {
     await waitFor(() => expect(q.getByRole("button", { name: "Remove reference DB_PASS" })).toBeTruthy());
     expect(q.getByRole("button", { name: "Add" })).toBeTruthy();
     expect(q.queryByRole("note")).toBeNull();
+  });
+});
+
+// 2.5.7 RK-12 — a secret may be delivered as a file to an Ansible or Terraform
+// run. The editor offers it only there, says why a shell type has none, shows a
+// file binding, and every save carries it (a PUT replaces the set, so a binding
+// sent without its delivery would be saved back as a variable).
+describe("Deliver as (RK-12)", () => {
+  const fileBinding = { ...binding("secret", "DB_PASS"), delivery: "file" };
+
+  it("offers a file for an Ansible script, and a save keeps every binding's delivery", async () => {
+    manageEnvVars = true;
+    manageEnvVarsGlobal = true;
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [fileBinding] };
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
+    const q = within(container);
+    await waitFor(() => expect(q.getByTitle(/Written to a file on the runner/)).toBeTruthy());
+    fireEvent.change(q.getByPlaceholderText("reference name…"), { target: { value: "API_TOKEN" } });
+    fireEvent.change(q.getByLabelText("Deliver as"), { target: { value: "file" } });
+    fireEvent.click(q.getByRole("button", { name: "Add" }));
+    fireEvent.click(q.getByRole("button", { name: "Save references" }));
+    await waitFor(() => expect(putBodies.length).toBe(1));
+    const sent = putBodies[0].body.bindings as { name: string; delivery?: string }[];
+    expect(sent.find((b) => b.name === "DB_PASS")?.delivery).toBe("file");
+    expect(sent.find((b) => b.name === "API_TOKEN")?.delivery).toBe("file");
+  });
+
+  it("offers no file for a shell script, and says why", async () => {
+    manageEnvVars = true;
+    manageEnvVarsGlobal = true;
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [] };
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh" }} scope="" runType="bash" />);
+    const q = within(container);
+    await waitFor(() => expect(q.getByRole("button", { name: "Add" })).toBeTruthy());
+    expect(q.queryByLabelText("Deliver as")).toBeNull();
+    expect(q.getByText(/a shell script runs on the target host/)).toBeTruthy();
+  });
+
+  it("keeps a file binding when the job's key field saves the set", async () => {
+    manageEnvVars = true;
+    getResponses["/job-reference-bindings/{jobId}"] = { bindings: [fileBinding] };
+    getResponses["/ssh/credentials"] = [{ id: "k", label: "deploy" }];
+    const { container } = render(<JobKeyField jobId={1} scope="prod" runType="ansible" />);
+    const q = within(container);
+    const pick = (await q.findByLabelText("Assign an SSH key")) as HTMLSelectElement;
+    fireEvent.change(pick, { target: { value: "deploy" } });
+    await waitFor(() => expect(putBodies.length).toBe(1));
+    const sent = putBodies[0].body.bindings as { name: string; kind: string; delivery?: string }[];
+    expect(sent.find((b) => b.name === "DB_PASS")?.delivery).toBe("file");
+    expect(sent.find((b) => b.kind === "key")?.delivery).toBeUndefined();
+  });
+});
+
+describe("the composer's file bindings (RK-12)", () => {
+  it("says a file binding cannot stay when the script is a shell type", async () => {
+    const fileBinding = { ...binding("secret", "DB_PASS"), delivery: "file" } as never;
+    const { container, rerender } = render(<ComposeReferencePicker bindings={[fileBinding]} onChange={() => {}} scope="prod" canManage runType="ansible" />);
+    const q = within(container);
+    expect(q.getByTitle(/Written to a file on the runner/)).toBeTruthy();
+    expect(q.queryByRole("alert")).toBeNull();
+    rerender(<ComposeReferencePicker bindings={[fileBinding]} onChange={() => {}} scope="prod" canManage runType="bash" />);
+    expect(q.getByRole("alert").textContent).toMatch(/a bash job cannot take/);
   });
 });

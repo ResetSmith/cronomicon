@@ -34,6 +34,7 @@ import {
 } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
 
 type Credential = components["schemas"]["SshCredential"];
 type CredentialInput = components["schemas"]["SshCredentialInput"];
@@ -47,6 +48,7 @@ const COL_W: Record<string, number> = {
   source: 90,
   usedBy: 90,
   boundBy: 110,
+  runners: 150,
   agencies: 150,
   tags: 150,
   actions: 150,
@@ -239,6 +241,8 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
       },
     },
     { key: "boundBy", label: "Bound By", sortKey: "boundBy", width: COL_W.boundBy, fixed: true, cell: (v) => <UsageCell {...usage.usageFor("key", v.label)} /> },
+    // 2.5.7 RK6: which runners the key reaches (Any runner, its runners, or none).
+    { key: "runners", label: "Runners", width: COL_W.runners, cell: (v) => <KeyRunnersCell cred={v} /> },
     { key: "agencies", label: "Agencies", width: COL_W.agencies, cell: (v) => <AgencyCell names={v.id ? entityAgencies[v.id] : undefined} /> },
     { key: "tags", label: "Tags", width: COL_W.tags, cell: (v) => <InlineTags tags={tagState.tagsFor(v)} max={2} /> },
     {
@@ -452,6 +456,16 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               </div>
                             </div>
                           </DetailGrid>
+                          {v.id && (
+                            <KeyRunnersPanel
+                              cred={v}
+                              onReplace={() => setEditing(v)}
+                              onChanged={(text) => {
+                                setNotice({ kind: "info", text });
+                                reloadList();
+                              }}
+                            />
+                          )}
                           {v.id && <RowUsagePanel kind="key" id={v.id} />}
                           </DetailPanel>
                           <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
@@ -533,6 +547,9 @@ function SshKeyFormModal({
   const agencyPick = useCreationAgencies(isEdit, "configureApp");
   // After a successful create/rotate, show the derived fingerprint + public key.
   const [result, setResult] = useState<Credential | null>(null);
+  // 2.5.7 RK1/question 234: a new key reaches only the runners picked.
+  const [runnerIds, setRunnerIds] = useState<string[]>([]);
+  const creationAgencyName = agencyPick.context?.name ?? agencyPick.agencies.find((a) => a.id === agencyPick.selected)?.name;
 
   const save = async () => {
     if (!label.trim()) {
@@ -555,6 +572,7 @@ function SshKeyFormModal({
       source: "stored",
       ...(material.trim() ? { material } : {}),
       ...agencyPick.body,
+      ...(isEdit ? {} : { runnerIds }),
     };
     const res =
       isEdit && initial
@@ -666,6 +684,7 @@ function SshKeyFormModal({
           </div>
         </div>
         <CreationAgencyPicker label="SSH key" pick={agencyPick} />
+        {!isEdit && <NewKeyRunnersPicker agencyName={creationAgencyName} picked={runnerIds} onChange={setRunnerIds} />}
       </div>
     </Modal>
   );

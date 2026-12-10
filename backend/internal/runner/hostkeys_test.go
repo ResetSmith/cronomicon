@@ -1074,7 +1074,7 @@ func TestReportReconcilesTheLedger(t *testing.T) {
 // by every idle runner, forever.
 func TestHostKeyWorkProbeUsesThePartialIndexes(t *testing.T) {
 	svc := newTestService(t)
-	rows, err := svc.db.Query(`EXPLAIN QUERY PLAN `+hostKeyWorkProbe, "r1")
+	rows, err := svc.db.Query(`EXPLAIN QUERY PLAN `+hostKeyWorkProbe, "r1", queueCutoff())
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
@@ -1093,6 +1093,10 @@ func TestHostKeyWorkProbeUsesThePartialIndexes(t *testing.T) {
 			t.Errorf("the probe does not use %s:\n%s", idx, plan.String())
 		}
 	}
+	// 2.5.7 RK-8: a waiting connection test is sought by runner and age.
+	if !strings.Contains(plan.String(), "SEARCH runner_tests USING INDEX") {
+		t.Errorf("the probe does not seek runner_tests by an index:\n%s", plan.String())
+	}
 }
 
 func TestHostKeyWorkProbe(t *testing.T) {
@@ -1102,7 +1106,7 @@ func TestHostKeyWorkProbe(t *testing.T) {
 		var status string
 		var resync int
 		var w bool
-		if err := f.svc.db.QueryRow(hostKeyWorkProbe, f.id).Scan(&status, &resync, &w); err != nil {
+		if err := f.svc.db.QueryRow(hostKeyWorkProbe, f.id, queueCutoff()).Scan(&status, &resync, &w); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
 		return w

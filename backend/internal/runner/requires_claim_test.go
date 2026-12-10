@@ -30,16 +30,33 @@ func TestClaimRunRequiresGating(t *testing.T) {
 
 	t.Run("unsatisfied requires is not claimed", func(t *testing.T) {
 		svc := newTestService(t)
-		// Runner has ansible but NOT the vault capability.
+		// Runner has ansible but NOT the collection.
 		insertRunner(t, svc, "r1", "r1", "online", []string{"ansible", "checkout"})
-		insertQueuedRunRequires(t, svc, "run-vault", "ansible", `["vault"]`)
+		insertQueuedRunRequires(t, svc, "run-coll", "ansible", `["collection:community.vmware"]`)
 
 		got, err := svc.claimRun(ctx, "r1", []string{"ansible", "checkout"}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got != nil {
-			t.Fatalf("run requiring vault must NOT be claimed by a vault-less runner, got %+v", got)
+			t.Fatalf("run requiring a collection must NOT be claimed by a runner without it, got %+v", got)
+		}
+	})
+
+	// 2.5.7 RK-21: the `vault` token is retired. No agent advertises it any
+	// more, so a run that still carries it (from Git, or queued across the
+	// upgrade) is claimed as if it did not, and its manifest decides.
+	t.Run("the retired vault token is asked of nobody", func(t *testing.T) {
+		svc := newTestService(t)
+		insertRunner(t, svc, "r1", "r1", "online", []string{"ansible", "checkout"})
+		insertQueuedRunRequires(t, svc, "run-vault", "ansible", `["vault","checkout"]`)
+
+		got, err := svc.claimRun(ctx, "r1", []string{"ansible", "checkout"}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || got.TraceID != "run-vault" {
+			t.Fatalf("a run requiring the retired vault token must be claimed by a runner without it, got %+v", got)
 		}
 	})
 

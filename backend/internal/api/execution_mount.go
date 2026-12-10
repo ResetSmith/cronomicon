@@ -1056,6 +1056,9 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			Kind string `json:"kind"`
 			Name string `json:"name"`
 			As   string `json:"as"`
+			// Delivery "file" delivers a secret as a 0600 file on the runner
+			// (2.5.7 RK-12; Ansible and Terraform runs only).
+			Delivery string `json:"delivery"`
 		} `json:"references"`
 		// AR — "When to run": an optional RFC3339 instant deferring this run.
 		// Everything else in the body is validated and frozen NOW; at runAt the
@@ -1306,7 +1309,12 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			// for secret names, the base POSIX-identifier charset for vars/keys — and
 			// the same charset applied to the alias, which mints an env key just as a
 			// row name does.
-			binding := runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As)}
+			file, okDelivery := runref.ParseDelivery(b.Delivery)
+			if !okDelivery {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_binding", "delivery must be env or file")
+				return
+			}
+			binding := runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As), File: file}
 			if verr := runref.ValidateBinding(binding); verr != nil {
 				httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_binding", verr.Error())
 				return
@@ -1517,7 +1525,7 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			return
 		}
 		if len(keys) > 0 {
-			httpx.Fail(w, http.StatusUnprocessableEntity, runref.CodeKeyBindingNeedsAgent, runref.KeyBindingRefusal(keys))
+			httpx.Fail(w, http.StatusUnprocessableEntity, runref.KeyBindingCode(keys), runref.KeyBindingRefusal(keys))
 			return
 		}
 	}
@@ -1797,6 +1805,9 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			entry := map[string]string{"kind": string(b.Kind), "name": b.Name}
 			if b.As != "" {
 				entry["as"] = b.As
+			}
+			if b.File {
+				entry["delivery"] = runref.DeliveryFile // RK-12; the claim reads it (execspec.RunDeliversFileSQL)
 			}
 			refs = append(refs, entry)
 		}
@@ -2304,13 +2315,51 @@ func (s *Server) killJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	scopeOfJob := ""
+	if jr.Scope != nil {
+		scopeOfJob = *jr.Scope
+	}
+	stopped, err := s.stopRun(r.Context(), runStop{
+		TraceID: traceID, StartedAt: startedAtRaw.String, RunnerName: runnerNameRaw.String,
+		JobName: jr.Name, JobID: jr.ID, Scope: scopeOfJob, Agency: s.jobAgency(r.Context(), jr.UID),
+		Actor: id.Email, Disposition: disposition,
+	})
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if !stopped {
+		httpx.Fail(w, http.StatusConflict, "already_terminal",
+			"this run finished before it could be stopped")
+		return
+	}
+
+	run := s.fetchRunByID(r, traceID)
+	httpx.JSON(w, http.StatusAccepted, run)
+}
+
+// runStop is one run a person stops (killJob), or a key's revoke stops for
+// them (2.5.7 RK-14): which run, what it was, who, and the disposition.
+type runStop struct {
+	TraceID, StartedAt, RunnerName string
+	JobName, Scope, Agency         string
+	JobID                          int64 // the job's rowid, 0 when unknown
+	Actor, Disposition             string
+	// Why, when set, is the change-log line's reason instead of the plain stop.
+	Why string
+}
+
+// stopRun ends a queued or running run as a person's stop does, and nothing
+// else may: the guarded write, the kill queued for the runner, the run-end
+// activity and the change-log row. false when the run was already terminal.
+func (s *Server) stopRun(ctx context.Context, st runStop) (bool, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	// Reconcile to terminal, with the operator's disposition as the status.
 	//
 	// RX-6 — the write is status-guarded and checks RowsAffected, mirroring the
 	// workflow finalize guard (engine.go). Without it, a run that reached a
-	// terminal state between the SELECT above and this write was silently
+	// terminal state between the caller's read and this write was silently
 	// overwritten as killed — a live bug, and one the disposition makes worse
 	// (it would rewrite a real outcome as an asserted one). A run that finished
 	// under us is not an error the operator caused, but it IS a different world
@@ -2328,59 +2377,53 @@ func (s *Server) killJob(w http.ResponseWriter, r *http.Request) {
 	// written on purpose or History shows a blank Duration for every stopped run.
 	// A queued run that never started stays NULL: it has no elapsed time.
 	var durationVal any
-	if startedAtRaw.Valid && startedAtRaw.String != "" {
-		if started, perr := time.Parse(time.RFC3339, startedAtRaw.String); perr == nil {
+	if st.StartedAt != "" {
+		if started, perr := time.Parse(time.RFC3339, st.StartedAt); perr == nil {
 			if d := time.Now().UTC().Sub(started).Milliseconds(); d > 0 {
 				durationVal = d
 			}
 		}
 	}
 
-	res, err := s.db.ExecContext(r.Context(), `
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET status = ?, killed_by = ?, completed_at = ?,
 		    duration_ms = COALESCE(duration_ms, ?)
 		WHERE id = ? AND status IN ('queued','running')
-	`, disposition, id.Email, now, durationVal, traceID)
+	`, st.Disposition, st.Actor, now, durationVal, st.TraceID)
 	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
+		return false, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusConflict, "already_terminal",
-			"this run finished before it could be stopped")
-		return
+		return false, nil
 	}
 
 	// Queue kill signal for B4 runner poll delivery.
-	_, _ = s.db.ExecContext(r.Context(), `
+	_, _ = s.db.ExecContext(ctx, `
 		INSERT INTO action_queue (run_id, op, created_at) VALUES (?, 'kill', ?)
-	`, traceID, now)
+	`, st.TraceID, now)
 
 	// Emit run-end activity with killedBy (S6 — actor from session). RX-7: the
 	// outcome follows the disposition rather than being hardcoded 'failure' —
 	// History and the activity trail must agree with the status that was written.
-	_ = workflow.EmitActivity(r.Context(), s.db, workflow.ActivityParams{
+	_ = workflow.EmitActivity(ctx, s.db, workflow.ActivityParams{
 		Kind:       "run-end",
-		Outcome:    dispositionOutcome(disposition),
-		Actor:      id.Email,
-		RunnerName: runnerNameRaw.String,
-		JobName:    jr.Name,
-		JobID:      jr.ID,
-		TraceID:    traceID,
-		Scope: func() string {
-			if jr.Scope != nil {
-				return *jr.Scope
-			}
-			return ""
-		}(),
-		KilledBy: id.Email,
+		Outcome:    dispositionOutcome(st.Disposition),
+		Actor:      st.Actor,
+		RunnerName: st.RunnerName,
+		JobName:    st.JobName,
+		JobID:      st.JobID,
+		TraceID:    st.TraceID,
+		Scope:      st.Scope,
+		KilledBy:   st.Actor,
 	})
 
-	_ = workflow.InsertChangeLog(r.Context(), s.db, s.jobAgency(r.Context(), jr.UID), id.Email, "Jobs", "Killed", jr.Name,
-		"Run "+traceID+" stopped, recorded as "+disposition)
+	why := "Run " + st.TraceID + " stopped, recorded as " + st.Disposition
+	if st.Why != "" {
+		why = "Run " + st.TraceID + " stopped (" + st.Why + "), recorded as " + st.Disposition
+	}
+	_ = workflow.InsertChangeLog(ctx, s.db, st.Agency, st.Actor, "Jobs", "Killed", st.JobName, why)
 
-	run := s.fetchRunByID(r, traceID)
-	httpx.JSON(w, http.StatusAccepted, run)
+	return true, nil
 }
 
 // dispositionOutcome maps a kill disposition to its run-end activity outcome

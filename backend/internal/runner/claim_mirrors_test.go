@@ -59,9 +59,9 @@ func TestClaimRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 	}
 	runners := []runnerShape{
 		{[]string{"bash"}, nil},
-		{[]string{"bash", "ansible", "vault"}, nil},
-		{[]string{"bash", "ansible", "vault"}, []string{"bash"}},
-		{[]string{"bash", "ansible", "vault"}, []string{"ansible"}},
+		{[]string{"bash", "ansible", "collection:x"}, nil},
+		{[]string{"bash", "ansible", "collection:x"}, []string{"bash"}},
+		{[]string{"bash", "ansible", "collection:x"}, []string{"ansible"}},
 	}
 	type injection struct {
 		name                    string
@@ -124,7 +124,9 @@ func TestClaimRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 							exec(`UPDATE runners SET allow_secret_injection = 1 WHERE id = 'r1'`)
 						}
 						for _, runType := range []string{"bash", "ansible"} {
-							for _, requires := range []string{`[]`, `["vault"]`} {
+							// The retired `vault` token (2.5.7 RK-21) is
+							// TestDeliveryRuleMirrorsAgreeWithTheClaim's.
+							for _, requires := range []string{`[]`, `["collection:x"]`} {
 								for _, runAgency := range []string{"Global", "alpha"} {
 									for _, scope := range []string{"open", "mine", "theirs"} {
 										for _, inj := range injections {
@@ -151,6 +153,7 @@ func TestClaimRuleMirrorsAgreeWithTheClaim(t *testing.T) {
 												RunnerID:    "r1",
 												Caps:        execspec.EffectiveCaps(rs.caps, rs.mask),
 												InjectionOK: !armed || allowInjection,
+												Disarmed:    !armed,
 												Local:       kind == "server",
 												Actor:       "test",
 											})

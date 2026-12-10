@@ -2643,10 +2643,14 @@ export interface paths {
          *     All or nothing: the replacement must be registered (422
          *     code=unknown_runner) and eligible for every affected scope (422
          *     code=runner_not_eligible, naming the scopes it is not eligible for). 409
-         *     (code=no_bindings) when `fromRunnerId` is bound to nothing. The caller
+         *     (code=no_bindings) when `fromRunnerId` is bound to nothing and holds
+         *     no key assignment of the replacement's agency. The caller
          *     needs configureApp on the agency of every scope the old runner is bound
          *     to, else 403; no authority over either runner is asked for (v2.3.0,
-         *     LR-62).
+         *     LR-62) — except that since v2.5.7 (RK-15) the old runner's SSH key
+         *     assignments of the replacement's agency move with the bindings (each
+         *     logged), and then configureApp on the replacement's owner is asked
+         *     for too. Another agency's assignments stay.
          *
          *     CSRF required.
          */
@@ -4055,6 +4059,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/runner-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether every agency refuses runners without memory-backed storage (v2.5.7)
+         * @description v2.5.7 (RK-10, question 233). The installation's override: when on,
+         *     every agency's runs are treated as its switch says "refuse", whatever
+         *     the agency set. A global administrator's.
+         */
+        get: operations["getInstallationRunnerStorage"];
+        /**
+         * Refuse runners without memory-backed storage for every agency (v2.5.7)
+         * @description v2.5.7 (RK-10, question 233). A global administrator's. On, it refuses
+         *     for every agency; off, each agency's own switch decides. Nothing
+         *     forces an agency to accept such runners. The field is required. A
+         *     change is in the installation's change log (`storage-refusal-set`).
+         *     CSRF required.
+         */
+        put: operations["setInstallationRunnerStorage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/git-allowed-hosts/outside": {
         parameters: {
             query?: never;
@@ -4541,6 +4575,214 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ssh/credentials/{credentialId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close an SSH key to every runner (v2.5.7)
+         * @description v2.5.7 (RK-14). One act: the key becomes restricted (for good) and
+         *     every runner assignment is deleted, so no runner is handed it from now
+         *     on; logged (`revoked`) and alerted (secret changed). What it cannot do
+         *     is said in the answer: it does not take back a copy a runner was
+         *     handed, nor remove the public key from any host's authorized_keys. The
+         *     answer lists the runs in flight that were handed the key (from its
+         *     recorded uses) and the scopes it was used in; with `stopRuns: true`
+         *     each of those runs is stopped as a person's stop is, where the caller
+         *     holds killJobs (question 229; off by default). The gate is the
+         *     assignment's: configureApp on the key's owner and on every agency it
+         *     is still shared with; another agency's key is 404; the
+         *     administration's key has no runners (422 `key_held_by_administration`).
+         *     CSRF required.
+         */
+        post: operations["revokeSshCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ssh/credentials/{credentialId}/runners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The runners an SSH key is assigned to
+         * @description v2.5.7 (keys by runner, RK1). A restricted key reaches only the runners
+         *     listed here; an unrestricted one (every key from before 2.5.7) any
+         *     runner of its agency. A runner that has gone keeps its row (`gone`),
+         *     and keeps the key closed to every other runner. Read by the key's
+         *     agency's people (404 to anyone else, as the key's own GET).
+         */
+        get: operations["getSshCredentialRunners"];
+        /**
+         * Assign an SSH key to runners
+         * @description v2.5.7 (RK-1 to RK-4). Replaces the key's assignments with
+         *     `runnerIds` (required; `[]` assigns none). Naming any runner makes the
+         *     key restricted, and nothing makes it unrestricted again: an empty list
+         *     closes a restricted key to every runner and leaves an unrestricted one
+         *     as it is. Each runner must be the key's owner agency's, the local
+         *     runner included while it is that agency's (422 `runner_other_agency`,
+         *     also for a runner that does not exist). A key the built-in agency
+         *     holds is assigned by nobody (422 `key_held_by_administration`).
+         *     Needs `configureApp` on the key's owner and on every agency a key from
+         *     before 2.3.0 is still shared with. Assignments that stay keep who
+         *     granted them and when; the change is logged under the key's agency.
+         *     A run is refused at delivery (409 `key_not_assigned` on its manifest)
+         *     when it would hand a restricted key to a runner not assigned it.
+         */
+        put: operations["setSshCredentialRunners"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{runnerId}/connection-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask an agent to log in to a host with a key (v2.5.7)
+         * @description v2.5.7 (RK-8). The agent logs in to the host, as a run's target is
+         *     resolved (the runner's agency's own host record of that name, or the
+         *     scope's host when `scope` is given), with the key, through the same
+         *     known_hosts and bastion hop a run uses, runs nothing, and answers:
+         *     `connected`, `host_key_untrusted`, `auth_refused`, `unreachable` or
+         *     `timed_out`. The poll hands the agent the test's id only; it fetches
+         *     the host and the key itself, once, and that handover is recorded in
+         *     the key's uses (`via: test`) and the change log (`connection test`).
+         *     The agent hears of the test on its next poll, which for an idle agent
+         *     can be a minute away; a test no poll picks up within two minutes, or
+         *     not answered within a minute of the poll that did, is `timed_out`. One
+         *     runner has one test in flight (409 `test_in_flight`).
+         *
+         *     `configureApp` on the runner's owner; agents only (422 `local_runner`:
+         *     the server tests a host record itself, `POST /ssh/hosts/{hostId}/test`).
+         *     The key must be the runner's agency's (422 `unknown_credential`) and one
+         *     it may hold (422 `key_not_assigned`); the runner must be allowed to
+         *     receive secrets (409 `secret_injection_not_allowed`), the installation
+         *     must hand them out (409 `secrets_injection_disabled`), and the agent
+         *     must have the `test-connection` feature (409 `runner_feature_missing`:
+         *     upgrade it). An unknown host, or one not of the scope, is 422
+         *     `unknown_host`. CSRF required.
+         */
+        post: operations["requestConnectionTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{runnerId}/connection-tests/{testId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A connection test and its answer (v2.5.7)
+         * @description v2.5.7 (RK-8). Read by the runner's managers (`configureApp` on its
+         *     owner). A test no poll picked up within two minutes, or not answered
+         *     within a minute of being picked up, reads `timed_out`, with how far it
+         *     got in `detail`.
+         */
+        get: operations["getConnectionTest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{runnerId}/connection-tests/{testId}/material": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An agent fetches its connection test's host and key, once (runner-only, v2.5.7)
+         * @description v2.5.7 (RK-8, protocol 15). The runner the test is for, with its own
+         *     key, after the poll handed it the id. Everything the request checked
+         *     is checked again here (the installation's switch, the runner's flag,
+         *     the key's assignment); a refusal ends the test `refused` (409 with the
+         *     reason). Handed over once (409 `test_not_available` after). The key
+         *     is the one place this route carries material; its use and the change
+         *     log are written in the same transaction, before it is sent.
+         */
+        get: operations["getConnectionTestMaterial"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{runnerId}/connection-tests/{testId}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An agent answers its connection test (runner-only, v2.5.7)
+         * @description v2.5.7 (RK-8, protocol 15). Taken once, for a test whose material was
+         *     handed over, within a minute of the poll that told the agent (409
+         *     `test_closed` otherwise).
+         *     `detail` is kept to 500 characters.
+         */
+        post: operations["postConnectionTestResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{id}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The SSH keys assigned to a runner
+         * @description v2.5.7 (RK1). The keys this runner is assigned (`PUT
+         *     /ssh/credentials/{credentialId}/runners`), by label. Its agency's
+         *     unrestricted keys, which it may also be handed, are not listed.
+         *     `configureApp` on the runner's owner, as its host-key ledger.
+         */
+        get: operations["getRunnerKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ssh-credential-tags/{credentialId}": {
         parameters: {
             query?: never;
@@ -4945,6 +5187,41 @@ export interface paths {
          *     (`contact-set`). CSRF required.
          */
         put: operations["setAgencyContact"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/runner-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether an agency refuses runners without memory-backed storage (v2.5.7)
+         * @description v2.5.7 (RK-10). The agency's own switch, the installation's override,
+         *     and what holds for its runs (`effective`: either). Read by the agency's
+         *     people and by those who read every agency; 404 to anyone else.
+         */
+        get: operations["getAgencyRunnerStorage"];
+        /**
+         * Refuse runners without memory-backed storage for an agency's runs (v2.5.7)
+         * @description v2.5.7 (RK-10, question 233). "Refuse runners without memory-backed
+         *     storage": when on, a run of the agency that delivers an SSH key or a
+         *     secret file goes only to a runner that reports memory-backed storage
+         *     (`Runner.secretStorage`), and the agent writes them to memory or not at
+         *     all. A runner that reports disk, or has not reported, still takes the
+         *     agency's other runs. The agency's administrators (`configureApp` on
+         *     it) or a global administrator. The built-in administration agency runs
+         *     nothing and has no switch (422 `central_runs_nothing`). The field is
+         *     required. A change is in the agency's change log
+         *     (`storage-refusal-set`). CSRF required.
+         */
+        put: operations["setAgencyRunnerStorage"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6399,9 +6676,8 @@ export interface components {
             /**
              * @description v2.5.6 (VP-1) — the secret(s) holding the job's Ansible Vault password,
              *     by name (detail responses only). The one-entry form reads back as a list
-             *     of one with no id. Stored and used by nothing in v2.5.6: the runner's own
-             *     Vault password file still decrypts. From v2.5.7 a named password is
-             *     delivered to the run and the runner's file is gone.
+             *     of one with no id. Since v2.5.7 each named password is delivered to the
+             *     job's Ansible runs as a secret file; the runner keeps none of its own.
              */
             readonly vaultPasswords?: components["schemas"]["JobVaultPassword"][];
             /**
@@ -6670,9 +6946,9 @@ export interface components {
              *     setting or changing it needs manageEnvVars on the row's owning agency (403),
              *     clearing it nothing.
              *
-             *     Stored and used by nothing in v2.5.6: the runner's own Vault password
-             *     file still decrypts. From v2.5.7 it is delivered to the run, the runner's
-             *     file is gone, and a job that requires `vault` and names none fails.
+             *     Since v2.5.7 it is delivered to each Ansible run as a secret file (the
+             *     runner keeps no password of its own), and a job that requires `vault` and
+             *     names none fails (`vault_password_required`).
              */
             vaultPasswordSecret?: string;
             /**
@@ -8843,12 +9119,17 @@ export interface components {
              *     - `vault_password_unnamed` — v2.5.6: an agency's Ansible jobs that
              *       require `vault` and name no Cronomicon secret for their Ansible
              *       Vault password (`spec.vault_password_secret`,
-             *       `spec.vault_passwords`, the composer's `vaultPasswords`). Nothing
-             *       changes for them in v2.5.6, where the runner's own password file
-             *       still decrypts; from v2.5.7 a runner keeps none, and such a job
-             *       fails until it names one. The detail names the jobs (the first
-             *       ten, and how many more). Subject: the agency's id. Filed under
-             *       that agency. It clears when the agency has none.
+             *       `spec.vault_passwords`, the composer's `vaultPasswords`). Since
+             *       v2.5.7 a runner keeps no password of its own, so each run of such
+             *       a job fails (`vault_password_required`) until it names one. The
+             *       detail names the jobs (the first ten, and how many more). Subject:
+             *       the agency's id. Filed under that agency. It clears when the
+             *       agency has none.
+             *     - `runner_vault_file_ignored` — v2.5.7: an agent is still
+             *       configured with an Ansible Vault password file of its own, which
+             *       it ignores (it says so at every start). The file is unused and
+             *       still on the host: remove the setting and delete it. Subject: the
+             *       runner's id. Filed under its owner.
              *     - `grant_group_unlisted` — an access grant of an agency names a
              *       directory group that is not on the agency's group list (v2.5.0,
              *       GA-2). The lists started empty, so on the upgrade every agency
@@ -8857,6 +9138,35 @@ export interface components {
              *       administrators may delete it but not change it. Subject: the
              *       grant's id. Filed under the grant's agency. It clears when the
              *       group is listed or the grant is deleted.
+             *     - `key_unrestricted` — v2.5.7: an agency has SSH keys any of
+             *       its runners may be handed (every key from before v2.5.7, until
+             *       it is first assigned). One per agency with a count and the
+             *       labels (the first ten). A key still shared by several agencies
+             *       since before v2.3.0 is counted in one notice under the built-in
+             *       agency (subject `shared`): only a global administrator assigns
+             *       its runners. Subject: the agency's id. It clears when the agency
+             *       has none.
+             *     - `key_unassigned_in_use` — v2.5.7: a restricted key that no
+             *       runner that exists is assigned, and that is in use: a queued run
+             *       waits for it (no runner can take the run), the agency's jobs
+             *       bind it, or a host record or bastion logs in with it. A key's
+             *       assignments are removed when it moves to another agency and when
+             *       a runner changes owner; this is where that shows. One per
+             *       agency, naming the keys and why each is in use. Subject: the
+             *       agency's id.
+             *     - `key_runner_gone` — v2.5.7: a key is assigned to a runner that
+             *       no longer exists. The assignment is kept, so the key does not
+             *       reach the runner that took its place. One per agency. Subject:
+             *       the agency's id.
+             *     - `runner_storage_on_disk` — v2.5.7: an agent writes delivered
+             *       keys and secret files to disk, or has not said where (counted as
+             *       disk). The detail says when its agency refuses such runners.
+             *       Subject: the runner's id. Filed under its owner.
+             *     - `runner_local_keys` — v2.5.7: an agent keeps SSH keys of its own
+             *       (key-map, key-dir, environment), named with the stored key of
+             *       its agency each matches by fingerprint, and whether "Allow keys
+             *       kept on this runner" is off. Subject: the runner's id. Filed
+             *       under its owner.
              *     - `agency_vault_unreachable` — an agency's own Vault did not
              *       answer `sys/health` within three seconds, or answered that it
              *       cannot serve (sealed, not initialized) (v2.5.1, SG-28; the check
@@ -9019,6 +9329,18 @@ export interface components {
             as?: string;
             /** @description Derived CRONOMICON_<SECTION>_<name> reference for the ROW — the binding's identity. Read-only; server-derived from kind + name. When `as` is set the value actually lands on CRONOMICON_<SECTION>_<as> instead. */
             readonly reference: string;
+            /**
+             * @description v2.5.7 (RK-12). `file`: the secret is written to a 0600 file on the
+             *     runner for the run, removed when it ends, and its reference holds the
+             *     file's PATH, never the value. Secrets only, and Ansible and Terraform
+             *     runs only: a shell job's script runs on its target, where the runner's
+             *     path means nothing (422 `file_delivery_local_only` when saved for a
+             *     shell job or script, and when a shell run is started with one; a
+             *     shell run that reaches its runner with one ends with that reason).
+             *     Absent or `env`: an environment value.
+             * @enum {string}
+             */
+            delivery?: "env" | "file";
         };
         ReferenceBindingList: {
             bindings: components["schemas"]["ReferenceBinding"][];
@@ -9039,6 +9361,11 @@ export interface components {
                 name: string;
                 /** @description Optional alias — the bare destination name the value is injected under. See ReferenceBinding.as. */
                 as?: string;
+                /**
+                 * @description v2.5.7: see ReferenceBinding.delivery.
+                 * @enum {string}
+                 */
+                delivery?: "env" | "file";
             }[];
         };
         /**
@@ -9437,13 +9764,21 @@ export interface components {
              * @description Names of the scopes of this runner's agency still bound to the
              *     previous runner id. A scope binding outlives its runner, so these
              *     scopes are closed — nothing can claim their runs — until accepting
-             *     the offer re-points them at this runner. Never empty: with none
-             *     there is no offer.
+             *     the offer re-points them at this runner. With `keys`, never both
+             *     empty: with neither there is no offer.
              *
              *     A runner that served only Global has no agencies to restore, so for
              *     one the offer may carry scopes and an empty `agencies` list.
              */
             scopes?: string[];
+            /**
+             * @description v2.5.7 (RK-15): the labels of this runner's agency's SSH keys still
+             *     assigned to the previous runner id. A restricted key reaches only
+             *     its assigned runners, so each is closed to this runner until
+             *     accepting the offer moves the assignment (logged per key). Another
+             *     agency's keys stay with the previous id.
+             */
+            keys?: string[];
             /** Format: date-time */
             deregisteredAt?: string;
             /**
@@ -9480,9 +9815,10 @@ export interface components {
             /**
              * @description Flat capability tokens (ansible-update.md RX.7). Includes the
              *     run-type names (bash, ansible, …) AND, on a checkout-capable
-             *     runner, tokens like `checkout`, `vault`, and
-             *     `collection:<fqcn>`. claimRun gates a run's requires against this
-             *     set.
+             *     runner, tokens like `checkout` and `collection:<fqcn>`. claimRun
+             *     gates a run's requires against this set. (`vault`, a runner-local
+             *     Ansible Vault password file, is no longer advertised or asked for
+             *     since v2.5.7.)
              */
             capabilities?: string[];
             /**
@@ -9508,10 +9844,41 @@ export interface components {
              *     key (names only, never paths or key material; R6). Reported by the
              *     agent at registration; null for a pre-Phase-4 agent, and keyNames
              *     is absent until the agent re-declares on a post-Phase-4 upgrade.
+             *
+             *     From protocol 15 (v2.5.7) the report also carries
+             *     `secretStorage` (`memory` | `disk`: where the agent writes
+             *     delivered keys and secret files), `localKeys` (the keys the
+             *     agent keeps on its host, each `{name, source, fingerprint}` with
+             *     `source` one of `key-map`, `key-dir`, `env`, and the public
+             *     half's SHA-256 fingerprint or `unreadable`; never a path or key
+             *     material) and `features` (the abilities the agent has). The
+             *     agent sends it when it registers, again when it starts on a
+             *     saved identity, and whenever its storage or kept keys change
+             *     (it looks every ten minutes). `secretStorage` and `features` are
+             *     also the row's own fields below.
              */
             readonly toolchains?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description v2.5.7: where the agent writes the SSH keys and secret files it
+             *     is delivered, as it last reported (`registeredAt` is when):
+             *     `memory` (a tmpfs or ramfs) or `disk`. Absent when it has not
+             *     reported, which the claim counts as disk, and on the local
+             *     runner, which writes none. When the run's agency, or the
+             *     installation, refuses runners without memory-backed storage
+             *     (`/agencies/{agencyId}/runner-storage`), a run that delivers a
+             *     key or a secret file goes only to a runner that says `memory`.
+             * @enum {string}
+             */
+            readonly secretStorage?: "memory" | "disk";
+            /**
+             * @description v2.5.7: the abilities the agent declared (protocol 15):
+             *     `storage-report`, `local-keys-switch`, `test-connection`. A
+             *     connection test asks for `test-connection` (409
+             *     `runner_feature_missing`). Absent for none.
+             */
+            readonly features?: string[];
             /**
              * @description Per-runner inventory canonicality (D8). cronomicon — Cronomicon
              *     resolves targets into the manifest. local — the agent resolves
@@ -9630,6 +9997,47 @@ export interface components {
              */
             readonly settingsAckedVersion?: number;
         } & components["schemas"]["AuditFields"];
+        /** @description v2.5.7 (RK-8). An agent's login attempt to one host with one key. */
+        ConnectionTest: {
+            id: string;
+            runnerId: string;
+            runnerName: string;
+            credentialId: string;
+            credentialLabel: string;
+            scope?: string;
+            host: string;
+            user?: string;
+            /**
+             * @description `queued` until the agent's next poll, `delivered` once it was told,
+             *     `handed` once it has the key; then its answer, `refused` when the
+             *     server would not hand the key over, or `timed_out` (no poll within
+             *     two minutes, or no answer within a minute of one).
+             * @enum {string}
+             */
+            status: "queued" | "delivered" | "handed" | "refused" | "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+            detail?: string;
+            requestedBy: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            deliveredAt?: string;
+            /** Format: date-time */
+            handedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        RunnerStorageSwitch: {
+            /** @description Refuse runners without memory-backed storage. */
+            refuseDiskStorage: boolean;
+        };
+        RunnerStorage: {
+            /** @description The agency's own switch. */
+            refuseDiskStorage: boolean;
+            /** @description The installation's override (a global administrator's). */
+            installationRefuses: boolean;
+            /** @description What holds for the agency's runs: either. */
+            effective: boolean;
+        };
         /**
          * @description Tri-state server-managed runner overrides (Phase 4). A present field
          *     overrides the agent's local (declared) value; an absent field means "no
@@ -9663,6 +10071,15 @@ export interface components {
              *     shown as degraded. An agent older than 2.3.2 ignores the field.
              */
             pollIntervalSeconds?: number;
+            /**
+             * @description v2.5.7, "Allow keys kept on this runner". `false`: the agent uses
+             *     no SSH key it keeps itself (its key-map, its key-dir, a PEM in its
+             *     environment) and only keys Cronomicon delivers; a run that needed
+             *     one ends with the reason `local_keys_disallowed`. Absent or `true`:
+             *     allowed. The keys the agent keeps are listed in its toolchains
+             *     report (`localKeys`) and by the `runner_local_keys` notice.
+             */
+            localKeys?: boolean;
         };
         /**
          * @description A scanned target host key awaiting operator approval (Phase 5, D4). The
@@ -10041,6 +10458,11 @@ export interface components {
                 kind: "secret" | "var" | "key";
                 name: string;
                 as?: string;
+                /**
+                 * @description v2.5.7: present when the origin delivers it as a file.
+                 * @enum {string}
+                 */
+                delivery?: "file";
             }[];
             /** @description The agency's sync was started; the job appears when it finishes. */
             syncStarted: boolean;
@@ -10298,9 +10720,13 @@ export interface components {
                  *     POST /runners/{runnerId}/known-hosts. The server sends
                  *     untrust-hosts before trust-hosts and the report last, and the
                  *     agent applies ops in order.
+                 *     test-connection (added in protocol v15, v2.5.7): a connection
+                 *     test's id (`testId`) only; the agent fetches its host and key
+                 *     from GET /runners/{runnerId}/connection-tests/{testId}/material
+                 *     and answers on …/result.
                  * @enum {string}
                  */
-                op: "kill" | "drain" | "re-register" | "keyscan" | "trust-hosts" | "untrust-hosts" | "known-hosts-report";
+                op: "kill" | "drain" | "re-register" | "keyscan" | "trust-hosts" | "untrust-hosts" | "known-hosts-report" | "test-connection";
                 /**
                  * Format: uuid
                  * @description Target run for kill; null for drain/re-register.
@@ -10310,6 +10736,8 @@ export interface components {
                 hosts?: string[];
                 /** @description known_hosts lines to append (trust-hosts op, v5) or remove (untrust-hosts op, v14). */
                 entries?: string[];
+                /** @description The connection test (test-connection op, v15). */
+                testId?: string;
             }[];
             /** @description Suggested delay before the next poll. */
             pollAfterMs?: number;
@@ -10406,6 +10834,29 @@ export interface components {
              *     registered for lockstep log redaction before delivery.
              */
             keys?: components["schemas"]["ManifestKey"][];
+            /**
+             * @description Protocol 15 (v2.5.7, RK-20): the Ansible Vault passwords the job
+             *     names, each by vault id (absent: Ansible's default, passed as
+             *     `--vault-password-file`; else `--vault-id <id>@<file>`) and the
+             *     reference of the secret file that holds it (`secretFiles`). On
+             *     every Ansible run that names one, checkout or body-only. A runner
+             *     keeps no Vault password of its own any more (its
+             *     `-vault-password-file` is ignored), so a run that requires `vault`
+             *     and names none is refused at its manifest (409
+             *     `vault_password_required`).
+             */
+            vaultPasswords?: {
+                id?: string;
+                reference: string;
+            }[];
+            /**
+             * @description Protocol 15 (v2.5.7): the run's agency, or the installation,
+             *     refuses runners without memory-backed storage. The agent writes
+             *     `keys` and secret files to memory-backed storage or not at all,
+             *     whatever it last reported, and a run it cannot write ends with the
+             *     reason `storage_refused`. Absent: false.
+             */
+            requireMemoryStorage?: boolean;
         };
         /**
          * @description Per-run advanced ansible options (protocol v8). Absent when the operator
@@ -10455,13 +10906,6 @@ export interface components {
             entry: string;
             /** @description RX.4 — repo-relative requirements.yml the agent installs per run into the ephemeral workdir; empty ⇒ none. */
             requirementsPath?: string;
-            /**
-             * @description RX.13 — derived from the job's `vault` requirement token. When true the
-             *     agent passes --vault-password-file from its OWN config; the password
-             *     never travels (D1). A run requiring vault on a runner with no password
-             *     file configured fails loudly rather than silently unencrypted.
-             */
-            usesVault?: boolean;
         };
         /**
          * @description One delivered SSH private key (D8). Carries MATERIAL — the sole exception
@@ -11079,6 +11523,50 @@ export interface components {
             vaultRef?: string;
             /** @description The ONE agency that owns the new SSH key, applied at CREATE only (a list for compatibility; more than one id is 422 `one_agency` since v2.3.0, LR-54). A scope-RESTRICTED creator who omits it INHERITS their own department (RA-9) when they hold the permission on exactly one; holding it on several is 422 `agency_required` naming the candidates, because "their department" then has no single answer and enrolling the row in all of them would widen it past what they meant. This matters because an entity that is Global's is shared infrastructure and is a global administrator's for writes and reveal (RB-Q14), so a restricted creator would otherwise be locked out of the row they just created. Unrestricted creators may omit it, which is the deliberate way to mint shared infrastructure (it is Global's). The row is moved to another agency afterwards via PUT /ssh-credential-agencies. */
             agencyIds?: string[];
+            /** @description v2.5.7 (RK1, question 234): the runners a NEW key is assigned to, each the owning agency's (422 `runner_other_agency`), judged before anything is written. A key created from 2.5.7 on is restricted, so one created with none reaches no runner until it is assigned (PUT /ssh/credentials/{credentialId}/runners). Ignored on update. */
+            runnerIds?: string[];
+        };
+        SshCredentialRunners: {
+            credentialId: string;
+            /** @description The key reaches its assigned runners only (one-way). */
+            restricted: boolean;
+            runners: {
+                runnerId: string;
+                /** @description The runner's name now, or when granted if it has gone. */
+                runnerName: string;
+                grantedBy: string;
+                /** Format: date-time */
+                grantedAt: string;
+                /** @description The runner no longer exists; its row keeps the key closed to others. */
+                gone: boolean;
+                /**
+                 * Format: date-time
+                 * @description v2.5.7 (RK-19): the last run on this runner that was handed the key.
+                 */
+                lastUsedAt?: string;
+                /** @description That run's trace id. */
+                lastTraceId?: string;
+                /** @description The last connection test of the key on this runner: its status (see ConnectionTest.status). */
+                lastTestStatus?: string;
+                /** Format: date-time */
+                lastTestAt?: string;
+            }[];
+            /** @description Whether the caller may change the assignments. */
+            canAssign: boolean;
+            /** @description On a PUT, the runner ids assigned by it. */
+            added?: string[];
+            /** @description On a PUT, the runner ids it removed. */
+            removed?: string[];
+        };
+        RunnerAssignedKey: {
+            credentialId: string;
+            label: string;
+            fingerprint: string;
+            /** @description The owning agency's id. */
+            ownerAgency: string;
+            grantedBy: string;
+            /** Format: date-time */
+            grantedAt: string;
         };
         SshCredential: components["schemas"]["RowFlags"] & {
             readonly id: string;
@@ -11117,6 +11605,26 @@ export interface components {
              *     it; this field is the resolved name, for display.
              */
             readonly ownerAgency?: string;
+            /**
+             * @description v2.5.7 (RK-2): the key reaches only the runners it is assigned to
+             *     (GET/PUT /ssh/credentials/{credentialId}/runners). False for a key from
+             *     before 2.5.7, which any runner of its agency may be handed. Never goes
+             *     back to false.
+             */
+            readonly runnerRestricted?: boolean;
+            /**
+             * @description v2.5.7 (RK-4), on the list's rows only: whether the caller may change
+             *     the key's runners (configureApp on its owner and on every agency it is
+             *     still shared with; never for a key the built-in agency holds).
+             */
+            readonly canAssign?: boolean;
+            /**
+             * @description v2.5.7, on the list's rows only: the names of the runners the key is
+             *     assigned to (a runner that has gone carries " (gone)"). Empty for an
+             *     unrestricted key (any runner of its agency) and for a restricted key
+             *     assigned to none (no runner).
+             */
+            readonly runners?: string[];
         } & components["schemas"]["AuditFields"];
         /** @description A host or bastion referencing a credential. */
         SshCredentialRef: {
@@ -11159,11 +11667,25 @@ export interface components {
                 /** Format: date-time */
                 at: string;
                 traceId: string;
-                /** @enum {string} */
-                via: "binding" | "become" | "override" | "connect_as" | "host_auth" | "bastion_auth";
+                /**
+                 * @description How the run came to carry it (`vault_password`, v2.5.7: the
+                 *     job's Ansible Vault password); `test` (v2.5.7) is a connection
+                 *     test, not a run: its `traceId` is `test:<id>`, which History
+                 *     does not know, and `testedBy`/`testResult` say who asked and
+                 *     how it ended.
+                 * @enum {string}
+                 */
+                via: "binding" | "become" | "override" | "connect_as" | "host_auth" | "bastion_auth" | "test" | "vault_password";
                 jobUid?: string;
                 jobName?: string;
                 runnerName?: string;
+                runnerId?: string;
+                /** @description v2.5.7: the run's scope when it used the row (a test's, when its host was taken from one). Absent on a use from before v2.5.7. */
+                scope?: string;
+                /** @description v2.5.7 */
+                testedBy?: string;
+                /** @description v2.5.7, a connection test's — its status (`connected`, `host_key_untrusted`, `auth_refused`, `unreachable`, `timed_out`, `refused`, or still open). */
+                testResult?: string;
             }[];
             /** @description The latest 100 change-log rows about it, newest first (a run's injection is in `recent`). */
             changes: {
@@ -12108,6 +12630,13 @@ export interface operations {
                          *     name of that kind; a violation is 422 invalid_binding.
                          */
                         as?: string;
+                        /**
+                         * @description v2.5.7: `file` delivers a secret to this run as a file
+                         *     (see ReferenceBinding.delivery); refused 422
+                         *     `file_delivery_local_only` for a shell job.
+                         * @enum {string}
+                         */
+                        delivery?: "env" | "file";
                     }[];
                     /**
                      * Format: date-time
@@ -12181,6 +12710,14 @@ export interface operations {
              *     Scheduled, workflow, reaction and file-arrival fires of such a job
              *     record the same refusal as a skipped or failed run. Ansible and
              *     terraform runs are not refused: they wait for a capable agent.
+             *     `file_delivery_local_only` (v2.5.7) — a shell job, its script or a
+             *     `references` entry binds a secret delivered as a file, which only an
+             *     Ansible or Terraform run can use. `secrets_injection_disabled`
+             *     (v2.5.7) — the job names a become password or an Ansible Vault
+             *     password and this installation hands no secret to any runner
+             *     (`CRONOMICON_SECRETS_INJECTION` off): until v2.5.7 such a run started
+             *     without the password. Both are recorded by the other producers as a
+             *     skipped or failed run, as the key binding's refusal is.
              *     `repo_scope_mismatch` (v2.4.0) — the job comes from an AGENCY's
              *     repository and the run's effective scope does not belong to that
              *     agency: it is another agency's, Global's, no scope at all, or the
@@ -16785,6 +17322,16 @@ export interface operations {
                  */
                 configDigest?: string;
                 /**
+                 * @description Protocol 15 (v2.5.7): the protocol the polling binary speaks, sent
+                 *     on every poll. The floor is judged on the runner's row, which only
+                 *     a registration or a redeclare writes, and an agent resumes its
+                 *     identity without either. So when the row is below the floor and
+                 *     this names a current protocol, the answer is 200 with the
+                 *     `re-register` control op and nothing else (no run), and the
+                 *     redeclare moves the row; otherwise it is 426 as before.
+                 */
+                protocol?: number;
+                /**
                  * @description The managed-settings version the agent has APPLIED (Phase 4). A
                  *     settings-capable agent always sends it (even 0); its presence is
                  *     how the server knows it may include the settings object in the
@@ -18383,6 +18930,58 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getInstallationRunnerStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The override. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorageSwitch"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setInstallationRunnerStorage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerStorageSwitch"];
+            };
+        };
+        responses: {
+            /** @description The override as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorageSwitch"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
     getGitAllowedHostsOutside: {
         parameters: {
             query?: {
@@ -19403,6 +20002,290 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    revokeSshCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                credentialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Stop the runs in flight that were handed the key. */
+                    stopRuns?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Revoked, with what is left to a person. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        credentialId: string;
+                        label: string;
+                        /** @description False when every runner of its agency could be handed it until now. */
+                        wasRestricted: boolean;
+                        removed: {
+                            runnerId?: string;
+                            runnerName?: string;
+                            grantedBy?: string;
+                            grantedAt?: string;
+                            gone?: boolean;
+                        }[];
+                        runsInFlight: {
+                            traceId: string;
+                            jobName: string;
+                            scope?: string;
+                            runnerName?: string;
+                            stopped: boolean;
+                            /** @description Why a run asked to be stopped was not. */
+                            notStopped?: string;
+                        }[];
+                        /** @description The line to remove from authorized_keys. */
+                        publicKey?: string;
+                        fingerprint?: string;
+                        /**
+                         * @description The scopes it was used in, from its recorded uses. NOT a complete
+                         *     list of the hosts the key is on: a use carries its scope only since
+                         *     v2.5.7, records older than the secretUses retention window are
+                         *     deleted, and a key can be in authorized_keys on hosts no run reached.
+                         */
+                        usedInScopes: string[];
+                        note: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getSshCredentialRunners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credentialId: components["parameters"]["credentialId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key's restriction and assignments. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshCredentialRunners"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSshCredentialRunners: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                credentialId: components["parameters"]["credentialId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    runnerIds: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The key's restriction and assignments after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshCredentialRunners"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    requestConnectionTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                runnerId: components["parameters"]["runnerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    credentialId: string;
+                    /** @description A host record's name. */
+                    host: string;
+                    /** @description Take the host from this scope of the runner's agency; absent: a host record the agency wrote by hand. */
+                    scope?: string;
+                    /** @description Log in as this user instead of the record's. */
+                    user?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Asked; the agent hears of it on its next poll. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getConnectionTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runnerId: components["parameters"]["runnerId"];
+                testId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getConnectionTestMaterial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runnerId: components["parameters"]["runnerId"];
+                testId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host, as a manifest's target, and the key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        testId: string;
+                        target: components["schemas"]["ManifestTarget"];
+                        key: components["schemas"]["ManifestKey"];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    postConnectionTestResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runnerId: components["parameters"]["runnerId"];
+                testId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+                    detail?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Taken. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getRunnerKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runner's assigned keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        runnerId: string;
+                        keys: components["schemas"]["RunnerAssignedKey"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     updateSshCredentialTags: {
         parameters: {
             query?: never;
@@ -19975,6 +20858,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Agency"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getAgencyRunnerStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agency's rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setAgencyRunnerStorage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerStorageSwitch"];
+            };
+        };
+        responses: {
+            /** @description The agency's rule as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStorage"];
                 };
             };
             401: components["responses"]["Unauthorized"];

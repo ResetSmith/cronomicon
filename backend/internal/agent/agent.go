@@ -46,6 +46,16 @@ type Agent struct {
 	// and refreshed on redeclare. Only touched from the poll-loop goroutine.
 	configDigest string
 
+	// The report's host half (2.5.7 RK-9): what the server was last told of
+	// this host's storage and kept keys, whether it must be told again, and
+	// when to look next. Only touched from the poll-loop goroutine.
+	lastReport      hostReport
+	reportPending   bool
+	nextReportCheck time.Time
+	// startupDeclare is what a resumed process detected for its digest, sent
+	// as its first re-declare so the probes do not run twice at start.
+	startupDeclare *declared
+
 	// watcher polls file-arrival specs (ET-D). Non-nil only when the agent opted
 	// in with -allow-watch AND supplied a -watch-paths allowlist, so an agent
 	// that never asked for this costs nothing.
@@ -182,6 +192,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	// BEFORE the call they describe.
 	a.log.Info("runner agent starting",
 		"version", agentVersion, "server", a.cfg.ServerURL, "name", a.cfg.Name)
+	if a.cfg.VaultPasswordFile != "" {
+		// 2.5.7 RK-21: starts anyway (refusing would take every other run of
+		// this agent offline), and says so every start until it is removed.
+		a.log.Error("a runner-local Ansible Vault password file is configured and IGNORED: since 2.5.7 a job names the "+
+			"Cronomicon secret that holds its Vault password, which is delivered for each run. Remove "+
+			"-vault-password-file / CRONOMICON_RUNNER_VAULT_PASSWORD_FILE / vaultPasswordFile, and delete the file from this host",
+			"file", a.cfg.VaultPasswordFile)
+	}
 
 	// Tier 2 sandbox availability probe (§6.3), once at startup. Skipped when the
 	// sandbox is disabled (no point probing). Propagate to both the agent's cfg
@@ -210,9 +228,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	// the first poll carries the new digest and the server requests the
 	// re-declare automatically, Phase 5).
 	if a.configDigest == "" {
+		// The storage report is read by the claim, and the row holds the word
+		// of the process before this one (RK-9): a resumed agent re-declares
+		// before it asks for work (Agent.refreshReport, first pass of the loop).
+		a.reportPending = true
 		a.log.Info("detecting host capabilities for drift digest (resumed identity)")
-		caps, _ := detectCapabilities(ctx, a.cfg)
+		caps, tc := detectCapabilities(ctx, a.cfg)
 		a.configDigest = a.declaredDigest(caps)
+		a.startupDeclare = &declared{caps: caps, tc: tc}
 		// Loud on purpose: this detected set is what drift detection will make
 		// the server adopt. If a toolchain probe failed transiently (e.g. the
 		// agent started before ansible's PATH/venv was ready), the reduced
@@ -252,6 +275,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	interval := a.cfg.PollInterval
 	for {
 		again := false
+		if !a.stopping {
+			a.refreshReport(ctx)
+		}
 		if a.stopping {
 			// Bounded: the server answers a stopping agent's poll at once, and an
 			// unreachable server must not keep the agent after its last run ends.
@@ -445,8 +471,64 @@ func (a *Agent) register(ctx context.Context) error {
 	}
 	a.setIdentity(id)
 	a.configDigest = a.declaredDigest(caps)
+	a.reported(tc)
 	a.log.Info("registered with server", "id", id.ID)
 	return nil
+}
+
+// reportCheckInterval is how often the agent looks again at its storage and
+// the keys it keeps (RK-9): nothing else tells the server that /dev/shm was
+// remounted or a key was dropped into the key-dir, since neither moves the
+// config digest.
+const reportCheckInterval = 10 * time.Minute
+
+// reportRetryInterval spaces out a re-declare that failed: each one runs the
+// toolchain probes again, which can take seconds.
+const reportRetryInterval = time.Minute
+
+// reported records what the server has just been told.
+func (a *Agent) reported(tc Toolchains) {
+	a.lastReport = reportOf(tc)
+	a.reportPending = false
+	a.nextReportCheck = time.Now().Add(reportCheckInterval)
+}
+
+// refreshReport re-declares when the server's copy of the report is stale: at
+// the start of a resumed process, and when the storage or the kept keys have
+// changed since the last report. Called from the poll loop, so the digest and
+// these fields stay single-goroutine.
+func (a *Agent) refreshReport(ctx context.Context) {
+	if a.identity().ID == "" {
+		return
+	}
+	if !a.reportPending && time.Now().Before(a.nextReportCheck) {
+		return
+	}
+	if !a.reportPending {
+		now, _, _ := currentHostReport(a.cfg)
+		if now == a.lastReport {
+			a.nextReportCheck = time.Now().Add(reportCheckInterval)
+			return
+		}
+		a.log.Info("this host's storage or kept keys changed — re-declaring", "secretStorage", now.storage)
+		a.reportPending = true
+	}
+	ok := false
+	if d := a.startupDeclare; d != nil {
+		a.startupDeclare = nil
+		ok = a.redeclareWith(ctx, d.caps, d.tc)
+	} else {
+		ok = a.redeclare(ctx)
+	}
+	if !ok {
+		a.nextReportCheck = time.Now().Add(reportRetryInterval)
+	}
+}
+
+// declared is one detection's declared set.
+type declared struct {
+	caps []string
+	tc   Toolchains
 }
 
 // declaredDigest computes the canonical digest over exactly the declared set
@@ -597,6 +679,9 @@ func (a *Agent) handleControl(ctx context.Context, control []runnerproto.PollCon
 			a.handleUntrustHosts(c.Entries)
 		case "trust-hosts":
 			a.handleTrustHosts(c.Entries)
+		case "test-connection":
+			// 2.5.7 RK-8: an id only; the material is fetched by the handler.
+			go a.handleConnectionTest(a.outlivingPoll(ctx), c.TestID) //nolint:contextcheck // deliberate: see outlivingPoll
 		case "known-hosts-report":
 			// The server sends this AFTER any untrust/trust ops in the same
 			// poll, and those two are applied synchronously above, so the file
@@ -610,10 +695,21 @@ func (a *Agent) handleControl(ctx context.Context, control []runnerproto.PollCon
 // resync — the operator's Resync button). It re-detects toolchain capabilities
 // and POSTs the declared set with the EXISTING runner API key; the identity
 // (id + key) is unchanged and nothing drains — active runs keep running.
-func (a *Agent) redeclare(ctx context.Context) {
+func (a *Agent) redeclare(ctx context.Context) (ok bool) {
 	caps, tc := detectCapabilities(ctx, a.cfg)
+	return a.redeclareWith(ctx, caps, tc)
+}
+
+// redeclareWith sends a declared set already detected.
+func (a *Agent) redeclareWith(ctx context.Context, caps []string, tc Toolchains) (ok bool) {
 	a.configDigest = a.declaredDigest(caps) // keep poll digest in step with what we declare
 	err := a.client.Redeclare(ctx, a.identity(), a.cfg, caps, tc)
+	if err == nil {
+		a.reported(tc)
+		ok = true
+	} else {
+		a.reportPending = true
+	}
 	switch {
 	case errors.Is(err, errReaped):
 		// Row gone between the op and this call (reaped/deregistered). The next
@@ -623,9 +719,10 @@ func (a *Agent) redeclare(ctx context.Context) {
 	case err != nil:
 		a.log.Error("redeclare failed", "error", err)
 	default:
-		a.log.Info("re-declared configuration with server (resync)",
-			"id", a.identity().ID, "capabilities", caps)
+		a.log.Info("re-declared configuration with server",
+			"id", a.identity().ID, "capabilities", caps, "secretStorage", tc.SecretStorage)
 	}
+	return ok
 }
 
 // kill cancels the execution context of the matching run, tearing down its SSH
@@ -745,12 +842,19 @@ func (a *Agent) executeRun(ctx context.Context, traceID string, liveLog bool) {
 		// failed because the agent was told to stop a second time (Abort) says
 		// that, not "context canceled".
 		buf := &logBuffer{}
+		reason := ""
 		if errors.Is(context.Cause(ctx), errAgentStopped) {
 			buf.writeLine("cronomicon: the runner agent was stopped before this run started. Nothing was executed; run it again.")
 		} else {
 			buf.writeLine("cronomicon: manifest fetch failed: " + err.Error())
+			// The server's refusal code is the run's status reason (2.5.7
+			// RK1): key_not_assigned, secret_injection_not_allowed, … are
+			// then on the run, not only in its log.
+			if mr, ok := errors.AsType[*manifestRefusal](err); ok {
+				reason = mr.code
+			}
 		}
-		buf.seal(makeEnvelope(1, time.Now(), time.Now(), ""))
+		buf.seal(makeEnvelope(1, time.Now(), time.Now(), reason))
 		a.flushTerminal(ctx, traceID, buf)
 		return
 	}

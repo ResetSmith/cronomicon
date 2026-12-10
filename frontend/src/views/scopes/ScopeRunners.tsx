@@ -660,7 +660,8 @@ export function RunsOn({ bound, scope, runType }: { bound: BoundRunner[]; scope?
     // answer for a scope. What can be said of every job is the rule: ansible
     // and terraform need an agent's toolchain; a shell job is any runner's. The
     // finer print is in the tooltip, because it is not true of every shell job
-    // (one that binds an SSH key is an agent's only — the field below says so).
+    // (one that binds an SSH key is an agent's only, and since 2.5.7 RK-17 only
+    // one that may be handed the key — the field below says so).
     const agent = isRunnerOnly(runType);
     return (
       <span
@@ -668,7 +669,7 @@ export function RunsOn({ bound, scope, runType }: { bound: BoundRunner[]; scope?
         title={
           agent
             ? "This run type needs the local toolchain, which only an agent has."
-            : "An agent, or the local runner (this server) where it is switched on and belongs to the agency. A job that binds an SSH key is taken by an agent only."
+            : "An agent, or the local runner (this server) where it is switched on and belongs to the agency. A job that binds an SSH key is taken by an agent only, and only by one that may be handed the key: a restricted key's assigned runners (Env Vars → SSH Keys)."
         }
       >
         Any {agent ? "agent" : "runner"} that serves {scope ? "its scope" : "the job's agency"}

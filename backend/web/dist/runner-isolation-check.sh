@@ -144,7 +144,7 @@ for a in "${AGENTS[@]}"; do
     fail "runner.env names the identity file ${idfile:-<unset>}, want ${state}/identity.json"
   fi
   for var in CRONOMICON_RUNNER_KEY_DIR CRONOMICON_RUNNER_KNOWN_HOSTS CRONOMICON_RUNNER_CA_CERT \
-             CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE CRONOMICON_RUNNER_VAULT_PASSWORD_FILE CRONOMICON_RUNNER_LOCAL_INVENTORY; do
+             CRONOMICON_RUNNER_CHECKOUT_TOKEN_FILE CRONOMICON_RUNNER_LOCAL_INVENTORY; do
     val="$(env_value "$conf/runner.env" "$var")"
     [ -n "$val" ] || continue
     case "$val" in
@@ -206,6 +206,28 @@ for a in "${AGENTS[@]}"; do
     fi
   else
     fail "no unit at ${unit}"
+  fi
+
+  # Since 2.5.7 an agent keeps no Ansible Vault password: a job names its own
+  # and each run is handed it. A file left from an older install is unused and
+  # still on disk (the runner's row shows it as ignored).
+  vp="$(env_value "$conf/runner.env" CRONOMICON_RUNNER_VAULT_PASSWORD_FILE)"
+  for f in ${vp:+"$vp"} "${conf}/vault-pass"; do
+    [ -e "$f" ] && warn "${f} is an Ansible Vault password the agent no longer uses: delete it, and the CRONOMICON_RUNNER_VAULT_PASSWORD_FILE line in runner.env"
+  done
+  # "Allow keys kept on this runner", switched off, does not reach the private
+  # keys in the agent account's ~/.ssh (its state directory): an Ansible or
+  # Terraform run's ssh offers them when nothing names a key. The switch holds
+  # only on a runner whose account has none there.
+  if [ -d "${state}/.ssh" ]; then
+    privs="$(grep -l -s -- '-----BEGIN .*PRIVATE KEY-----' "${state}/.ssh"/* 2>/dev/null | tr '\n' ' ')"
+    if [ -n "$privs" ]; then
+      warn "${state}/.ssh holds private keys (${privs% }): an Ansible or Terraform run's ssh can offer them even with \"Allow keys kept on this runner\" off"
+    else
+      ok "${state}/.ssh holds no private key"
+    fi
+  else
+    ok "${state} has no .ssh directory (no default keys for ssh to offer)"
   fi
 
   # Enrolment: an identity file means it registered and holds an API key.
@@ -273,6 +295,7 @@ if [ "${#AGENTS[@]}" -ge 2 ]; then
       refused_path "${a} can read ${b}'s known_hosts"      "$a" "/var/lib/${b}/known_hosts" cat "/var/lib/${b}/known_hosts"
       refused_path "${a} can create a file in ${b}'s state directory" "$a" "/var/lib/${b}" touch "/var/lib/${b}/.isolation-check"
       rm -f "/var/lib/${b}/.isolation-check"
+      # vault-pass: a file left by an install from before 2.5.7 (warned above).
       for f in checkout-token vault-pass; do
         [ -e "/etc/${b}/${f}" ] && refused "${a} can read ${b}'s ${f}" "$a" cat "/etc/${b}/${f}"
       done

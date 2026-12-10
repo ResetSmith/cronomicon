@@ -84,6 +84,9 @@ type AssignBinding struct {
 	Kind string `json:"kind"` // secret, var, key
 	Name string `json:"name"`
 	As   string `json:"as,omitempty"`
+	// Delivery "file" when the origin delivers it as a file (2.5.7 RK-12), so
+	// the target binds it the same way.
+	Delivery string `json:"delivery,omitempty"`
 }
 
 // AssignResult is what an assignment did.
@@ -1017,7 +1020,7 @@ func (st *assignState) computeLacks() error {
 	}
 	for _, owner := range st.bindingOwners {
 		rows, err := q.QueryContext(st.ctx, `
-			SELECT ref_kind, ref_name, COALESCE(alias, '') FROM reference_bindings
+			SELECT ref_kind, ref_name, COALESCE(alias, ''), CASE delivery WHEN 'file' THEN 'file' ELSE '' END FROM reference_bindings
 			 WHERE owner_uid = ? ORDER BY ref_kind, ref_name, alias`, owner)
 		if err != nil {
 			return err
@@ -1025,7 +1028,7 @@ func (st *assignState) computeLacks() error {
 		var bs []AssignBinding
 		for rows.Next() {
 			var b AssignBinding
-			if err := rows.Scan(&b.Kind, &b.Name, &b.As); err != nil {
+			if err := rows.Scan(&b.Kind, &b.Name, &b.As, &b.Delivery); err != nil {
 				rows.Close()
 				return err
 			}
