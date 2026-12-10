@@ -7,6 +7,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/notify"
+	"github.com/ResetSmith/cronomicon/internal/settings"
 )
 
 // reaperInterval is how often the stale-runner reaper sweeps. ~60s keeps the
@@ -363,6 +364,13 @@ func (s *Service) deregisterRunner(ctx context.Context, runnerID, name string) {
 	// runner in place for the next sweep.
 	if err := revokeRunnerKeys(ctx, tx, runnerID, ts); err != nil {
 		s.log.Error("reaper: revoke runner tokens", "runner_id", runnerID, "error", err)
+		return
+	}
+	// 2.5.8 SC-15: the reaper's delete revokes the runner's unexpired
+	// certificates as a deregister does, as "system" (usually none are left
+	// by then: the reap comes after the deregister window).
+	if _, err := settings.StampRunnerCertificatesRevoked(ctx, tx, runnerID, "system"); err != nil {
+		s.log.Error("reaper: revoke runner certificates", "runner_id", runnerID, "error", err)
 		return
 	}
 	// DR-7: capture placement BEFORE the delete cascades runner_agencies away.

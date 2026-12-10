@@ -36,6 +36,7 @@ COPY frontend/ ./
 COPY documentation/ /repo/documentation/
 COPY backend/deploy/runner-install.sh /repo/backend/deploy/runner-install.sh
 COPY backend/deploy/runner-isolation-check.sh /repo/backend/deploy/runner-isolation-check.sh
+COPY backend/internal/sshsetup/ssh-certificates-setup.yml /repo/backend/internal/sshsetup/ssh-certificates-setup.yml
 COPY backend/deploy/cronomicon-runner.env.example /repo/backend/deploy/cronomicon-runner.env.example
 # ── Bundle the frontend. NOTE: `vite build`, not `npm run build` (v0.52.27).
 #

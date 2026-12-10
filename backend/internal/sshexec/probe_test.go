@@ -515,5 +515,10 @@ func claimAsLocal(t *testing.T, svc *Service, pool *sql.DB) (*claimedRun, error)
 		t.Fatalf("the local runner's row: %v", err)
 	}
 	svc.localID = id
+	// Online, as turning it on makes it: an off local runner claims nothing
+	// (the claim statement refuses it since 2.5.8).
+	if _, err := pool.Exec(`UPDATE runners SET status = 'online' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
 	return svc.claim(ctx)
 }

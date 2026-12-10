@@ -29,8 +29,8 @@ func TestRedactionReportCoversEverySettingsColumn(t *testing.T) {
 		}
 	}
 	seedAgencyVault := func(agency, column, tok string) error {
-		_, err := pool.ExecContext(ctx, fmt.Sprintf(`INSERT INTO agency_vaults(agency_id, addr, role_id_enc, secret_id_enc, credential_enc, created_by, created_at, last_modified_by, last_modified_at)
-			VALUES(?, 'https://v', ?, ?, ?, 't', 't', 't', 't') ON CONFLICT(agency_id) DO UPDATE SET %s=excluded.%s`, column, column), agency, tok, tok, tok)
+		_, err := pool.ExecContext(ctx, fmt.Sprintf(`INSERT INTO agency_vaults(agency_id, credential_enc, created_by, created_at, last_modified_by, last_modified_at)
+			VALUES(?, ?, 't', 't', 't', 't') ON CONFLICT(agency_id) DO UPDATE SET %s=excluded.%s`, column, column), agency, tok)
 		return err
 	}
 

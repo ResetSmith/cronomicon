@@ -18,7 +18,14 @@ import (
 var migrationsFS embed.FS
 
 // Migrate applies all pending up-migrations. Idempotent: a no-op if current.
+//
+// It first refuses, changing nothing, a database whose agency connections
+// would lose their AppRole credential to migration 1790 (2.5.8 SC2): the
+// guard is here, not in a caller, so no caller can migrate without it.
 func Migrate(pool *sql.DB) error {
+	if err := refuseUnconvertedStoreCredentials(pool); err != nil {
+		return err
+	}
 	m, err := migrator(pool)
 	if err != nil {
 		return err
@@ -36,6 +43,11 @@ func Migrate(pool *sql.DB) error {
 // pre-upgrade report in internal/preflight, which reads the previous
 // release's tables and is tested from its own package.
 func MigrateTo(pool *sql.DB, version uint) error {
+	if version >= SchemaDropsAppRoleColumns {
+		if err := refuseUnconvertedStoreCredentials(pool); err != nil {
+			return err
+		}
+	}
 	m, err := migrator(pool)
 	if err != nil {
 		return err

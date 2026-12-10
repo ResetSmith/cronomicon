@@ -55,6 +55,19 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   grant_group_unlisted: { title: "A grant names a group its agency does not list", to: "/settings?tab=users", toLabel: "Users & Access" },
   // 2.5.1 SG-28: the agency's own Vault did not answer.
   agency_vault_unreachable: { title: "An agency's own secret store cannot be used", to: "/settings?tab=agencyvault", toLabel: "Secret store" },
+  // 2.5.8 SC-7: the agency's SSH certificate issuer could not sign. The link
+  // becomes Settings → SSH certificates when that screen exists (SC6).
+  agency_ssh_issuer_failing: { title: "An agency's SSH certificate issuer cannot sign", to: "/settings?tab=sshcerts", toLabel: "SSH certificates" },
+  // 2.5.8 SC-3: a built-in CA's private key while backups are not encrypted.
+  ssh_ca_in_plain_backups: { title: "An agency's SSH CA is in unencrypted backups", to: "/settings?tab=backups", toLabel: "Backups" },
+  // 2.5.8 SC-25: runners with a certificate grant and no source addresses.
+  cert_source_address_unset: { title: "Runners hold SSH certificate grants with no source addresses", to: "/runners", toLabel: "Runners" },
+  retired_key_present: { title: "A static key a scope retired is back on a host", to: "/scopes", toLabel: "Scopes" },
+  // 2.5.8 SC5g: a binary KRL the setup cannot add the agency's revoked keys to.
+  revoked_keys_not_applied: { title: "A scope's hosts do not apply the agency's revoked SSH keys", to: "/scopes", toLabel: "Scopes" },
+  // 2.5.8 SC-22, SC-23.
+  bastion_in_use: { title: "An agency still uses a bastion, which 2.6.0 removes", to: "/settings?tab=targets", toLabel: "SSH Targets" },
+  key_binding_unused: { title: "Jobs on a certificate scope still bind an SSH key", to: "/jobs", toLabel: "Jobs" },
   global_script_job: { get title() { return `A job is built on a script of ${globalAgencyName()}'s repository`; }, to: "/jobs", toLabel: "Jobs" },
   global_schedule_bound: { get title() { return `A job or workflow is bound to a schedule of ${globalAgencyName()}'s`; }, to: "/schedules", toLabel: "Schedules" },
   schedule_entry_no_owner: { title: "A schedule entry with no owner no longer fires", to: "/schedules", toLabel: "Schedules" },

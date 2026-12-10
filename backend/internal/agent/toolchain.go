@@ -57,9 +57,10 @@ type Toolchains struct {
 }
 
 // agentFeatures are the abilities this build declares (runnerproto.Feature*).
-// 2.5.7's later phases add theirs as they are built.
+// 2.5.8 adds ssh-certificates (SC-12): runs and connection tests that log in
+// with an SSH certificate.
 var agentFeatures = []string{runnerproto.FeatureLocalKeysSwitch, runnerproto.FeatureStorageReport, runnerproto.FeatureTestConnection,
-	runnerproto.FeatureVaultPasswordDelivery}
+	runnerproto.FeatureVaultPasswordDelivery, runnerproto.FeatureSSHCertificates}
 
 // hostReport is the part of the report that can change while the agent runs
 // without a restart: the storage and the keys kept on the host.

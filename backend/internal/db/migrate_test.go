@@ -31,8 +31,8 @@ func TestMigrateUpDown(t *testing.T) {
 	if dirty {
 		t.Fatal("schema is dirty after up")
 	}
-	if v != 1770 {
-		t.Fatalf("schema version = %d, want 1770", v)
+	if v != 1860 {
+		t.Fatalf("schema version = %d, want 1860", v)
 	}
 
 	// Core tables should exist.
@@ -42,7 +42,7 @@ func TestMigrateUpDown(t *testing.T) {
 		"roles", "access_grants", "scope_agencies", "secret_agencies", "env_var_agencies", "ssh_credential_agencies", "run_agencies",
 		"service_accounts", "definition_revisions", "file_watch_sightings",
 		"annotations", "scope_runners", "retired_runner_pins", "host_key_ledger", "host_key_scan_targets", "runner_known_hosts",
-		"git_repos"} {
+		"git_repos", "agency_ssh_cas", "agency_ssh_issuers", "ssh_cert_issuances", "runner_cert_grants"} {
 		var name string
 		err := pool.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name)
 		if err != nil {
@@ -2456,7 +2456,7 @@ func TestMigrate930SLAMonitoringRoundTrip(t *testing.T) {
 		t.Fatalf("read deadlines: %v", err)
 	}
 	if warn != 1800 || by != "06:00" {
-		t.Errorf("deadlines round-tripped as %d/%q, want 1800/06:00", warn, by)
+		t.Errorf("deadlines round-tripped as %d/%q, want 1820/06:00", warn, by)
 	}
 	if _, err := pool.Exec(`
 		INSERT INTO runs(id, job_name, run_type, status, triggered_by, trigger_kind, created_at, sla_warned_at)

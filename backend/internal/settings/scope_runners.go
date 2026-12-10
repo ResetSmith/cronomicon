@@ -55,9 +55,9 @@ type ErrBoundScopeBusy struct {
 }
 
 func (e *ErrBoundScopeBusy) Error() string {
-	return fmt.Sprintf("scope %s is bound to runners and has %d queued and %d scheduled run(s) waiting under "+
-		"this name; they would become claimable by any runner in the agency. Let them finish or cancel them, "+
-		"or unbind the scope first", e.Scope, e.Queued, e.Pending)
+	return fmt.Sprintf("scope %s is bound to runners or logs in with certificates, and has %d queued and %d scheduled run(s) "+
+		"waiting under this name; they would no longer be held to its runners and its way in. Let them finish or cancel "+
+		"them first (or unbind the scope, or switch it back to keys)", e.Scope, e.Queued, e.Pending)
 }
 
 // BoundScopeBusySQL is a predicate over a `scopes` row (aliased by the caller as
@@ -70,7 +70,7 @@ func (e *ErrBoundScopeBusy) Error() string {
 // snapshot says (agencyid.RunScopeOwnerSQL), a pending one whose definition is
 // the agency's.
 var BoundScopeBusySQL = `(
-	EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = scopes.id)
+	(EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = scopes.id) OR scopes.ssh_auth = 'certificate')
 	AND (EXISTS (SELECT 1 FROM runs r
 	              WHERE r.scope = scopes.name AND r.status = 'queued' AND r.executor = 'runner'
 	                AND ` + agencyid.RunScopeOwnerSQL("r.agencies_json") + ` = scopes.owner_agency)
@@ -83,12 +83,16 @@ var BoundScopeBusySQL = `(
 func boundScopeBusy(ctx context.Context, q interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }, scopeID, scopeName string) (*ErrBoundScopeBusy, error) {
+	// 2.5.8 SC-8: a certificate scope is held like a bound one: its waiting
+	// runs carry its name, and renamed or deleted under them they would be
+	// neither its runs nor certificate runs.
 	var bound, queued, pending int
 	if err := q.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM scope_runners WHERE scope_id = ?),
+		SELECT (SELECT COUNT(*) FROM scope_runners WHERE scope_id = ?)
+		       + (SELECT COUNT(*) FROM scopes WHERE id = ? AND ssh_auth = 'certificate'),
 		       (SELECT COUNT(*) FROM runs WHERE scope = ? AND status = 'queued' AND executor = 'runner'),
 		       (SELECT COUNT(*) FROM pending_runs WHERE scope = ? AND status = 'pending')`,
-		scopeID, scopeName, scopeName).Scan(&bound, &queued, &pending); err != nil {
+		scopeID, scopeID, scopeName, scopeName).Scan(&bound, &queued, &pending); err != nil {
 		return nil, fmt.Errorf("check bound scope: %w", err)
 	}
 	if bound == 0 || queued+pending == 0 {
@@ -196,6 +200,9 @@ func SetScopeRunners(ctx context.Context, database *sql.DB, scopeID string, runn
 		}
 		if !ok {
 			return nil, &ErrRunnerNotEligible{Runner: name, Scopes: []string{sc.Scope}}
+		}
+		if err := runnerMayServeCertificateScope(ctx, tx, scopeID, id, name); err != nil {
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO scope_runners (scope_id, runner_id, runner_name, bound_by, bound_at)
@@ -311,10 +318,39 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 	if err := krows.Err(); err != nil {
 		return nil, fmt.Errorf("replace scope runner: %w", err)
 	}
-	if len(affected) == 0 && len(keys) == 0 {
+	// 2.5.8 SC-9: the certificate grants of the replacement's agency go too
+	// (none to the local runner, which takes no certificate runs), and the
+	// replaced runner's source addresses with them when the replacement has
+	// none of its own (SC-25: the screen shows them, to confirm or change).
+	var grants int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM runner_cert_grants g JOIN runners rn ON rn.id = ?
+		 WHERE g.runner_id = ? AND g.agency_id = rn.owner_agency AND rn.kind <> 'server'`, toRunnerID, fromRunnerID).Scan(&grants); err != nil {
+		return nil, fmt.Errorf("replace scope runner: %w", err)
+	}
+	if len(affected) == 0 && len(keys) == 0 && grants == 0 {
 		return nil, ErrNoBindings
 	}
 
+	// 2.5.8 SC-8: a certificate scope's binding goes only to a runner that
+	// could take its runs; the grants move with it below, so the local runner
+	// is what this refuses (the review of SC3c, finding 2).
+	var toKind string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(kind, 'agent') FROM runners WHERE id = ?`, toRunnerID).Scan(&toKind); err != nil {
+		return nil, fmt.Errorf("replace scope runner: %w", err)
+	}
+	if toKind == "server" {
+		var certScopes []string
+		for _, b := range affected {
+			var auth string
+			if err := tx.QueryRowContext(ctx, `SELECT ssh_auth FROM scopes WHERE id = ?`, b.scopeID).Scan(&auth); err == nil && auth == SSHAuthCertificate {
+				certScopes = append(certScopes, b.scopeName)
+			}
+		}
+		if len(certScopes) > 0 {
+			return nil, &ErrBoundRunnerWithoutGrant{Runners: []string{toName + " (the local runner takes no certificate runs; scopes " + strings.Join(certScopes, ", ") + ")"}}
+		}
+	}
 	var refused []string
 	for _, b := range affected {
 		ok, err := execspec.RunnerEligibleForScope(ctx, tx, b.scopeID, toRunnerID)
@@ -352,8 +388,44 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 			return nil, fmt.Errorf("replace scope runner: %w", err)
 		}
 	}
+	if grants > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE OR IGNORE runner_cert_grants SET runner_id = ?, runner_name = ?, granted_by = ?, granted_at = ?
+			 WHERE runner_id = ? AND agency_id = (SELECT owner_agency FROM runners WHERE id = ?)`,
+			toRunnerID, toName, actor, now, fromRunnerID, toRunnerID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM runner_cert_grants WHERE runner_id = ? AND agency_id = (SELECT owner_agency FROM runners WHERE id = ?)`,
+			fromRunnerID, toRunnerID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE runners SET cert_source_addresses = COALESCE(
+			         (SELECT cert_source_addresses FROM runners WHERE id = ?),
+			         (SELECT h.cert_source_addresses FROM runner_placement_history h
+			           WHERE h.runner_id = ? AND h.cert_source_addresses IS NOT NULL ORDER BY h.id DESC LIMIT 1),
+			         '[]')
+			 WHERE id = ? AND cert_source_addresses IN ('', '[]')`, fromRunnerID, fromRunnerID, toRunnerID); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+		// SC-15: the replaced runner keeps no grant of this agency now, so its
+		// unexpired certificates of the agency are revoked, as a removed grant's
+		// are (the review of SC3b, finding 2: a live runner kept them).
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE ssh_cert_issuances SET revoked_at = ?, revoked_by = ?
+			 WHERE runner_id = ? AND agency_id = (SELECT owner_agency FROM runners WHERE id = ?)
+			   AND revoked_at IS NULL AND valid_before > ?`, now, actor, fromRunnerID, toRunnerID, now); err != nil {
+			return nil, fmt.Errorf("replace scope runner: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if grants > 0 {
+		audit(ctx, database, RowAgency(ctx, database, "runners", "owner_agency", toRunnerID), actor, "Runners", "certificate grants", toName,
+			fmt.Sprintf("runner=%s %d grant(s) handed over from runner %s (replaced); its unexpired certificates of the agency revoked",
+				toRunnerID, grants, fromRunnerID))
 	}
 	fromName := ""
 	if len(affected) > 0 {

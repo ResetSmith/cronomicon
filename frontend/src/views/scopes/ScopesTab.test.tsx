@@ -224,6 +224,16 @@ describe("ScopesTab — tags", () => {
     expect(puts[0].body).toEqual({ tags: [] });
   });
 
+  // 2.5.8 (the review of SC6, finding 3): the SSH choice is an operator
+  // overlay like the tags, so a Git scope's row (canEdit false: the
+  // definition is Git's) still offers its certificate panel to configureApp.
+  it("offers a git-source scope's certificate panel, an overlay like its tags", async () => {
+    const { container } = renderTab([{ ...TAGGED_GIT, canEdit: false }], true);
+    const q = within(container);
+    expand(q, "prod-web");
+    await waitFor(() => expect(q.getByRole("button", { name: "Record the break-glass key" })).toBeTruthy());
+  });
+
   it("shows the tags read-only to a viewer without ConfigureApp", async () => {
     const { container } = renderTab([TAGGED_LOCAL], false);
     const q = within(container);

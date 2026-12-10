@@ -318,6 +318,8 @@ describe("ReplaceRunnerDialog — hand a runner's scopes over", () => {
     const select = (await waitFor(() => dialog.getByRole("combobox"))) as HTMLSelectElement;
     // The runner being replaced is not offered as its own replacement.
     expect([...select.options].map((o) => o.value)).toEqual(["", "id-new"]);
+    // 2.5.8 SC-25: the grants and source addresses go with the scopes, to confirm.
+    expect(dialog.getByText(/SSH certificate grants move with the scopes/)).toBeTruthy();
     const replace = () => dialog.getByRole("button", { name: "Replace" }) as HTMLButtonElement;
     expect(replace().disabled).toBe(true);
     fireEvent.change(select, { target: { value: "id-new" } });
@@ -422,5 +424,28 @@ describe("UnboundHostKeysNote — who reviews which runner's host keys", () => {
     expect(text).toMatch(/Binding this scope to the agency's own agents keeps its jobs off the local runner/);
     const links = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(links).toEqual(["/runners", "/notices"]);
+  });
+});
+
+// 2.5.8 SC6d: on a certificate scope the statement says a grant is needed;
+// a Terraform run never logs in over SSH, so it is told as before.
+describe("RunsOn — a certificate scope", () => {
+  it("says an agent with a certificate grant takes the run", () => {
+    const cert = render(<RunsOn bound={[]} scope="web" runType="bash" certificate />);
+    expect(cert.container.textContent).toBe("Any agent with a certificate grant on its scope");
+    cleanup();
+    // Terraform never logs in over SSH.
+    const tf = render(<RunsOn bound={[]} scope="web" runType="terraform" certificate />);
+    expect(tf.container.textContent).toBe("Any agent that serves its scope");
+    cleanup();
+    const bound = render(
+      <RunsOn
+        bound={[{ runnerId: "r1", name: "agent-1", registered: true, status: "online", eligible: true }] as BoundRunner[]}
+        scope="web"
+        runType="ansible"
+        certificate
+      />,
+    );
+    expect(bound.container.textContent).toMatch(/with a certificate grant for it/);
   });
 });

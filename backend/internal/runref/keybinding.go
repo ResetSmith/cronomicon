@@ -99,7 +99,16 @@ func KeyBindingsNeedAgent(ctx context.Context, database *sql.DB, owners []Owner,
 			keys = append(keys, b)
 		}
 	}
+	// 2.5.8 SC-23: on a scope that logs in with certificates a declared key
+	// binding is not delivered, so it needs no agent to carry it.
+	cert, err := execspec.ScopeIsCertificate(ctx, database, agency, scope)
+	if err != nil {
+		return nil, err
+	}
 	for _, o := range owners {
+		if cert {
+			break
+		}
 		bs, err := ListBindings(ctx, database, o)
 		if err != nil {
 			return nil, err

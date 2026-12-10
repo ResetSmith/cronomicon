@@ -54,7 +54,7 @@ func TestCollectReferenceBindingsFollowsRunScriptIdentity(t *testing.T) {
 	}
 	collected := func(runID string) []string {
 		t.Helper()
-		bs, err := svc.collectReferenceBindings(ctx, runID, "roll", "git", "deploy.sh")
+		bs, err := svc.collectReferenceBindings(ctx, runID, "roll", "git", "deploy.sh", false)
 		if err != nil {
 			t.Fatalf("collectReferenceBindings: %v", err)
 		}

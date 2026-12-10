@@ -882,12 +882,21 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	// still-queued run's reason is the one the catalog can usefully show —
 	// "why is this job's run not starting" is a question about the run that is
 	// currently not starting.
-	var queuedReason sql.NullString
+	var queuedRunID, queuedReason sql.NullString
 	_ = s.db.QueryRowContext(r.Context(), `
-		SELECT queued_reason FROM runs r
+		SELECT id, queued_reason FROM runs r
 		WHERE `+runOfJobSQL("r")+` AND status = 'queued'
 		ORDER BY created_at DESC, rowid DESC LIMIT 1
-	`, j.uid.String, j.source, j.name).Scan(&queuedReason)
+	`, j.uid.String, j.source, j.name).Scan(&queuedRunID, &queuedReason)
+	// 2.5.8: a stored certificate reason is asked again, as History does
+	// (runToMap; the review of SC3h, finding 8).
+	if stored := queuedReason.String; stored == execspec.ReasonCertificatesOff || stored == execspec.ReasonNoCertificateRunner {
+		queuedReason = sql.NullString{}
+		switch why, _ := execspec.UnclaimableReason(context.Background(), s.db, queuedRunID.String); why {
+		case execspec.ReasonCertificatesOff, execspec.ReasonNoCertificateRunner:
+			queuedReason = sql.NullString{String: why, Valid: true}
+		}
+	}
 	if queuedReason.Valid && queuedReason.String != "" {
 		jr.QueuedReason = &queuedReason.String
 	}
@@ -1355,6 +1364,26 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 	// fields could only no-op there. The credential must exist NOW (fail fast
 	// for the operator in the dialog); dispatch re-resolves the label and fails
 	// the run loudly if it vanishes in between (CA-3).
+	// 2.5.8 SC-23 — on a scope that logs in with SSH certificates a run names
+	// a login, never a key: a per-run key reference or a connect-as key is
+	// refused (the scope's bound keys are simply not delivered).
+	if cert, cerr := execspec.ScopeIsCertificate(r.Context(), s.db, runAgency, scope); cerr != nil {
+		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	} else if cert {
+		names := strings.TrimSpace(body.SSHCredential) != ""
+		for _, b := range runRefs {
+			if b.Kind == runref.KindKey {
+				names = true
+			}
+		}
+		if names {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "certificate_scope_takes_no_key",
+				"scope "+scope+" logs in with SSH certificates: a run names a login (connect as), never an SSH key")
+			return
+		}
+	}
+
 	body.SSHUser = strings.TrimSpace(body.SSHUser)
 	body.SSHCredential = strings.TrimSpace(body.SSHCredential)
 	if body.SSHUser != "" || body.SSHCredential != "" {
@@ -2347,6 +2376,10 @@ type runStop struct {
 	Actor, Disposition             string
 	// Why, when set, is the change-log line's reason instead of the plain stop.
 	Why string
+	// OnlyQueued stops the run only while no runner has taken it: a caller
+	// that judged "waiting" must not stop a run claimed since (the
+	// cancellation when certificates are turned off).
+	OnlyQueued bool
 }
 
 // stopRun ends a queued or running run as a person's stop does, and nothing
@@ -2385,10 +2418,14 @@ func (s *Server) stopRun(ctx context.Context, st runStop) (bool, error) {
 		}
 	}
 
+	statuses := `('queued','running')`
+	if st.OnlyQueued {
+		statuses = `('queued')`
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET status = ?, killed_by = ?, completed_at = ?,
 		    duration_ms = COALESCE(duration_ms, ?)
-		WHERE id = ? AND status IN ('queued','running')
+		WHERE id = ? AND status IN `+statuses+`
 	`, st.Disposition, st.Actor, now, durationVal, st.TraceID)
 	if err != nil {
 		return false, err
@@ -4340,7 +4377,16 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	// RX-17 — "show me everything a reaction caused". trigger_kind is the run's
 	// own provenance, so this is one predicate rather than a join.
-	if triggerKindFilter != "" {
+	// 2.5.8 SC-19: a setup run is 'manual' by trigger_kind, and is not a
+	// person's Run of a job; "setup" asks for setup runs.
+	switch triggerKindFilter {
+	case "":
+	case "setup":
+		base += " AND setup_action IS NOT NULL"
+	case "manual":
+		base += " AND trigger_kind = ? AND setup_action IS NULL"
+		args = append(args, triggerKindFilter)
+	default:
 		base += " AND trigger_kind = ?"
 		args = append(args, triggerKindFilter)
 	}
@@ -4424,7 +4470,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency ` +
+		runner_name, script_uid, owner_agency, setup_action ` +
 		base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -4506,6 +4552,13 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	if ann := s.runAnnotation(r.Context(), "job", jobUID, agencyOrGlobal(owner)); ann != nil {
 		run["annotation"] = ann
 	}
+	// 2.5.8 SC6d: the SSH certificates the run was issued, on the detail
+	// only. A ledger that cannot be read leaves them out; the run still shows.
+	if certs, err := settings.RunCertificates(r.Context(), s.db, r.PathValue("traceId")); err != nil {
+		s.log.Error("run detail: SSH certificates", "trace_id", r.PathValue("traceId"), "error", err)
+	} else if len(certs) > 0 {
+		run["sshCertificates"] = certs
+	}
 	httpx.JSON(w, http.StatusOK, run)
 }
 
@@ -4539,7 +4592,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency
+		       runner_name, script_uid, owner_agency, setup_action
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
@@ -4605,6 +4658,8 @@ type runRaw struct {
 	// was queued. The overview's Score names it, and a link to the run
 	// switches to it.
 	ownerAgency sql.NullString
+	// setupAction marks a setup run (2.5.8 SC-19): a scope's run with no job.
+	setupAction sql.NullString
 }
 
 // runOwnerOf is whose a run is, by the no-owner rule: Global's for a row
@@ -4625,7 +4680,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -4764,19 +4819,27 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	// Deliberately context.Background(): the helper conflates a query error with
 	// "no online runner", so a canceled request context must not fabricate the reason.
 	statusReason := nullStrVal(rr.queuedReason)
+	stored := rr.queuedReason.String
+	// 2.5.8: a certificate run's stored reason can go stale either way (the
+	// installation's switch, a grant), so it is asked again at read time and
+	// never trusted as stored (the review of SC3g, finding 1).
+	if stored == execspec.ReasonCertificatesOff || stored == execspec.ReasonNoCertificateRunner {
+		stored, statusReason = "", nil
+	}
 	localWhy := ""
-	if (!rr.queuedReason.Valid || rr.queuedReason.String == "") && rr.status == "queued" {
+	if stored == "" && rr.status == "queued" {
 		// The three causes 2.3.0 added, which the older branches below would
 		// misname ("no online runner in …" for a server that is merely turned
 		// off, the run type for the key rule) or not see at all (a row still
 		// frozen onto the SSH executor).
 		switch why, _ := execspec.UnclaimableReason(context.Background(), s.db, rr.id); why {
-		case execspec.ReasonLocalRunnerOff, execspec.ReasonKeyNeedsAgent, execspec.ReasonQueuedForSSHExecutor:
+		case execspec.ReasonLocalRunnerOff, execspec.ReasonKeyNeedsAgent, execspec.ReasonQueuedForSSHExecutor,
+			execspec.ReasonCertificatesOff, execspec.ReasonNoCertificateRunner:
 			localWhy = "Waiting: " + why
 			statusReason = localWhy
 		}
 	}
-	if localWhy == "" && (!rr.queuedReason.Valid || rr.queuedReason.String == "") &&
+	if localWhy == "" && stored == "" &&
 		rr.status == "queued" && runExecutor(rr) == "runner" {
 		runAgencies := parseAgenciesJSON(rr.agenciesJSON)
 		if ok, _ := execspec.AgenciesHaveOnlineRunner(context.Background(), s.db, runAgencies); !ok {
@@ -4810,7 +4873,7 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		}
 	}
 
-	return map[string]any{
+	out := map[string]any{
 		"traceId":      rr.id,
 		"jobId":        jobID,
 		"jobUid":       nullStrVal(rr.jobUID),
@@ -4861,6 +4924,12 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		// the sweep gets to it (or forever, on a local backend).
 		"logArchivedAt": nullStrVal(rr.logArchivedAt),
 	}
+	// 2.5.8 SC-19: a setup run says what it did; absent on every other run,
+	// which keeps the run rows' byte-identity goldens still.
+	if rr.setupAction.Valid {
+		out["setupAction"] = rr.setupAction.String
+	}
+	return out
 }
 
 // runExecutor returns the frozen executor for a run (R5.1). The runs.executor

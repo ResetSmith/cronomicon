@@ -86,10 +86,34 @@ type RunRow struct {
 	// entitycode.SystemCode for diagnostics.
 	EntityCode string
 
+	// SetupAction marks a setup run (2.5.8 SC-19: prepare, prepare_new,
+	// retire, break_glass, publish_next): a scope's run with no job behind
+	// it. Written with NoDefinition and a JobName no job can hold
+	// (SetupJobName); every reader tells one by this, never by a name.
+	SetupAction string
+	// BecomeSecret is the become password a setup run names (question 258),
+	// frozen on the run since it has no job. A setup run that names one
+	// requires the 'become-file' token, as a job's Ansible run does (RA-20a).
+	BecomeSecret string
+
 	// DurationMs is the measured duration for a row that completes at insert
 	// (an ssh-test probe's dial+auth latency). NULL when nil; a skipped row
 	// never ran and carries none.
 	DurationMs *int64
+}
+
+// SetupJobName is the job_name a setup run is written with (2.5.8 SC-19):
+// runs.job_name is NOT NULL, and a job name may not hold a colon, so no job
+// can be named this.
+func SetupJobName(action string) string { return "cronomicon:setup:" + action }
+
+// setupRequires is a setup run's requirement tokens: 'become-file' when it
+// names a become password, else none ("" lets the job's snapshot stand).
+func (r RunRow) setupRequires() string {
+	if r.SetupAction != "" && r.BecomeSecret != "" && !r.Terminal {
+		return `["become-file"]`
+	}
+	return ""
 }
 
 func (r RunRow) kindOrDefault() string {
@@ -164,7 +188,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			 entity_code, script_ref, content_hash,
 			 checkout_repo, checkout_sha, checkout_entry, requires_json,
 			 reaction_depth, reacted_to_run_id, priority, scheduled_for,
-			 job_uid, script_uid)
+			 job_uid, script_uid, setup_action, become_secret)
 		VALUES (?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?,
@@ -246,7 +270,9 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			-- which agent polled first. The run WAITS for a capable agent now. The
 			-- local runner advertises no such token and no longer takes a project
 			-- job's run, which it ran as a body with the pin ignored.
-			CASE WHEN ? = 1 THEN
+			-- 2.5.8 SC-19: a setup run has no job; one that names a become
+			-- password requires the token as an Ansible job's run does.
+			COALESCE(NULLIF(?, ''), CASE WHEN ? = 1 THEN
 				-- A stored value that is not a JSON list (nothing writes one; a row
 				-- edited by hand could hold null, a string, or text that is not JSON)
 				-- is read as no requirements: json_insert adds nothing to a value
@@ -272,7 +298,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 				                  WHEN requires_json IS NOT NULL AND requires_json != '[]'
 				                    THEN requires_json
 				                END AS req
-				           FROM jobs WHERE uid = ?) r) END,
+				           FROM jobs WHERE uid = ?) r) END),
 			?, ?, ?, ?,
 			-- R2-1/R2-5: the identity, resolved once by resolveEnqueueUID.
 			NULLIF(?, ''),
@@ -281,7 +307,8 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			-- the claim and its gates, the log redactor, the local runner), and a
 			-- name is a script in every repository that has one. NULL for a job
 			-- with no script, and for one whose script has gone.
-			(SELECT script_uid FROM jobs WHERE uid = ?))
+			(SELECT script_uid FROM jobs WHERE uid = ?),
+			NULLIF(?, ''), NULLIF(?, ''))
 	`,
 		traceID, r.kindOrDefault(), r.JobName, src, r.RunType, nullStr(r.Scope), nullStr(r.TargetHost),
 		r.statusOrDefault(), nullStr(r.QueuedReason), r.TriggeredBy, r.TriggerKind,
@@ -289,9 +316,9 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 		nullStr(r.EnvJSON), nullStr(r.OverrideJSON), nullStr(r.SSHUser), nullStr(r.SSHCredential), r.agenciesSnapshot(ctx, database),
 		nullStr(r.SuppressedByCalendar), startedAt, completedAt, durationMs, now,
 		r.EntityCode, uid, uid, uid,
-		snap, uid, snap, uid, snap, uid, snap, uid,
+		snap, uid, snap, uid, snap, uid, r.setupRequires(), snap, uid,
 		r.ReactionDepth, nullStr(r.ReactedToRunID), r.Priority, nullStr(r.ScheduledFor),
-		uid, uid)
+		uid, uid, r.SetupAction, r.BecomeSecret)
 	if err != nil {
 		return "", fmt.Errorf("insert run: %w", err)
 	}

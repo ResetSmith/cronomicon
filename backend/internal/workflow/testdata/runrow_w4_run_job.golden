@@ -1,4 +1,5 @@
 agencies_json = ["Global"]
+become_secret = <NULL>
 checkout_entry = site.yml
 checkout_repo = global
 checkout_sha = deadbeefcafe
@@ -39,6 +40,7 @@ scheduled_for = <NULL>
 scope = prod
 script_ref = scripts/site.sh
 script_uid = uid-golden-script
+setup_action = <NULL>
 sla_warned_at = <NULL>
 ssh_credential = cred-1
 ssh_user = deploy

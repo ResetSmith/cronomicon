@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"strings"
 
@@ -51,6 +52,8 @@ var exportOwner = map[string]string{
 	"host_key_ledger": agencyid.Owner(
 		`(SELECT ru.owner_agency FROM runners ru WHERE ru.id = host_key_ledger.runner_id)`),
 	"auth_events": `'` + agencyid.Global + `'`,
+	// 2.5.8 SC-11: the issuing agency's (never the administration's).
+	"ssh_cert_issuances": "ssh_cert_issuances.agency_id",
 }
 
 // ExportAudit streams the requested audit events to w as CSV or JSON. Rows are
@@ -87,6 +90,9 @@ func ExportAudit(ctx context.Context, database *sql.DB, w io.Writer, from, to st
 		// is the batch's contents, one row per key, so an export answers "which
 		// keys, for which hosts, on which runner" without a second lookup.
 		{all || typeSet["hostKeys"], streamHostKeyLedger},
+		// 2.5.8 SC-11: the SSH certificate issuance ledger, one row per
+		// certificate signed.
+		{all || typeSet["sshCertificates"], streamSSHIssuances},
 	}
 
 	if format == "csv" {
@@ -321,6 +327,46 @@ func streamHostKeyLedger(ctx context.Context, database *sql.DB, from, to string,
 				r.Status = "superseded"
 			default:
 				r.Status = "in-force"
+			}
+			return r, nil
+		}, from, to, scope, emit)
+}
+
+// streamSSHIssuances exports the SSH certificate issuance ledger (2.5.8
+// SC-11). The target is the runner; Details folds in what the certificate
+// was; Status is "revoked" when a revoke stamped it.
+func streamSSHIssuances(ctx context.Context, database *sql.DB, from, to string, scope ExportScope, emit func(AuditRow) error) error {
+	return streamTable(ctx, database, "ssh_cert_issuances", "at",
+		`at, purpose, issuer, slot, ca_fingerprint, serial, COALESCE(store_serial, ''), key_id, public_key, principals, extensions,
+		 source_addresses, valid_after, valid_before, COALESCE(trace_id, ''), COALESCE(runner_id, ''), COALESCE(runner_name, ''),
+		 COALESCE(job_uid, ''), COALESCE(job_name, ''), COALESCE(scope_id, ''), COALESCE(scope_name, ''), COALESCE(test_id, ''),
+		 COALESCE(revoked_at, ''), COALESCE(revoked_by, '')`,
+		func(rows *sql.Rows) (AuditRow, error) {
+			var r AuditRow
+			var issuer, slot, ca, serial, storeSerial, keyID, pubKey, principals, ext, sources, after, before string
+			var runnerID, runner, jobUID, job, scopeID, scopeName, test, revokedAt, revokedBy string
+			if err := rows.Scan(&r.At, &r.Action, &issuer, &slot, &ca, &serial, &storeSerial, &keyID, &pubKey, &principals, &ext,
+				&sources, &after, &before, &r.TraceID, &runnerID, &runner, &jobUID, &job, &scopeID, &scopeName, &test,
+				&revokedAt, &revokedBy, &r.Agency); err != nil {
+				return r, err
+			}
+			keyFP := ""
+			if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pubKey)); err == nil {
+				keyFP = ssh.FingerprintSHA256(k)
+			}
+			r.Source = "ssh_cert_issuances"
+			r.Category = "sshCertificates"
+			r.Actor = "system"
+			r.Target = "runner:" + runner
+			r.Details = joinDetails(
+				kv("issuer", issuer), kv("slot", slot), kv("ca", ca), kv("serial", serial), kv("storeSerial", storeSerial),
+				kv("keyId", keyID), kv("principals", principals), kv("extensions", ext), kv("sourceAddresses", sources),
+				kv("validAfter", after), kv("validBefore", before), kv("key", keyFP), kv("runnerId", runnerID),
+				kv("job", job), kv("jobUid", jobUID), kv("scope", scopeName), kv("scopeId", scopeID), kv("test", test),
+				kv("revokedAt", revokedAt), kv("revokedBy", revokedBy),
+			)
+			if revokedAt != "" {
+				r.Status = "revoked"
 			}
 			return r, nil
 		}, from, to, scope, emit)

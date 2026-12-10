@@ -62,6 +62,32 @@ func (s *Server) mountNotices(mux *http.ServeMux) {
 	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
 		return settings.CheckAgencyVaults(ctx, s.db, s.cfg)
 	})
+	// 2.5.8 SC-7: each agency's SSH certificate issuer that failed to sign.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckSSHIssuers(ctx, s.db)
+	})
+	// 2.5.8 SC-3: a built-in CA's private key while backups are not encrypted.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckSSHCAPlainBackups(ctx, s.db)
+	})
+	// 2.5.8 SC-3: a retired CA is wiped after its 30 days (not a notice,
+	// but the same periodic pass).
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.WipeRetiredSSHCAs(ctx, s.db)
+	})
+	// 2.5.8 SC-19: a static key a scope retired is back on a host.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckRetiredKeysPresent(ctx, s.db)
+	})
+	// 2.5.8 SC5g: a host keeps its RevokedKeys as a binary KRL the setup
+	// cannot write to.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckRevokedKeysNotApplied(ctx, s.db)
+	})
+	// 2.5.8 SC-25: runners with a certificate grant and no source addresses.
+	s.noticeRefresh.Extra = append(s.noticeRefresh.Extra, func(ctx context.Context) error {
+		return settings.CheckCertSourceAddresses(ctx, s.db)
+	})
 	mux.Handle("GET /api/v1/notices", s.auth.RequireSession(http.HandlerFunc(s.handleListNotices)))
 	// The outer gate is "configureApp held somewhere" — the floor every write
 	// route has, so a session that administers nothing is refused outright

@@ -1584,6 +1584,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{traceId}/ssh-certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An agent asks for its run's SSH certificate (runner-only, v2.5.8)
+         * @description v2.5.8 (SC-10). The run must be this runner's (404 otherwise) and
+         *     running (409 `run_not_running`), of a scope that logs in with SSH
+         *     certificates (409 `scope_not_certificate`). Asking again while the run
+         *     runs is a renewal (`purpose: renewal`), honoured after the scope is
+         *     switched back to keys for a run that already had a certificate. Each
+         *     request is judged against the runner's certificate grants afresh: none
+         *     covering the run's scope and login is 403 `no_certificate_grant`. The
+         *     public key must be of the type the agency's active CA signs (the
+         *     manifest's `sshKeyType`): 422 `wrong_key_type` names the type wanted.
+         *     A Terraform run is 422 `run_takes_no_certificate`; a run past its
+         *     timeout 409 `run_past_timeout`; an agency with no issuer 409
+         *     `no_ssh_issuer`; SSH certificates off for the installation 409
+         *     `ssh_certificates_off`; an issuer that does not sign 502
+         *     `issuer_failed`. A certificate signed while its grant was removed, or
+         *     its run ended, is revoked and not returned (403 / 409); so is one
+         *     whose CA was retired in an emergency while it was signed (409
+         *     `ssh_ca_retired`) or signed while certificates were turned off (409
+         *     `ssh_certificates_off`). A CA of another type made active between the
+         *     route's check and the signature is 422 `wrong_key_type` too. A run
+         *     whose agency was renamed after it started keeps its renewals (its
+         *     agency is found by its stamped owner).
+         *     The certificate lasts to the run's timeout, capped by the agency's
+         *     maximum validity; it names the run in its key id
+         *     (`crn:<trace>:<runner>:<job uid>`) and is recorded in the issuance
+         *     ledger before it is returned.
+         */
+        post: operations["postRunSSHCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{traceId}/manifest": {
         parameters: {
             query?: never;
@@ -2529,13 +2573,186 @@ export interface paths {
          *
          *     A scope whose inventory is in a repository belongs to that repository's
          *     agency and cannot be moved: 409 `scope_agency_fixed` (an agency's
-         *     repository since v2.4.0, Global's too since v2.4.3). It leaves the agency
+         *     repository since v2.4.0, Global's too since v2.4.3). A scope that logs in
+         *     with SSH certificates stays in its agency: 409 `certificate_scope_fixed`
+         *     (v2.5.8). It leaves the agency
          *     when its file leaves the repository. Another agency gets its hosts by
          *     POST /scopes/{scopeId}/clone. Until v2.4.3 a scope from Global's
          *     repository was repaired into an agency here; migration 1470 made each
          *     such scope that agency's own, built in the app.
          */
         put: operations["setScopeAgency"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/break-glass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a scope's break-glass public key (v2.5.8)
+         * @description SC-21: the PUBLIC half of a key the agency keeps offline, which
+         *     Cronomicon never holds. One authorized_keys line with no options; a
+         *     private key, a certificate or options are 422. Prepare hosts installs
+         *     it for the scope's login users, and Retire needs it present on every
+         *     host and never removes it. A new key replaces the old, whose line the
+         *     next setup run removes. Logged as `break-glass-key`. `configureApp` on
+         *     the scope's agency. CSRF required.
+         */
+        put: operations["setScopeBreakGlass"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/setup-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a scope's setup run (v2.5.8)
+         * @description SC-19 to SC-21: a run of the scope with no job behind it (History
+         *     shows its `setupAction`), which runs the published setup playbook
+         *     (/ssh-certificates-setup.yml) as an Ansible run on an agent of the
+         *     scope's agency. `action`: `prepare` (Prepare hosts), `prepare_new`
+         *     (Prepare new hosts: a certificate scope's hosts not ready, with a
+         *     key), `retire` (Retire the static key), `break_glass` (a new
+         *     break-glass key), `publish_next` (a next CA in a rotation).
+         *
+         *     How it connects follows where the scope stands (question 254): on a
+         *     `key` scope, and for `prepare_new`, `login` with `sshCredential` (a
+         *     key the scope's agency may use; Manage Env Vars on its agency; 422
+         *     `key_not_assigned` for a key restricted to no runner); on a
+         *     `certificate` scope, `login` alone, which a runner's grant must cover
+         *     (422 `login_not_granted`). A run that logs in with a certificate
+         *     (every action on a certificate scope but `prepare_new`) is refused
+         *     while the installation has SSH certificates off (409
+         *     `ssh_certificates_off`), and turning them off cancels those still
+         *     waiting. `becomeSecret` names how it becomes root
+         *     (question 258; none means the login is root or has passwordless
+         *     sudo; 409 `secret_injection_off` while injection is off).
+         *
+         *     Refused: 409 `no_ssh_issuer` (except `prepare` and `break_glass`
+         *     over a key while the agency has CAs but no active one, after an
+         *     emergency retirement: such a run removes the wiped CA's line and
+         *     writes the revocations); 409 `no_next_issuer` (`publish_next`);
+         *     409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
+         *     409 `setup_run_busy` (one at a time per scope); 422
+         *     `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
+         *     agency that runs Ansible may serve the scope); the gate's refusals
+         *     with the job route's codes: 409 `suppressed_by_calendar` (a freeze),
+         *     `concurrency_cap` (the installation's or the agency's cap) and
+         *     `run_refused` (any other); for `retire`, 409 `hosts_not_ready` and
+         *     `break_glass_not_present` (every host ready, the break-glass key
+         *     present on each), and `retireKeys` (stored keys, never the
+         *     break-glass key). Hosts behind a bastion are skipped, and Retire
+         *     skips a host another scope of the agency still set to keys reaches
+         *     (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
+         *     left. The run is of the hosts judged here (always recorded), never of
+         *     a host a sync adds while it waits. A secret named for `becomeSecret`
+         *     needs Manage Env Vars on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
+         *     CSRF required.
+         */
+        post: operations["startScopeSetupRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/certificate-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A scope's readiness for SSH certificates (v2.5.8)
+         * @description SC-19: per host the scope lists, for the agency's CA in `slot` (active
+         *     by default, or next during a rotation): `ready`, `does_not_trust`,
+         *     `host_key_untrusted`, `behind_bastion`, `unreachable` (each as the
+         *     latest certificate connection test showed), `fips_ed25519` (in FIPS
+         *     mode: not ready for an ed25519 CA) or `not_tested`; with the setup
+         *     runs' readings: `fips`, the break-glass key (`present` / `absent`),
+         *     retired keys found again (`retiredPresent`) and Retire's read-back.
+         *     `notes` are what the latest run that set the host up noted on it
+         *     (each `subject`, `state`, `detail`): `revoked_keys_binary` first (the
+         *     host's RevokedKeys is a binary KRL the setup leaves alone, so the
+         *     agency's revocations do not apply there), `ca_order_broken`,
+         *     `fips_ed25519_skipped`, `sshd_options_set`, `principals:<login>` and
+         *     `refused:<login>` (each file or directory the setup would not read or
+         *     edit for the login, with why and where: `unsafe_path: /opt/app/users`;
+         *     a Retire run replaces these and leaves the others).
+         *     Also the scope's break-glass key and the keys it retired. With no CA
+         *     in the slot (an emergency retirement of the agency's only CA) the
+         *     hosts are still listed, with their readings and notes, each
+         *     `not_tested`, and no `caFingerprint` or `allReady`: the panel names the
+         *     hosts that still trust the retired CA from them. `certificatesOff` is
+         *     the installation's switch (SSH certificates off), which an agency's
+         *     administrator cannot read from the settings: the setup runs that log
+         *     in with a certificate are refused while it is true.
+         *     `configureApp` on the scope's agency.
+         */
+        get: operations["getScopeCertificateReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/ssh-auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch a scope between SSH keys and certificates (v2.5.8)
+         * @description `key` (the default) or `certificate`: every host of a certificate
+         *     scope logs in with a run's certificate, signed by the scope's agency's
+         *     issuer (SC-8). An operator overlay, never from Git. `configureApp` on
+         *     the scope's agency. CSRF required.
+         *
+         *     The switch to `certificate` is refused: 409 `ssh_certificates_off`
+         *     while the installation has certificates off (SC-18); 409
+         *     `no_ssh_issuer` while the agency has no active issuer; 422
+         *     `scope_lists_no_hosts` when the scope lists no hosts; 422
+         *     `bastion_host_needs_key` (with `hosts`) when a host is reached through
+         *     a bastion (bastions are removed in 2.6.0); 422
+         *     `bound_runner_without_grant` (with `runners`) when a runner bound to
+         *     the scope holds no certificate grant for it; 422 `hosts_not_ready`
+         *     (with `hosts`, each with its state) until every host's latest
+         *     certificate connection test showed it ready for the agency's active
+         *     CA (v2.5.8 SC-19; a host in FIPS mode is not ready for an ed25519 CA).
+         *     Switching back to `key` asks nothing of the hosts, and clears the
+         *     scope's list of retired keys. Neither switch is made while the scope
+         *     has a setup run waiting or running (409 `setup_run_busy`, said before
+         *     the switch's other refusals): cancel it or let it finish. A certificate scope is not moved to another
+         *     agency (409 `certificate_scope_fixed`), and is not renamed or deleted
+         *     while runs wait under its name (409 `scope_bound_busy`). Logged as
+         *     `ssh-auth`.
+         */
+        put: operations["setScopeSSHAuth"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4011,7 +4228,17 @@ export interface paths {
         };
         /** Get general settings */
         get: operations["getGeneralSettings"];
-        /** Update general settings */
+        /**
+         * Update general settings
+         * @description A global administrator's (`configureApp` on every agency). Turning
+         *     `sshCertificatesEnabled` from on to off also cancels every setup run
+         *     still waiting for a runner that would log in with a certificate (v2.5.8,
+         *     the review of 2.5.8): each is stopped as a person's stop of a queued
+         *     run is, by the caller, with its reason. The answer then carries
+         *     `cancelledSetupRuns` (how many; absent when the save did not turn
+         *     certificates off). Runs already running, job runs and Prepare new hosts
+         *     (which logs in with a key) are left alone.
+         */
         put: operations["updateGeneralSettings"];
         post?: never;
         delete?: never;
@@ -4680,6 +4907,22 @@ export interface paths {
          *     must have the `test-connection` feature (409 `runner_feature_missing`:
          *     upgrade it). An unknown host, or one not of the scope, is 422
          *     `unknown_host`. CSRF required.
+         *
+         *     v2.5.8 (SC-14): `auth: certificate` asks for a certificate test
+         *     instead. The agent tries every host of `scope` (required) with a
+         *     certificate the agency's issuer in `slot` signs (`active` when absent,
+         *     `next` to test the next CA), for each of `logins` (the runner's granted
+         *     logins on the scope when absent; one it is not granted is 422
+         *     `login_not_granted`, none at all 422 `no_certificate_grant`). It may
+         *     run on a scope still set to keys. Nothing secret is handed over, so the
+         *     installation's switch and the runner's flag do not apply; the agent
+         *     must have the `test-connection` and `ssh-certificates` features (409
+         *     `runner_feature_missing`). A scope with no hosts is 422
+         *     `scope_lists_no_hosts`, an unknown one 422 `unknown_scope`, an empty
+         *     slot 409 `no_ssh_issuer`, SSH certificates off for the installation
+         *     409 `ssh_certificates_off`. The answer window grows with the number of
+         *     hosts (`answerWindowSeconds`). A host behind a bastion, or one that
+         *     does not resolve, is answered by the server (`refused`).
          */
         post: operations["requestConnectionTest"];
         delete?: never;
@@ -4749,11 +4992,55 @@ export interface paths {
         /**
          * An agent answers its connection test (runner-only, v2.5.7)
          * @description v2.5.7 (RK-8, protocol 15). Taken once, for a test whose material was
-         *     handed over, within a minute of the poll that told the agent (409
-         *     `test_closed` otherwise).
+         *     handed over, within its answer window from the poll that told the
+         *     agent (409 `test_closed` otherwise).
          *     `detail` is kept to 500 characters.
+         *
+         *     v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
+         *     login it was handed and no other (422). The logins to answer are the
+         *     certificate's `principals`: a login whose grant went before the
+         *     signature is answered `refused` by the server, as a host behind a
+         *     bastion is, and an agent's answer for a pair the server answered is
+         *     ignored. A pair not answered is recorded `timed_out` (`refused` when
+         *     the certificate does not carry its login). `result` with no `hosts`
+         *     answers every pair alike. A pair answered `connected` with no
+         *     certificate signed for the test is 422 `no_certificate_signed`, and
+         *     for a login the certificate does not carry 422 `login_not_certified`;
+         *     when the certificate was revoked before the answer (a grant it carried
+         *     removed), a `connected` pair is recorded `refused`. The test is
+         *     `connected` when every pair connected, `failed` otherwise.
          */
         post: operations["postConnectionTestResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{runnerId}/connection-tests/{testId}/ssh-certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An agent asks for its certificate test's certificate (runner-only, v2.5.8)
+         * @description v2.5.8 (SC-14). Once per test, after its material was handed over and
+         *     within its answer window (409 `test_not_available`). The public key
+         *     must be the type the slot's CA signs (422 `wrong_key_type`, naming
+         *     it). The principals are the test's logins the runner is still granted
+         *     (403 `no_certificate_grant` for none); the certificate lasts to the
+         *     end of the answer window, carries no extension and the runner's
+         *     source addresses, its key id is `crn:test:<test id>:<runner>`, and it
+         *     is recorded in the issuance ledger (`purpose: test`) and the change
+         *     log. SSH certificates off for the installation is 409
+         *     `ssh_certificates_off`; a CA other than the one the test recorded is
+         *     409 `ssh_ca_changed`. A failure ends the test `refused`.
+         */
+        post: operations["postConnectionTestSSHCertificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4776,6 +5063,67 @@ export interface paths {
          */
         get: operations["getRunnerKeys"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{id}/cert-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A runner's SSH certificate grants and source addresses (v2.5.8)
+         * @description A grant says which login name (a principal) the runner may be
+         *     certified for, on one scope of its agency or on every scope of it
+         *     (`scopeId` ""). `certSourceAddresses` are the addresses every
+         *     certificate issued to it is held to (`source-address`; empty is none).
+         *     `configureApp` on the runner's owner.
+         */
+        get: operations["getRunnerCertGrants"];
+        /**
+         * Replace a runner's SSH certificate grants (v2.5.8)
+         * @description Replaces the list (`grants` is required; an empty list removes every
+         *     grant). Each scope must be one of the runner's owner agency; a
+         *     principal is one login name. The local runner and a runner of the
+         *     built-in agency take none (422). **Removing a grant is the revoke**
+         *     (SC-15): the runner's unexpired certificates it covered are stamped
+         *     revoked in the ledger, unless a grant it keeps still covers them;
+         *     `revoked` counts them. The write is held to the owner the caller was
+         *     authorized on: a runner given to another agency meanwhile is 409
+         *     `runner_owner_changed`, nothing written. Logged as `certificate
+         *     grants`. CSRF required.
+         */
+        put: operations["putRunnerCertGrants"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runners/{id}/cert-source-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a runner's certificate source addresses (v2.5.8)
+         * @description The addresses and CIDR blocks the runner reaches its hosts from, as
+         *     the hosts see them (through any NAT). Every certificate issued to it
+         *     carries them as `source-address` (SC-25). No host names; at most 32;
+         *     an empty list removes them. `configureApp` on the runner's owner.
+         *     CSRF required.
+         */
+        put: operations["putRunnerCertSourceAddresses"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5396,8 +5744,10 @@ export interface paths {
          *     answer is 422 `example_ref_required`, and a read the store refuses is
          *     422 `vault_login_failed`. Changing the provider while the agency owns
          *     external secrets or SSH keys is 409 `vault_in_use` with their count:
-         *     their references are in the old kind's grammar. The same provider with
-         *     new settings or credentials is an ordinary save.
+         *     their references are in the old kind's grammar. So is changing it while
+         *     a Vault / OpenBao SSH certificate issuer of the agency signs through
+         *     the store (v2.5.8 SC-5). The same provider with new settings or
+         *     credentials is an ordinary save.
          */
         put: operations["putAgencyVault"];
         post?: never;
@@ -5405,7 +5755,10 @@ export interface paths {
          * Disconnect an agency's own Vault (v2.5.1)
          * @description `configureApp` on the agency. Refused while the agency owns any
          *     Vault-backed secret or SSH key (409 `vault_in_use`, SG-27): they would
-         *     all move to the installation's Vault at once. Deleting the agency
+         *     all move to the installation's Vault at once. Refused too while a
+         *     Vault / OpenBao SSH certificate issuer of the agency signs through it
+         *     (409 `vault_in_use`, v2.5.8 SC-5): nothing falls back to another CA.
+         *     Deleting the agency
          *     deletes its connection. Logged as `vault-disconnected`. CSRF required.
          *
          *     The agency's Vault path prefixes are cleared with the connection
@@ -5440,6 +5793,306 @@ export interface paths {
          *     to read. `configureApp` on the agency. CSRF required.
          */
         post: operations["testAgencyVault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An agency's SSH certificate issuers and CAs (v2.5.8)
+         * @description Each agency picks who signs its runs' SSH certificates (SC-1, O6): a
+         *     Cronomicon-managed CA, or its own Vault / OpenBao, in an issuer row per
+         *     slot (`active`, and `next` during a rotation or a change of issuer).
+         *     No active issuer means certificates are off for the agency. `cas`
+         *     lists every CA key its hosts may trust (active, next, retired); a
+         *     private key is never returned. `enabled` is the installation's switch
+         *     (SC-18). `configureApp` on the agency; the built-in agency is 422
+         *     `no_installation_ca`.
+         */
+        get: operations["getAgencySSHCA"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/builtin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a Cronomicon-managed SSH CA in a slot (v2.5.8)
+         * @description Makes a CA key pair in the app (ed25519 by default; ECDSA P-256 for
+         *     hosts in FIPS mode and old targets; RSA for a policy that requires it,
+         *     SC-4); its private key is sealed in its row and never revealed or
+         *     exported (SC-3). The `active` slot is created with the default maximum
+         *     validity (one hour); `next` needs an `active` one. While backups are
+         *     not encrypted, `acknowledgeCustody` must be true (422
+         *     `acknowledgement_required`): a backup and the KEK together sign as the
+         *     agency. An agency's first issuer is 409 `ssh_certificates_off` while
+         *     the installation has certificates off (SC-18); a slot that has an
+         *     issuer is 409 `ssh_issuer_slot_taken`; an installation with no KEK is
+         *     409 `kek_not_configured` (the key could not be sealed). Logged as
+         *     `ssh-ca-created`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        post: operations["createBuiltinSSHCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/store/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test signing with a Vault / OpenBao SSH engine (v2.5.8)
+         * @description Needs the agency's own HashiCorp Vault / OpenBao connection (422
+         *     `issuer_needs_own_vault` otherwise, O7, O8). Reads the mount's CA
+         *     public key and signs three times for `principal` for the agency's
+         *     maximum validity: a shell run's request (no extensions), an Ansible
+         *     run's (`permit-pty`), and one held to a source address
+         *     (`source-address`, as a runner with source addresses asks; v2.5.8).
+         *     Every refusal, and every answer wider than asked, is a
+         *     finding in words with its fix (`max_ttl`, `allow_user_key_ids`,
+         *     `allowed_users`, `allowed_extensions`, `default_extensions`,
+         *     `algorithm_signer`, …). Nothing is written; the certificates are
+         *     thrown away. `replacesCA` says that saving would change the CA the
+         *     slot records. `configureApp` on the agency. CSRF required.
+         */
+        post: operations["testStoreSSHIssuer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a Vault / OpenBao SSH issuer in a slot (v2.5.8)
+         * @description Runs Test signing and saves only when it passes (422
+         *     `issuer_test_failed`, with `findings`): the CA public key it read is
+         *     recorded, and every certificate is judged against it (SC-6). Saving a
+         *     slot again with another CA than it records needs `replaceCA` (409
+         *     `ssh_ca_change_unconfirmed`): hosts that trust only the recorded CA
+         *     refuse what the new one signs, and the way that keeps runs working is
+         *     the next slot and a switch. Bringing back a store CA the agency
+         *     retired and wiped (in an emergency, or after its 30 days) needs
+         *     `reinstateWipedCA` (409 `ssh_ca_wiped_unconfirmed`): its line is
+         *     trusted again, which is wrong for a CA retired as compromised. The
+         *     next CA is always a second mount. A
+         *     slot held by the Cronomicon-managed CA is 409 `ssh_issuer_slot_taken`;
+         *     an agency's first issuer is 409 `ssh_certificates_off` while the
+         *     installation has certificates off. Logged as `ssh-issuer-saved`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        put: operations["saveStoreSSHIssuer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/max-validity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an agency's maximum certificate validity (v2.5.8)
+         * @description From 300 seconds (5 minutes) to 86400 (24 hours); one hour until set.
+         *     A run longer than it renews its certificate. Raising it runs Test
+         *     signing again for each Vault / OpenBao slot at the new maximum, for
+         *     `principal` (required then): a role whose `max_ttl` is below it
+         *     refuses the change (422 `issuer_test_failed`, with `findings`). With
+         *     no active issuer it sets what the agency's next active issuer starts
+         *     from (v2.5.8 SC5g: after an emergency retirement that is the
+         *     retired issuer's maximum until changed), with nothing to test. Logged
+         *     as `ssh-max-validity`. `configureApp` on the agency. CSRF required.
+         */
+        put: operations["setSSHMaxValidity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the next SSH certificate issuer the active one (v2.5.8)
+         * @description SC-16: the next CA becomes active (keeping the maximum validity), the
+         *     CA that was active is retired (its line stays on the hosts, and its
+         *     built-in key is kept sealed, for 30 days), and any CA retired before
+         *     is wiped now (SC-3). 409 `no_ssh_issuer` with no active issuer, 409
+         *     `no_next_issuer` with no next one. Logged as `ssh-ca-switched`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        post: operations["switchSSHIssuer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Drop the next SSH certificate issuer (v2.5.8)
+         * @description Ends a rotation that will not happen: the next issuer row goes and its
+         *     CA is retired. 409 `no_next_issuer`. Logged as `ssh-ca-next-dropped`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        delete: operations["dropSSHNextIssuer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/cas/{caId}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring a retired Cronomicon-managed CA back as the next one (v2.5.8)
+         * @description SC-3: within its 30 days, while its key is held, a retired built-in CA
+         *     may come back in the next slot; the switch then makes it active
+         *     again (rolling back a bad switch). A store's CA comes back by saving
+         *     its mount and role in the next slot again. 404 for a CA not the
+         *     agency's; 409 `ca_not_returnable` (not retired, wiped, or a store's);
+         *     409 `ssh_issuer_slot_taken`. Logged as `ssh-ca-returned`.
+         *     `configureApp` on the agency. CSRF required.
+         */
+        post: operations["returnSSHCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/cas/{caId}/emergency-retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a CA believed compromised (v2.5.8)
+         * @description SC-3: the CA's key is wiped at once (a store's CA stops being
+         *     trusted at once), every unexpired certificate it signed is stamped
+         *     revoked (`revoked-keys` lists them), and the next setup run of each
+         *     scope removes its line, cutting off what it signed. A next CA loses
+         *     its slot; the active one only when no next CA is beside it (409
+         *     `active_has_next`: switch first), and the agency then has no issuer.
+         *     Asks for `{"confirm": true}` (422 `confirmation_required`). Logged as
+         *     `ssh-ca-emergency-retired`. `configureApp` on the agency. CSRF
+         *     required.
+         */
+        post: operations["emergencyRetireSSHCA"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/trusted-user-ca-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The file sshd's TrustedUserCAKeys reads (v2.5.8)
+         * @description SC-16: the agency's active CA, then the next one, then retired ones
+         *     not yet wiped, with every ed25519 line last (an EL9 sshd in FIPS
+         *     mode stops at the first line it cannot load; a FIPS host should get
+         *     no ed25519 line at all). Each line ends with the comment
+         *     `cronomicon:<agency id>:<fingerprint>`. Public keys only.
+         *     `configureApp` on the agency.
+         */
+        get: operations["getTrustedUserCAKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agencies/{agencyId}/ssh-ca/revoked-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The file sshd's RevokedKeys reads (v2.5.8)
+         * @description SC-15: the public keys of the agency's revoked certificates that have
+         *     not expired, one per line. Distributing it to the hosts is a job the
+         *     agency runs. `configureApp` on the agency.
+         */
+        get: operations["getRevokedSSHKeys"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8186,6 +8839,39 @@ export interface components {
              */
             readonly reactedToRunId?: string | null;
             /**
+             * @description v2.5.8 (SC-19): present on a scope's setup run only, which has no
+             *     job behind it (its jobName is `cronomicon:setup:<action>`).
+             * @enum {string}
+             */
+            readonly setupAction?: "prepare" | "prepare_new" | "retire" | "break_glass" | "publish_next";
+            /**
+             * @description v2.5.8 (SC6d): on GET /runs/{traceId} only, the SSH certificates
+             *     the run was issued (its first and each renewal), as the issuance
+             *     ledger recorded them; absent for a run that logged in with keys,
+             *     or once the ledger's retention pruned them.
+             */
+            readonly sshCertificates?: {
+                /** Format: date-time */
+                at?: string;
+                /** @enum {string} */
+                purpose?: "run" | "renewal";
+                /** @enum {string} */
+                issuer?: "builtin" | "hashicorp";
+                caFingerprint?: string;
+                serial?: string;
+                keyId?: string;
+                principals?: string[];
+                sourceAddresses?: string[];
+                /** Format: date-time */
+                validAfter?: string;
+                /** Format: date-time */
+                validBefore?: string;
+                runnerName?: string;
+                /** Format: date-time */
+                revokedAt?: string;
+                revokedBy?: string;
+            }[];
+            /**
              * @description How many reaction hops produced this run (0 for anything not caused
              *     by a reaction). Inherited as upstream + 1 and refused at a fixed
              *     ceiling, which is the backstop for cycles static detection cannot
@@ -8749,6 +9435,20 @@ export interface components {
              *     binding is replaced or the runner's placement is restored.
              */
             readonly boundRunners?: components["schemas"]["BoundRunner"][];
+            /**
+             * @description v2.5.8 (SC-8): how the scope's hosts are reached, set via
+             *     PUT /scopes/{scopeId}/ssh-auth. An operator overlay, never
+             *     synced.
+             * @enum {string}
+             */
+            readonly sshAuth?: "key" | "certificate";
+            /**
+             * @description v2.5.8 (SC6d): on a certificate scope, the logins a runner's
+             *     certificate grant covers there, which the Run dialog offers as
+             *     connect-as. A run for a login none covers waits, saying why.
+             *     Absent on a key scope.
+             */
+            readonly certLogins?: string[];
             /** Format: date-time */
             readonly lastChangedAt?: string | null;
         } & components["schemas"]["AuditFields"];
@@ -9175,6 +9875,51 @@ export interface components {
              *       does; they are never read from the installation's Vault instead.
              *       Subject: the agency's id. Filed under that agency. It clears
              *       when the Vault answers or the connection is removed.
+             *     - `agency_ssh_issuer_failing` — v2.5.8: an agency's SSH
+             *       certificate issuer could not sign (its CA could not be opened,
+             *       its store refused, or it returned a certificate wider than was
+             *       asked or signed by another CA than the slot records). Runs that
+             *       need a certificate from it fail; they never fall back to another
+             *       CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
+             *       under that agency. It clears when the slot next signs, or when
+             *       the slot is gone.
+             *     - `bastion_in_use` — v2.5.8: an agency still uses a bastion (a
+             *       bastion record it owns, or a host record that names one). Bastions
+             *       are removed in 2.6.0; an agent placed inside the network replaces
+             *       the hop. One per agency, naming them. Subject: the agency's id.
+             *       Filed under the owning agency (the built-in agency for its own
+             *       records). It clears when none is left.
+             *     - `key_binding_unused` — v2.5.8: jobs on a scope that logs in with
+             *       SSH certificates still bind an SSH key (by themselves or through
+             *       their script); the key is not delivered for their runs. One per
+             *       agency, naming them. Subject: the agency's id. Filed under that
+             *       agency.
+             *     - `retired_key_present` — v2.5.8: a static key a scope retired
+             *       (Retire the static key) is back on a host, as a later setup run
+             *       read it. Certificates still work; the key is a way in again.
+             *       Subject: the scope's id. Filed under the scope's agency.
+             *       Resolved when a later setup run reads the line gone, the host
+             *       leaves the scope, or the scope switches back to keys.
+             *     - `revoked_keys_not_applied` — v2.5.8: hosts of a scope keep
+             *       sshd's revoked-keys file as a binary KRL, which the setup leaves
+             *       alone, and it does not revoke every one of the agency's revoked
+             *       keys (asked with `ssh-keygen -Q`, or that could not be asked),
+             *       so sshd there does not refuse them. Subject: the scope's id.
+             *       Filed under the scope's agency. Counts only hosts the scope still
+             *       lists. Resolved when a later setup run finds the KRL revokes them
+             *       all or reads the file as text, or the host leaves the scope.
+             *     - `cert_source_address_unset` — v2.5.8: an agency's runners hold
+             *       SSH certificate grants and have no source addresses, so their
+             *       certificates are good from any address. One per agency, naming
+             *       them. Subject: the agency's id. Filed under that agency. It clears
+             *       as addresses are entered or the grants removed.
+             *     - `ssh_ca_in_plain_backups` — v2.5.8: an agency holds a
+             *       Cronomicon-managed SSH CA's private key while backups are written
+             *       unencrypted. A backup and the KEK together would sign as the
+             *       agency on every host that trusts its CA. Subject: the agency's id.
+             *       Filed under the built-in agency (backups are a global
+             *       administrator's). It clears when backups are encrypted, or when the
+             *       agency's built-in CAs are retired and their keys wiped.
              *
              *     Later releases add kinds; a client should show one it does not know
              *     by its `detail`.
@@ -9192,6 +9937,137 @@ export interface components {
              * @description When a check last found the condition.
              */
             lastSeenAt: string;
+        };
+        /** @description An agency's SSH certificate issuers and CAs (v2.5.8 SC-1 to SC-6). */
+        AgencySSHCAState: {
+            agencyId?: string;
+            /** @description The installation's switch (SC-18): off stops an agency's first issuer and a scope's switch to certificates. */
+            enabled?: boolean;
+            /** @description Whether backups are encrypted; a Cronomicon-managed CA made while they are not needs the custody acknowledgement. */
+            backupsEncrypted?: boolean;
+            /** @description Whether the agency has its own HashiCorp Vault / OpenBao connection */
+            ownHashicorpStore?: boolean;
+            /** @description The agency's maximum validity, on its active issuer; absent with none. */
+            maxValiditySeconds?: number;
+            /** @description With no active issuer: the maximum validity the agency's next active issuer starts from (the default, or what an emergency retirement kept; v2.5.8). */
+            nextIssuerMaxValiditySeconds?: number;
+            /** @description The bounds a maximum validity may take */
+            maxValidityBoundsSec?: number[];
+            builtinAlgorithms?: string[];
+            issuers?: components["schemas"]["SSHIssuer"][];
+            cas?: components["schemas"]["SSHCA"][];
+            /** @description SC-16: the published TrustedUserCAKeys lines, in order (active, next, retired not wiped; ed25519 last). */
+            trusted?: {
+                /** @enum {string} */
+                state?: "active" | "next" | "retired";
+                algorithm?: string;
+                fingerprint?: string;
+                line?: string;
+            }[];
+            /** @description SC-3: retired CAs whose lines setup runs remove. */
+            wipedFingerprints?: string[];
+        };
+        /** @description One of an agency's issuer rows (a slot). */
+        SSHIssuer: {
+            agencyId?: string;
+            /** @enum {string} */
+            slot?: "active" | "next";
+            /** @enum {string} */
+            issuer?: "builtin" | "hashicorp";
+            caId?: string;
+            /** @description A Vault / OpenBao issuer's `mount` and `role`; empty for the Cronomicon-managed CA. */
+            settings?: {
+                [key: string]: string;
+            };
+            /** @description The agency's maximum validity */
+            maxValiditySeconds?: number;
+            createdBy?: string;
+            createdAt?: string;
+            lastModifiedBy?: string;
+            lastModifiedAt?: string;
+        };
+        /** @description One CA key an agency's hosts may trust. Its private key is never part of it. */
+        SSHCA: {
+            id?: string;
+            agencyId?: string;
+            /** @enum {string} */
+            issuer?: "builtin" | "hashicorp";
+            /** @enum {string} */
+            state?: "active" | "next" | "retired";
+            /** @description `ed25519`, `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521` or `rsa-<bits>`. */
+            algorithm?: string;
+            /** @description The CA's public key in the form `TrustedUserCAKeys` reads. */
+            publicKey?: string;
+            fingerprint?: string;
+            createdBy?: string;
+            createdAt?: string;
+            retiredBy?: string;
+            retiredAt?: string;
+            keyWipedAt?: string;
+        };
+        StoreSSHIssuerInput: {
+            /** @enum {string} */
+            slot: "active" | "next";
+            /** @description The SSH secrets engine's mount path, e.g. `ssh-agency`. */
+            mount: string;
+            role: string;
+            /** @description A login name the role allows */
+            principal: string;
+            /** @description Confirms that the slot is to record another CA than it does now. */
+            replaceCA?: boolean;
+            /** @description Confirms that a store CA the agency retired and wiped (in an emergency, or after its 30 days) is to be trusted again (v2.5.8). */
+            reinstateWipedCA?: boolean;
+        };
+        /** @description 422 `issuer_test_failed` — Test signing found what would fail a run. */
+        SSHIssuerTestFailed: {
+            /** @enum {string} */
+            code: "issuer_test_failed";
+            message: string;
+            findings: string[];
+            test?: components["schemas"]["SSHIssuerTest"];
+        };
+        /** @description What Test signing found. */
+        SSHIssuerTest: {
+            ok?: boolean;
+            /** @description Each thing that would fail a run */
+            findings?: string[];
+            publicKey?: string;
+            fingerprint?: string;
+            algorithm?: string;
+            /** @description The key type a run makes under this CA (`ed25519`, `ecdsa-p256`, `rsa-3072`). */
+            perRunKey?: string;
+            /** @description The slot records another CA now; saving needs `replaceCA`. */
+            replacesCA?: boolean;
+            /** @description The store's CA is one the agency retired and wiped; saving needs `reinstateWipedCA` (v2.5.8). */
+            reinstatesWipedCA?: boolean;
+        };
+        CertGrantInput: {
+            /** @description A scope of the runner's agency, or "" for every scope of it. */
+            scopeId: string;
+            /** @description A login name. */
+            principal: string;
+        };
+        CertGrant: {
+            runnerId?: string;
+            runnerName?: string;
+            scopeId?: string;
+            /** @description "" for every scope of the agency. */
+            scopeName?: string;
+            /** @description The scope is gone or no longer the grant's agency's: the grant grants nothing and is shown so it can be removed. */
+            scopeGone?: boolean;
+            principal?: string;
+            agencyId?: string;
+            grantedBy?: string;
+            grantedAt?: string;
+        };
+        RunnerCertGrants: {
+            runnerId: string;
+            grants: components["schemas"]["CertGrant"][];
+            certSourceAddresses: string[];
+            added?: components["schemas"]["CertGrantInput"][];
+            removed?: components["schemas"]["CertGrantInput"][];
+            /** @description How many unexpired certificates the removals stamped revoked. */
+            revoked?: number;
         };
         /** @description A runner-tag pin that could not be turned into a scope binding. */
         RetiredRunnerPin: {
@@ -9779,6 +10655,32 @@ export interface components {
              *     agency's keys stay with the previous id.
              */
             keys?: string[];
+            /**
+             * @description v2.5.8 (SC-9): this runner's agency's SSH certificate grants still
+             *     held by the previous runner id, as "login on scope" ("on every
+             *     scope"). Accepting moves them.
+             */
+            grants?: string[];
+            /**
+             * @description v2.5.8 (SC-24): the previous runner's "Allow keys kept on this
+             *     runner", which accepting carries over when `carriesLocalKeys`
+             *     (absent then: it had no setting, and accepting clears the new
+             *     runner's refusal).
+             */
+            localKeys?: boolean;
+            /**
+             * @description v2.5.8: whether accepting sets "Allow keys kept on this runner" at
+             *     all. False for a snapshot from before 2.5.8, which did not record
+             *     it: the runner's own value is kept. An empty `certSourceAddresses`
+             *     likewise leaves the runner's own addresses.
+             */
+            carriesLocalKeys?: boolean;
+            /**
+             * @description v2.5.8 (SC-25): the previous runner's certificate source addresses,
+             *     which accepting carries over. Confirm them: a different machine
+             *     would have every certificate refused.
+             */
+            certSourceAddresses?: string[];
             /** Format: date-time */
             deregisteredAt?: string;
             /**
@@ -9997,24 +10899,52 @@ export interface components {
              */
             readonly settingsAckedVersion?: number;
         } & components["schemas"]["AuditFields"];
-        /** @description v2.5.7 (RK-8). An agent's login attempt to one host with one key. */
+        /**
+         * @description v2.5.7 (RK-8). An agent's login attempt to one host with one key
+         *     (`auth: key`: `credentialId`, `credentialLabel` and `host` set), or,
+         *     v2.5.8 (SC-14), to every host of a scope with a certificate (`auth:
+         *     certificate`: `issuerSlot`, `caFingerprint`, `logins` and, once
+         *     answered, `hosts`).
+         */
         ConnectionTest: {
             id: string;
             runnerId: string;
             runnerName: string;
-            credentialId: string;
-            credentialLabel: string;
+            /** @enum {string} */
+            auth: "key" | "certificate";
+            credentialId?: string;
+            credentialLabel?: string;
             scope?: string;
-            host: string;
+            host?: string;
             user?: string;
+            /** @enum {string} */
+            issuerSlot?: "active" | "next";
+            /** @description The slot's CA as recorded when the test was asked (SHA256:…). */
+            caFingerprint?: string;
+            logins?: string[];
+            answerWindowSeconds: number;
+            /** Format: date-time */
+            certificateIssuedAt?: string;
+            /** @description A certificate test's result per host and login, with the runner that tried it. */
+            hosts?: {
+                host: string;
+                login: string;
+                runnerId: string;
+                /** @enum {string} */
+                result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out" | "refused";
+                detail?: string;
+                /** Format: date-time */
+                at: string;
+            }[];
             /**
              * @description `queued` until the agent's next poll, `delivered` once it was told,
              *     `handed` once it has the key; then its answer, `refused` when the
              *     server would not hand the key over, or `timed_out` (no poll within
-             *     two minutes, or no answer within a minute of one).
+             *     two minutes, or no answer within its window of one). A certificate
+             *     test ends `connected` (every host and login) or `failed`.
              * @enum {string}
              */
-            status: "queued" | "delivered" | "handed" | "refused" | "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+            status: "queued" | "delivered" | "handed" | "refused" | "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out" | "failed";
             detail?: string;
             requestedBy: string;
             /** Format: date-time */
@@ -10810,6 +11740,29 @@ export interface components {
              */
             sshKeyRef?: string;
             /**
+             * @description v2.5.8 (SC-13) — with `sshAuth`, the per-run key the agent makes: of
+             *     the type the agency's active CA signs. The certificate route refuses
+             *     another (422 `wrong_key_type`, naming the type wanted).
+             * @enum {string}
+             */
+            sshKeyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
+            /**
+             * @description v2.5.8 (SC-19) — set on a scope's setup run: the agent pins
+             *     Ansible's output (the default callback, JSON results, no colour,
+             *     verbosity 0) over its host's ansible.cfg and environment, since the
+             *     server reads each host's findings from that output. Absent is false.
+             */
+            setupRun?: boolean;
+            /**
+             * @description v2.5.8 (SC-8) — `certificate` when the run's scope logs in with SSH
+             *     certificates: every host the run reaches, from `targets` or from the
+             *     agent's own inventory, logs in with the run's certificate, and no SSH
+             *     key is delivered (`keys` carries none, `sshKeyRef` is absent). Absent
+             *     is keys, as before.
+             * @enum {string}
+             */
+            sshAuth?: "certificate";
+            /**
              * @description RX.9 (protocol v3) — allowlist of env-var NAMES (never values, D1) the
              *     agent resolves from its OWN environment into a local-toolchain child
              *     process. Presence — even empty — flips the agent from legacy full
@@ -10957,6 +11910,15 @@ export interface components {
             authKeyEnvVar?: string;
             /** @description Non-empty when this host could not be resolved (per-host failure, not a silent skip). */
             resolveErr?: string;
+            /**
+             * @description v2.5.8 (SC-22): `certificate` when the run's scope logs in with SSH
+             *     certificates: the agent makes a per-run key and logs in with the
+             *     certificate the server signs, and `authKeyEnvVar` is empty. A host
+             *     reached through a bastion then has `resolveErr` (bastions are
+             *     removed in 2.6.0). Absent is a key, as before.
+             * @enum {string}
+             */
+            auth?: "certificate";
         };
         GeneralSettings: {
             appName?: string;
@@ -11009,6 +11971,24 @@ export interface components {
              *     Not in force while `gitAllowedHostsEnforced` is false (v2.5.6).
              */
             gitAllowedHosts?: string[];
+            /**
+             * @description v2.5.8 (SC-18) — whether agencies may use SSH certificates. Off
+             *     on an installation upgraded to 2.5.8, on for a new one. Off
+             *     stops an agency's first issuer and a scope's switch to
+             *     certificates, and is the installation's stop for signing: no
+             *     certificate is signed for anyone to use (a run's, a renewal, a
+             *     connection test's: 409 `ssh_certificates_off`; an issuer's Test
+             *     signing still runs, its throwaway certificates never handed out
+             *     or recorded), and a run of a
+             *     certificate scope waits, saying why. Nothing falls back to a
+             *     key; certificates already signed last until they expire.
+             *     `CRONOMICON_SECRETS_INJECTION_ENABLED` does not stop
+             *     certificates (no secret leaves the server): this does. A change
+             *     is its own change-log row
+             *     (`ssh-certificates-on` / `-off`). Always present when read;
+             *     omitted on a write, it is left as it is.
+             */
+            sshCertificatesEnabled?: boolean;
             /**
              * @description v2.5.6 (ON-5) — whether `gitAllowedHosts` is in force. True when
              *     never set, on new and existing installations alike. False skips
@@ -11130,15 +12110,16 @@ export interface components {
         } & components["schemas"]["AuditFields"];
         AuditComplianceSettings: {
             /**
-             * @description The thirteen retention knobs (A4 defaults shown): five row windows
+             * @description The fourteen retention knobs (A4 defaults shown): five row windows
              *     (`runs`, `activity`, `workflowRuns`, `changeLog`,
              *     `schedulePushes`), two on-disk file windows (`logFiles`,
              *     `auditLogFiles`), the two RH windows (`recycleBin`,
              *     `definitionRevisions`), the DR-7 window
              *     (`runnerPlacementHistory`), the S3 archive window
              *     (`archivedLogFiles`, SL-4), and the host-key history window
-             *     (`hostKeyLedger`, SB), and the secret-use window (`secretUses`,
-             *     v2.5.1). `0` on any of them means keep forever. This blob
+             *     (`hostKeyLedger`, SB), the secret-use window (`secretUses`,
+             *     v2.5.1), and the SSH certificate ledger's window (`certIssuances`,
+             *     v2.5.8). `0` on any of them means keep forever. This blob
              *     is authoritative — the `CRONOMICON_RETENTION_*` env vars only seed it
              *     on the first boot that finds it unset (LU-2), and a change here
              *     applies on the next nightly sweep rather than at the next restart.
@@ -11215,6 +12196,15 @@ export interface components {
                  * @default 365
                  */
                 secretUses: number;
+                /**
+                 * @description How long the SSH certificate issuance ledger keeps a row
+                 *     (v2.5.8 SC-11): which certificate an agency's CA signed, for
+                 *     which run, runner and login, and whether it was revoked. A
+                 *     certificate that has not expired is never pruned, whatever
+                 *     this is set to.
+                 * @default 365
+                 */
+                certIssuances: number;
                 /**
                  * @description On-disk **audit stream** window — `audit.log` and its dated
                  *     `audit.log.YYYYMMDD` generations (`CRONOMICON_AUDIT_LOG`), not the
@@ -12696,6 +13686,11 @@ export interface operations {
              *     write); or two entries naming DIFFERENT rows alias to the same
              *     destination (RA-Q2), which is refused rather than resolved by a silent
              *     last-wins. The message names the contested CRONOMICON_* key.
+             *     `certificate_scope_takes_no_key` (v2.5.8 SC-23) — the run's scope
+             *     logs in with SSH certificates, and the request names an SSH key (a
+             *     per-run key reference or `sshCredential`): a run there names a login
+             *     (`sshUser`), never a key. The scope's own key bindings are simply not
+             *     delivered.
              *     `key_binding_requires_runner` (KB, LR-47) — a shell job, or its
              *     script, binds an SSH key and NO registered agent serves the run's
              *     effective scope (none serves its agency, or the scope is bound and no
@@ -14854,9 +15849,11 @@ export interface operations {
                 manual?: boolean;
                 /**
                  * @description RX — filter by how the run was caused. `reaction` is History's answer
-                 *     to "show me everything a cascade produced".
+                 *     to "show me everything a cascade produced". v2.5.8 (SC-19): `setup`
+                 *     is a scope's setup runs (Prepare hosts, Retire the static key, …),
+                 *     and `manual` leaves them out.
                  */
-                triggerKind?: "manual" | "scheduled" | "workflow" | "webhook" | "reaction";
+                triggerKind?: "manual" | "scheduled" | "workflow" | "webhook" | "reaction" | "setup";
                 /**
                  * @description RX — the reverse because-of link: return only runs CAUSED BY this run
                  *     id. Ask /workflow-runs the same question, since a reaction can fire
@@ -14936,6 +15933,79 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    postRunSSHCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                traceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The per-run public key, one line in the authorized_keys form. */
+                    publicKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The certificate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The one-line form ssh reads. */
+                        certificate: string;
+                        keyId: string;
+                        /** @description Decimal, as sshd logs it. */
+                        serial: string;
+                        principals: string[];
+                        /** Format: date-time */
+                        validAfter: string;
+                        /** Format: date-time */
+                        validBefore: string;
+                        /** @enum {string} */
+                        purpose: "run" | "renewal";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /**
+             * @description Not one public key (`validation_failed`), a Terraform run
+             *     (`run_takes_no_certificate`), or a key of another type than the CA
+             *     signs (`wrong_key_type`, with `keyType`: ed25519, ecdsa-p256 or
+             *     rsa-3072).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        /** @enum {string} */
+                        keyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
+                    };
+                };
+            };
+            /** @description The agency's issuer did not sign (`issuer_failed`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getRunManifest: {
         parameters: {
             query?: never;
@@ -14959,7 +16029,14 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            /** @description Run is not a claimed, running runner run. */
+            /**
+             * @description Run is not a claimed, running runner run; or it may not go ahead
+             *     as its row now stands (the agent ends it as failed, with the
+             *     reason in its log): `repo_scope_mismatch`, `script_gone`,
+             *     `no_checkout_sha`, and for a setup run started to log in with a
+             *     certificate whose scope has since switched to keys,
+             *     `setup_run_scope_switched` (v2.5.8).
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15245,8 +16322,19 @@ export interface operations {
                  *     folds in `host=… hostName=… scope=… keyType=… fingerprint=… source=…
                  *     replaced=… batch=…`; `status` on an approval is `in-force` or
                  *     `superseded` as of the export.
+                 *
+                 *     **`sshCertificates` returns the SSH certificate issuance ledger**
+                 *     (v2.5.8 SC-11) — one row per certificate an agency's CA signed. The
+                 *     action is its purpose (`run`, `renewal`, `test`), the target
+                 *     `runner:<name>`, `traceId` the run's; `details` folds in `issuer=…
+                 *     slot=… ca=… serial=… storeSerial=… keyId=… principals=… extensions=…
+                 *     sourceAddresses=… validAfter=… validBefore=… key=… runnerId=… job=…
+                 *     jobUid=… scope=… scopeId=… test=… revokedAt=… revokedBy=…` (`key` is
+                 *     the certified public key's fingerprint; runner names are the agent's
+                 *     own and not unique, so `runnerId` says which); `status` is `revoked`
+                 *     when a revoke stamped it.
                  */
-                eventTypes?: ("executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys")[];
+                eventTypes?: ("executions" | "activity" | "configChanges" | "authEvents" | "schedulePushes" | "hostKeys" | "sshCertificates")[];
                 format: "csv" | "json";
             };
             header?: never;
@@ -16493,6 +17581,159 @@ export interface operations {
             };
         };
     };
+    setScopeBreakGlass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    publicKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The key recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        publicKey?: string;
+                        fingerprint?: string;
+                        recordedBy?: string;
+                        recordedAt?: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    startScopeSetupRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "prepare" | "prepare_new" | "retire" | "break_glass" | "publish_next";
+                    login: string;
+                    sshCredential?: string;
+                    logins?: string[];
+                    becomeSecret?: string;
+                    principalsFiles?: boolean;
+                    retireKeys?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The run, queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        traceId?: string;
+                        hosts?: string[];
+                        skipped?: {
+                            host?: string;
+                            reason?: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getScopeCertificateReadiness: {
+        parameters: {
+            query?: {
+                slot?: "active" | "next";
+            };
+            header?: never;
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The readiness table. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    setScopeSSHAuth: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    sshAuth: "key" | "certificate";
+                };
+            };
+        };
+        responses: {
+            /** @description The scope. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scope"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
     setScopeRunners: {
         parameters: {
             query?: never;
@@ -17489,6 +18730,9 @@ export interface operations {
              *     not act on it (it could not set the local runner up when it started,
              *     or could not read the setting back). It takes effect at the next
              *     restart; read the resource again for the state it is in now.
+             *     v2.5.8: turning it off when its status could not be written is
+             *     `apply_failed` too, and says so: the local runner has stopped
+             *     claiming runs, and Runners may show it online for up to a minute.
              */
             500: {
                 headers: {
@@ -18845,7 +20089,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GeneralSettings"];
+                    "application/json": components["schemas"]["GeneralSettings"] & {
+                        /** @description Setup runs this save cancelled by turning SSH certificates off. */
+                        cancelledSetupRuns?: number;
+                    };
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -20144,9 +21391,22 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    credentialId: string;
-                    /** @description A host record's name. */
-                    host: string;
+                    /**
+                     * @description key (absent) or certificate (v2.5.8).
+                     * @enum {string}
+                     */
+                    auth?: "key" | "certificate";
+                    /**
+                     * @description A certificate test's issuer slot; active when absent.
+                     * @enum {string}
+                     */
+                    slot?: "active" | "next";
+                    /** @description A certificate test's logins; the runner's granted logins on the scope when absent. */
+                    logins?: string[];
+                    /** @description A key test's key (required for one; refused for a certificate test). */
+                    credentialId?: string;
+                    /** @description A key test's host record name (required for one; refused for a certificate test). */
+                    host?: string;
                     /** @description Take the host from this scope of the runner's agency; absent: a host record the agency wrote by hand. */
                     scope?: string;
                     /** @description Log in as this user instead of the record's. */
@@ -20209,7 +21469,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The host, as a manifest's target, and the key. */
+            /**
+             * @description A key test: the host, as a manifest's target, and the key. A
+             *     certificate test (v2.5.8 SC-14, `auth: certificate`): the hosts to
+             *     try (`targets`), the `logins`, the per-run key's type (`keyType`)
+             *     and the answer window; no key. Its scope, slot CA and logins are
+             *     judged again (409 `unknown_scope`, `no_ssh_issuer`,
+             *     `ssh_ca_changed`, `no_certificate_grant`, each ending the test
+             *     `refused`); a scope with no host a certificate can reach ends it
+             *     `failed` (409 `no_host_to_test`).
+             */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20217,8 +21486,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         testId: string;
-                        target: components["schemas"]["ManifestTarget"];
-                        key: components["schemas"]["ManifestKey"];
+                        /** @enum {string} */
+                        auth?: "certificate";
+                        target?: components["schemas"]["ManifestTarget"];
+                        key?: components["schemas"]["ManifestKey"];
+                        targets?: components["schemas"]["ManifestTarget"][];
+                        logins?: string[];
+                        /** @enum {string} */
+                        keyType?: "ed25519" | "ecdsa-p256" | "rsa-3072";
+                        answerWindowSeconds?: number;
                     };
                 };
             };
@@ -20240,8 +21516,15 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+                    result?: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
                     detail?: string;
+                    hosts?: {
+                        host: string;
+                        login: string;
+                        /** @enum {string} */
+                        result: "connected" | "host_key_untrusted" | "auth_refused" | "unreachable" | "timed_out";
+                        detail?: string;
+                    }[];
                 };
             };
         };
@@ -20256,6 +21539,59 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
+        };
+    };
+    postConnectionTestSSHCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runnerId: components["parameters"]["runnerId"];
+                testId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    publicKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The certificate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        certificate: string;
+                        keyId: string;
+                        serial: string;
+                        principals: string[];
+                        /** Format: date-time */
+                        validAfter: string;
+                        /** Format: date-time */
+                        validBefore: string;
+                        /** @enum {string} */
+                        purpose: "test";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            /** @description The agency's issuer did not sign (`issuer_failed`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getRunnerKeys: {
@@ -20284,6 +21620,102 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getRunnerCertGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grants and the addresses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCertGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putRunnerCertGrants: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    grants: components["schemas"]["CertGrantInput"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The grants as they now are, with what changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCertGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    putRunnerCertSourceAddresses: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    addresses: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The grants and the addresses as they now are. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCertGrants"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Validation"];
         };
     };
     updateSshCredentialTags: {
@@ -21157,7 +22589,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The agency still has Vault-backed rows (`vault_in_use`). */
+            /** @description The agency still has Vault-backed rows, or an SSH certificate issuer signing through its Vault (`vault_in_use`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21194,6 +22626,364 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultTestResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getAgencySSHCA: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agency's issuers and CAs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencySSHCAState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    createBuiltinSSHCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    slot: "active" | "next";
+                    /** @enum {string} */
+                    algorithm?: "ed25519" | "ecdsa-p256" | "rsa-3072" | "rsa-4096";
+                    acknowledgeCustody?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The CA made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHCA"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    testStoreSSHIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreSSHIssuerInput"];
+            };
+        };
+        responses: {
+            /** @description What Test signing found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHIssuerTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    saveStoreSSHIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreSSHIssuerInput"];
+            };
+        };
+        responses: {
+            /** @description The test and the saved slot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        test?: components["schemas"]["SSHIssuerTest"];
+                        issuer?: components["schemas"]["SSHIssuer"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /**
+             * @description Invalid (`validation_failed`), or Test signing did not pass
+             *     (`issuer_test_failed`, with its findings).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"] | components["schemas"]["SSHIssuerTestFailed"];
+                };
+            };
+        };
+    };
+    setSSHMaxValidity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    seconds: number;
+                    principal?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The maximum set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        maxValiditySeconds?: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /**
+             * @description Invalid (`validation_failed`), or Test signing did not pass
+             *     (`issuer_test_failed`, with its findings).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"] | components["schemas"]["SSHIssuerTestFailed"];
+                };
+            };
+        };
+    };
+    switchSSHIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active issuer now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    dropSSHNextIssuer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dropped. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    returnSSHCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+                caId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description In the next slot. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    emergencyRetireSSHCA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+                caId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    confirm: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Retired. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getTrustedUserCAKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getRevokedSSHKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agencyId: components["parameters"]["agencyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -21421,8 +23211,8 @@ export interface operations {
             /**
              * @description A move would take a Vault-backed row to an owner on another Vault
              *     (`vault_changes`, v2.5.1 SG6.2). Nothing is written; send
-             *     `confirmVaultChange: true` to move it anyway. Also `owner_conflict`
-             *     and `scope_agency_fixed`.
+             *     `confirmVaultChange: true` to move it anyway. Also `owner_conflict`,
+             *     `scope_agency_fixed` and `certificate_scope_fixed` (v2.5.8).
              */
             409: {
                 headers: {

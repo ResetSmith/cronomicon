@@ -46,6 +46,24 @@ func RunScopeOwnerSQL(agenciesJSONExpr string) string {
 	         '` + Global + `')`
 }
 
+// RunScopeOwnerStampedSQL is RunScopeOwnerSQL for a run that has started,
+// whose snapshot keeps the agency's name as it was (a rename carries waiting
+// runs, not started ones): for a run of one agency, its stamped owner
+// (ownerExpr, runs.owner_agency, an id a rename does not change) first, else
+// the snapshot's name as RunScopeOwnerSQL reads it. Before a rename the two
+// agree (execspec's test holds them equal for a job's run and a setup run);
+// after one the id still finds the agency, and a later agency that takes the
+// old name does not. For a running run's certificate, its manifest and its
+// handover (the review of 2.5.8, item 7); the claim keeps RunScopeOwnerSQL,
+// since it judges waiting runs, which a rename carries.
+func RunScopeOwnerStampedSQL(agenciesJSONExpr, ownerExpr string) string {
+	return `COALESCE(CASE WHEN json_array_length(COALESCE(` + agenciesJSONExpr + `, '[]')) = 1
+	                    THEN (SELECT ag.id FROM agencies ag WHERE ag.id = NULLIF(` + ownerExpr + `, '')) END,
+	         (SELECT CASE WHEN json_array_length(COALESCE(` + agenciesJSONExpr + `, '[]')) = 1
+	                    THEN (SELECT ag.id FROM agencies ag WHERE ag.name = json_extract(` + agenciesJSONExpr + `, '$[0]')) END),
+	         '` + Global + `')`
+}
+
 // Owner is the no-owner rule of the agency switcher (2.4.4): a row with no
 // owner is Global's. The tables spell "no owner" three ways (NULL in jobs and
 // in a grant or service account that reaches every agency, the empty string in secrets,

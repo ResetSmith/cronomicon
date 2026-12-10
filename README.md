@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.5.7-blue" alt="Version 2.5.7"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.5.8-blue" alt="Version 2.5.8"></a>
   <a href="https://cronomicon.io/docs/"><img src="https://img.shields.io/badge/docs-cronomicon.io-blue" alt="Documentation"></a>
   <a href="https://github.com/ResetSmith/cronomicon/pkgs/container/cronomicon"><img src="https://img.shields.io/badge/image-ghcr.io-blue" alt="Container image"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
@@ -57,7 +57,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e CRONOMICON_DEV_AUTH=true \
   -e CRONOMICON_DEV_SEED=true \
   -e CRONOMICON_COOKIE_SECURE=false \
-  ghcr.io/resetsmith/cronomicon:2.5.7
+  ghcr.io/resetsmith/cronomicon:2.5.8
 ```
 
 Open <http://localhost:8080> and choose **Developer login**. The data disappears when the container stops.
@@ -98,15 +98,15 @@ Every release publishes four images to the GitHub Container Registry. They are p
 | `ghcr.io/resetsmith/cronomicon-runner-fat` | Runner agent with Ansible and Git installed |
 | `ghcr.io/resetsmith/cronomicon-validate` | `cronomicon validate` for a CI pipeline that checks a definitions repository ([`backend/deploy/ci-validate-template.yml`](backend/deploy/ci-validate-template.yml)) |
 
-Each image is tagged with its full version (`2.5.7`), its minor version (`2.5`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
+Each image is tagged with its full version (`2.5.8`), its minor version (`2.5`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
 
 **Verifying a release.** Since 2.5.3 every image carries a build-provenance attestation and a signed SBOM, made by this repository's release workflow from the tag's commit, and the GitHub Release carries each image's SBOM and Trivy report and the source's `govulncheck` and `npm audit` reports. With the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.5.7 --repo ResetSmith/cronomicon
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.5.7 --repo ResetSmith/cronomicon \
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.5.8 --repo ResetSmith/cronomicon
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.5.8 --repo ResetSmith/cronomicon \
   --predicate-type https://spdx.dev/Document/v2.3          # the SBOM
-gh attestation verify cronomicon-docs-2.5.7.zip --repo ResetSmith/cronomicon
+gh attestation verify cronomicon-docs-2.5.8.zip --repo ResetSmith/cronomicon
 ```
 
 Each release's notes, SBOMs, scan reports and docs zip are on the [Releases page](https://github.com/ResetSmith/cronomicon/releases), and every attestation the release workflow has made is listed on the repository's [attestations page](https://github.com/ResetSmith/cronomicon/attestations). The scan reports are as of the release; scan the image again for what has been found since.
@@ -169,14 +169,14 @@ docker run -d --name cronomicon --restart unless-stopped \
   -v cronomicon-data:/var/lib/cronomicon \
   -v /etc/cronomicon/kek:/run/secrets/cronomicon_kek:ro \
   --env-file /etc/cronomicon/cronomicon.env \
-  ghcr.io/resetsmith/cronomicon:2.5.7
+  ghcr.io/resetsmith/cronomicon:2.5.8
 ```
 
 Database migrations run automatically at startup. Confirm the server is ready:
 
 ```bash
 curl -s http://localhost:8080/readyz     # 200 once the database is ready
-curl -s http://localhost:8080/version    # {"version":"2.5.7", ...}
+curl -s http://localhost:8080/version    # {"version":"2.5.8", ...}
 ```
 
 <details>
@@ -185,7 +185,7 @@ curl -s http://localhost:8080/version    # {"version":"2.5.7", ...}
 ```yaml
 services:
   cronomicon:
-    image: ghcr.io/resetsmith/cronomicon:2.5.7
+    image: ghcr.io/resetsmith/cronomicon:2.5.8
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -221,7 +221,7 @@ Cronomicon grants nothing by default, so the first step is to make someone an ad
 
 ```bash
 docker stop cronomicon
-docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.5.7 \
+docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.5.8 \
   grant-admin -db /var/lib/cronomicon/cronomicon.db cronomicon-admins
 docker start cronomicon
 ```
@@ -265,7 +265,7 @@ docker build -f backend/Dockerfile \
   --build-arg VERSION=2.5.2 \
   --build-arg COMMIT=$(git rev-parse --short HEAD) \
   --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-  -t cronomicon:2.5.7 .
+  -t cronomicon:2.5.8 .
 ```
 
 The version arguments are optional. They appear in the interface and at `/version`.
@@ -283,7 +283,7 @@ The fat image's Ansible version is a build argument (`ANSIBLE_VERSION`). To add 
 
 #### Step 4: Deploy
 
-Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.5.7` with `cronomicon:2.5.7`. To run the image on another host, push it to your own registry first.
+Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.5.8` with `cronomicon:2.5.8`. To run the image on another host, push it to your own registry first.
 
 ### Adding runners
 
@@ -323,10 +323,13 @@ Migrations run automatically when a new version starts, and they cannot be rolle
 To roll back, restore the volume from the archive and start the previous version. The [CHANGELOG](CHANGELOG.md) lists what changes in each release.
 
 > [!NOTE]
-> **Upgrading from 2.2.3.** Before you stop the old server, run the report with the new image against the existing database: `docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.5.7 preflight -db /var/lib/cronomicon/cronomicon.db` (read-only). It lists, for this installation, what stops or moves at the first start: Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Lines marked `!!` need action first. After the upgrade, a global administrator reads the **Notices** page, which lists each item by agency.
+> **Upgrading from 2.2.3.** Before you stop the old server, run the report with the new image against the existing database: `docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.5.8 preflight -db /var/lib/cronomicon/cronomicon.db` (read-only). It lists, for this installation, what stops or moves at the first start: Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Lines marked `!!` need action first. After the upgrade, a global administrator reads the **Notices** page, which lists each item by agency.
 
 > [!IMPORTANT]
 > **Upgrading to 2.5.7: run `preflight` first, and upgrade every runner with the server.** A job that uses Ansible Vault now decrypts only with the password it names (`spec.vault_password_secret`, or the composer's *Ansible Vault password*), delivered to each run; the runner's own password file is no longer read, and a job that names none fails. With `CRONOMICON_SECRETS_INJECTION_ENABLED` off, a job that names a Vault or a become password is refused instead of running without it. The runner protocol is 15, so a 2.5.6 runner is refused until it is upgraded. `preflight` lists, for this installation, the jobs that will fail and why. The administrator manual's *From 2.5.6 to 2.5.7* has the steps.
+
+> [!IMPORTANT]
+> **Upgrading to 2.5.8: an installation still on 2.5.4 or earlier with an agency secret store connected goes through 2.5.6 or 2.5.7 first.** 2.5.8 drops the columns that held such a connection's AppRole credential before 2.5.5, and only the start-up pass of 2.5.5 to 2.5.7 moves it to where 2.5.8 reads it. Where a connection was never moved, 2.5.8 refuses to start, changes nothing and names the agencies; `preflight` reports the same ahead of time and exits with status 4. SSH certificates start off on an upgraded installation (a global administrator turns them on in Settings → General), and the runner protocol stays 15. An Ansible or Terraform run's `ssh` offers the agent account's own `~/.ssh` keys, which no setting stops; with that limit, a runner enrolled from now on starts with *Allow keys kept on this runner* off. Bastions are removed in 2.6.0; the **Notices** page lists what still uses one.
 
 ## How Cronomicon works
 
@@ -373,6 +376,7 @@ Jobs, workflows, schedules and scopes can be **defined in Git** and synchronized
 - **One queue, two kinds of runner.** The local runner (the server itself, over SSH, including through bastion hosts) for its agency's shell jobs, and agents for isolated networks and local toolchains such as Ansible. A run goes to the first eligible runner; no job or run setting chooses one.
 - **Runner isolation by department.** A run is taken only by a runner that serves its scope's agency. An agent serves exactly the agency that owns it, and an agency's administrators enrol and manage their own agents.
 - **Runners bound to scopes.** A scope can name the runners that reach its hosts. Its jobs then run on those runners only, and wait, with a stated reason, if none is available. Binding is the one control over where a scope's jobs run. Tags on runners are labels and never route work.
+- **SSH certificates.** A scope can log its runs in with a certificate instead of a key: the agent makes a key for the run in memory, the agency's own CA (kept by Cronomicon, or in the agency's Vault or OpenBao) signs it for that run's logins and length, and the hosts trust the CA. No static key reaches the runner (but for Prepare new hosts, which sets new hosts up with one), a runner's grant is the revoke, the host's own log names the run, and Cronomicon prepares the hosts and retires the old keys as runs recorded in History, testing each host before the scope switches.
 - **Reviewed host keys.** A runner connects only to hosts whose SSH key an operator has approved for it from the Runners page, after a scan or a paste, fingerprint by fingerprint. Nothing is trusted on first connect, by an agent or by the server. Every approval, rejection and removal is recorded, and the page shows what an agent's own `known_hosts` file holds.
 - **Ansible projects.** Runners can check out a playbook repository at a pinned commit, with roles, templates, collections and Ansible Vault.
 - **Run inputs.** A job can declare values that the operator provides when starting a run, and can require them.
@@ -478,7 +482,7 @@ The other step types are `branch` (choose a path from an earlier step's result),
 **4. Validate before you push.** The `cronomicon` binary checks syntax and cross-references with the same parser the server uses. You can run it from the image without installing anything:
 
 ```bash
-docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.5.7 validate /repo
+docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.5.8 validate /repo
 ```
 
 **5. Push.** A GitLab webhook triggers a sync automatically, or choose **Resync** on the repository under **Settings → Repositories**. Definitions from Git are read-only in the app; change them in Git.

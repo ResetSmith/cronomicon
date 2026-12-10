@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
@@ -36,13 +37,25 @@ const (
 // Being in the same transaction is the other half: a crash between capture and
 // delete must not be able to destroy placement without recording it.
 func capturePlacement(ctx context.Context, tx *sql.Tx, runnerID, name, actor, via, at string) error {
-	var tags, caps, lastIP sql.NullString
-	var owner string
+	var tags, caps, lastIP, managed sql.NullString
+	var owner, sources string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(tags,'[]'), COALESCE(capabilities,'[]'), last_client_ip, owner_agency
+		`SELECT COALESCE(tags,'[]'), COALESCE(capabilities,'[]'), last_client_ip, owner_agency,
+		        managed_settings, cert_source_addresses
 		   FROM runners WHERE id = ?`, runnerID,
-	).Scan(&tags, &caps, &lastIP, &owner); err != nil {
+	).Scan(&tags, &caps, &lastIP, &owner, &managed, &sources); err != nil {
 		return fmt.Errorf("read runner placement: %w", err)
+	}
+	// 2.5.8 SC-24, SC-25: what Restore placement carries to a re-enrolled
+	// runner: "Allow keys kept on this runner" ('' = no setting) and the
+	// certificate source addresses.
+	// NULL when the setting cannot be read: an accept then leaves the new
+	// runner's own (the review of SC3c, finding 8); '' is "no setting".
+	var localKeys any = ""
+	if ms, err := parseManagedSettings(managed.String); err != nil {
+		localKeys = nil
+	} else if ms.LocalKeys != nil {
+		localKeys = strconv.FormatBool(*ms.LocalKeys)
 	}
 
 	agencies, err := agencyIDsFor(ctx, tx, runnerID)
@@ -57,10 +70,10 @@ func capturePlacement(ctx context.Context, tx *sql.Tx, runnerID, name, actor, vi
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO runner_placement_history
 			(runner_id, name, agency_ids, tags, capabilities, last_client_ip,
-			 deregistered_at, deregistered_by, deregistered_via, owner_agency)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 deregistered_at, deregistered_by, deregistered_via, owner_agency, local_keys, cert_source_addresses)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		runnerID, name, string(agencyJSON), tags.String, caps.String,
-		nullStrOrNil(lastIP.String), at, actor, via, owner,
+		nullStrOrNil(lastIP.String), at, actor, via, owner, localKeys, sources,
 	); err != nil {
 		return fmt.Errorf("insert placement history: %w", err)
 	}
@@ -126,12 +139,27 @@ type placementSuggestion struct {
 	// the PREVIOUS runner id (SB-1). They are closed until the bindings are
 	// re-pointed — accepting does that. Keys (2.5.7 RK-15) are the labels of
 	// this runner's agency's SSH keys still assigned to the previous id: closed
-	// to this runner until accepting moves the assignments. One of the two is
-	// never empty: with neither there is no offer.
-	Scopes          []string `json:"scopes"`
-	Keys            []string `json:"keys"`
-	DeregisteredAt  string   `json:"deregisteredAt"`
-	DeregisteredVia string   `json:"deregisteredVia"`
+	// to this runner until accepting moves the assignments. With Grants
+	// below, at least one of the three is not empty: with none there is no
+	// offer.
+	Scopes []string `json:"scopes"`
+	Keys   []string `json:"keys"`
+	// Grants (2.5.8 SC-9) are the certificate grants of this runner's agency
+	// the previous id still holds, as "login on scope" ("on every scope" for
+	// an every-scope grant): accepting moves them. LocalKeys and
+	// CertSourceAddresses are what accepting carries over from the previous
+	// runner (SC-24, SC-25): its "Allow keys kept on this runner" (absent when
+	// it had no setting) and its source addresses, to confirm or change, since
+	// a different machine would have every certificate refused.
+	Grants    []string `json:"grants"`
+	LocalKeys *bool    `json:"localKeys,omitempty"`
+	// CarriesLocalKeys says whether accepting sets the runner's "Allow keys
+	// kept on this runner" at all: false for a snapshot from before 2.5.8,
+	// which did not record it (the runner's own value is then kept).
+	CarriesLocalKeys    bool     `json:"carriesLocalKeys"`
+	CertSourceAddresses []string `json:"certSourceAddresses"`
+	DeregisteredAt      string   `json:"deregisteredAt"`
+	DeregisteredVia     string   `json:"deregisteredVia"`
 	// DR-Q7: the observed client IP is the ONE signal the agent cannot freely
 	// assert, so it carries the security weight. A mismatch does NOT suppress the
 	// offer — a host legitimately rebuilt during recovery lands on a new lease —
@@ -165,6 +193,20 @@ const restorableKeysSQL = `
 	   AND EXISTS (SELECT 1 FROM runner_agencies ra
 	                WHERE ra.runner_id = rn.id AND ra.agency_id = rn.owner_agency)
 	 ORDER BY c.label`
+
+// restorableGrantsSQL is restorableBindingsSQL for certificate grants (2.5.8
+// SC-9): those the previous id (?1) holds for the live runner's (?2) owner,
+// which it in fact serves.
+const restorableGrantsSQL = `
+	SELECT g.scope_id, g.principal
+	  FROM runner_cert_grants g
+	  JOIN runners rn ON rn.id = ?2
+	 WHERE g.runner_id = ?1
+	   AND g.agency_id = rn.owner_agency
+	   AND rn.kind <> 'server'
+	   AND EXISTS (SELECT 1 FROM runner_agencies ra
+	                WHERE ra.runner_id = rn.id AND ra.agency_id = rn.owner_agency)
+	 ORDER BY g.scope_id, g.principal`
 
 const restorableBindingsSQL = `
 	SELECT sr.scope_id, sc.name
@@ -244,6 +286,33 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 		return nil, fmt.Errorf("read orphaned key assignments: %w", err)
 	}
 	rows.Close()
+	// SC-9: certificate grants held by a runner id that has no row, by the
+	// grant's agency.
+	orphanGrants := map[orphanKey][]string{}
+	rows, err = q.QueryContext(ctx, `
+		SELECT g.runner_id, g.agency_id,
+		       g.principal || ' on ' || CASE WHEN g.scope_id = '' THEN 'every scope' ELSE COALESCE(sc.name, g.scope_id) END
+		  FROM runner_cert_grants g LEFT JOIN scopes sc ON sc.id = g.scope_id
+		 WHERE NOT EXISTS (SELECT 1 FROM runners rn WHERE rn.id = g.runner_id)
+		 ORDER BY 3`)
+	if err != nil {
+		return nil, fmt.Errorf("read orphaned certificate grants: %w", err)
+	}
+	for rows.Next() {
+		var k orphanKey
+		var label string
+		if err := rows.Scan(&k.runnerID, &k.agencyID, &label); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read orphaned certificate grants: %w", err)
+		}
+		orphanGrants[k] = append(orphanGrants[k], label)
+		orphanIDs[k.runnerID] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("read orphaned certificate grants: %w", err)
+	}
+	rows.Close()
 	if len(orphanIDs) == 0 {
 		return nil, nil // nothing anywhere is waiting to be re-pointed
 	}
@@ -252,12 +321,13 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 	// is AUTOINCREMENT, so descending id is "latest" without relying on
 	// timestamp formatting.
 	type snap struct {
-		s    placementSuggestion
-		tags string
+		s                  placementSuggestion
+		tags               string
+		localKeys, sources sql.NullString
 	}
 	byName := map[string][]snap{}
 	rows, err = q.QueryContext(ctx, `
-		SELECT name, id, runner_id, tags, last_client_ip, deregistered_at, deregistered_via
+		SELECT name, id, runner_id, tags, last_client_ip, deregistered_at, deregistered_via, local_keys, cert_source_addresses
 		  FROM runner_placement_history
 		 WHERE dismissed_at IS NULL
 		 ORDER BY id DESC`)
@@ -269,7 +339,7 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 		var sn snap
 		var prevIP sql.NullString
 		if err := rows.Scan(&name, &sn.s.HistoryID, &sn.s.PreviousRunnerID, &sn.tags,
-			&prevIP, &sn.s.DeregisteredAt, &sn.s.DeregisteredVia); err != nil {
+			&prevIP, &sn.s.DeregisteredAt, &sn.s.DeregisteredVia, &sn.localKeys, &sn.sources); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan placement history: %w", err)
 		}
@@ -320,11 +390,18 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 		for _, sn := range byName[name] {
 			scopes := orphan[orphanKey{sn.s.PreviousRunnerID, owner}]
 			keys := orphanKeys[orphanKey{sn.s.PreviousRunnerID, owner}]
-			if len(scopes) == 0 && len(keys) == 0 {
+			grants := orphanGrants[orphanKey{sn.s.PreviousRunnerID, owner}]
+			if len(scopes) == 0 && len(keys) == 0 && len(grants) == 0 {
 				continue
 			}
 			s := sn.s // copy: one snapshot may match several same-named runners
-			s.Scopes, s.Keys = scopes, keys
+			s.Scopes, s.Keys, s.Grants = scopes, keys, grants
+			if s.Grants == nil {
+				s.Grants = []string{}
+			}
+			s.CarriesLocalKeys = sn.localKeys.Valid
+			s.LocalKeys = carriedLocalKeys(sn.localKeys.String)
+			s.CertSourceAddresses = carriedSources(sn.sources.String)
 			if s.Scopes == nil {
 				s.Scopes = []string{}
 			}
@@ -347,9 +424,60 @@ func suggestionsFor(ctx context.Context, q queryer) (map[string]*placementSugges
 	return out, rows.Err()
 }
 
+// carriedLocalKeys reads a snapshot's "Allow keys kept on this runner":
+// nil for no setting.
+func carriedLocalKeys(v string) *bool {
+	if b, err := strconv.ParseBool(v); err == nil {
+		return &b
+	}
+	return nil
+}
+
+// carriedSources reads a snapshot's certificate source addresses.
+func carriedSources(v string) []string {
+	out := []string{}
+	_ = json.Unmarshal([]byte(v), &out)
+	return out
+}
+
 // queryer is the read seam shared by *sql.DB and *sql.Tx.
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// carryRunnerValues gives the accepting runner the previous one's "Allow keys
+// kept on this runner" and certificate source addresses (SC-24, SC-25), over
+// what a fresh enrolment wrote. A value the snapshot did not record (NULL: a
+// snapshot from before 2.5.8) leaves the runner's own, and an empty address
+// list never replaces one the runner has (the review of SC3b, finding 3). The
+// managed setting is rewritten through its own normalisation and its version
+// bumped, so the next poll delivers it.
+func carryRunnerValues(ctx context.Context, tx *sql.Tx, runnerID string, localKeys, sources sql.NullString) error {
+	if localKeys.Valid {
+		var managed sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT managed_settings FROM runners WHERE id = ?`, runnerID).Scan(&managed); err != nil {
+			return fmt.Errorf("read managed settings: %w", err)
+		}
+		ms, err := parseManagedSettings(managed.String)
+		if err != nil {
+			return fmt.Errorf("read managed settings: %w", err)
+		}
+		ms.LocalKeys = carriedLocalKeys(localKeys.String)
+		norm, err := validateAndNormalize(ms)
+		if err != nil {
+			return fmt.Errorf("carry managed settings: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE runners SET managed_settings = ?, settings_version = settings_version + 1 WHERE id = ?`,
+			nullStrOrNil(norm), runnerID); err != nil {
+			return fmt.Errorf("carry runner settings: %w", err)
+		}
+	}
+	if len(carriedSources(sources.String)) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE runners SET cert_source_addresses = ? WHERE id = ?`, sources.String, runnerID); err != nil {
+			return fmt.Errorf("carry runner settings: %w", err)
+		}
+	}
+	return nil
 }
 
 // ErrPlacementTags is returned when the union of current and restored tags
@@ -404,10 +532,10 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 	}
 
 	var tagsJSON, snapName, prevRunnerID string
-	var dismissed sql.NullString
+	var dismissed, snapLocalKeys, snapSources sql.NullString
 	if err := tx.QueryRowContext(ctx,
-		`SELECT tags, name, runner_id, dismissed_at FROM runner_placement_history WHERE id = ?`, historyID,
-	).Scan(&tagsJSON, &snapName, &prevRunnerID, &dismissed); err != nil {
+		`SELECT tags, name, runner_id, dismissed_at, local_keys, cert_source_addresses FROM runner_placement_history WHERE id = ?`, historyID,
+	).Scan(&tagsJSON, &snapName, &prevRunnerID, &dismissed, &snapLocalKeys, &snapSources); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrPlacementGone
 		}
@@ -473,7 +601,27 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 		return fmt.Errorf("read key assignments: %w", err)
 	}
 	rows.Close()
-	if len(restore) == 0 && len(restoreKeys) == 0 {
+	// 2.5.8 SC-9: the certificate grants of this runner's agency, the same way.
+	type certGrant struct{ scopeID, principal string }
+	var restoreGrants []certGrant
+	rows, err = tx.QueryContext(ctx, restorableGrantsSQL, prevRunnerID, runnerID)
+	if err != nil {
+		return fmt.Errorf("read certificate grants: %w", err)
+	}
+	for rows.Next() {
+		var g certGrant
+		if err := rows.Scan(&g.scopeID, &g.principal); err != nil {
+			rows.Close()
+			return fmt.Errorf("read certificate grants: %w", err)
+		}
+		restoreGrants = append(restoreGrants, g)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("read certificate grants: %w", err)
+	}
+	rows.Close()
+	if len(restore) == 0 && len(restoreKeys) == 0 && len(restoreGrants) == 0 {
 		return ErrPlacementGone // nothing of this runner's agency is left to restore
 	}
 
@@ -530,7 +678,29 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 		keyLabels = append(keyLabels, k.label)
 	}
 
+	// The certificate grants (SC-9), and what is carried with them: the
+	// previous runner's "Allow keys kept on this runner" (SC-24) and its
+	// source addresses (SC-25).
+	grantLabels := make([]string, 0, len(restoreGrants))
+	for _, g := range restoreGrants {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE OR IGNORE runner_cert_grants
+			   SET runner_id = ?, runner_name = ?, granted_by = ?, granted_at = ?
+			 WHERE runner_id = ? AND scope_id = ? AND principal = ?`, runnerID, curName, actor, ts, prevRunnerID, g.scopeID, g.principal); err != nil {
+			return fmt.Errorf("restore certificate grants: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runner_cert_grants WHERE runner_id = ? AND scope_id = ? AND principal = ?`,
+			prevRunnerID, g.scopeID, g.principal); err != nil {
+			return fmt.Errorf("restore certificate grants: %w", err)
+		}
+		grantLabels = append(grantLabels, g.principal)
+	}
+	if err := carryRunnerValues(ctx, tx, runnerID, snapLocalKeys, snapSources); err != nil {
+		return err
+	}
+
 	summary := "placement restored: scopes " + strings.Join(scopeNames, ", ") +
+		"; certificate grants for " + strings.Join(grantLabels, ", ") +
 		"; SSH keys " + strings.Join(keyLabels, ", ") +
 		" re-pointed from this runner's previous enrolment (tags: " + strings.Join(merged, ", ") + ")"
 	if err := auditlog.WriteActivity(ctx, tx, auditlog.ActivityParams{
@@ -590,14 +760,16 @@ func (s *Service) DismissPlacement(ctx context.Context, runnerID string, history
 	}
 	var restorable, held int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT (SELECT COUNT(*) FROM (`+restorableBindingsSQL+`)) + (SELECT COUNT(*) FROM (`+restorableKeysSQL+`))`,
+		`SELECT (SELECT COUNT(*) FROM (`+restorableBindingsSQL+`)) + (SELECT COUNT(*) FROM (`+restorableKeysSQL+`))
+		      + (SELECT COUNT(*) FROM (`+restorableGrantsSQL+`))`,
 		prevRunnerID, runnerID).Scan(&restorable); err != nil {
 		return err
 	}
 	// Held: the scope bindings and key assignments the previous id keeps, of
 	// every agency (RK-15 counts keys as SB counts scopes).
 	if err := tx.QueryRowContext(ctx,
-		`SELECT (SELECT COUNT(*) FROM scope_runners WHERE runner_id = ?1) + (SELECT COUNT(*) FROM runner_keys WHERE runner_id = ?1)`,
+		`SELECT (SELECT COUNT(*) FROM scope_runners WHERE runner_id = ?1) + (SELECT COUNT(*) FROM runner_keys WHERE runner_id = ?1)
+		      + (SELECT COUNT(*) FROM runner_cert_grants WHERE runner_id = ?1)`,
 		prevRunnerID).Scan(&held); err != nil {
 		return err
 	}

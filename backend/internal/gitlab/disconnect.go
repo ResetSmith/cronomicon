@@ -49,7 +49,7 @@ var ErrGlobalRepo = errors.New("the built-in agency's repository connection is n
 type ErrScopesBusy struct{ Scopes []string }
 
 func (e *ErrScopesBusy) Error() string {
-	return "the repository cannot be removed yet: " + strconv.Itoa(len(e.Scopes)) + " of its scopes are bound to runners and have runs " +
+	return "the repository cannot be removed yet: " + strconv.Itoa(len(e.Scopes)) + " of its scopes are bound to runners or log in with SSH certificates, and have runs " +
 		"queued or parked (" + strings.Join(e.Scopes, ", ") + "). Cancel that work or let it finish, then delete the agency"
 }
 
@@ -194,7 +194,8 @@ func (r *Registry) removeRepository(ctx context.Context, repoID, actor string) (
 }
 
 // busyScopes names the repository's scopes that a sync would hold back: bound
-// to runners, with work queued under their name (settings.BoundScopeBusySQL).
+// to runners or logging in with SSH certificates (2.5.8), with work queued
+// under their name (settings.BoundScopeBusySQL).
 func busyScopes(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }, repoID string) ([]string, error) {

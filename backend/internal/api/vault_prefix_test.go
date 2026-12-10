@@ -323,9 +323,9 @@ func TestVaultPrefixes_AreJudgedAsWrittenAndReplacedOnlyOnPurpose(t *testing.T) 
 func TestSM3_AMoveAcrossProvidersIsRefusedAtTheAPI(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
-	exec(`INSERT INTO agency_vaults (agency_id, provider, addr, role_id_enc, secret_id_enc, credential_enc, settings_json,
+	exec(`INSERT INTO agency_vaults (agency_id, provider, credential_enc, settings_json,
 	      created_by, created_at, last_modified_by, last_modified_at)
-	      VALUES ('ag:FIN', 'aws', '', '', '', 'x', '{"region":"eu-west-1"}', 't', 't', 't', 't')`)
+	      VALUES ('ag:FIN', 'aws', 'x', '{"region":"eu-west-1"}', 't', 't', 't', 't')`)
 	exec(`INSERT INTO secrets (id, key, source, vault_ref, owner_agency, created_by, created_at, last_modified_by, last_modified_at)
 	      VALUES ('s-tax', 'TAX_DB', 'vault', 'secret/data/tax/db#password', 'ag:TAX', 't', 't', 't', 't')`)
 	rec := gateReq(t, h, http.MethodPut, "/api/v1/secret-agencies", gRoot, asRepair(`[{"id":"s-tax","agencyIds":["ag:FIN"]}]`))
@@ -346,9 +346,9 @@ func TestSM3_AMoveAcrossProvidersIsRefusedAtTheAPI(t *testing.T) {
 func TestSM3_AnUnchangedOldReferenceIsNotJudgedAgain(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
-	exec(`INSERT INTO agency_vaults (agency_id, provider, addr, role_id_enc, secret_id_enc, credential_enc, settings_json,
+	exec(`INSERT INTO agency_vaults (agency_id, provider, credential_enc, settings_json,
 	      created_by, created_at, last_modified_by, last_modified_at)
-	      VALUES ('ag:TAX', 'hashicorp', 'https://v', '', '', 'x', '{"addr":"https://v"}', 't', 't', 't', 't')`)
+	      VALUES ('ag:TAX', 'hashicorp', 'x', '{"addr":"https://v"}', 't', 't', 't', 't')`)
 	exec(`INSERT INTO secrets (id, key, source, vault_ref, scope, owner_agency, created_by, created_at, last_modified_by, last_modified_at)
 	      VALUES ('s-old', 'OLD', 'vault', 'secret//data/old#v', 'tax-hosts', 'ag:TAX', 't', 't', 't', 't')`)
 	rec := gateReq(t, h, http.MethodPut, "/api/v1/env-secrets/s-old", gTaxAdmin,

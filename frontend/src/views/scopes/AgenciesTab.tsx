@@ -329,6 +329,7 @@ export function AgenciesTab({
               is deleted only when it is empty: what its repository supplied goes with it (it is all still in Git), and
               anything else it holds — definitions or calendars built in the app, scopes, secrets, keys, runners, host
               records, grants — keeps it, and is named.
+              {deleting.id && <AgencyCAsNote agencyId={deleting.id} />}
             </>
           }
           confirmLabel="Delete"
@@ -1314,5 +1315,36 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
         </>
       )}
     </div>
+  );
+}
+
+/** "Answers" row 26: an agency's delete takes its SSH CAs with it, named, so their lines come off the hosts first. */
+function AgencyCAsNote({ agencyId }: { agencyId: string }) {
+  const q = useGet<{ cas?: { fingerprint?: string; algorithm?: string; state?: string; issuer?: string; keyWipedAt?: string }[] }>(
+    () => (agencyId === GLOBAL_AGENCY ? Promise.resolve({ data: undefined }) : api.GET("/agencies/{agencyId}/ssh-ca", { params: { path: { agencyId } } })),
+    [agencyId],
+  );
+  if (agencyId === GLOBAL_AGENCY || q.loading) return null;
+  if (q.error) {
+    // Not read: said, never taken as "none" (the review of SC6, finding 9).
+    return (
+      <span style={{ display: "block", marginTop: 8, color: c.warning }}>
+        Its SSH certificate authorities could not be listed: check Settings → SSH certificates in the agency before deleting it.
+      </span>
+    );
+  }
+  const cas = (Array.isArray(q.data?.cas) ? q.data.cas : []).filter((ca) => !ca.keyWipedAt);
+  if (cas.length === 0) return null;
+  const builtin = cas.filter((ca) => ca.issuer !== "hashicorp");
+  const store = cas.filter((ca) => ca.issuer === "hashicorp");
+  const list = (xs: typeof cas) => xs.map((ca) => `${ca.algorithm} ${ca.fingerprint} (${ca.state})`).join(", ");
+  return (
+    <span style={{ display: "block", marginTop: 8, color: c.warning }}>
+      Its SSH certificate authorities go with it.
+      {builtin.length > 0 && <> The ones Cronomicon keeps are destroyed, and nobody holds them after: {list(builtin)}.</>}
+      {store.length > 0 && <> The ones in its Vault / OpenBao stay in the store, which Cronomicon stops using: {list(store)}.</>} Hosts
+      that trust them keep trusting them until their lines are removed: remove them first, with a setup run or your own
+      configuration management.
+    </span>
   );
 }

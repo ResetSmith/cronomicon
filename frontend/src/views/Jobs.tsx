@@ -1100,7 +1100,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // SB — which runners this job's scope is bound to. The job says nothing about
   // it (that was the runner-tag pin, retired): where it runs is the scope's fact,
   // shown here because "where will this run" is asked of the job.
-  const { bound: boundRunners } = useBoundRunners(j.scope);
+  const { bound: boundRunners, certificate: certScopeOfJob } = useBoundRunners(j.scope);
   // RX-16 — the whole edge list in one fetch; both directions are derived from
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
@@ -1154,7 +1154,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // executor to name beside it any more (2.3.0, LR-50) — a run is taken by
     // whichever runner may serve its scope. Always present, because "any runner
     // that serves the scope" is a real and useful answer, not a missing value.
-    { label: "Run on", value: <RunsOn bound={boundRunners} scope={j.scope} runType={j.type} />, present: true },
+    { label: "Run on", value: <RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />, present: true },
     { label: "Next run", value: j.status === "paused" ? "—" : fmtWhen(j.nextRunAt), present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
     // AR — a parked ad-hoc run someone scheduled from the Run dialog; distinct
     // from Next run (the standing-schedule projection). Cancel lives on
@@ -1669,6 +1669,21 @@ export function RunDialog({
   // Hosts come from the effective scope (the override, else the job's own scope).
   const effScope = scope || job.scope || "";
   const scopeHosts = scopes.find((s) => s.scope === effScope)?.hosts ?? [];
+  // 2.5.8 SC6d (SC-23; the review of SC3d, finding 9): a certificate scope's
+  // run logs in with a certificate for its login, never a key, and goes to an
+  // agent holding a grant for it. Terraform never logs in over SSH.
+  const effScopeRow = scopes.find((s) => s.scope === effScope);
+  const certScope = effScopeRow?.sshAuth === "certificate" && job.type !== "terraform";
+  const certLogins = effScopeRow?.certLogins ?? [];
+  useEffect(() => {
+    if (certScope) setSshCredential("");
+  }, [certScope]);
+  // A login typed on a key scope that no grant covers here would make the run
+  // wait for ever: not carried onto a certificate scope (the review of SC6, 6).
+  const certLoginsKey = certLogins.join("\u0000");
+  useEffect(() => {
+    if (certScope && sshUser && !certLoginsKey.split("\u0000").includes(sshUser)) setSshUser("");
+  }, [certScope, certLoginsKey, sshUser]);
   // RP-1 — the host subset is offered for every run type: the run carries it as
   // targetHosts, which becomes the connection list, the ansible --limit
   // (RunLimit) or the manifest target set. The per-type truth ("an agent on its
@@ -2020,14 +2035,21 @@ export function RunDialog({
   // The connect-as key counts too (the claim's own rule reads runs.ssh_credential),
   // but does not make the run an agent's: the local runner loads it itself,
   // when it is assigned it.
-  const connectAsKey = identityCapable ? sshCredential || jobDetail.sshCredential || "" : "";
-  const handedKeys = [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
+  // On a certificate scope no key is handed to the run (SC-23), so none is named.
+  const connectAsKey = identityCapable && !certScope ? sshCredential || jobDetail.sshCredential || "" : "";
+  const handedKeys = certScope ? [] : [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
   const mayBeHanded = handedKeys.length > 0 ? ` that may be handed ${handedKeys.join(", ")}` : "";
-  const runsOnWord = scopeBound
-    ? boundRunners.map((b) => b.name).join(", ") + (mayBeHanded ? ` (one${mayBeHanded})` : "")
-    : agentOnly
-      ? `an agent${mayBeHanded}`
-      : `any runner${mayBeHanded}`;
+  // 2.5.8 SC6f (the review of SC6, finding 5): the recap, the rail and the
+  // confirm state the certificate rule as the Method section does.
+  const runsOnWord = certScope
+    ? scopeBound
+      ? boundRunners.map((b) => b.name).join(", ") + " (one with a certificate grant for the scope)"
+      : "an agent with a certificate grant for the scope"
+    : scopeBound
+      ? boundRunners.map((b) => b.name).join(", ") + (mayBeHanded ? ` (one${mayBeHanded})` : "")
+      : agentOnly
+        ? `an agent${mayBeHanded}`
+        : `any runner${mayBeHanded}`;
   useEffect(() => {
     if (unresolvedRefs > 0) setVarsOpen(true);
   }, [unresolvedRefs]);
@@ -2855,7 +2877,16 @@ export function RunDialog({
       <FormField
         label="Runs on"
         helper={
-          scopeBound ? (
+          certScope ? (
+            <>
+              Scope <strong>{effScope}</strong> logs in with SSH certificates, so an agent that serves it, declares the
+              ssh-certificates feature and holds a certificate grant for it
+              {sshUser.trim() || jobDetail.sshUser ? <> for the login <strong>{sshUser.trim() || jobDetail.sshUser}</strong></> : null}{" "}
+              takes the run
+              {scopeBound ? <>, among the runners the scope is bound to</> : null}. The local runner does not. No SSH key is
+              handed to the run. While SSH certificates are off for the installation, the run waits.
+            </>
+          ) : scopeBound ? (
             <>
               Scope <strong>{scope}</strong> is bound to {boundRunners.length === 1 ? "this runner" : "these runners"}, so
               no other runner takes the run.
@@ -2899,8 +2930,10 @@ export function RunDialog({
         }
       >
         <div style={{ fontSize: c.fontSm, color: c.text }}>
-          {scopeBound ? (
-            <RunsOn bound={boundRunners} scope={scope} runType={job.type} />
+          {certScope && !scopeBound ? (
+            "Any agent with a certificate grant on this scope"
+          ) : scopeBound ? (
+            <RunsOn bound={boundRunners} scope={scope} runType={job.type} certificate={certScope} />
           ) : (
             `Any ${agentOnly ? "agent" : "runner"} that serves ${effScope ? "this scope" : jobAgency}${mayBeHanded}`
           )}
@@ -2910,7 +2943,45 @@ export function RunDialog({
       {/* CA — per-run "connect as" identity. Offered for the shell types and for
           ansible (RP-10: delivered as connection extra-vars, which beat the
           inventory); hidden for terraform, where the server 422s these fields. */}
-      {identityCapable && (
+      {identityCapable && certScope && (
+        <FormField
+          label="Connect as"
+          helperMode="engaged"
+          active
+          helper={
+            certLogins.length === 0 ? (
+              <>
+                No runner holds a certificate grant on scope <strong>{effScope}</strong> yet, so the run waits until one does
+                (Runners → the runner → SSH certificate grants).
+              </>
+            ) : (
+              <>
+                This run connects with a certificate signed for it, never a key. Only logins a runner's certificate grant
+                covers on this scope are offered
+                {jobDetail.sshUser && !certLogins.includes(jobDetail.sshUser) ? (
+                  <>; the job's own login, <strong>{jobDetail.sshUser}</strong>, is not one of them, so its run would wait</>
+                ) : null}
+                .
+              </>
+            )
+          }
+        >
+          <select
+            aria-label="Connect as login"
+            value={sshUser}
+            onChange={(e) => setSshUser(e.target.value)}
+            style={{ ...inputStyle(), fontFamily: c.mono }}
+          >
+            <option value="">{jobDetail.sshUser ? `${jobDetail.sshUser} (from job)` : job.type === "ansible" ? "Inventory default user" : "Per-host default user"}</option>
+            {certLogins.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </FormField>
+      )}
+      {identityCapable && !certScope && (
         <FormField
           label="Connect as"
           helperMode="engaged"

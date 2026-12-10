@@ -240,6 +240,11 @@ const (
 	FeatureStorageReport   = "storage-report"    // reports secretStorage (RK-10)
 	FeatureLocalKeysSwitch = "local-keys-switch" // honours PollSettingsValues.LocalKeys (RK-11)
 	FeatureTestConnection  = "test-connection"   // runs the test-connection op (RK-8)
+	// FeatureSSHCertificates (2.5.8 SC-12): the agent makes a per-run key,
+	// asks the server for its certificate and logs in with it. Asked for by
+	// the claim of a run whose scope logs in with certificates; protocol 15,
+	// no 16.
+	FeatureSSHCertificates = "ssh-certificates"
 	// FeatureVaultPasswordDelivery: passes ManifestResponse.VaultPasswords
 	// (RK-20). Declared, not asked for: every agent that polls 2.5.7 has it.
 	FeatureVaultPasswordDelivery = "vault-password-delivery"
@@ -468,10 +473,33 @@ type PollControl struct {
 // ConnectionTestMaterial is what an agent fetches for a connection test (15,
 // RK-8): the host to log in to, as a run's target is resolved, and the key to
 // log in with. Handed over once; the agent holds the key in memory only.
+//
+// A certificate test (2.5.8 SC-14, Auth "certificate") hands no key: Targets
+// are every host of the scope the agent is to try (a host behind a bastion,
+// or one that does not resolve, is not among them: the server answers for
+// it), Logins the logins to try on each, KeyType the per-run key to make. The
+// agent then asks POST …/connection-tests/{testId}/ssh-certificate for the
+// certificate (RunCertificateRequest, answered RunCertificateResponse with
+// purpose "test"), tries each host and login, and answers with Hosts, all
+// within AnswerWindowSeconds of the poll that told it. A key test's shape is
+// unchanged (Target and Key, Auth absent).
 type ConnectionTestMaterial struct {
-	TestID string         `json:"testId"`
-	Target ManifestTarget `json:"target"`
-	Key    ManifestKey    `json:"key"`
+	TestID              string           `json:"testId"`
+	Auth                string           `json:"auth,omitempty"`
+	Target              *ManifestTarget  `json:"target,omitempty"`
+	Key                 *ManifestKey     `json:"key,omitempty"`
+	Targets             []ManifestTarget `json:"targets,omitempty"`
+	Logins              []string         `json:"logins,omitempty"`
+	KeyType             string           `json:"keyType,omitempty"`
+	AnswerWindowSeconds int              `json:"answerWindowSeconds,omitempty"`
+}
+
+// ConnectionTestHostResult is one host and login of a certificate test.
+type ConnectionTestHostResult struct {
+	Host   string `json:"host"`
+	Login  string `json:"login"`
+	Result string `json:"result"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // The answers of a connection test (RK-8). TestTimedOut is also the server's,
@@ -485,10 +513,25 @@ const (
 )
 
 // ConnectionTestResult is an agent's answer to a connection test.
+//
+// A certificate test answers Hosts, one per host and login it was handed
+// (Result and Detail then say why none could be tried at all, or are empty);
+// the server works out the whole test's status. The logins to try are the
+// certificate's Principals, which may be fewer than the material's Logins (a
+// grant removed before the signature): the server answers the others itself,
+// and ignores an agent's answer for a pair it has answered.
 type ConnectionTestResult struct {
-	Result string `json:"result"`
-	Detail string `json:"detail,omitempty"`
+	Result string                     `json:"result,omitempty"`
+	Detail string                     `json:"detail,omitempty"`
+	Hosts  []ConnectionTestHostResult `json:"hosts,omitempty"`
 }
+
+// TestFailed is a certificate test's whole-batch status when any host or
+// login did not connect (the server's, never an agent's answer).
+const TestFailed = "failed"
+
+// TestAuthCertificate is ConnectionTestMaterial.Auth for a certificate test.
+const TestAuthCertificate = "certificate"
 
 // ConnectionTestTimeout is how long a connection test may take from the
 // agent hearing of it (the poll that hands it the id) to its answer (RK-8).
@@ -567,6 +610,23 @@ type ManifestResponse struct {
 	// carries either (it authenticates through its providers).
 	SSHUser   string `json:"sshUser,omitempty"`
 	SSHKeyRef string `json:"sshKeyRef,omitempty"`
+	// SSHAuth (2.5.8 SC-8) is "certificate" when the run's scope logs in with
+	// SSH certificates: every host the run reaches, from the manifest's
+	// targets or from the agent's own inventory, logs in with the run's
+	// certificate (the review of SC3d, finding 2: an agent on a local
+	// inventory has no targets to read it from). Absent is keys, as before.
+	SSHAuth string `json:"sshAuth,omitempty"`
+	// SSHKeyType (2.5.8 SC-13) is the per-run key the agent makes for a
+	// certificate run: ed25519, ecdsa-p256 or rsa-3072, following the CA that
+	// signs (the agency's active slot). Set with SSHAuth; the certificate
+	// route refuses a public key of another type (wrong_key_type).
+	SSHKeyType string `json:"sshKeyType,omitempty"`
+	// SetupRun (2.5.8 SC-19) is set on a scope's setup run. The agent pins
+	// Ansible's output to the default callback's JSON shape, uncoloured, at
+	// verbosity 0, over the agent host's ansible.cfg and environment: the
+	// server reads each host's findings from that shape (the review of SC5e,
+	// finding 4: a yaml callback left every reading unread).
+	SetupRun bool `json:"setupRun,omitempty"`
 	// AnsibleOptions carries the per-run advanced ansible flags (protocol v8).
 	// nil ⇒ the operator set none, which is the overwhelmingly common case and is
 	// byte-identical on the wire to a pre-v8 manifest. Values are flags, NAMES and
@@ -744,4 +804,41 @@ type ManifestTarget struct {
 	// ResolveErr is non-empty when a scope host could not be resolved to an
 	// ssh_hosts record — surfaced as a per-host failure, not a silent skip.
 	ResolveErr string `json:"resolveErr,omitempty"`
+	// Auth (2.5.8 SC-22 b) is "certificate" when the run's scope logs in with
+	// SSH certificates: the agent makes a per-run key and logs in with the
+	// certificate the server signs, and AuthKeyEnvVar is empty. Absent is a
+	// key, as before. Additive within protocol 15; asked for by the feature
+	// ssh-certificates, which the claim of such a run requires.
+	Auth string `json:"auth,omitempty"`
+}
+
+// RunCertificateRequest is an agent's request for its run's SSH certificate
+// (2.5.8 SC-10, POST /api/v1/runs/{traceId}/ssh-certificate): the per-run
+// public key, in the one-line authorized_keys form, of the type the manifest
+// named (SSHKeyType). Asking again while the run runs is a renewal.
+type RunCertificateRequest struct {
+	PublicKey string `json:"publicKey"`
+}
+
+// RunCertificateResponse is the certificate signed for the run.
+type RunCertificateResponse struct {
+	// Certificate is the one-line form ssh reads
+	// ("ssh-ed25519-cert-v01@openssh.com AAAA…").
+	Certificate string   `json:"certificate"`
+	KeyID       string   `json:"keyId"`
+	Serial      string   `json:"serial"` // decimal, as sshd logs it
+	Principals  []string `json:"principals"`
+	ValidAfter  string   `json:"validAfter"`  // RFC 3339
+	ValidBefore string   `json:"validBefore"` // RFC 3339
+	// Purpose is "run" for the run's first certificate, "renewal" after.
+	Purpose string `json:"purpose"`
+}
+
+// WrongKeyTypeResponse is the 422 wrong_key_type answer: the type the
+// signing CA wants (a CA of another type may have become active since the
+// manifest), so the agent makes a key of that type and asks again.
+type WrongKeyTypeResponse struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	KeyType string `json:"keyType"`
 }
