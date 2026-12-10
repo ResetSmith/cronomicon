@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 )
@@ -28,6 +32,48 @@ type executor struct {
 	// settings layers server-managed overrides (sandbox caps, checkout policy)
 	// onto cfg per run (Phase 4). Shared with the owning Agent.
 	settings *settingsStore
+	// askCert asks the server for a run's SSH certificate (2.5.8 SC-10). nil
+	// on an executor no Agent made (tests): a certificate run then fails.
+	askCert func(ctx context.Context, traceID string, pub ssh.PublicKey) (*signedCertificate, error)
+}
+
+// sshAuthCertificate is ManifestResponse.SSHAuth for a run whose scope logs in
+// with SSH certificates (2.5.8 SC-8).
+const sshAuthCertificate = "certificate"
+
+// needsCertificate: the run logs in over SSH with a certificate. Terraform
+// never logs in over SSH, and asks for none (the server refuses it one).
+func needsCertificate(m *runnerproto.ManifestResponse) bool {
+	return m.SSHAuth == sshAuthCertificate && m.RunType != "terraform"
+}
+
+// startCertificate obtains a certificate run's certificate and starts its
+// renewal; stop ends the renewal and waits for it. A certificate the server
+// would not sign ends the run with its refusal as the reason (SC-7: nothing
+// falls back to a key).
+func (e *executor) startCertificate(ctx context.Context, m *runnerproto.ManifestResponse, start time.Time,
+	emit func(string)) (rc *runCert, stop func(), reason string, err error) {
+	if e.askCert == nil {
+		return nil, nil, "", errors.New("this agent cannot ask for an SSH certificate")
+	}
+	rc, err = obtainCert(ctx, m.SSHKeyType, func(ctx context.Context, pub ssh.PublicKey) (*signedCertificate, error) {
+		return e.askCert(ctx, m.TraceID, pub)
+	})
+	if err != nil {
+		return nil, nil, certReason(err), err
+	}
+	c := rc.current()
+	emit(fmt.Sprintf("cronomicon: ssh: this run logs in with an SSH certificate and nothing else (%s key, key id %s, serial %s, logins %s, valid until %s)",
+		c.keyType, c.resp.KeyID, c.resp.Serial, strings.Join(c.cert.ValidPrincipals, ", "), c.resp.ValidBefore))
+	var needUntil time.Time
+	if m.TimeoutSeconds > 0 {
+		needUntil = start.Add(time.Duration(m.TimeoutSeconds) * time.Second)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { rc.renewLoop(rctx, needUntil, emit) })
+	var once sync.Once
+	return rc, func() { once.Do(func() { cancel(); wg.Wait() }) }, "", nil
 }
 
 // run executes the manifest under ctx (cancelled on kill), populating buf and
@@ -90,6 +136,22 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 		maps.Copy(m.Secrets, fileEnv)
 	}
 
+	// 2.5.8 SC-13: a certificate run's key and certificate, made and signed
+	// before anything connects, renewed while the run runs.
+	var rc *runCert
+	stopRenewal := func() {}
+	if needsCertificate(m) {
+		var why string
+		var cerr error
+		rc, stopRenewal, why, cerr = e.startCertificate(runCtx, m, start, emit)
+		if cerr != nil {
+			emit("cronomicon: ssh: this run logs in with an SSH certificate, and none was signed: " + cerr.Error())
+			buf.seal(makeEnvelope(-1, start, time.Now(), why))
+			return -1
+		}
+		defer stopRenewal() // idempotent: stopped below, before the log is sealed
+	}
+
 	var exitCode int
 	var reason string
 	if localRunTypes[m.RunType] {
@@ -104,7 +166,7 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 		// run may resolve.
 		cfg := e.settings.effectiveConfig(e.cfg)
 		cfg.KeyMap = mergeKeyMap(cfg.KeyMap, deliveredKeys)
-		exitCode, reason = runLocalToolchainReason(runCtx, m, cfg, emit)
+		exitCode, reason = runLocalToolchainReason(runCtx, m, cfg, rc, emit)
 	} else {
 		// SSH run-types (bash/perl/powershell/python) fan out to targets.
 		targets, err := e.resolveTargets(m)
@@ -122,6 +184,8 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 			// key-dir, no PEM from the agent's environment.
 			runner := e.ssh
 			switch {
+			case rc != nil:
+				runner = e.ssh.withCertificate(rc)
 			case !e.settings.localKeysAllowed():
 				runner = e.ssh.withoutLocalKeys(deliveredKeys)
 			case len(deliveredKeys) > 0:
@@ -133,6 +197,7 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 		}
 	}
 
+	stopRenewal()
 	if runCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 		emit(fmt.Sprintf("cronomicon: run timed out after %ds; process killed", m.TimeoutSeconds))
 		if exitCode == 0 {

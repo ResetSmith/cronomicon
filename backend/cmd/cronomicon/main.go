@@ -63,7 +63,7 @@ var errIdentityNotReady = errors.New("identity provider not ready")
 // tags); a release build still overrides all three via -ldflags. Kept in sync with
 // the top CHANGELOG.md entry.
 var (
-	version   = "2.5.7"
+	version   = "2.5.8"
 	commit    = "none"
 	buildDate = "unknown"
 )
@@ -178,7 +178,21 @@ func run() error {
 	// 2.5.2 GR: the schema version this start found. 0 is a database this start
 	// creates — a new installation, whose built-in agency is named "Administration"
 	// below — which a migration cannot tell from an existing empty one.
-	startVersion, _, _ := db.Status(pool)
+	startVersion, _, err := db.Status(pool)
+	if err != nil {
+		// Never read as "new": a new installation's steps turn things on
+		// (2.5.8 SC-18), which an upgraded one must not get.
+		return fmt.Errorf("read the schema version: %w", err)
+	}
+	if startVersion == 0 {
+		// The new-installation steps below run while this mark stands. It is
+		// written in the file's header BEFORE the migrations, so a start that
+		// dies during them, or before the steps finish, runs the steps at the
+		// next start (the review of SC3b, finding 4).
+		if err := db.MarkNewDatabase(pool); err != nil {
+			return fmt.Errorf("mark the new database: %w", err)
+		}
+	}
 	if err := db.Migrate(pool); err != nil {
 		return fmt.Errorf("migrate db: %w", err)
 	}
@@ -198,11 +212,23 @@ func run() error {
 	// existing one keeps its name until a global administrator renames it.
 	// After the masker (the rename is audited) and before the seed (whose runs
 	// carry the agency's name).
-	if startVersion == 0 {
+	newInstallation, err := db.NewDatabasePending(pool)
+	if err != nil {
+		return err
+	}
+	if newInstallation {
 		if err := settings.NameNewInstallationAgency(context.Background(), pool); err != nil {
 			return err
 		}
 		logger.Info("new installation: the built-in agency is named " + settings.NewInstallationAgencyName)
+		// 2.5.8 SC-18: certificates are on for a new installation (an upgraded
+		// one starts with them off).
+		if err := settings.EnableSSHCertificatesOnNewInstallation(context.Background(), pool); err != nil {
+			return err
+		}
+		if err := db.FinishNewDatabase(pool); err != nil {
+			return err
+		}
 	}
 
 	// The "why can't this run be claimed" explainers apply the claim query's
@@ -361,17 +387,9 @@ func run() error {
 				"bound", rep.Bound)
 		}
 	}
-	// 2.5.5 SM-3: each agency connection's two AppRole tokens become one sealed
-	// credential (migration 1720 cannot re-seal). After BindSeals, which has
-	// bound the old tokens; before the server takes requests.
-	if rep, serr := settings.RunStoreCredentialPass(ctx0, pool, cfg); serr != nil {
-		logger.Error("could not convert the agencies' secret store connections; they are read as before and the next start tries again", "error", serr)
-	} else if rep.Failed > 0 {
-		logger.Warn("some agencies' secret store connections could not be converted; they are read as before and the next start tries again",
-			"converted", rep.Converted, "failed", rep.Failed)
-	} else if rep.Converted > 0 {
-		logger.Info("agencies' secret store connections converted (2.5.5)", "count", rep.Converted)
-	}
+	// 2.5.5 SM-3's pass, which made each agency connection's two AppRole tokens
+	// one sealed credential, is gone with the columns (migration 1790, 2.5.8
+	// SC2): db.Migrate refused this database above if any row was left.
 	if err := seedBackupKeys(ctx0, pool, cfg.BackupRecipients, logger); err != nil {
 		return err
 	}
@@ -436,6 +454,7 @@ func run() error {
 			p.RunnerPlacementHistoryDays = ac.RetentionDays.RunnerPlacementHistory
 			p.HostKeyLedgerDays = ac.RetentionDays.HostKeyLedger
 			p.SecretUsesDays = ac.RetentionDays.SecretUses
+			p.CertIssuancesDays = ac.RetentionDays.CertIssuances
 			// Resolved per sweep too: the operator can re-point the log dir, and
 			// the reaper must sweep the tree that is actually being written to.
 			p.LogDir = settings.ResolveLogDir(ctx, pool)

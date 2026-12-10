@@ -43,7 +43,7 @@ func TestCollectReferenceBindingsFollowsRunJobIdentity(t *testing.T) {
 		t.Fatalf("seed run: %v", err)
 	}
 
-	bindings, err := svc.collectReferenceBindings(ctx, traceID, "twin", "cronomicon", "")
+	bindings, err := svc.collectReferenceBindings(ctx, traceID, "twin", "cronomicon", "", false)
 	if err != nil {
 		t.Fatalf("collectReferenceBindings: %v", err)
 	}

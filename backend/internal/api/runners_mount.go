@@ -137,6 +137,13 @@ func (s *Server) requireRunnerOwner(w http.ResponseWriter, r *http.Request, id a
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}
+	return s.requireRunnerOwnedBy(w, r, id, owner)
+}
+
+// requireRunnerOwnedBy is requireRunnerOwner's judgement of an owner the
+// caller has already read: for a handler that holds the write to that owner
+// (the review of 2.5.8, item 13).
+func (s *Server) requireRunnerOwnedBy(w http.ResponseWriter, r *http.Request, id auth.Identity, owner string) bool {
 	if id.CanAgency(auth.PermConfigureApp, owner) {
 		return true
 	}
@@ -560,6 +567,9 @@ func (s *Server) mountRunners(mux *http.ServeMux) {
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestMaterial)))
 	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/result",
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestResult)))
+	// 2.5.8 SC-14: a certificate test's per-run key, signed once.
+	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/ssh-certificate",
+		s.auth.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestCertificate)))
 
 	// ── Runner: id-preserving re-declare (protocol v4) ────────────────────
 	// Authenticated by the runner's own crn_run_* key (never a registration
@@ -592,6 +602,10 @@ func (s *Server) mountRunners(mux *http.ServeMux) {
 	// Fetched after claim. Authorized by run ownership inside the handler (R1.4).
 	mux.Handle("GET /api/v1/runs/{traceId}/manifest",
 		s.auth.RequireRunner(http.HandlerFunc(svc.HandleGetManifest)))
+	// ── Runner: its run's SSH certificate (2.5.8 SC-10) ───────────────────
+	// Run ownership and the runner's grants are judged inside the handler.
+	mux.Handle("POST /api/v1/runs/{traceId}/ssh-certificate",
+		s.auth.RequireRunner(http.HandlerFunc(svc.HandleRunCertificate)))
 
 	// ── Log ingest (runner) + Log read (operator) ─────────────────────────
 	// POST = runner bearer (T6 chunked ingest); GET = operator session (S7 redacted read).
@@ -972,8 +986,15 @@ func (s *Server) handleSetLocalRunner(w http.ResponseWriter, r *http.Request) {
 		// on a context that ends when the response is written.
 		if err := s.sshExec.Apply(context.WithoutCancel(r.Context())); err != nil {
 			s.log.Error("local runner: the setting was saved and the engine could not apply it", "error", err)
+			if errors.Is(err, sshexec.ErrStoppedStatusUnwritten) {
+				httpx.Fail(w, http.StatusInternalServerError, "apply_failed",
+					"the setting was saved and the local runner has stopped claiming runs (runs it is running finish), "+
+						"but its status could not be written ("+err.Error()+"): Runners may show it online for up to a minute")
+				return
+			}
 			httpx.Fail(w, http.StatusInternalServerError, "apply_failed",
-				"the setting was saved, but the running server could not apply it; it takes effect at the next restart")
+				"the setting was saved, but the running server could not apply it ("+err.Error()+"): "+
+					"it takes effect at the next restart; read the local runner's status on Runners for what it is doing now")
 			return
 		}
 		if fresh, ferr := settings.GetLocalRunner(r.Context(), s.db, s.cfg.LocalRunnerForbid); ferr == nil {

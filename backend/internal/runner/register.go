@@ -597,13 +597,18 @@ func (s *Service) HandleRegisterRunner(w http.ResponseWriter, r *http.Request) {
 		owner = agencyid.Global
 	}
 
-	// Insert runners row.
+	// Insert runners row. 2.5.8 SC-24 (question 230): a runner row a
+	// registration creates refuses keys kept on the runner until its owner
+	// allows them ("Allow keys kept on this runner" off, at settings version 1
+	// so its first poll delivers it). A row that exists keeps what it has, and
+	// a redeclare never writes it; Restore placement carries the previous
+	// runner's value to a re-enrolled one.
 	if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO runners(id, name, status, os, capabilities, load,
 		                    max_concurrent, version, inventory, toolchains, protocol_version, config_digest,
 		                    registered_at, created_at, registration_token_id, owner_agency, last_client_ip,
-		                    secret_storage, features)
-		VALUES (?, ?, 'online', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                    secret_storage, features, managed_settings, settings_version)
+		VALUES (?, ?, 'online', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{"localKeys":false}', 1)`,
 		runnerID, req.Name, req.OS, string(capsJSON),
 		req.MaxConcurrent, req.Version, req.Inventory, toolchainsVal, req.ProtocolVersion, configDigest, ts, ts, regTokID, owner,
 		// DR-Q7: the one signal a re-registering agent cannot freely assert.
@@ -747,6 +752,15 @@ func (s *Service) HandleDeregisterRunner(w http.ResponseWriter, r *http.Request)
 	ended, err := s.endLostRuns(r.Context(), tx, name, lost)
 	if err != nil {
 		s.log.Error("end a deregistered runner's runs", "runner_id", runnerID, "error", err)
+		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
+		return
+	}
+
+	// 2.5.8 SC-15: every unexpired certificate issued to the runner is
+	// revoked, on every scope, with the deregistering actor, in the same
+	// transaction as the delete.
+	if _, err := settings.StampRunnerCertificatesRevoked(r.Context(), tx, runnerID, sessionActor(r)); err != nil {
+		s.log.Error("revoke a deregistered runner's certificates", "runner_id", runnerID, "error", err)
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
 	}

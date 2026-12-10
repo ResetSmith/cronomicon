@@ -102,6 +102,9 @@ func (s *Server) prepareAgencyVault(w http.ResponseWriter, r *http.Request, agen
 	rt, err := settings.PrepareAgencyVault(r.Context(), s.db, s.cfg, agency, in.AgencyVaultInput)
 	if err != nil {
 		switch {
+		case errors.Is(err, settings.ErrStoreSignsSSHCertificates):
+			httpx.Fail(w, http.StatusConflict, "vault_in_use", err.Error()+
+				": move its SSH certificates to another issuer before changing the kind of store")
 		case errors.Is(err, settings.ErrStoreProviderInUse):
 			httpx.Fail(w, http.StatusConflict, "vault_in_use", err.Error()+
 				": change them to stored values or references in the new store, or delete them, before changing the kind of store")
@@ -266,6 +269,9 @@ func (s *Server) handleDeleteAgencyVault(w http.ResponseWriter, r *http.Request)
 	switch {
 	case errors.Is(err, settings.ErrAgencyVaultInUse):
 		httpx.Fail(w, http.StatusConflict, "vault_in_use", err.Error()+": move them out of Vault, or delete them, first")
+		return
+	case errors.Is(err, settings.ErrStoreSignsSSHCertificates):
+		httpx.Fail(w, http.StatusConflict, "vault_in_use", err.Error()+": move its SSH certificates to another issuer first")
 		return
 	case err != nil:
 		httpx.Fail500(w, s.log, "db_error", err)

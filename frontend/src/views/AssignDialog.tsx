@@ -99,7 +99,7 @@ export function AssignDialog({
     () =>
       rows<Scope>(scopesQ.data)
         .filter((s) => s.agencies?.length === 1 && s.agencies[0].id === target)
-        .map((s) => s.name ?? s.scope ?? "")
+        .map((s) => s.scope ?? "")
         .filter(Boolean)
         .sort(),
     [scopesQ.data, target],

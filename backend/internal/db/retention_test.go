@@ -917,3 +917,41 @@ func TestSweepKeepsHostKeysInForce(t *testing.T) {
 		t.Errorf("a zero window pruned rows: %d left, want 4", n)
 	}
 }
+
+// 2.5.8 SC-11 (the review of SC3a, finding 3): the issuance ledger is pruned
+// by age and never a certificate that has not expired, whatever its age: a
+// revoke acts on its row.
+func TestRetentionKeepsUnexpiredCertificates(t *testing.T) {
+	pool := migratedPool(t)
+	seed := func(id, at, validBefore string) {
+		t.Helper()
+		if _, err := pool.Exec(`
+			INSERT INTO ssh_cert_issuances (id, at, agency_id, issuer, slot, ca_fingerprint, serial, key_id, public_key,
+			       principals, valid_after, valid_before, purpose)
+			VALUES (?, ?, 'ag', 'builtin', 'active', 'SHA256:x', '1', 'k', 'ssh-ed25519 AAAA', '["deploy"]', ?, ?, 'run')`,
+			id, at, at, validBefore); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	seed("old-expired", "2020-01-01T00:00:00Z", "2020-01-01T01:00:00Z")
+	seed("old-unexpired", "2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z")
+	seed("recent-expired", nowUTC().Add(-time.Hour).Format(time.RFC3339), nowUTC().Add(-time.Minute).Format(time.RFC3339))
+	if err := runSweep(context.Background(), pool,
+		RetentionPolicy{CertIssuancesDays: 30, BackupDir: t.TempDir()}, testLogger()); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	rows, err := pool.Query(`SELECT id FROM ssh_cert_issuances ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var left []string
+	for rows.Next() {
+		var id string
+		_ = rows.Scan(&id)
+		left = append(left, id)
+	}
+	if strings.Join(left, ",") != "old-unexpired,recent-expired" {
+		t.Errorf("left after the sweep: %v, want old-unexpired and recent-expired", left)
+	}
+}

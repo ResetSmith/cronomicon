@@ -1493,3 +1493,86 @@ describe("RunDialog — the job's own calendars (2.5.3 CA-32)", () => {
     expect(q.queryByTestId("today-forbidden")).toBeNull();
   });
 });
+
+// 2.5.8 SC6d (SC-23; the review of SC3d, finding 9): on a certificate scope
+// the dialog offers only the logins a runner's grant covers there, no key, and
+// says who takes the run.
+describe("RunDialog — a certificate scope", () => {
+  const scopes = [
+    { id: "s1", scope: "Prod", hosts: ["web-1"], sshAuth: "certificate", certLogins: ["deploy", "ops"] },
+    { id: "s2", scope: "Empty", hosts: ["web-2"], sshAuth: "certificate", certLogins: [] },
+  ] as unknown as ComponentProps<typeof RunDialog>["scopes"];
+
+  const renderFor = (job: Job) => {
+    const onRun = vi.fn<OnRun>(async () => ({ ok: true }));
+    const { container } = render(
+      <RunDialog job={job} scopes={scopes} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
+    );
+    const q = within(container);
+    const runBtn = () => {
+      const buttons = q.getAllByRole("button");
+      return buttons[buttons.length - 1] as HTMLButtonElement;
+    };
+    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    return { onRun, q, runBtn };
+  };
+  const job = (scope: string) =>
+    ({ id: 2, name: "site-playbook", type: "ansible", scope, executor: "runner", prompts: [] }) as unknown as Job;
+
+  it("offers the granted logins and no key, and sends the login alone", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    knownKeys = ["prod-key"];
+    const { onRun, q, runBtn } = renderFor(job("Prod"));
+    const select = q.getByLabelText("Connect as login") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["", "deploy", "ops"]);
+    expect(q.queryByText("prod-key")).toBeNull();
+    expect(q.getByText(/declares the\s+ssh-certificates feature and holds a certificate grant for it/)).toBeTruthy();
+    expect(q.getByText("Any agent with a certificate grant on this scope")).toBeTruthy();
+    fireEvent.change(select, { target: { value: "ops" } });
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    expect(onRun.mock.calls[0][7]).toEqual({ sshUser: "ops", sshCredential: undefined });
+  });
+
+  // The review of SC6, finding 5: the recap states the certificate rule too,
+  // and names no key to be handed.
+  it("states the certificate rule in the recap, naming no key", () => {
+    const { q } = renderFor(job("Prod"));
+    expect(q.getAllByText(/an agent with a certificate grant for the scope/).length).toBeGreaterThan(0);
+    expect(q.queryByText(/may be handed/)).toBeNull();
+  });
+
+  // Finding 6: a login typed on a key scope is not carried onto a
+  // certificate scope whose grants do not cover it.
+  it("drops a typed login that no grant covers when the scope becomes a certificate scope", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    const withKeyScope = [
+      ...(scopes as unknown as object[]),
+      { id: "s3", scope: "Keys", hosts: ["k-1"], sshAuth: "key" },
+    ] as unknown as ComponentProps<typeof RunDialog>["scopes"];
+    const onRun = vi.fn<OnRun>(async () => ({ ok: true }));
+    const { container } = render(
+      <RunDialog job={job("Keys")} scopes={withKeyScope} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
+    );
+    const q = within(container);
+    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.change(q.getByPlaceholderText("Inventory default user"), { target: { value: "root" } });
+    const scopeSelect = q
+      .getAllByRole("combobox")
+      .find((el) => [...(el as HTMLSelectElement).options].some((o) => o.value === "Prod")) as HTMLSelectElement;
+    fireEvent.change(scopeSelect, { target: { value: "Prod" } });
+    const buttons = () => q.getAllByRole("button");
+    fireEvent.click(buttons()[buttons().length - 1]);
+    fireEvent.click(buttons()[buttons().length - 1]);
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    expect(onRun.mock.calls[0][7]).toBeUndefined();
+  });
+
+  it("says a run waits where no runner holds a grant", () => {
+    const { q } = renderFor(job("Empty"));
+    expect(q.getByText(/No runner holds a certificate grant on scope/)).toBeTruthy();
+  });
+});

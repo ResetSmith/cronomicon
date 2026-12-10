@@ -13,6 +13,144 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.5.8] - 2026-12-08
+
+### Upgrading
+
+**Run `cronomicon preflight` with the new image first.** 2.5.8 removes the
+columns an agency's secret store connection was held in before 2.5.5. If
+any connection is still held only there (2.5.5's start converts them, and an
+installation that went straight from 2.5.4 or earlier to 2.5.8 never ran it),
+**2.5.8 refuses to start and changes nothing**: start 2.5.6 or 2.5.7 on the
+database once first, whose log names any connection it could not convert.
+`preflight` reports this ahead and exits with status **4**. Migrations
+**1780** to **1860** (schema v1860).
+
+**SSH certificates are off on an upgraded installation** (Settings →
+General, *SSH certificates*; on for a new one). Nothing changes until a global
+administrator turns them on, an agency makes a certificate authority, and a
+scope is switched. Runs of key scopes are as before.
+
+**The runner protocol stays 15.** A 2.5.7 agent keeps working on key scopes.
+Certificate runs and certificate connection tests need a 2.5.8 agent, which
+declares the `ssh-certificates` feature. A 2.5.7 agent may take a setup run
+that logs in with a key, but it does not pin Ansible's output, so where the
+host's Ansible configuration changes the output format its results are not
+read. Upgrade the agents that serve scopes you will move.
+
+**No setting stops an Ansible or Terraform run's `ssh` offering the agent
+account's own default keys in `~/.ssh`.** With that limit, **a runner enrolled
+from 2.5.8 on starts with *Allow keys kept on this runner* off** (question
+230): it uses no other key kept on it until an administrator allows kept keys
+in its settings. Existing runners keep their setting, and Restore placement
+carries the previous runner's to a re-enrolled one.
+
+**Bastions are announced as going in 2.6.0.** The notice `bastion_in_use`
+lists them, and `preflight` counts them; a scope with a host behind one cannot
+move to certificates. The administrator manual's *Upgrading to 2.5.8* has the
+steps.
+
+**Going back to 2.5.7** is lossy: a Cronomicon-managed CA's private key goes
+with its row (hosts that trust it then trust a CA nobody holds: remove its
+line first), and so do the issuers, the certificate ledger, grants and source
+addresses, scopes' choice of certificates, certificate tests, which runs
+were setup runs (the run rows stay), break-glass keys, readiness, readings and
+retired keys. Take the CAs' lines off the hosts, or keep
+the scopes on keys, before going back.
+
+### Added
+
+- **SSH certificates.** A scope may log in with certificates instead of keys
+  (`PUT /scopes/{scopeId}/ssh-auth`): each run's agent makes a key for that
+  run alone, of the type the agency's CA signs, and the agency's issuer signs
+  it for the run's login, its length (renewed while it lasts), its key id
+  (`crn:<trace>:<runner>:<job>`) and, where the runner names them, its source
+  addresses. No SSH key is handed to a certificate scope's runs, whatever
+  binds one. The local runner takes none of them.
+- **An issuer per agency.** Settings → **SSH certificates**: a CA Cronomicon
+  keeps (ed25519, ECDSA P-256 for hosts in FIPS mode and old targets, or RSA
+  for a policy that requires it), sealed under the KEK, never shown or
+  exported, made with a custody acknowledgement while backups are not
+  encrypted; or the agency's own Vault / OpenBao SSH engine, saved only after
+  **Test signing** passes, with every refusal said in words with its fix. The
+  server checks what any issuer returns: principals, validity, options,
+  extensions, the signature algorithm and the signing CA.
+- **The maximum validity** (5 minutes to 24 hours, one hour by default),
+  **rotation** (a next CA beside the active one, both published, tested,
+  then the switch; Return within 30 days; Drop), and the **emergency
+  retirement** of a CA believed compromised: wiped at once, its unexpired
+  certificates revoked. Removing its line from the hosts is a separate step:
+  **Remove retired CAs from the hosts** on each scope's panel, which names the
+  hosts that still trust a retired CA (Retire does not remove it). Its
+  confirmation names the certificate scopes it cuts off and says what to do by
+  how the CA leaked. A next CA is a standby only when it is held outside
+  Cronomicon.
+- **The files the hosts read**: the trusted CA file (active, next, then
+  retired ones not yet wiped, every ed25519 line last) and the revoked keys
+  file (`GET /agencies/{agencyId}/ssh-ca/trusted-user-ca-keys`,
+  `…/revoked-keys`).
+- **Grants.** A runner may be certified only for the logins it is granted, on
+  one scope of its agency or on every scope (`/runners/{id}/cert-grants`).
+  Removing a grant is the revoke: the runner's unexpired certificates it
+  covered are stamped revoked. **Source addresses** per runner
+  (`/runners/{id}/cert-source-addresses`). Restore placement and Replace this
+  runner carry both.
+- **The certificate ledger**: every certificate signed, for which run,
+  renewal or test, runner, login and window, and whether it was revoked
+  (audit export type `sshCertificates`; the retention knob *SSH Certificate
+  Records*, which never prunes an unexpired one). A run's detail in History
+  shows the certificates it was issued.
+- **Setting the hosts up.** The published playbook
+  `/ssh-certificates-setup.yml` puts the agency's CA lines and revoked keys on
+  a host, sets `sshd`'s options (in `sshd_config` itself where it reads no
+  `sshd_config.d`), checks them with `sshd -t` and reloads, under a lock, with
+  atomic writes, owning only its own agency's lines. From a scope's panel on
+  Scopes it runs as a **setup run** (a run with no job, on an agent of the
+  agency): *Prepare hosts*, *Prepare new hosts*, *Publish the next CA*,
+  *Install the break-glass key* and **Retire the static key**, which removes
+  the ticked keys' lines from every file `sshd` reads for each login and reads
+  them back ("retired as far as the files show"), then revokes each key
+  unless a job or host record of another scope, or any bastion, still uses it,
+  or a host did not read it gone. A scope is not switched between keys and
+  certificates while it has a setup run waiting or running (`409
+  setup_run_busy`). A setup run's gate refusals use the codes a job's Run
+  answers (`suppressed_by_calendar`, `concurrency_cap`, `run_refused`). That is route A; route B is the agency's own
+  configuration management, and route C its baked images, which need only the
+  published files and the playbook. The playbook's helper runs on Python 3.6,
+  but the Ansible running it must support the host's Python: **the fat
+  image's ansible-core 2.21 does not drive a RHEL 8 host whose only Python is
+  3.6**. Install a newer Python on the host (`dnf install python3.12`, which
+  interpreter discovery finds), or set the scope up from an agent installed on
+  a host with an ansible-core of 2.16 or older (RHEL 8.10's AppStream has 2.16).
+- **Readiness.** A scope's hosts are each tested with a certificate (the
+  connection test, now per host and login) and the switch is offered once all
+  are ready for the active CA; FIPS mode, the break-glass key's presence,
+  Retire's read-back, a retired key found back and what the setup noted (a
+  binary KRL, a refused directory) are kept per host.
+- **The break-glass key**: the public half of a key the agency keeps offline,
+  installed by Prepare hosts and never removed by Retire.
+- **The installation's switch** `sshCertificatesEnabled` is also its stop for
+  signing: off, nothing is signed for anyone to use and certificate runs wait,
+  saying why. A scope's setup run that logs in with a certificate is refused
+  when started while it is off (`409 ssh_certificates_off`), and turning it
+  off cancels those still waiting (the save says how many); Prepare new hosts,
+  which logs in with a key, is not stopped. Certificates already signed last
+  until they expire.
+- **Notices:** `agency_ssh_issuer_failing`, `ssh_ca_in_plain_backups`,
+  `cert_source_address_unset`, `key_binding_unused`, `bastion_in_use`,
+  `retired_key_present`, `revoked_keys_not_applied`.
+- **The Run dialog** on a certificate scope offers only the logins a grant
+  covers as *Connect as*, and no key; *Runs on* states the rule.
+
+### Changed
+
+- **The columns an agency's secret store connection was held in before 2.5.5
+  are dropped** (migration 1790), behind the start's guard above.
+- A registration from 2.5.8 on writes *Allow keys kept on this runner* off on
+  the new runner row (question 230).
+- `CRONOMICON_SECRETS_INJECTION_ENABLED` does not stop certificates (no
+  secret leaves the server); `sshCertificatesEnabled` does.
+
 ## [2.5.7] - 2026-12-03
 
 ### Upgrading

@@ -79,6 +79,11 @@ type RetentionDays struct {
 	// default, deliberately its own and not the runs window: an agency reviews
 	// who used a secret long after the runs themselves are pruned.
 	SecretUses int `json:"secretUses"`
+	// CertIssuances bounds the SSH certificate issuance ledger (2.5.8 SC-11):
+	// the fourteenth knob. A year by default, as secretUses: it is the same
+	// kind of record. A certificate that has not expired is never pruned,
+	// whatever this says: a revoke acts on its row.
+	CertIssuances int `json:"certIssuances"`
 }
 
 const auditComplianceKey = "auditCompliance"
@@ -102,6 +107,8 @@ func defaultAuditCompliance() AuditCompliance {
 			HostKeyLedger: 365,
 			// Its own year — see the field comment.
 			SecretUses: 365,
+			// As secretUses — see the field comment.
+			CertIssuances: 365,
 		},
 	}
 }
@@ -143,6 +150,7 @@ func (a AuditCompliance) validate() error {
 		{"retentionDays.archivedLogFiles", a.RetentionDays.ArchivedLogFiles},
 		{"retentionDays.hostKeyLedger", a.RetentionDays.HostKeyLedger},
 		{"retentionDays.secretUses", a.RetentionDays.SecretUses},
+		{"retentionDays.certIssuances", a.RetentionDays.CertIssuances},
 	} {
 		if f.days < 0 {
 			return &ValidationError{Field: f.field, Message: f.field + " must be 0 (keep forever) or a positive number of days"}

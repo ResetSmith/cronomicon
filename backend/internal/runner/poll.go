@@ -595,10 +595,11 @@ type ClaimRequest struct {
 
 // claimStatementArgs is the claim statement's parameters in their order: the runner
 // (id, name stamp), the start time, the caps (run type, requires), the runner
-// (agency, binding), the injection and local flags, the runner once per
+// (agency, binding), the injection and local flags, the local flag and the
+// runner again (an off local runner claims nothing), the runner once per
 // occurrence in the delivery rule, and the installation's cap.
 func claimStatementArgs(runnerID, ts, caps string, injectFlag, localFlag, deliveryIDs int, capMax any) []any {
-	args := []any{runnerID, runnerID, ts, caps, caps, runnerID, runnerID, injectFlag, localFlag}
+	args := []any{runnerID, runnerID, ts, caps, caps, runnerID, runnerID, injectFlag, localFlag, localFlag, runnerID}
 	for range deliveryIDs {
 		args = append(args, runnerID)
 	}
@@ -839,6 +840,12 @@ func claimSQLText(disarmed bool) string {
 			  AND (? = 1 OR NOT ` + execspec.RunDeliversMaterialSQL("runs") + `)
 			  -- LR-47: the local runner does not take a run that binds an SSH key
 			  AND (? = 0 OR NOT ` + execspec.RunBindsKeySQL("runs") + `)
+			  -- The local runner turned off claims nothing, decided in this
+			  -- statement: Apply marks its row offline before it returns, so a
+			  -- run queued after that is never taken by a claim that began
+			  -- before the switch (the loop's own check is before the claim; a
+			  -- race found in 2.5.8 by TestApplyStartsAndStopsTheClaimLoop).
+			  AND (? = 0 OR EXISTS (SELECT 1 FROM runners lr WHERE lr.id = ? AND lr.status <> 'offline'))
 			  -- 2.5.7 RK-6, RK-10: the delivery rule — every restricted key the
 			  -- run names is assigned to this runner, and its files go to
 			  -- memory-backed storage when its agency refuses disk. Binds the

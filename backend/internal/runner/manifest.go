@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -51,16 +52,16 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// Look up the run. 404 if absent.
 	var jobName, runType, status, executor string
 	var scope, targetHost, envJSON, runnerID, jobSource, overrideJSON sql.NullString
-	var checkoutSHA, checkoutEntry, requiresJSON, scriptRef, triggeredBy, sshUser, sshCred, jobUID, checkoutRepo sql.NullString
+	var checkoutSHA, checkoutEntry, requiresJSON, scriptRef, triggeredBy, sshUser, sshCred, jobUID, checkoutRepo, setupAction sql.NullString
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT job_name, run_type, status, executor,
 		       scope, target_host, env_json, runner_id, job_source, override_json,
 		       checkout_sha, checkout_entry, requires_json, script_ref, triggered_by,
-		       ssh_user, ssh_credential, job_uid, checkout_repo
+		       ssh_user, ssh_credential, job_uid, checkout_repo, setup_action
 		FROM runs WHERE id = ?`, traceID).
 		Scan(&jobName, &runType, &status, &executor,
 			&scope, &targetHost, &envJSON, &runnerID, &jobSource, &overrideJSON,
-			&checkoutSHA, &checkoutEntry, &requiresJSON, &scriptRef, &triggeredBy, &sshUser, &sshCred, &jobUID, &checkoutRepo)
+			&checkoutSHA, &checkoutEntry, &requiresJSON, &scriptRef, &triggeredBy, &sshUser, &sshCred, &jobUID, &checkoutRepo, &setupAction)
 	if err != nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "run not found")
 		return
@@ -110,10 +111,24 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// at the commit, repository and entry the run was pinned to when it was
 	// queued. What a later sync did to the entry file does not reach a run
 	// that is already pinned (present defect 23).
-	interp, body, err := execspec.ResolveCommand(
-		r.Context(), s.db, gitlab.CloneDirFor,
-		execspec.JobRef{UID: jobUID.String, Name: jobName, Source: jobSource.String},
-		execspec.Pin{Repo: checkoutRepo.String, SHA: checkoutSHA.String, Entry: checkoutEntry.String}, runType)
+	var interp []string
+	var body string
+	if setupAction.Valid {
+		// 2.5.8 SC-19: a setup run runs the setup playbook, its input read now
+		// (the CA lines, the break-glass key and the retired keys as they are
+		// at the handover), never a job's body.
+		body, err = s.setupPlaybookFor(r.Context(), traceID, setupAction.String, scope.String, sshUser.String, overrideJSON.String)
+		if err != nil {
+			s.log.Error("manifest: the setup playbook", "trace_id", traceID, "error", err)
+			httpx.Fail(w, http.StatusInternalServerError, "internal", "the setup playbook could not be prepared")
+			return
+		}
+	} else {
+		interp, body, err = execspec.ResolveCommand(
+			r.Context(), s.db, gitlab.CloneDirFor,
+			execspec.JobRef{UID: jobUID.String, Name: jobName, Source: jobSource.String},
+			execspec.Pin{Repo: checkoutRepo.String, SHA: checkoutSHA.String, Entry: checkoutEntry.String}, runType)
+	}
 	if err != nil {
 		// Two refusals that are the run's and not the server's, each with its
 		// reason: the agent ends the run failed with the answer in its log.
@@ -235,6 +250,24 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", aerr)
 		return
 	}
+	// 2.5.8 SC-8, SC-23: read ONCE per manifest and used throughout (the
+	// targets, the identity override, the references), so one manifest cannot
+	// say both (the review of SC3d, finding 4).
+	certScope, cerr := execspec.RunScopeIsCertificate(r.Context(), s.db, traceID)
+	if cerr != nil {
+		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	}
+	// SC-13: the per-run key's type, the active CA's. An agency with no
+	// issuer leaves it empty: the certificate route then says why.
+	certKeyType := ""
+	if certScope {
+		if t, kerr := settings.SSHPerRunKeyType(r.Context(), s.db, scopeOwner, "active"); kerr == nil {
+			certKeyType = t
+		} else if !errors.Is(kerr, settings.ErrNoSSHIssuer) {
+			s.log.Error("manifest: the CA's per-run key type", "trace_id", traceID, "error", kerr)
+		}
+	}
 	if inventoryMode == "cronomicon" {
 		// F2 host subset + M3 group expansion (override_json.hosts/groups): enforced
 		// here for cronomicon-inventory runners since the server resolves their targets.
@@ -269,9 +302,11 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		//                beat per host — the silent half-application RP-Q1 rejected.
 		//   terraform  — never; it authenticates through its providers, and the
 		//                producers never freeze identity onto it (RP-7).
+		// 2.5.8 SC-23: on a certificate scope connect-as names a login, never a
+		// key: a key frozen from the job is not delivered.
 		if sshUser.String != "" || sshCred.String != "" {
 			keyRef := ""
-			if sshCred.String != "" {
+			if sshCred.String != "" && !certScope {
 				keyRef = envref.KeyReference(sshCred.String)
 			}
 			switch {
@@ -281,11 +316,15 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 				manifestSSHUser, manifestSSHKeyRef = sshUser.String, keyRef
 			}
 		}
+		// 2.5.8 SC-8, SC-22 (b): every host of a certificate scope logs in
+		// with the run's certificate and names no key (certScope, above); one
+		// reached through a bastion fails with the reason, and the other hosts
+		// run.
 		targets = make([]runnerproto.ManifestTarget, 0, len(resolved))
 		for _, t := range resolved {
 			// References only (D1): carry AuthKeyEnvVar as the var NAME, never
 			// resolve it to key bytes.
-			targets = append(targets, runnerproto.ManifestTarget{
+			mt := runnerproto.ManifestTarget{
 				Name:          t.Name,
 				Address:       t.Address,
 				Port:          t.Port,
@@ -293,7 +332,14 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 				Via:           t.Via,
 				AuthKeyEnvVar: t.AuthKeyEnvVar,
 				ResolveErr:    t.ResolveErr,
-			})
+			}
+			if certScope {
+				mt.Auth, mt.AuthKeyEnvVar = "certificate", ""
+				if strings.TrimSpace(t.Via) != "" && mt.ResolveErr == "" {
+					mt.ResolveErr = certificateBastionReason(t.Name, t.Via)
+				}
+			}
+			targets = append(targets, mt)
 		}
 	}
 
@@ -304,7 +350,14 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// inventory is rejected at ingest (internal/inventory.ValidateSecrets); the
 	// manifest path never calls secrets.Reveal (D1).
 	var inv *runnerproto.ManifestInventory
-	if inventoryMode == "cronomicon" && runType == "ansible" && scope.String != "" {
+	if setupAction.Valid && inventoryMode == "cronomicon" {
+		// 2.5.8 SC-19: a setup run reaches the hosts the scope lists as
+		// Cronomicon resolves them (their host records' addresses), which are
+		// the hosts its readiness table shows, whatever inventory the scope
+		// has or lacks. A host that did not resolve, or is behind a bastion,
+		// is left out.
+		inv = &runnerproto.ManifestInventory{Raw: setupInventory(targets), Format: "ini"}
+	} else if inventoryMode == "cronomicon" && runType == "ansible" && scope.String != "" {
 		var raw, format sql.NullString
 		// Sequential query (not nested inside an open rows cursor) — safe under the
 		// SQLite pool rule.
@@ -338,12 +391,20 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// The run's own job, by its uid: by source and name, a run of one of two
 	// jobs of a name was handed the other's timeout and passthrough list
 	// (present defect 4's family). By name only for a run that records no uid.
-	if err := s.db.QueryRowContext(r.Context(),
-		`SELECT timeout_seconds, env_passthrough, project_root FROM jobs
-		  WHERE CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
-		jobUID.String, jobUID.String, js, jobName).
-		Scan(&timeoutSeconds, &envPassthroughJSON, &projectRoot); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		s.log.Error("manifest read job knobs", "job", jobName, "error", err)
+	// A setup run has no job: none is asked by its name (SC-19); its own
+	// timeout is set below, and it has no passthrough and no project.
+	if !setupAction.Valid {
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT timeout_seconds, env_passthrough, project_root FROM jobs
+			  WHERE CASE WHEN ? != '' THEN uid = ? ELSE source = ? AND name = ? END`,
+			jobUID.String, jobUID.String, js, jobName).
+			Scan(&timeoutSeconds, &envPassthroughJSON, &projectRoot); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.log.Error("manifest read job knobs", "job", jobName, "error", err)
+		}
+	}
+	if setupAction.Valid {
+		// A setup run has no job, and so no job's timeout: its own.
+		timeoutSeconds = sql.NullInt64{Int64: setupRunTimeoutSeconds, Valid: true}
 	}
 
 	// RX.9 (ansible-update.md, Phase 1) — env-passthrough allowlist for
@@ -369,8 +430,20 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if inv != nil {
+			// 2.5.8 SC-7: on a certificate scope a name the inventory gives
+			// Ansible's key file variable is not passed: its value is a key,
+			// and the run logs in with its certificate alone (the review of
+			// SC4, finding 1). The agent also empties the variable.
+			keyNames := map[string]bool{}
+			if certScope {
+				for _, n := range inventory.KeyFileLookupNames(inv.Raw) {
+					keyNames[n] = true
+				}
+			}
 			for _, n := range inventory.EnvLookupNames(inv.Raw) {
-				seen[n] = true
+				if !keyNames[n] {
+					seen[n] = true
+				}
 			}
 		}
 		for _, t := range targets {
@@ -444,7 +517,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// which also covers runs queued across the upgrade. And with the
 	// installation's injection switch off nothing is delivered, so a run that
 	// names one cannot be given it.
-	vaultPasswords := vaultPasswordsFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String)
+	vaultPasswords := vaultPasswordsFor(r.Context(), s.db, traceID, jobName, jobSourceOrGit(jobSource.String), jobUID.String)
 	if runType == "ansible" && len(vaultPasswords) == 0 && requiresContains(requiresJSON.String, "vault") {
 		httpx.Fail(w, http.StatusConflict, "vault_password_required",
 			"this job uses Ansible Vault and names no password: from 2.5.7 a runner keeps no Vault password of its own; "+
@@ -462,7 +535,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// run's record said it used the job's password. Every producer refuses
 	// such a run (runref.KeyBindingsNeedAgent); this is the backstop for a run
 	// queued before the switch was turned off.
-	if bs := becomeSecretFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && !s.cfg.SecretsInjectionEnabled {
+	if bs := becomeSecretFor(r.Context(), s.db, traceID, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && !s.cfg.SecretsInjectionEnabled {
 		httpx.Fail(w, http.StatusConflict, runref.CodeSecretsInjectionOff,
 			"this job names its become password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION)")
 		return
@@ -476,7 +549,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	resolved := &runref.Resolved{Env: map[string]string{}}
 	if s.cfg.SecretsInjectionEnabled {
 		var rerr error
-		resolved, rerr = s.resolveManifestReferences(r.Context(), traceID, jobName, jobSource.String, scriptRef.String, scope.String)
+		resolved, rerr = s.resolveManifestReferences(r.Context(), traceID, jobName, jobSource.String, scriptRef.String, scope.String, certScope)
 		if rerr != nil {
 			// Fail-closed: a missing / out-of-scope / un-revealable binding must not
 			// yield a run executed without the secret it declared. The error names
@@ -615,7 +688,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// SSHKeyRef); the agent resolves it against the files it just materialized and
 	// fails the run if it cannot.
 	becomePasswordRef := ""
-	if bs := becomeSecretFor(r.Context(), s.db, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && s.cfg.SecretsInjectionEnabled {
+	if bs := becomeSecretFor(r.Context(), s.db, traceID, jobName, jobSourceOrGit(jobSource.String), jobUID.String); bs != "" && s.cfg.SecretsInjectionEnabled {
 		becomePasswordRef = envref.SecretReference(bs)
 	}
 
@@ -638,6 +711,9 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		Inventory:         inv,
 		SSHUser:           manifestSSHUser,                 // RP-8 — ansible identity override (names only)
 		SSHKeyRef:         manifestSSHKeyRef,               // RP-8 — derived CRONOMICON_KEY_<label>, resolved agent-side
+		SSHAuth:           sshAuthOf(certScope),            // 2.5.8 SC-8: every host logs in with the run's certificate
+		SSHKeyType:        certKeyType,                     // 2.5.8 SC-13: the per-run key the active CA signs
+		SetupRun:          setupAction.Valid,               // 2.5.8 SC-19: Ansible's output pinned to the shape the findings are read from
 		AnsibleOptions:    manifestAnsibleOptions(ansOpts), // RP-17 — advanced ansible flags (nil when none)
 		Limit:             limit,
 		EnvPassthrough:    envPassthrough,
@@ -655,8 +731,23 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 // reference is warned and skipped here — runner key-MATERIAL delivery (D8) is a
 // follow-up, mirroring the SSH executor's remote-key deferral. Fails closed on the
 // first out-of-scope / missing / un-revealable binding.
-func (s *Service) resolveManifestReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (*runref.Resolved, error) {
-	resolved, _, err := s.resolveInjectableReferences(ctx, runID, jobName, jobSource, scriptRef, scope, true)
+// certificateBastionReason is why a host of a certificate scope behind a
+// bastion is not reached (SC-22 b): the run's and the connection test's words.
+func certificateBastionReason(host, via string) string {
+	return fmt.Sprintf("host %s is reached through the bastion %s, which is never offered a certificate "+
+		"(bastions are removed in 2.6.0): move the host to a scope that logs in with keys, or place an agent inside its network",
+		host, via)
+}
+
+func sshAuthOf(certScope bool) string {
+	if certScope {
+		return "certificate"
+	}
+	return ""
+}
+
+func (s *Service) resolveManifestReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string, certScope bool) (*runref.Resolved, error) {
+	resolved, _, err := s.resolveInjectableReferences(ctx, runID, jobName, jobSource, scriptRef, scope, true, certScope)
 	return resolved, err
 }
 
@@ -698,8 +789,8 @@ func manifestKeys(keys []runref.KeyMaterial) []runnerproto.ManifestKey {
 // still enforces per-row scope against it. Fails closed on the first out-of-scope /
 // missing / un-revealable binding. (warnKeys is retained for signature stability;
 // keys are no longer warn-skipped.)
-func (s *Service) resolveInjectableReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string, warnKeys bool) (resolved *runref.Resolved, injectsSecret bool, err error) {
-	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef)
+func (s *Service) resolveInjectableReferences(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string, warnKeys, certScope bool) (resolved *runref.Resolved, injectsSecret bool, err error) {
+	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef, certScope)
 	if err != nil {
 		return nil, false, err
 	}
@@ -732,7 +823,13 @@ func (s *Service) auditInjection(ctx context.Context, traceID, actor, scope stri
 // manual runs only, every other trigger writes no "references" entry). Additions
 // go through the same resolve/redact path as declared bindings, so a per-run
 // secret or key arms the fail-closed masking exactly like a declared one.
-func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, jobSource, scriptRef string) ([]runref.Binding, error) {
+//
+// certScope (2.5.8 SC-23) leaves out every SSH key the run names, by any way:
+// the manifest passes its own reading, so what it delivers and what the claim
+// asked agree. The log masker passes false and masks everything the run could
+// have been handed, so a key delivered before a switch stays masked after it
+// (the review of SC3d, finding 4).
+func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, jobSource, scriptRef string, certScope bool) ([]runref.Binding, error) {
 	js := jobSource
 	if js == "" {
 		js = "git"
@@ -747,14 +844,18 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	// script_uid is read here for the same reason (1290): the caller's scriptRef
 	// is a NAME, and a name is a script in every repository that has one. The
 	// run froze which one it meant when it was queued.
-	var overrideJSON, sshCred, jobUID, scriptUID sql.NullString
+	var overrideJSON, sshCred, jobUID, scriptUID, setupAction sql.NullString
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT override_json, ssh_credential, job_uid, script_uid FROM runs WHERE id = ?`, runID).Scan(&overrideJSON, &sshCred, &jobUID, &scriptUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		`SELECT override_json, ssh_credential, job_uid, script_uid, setup_action FROM runs WHERE id = ?`, runID).
+		Scan(&overrideJSON, &sshCred, &jobUID, &scriptUID, &setupAction); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		// Fail like a binding read: the caller cannot prove the run is secret-free
 		// without knowing whether additions exist.
 		return nil, fmt.Errorf("load run overrides: %w", err)
 	}
 	owners := []runref.Owner{{Kind: "job", Source: js, Name: jobName, UID: jobUID.String}}
+	if setupAction.Valid {
+		owners = nil // 2.5.8 SC-19: a setup run has no job, whatever its name
+	}
 	if scriptUID.String != "" {
 		owners = append(owners, runref.Owner{Kind: "script", Name: scriptRef, UID: scriptUID.String})
 	}
@@ -764,6 +865,15 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 		if err != nil {
 			return nil, fmt.Errorf("load bindings: %w", err)
 		}
+		if certScope {
+			kept := bs[:0:0]
+			for _, b := range bs {
+				if b.Kind != runref.KindKey {
+					kept = append(kept, b)
+				}
+			}
+			bs = kept
+		}
 		sets = append(sets, bs)
 	}
 	// RA-12 — a job's become password is an implicit FILE-delivered secret binding.
@@ -772,22 +882,32 @@ func (s *Service) collectReferenceBindings(ctx context.Context, runID, jobName, 
 	// arming (M5) and — because this is the SHARED collect pass used by the log
 	// redactor too — lockstep masking of the value if a playbook ever echoes it.
 	// Exactly the CA-3b reasoning for the connect-as key.
-	if bs := becomeSecretFor(ctx, s.db, jobName, js, jobUID.String); bs != "" {
+	if bs := becomeSecretFor(ctx, s.db, runID, jobName, js, jobUID.String); bs != "" {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: bs, File: true, Origin: runref.OriginBecome}})
 	}
 	// 2.5.7 RK-20 — the job's Ansible Vault passwords, the same way: implicit
 	// FILE-delivered secret bindings, so each is resolved under the run's
 	// agency and scope, recorded (via vault_password) and masked in the log.
-	for _, vp := range vaultPasswordsFor(ctx, s.db, jobName, js, jobUID.String) {
+	for _, vp := range vaultPasswordsFor(ctx, s.db, runID, jobName, js, jobUID.String) {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindSecret, Name: vp.Secret, File: true, Origin: runref.OriginVaultPassword}})
 	}
-	sets = append(sets, runref.OverrideBindings(overrideJSON.String))
+	perRun := runref.OverrideBindings(overrideJSON.String)
+	if certScope {
+		kept := perRun[:0:0]
+		for _, b := range perRun {
+			if b.Kind != runref.KindKey {
+				kept = append(kept, b)
+			}
+		}
+		perRun = kept
+	}
+	sets = append(sets, perRun)
 	// CA-3b — a per-run "connect as" credential is an implicit key binding: going
 	// through the normal binding path buys the agency check, the fail-closed
 	// missing-label error, injectsSecret arming (M5) and lockstep redaction. This
 	// is the SHARED collect pass (manifest injection + ingest redaction), so the
 	// redactor sees the delivered material too.
-	if sshCred.String != "" {
+	if sshCred.String != "" && !certScope {
 		sets = append(sets, []runref.Binding{{Kind: runref.KindKey, Name: sshCred.String, Origin: runref.OriginConnectAs}})
 	}
 	seen := map[string]bool{}
@@ -884,7 +1004,13 @@ func manifestAnsibleOptions(o execspec.AnsibleOpts) *runnerproto.ManifestAnsible
 // become password is an implicit secret binding, so picking the wrong twin here
 // injects the wrong department's credential — read by identity when the run
 // carries one, by name only when it does not.
-func becomeSecretFor(ctx context.Context, database *sql.DB, jobName, jobSource, jobUID string) string {
+//
+// A setup run (2.5.8 SC-19) has no job: its become password is the one frozen
+// on the run, and no job is asked, whatever the run's name.
+func becomeSecretFor(ctx context.Context, database *sql.DB, runID, jobName, jobSource, jobUID string) string {
+	if _, become, ok := runSetup(ctx, database, runID); ok {
+		return become
+	}
 	var name sql.NullString
 	if err := database.QueryRowContext(ctx,
 		`SELECT become_password_secret FROM jobs
@@ -905,7 +1031,10 @@ type vaultPassword struct {
 // (2.5.7 RK-20), found as becomeSecretFor finds the become password: by the
 // run's frozen uid, else by source and name. None for another run type (the
 // names are an Ansible job's only) or a list that does not parse.
-func vaultPasswordsFor(ctx context.Context, database *sql.DB, jobName, jobSource, jobUID string) []vaultPassword {
+func vaultPasswordsFor(ctx context.Context, database *sql.DB, runID, jobName, jobSource, jobUID string) []vaultPassword {
+	if _, _, ok := runSetup(ctx, database, runID); ok {
+		return nil // a setup run names none (2.5.8 SC-19)
+	}
 	var raw sql.NullString
 	if err := database.QueryRowContext(ctx,
 		`SELECT vault_passwords_json FROM jobs
@@ -946,4 +1075,18 @@ func jobSourceOrGit(src string) string {
 		return "git"
 	}
 	return src
+}
+
+// runSetup is a setup run's action and become password (2.5.8 SC-19); ok is
+// false for any other run, and for a run that cannot be read (whose job
+// lookups then go on as before).
+func runSetup(ctx context.Context, database *sql.DB, runID string) (action, become string, ok bool) {
+	if runID == "" {
+		return "", "", false
+	}
+	var a, b sql.NullString
+	if err := database.QueryRowContext(ctx, `SELECT setup_action, become_secret FROM runs WHERE id = ?`, runID).Scan(&a, &b); err != nil || !a.Valid {
+		return "", "", false
+	}
+	return a.String, b.String, true
 }

@@ -48,9 +48,12 @@ func (s *Server) mountScopeRunners(mux *http.ServeMux) {
 // a response.
 func (s *Server) failScopeRunners(w http.ResponseWriter, err error) bool {
 	var notEligible *settings.ErrRunnerNotEligible
+	var ungranted *settings.ErrBoundRunnerWithoutGrant
 	switch {
 	case err == nil:
 		return false
+	case errors.As(err, &ungranted): // 2.5.8 SC-8
+		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "bound_runner_without_grant", "message": err.Error(), "runners": ungranted.Runners})
 	case errors.Is(err, settings.ErrUnknownRunner):
 		httpx.Fail(w, http.StatusUnprocessableEntity, "unknown_runner", "the referenced runner is not registered")
 	case errors.As(err, &notEligible):
@@ -145,15 +148,20 @@ func (s *Server) handleReplaceScopeRunner(w http.ResponseWriter, r *http.Request
 	// the scopes; they are that agency's keys, so the caller needs authority
 	// over it (the replacement's owner). Without this a runner holding keys and
 	// no binding could be replaced by anyone who holds configureApp anywhere.
-	var keys int
+	// 2.5.8 SC-9: so do its certificate grants (the review of SC3b, finding
+	// 1: a runner holding only grants was replaced by anyone with configureApp
+	// somewhere, and another agency's grants moved).
+	var keys, grants int
 	if err := s.db.QueryRowContext(r.Context(), `
-		SELECT COUNT(*) FROM runner_keys rk JOIN ssh_credentials c ON c.id = rk.credential_id
-		  JOIN runners rn ON rn.id = ?
-		 WHERE rk.runner_id = ? AND c.owner_agency = rn.owner_agency`, inp.ToRunnerID, inp.FromRunnerID).Scan(&keys); err != nil {
+		SELECT (SELECT COUNT(*) FROM runner_keys rk JOIN ssh_credentials c ON c.id = rk.credential_id
+		          JOIN runners rn ON rn.id = ?1
+		         WHERE rk.runner_id = ?2 AND c.owner_agency = rn.owner_agency),
+		       (SELECT COUNT(*) FROM runner_cert_grants g JOIN runners rn ON rn.id = ?1
+		         WHERE g.runner_id = ?2 AND g.agency_id = rn.owner_agency)`, inp.ToRunnerID, inp.FromRunnerID).Scan(&keys, &grants); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	if keys > 0 && !s.requireRunnerOwner(w, r, id, inp.ToRunnerID) {
+	if keys+grants > 0 && !s.requireRunnerOwner(w, r, id, inp.ToRunnerID) {
 		return
 	}
 	scopes, err := settings.ReplaceScopeRunner(r.Context(), s.db, inp.FromRunnerID, inp.ToRunnerID, id.Email)

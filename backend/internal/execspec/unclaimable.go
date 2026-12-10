@@ -235,7 +235,7 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	// 2.5.7 RK-6: every restricted SSH key the run names is assigned to the
 	// runner (with the kill switch off, asked of the local runner only).
 	armed := injectionGateArmed.Load()
-	assignPart := DeliveryRuleSQL("dr", "rn.id", false)
+	assignPart := DeliveryCoreSQL("dr", "rn.id", false)
 	if armed {
 		assignPart = AssignmentRuleSQL("dr", "rn.id")
 	}
@@ -247,6 +247,35 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	}
 	if n == 0 {
 		return unassignedKeysReason(ctx, database, runID)
+	}
+	// 2.5.8 SC-12: a run of a certificate scope goes to an agent that declares
+	// ssh-certificates and holds a grant for the scope (for the run's login
+	// where it is known).
+	certClause := assignClause + ` AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND ` + CertificateRuleSQL("dr", "rn.id") + `)`
+	certArgs := append(append([]any{}, assignArgs...), runID)
+	n, err = count(certClause, certArgs...)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		var on bool
+		if err := database.QueryRowContext(ctx, `SELECT `+SSHCertificatesOnSQL).Scan(&on); err != nil {
+			return "", err
+		}
+		if !on {
+			return ReasonCertificatesOff, nil
+		}
+		return ReasonNoCertificateRunner, nil
+	}
+	// 2.5.8 SC5g: a setup run goes to an agent that takes Cronomicon's
+	// inventory, never to one on its own.
+	setupClause := certClause + ` AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND ` + SetupRunRuleSQL("dr", "rn.id") + `)`
+	n, err = count(setupClause, append(append([]any{}, certArgs...), runID)...)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return ReasonSetupRunNeedsCronomiconInventory, nil
 	}
 	// 2.5.7 RK-10: the run's files go to memory-backed storage when its agency
 	// or the installation refuses disk.
@@ -309,7 +338,7 @@ func unassignedKeysReason(ctx context.Context, database *sql.DB, runID string) (
 		                   FROM runner_keys rk LEFT JOIN runners rn ON rn.id = rk.runner_id
 		                  WHERE rk.credential_id = kc.id), '')
 		  FROM runs r JOIN ssh_credentials kc
-		 WHERE r.id = ? AND kc.runner_restricted = 1
+		 WHERE r.id = ? AND kc.runner_restricted = 1 AND NOT `+RunScopeIsCertificateSQL("r")+`
 		   AND kc.label IN (`+runBindingNamesSQL("ab", "r", "ab.ref_kind = 'key'")+`
 		                    UNION SELECT json_extract(ar.value, '$.name') FROM `+runReferencesSQL("r")+` ar WHERE json_extract(ar.value, '$.kind') = 'key'
 		                    UNION SELECT r.ssh_credential WHERE COALESCE(r.ssh_credential, '') <> '')
@@ -388,3 +417,21 @@ func StampUnclaimableReason(ctx context.Context, database *sql.DB, runID string)
 		`UPDATE runs SET queued_reason = ? WHERE id = ? AND status = 'queued'`, reason, runID)
 	return reason, err
 }
+
+// ReasonCertificatesOff is why a run of a certificate scope waits while the
+// installation has SSH certificates off ("Answers" row 28).
+const ReasonCertificatesOff = "this run's scope logs in with SSH certificates, and SSH certificates are off for this " +
+	"installation, so nothing is signed: a global administrator turns them on in Settings → General"
+
+// ReasonNoCertificateRunner is why a run of a scope that logs in with SSH
+// certificates waits (2.5.8 SC-12).
+const ReasonNoCertificateRunner = "this run's scope logs in with SSH certificates, and no eligible agent both declares the " +
+	"ssh-certificates feature and holds a certificate grant for the scope (for the run's login, where it names one): " +
+	"grant one on its row in Runners, or upgrade the agent"
+
+// ReasonSetupRunNeedsCronomiconInventory is why a setup run waits when the
+// agents that could take it each resolve hosts from their own inventory
+// (2.5.8 SC5g).
+const ReasonSetupRunNeedsCronomiconInventory = "this is a setup run, which reaches the hosts through the inventory " +
+	"Cronomicon builds from the scope's host records, and every eligible agent uses its own inventory (-inventory local): " +
+	"start an agent that takes Cronomicon's inventory, or set the hosts up with the published playbook"

@@ -363,6 +363,24 @@ func opsToken(t *testing.T, svc *Service) string {
 	return enrolToken(t, svc, opsAgencyID, opsAgencyName)
 }
 
+// e2eAgentToken is opsToken for the end-to-end agents, which log in with a
+// key kept on the runner (model b, KeyMap). A runner row a registration makes
+// refuses such keys since 2.5.8 (SC-24: "Allow keys kept on this runner" off
+// at its first poll), so the harness's database marks each new runner row as
+// allowing them, the way an owner would after enrolment, before its first poll
+// can deliver the default. Test-only, and installed once per database.
+func e2eAgentToken(t *testing.T, svc *Service) string {
+	t.Helper()
+	if _, err := svc.db.Exec(`
+		CREATE TRIGGER IF NOT EXISTS e2e_runners_allow_kept_keys AFTER INSERT ON runners
+		BEGIN
+			UPDATE runners SET managed_settings = '{"localKeys":true}' WHERE id = NEW.id;
+		END`); err != nil {
+		t.Fatalf("allow kept keys for the e2e agents: %v", err)
+	}
+	return opsToken(t, svc)
+}
+
 func registeredID(t *testing.T, rec *httptest.ResponseRecorder) (runnerID, apiKey string) {
 	t.Helper()
 	if rec.Code != http.StatusCreated {

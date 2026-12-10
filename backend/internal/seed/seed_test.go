@@ -155,6 +155,12 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 		if n.Kind == notices.KindAgencyNoRepository {
 			continue
 		}
+		// And that the demo shows bastions, which 2.5.8 announces are going in
+		// 2.6.0 (SC-22): the notice says so truly. 2.6.0 removes them from the
+		// seed with the feature.
+		if n.Kind == notices.KindBastionInUse {
+			continue
+		}
 		t.Errorf("the seed raises a %s notice: %s", n.Kind, n.Detail)
 	}
 

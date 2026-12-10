@@ -358,11 +358,17 @@ func (v *httpVaultClient) do(method, path, token string, reqBody, respOut any) e
 // doOnce issues a single request. retry reports whether err (when non-nil) is a
 // transient condition worth retrying.
 func (v *httpVaultClient) doOnce(method, path, token string, payload []byte, hasBody bool, respOut any) (retry bool, err error) {
+	return v.doOnceCtx(context.Background(), method, path, token, payload, hasBody, respOut)
+}
+
+// doOnceCtx is doOnce under the caller's context (SignSSH: a cancelled
+// issuance is not sent), still bounded to ten seconds.
+func (v *httpVaultClient) doOnceCtx(parent context.Context, method, path, token string, payload []byte, hasBody bool, respOut any) (retry bool, err error) {
 	var rdr io.Reader
 	if hasBody {
 		rdr = bytes.NewReader(payload)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, v.addr+path, rdr)
 	if err != nil {
@@ -385,7 +391,7 @@ func (v *httpVaultClient) doOnce(method, path, token string, payload []byte, has
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		e := fmt.Errorf("vault %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		e := &statusError{method: method, path: path, code: resp.StatusCode, body: strings.TrimSpace(string(snippet))}
 		// 429 (rate limited / standby) and 5xx (server/gateway) are transient; 4xx
 		// (bad creds, missing path, permission) are not — retrying only wastes time.
 		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, e
@@ -397,6 +403,21 @@ func (v *httpVaultClient) doOnce(method, path, token string, payload []byte, has
 	}
 	return false, nil
 }
+
+// statusError is a non-2xx answer: its message is the one every caller has
+// always seen, and the status is kept for the callers that tell a refusal
+// from an outage (SignSSH).
+type statusError struct {
+	method, path string
+	code         int
+	body         string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("vault %s %s: status %d: %s", e.method, e.path, e.code, e.body)
+}
+
+func jsonBody(v any) ([]byte, error) { return json.Marshal(v) }
 
 // splitRef parses "<path>#<field>"; field defaults to "value" when absent.
 func splitRef(ref string) (path, field string) {

@@ -1000,6 +1000,8 @@ if [ -z "$KNOWN_HOSTS_LINE" ]; then
     echo "!!  3. Provision a private key: re-run with --generate-key   !!"
     echo "!!     NAME, or drop a key file into ${KEYS_DEST}"
     echo "!!     (CRONOMICON_RUNNER_KEY_DIR is already set for you).      !!"
+    echo "!!     Then allow keys kept on this runner in its settings   !!"
+    echo "!!     (Runners page): a new runner starts with them off.     !!"
   fi
   echo "!!  Then: sudo systemctl restart ${SVC}"
   echo "!!========================================================!!"
@@ -1008,7 +1010,20 @@ elif [ "$KEYS_PROVISIONED" = 0 ]; then
   echo "NOTE: no private key was provisioned. CRONOMICON_RUNNER_KEY_DIR is"
   echo "set to ${KEYS_DEST}; before the first SSH run, drop a"
   echo "key file there (named after its authKeyEnvVar) or re-run with"
-  echo "--generate-key NAME, then restart the service."
+  echo "--generate-key NAME, then restart the service, and allow keys kept"
+  echo "on this runner in its settings on the Runners page: a runner enrolled"
+  echo "since 2.5.8 starts with them off."
+  echo ""
+fi
+
+# 2.5.8 SC-24: the keys just provisioned are refused until kept keys are
+# allowed on the runner's row (the ~/.ssh limit first: the owner's rule).
+if [ "$KEYS_PROVISIONED" != 0 ]; then
+  echo "NOTE: no setting stops an Ansible or Terraform run's ssh offering the"
+  echo "agent account's own default keys in ~/.ssh. Apart from those, a runner"
+  echo "enrolled since 2.5.8 uses none of the keys provisioned here until an"
+  echo "administrator allows keys kept on this runner in its settings (Runners"
+  echo "page)."
   echo ""
 fi
 

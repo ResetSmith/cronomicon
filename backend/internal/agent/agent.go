@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 )
 
@@ -128,7 +130,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 		}
 	}
 	store := &settingsStore{}
-	return &Agent{
+	a := &Agent{
 		cfg:      cfg,
 		client:   client,
 		log:      log,
@@ -138,7 +140,13 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 		freed:    make(chan struct{}, 1),
 		settings: store,
 		process:  newProcessValue(),
-	}, nil
+	}
+	// A run's certificate is asked for with the agent's identity at the time
+	// (reregister replaces it).
+	a.exec.askCert = func(ctx context.Context, traceID string, pub ssh.PublicKey) (*signedCertificate, error) {
+		return a.client.RunCertificate(ctx, a.identity(), traceID, pub)
+	}
+	return a, nil
 }
 
 // newProcessValue draws the value this process sends on every poll (2.5.0

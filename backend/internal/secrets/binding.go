@@ -50,8 +50,6 @@ const (
 	LabelSMTPPassword            = "notifications.smtpPassword"
 	LabelObservabilityBearer     = "observability.bearerToken"
 	LabelAlertTargetURL          = "alerts.targetURL"
-	LabelAgencyVaultRoleID       = "agencyVault.roleId"
-	LabelAgencyVaultSecretID     = "agencyVault.secretId"
 	LabelAgencyStoreCredential   = "agencyStore.credential"
 	sealedSettingsUnknownLabelID = "?"
 )

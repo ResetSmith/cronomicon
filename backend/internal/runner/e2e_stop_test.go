@@ -188,7 +188,7 @@ func newStopHarness(t *testing.T, runnerName string) *stopHarness {
 
 	h.cfg = agent.Config{
 		ServerURL:         h.srv.URL,
-		RegistrationToken: opsToken(t, h.svc), // the bootstrap token is refused since 2.5.3
+		RegistrationToken: e2eAgentToken(t, h.svc), // the bootstrap token is refused since 2.5.3
 		Name:              runnerName,
 		OS:                "Linux",
 		Capabilities:      []string{"bash"},

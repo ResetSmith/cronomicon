@@ -719,6 +719,12 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 	if kindVal == "Job" {
 		var j JobYAML
 		if err := yaml.Unmarshal(data, &j); err == nil {
+			// 2.5.8 SC-19: a setup run is written with the job name
+			// "cronomicon:setup:<action>", which no job may hold.
+			if strings.HasPrefix(strings.TrimSpace(j.Metadata.Name), "cronomicon:") {
+				errs = append(errs, ValidationError{File: file, Field: "metadata.name",
+					Message: fmt.Sprintf("job name %q: a name starting with \"cronomicon:\" is reserved", j.Metadata.Name)})
+			}
 			n := 0
 			if j.Spec.Command != "" {
 				n++

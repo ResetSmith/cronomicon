@@ -15,9 +15,9 @@ import (
 func TestSM3_ThePrefixNoticeUsesTheOwnersProvider(t *testing.T) {
 	pool := open(t)
 	mustExec(t, pool, `INSERT INTO agencies (id, name, created_at) VALUES ('ag-tax', 'Tax', 't')`)
-	mustExec(t, pool, `INSERT INTO agency_vaults (agency_id, provider, addr, role_id_enc, secret_id_enc, credential_enc, settings_json,
+	mustExec(t, pool, `INSERT INTO agency_vaults (agency_id, provider, credential_enc, settings_json,
 	                   created_by, created_at, last_modified_by, last_modified_at)
-	                   VALUES ('ag-tax', 'aws', '', '', '', 'x', '{"region":"eu-west-1"}', 't', 't', 't', 't')`)
+	                   VALUES ('ag-tax', 'aws', 'x', '{"region":"eu-west-1"}', 't', 't', 't', 't')`)
 	mustExec(t, pool, `INSERT INTO agency_vault_prefixes (agency_id, prefix, created_at) VALUES ('ag-tax', 'cronomicon/tax', 't')`)
 	for _, s := range [][2]string{
 		{"s-in", "cronomicon/tax/db#password"},

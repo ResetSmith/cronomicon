@@ -55,6 +55,11 @@ type GlobalSettings struct {
 	// ON-5; git_allowed_hosts.go): always present when read, true when never
 	// set; absent on a write leaves it as it is.
 	GitAllowedHostsEnforced *bool `json:"gitAllowedHostsEnforced,omitempty"`
+	// SSHCertificatesEnabled is SC-18's installation switch (2.5.8;
+	// ssh_certificates_setting.go): off stops an agency's first issuer, a
+	// scope's switch to certificates and all signing ("Answers" row 28).
+	// Always present when read; absent on a write leaves it as it is.
+	SSHCertificatesEnabled *bool `json:"sshCertificatesEnabled,omitempty"`
 }
 
 // SessionPolicy is a nested object within GeneralSettings.
@@ -141,6 +146,11 @@ func UpdateGlobalSettings(ctx context.Context, database *sql.DB, inp GlobalSetti
 			return nil, err
 		}
 	}
+	if inp.SSHCertificatesEnabled != nil {
+		if err := writeSSHCertificatesEnabled(ctx, database, *inp.SSHCertificatesEnabled, actor, now); err != nil {
+			return nil, err
+		}
+	}
 	audit(ctx, database, agencyid.Global, actor, "Settings", "updated", "general", "")
 	return GetGlobalSettings(ctx, database)
 }
@@ -181,6 +191,8 @@ func assembleGlobalSettings(kv map[string]string) *GlobalSettings {
 		enforced = parseEnforced(raw)
 	}
 	s.GitAllowedHostsEnforced = &enforced
+	certs := kv[sshCertificatesEnabledKey] == "true"
+	s.SSHCertificatesEnabled = &certs
 	return s
 }
 

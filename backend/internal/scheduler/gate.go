@@ -60,6 +60,10 @@ const (
 	OriginPromotionAdHoc RunOrigin = "promotion-adhoc"
 	// OriginFileArrival — a watched file landing on a runner.
 	OriginFileArrival RunOrigin = "file"
+	// OriginSetup — a scope's setup run (2.5.8 SC-19): Prepare hosts, Prepare
+	// new hosts, Retire the static key, the break-glass key, publishing a
+	// next CA. No definition is behind it; GateRequest.Agency says whose.
+	OriginSetup RunOrigin = "setup"
 )
 
 // originPolicy declares which gates bind a producer, and why any exemption is
@@ -156,6 +160,16 @@ var originPolicies = map[RunOrigin]originPolicy{
 			"the hold is visible and clears on resume; disable is a catalog state the " +
 			"hand already chose to override when it parked the row.",
 	},
+	OriginSetup: {
+		pause: true, enabledCheck: false, globalFreeze: true, entryCalendars: false, definitionCalendars: false, fleetCap: true,
+		why: "2.5.8 SC-19: a person's action on a scope, with no definition to " +
+			"disable or give calendars (pause stays on: there is nothing to pause, and " +
+			"only a person's Run may override one). A freeze stops it as it stops a person's Run " +
+			"(the only way through in 2.5.8 is to lift the freeze; 2.5.9 adds a " +
+			"recorded override). The cap applies. Asked with the scope's agency " +
+			"(GateRequest.Agency): with no definition, definitionAgency would answer " +
+			"the administration.",
+	},
 	OriginFileArrival: {
 		pause: true, enabledCheck: true, globalFreeze: true, entryCalendars: false, definitionCalendars: true, fleetCap: true,
 		why: "An external event is still subject to the operator's controls. A watch has " +
@@ -191,6 +205,18 @@ type GateRequest struct {
 	// promoted under OriginPromotion, and the definition's own calendars do
 	// not gate a person's start (2.5.3, CA-32; the review of CA4b).
 	Hand bool
+	// Agency is the run's agency for a run with no definition (2.5.8 SC-19,
+	// a setup run: its scope's). Set, it answers whose freeze and cap apply.
+	Agency string
+}
+
+// agencyOf is whose freeze and cap judge the request: Agency when the run
+// has no definition, else the definition's.
+func (req GateRequest) agencyOf(ctx context.Context, database *sql.DB, uid, kind string) string {
+	if req.Agency != "" {
+		return req.Agency
+	}
+	return definitionAgency(ctx, database, uid, kind)
 }
 
 // GateOutcome is what the gates decided.
@@ -261,7 +287,7 @@ func Evaluate(ctx context.Context, database *sql.DB, log logger, req GateRequest
 		if pol.definitionCalendars && !req.Hand {
 			b, uid = definitionBindings(ctx, database, kind, req.Source, req.Name, req.UID)
 		}
-		if v, day, ok := globalFreezeVerdict(ctx, database, log, appLoc, definitionAgency(ctx, database, uid, kind), b); ok && v.Suppressed {
+		if v, day, ok := globalFreezeVerdict(ctx, database, log, appLoc, req.agencyOf(ctx, database, uid, kind), b); ok && v.Suppressed {
 			reason := calendarReason(v)
 			if v.Level != "" || v.AlsoAllowedBy != "" {
 				reason = calendar.Reason(v) // the definition's own, said as such
@@ -277,7 +303,7 @@ func Evaluate(ctx context.Context, database *sql.DB, log logger, req GateRequest
 	}
 
 	if pol.fleetCap {
-		if v := runcap.AtProduction(ctx, database, definitionAgency(ctx, database, req.UID, kind)); v.Reached {
+		if v := runcap.AtProduction(ctx, database, req.agencyOf(ctx, database, req.UID, kind)); v.Reached {
 			out := GateOutcome{Gate: "cap", Reason: capReason(v)}
 			if v.Agency {
 				out.CapAgency = v.AgencyName

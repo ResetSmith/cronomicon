@@ -65,6 +65,13 @@ type Scope struct {
 	// from Git and untouched by sync. Always non-nil. A binding whose runner has
 	// been deregistered is still listed (registered=false) and still restricts.
 	BoundRunners []execspec.BoundRunner `json:"boundRunners"`
+	// SSHAuth is how the scope's hosts are reached (2.5.8 SC-8, migration
+	// 1820): "key" or "certificate". An operator overlay, never from Git.
+	SSHAuth string `json:"sshAuth"`
+	// CertLogins are, on a certificate scope, the logins a runner's grant
+	// covers there (execspec.ScopeGrantedLogins): what the Run dialog offers
+	// as connect-as (2.5.8 SC6d). Absent on a key scope.
+	CertLogins []string `json:"certLogins,omitempty"`
 }
 
 // AgencyRef is the lightweight {id,name} of a scope's bound agency.
@@ -166,13 +173,13 @@ func ListScopes(ctx context.Context, database *sql.DB, sourceFilter string) ([]S
 	if sourceFilter != "" {
 		query = `SELECT id, name, source, description, created_by, created_at,
 		                last_modified_by, last_modified_at, source_path, git_meta_json, synced_at, inventory_format, projection_status, CAST((raw_inventory IS NOT NULL AND raw_inventory != '') AS TEXT) AS has_inventory, tags,
-		                COALESCE(repo_id, '')
+		                COALESCE(repo_id, ''), ssh_auth
 		         FROM scopes WHERE source=? ORDER BY name`
 		args = append(args, sourceFilter)
 	} else {
 		query = `SELECT id, name, source, description, created_by, created_at,
 		                last_modified_by, last_modified_at, source_path, git_meta_json, synced_at, inventory_format, projection_status, CAST((raw_inventory IS NOT NULL AND raw_inventory != '') AS TEXT) AS has_inventory, tags,
-		                COALESCE(repo_id, '')
+		                COALESCE(repo_id, ''), ssh_auth
 		         FROM scopes ORDER BY source DESC, name`
 	}
 
@@ -191,7 +198,7 @@ func ListScopes(ctx context.Context, database *sql.DB, sourceFilter string) ([]S
 			&sc.ID, &sc.Scope, &sc.Source, &desc,
 			&createdBy, &sc.CreatedAt, &lastModBy, &lastModAt,
 			&sourcePath, &gitMeta, &syncedAt, &invFmt, &projStatus, &hasInvStr, &tagsRaw,
-			&scopeRepo,
+			&scopeRepo, &sc.SSHAuth,
 		); err != nil {
 			return nil, err
 		}
@@ -249,6 +256,11 @@ func ListScopes(ctx context.Context, database *sql.DB, sourceFilter string) ([]S
 		if out[i].BoundRunners, err = resolveBoundRunners(ctx, database, out[i].ID); err != nil {
 			return nil, err
 		}
+		if out[i].SSHAuth == "certificate" {
+			if out[i].CertLogins, err = execspec.ScopeGrantedLogins(ctx, database, out[i].ID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return out, nil
 }
@@ -287,7 +299,7 @@ func GetScope(ctx context.Context, database *sql.DB, id string) (*Scope, error) 
 	row := database.QueryRowContext(ctx,
 		`SELECT id, name, source, description, created_by, created_at,
 		        last_modified_by, last_modified_at, source_path, git_meta_json, synced_at, inventory_format, projection_status, CAST((raw_inventory IS NOT NULL AND raw_inventory != '') AS TEXT) AS has_inventory, tags,
-		        COALESCE(repo_id, '')
+		        COALESCE(repo_id, ''), ssh_auth
 		 FROM scopes WHERE id=?`, id)
 
 	var sc Scope
@@ -297,7 +309,7 @@ func GetScope(ctx context.Context, database *sql.DB, id string) (*Scope, error) 
 		&sc.ID, &sc.Scope, &sc.Source, &desc,
 		&createdBy, &sc.CreatedAt, &lastModBy, &lastModAt,
 		&sourcePath, &gitMeta, &syncedAt, &invFmt, &projStatus, &hasInvStr, &tagsRaw,
-		&scopeRepo,
+		&scopeRepo, &sc.SSHAuth,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -352,6 +364,11 @@ func GetScope(ctx context.Context, database *sql.DB, id string) (*Scope, error) 
 		return nil, err
 	}
 	sc.BoundRunners = bound
+	if sc.SSHAuth == "certificate" {
+		if sc.CertLogins, err = execspec.ScopeGrantedLogins(ctx, database, sc.ID); err != nil {
+			return nil, err
+		}
+	}
 	return &sc, nil
 }
 

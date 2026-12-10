@@ -20,6 +20,7 @@ import { RepositoriesSection } from "./settings/Repositories";
 import { LocalRunnerSection } from "./settings/LocalRunner";
 import { BackupsSection } from "./settings/Backups";
 import { AgencyVaultSection } from "./settings/AgencyVault";
+import { SshCertificatesSection } from "./settings/SshCertificates";
 import { TimezoneAlert } from "./settings/TimezoneAlert";
 import { CentralGate } from "../components/CentralRunsNothing";
 
@@ -70,6 +71,8 @@ const SECTIONS = [
   // 2.5.1 SG3: an agency's own Vault, its administrators' to connect; in
   // Global, a pointer to the Installation group's Vault.
   { group: "Agency", key: "agencyvault", label: "Secret store", requires: "configureApp", global: "configureAppGlobal" },
+  // 2.5.8 SC6a: the agency's SSH certificate issuers, CAs and rotation.
+  { group: "Agency", key: "sshcerts", label: "SSH certificates", requires: "configureApp", global: "configureAppGlobal" },
   // 2.5.0 C4 (AL-1 to AL-3): an agency's alert rules and push targets, its
   // administrators' to change. The relay they send through stays on
   // Notifications, in the Installation group.
@@ -208,6 +211,7 @@ export function Settings() {
           )}
           {section === "alerts" && <AlertsSection isGlobal={isGlobal} />}
           {section === "agencyvault" && <AgencyVaultSection isGlobal={isGlobal} />}
+          {section === "sshcerts" && <SshCertificatesSection isGlobal={isGlobal} />}
           {section === "logstorage" && <LogStorageSection canWrite={isGlobal} />}
           {section === "users" && <UsersAccessSection />}
           {section === "serviceaccounts" && <ServiceAccountsSection canGrantEverywhere={isGlobal} />}

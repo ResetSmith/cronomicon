@@ -62,6 +62,8 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindJobScriptGone, checkJobScriptGone},
 		{KindJobWithoutScope, checkJobWithoutScope},
 		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
+		{KindBastionInUse, checkBastionInUse},         // 2.5.8 SC-22
+		{KindKeyBindingUnused, checkKeyBindingUnused}, // 2.5.8 SC-23
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},
 		{KindKeyUnrestricted, checkKeyUnrestricted},
 		{KindKeyUnassignedInUse, checkKeyUnassignedInUse},

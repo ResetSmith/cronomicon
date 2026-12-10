@@ -3,9 +3,12 @@ package execspec
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 )
 
 // The rules a runner's claim applies are written three times: the claim query
@@ -80,12 +83,230 @@ func EffectiveCapsSQL(alias string) string {
 // the engine dials with directly, and excluding it would strand every
 // connect-as run.
 func RunBindsKeySQL(alias string) string {
-	return `(EXISTS (
+	// 2.5.8 SC-23: on a certificate scope no key is delivered, whatever names
+	// it (a declared binding, a per-run reference: the review of SC3d,
+	// finding 5).
+	return `(NOT ` + RunScopeIsCertificateSQL(alias) + ` AND (EXISTS (
 	       SELECT 1 FROM json_each(CASE WHEN json_valid(` + alias + `.override_json)
 	                                    THEN ` + alias + `.override_json ELSE '{}' END, '$.references') pr
 	        WHERE json_extract(pr.value, '$.kind') = 'key')
-	    OR ` + runBindingExistsSQL("kb", alias, "kb.ref_kind = 'key'") + `)`
+	    OR ` + runBindingExistsSQL("kb", alias, "kb.ref_kind = 'key'") + `))`
 }
+
+// connectAsKeySQL: the run carries a connect-as key that will be delivered:
+// on a certificate scope connect-as names a login and never a key (2.5.8
+// SC-23), so a key frozen from the job is not handed over there.
+func connectAsKeySQL(r string) string {
+	return `(COALESCE(` + r + `.ssh_credential, '') <> '' AND NOT ` + RunScopeIsCertificateSQL(r) + `)`
+}
+
+// RunScopeIsCertificateSQL: the run's scope, looked for where its runs look
+// for it (its name in the agency agencyid.RunScopeOwnerSQL gives), logs in
+// with SSH certificates (2.5.8 SC-8, scopes.ssh_auth). Read at claim time, as
+// the scope's runners are: a queued run follows a switch.
+//
+// A Prepare new hosts run (2.5.8 SC-19, setup_action 'prepare_new') is the
+// one run of a certificate scope that logs in with a key, for hosts that do
+// not trust the CA yet: for it this is false, so the claim, both mirrors, the
+// manifest and the certificate route treat it as a key scope's run (a key
+// delivered, no certificate).
+func RunScopeIsCertificateSQL(r string) string {
+	return `(COALESCE(` + r + `.setup_action, '') <> 'prepare_new' AND EXISTS (SELECT 1 FROM scopes ccs
+	                 WHERE ccs.name = ` + r + `.scope AND ccs.owner_agency = ` + agencyid.RunScopeOwnerSQL(r+".agencies_json") + `
+	                   AND ccs.ssh_auth = 'certificate'))`
+}
+
+// RunScopeIsCertificateStartedSQL is RunScopeIsCertificateSQL for a run that
+// has started (its manifest, its certificate, its handover): the run's agency
+// is found by its stamped owner first, so a rename after the claim does not
+// lose the scope (the review of 2.5.8, item 7). Before a rename it answers as
+// RunScopeIsCertificateSQL.
+func RunScopeIsCertificateStartedSQL(r string) string {
+	return `(COALESCE(` + r + `.setup_action, '') <> 'prepare_new' AND EXISTS (SELECT 1 FROM scopes ccs
+	                 WHERE ccs.name = ` + r + `.scope AND ccs.owner_agency = ` + agencyid.RunScopeOwnerStampedSQL(r+".agencies_json", r+".owner_agency") + `
+	                   AND ccs.ssh_auth = 'certificate'))`
+}
+
+// CertificateRuleSQL (2.5.8 SC-12): a run of a certificate scope is an
+// agent's (never the local runner's in 2.5.8) that declares the feature
+// ssh-certificates and holds a grant for the scope: a grant of the scope's
+// CURRENT agency (scope_agencies; the row's agency_id alone is not trusted,
+// the review of SC3b, finding 6) on that scope or on every scope of the
+// agency, and, where the run's login is known (runs.ssh_user: connect-as, or
+// the job's own user), for that login. A run of any other scope passes, and
+// so does a Terraform run, which never logs in over SSH (the review of SC3d,
+// finding 6). With certificates off for the installation (SC-18, "Answers"
+// row 28) a certificate run waits.
+// Binds the runner's id twice.
+func CertificateRuleSQL(r, runnerID string) string {
+	return `(NOT ` + RunScopeIsCertificateSQL(r) + `
+	    OR ` + r + `.run_type = 'terraform'
+	    OR (` + SSHCertificatesOnSQL + `
+	        AND EXISTS (SELECT 1 FROM runners ckr WHERE ckr.id = ` + runnerID + ` AND ckr.kind <> 'server'
+	                 AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(ckr.features) THEN ckr.features ELSE '[]' END) ckf
+	                              WHERE ckf.value = '` + FeatureSSHCertificatesName + `'))
+	        AND EXISTS (SELECT 1 FROM ` + runCertGrantsSQL(r, runnerID) + `)))`
+}
+
+// runCertGrantsSQL is the FROM and WHERE of a runner's grants that cover a
+// run (2.5.8 SC-9, SC-12): the run's scope, in the agency its runs look for it
+// in, a grant of the scope's CURRENT agency on that scope or on every scope of
+// the agency, and the run's login where it is known. Written once, for the
+// claim (CertificateRuleSQL) and for the principals a run's certificate names
+// (RunCertPrincipalsSQL), so what the claim let through always has a
+// principal to sign. Binds the runner's id once; aliases cg (the grant) and
+// cgs (the scope).
+func runCertGrantsSQL(r, runnerID string) string {
+	return runCertGrantsSQLIn(r, runnerID, agencyid.RunScopeOwnerSQL(r+".agencies_json"))
+}
+
+// runCertGrantsSQLIn is runCertGrantsSQL with the run's agency given as an
+// expression: RunCertGrants, for a run that has started, finds it by the
+// stamped owner when a rename has left the snapshot's name behind (the review
+// of 2.5.8, item 7).
+func runCertGrantsSQLIn(r, runnerID, owner string) string {
+	return `runner_cert_grants cg
+	          JOIN scopes cgs ON cgs.name = ` + r + `.scope AND cgs.owner_agency = ` + owner + `
+	         WHERE cg.runner_id = ` + runnerID + `
+	           AND ` + grantCoversScopeSQL + `
+	           AND (COALESCE(` + r + `.ssh_user, '') = '' OR cg.principal = ` + r + `.ssh_user)`
+}
+
+// grantCoversScopeSQL: grant cg covers scope cgs (on that scope, or on every
+// scope of the agency) and is of the scope's CURRENT agency (scope_agencies;
+// the grant's agency_id alone is not trusted, the review of SC3b, finding 6).
+// The one statement of it, for a run and for a connection test.
+const grantCoversScopeSQL = `(cg.scope_id = '' OR cg.scope_id = cgs.id)
+	           AND EXISTS (SELECT 1 FROM scope_agencies cga WHERE cga.scope_id = cgs.id AND cga.agency_id = cg.agency_id)`
+
+// ScopeGrantedLogins are the logins any runner is granted on the scope (by
+// id), by a grant of the scope's current agency, sorted and each once: what
+// the Run dialog offers as connect-as on a certificate scope (2.5.8 SC6d; the
+// review of SC3d, finding 9). A login none covers is not refused at the Run:
+// the run waits, saying why.
+func ScopeGrantedLogins(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, scopeID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT cg.principal FROM runner_cert_grants cg JOIN scopes cgs ON cgs.id = ?
+		 WHERE `+grantCoversScopeSQL+`
+		 ORDER BY cg.principal`, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ScopeCertLogins are the logins runnerID is granted on the scope (by id),
+// sorted and each once: what a certificate connection test may try (SC-14).
+func ScopeCertLogins(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, runnerID, scopeID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT cg.principal FROM runner_cert_grants cg JOIN scopes cgs ON cgs.id = ?
+		 WHERE cg.runner_id = ? AND `+grantCoversScopeSQL+`
+		 ORDER BY cg.principal`, scopeID, runnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SSHCertificatesEnabledKey is the installation's setting that turns SSH
+// certificates on (2.5.8 SC-18; settings reads and writes it under this name).
+const SSHCertificatesEnabledKey = "sshCertificatesEnabled"
+
+// SSHCertificatesOnSQL: the installation has SSH certificates on (SC-18;
+// absent, or any value but "true", is off). Off, nothing is signed anywhere
+// and a certificate run waits ("Answers" row 28, the owner's stop for
+// certificates): the claim and both mirrors ask it through
+// CertificateRuleSQL.
+const SSHCertificatesOnSQL = `EXISTS (SELECT 1 FROM settings WHERE key = '` + SSHCertificatesEnabledKey + `' AND value = 'true')`
+
+// RunCertGrant is one principal a runner is granted for a run, with the scope
+// it was found on (SC-10, SC-11).
+type RunCertGrant struct {
+	Principal string
+	ScopeID   string
+	ScopeName string
+	AgencyID  string
+}
+
+// RunCertGrants are the principals runnerID is granted for the run (the
+// claim's own arm, runCertGrantsSQL), sorted and each once: a certificate's
+// principals (SC-9, narrowed to the run's login where the server knows it).
+// None means the runner may not be certified for the run. The run's agency is
+// found as the claim finds it, or by its stamped owner when a rename has left
+// the snapshot's name behind: a started run keeps its renewals (the review of
+// 2.5.8, item 7).
+func RunCertGrants(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, runID, runnerID string) ([]RunCertGrant, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT cg.principal, cgs.id, cgs.name, cgs.owner_agency
+		  FROM runs r, `+runCertGrantsSQLIn("r", "?", agencyid.RunScopeOwnerStampedSQL("r.agencies_json", "r.owner_agency"))+`
+		   AND r.id = ?
+		 ORDER BY cg.principal`, runnerID, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunCertGrant
+	for rows.Next() {
+		var g RunCertGrant
+		if err := rows.Scan(&g.Principal, &g.ScopeID, &g.ScopeName, &g.AgencyID); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// RunScopeIsCertificate is RunScopeIsCertificateStartedSQL for one run: its
+// callers (the manifest, the certificate route) judge a run that has started.
+func RunScopeIsCertificate(ctx context.Context, database *sql.DB, runID string) (bool, error) {
+	var cert bool
+	err := database.QueryRowContext(ctx, `SELECT `+RunScopeIsCertificateStartedSQL("r")+` FROM runs r WHERE r.id = ?`, runID).Scan(&cert)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return cert, err
+}
+
+// ScopeIsCertificate reports whether the agency's scope of that name logs in
+// with SSH certificates (2.5.8 SC-8), for a producer that has the scope and
+// agency rather than a run.
+func ScopeIsCertificate(ctx context.Context, database *sql.DB, agency, scope string) (bool, error) {
+	if scope == "" {
+		return false, nil
+	}
+	var n int
+	err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM scopes WHERE name = ? AND owner_agency = ? AND ssh_auth = 'certificate'`,
+		scope, agency).Scan(&n)
+	return n > 0, err
+}
+
+// FeatureSSHCertificatesName is runnerproto.FeatureSSHCertificates (execspec
+// does not import runnerproto; a test holds the two equal).
+const FeatureSSHCertificatesName = "ssh-certificates"
 
 // runBindsKey is RunBindsKeySQL for one run.
 func runBindsKey(ctx context.Context, database *sql.DB, runID string) (bool, error) {
@@ -174,7 +395,9 @@ const RefuseDiskStorageKey = "runners.refuseDiskStorage"
 func bindingArmsSQL(b, r string) []string {
 	return []string{
 		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') <> '' AND ` + b + `.owner_uid = ` + r + `.job_uid`,
-		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') = '' AND ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND ` + b + `.owner_name = ` + r + `.job_name`,
+		// By name only for a run of a job: a setup run (2.5.8 SC-19) has
+		// no job, and is told by setup_action, never by its name.
+		b + `.owner_kind = 'job' AND COALESCE(` + r + `.job_uid, '') = '' AND ` + r + `.setup_action IS NULL AND ` + b + `.owner_source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND ` + b + `.owner_name = ` + r + `.job_name`,
 		b + `.owner_kind = 'script' AND ` + b + `.owner_uid = ` + r + `.script_uid`,
 	}
 }
@@ -211,10 +434,15 @@ func runReferencesSQL(r string) string {
 // implicit file-delivered secret), found as the manifest's becomeSecretFor
 // finds it: by the run's frozen uid, else by source and name. Two arms, each a
 // keyed seek (idx_jobs_uid, idx_jobs_source_name); one CASE scanned jobs.
+//
+// A setup run (2.5.8 SC-19, question 258) has no job: its become password is
+// the one frozen on the run (runs.become_secret), and the job arms are not
+// asked for it.
 func runHasBecomeSQL(r string) string {
-	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
+	return `((` + r + `.setup_action IS NOT NULL AND COALESCE(` + r + `.become_secret, '') <> '')
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
 	                  AND COALESCE(bj.become_password_secret, '') <> '')
-	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = '' AND ` + r + `.setup_action IS NULL
 	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
 	                  AND COALESCE(bj.become_password_secret, '') <> ''))`
 }
@@ -227,7 +455,7 @@ func runHasVaultPasswordSQL(r string) string {
 	has := `bj.run_type = 'ansible' AND COALESCE(bj.vault_passwords_json, '[]') NOT IN ('', '[]')`
 	return `(EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') <> '' AND bj.uid = ` + r + `.job_uid
 	                  AND ` + has + `)
-	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = ''
+	    OR EXISTS (SELECT 1 FROM jobs bj WHERE COALESCE(` + r + `.job_uid, '') = '' AND ` + r + `.setup_action IS NULL
 	                  AND bj.source = COALESCE(NULLIF(` + r + `.job_source, ''), 'git') AND bj.name = ` + r + `.job_name
 	                  AND ` + has + `))`
 }
@@ -238,10 +466,11 @@ func runHasVaultPasswordSQL(r string) string {
 // per-run SSH credential (connect-as, CA-3b), a become password, or (2.5.7) an
 // Ansible Vault password.
 func RunDeliversMaterialSQL(r string) string {
-	return `(COALESCE(` + r + `.ssh_credential, '') <> ''
-	    OR ` + runBindingExistsSQL("mb", r, "1") + `
+	return `(` + connectAsKeySQL(r) + `
+	    OR ` + runBindingExistsSQL("mb", r, "(mb.ref_kind <> 'key' OR NOT "+RunScopeIsCertificateSQL(r)+")") + `
 	    OR EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` mr
-	                WHERE json_extract(mr.value, '$.kind') IN ('secret', 'var', 'key')
+	                WHERE (json_extract(mr.value, '$.kind') IN ('secret', 'var')
+	                       OR (json_extract(mr.value, '$.kind') = 'key' AND NOT ` + RunScopeIsCertificateSQL(r) + `))
 	                  AND COALESCE(json_extract(mr.value, '$.name'), '') <> '')
 	    OR ` + runHasBecomeSQL(r) + `
 	    OR ` + runHasVaultPasswordSQL(r) + `)`
@@ -254,7 +483,7 @@ func RunDeliversMaterialSQL(r string) string {
 // per-run reference; written from RK5).
 func RunDeliversFileSQL(r string) string {
 	return `(` + RunBindsKeySQL(r) + `
-	    OR COALESCE(` + r + `.ssh_credential, '') <> ''
+	    OR ` + connectAsKeySQL(r) + `
 	    OR ` + runHasBecomeSQL(r) + `
 	    OR ` + runHasVaultPasswordSQL(r) + `
 	    OR ` + runBindingExistsSQL("fb", r, "fb.ref_kind = 'secret' AND fb.delivery = 'file'") + `
@@ -322,13 +551,14 @@ func AssignmentRuleSQL(r, runnerID string) string {
 
 // noKeyNamedSQL: none of the keys the run names — a declared binding of its
 // job or script, a per-run reference, or connect-as — is one that missing
-// says is missing. The three ways a run names a key, written once.
+// says is missing. The three ways a run names a key, written once. On a
+// certificate scope none is delivered (2.5.8 SC-23), so none is asked.
 func noKeyNamedSQL(r string, missing func(label string) string) string {
-	return `(NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+missing("ab.ref_name")) + `
+	return `(` + RunScopeIsCertificateSQL(r) + ` OR (NOT ` + runBindingExistsSQL("ab", r, "ab.ref_kind = 'key' AND "+missing("ab.ref_name")) + `
 	    AND NOT EXISTS (SELECT 1 FROM ` + runReferencesSQL(r) + ` ar
 	                     WHERE json_extract(ar.value, '$.kind') = 'key'
 	                       AND ` + missing("json_extract(ar.value, '$.name')") + `)
-	    AND NOT (COALESCE(` + r + `.ssh_credential, '') <> '' AND ` + missing(r+".ssh_credential") + `))`
+	    AND NOT (` + connectAsKeySQL(r) + ` AND ` + missing(r+".ssh_credential") + `)))`
 }
 
 // RunNamesUnheldKeySQL: the run aliased r names the key aliased c (a binding,
@@ -337,7 +567,7 @@ func noKeyNamedSQL(r string, missing func(label string) string) string {
 // runner that exists. No runner can claim such a run (RK-7's notice,
 // key_unassigned_in_use). Selected as unassignedKeysReason selects.
 func RunNamesUnheldKeySQL(c, r string) string {
-	return c + `.runner_restricted = 1
+	return `NOT ` + RunScopeIsCertificateSQL(r) + ` AND ` + c + `.runner_restricted = 1
 	   AND NOT EXISTS (SELECT 1 FROM runner_keys rk JOIN runners hr ON hr.id = rk.runner_id WHERE rk.credential_id = ` + c + `.id)
 	   AND ` + c + `.label IN (` + runBindingNamesSQL("ab", r, "ab.ref_kind = 'key'") + `
 	                    UNION SELECT json_extract(ar.value, '$.name') FROM ` + runReferencesSQL(r) + ` ar WHERE json_extract(ar.value, '$.kind') = 'key'
@@ -349,7 +579,34 @@ func RunNamesUnheldKeySQL(c, r string) string {
 // DeliveryRuleSQL is the whole rule. With the injection kill switch off an
 // agent is handed nothing, so nothing is asked of it; the local runner still
 // loads a connect-as key itself, and the assignment part still holds for it.
+//
+// 2.5.8 SC-12: the certificate rule is part of it in both forms. A
+// certificate is not secret material handed over by injection (the agent
+// makes the key; the server signs its public half), so the kill switch does
+// not lift it.
+//
+// 2.5.8 SC5g: so is the setup run's (SetupRunRuleSQL), which is not about
+// delivery either, but is read wherever the claim's rule is, in all three
+// copies, from here.
 func DeliveryRuleSQL(r, runnerID string, armed bool) string {
+	return `(` + DeliveryCoreSQL(r, runnerID, armed) + ` AND ` + CertificateRuleSQL(r, runnerID) + ` AND ` + SetupRunRuleSQL(r, runnerID) + `)`
+}
+
+// SetupRunRuleSQL (2.5.8 SC-19; the review of SC5e, finding 12): a setup run
+// (runs.setup_action) is handed the inventory Cronomicon builds from the
+// scope's host records ("Answers" row 30) and a login, and an agent on its own
+// inventory (runners.inventory 'local') is refused both by the manifest, so
+// the run would fail there. The claim never hands it one; the setup route's
+// no_ansible_runner counts the same agents. Binds the runner's id once.
+func SetupRunRuleSQL(r, runnerID string) string {
+	return `(` + r + `.setup_action IS NULL
+	    OR NOT EXISTS (SELECT 1 FROM runners sir WHERE sir.id = ` + runnerID + ` AND sir.inventory = 'local'))`
+}
+
+// DeliveryCoreSQL is DeliveryRuleSQL without the certificate rule: the key
+// assignments and, armed, the storage rule. UnclaimableReason asks the two
+// apart, to name the one that fails (the review of SC3d, finding 1).
+func DeliveryCoreSQL(r, runnerID string, armed bool) string {
 	if armed {
 		return `(` + AssignmentRuleSQL(r, runnerID) + ` AND ` + StorageRuleSQL(r, runnerID) + `)`
 	}

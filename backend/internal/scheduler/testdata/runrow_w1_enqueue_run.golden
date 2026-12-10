@@ -1,4 +1,5 @@
 agencies_json = ["finance"]
+become_secret = <NULL>
 checkout_entry = site.yml
 checkout_repo = global
 checkout_sha = deadbeefcafe
@@ -39,6 +40,7 @@ scheduled_for = 2026-02-01T00:00:00Z
 scope = prod
 script_ref = scripts/site.yml
 script_uid = uid-golden-script
+setup_action = <NULL>
 sla_warned_at = <NULL>
 ssh_credential = cred-1
 ssh_user = deploy

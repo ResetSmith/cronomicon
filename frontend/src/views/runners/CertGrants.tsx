@@ -1,0 +1,218 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { api, csrfHeader, errMsg } from "../../api/client";
+import type { components } from "../../api/schema";
+import { useGet } from "../../hooks";
+import { c } from "../../theme";
+import { Btn, InlineLoading, Section, inputStyle } from "../../components/ui";
+import { GLOBAL_AGENCY } from "../../api/access";
+
+// A runner's SSH certificate grants and source addresses (2.5.8 SC6c; SC-9,
+// SC-15, SC-25): which logins it may be certified for on which scopes of its
+// agency, and the addresses every certificate it is issued is held to.
+// Removing a grant is the revoke. configureApp on the runner's owner.
+
+type Grants = components["schemas"]["RunnerCertGrants"];
+type GrantIn = components["schemas"]["CertGrantInput"];
+type Scope = { id?: string; scope?: string; name?: string | null; agencies?: { id: string; name: string }[] };
+
+function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
+  const color =
+    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
+  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
+}
+
+function Label({ children }: { children: ReactNode }) {
+  return <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted, marginBottom: 6 }}>{children}</div>;
+}
+
+const key = (g: GrantIn) => `${g.scopeId}\u0000${g.principal}`;
+
+/** The grants and source addresses of one agent. Nothing for the local runner or a runner of the built-in agency. */
+export function RunnerCertGrantsSection({
+  runnerId,
+  kind,
+  ownerAgencyId,
+  canConfig,
+}: {
+  runnerId: string;
+  kind?: string;
+  ownerAgencyId?: string;
+  canConfig: boolean;
+}) {
+  if (!canConfig || kind === "server" || !ownerAgencyId || ownerAgencyId === GLOBAL_AGENCY) return null;
+  return (
+    <Section title="SSH certificates">
+      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} />
+    </Section>
+  );
+}
+
+function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: string }) {
+  const [bump, setBump] = useState(0);
+  const q = useGet<Grants>(() => api.GET("/runners/{id}/cert-grants", { params: { path: { id: runnerId } } }), [runnerId, bump]);
+  const scopes = useGet<Scope[]>(() => api.GET("/scopes"), []);
+  const ownScopes = (Array.isArray(scopes.data) ? scopes.data : []).filter((s) => s.agencies?.[0]?.id === ownerAgencyId && s.id);
+
+  const [list, setList] = useState<(GrantIn & { scopeName?: string; scopeGone?: boolean })[]>([]);
+  const [addScope, setAddScope] = useState("");
+  const [addLogin, setAddLogin] = useState("");
+  const [addresses, setAddresses] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const stored = q.data;
+  // Each half is reset only when ITS stored value changes, so saving one (or a
+  // Refresh) keeps the other's unsaved edits (the review of SC6, finding 7).
+  const storedGrantsKey = JSON.stringify(stored?.grants ?? null);
+  const storedAddrKey = JSON.stringify(stored?.certSourceAddresses ?? null);
+  useEffect(() => {
+    if (!stored) return;
+    setList((stored.grants ?? []).map((g) => ({ scopeId: g.scopeId ?? "", principal: g.principal ?? "", scopeName: g.scopeName, scopeGone: g.scopeGone })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedGrantsKey]);
+  useEffect(() => {
+    if (!stored) return;
+    setAddresses((stored.certSourceAddresses ?? []).join("\n"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedAddrKey]);
+
+  if (q.loading && !stored) return <InlineLoading what="the runner's certificate grants" />;
+  if (q.error || !stored) return <Para tone="danger">{q.error ?? "Not available."}</Para>;
+
+  const scopeLabel = (g: { scopeId: string; scopeName?: string }) =>
+    g.scopeId === "" ? "every scope of the agency" : g.scopeName || ownScopes.find((s) => s.id === g.scopeId)?.name || g.scopeId;
+  const storedKeys = new Set((stored.grants ?? []).map((g) => key({ scopeId: g.scopeId ?? "", principal: g.principal ?? "" })));
+  const listKeys = new Set(list.map(key));
+  const changed = storedKeys.size !== listKeys.size || [...storedKeys].some((k) => !listKeys.has(k));
+  const removing = [...storedKeys].filter((k) => !listKeys.has(k)).length;
+  const storedAddresses = (stored.certSourceAddresses ?? []).join("\n");
+  const addrList = addresses
+    .split(/[\s,]+/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+
+  async function saveGrants() {
+    setBusy(true);
+    setErr(null);
+    setNote(null);
+    const { data, error } = await api.PUT("/runners/{id}/cert-grants", {
+      params: { path: { id: runnerId }, header: csrfHeader },
+      body: { grants: list.map(({ scopeId, principal }) => ({ scopeId, principal })) },
+    });
+    setBusy(false);
+    if (error) {
+      setErr(errMsg(error));
+      return;
+    }
+    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${data?.revoked} unexpired certificate(s) the removed grants covered were revoked.`);
+    else setNote("Saved.");
+    setBump((b) => b + 1);
+  }
+
+  async function saveAddresses() {
+    setBusy(true);
+    setErr(null);
+    setNote(null);
+    const { error } = await api.PUT("/runners/{id}/cert-source-addresses", {
+      params: { path: { id: runnerId }, header: csrfHeader },
+      body: { addresses: addrList },
+    });
+    setBusy(false);
+    if (error) {
+      setErr(errMsg(error));
+      return;
+    }
+    setNote("Saved.");
+    setBump((b) => b + 1);
+  }
+
+  const add = () => {
+    const g = { scopeId: addScope, principal: addLogin.trim() };
+    if (!g.principal || listKeys.has(key(g))) return;
+    setList((l) => [...l, g]);
+    setAddLogin("");
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div>
+        <Label>SSH certificate grants</Label>
+        <Para>
+          A grant lets this runner be certified for a login on a scope of its agency, or on every scope of it. A scope that logs in
+          with certificates runs only on a runner holding a grant for it. Removing a grant is the revoke: the runner's unexpired
+          certificates it covered are revoked, and stop working on a host once the agency's revoked-keys file reaches it (a
+          setup run writes it); until then they work until they expire.
+        </Para>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
+          {list.length === 0 && <Para tone="muted">No grants.</Para>}
+          {list.map((g) => (
+            <div key={key(g)} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: c.fontSm }}>
+              <span>
+                <strong>{g.principal}</strong> on {scopeLabel(g)}
+              </span>
+              {g.scopeGone && <span style={{ color: c.warning }}>— the scope is gone: this grants nothing</span>}
+              <Btn small dangerQuiet onClick={() => setList((l) => l.filter((x) => key(x) !== key(g)))} ariaLabel={`Remove ${g.principal} on ${scopeLabel(g)}`}>
+                Remove
+              </Btn>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginTop: 8 }}>
+          <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
+            Scope
+            <select aria-label="Grant on scope" value={addScope} onChange={(e) => setAddScope(e.target.value)} style={{ ...inputStyle(), width: 220 }}>
+              <option value="">Every scope of the agency</option>
+              {ownScopes.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.scope}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
+            Login
+            <input aria-label="Grant for login" value={addLogin} onChange={(e) => setAddLogin(e.target.value)} placeholder="deploy" style={{ ...inputStyle(), width: 140 }} />
+          </label>
+          <Btn small onClick={add} disabled={!addLogin.trim()}>
+            Add
+          </Btn>
+          <Btn small primary onClick={saveGrants} disabled={busy || !changed}>
+            {busy ? "Saving…" : "Save grants"}
+          </Btn>
+        </div>
+        {removing > 0 && <Para tone="warning">Saving removes {removing} grant(s), and revokes the unexpired certificates they covered.</Para>}
+      </div>
+
+      <div>
+        <Label>Certificate source addresses</Label>
+        <Para>
+          The addresses and CIDR blocks this runner reaches its hosts from, as the hosts see them (through any NAT): every
+          certificate issued to it is good only from them. Empty, a certificate is good from any address. No host names.
+        </Para>
+        {(stored.grants ?? []).length > 0 && (stored.certSourceAddresses ?? []).length === 0 && (
+          <Para tone="warning">This runner holds grants and has no source addresses, so its certificates are good from anywhere.</Para>
+        )}
+        <textarea
+          aria-label="Certificate source addresses"
+          value={addresses}
+          onChange={(e) => setAddresses(e.target.value)}
+          rows={2}
+          placeholder="203.0.113.7 or 10.20.0.0/16, one per line"
+          style={{ ...inputStyle(), fontFamily: c.mono, fontSize: c.fontXs, marginTop: 6 }}
+        />
+        <div style={{ marginTop: 6 }}>
+          <Btn small primary onClick={saveAddresses} disabled={busy || addrList.join("\n") === storedAddresses}>
+            Save addresses
+          </Btn>
+        </div>
+      </div>
+      {err && <Para tone="danger">{err}</Para>}
+      {note && (
+        <div role="status">
+          <Para tone="success">{note}</Para>
+        </div>
+      )}
+    </div>
+  );
+}

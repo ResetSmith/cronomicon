@@ -31,7 +31,7 @@ import (
 // EVERY exit path — success, failure, and kill (the process dies via ctx; the
 // defer still runs). Previously only the inventory temp file was cleaned.
 func runLocalToolchain(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) int {
-	code, _ := runLocalToolchainReason(ctx, m, cfg, emit)
+	code, _ := runLocalToolchainReason(ctx, m, cfg, nil, emit)
 	return code
 }
 
@@ -47,7 +47,30 @@ func localKeysReason(err error) string {
 // runLocalToolchainReason is runLocalToolchain with the run's status reason
 // (2.5.7): ReasonLocalKeysOff when the run stopped for a key kept on this
 // runner, else none.
-func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, emit func(line string)) (int, string) {
+//
+// rc is a certificate run's certificate (2.5.8 SC-13), nil otherwise. The
+// toolchain then logs in through an ssh-agent this process serves for the run
+// alone, holding the certificate, and is given no key: not the runner's key
+// map or key directory, no --private-key, and not the host's ssh-agent. A host
+// behind a bastion is left out of the play, said, and fails the run (SC-22 c).
+func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, rc *runCert, emit func(line string)) (int, string) {
+	var behindBastion []string
+	if rc != nil {
+		cfg.KeyMap, cfg.KeyDir, cfg.offKeyMap, cfg.offKeyDir = nil, "", nil, ""
+		mm := *m
+		mm.SSHKeyRef = ""
+		for _, t := range m.Targets {
+			if strings.TrimSpace(t.Via) != "" {
+				behindBastion = append(behindBastion, t.Name)
+				emit("cronomicon: " + bastionRefusal(t.Name, t.Via))
+			}
+		}
+		if len(behindBastion) > 0 {
+			mm.Limit = excludeHosts(m.Limit, behindBastion)
+		}
+		m = &mm
+	}
+
 	workdir, err := os.MkdirTemp(cfg.StateDir, "cronomicon-run-*")
 	if err != nil {
 		emit("cronomicon: create run workdir: " + err.Error())
@@ -111,6 +134,35 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 		emit(line)
 	}
 
+	// 2.5.8 SC-13: the run's own ssh-agent, in its private directory, in
+	// place of any the host has (whatever -exclude-ssh-auth-sock and the
+	// local-keys switch say: they are about the host's agent, which a
+	// certificate run does not see). Registered before the control path's
+	// defer, so it is stopped after the run's masters are ended.
+	if rc != nil {
+		sock := filepath.Join(workdir, "agent.sock")
+		if len(sock) > maxUnixSocketPath {
+			// A long -state-dir: a private directory of its own under the
+			// temporary directory, as the control path does (the review of
+			// SC4, finding 7).
+			dir, derr := os.MkdirTemp("", "crn-ag-*")
+			if derr != nil {
+				emit("cronomicon: ssh: create the run's ssh-agent directory: " + derr.Error())
+				return -1, ""
+			}
+			defer func() { _ = os.RemoveAll(dir) }()
+			sock = filepath.Join(dir, "agent.sock")
+		}
+		stopAgent, aerr := serveCertAgent(sock, rc)
+		if aerr != nil {
+			emit("cronomicon: ssh: start the run's ssh-agent: " + aerr.Error())
+			return -1, ""
+		}
+		defer stopAgent()
+		childEnv = withAuthSock(childEnv, sock)
+		emit("cronomicon: ssh: this run's ssh-agent is its own (SSH_AUTH_SOCK=" + sock + "), holding its certificate and nothing else")
+	}
+
 	// The run's own Ansible connections (2.5.7, ansible_controlpath.go): a
 	// control-path directory of its own, its masters ended when it ends. The
 	// defer is registered after the workdir's, so it runs before the removal.
@@ -128,6 +180,14 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 		}()
 		childEnv = ansibleControlPathEnv(childEnv, cpDir)
 		emit("cronomicon: ssh: this run's Ansible connections are its own (" + envControlPathDir + "=" + cpDir + "), closed when it ends")
+	}
+
+	// A scope's setup run (2.5.8 SC-19): the server reads each host's
+	// findings from Ansible's output, so its shape is pinned, last, over the
+	// host's ansible.cfg and anything in the environment before.
+	if m.RunType == "ansible" && m.SetupRun {
+		childEnv = withEnvPinned(childEnv, setupOutputEnv)
+		emit("cronomicon: a setup run: Ansible's output is the default callback's, in JSON, uncoloured")
 	}
 
 	// Tier 2 sandbox (§6.3): wrap the process in a per-run systemd-run scope when
@@ -173,14 +233,52 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 	go func() { defer wg.Done(); scanLines(stderr, emit) }()
 	wg.Wait()
 
+	code := 0
 	if err := cmd.Wait(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode(), ""
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			emit("cronomicon: " + err.Error())
+			return -1, ""
 		}
-		emit("cronomicon: " + err.Error())
-		return -1, ""
+		code = ee.ExitCode()
 	}
-	return 0, ""
+	if code == 0 && len(behindBastion) > 0 {
+		emit("cronomicon: ssh: the run fails: it left out " + strings.Join(behindBastion, ", ") + ", behind a bastion")
+		code = 1
+	}
+	return code, ""
+}
+
+// excludeHosts is an Ansible --limit that leaves hosts out of limit (all
+// hosts when limit is empty).
+//
+// Ansible splits a pattern on commas when it has one and on colons only when
+// it has none, so the exclusions join the way the limit already does
+// (execspec.AnsibleLimit joins with commas; the review of SC4, finding 2).
+func excludeHosts(limit string, hosts []string) string {
+	if limit == "" {
+		limit = "all"
+	}
+	sep := ":!"
+	if strings.Contains(limit, ",") {
+		sep = ",!"
+	}
+	for _, h := range hosts {
+		limit += sep + h
+	}
+	return limit
+}
+
+// withAuthSock is env with SSH_AUTH_SOCK set to sock, and no other.
+func withAuthSock(env []string, sock string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if k, _, _ := strings.Cut(e, "="); k == "SSH_AUTH_SOCK" {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, "SSH_AUTH_SOCK="+sock)
 }
 
 // localCommand maps a local run-type manifest to an argv and optional stdin.
@@ -252,6 +350,13 @@ func localCommand(m *runnerproto.ManifestResponse, cfg Config, workdir string) (
 			}
 		} else if names := distinctAuthKeyNames(m.Targets); len(names) > 0 {
 			provenance = append(provenance, "cronomicon: auth: --private-key auto-wiring skipped — this run carries an SSH key override: "+strings.Join(names, ", "))
+		}
+		// 2.5.8 SC-7: a certificate run logs in with its certificate alone, so
+		// the key file variable an inventory may set is emptied, last, at
+		// Ansible's highest precedence (the review of SC4, finding 1).
+		if needsCertificate(m) {
+			argv = append(argv, "-e", "ansible_ssh_private_key_file=")
+			provenance = append(provenance, "cronomicon: auth: -e ansible_ssh_private_key_file= (a certificate run: no key file, whatever the inventory says)")
 		}
 		// Defense-in-depth (no-leak, D2): the server never ships an inventory to a
 		// local-mode runner. If one arrives anyway (server bug/regression), refuse
@@ -797,4 +902,38 @@ func resolveLocalScope(inv localInventory, scope string) ([]runnerproto.Manifest
 		return nil, fmt.Errorf("scope %q not found in local inventory", scope)
 	}
 	return hosts, nil
+}
+
+// setupOutputEnv is the Ansible output a setup run's findings are read from
+// (sshsetup.ParseResults): the default callback, each result as indented
+// JSON with OK hosts shown, no colour, verbosity 0. Environment variables
+// beat ansible.cfg.
+var setupOutputEnv = [][2]string{
+	{"ANSIBLE_STDOUT_CALLBACK", "ansible.builtin.default"},
+	{"ANSIBLE_CALLBACK_RESULT_FORMAT", "json"},
+	{"ANSIBLE_CALLBACK_FORMAT_PRETTY", "true"},
+	{"ANSIBLE_CALLBACK_RESULT_INDENTATION", "4"},
+	{"ANSIBLE_DISPLAY_OK_HOSTS", "true"},
+	{"ANSIBLE_NOCOLOR", "1"},
+	{"ANSIBLE_FORCE_COLOR", "0"},
+	{"ANSIBLE_VERBOSITY", "0"},
+}
+
+// withEnvPinned is env with each pair set to its value, any earlier entry of
+// the name dropped.
+func withEnvPinned(env []string, pins [][2]string) []string {
+	drop := map[string]bool{}
+	for _, p := range pins {
+		drop[p[0]] = true
+	}
+	out := make([]string, 0, len(env)+len(pins))
+	for _, e := range env {
+		if k, _, _ := strings.Cut(e, "="); !drop[k] {
+			out = append(out, e)
+		}
+	}
+	for _, p := range pins {
+		out = append(out, p[0]+"="+p[1])
+	}
+	return out
 }

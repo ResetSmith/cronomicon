@@ -38,6 +38,8 @@ import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
 import { RunLog } from "./RunLog";
 import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
+import { setupActionWords } from "../scopes/setupWords";
+import { fmtInAppZone } from "../../utils/datetime";
 
 interface Run {
   traceId: string;
@@ -46,6 +48,24 @@ interface Run {
   // backfill could not attribute. R2F-3 keys the name badge on it.
   jobUid?: string | null;
   jobName?: string;
+  /** 2.5.8 SC-19: a scope's setup run, which has no job behind it. */
+  setupAction?: string;
+  /** 2.5.8 SC6d: the SSH certificates the run was issued (the detail only). */
+  sshCertificates?: {
+    at: string;
+    purpose: string;
+    issuer: string;
+    caFingerprint: string;
+    serial: string;
+    keyId: string;
+    principals: string[];
+    sourceAddresses: string[];
+    validAfter: string;
+    validBefore: string;
+    runnerName?: string;
+    revokedAt?: string;
+    revokedBy?: string;
+  }[];
   /** Whose run it is (its owner agency's id): where its job is opened. */
   ownerAgency?: string | null;
   /** 2.5.2 OP-2 — who to call: the job's annotation, on the detail only. */
@@ -577,7 +597,7 @@ export function ExecutionsTab() {
       tdStyle: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" },
       cell: (r) => (
         <>
-          {jobLabel(r) || <EmptyCell />}
+          {r.setupAction ? `Setup: ${setupActionWords(r.setupAction)}` : jobLabel(r) || <EmptyCell />}
           {r.workflowTraceId && <RunChip title={`Part of workflow run ${r.workflowTraceId}`} label="workflow" />}
           {r.kind === "ssh-test" && <RunChip title="SSH connection test" label="Test" />}
           {/* RP — a --check run is a REHEARSAL: it records success/failure like
@@ -883,6 +903,40 @@ export function RunDetail({ traceId }: { traceId: string }) {
           {/* 2.5.2 OP-2 — who to call about this run, and its job one click
               away: the two things an operator mid-incident looked for here and
               had to go to the agency's Jobs page to find. */}
+          {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
+              findings are. */}
+          {d.setupAction && (
+            <Field label="Setup run">
+              {setupActionWords(d.setupAction)} on scope {d.scope || "—"}: the published setup playbook, with no job behind
+              it. What it found on each host is on{" "}
+              <Link to="/scopes" style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
+                Scopes
+              </Link>
+              , in the scope's readiness table.
+            </Field>
+          )}
+          {/* 2.5.8 SC6d: the certificates the run logged in with. */}
+          {(d.sshCertificates ?? []).length > 0 && (
+            <Field label="SSH certificates">
+              {(d.sshCertificates ?? []).map((cert) => (
+                <div key={cert.serial + cert.at} style={{ fontSize: c.fontSm, marginBottom: 4 }}>
+                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtInAppZone(cert.at)} for{" "}
+                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtInAppZone(cert.validBefore)}
+                  {cert.sourceAddresses.length > 0 && <> from {cert.sourceAddresses.join(", ")}</>}; serial{" "}
+                  <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.serial}</span>, key id{" "}
+                  <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.keyId}</span>, CA{" "}
+                  <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.caFingerprint}</span>
+                  {cert.revokedAt && (
+                    <span style={{ color: c.warning }}>
+                      {" "}
+                      — revoked {fmtInAppZone(cert.revokedAt)}
+                      {cert.revokedBy ? ` (${cert.revokedBy})` : ""}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </Field>
+          )}
           {d.annotation && (
             <Field label="Contact">
               <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />

@@ -50,6 +50,14 @@ const FILES = [
     type: "text/x-shellscript; charset=utf-8",
   },
   {
+    // 2.5.8 SC-17: the SSH certificate setup playbook, the same file a scope's
+    // setup run runs (backend/internal/sshsetup embeds it), for an agency's own
+    // configuration management and images (routes B and C).
+    src: "backend/internal/sshsetup/ssh-certificates-setup.yml",
+    publish: "ssh-certificates-setup.yml",
+    type: "text/yaml; charset=utf-8",
+  },
+  {
     // The annotated runner.env skeleton — fetched by the "Provision a Runner"
     // helper (runner-provision.ts), which patches values into it verbatim so
     // the emitted env can't drift from this single source (Phase 6).

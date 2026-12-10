@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -232,7 +233,7 @@ func (s *Service) Start(ctx context.Context) {
 	// run it started can outlive the switch being turned off.
 	s.track(func() { s.reapOrphansLoop(ctx) })
 	if err := s.Apply(ctx); err != nil {
-		s.log.Error("local runner: could not read its setting; it stays off", "error", err)
+		s.log.Error("local runner: could not apply its setting; it does not claim until it can (its status is corrected within a minute)", "error", err)
 	}
 }
 
@@ -281,7 +282,7 @@ func (s *Service) Apply(ctx context.Context) error { //nolint:contextcheck // se
 	case enabled && !running:
 		loopCtx, cancel := context.WithCancel(s.base)
 		s.stopLoop = cancel
-		s.setLocalStatus(ctx, "online")
+		_ = s.setLocalStatus(ctx, "online") // the heartbeat restates it
 		s.log.Warn("local runner ON — this process holds SSH private keys and has outbound SSH to job targets",
 			"concurrency", conc)
 		base := s.base
@@ -292,11 +293,18 @@ func (s *Service) Apply(ctx context.Context) error { //nolint:contextcheck // se
 	case running:
 		s.stopLoop()
 		s.stopLoop = nil
-		s.setLocalStatus(ctx, "offline")
+		// The claim refuses an offline local runner (2.5.8), so off is only
+		// off once the row says so: a failed write is Apply's error, not a
+		// log line (the review of SC3e, finding 6).
+		if err := s.setLocalStatus(ctx, "offline"); err != nil {
+			return fmt.Errorf("%w: %w", ErrStoppedStatusUnwritten, err)
+		}
 		s.log.Info("local runner OFF — it claims no more; runs it is running finish",
 			"in_flight", s.inflight.Load())
 	default:
-		s.setLocalStatus(ctx, "offline")
+		if err := s.setLocalStatus(ctx, "offline"); err != nil {
+			return err
+		}
 		if s.cfg.LocalRunnerForbid {
 			s.log.Info("local runner forbidden on this host (CRONOMICON_LOCAL_RUNNER=forbid) — ssh runs will queue")
 		} else {
@@ -306,16 +314,27 @@ func (s *Service) Apply(ctx context.Context) error { //nolint:contextcheck // se
 	return nil
 }
 
+// ErrStoppedStatusUnwritten is Apply's error when it stopped the claim loop
+// and could not write the row offline: off is in force now, and the orphan
+// reaper's minute writes the row (restateOffline). The review of SC3h,
+// finding 7: the PUT's answer says so rather than "at the next restart".
+var ErrStoppedStatusUnwritten = errors.New("the local runner stopped claiming, and its status could not be written offline")
+
 // setLocalStatus writes the local runner's status. Its row says "online" only
 // while the claim loop is running; the heartbeat keeps last_seen_at fresh so
 // the Runners view reads it as it reads an agent.
-func (s *Service) setLocalStatus(ctx context.Context, status string) {
+//
+// The write is not tied to the caller's context: a request that ends while
+// the local runner is turned off must not leave its row saying online.
+func (s *Service) setLocalStatus(ctx context.Context, status string) error {
 	ts := time.Now().UTC().Format(time.RFC3339)
-	if _, err := s.db.ExecContext(ctx,
+	if _, err := s.db.ExecContext(context.WithoutCancel(ctx),
 		`UPDATE runners SET status = ?, last_seen_at = CASE WHEN ? = 'online' THEN ? ELSE last_seen_at END WHERE id = ?`,
 		status, status, ts, s.localID); err != nil {
 		s.log.Error("local runner: write status", "status", status, "error", err)
+		return fmt.Errorf("local runner: write its status %s: %w", status, err)
 	}
+	return nil
 }
 
 // heartbeatEvery is how often the local runner restates that it is on.
@@ -340,7 +359,7 @@ func (s *Service) heartbeat(ctx context.Context) {
 		case <-t.C:
 			s.runMu.Lock()
 			if ctx.Err() == nil {
-				s.setLocalStatus(ctx, "online")
+				_ = s.setLocalStatus(ctx, "online")
 			}
 			s.runMu.Unlock()
 		}
@@ -1281,7 +1300,25 @@ func (s *Service) reapOrphansLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.reapOrphansOnce(ctx, staleAfter)
+			s.restateOffline(ctx)
 		}
+	}
+}
+
+// restateOffline writes the local runner's row offline again while its claim
+// loop is stopped: Apply's write when it was turned off may have failed, and
+// the claim's mirrors would count it as a runner that claims (the review of
+// SC3f, M3). The claim itself refuses only an offline row, so a row that
+// still says online while the loop is stopped claims nothing either way.
+func (s *Service) restateOffline(ctx context.Context) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.stopLoop != nil || s.localID == "" || ctx.Err() != nil {
+		return
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE runners SET status = 'offline' WHERE id = ? AND status <> 'offline'`, s.localID); err != nil {
+		s.log.Error("local runner: restate offline", "error", err)
 	}
 }
 

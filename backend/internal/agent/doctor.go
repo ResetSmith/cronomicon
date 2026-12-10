@@ -360,7 +360,7 @@ func DoctorAuth(ctx context.Context, cfg Config, name, target string) ([]Check, 
 	t := runnerproto.ManifestTarget{Name: host, Address: host, Port: port, User: user, AuthKeyEnvVar: name}
 	dctx, cancel := context.WithTimeout(ctx, sshDialTimeout+5*time.Second)
 	defer cancel()
-	_, closeFn, derr := r.dial(dctx, t, signer)
+	_, closeFn, derr := r.dial(dctx, t, ssh.PublicKeys(signer))
 	if derr != nil {
 		switch {
 		case isHostKeyError(derr):

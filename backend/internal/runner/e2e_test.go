@@ -208,6 +208,11 @@ func newE2EHarness(t *testing.T, sensitiveStdout string) *e2eHarness {
 		as.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestResult)))
 	mux.Handle("POST /api/v1/runs/{traceId}/log",
 		as.RequireRunner(http.HandlerFunc(svc.HandleIngestLog)))
+	// 2.5.8 SC-10, SC-14: a run's and a connection test's SSH certificate.
+	mux.Handle("POST /api/v1/runs/{traceId}/ssh-certificate",
+		as.RequireRunner(http.HandlerFunc(svc.HandleRunCertificate)))
+	mux.Handle("POST /api/v1/runners/{id}/connection-tests/{testId}/ssh-certificate",
+		as.RequireRunner(http.HandlerFunc(svc.HandleConnectionTestCertificate)))
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -315,7 +320,7 @@ func (h *e2eHarness) agentConfig(t *testing.T, name, authKeyEnvVar string) agent
 	t.Helper()
 	return agent.Config{
 		ServerURL:         h.server.URL,
-		RegistrationToken: opsToken(t, h.svc), // a fresh token minted in the fixtures' agency
+		RegistrationToken: e2eAgentToken(t, h.svc), // a fresh token minted in the fixtures' agency
 		Name:              name,
 		OS:                "Linux",
 		Capabilities:      []string{"bash"},
@@ -638,7 +643,7 @@ func TestRunnerAgentE2EKill(t *testing.T) {
 
 	cfg := agent.Config{
 		ServerURL:         srv.URL,
-		RegistrationToken: opsToken(t, svc),
+		RegistrationToken: e2eAgentToken(t, svc),
 		Name:              "kill-runner",
 		OS:                "Linux",
 		Capabilities:      []string{"bash"},

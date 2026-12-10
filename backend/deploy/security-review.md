@@ -1,6 +1,6 @@
 # Security review
 
-As of 2.5.7. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
+As of 2.5.8. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
 that fails `make test` if the control regresses. "Operator" = a check you run
 against your live deployment from outside the trust boundary; the probes are in
 the administrator manual, section 8.4 ("Health, persistence & verification").
@@ -10,7 +10,7 @@ the administrator manual, section 8.4 ("Health, persistence & verification").
 | D.1.1 | **Trusted-proxy enforcement** — Remote-* honored only from an allowlisted peer; spoofed headers from elsewhere are stripped ⇒ unauthenticated | `auth.StripUntrustedHeaders` (global middleware) + `CRONOMICON_TRUSTED_PROXIES`; default-deny boot if unset | **Automated:** `TestSpoofedHeaderRejectedAtServer`, `auth.TestTrustedProxyStripsSpoofedHeaders`. **Operator:** manual §8.4 check 2 — send spoofed `Remote-User`/`Remote-Groups` headers straight to the app port; expect 401/403, never 200. |
 | D.1.2 | **CSRF** double-submit on state-changing operator routes; runner bearer routes excluded | `auth.RequireCSRF` on POST/PUT/PATCH/DELETE; runner routes use `RequireRunner` (no CSRF) | **Automated:** `auth.TestRequireCSRF`, `auth.TestRequireRunner`. |
 | D.1.3 | **Cookies** — CSRF cookie attrs; `CRONOMICON_COOKIE_SECURE=true` behind TLS; (OIDC mode) session cookie HttpOnly/Secure/SameSite | `auth.issueCSRF`, `session.go` codec; `CRONOMICON_COOKIE_SECURE` | **Automated:** session round-trip tests. **Operator:** inspect `Set-Cookie` on a live response. |
-| D.1.4 | **Secrets at rest** — stored-secret values, SSH keys and every sealed setting (`secrets.EncryptedSettingsColumns`) envelope-encrypted (AES-256-GCM) under a KEK; KEK mounted, backed up separately from the DB. **2.5.1:** each value is bound to its row (SG-a below) | `secrets` envelope scheme; `CRONOMICON_KEK_FILE` | **Automated:** `secrets` round-trip + `TestEncryptDecryptStringRoundTrip`, `TestProductionSealsAreBound`. **Operator:** confirm KEK not in image/repo/S3 backup bucket. |
+| D.1.4 | **Secrets at rest** — stored-secret values, SSH keys, every sealed setting (`secrets.EncryptedSettingsColumns`) and, since 2.5.8, the private keys of Cronomicon-managed SSH CAs (`agency_ssh_cas`) envelope-encrypted (AES-256-GCM) under a KEK; KEK mounted, backed up separately from the DB. **2.5.1:** each value is bound to its row (SG-a below) | `secrets` envelope scheme; `CRONOMICON_KEK_FILE` | **Automated:** `secrets` round-trip + `TestEncryptDecryptStringRoundTrip`, `TestProductionSealsAreBound`. **Operator:** confirm KEK not in image/repo/S3 backup bucket. |
 | D.1.5 | **Dev bypass off** — `/api/v1/auth/dev-login` not mounted unless `CRONOMICON_DEV_AUTH` | route mounted conditionally in `auth_mount.go` | **Automated:** `TestDevLoginMountedOnlyWhenEnabled`. **Operator:** `curl -s -o /dev/null -w '%{http_code}' https://<public-host>/api/v1/auth/dev-login` returns 404. |
 | D.1.6 | **Surface check** — only `/healthz`, `/readyz`, `/version`, `/metrics`, `/auth/providers` (+ OIDC `/login`,`/callback` in oidc mode; token-gated `/webhooks/gitlab/{repoId}` (from 2.4.0), checked against its own repository's secret; the id-less `/webhooks/gitlab`, which addressed the built-in agency's repository, answers 401 as an unknown repository from 2.5.3) are unauthenticated | per-route middleware in the mount files | **Automated:** `TestUnauthenticatedSurface`. |
 | D.1.7 | **`/metrics` not public** | your reverse proxy does not route `/metrics`; scrape it on the internal network only | **Operator:** manual §8.4 check 3 — `/metrics` through the public hostname returns 404. |
@@ -627,6 +627,12 @@ Accepted notes:
   that already trusts it) and reviewed like any other.
 - **A key carried by the upgrade was captured, not reviewed** (see the
   host-key note above).
+- **Bastions are removed in 2.6.0** (announced in 2.5.8). The notice
+  `bastion_in_use`, one per agency, lists its bastion records and the host
+  records that name one, and `cronomicon preflight` counts them; an agent placed
+  inside the network replaces the hop. A certificate is never offered to a
+  bastion: a scope with a host behind one cannot switch to certificates (see
+  *SSH certificates (2.5.8)*).
 
 ## Sessions, grants and revocation
 
@@ -727,7 +733,7 @@ harder to take or move. The decisions are SG-1 to SG-40 in the plan.
 | SG-h | **An agency's own Vault, and no fallback** — a Vault-backed secret or key resolves in its OWNER's Vault; an agency whose own connection cannot be read or used fails, and is never given the installation's Vault, where its paths could name another agency's secret. The address must be `https` and on the installation's allowed Vault hosts (on save, test and every client build; an empty list allows none). Disconnecting is refused while the agency has Vault-backed rows. A preview reads each reference and returns no value | `secrets.VaultForOwner`; `settings.dynamicVaultClient.resolve`, `CheckVaultURL`; `api/agency_vault_mount.go` (configureApp on the agency) | **Automated:** `settings.TestSG3_ARowResolvesInItsOwnersVault`, `TestSG3_AKeyResolvesInItsOwnersVault`, `TestSG3_AnUnreadableConnectionNeverFallsBack`, `TestSG3_AllowedHostsOnSaveAndOnUse`, `TestSG3_DisconnectRefusedWhileInUse`, `api.TestSG3_AgencyVaultRoutes` (the two-agency cast; no value or credential in any answer) |
 | SM-a | **An agency's store may be AWS Secrets Manager, read with the agency's own credential only** (2.5.5) — a static access key, sealed and bound to the agency, masked one value at a time; nothing is read from the server's environment, an instance role or the metadata service, and the HTTP client is the guarded one (metadata, link-local and loopback addresses refused; redirects refused). Requests are signed with a hand-written SigV4 held to AWS's published test vectors. Health is a TLS handshake, no request | `internal/secretstore/aws` (`sign`, `client`), `secretstore.Provider.NewClient`; `secrets.SettingsColumn.JSON` (`agency_vaults.credential_enc`, label `agencyStore.credential`) | **Automated:** `aws.TestSigV4PublishedVectors`, `TestTheMetadataAddressIsRefused`, `TestAWrongCredentialIsErrCredential`, `TestHealthIsAHandshake`, `settings.TestSM3_AnAgencyReadsItsAWSStore` (the credential's values each in the redaction dictionary), `secrets.TestSettingsValuesMasksEachStringOfAJSONColumn` |
 | SM-b | **A reference is judged by its owner's kind of store** — one judgement (`settings.JudgeStoreRef`) for the save and the form's check: the store's grammar and the agency's prefixes, whole segments; an ARN by its secret name. The kind of store does not change while rows name it (409 `vault_in_use`), and an external row does not move to an agency on another kind (422 `provider_mismatch`); a provider this build lacks is a failing client, never the installation's Vault | `settings.StoreProviderOf`, `JudgeStoreRef`, `ErrStoreProviderInUse`, `ProviderMismatchError`; `api.requireVaultPathKeeping`, `requireVaultRowFits`, `POST /agencies/{agencyId}/vault/validate-ref` | **Automated:** `secretstore.TestProviderTable` (every provider: inside, sibling, malformed), `settings.TestSM3_AMoveAcrossProvidersIsRefused`, `TestSM3_AnUnknownProviderNeverFallsBack`, `api.TestSM3_AMoveAcrossProvidersIsRefusedAtTheAPI`, `TestSM4_TheKindOfStoreDoesNotChangeUnderItsRows`, `TestSM4_AnAgencyConnectsAWS`, `notices.TestSM3_ThePrefixNoticeUsesTheOwnersProvider` |
-| SM-c | **Cronomicon never writes to a store** (2.5.5) — migrate-to-Vault is removed; the client interface has no write | `secrets.VaultClient` (Fetch only) | **Automated:** the route is absent from `writeRouteGates` (`TestEveryWriteRouteIsClassified`) |
+| SM-c | **Cronomicon never writes to a store** (2.5.5) — migrate-to-Vault is removed; the client interface has no write. **One exception since 2.5.8:** a Vault / OpenBao SSH certificate issuer signs (`POST <mount>/sign/<role>`), on an optional interface beside the reads; its login and those signs are the only non-GET requests the client makes (*SSH certificates (2.5.8)*, SC-f) | `secrets.VaultClient` (Fetch only); `SignSSH` | **Automated:** the route is absent from `writeRouteGates` (`TestEveryWriteRouteIsClassified`); `secrets.TestTheStoreClientsWritesAreTheLoginAndTheSigns` |
 
 Accepted notes:
 
@@ -995,3 +1001,318 @@ inventory names on purpose.
   records are deleted after the retention window, and for an agent the server
   knows the scope, not the hosts a play or script reached.
 - **The switch and `~/.ssh`** (above).
+
+## SSH certificates (2.5.8)
+
+A scope may log its runs in with an SSH certificate instead of a key (SC-1 to
+SC-25 in the plan). For such a run the agent makes a key pair in memory, sends
+the public half for the run it holds, and gets back a certificate signed by its
+agency's CA: Cronomicon's own (a "Cronomicon-managed" CA, sealed in the
+database) or the agency's own Vault / OpenBao. The hosts trust the CA, not a
+key. No private key reaches the runner, a revoke is "stop signing", and the
+target's own log names the run by the certificate's key id. Each agency has its
+own CA; there is no installation-wide CA. Protocol 15 is unchanged: an agent
+declares the feature `ssh-certificates`.
+
+**Two limits, stated first.**
+
+- **The agent account's `~/.ssh`.** As with the local-keys switch (*Keys by
+  runner (2.5.7)*, above), an Ansible run's `ssh` still offers the agent
+  account's own default keys (`~/.ssh/id_*`; for an installed agent, its state
+  directory) when the certificate is not accepted. A certificate run is
+  certificates only where that directory holds no private key. The agent
+  empties `ansible_ssh_private_key_file` last, at extra-vars precedence, on
+  every certificate Ansible run, and the server leaves the variables an
+  inventory gives that name out of the run's passthrough; a key an inventory or
+  `ansible.cfg` names by other SSH arguments (`-o IdentityFile` in
+  `ansible_ssh_common_args`) is not something the agent can tell apart.
+  Since 2.5.8 a runner enrolled from then on starts with **Allow keys kept on
+  this runner** off; that switch has the same `~/.ssh` limit.
+- **The run's socket.** An Ansible certificate run is given an ssh-agent socket
+  the Cronomicon agent serves for that run. Any process of the agent's OS user
+  can use it while the run lives, and the certificate it holds logs in to any
+  host that trusts the agency's CA, as any of its principals (below, *A job's
+  author within a run's window*).
+
+**What is promised.**
+
+- On a certificate scope no SSH key is handed to a run: not a key the job or
+  script binds, not a connect-as key frozen from the job (the claim, both
+  mirrors and the manifest leave them out; the notice `key_binding_unused`
+  lists such jobs), and a per-run key reference or connect-as key is refused
+  (422 `certificate_scope_takes_no_key`). The one exception is the setup action
+  *Prepare new hosts*, which logs in with the key the operator picks, for hosts
+  that do not trust the CA yet.
+- The per-run key is made in the agent's memory, of the type the signing CA
+  needs (ed25519, ECDSA P-256, or RSA 3072), and is never written to disk. A
+  shell run's Go client signs with it directly; an Ansible run reaches it only
+  through the run's socket.
+- A certificate is signed only for a run that is the asking runner's and
+  running, on a scope set to `certificate` (or a renewal of a run that started
+  so), when the runner holds a grant for the scope (and for the run's login,
+  where the server knows it); the grant is read again after the signature, and
+  a certificate a removal overtook is stamped revoked and not handed out. Its
+  principals are the grant's logins, narrowed to the run's login where known;
+  its validity runs to the run's timeout plus two minutes (from a minute before
+  the signature on a Cronomicon-managed CA; a Vault / OpenBao role sets its own
+  start, held to at most five minutes back),
+  capped by the agency's maximum validity (5 minutes to 24 hours, one hour by
+  default), and the agent renews it while the run lasts; its extensions are
+  none for a shell run and `permit-pty` for an Ansible run, never forwarding;
+  its `source-address` is the runner's list; its key id is
+  `crn:<trace>:<runner>:<job uid>` (`crn:<trace>:<runner>:setup:<action>` for a
+  setup run, `crn:test:<test id>:<runner>` for a connection test).
+- Whatever an issuer returns is checked before it is used: principals,
+  validity, critical options and extensions no wider than asked (an empty
+  principal list counts as the widest), the end no later than asked and the
+  start at most five minutes back, no SHA-1 (`ssh-rsa`) signature, an RSA CA of
+  3072 bits or more, the signing key the slot's recorded CA, and the key id the
+  one asked for (a Vault / OpenBao role that will not set it is refused at Test
+  signing). Anything else is discarded, the run fails, and
+  `agency_ssh_issuer_failing` is raised.
+- Every certificate handed out is first written to the issuance ledger
+  (`ssh_cert_issuances`: serial as `sshd` logs it, key id, certified key,
+  principals, extensions, source addresses, validity, runner, job, scope,
+  purpose), which has no foreign keys and is never pruned while a certificate
+  in it is unexpired (the fourteenth retention knob, `certIssuances`); it is an
+  audit export type (`sshCertificates`).
+- **No fallback** (SC-7): an agency whose issuer cannot sign gets a failing
+  issuer, never another CA and never a key.
+- **One installation switch stops signing**: `sshCertificatesEnabled`
+  (Settings → General, a global administrator's) off signs nothing for anyone to
+  use (a run's, a renewal, a connection test's; Test signing still signs
+  throwaway certificates for a key it discards), and certificate runs wait with
+  the reason. `CRONOMICON_SECRETS_INJECTION_ENABLED` does not cover certificates:
+  no secret leaves the server, the runner makes its key. Certificates already
+  signed stay valid until they expire.
+- A certificate scope stays where it is: a move to another agency is refused
+  (409 `certificate_scope_fixed`, and a trigger), a rename or delete while runs
+  wait under its name is refused, and a Git prune of it is deferred.
+- No hop is built under a certificate run: a scope with a host behind a bastion
+  cannot switch (422 `bastion_host_needs_key`), the manifest fails such a target
+  with the reason, and the agent refuses one if it arrives.
+- The local runner takes no certificate run in this release.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| SC-a | **The claim and its mirrors** — a run of a certificate scope goes only to an agent (never the local runner) that declares `ssh-certificates` and holds a grant on the scope, or every scope, of the scope's current agency, for the run's login where known; while `sshCertificatesEnabled` is off it waits (armed or disarmed injection switch alike); a setup run is not taken by an agent on its own inventory | `execspec/claimrule.go` (`CertificateRuleSQL`, `SSHCertificatesOnSQL`, `SetupRunRuleSQL` inside `DeliveryRuleSQL`), `runner/poll.go`, `execspec.EligibleOnlineRunnerForRun`, `UnclaimableReason` | **Automated:** `runner.TestCertificateRuleMirrorsAgreeWithTheClaim`, `runner.TestASetupRunIsNotTakenByAnAgentOnItsOwnInventory`, `api.TestSC3_ACertificateRunsWaitIsReadAgain` |
+| SC-b | **No key on a certificate scope** — bound and connect-as keys are not delivered; a per-run key is refused; the manifest marks each target `auth: certificate` with no key name; an inventory's key-file variables are left out of the passthrough | `RunBindsKeySQL`, `RunDeliversMaterialSQL`, `runner/manifest.go`, `inventory.KeyFileLookupNames`; agent `-e ansible_ssh_private_key_file=` | **Automated:** `api.TestSC3_ACertificateScopesRunTakesNoKey`, `runner.TestManifestOnACertificateScope`, `inventory.TestKeyFileLookupNames`, `agent.TestACertificateRunNeverFallsBackToAKey` |
+| SC-c | **Signing is the run's runner's, for its grant** — run owned and running, scope `certificate`, grant re-checked after the signature, key type the slot's CA's (422 `wrong_key_type`), validity capped, extensions per run type, source addresses, key id | `runner/run_certificate.go`, `settings.IssueSSHCertificate` | **Automated:** `runner.TestARunsCertificate`, `TestARunsCertificateRefusals`, `settings.TestSC1_IssueSignsWithTheSlotsCA`, `TestSC3_TheLedgerRecordsWhatWasSigned` |
+| SC-d | **An issuer's answer is checked** — no wider than asked, no SHA-1, CA type and size, the slot's recorded CA, the key id | `internal/sshca` (`Check`), `sshca/hashicorp`, `settings.SaveStoreSSHIssuer` (Test signing) | **Automated:** `sshca.TestCheckRefusesWhatIsWider`, `TestCheckRefusesSHA1`, `TestAlgorithmOfRefusesWeakCAs`, `settings.TestSC2_TestSigningJudgesTheCA`, `TestSC2_SaveSignAndACAReplacedUnderneath`, `TestSC1_AFailingIssuerIsNoticedAndNeverReplaced` |
+| SC-e | **A Cronomicon-managed CA's private key** — sealed under the KEK and bound to its row, no reveal and no export route, carried by `rewrap-secrets`; a random 64-bit serial checked against the ledger | `settings` (`agency_ssh_cas`), `sshca/builtin`, `cmd/cronomicon` rewrap | **Automated:** `settings.TestSC1_ABuiltinCAIsSealedAndNamedByItsSlot`, `secrets.TestProductionSealsAreBound`, `cmd/cronomicon` `TestRewrapCarriesBuiltinSSHCAs`, `builtin.TestSerialAvoidsIssued`, `builtin.TestSignedCertificatesReadByOpenSSH` |
+| SC-f | **A store is written to by signing only** — the HashiCorp client's non-GET requests are its login and `<mount>/sign/<role>` for the agency's issuer rows; the connection cannot be removed while an issuer uses it (409 `vault_in_use`) | `secrets` (`SignSSH`), `settings/agency_vaults.go` (`countStoreSSHIssuers`, `ErrStoreSignsSSHCertificates`) | **Automated:** `secrets.TestTheStoreClientsWritesAreTheLoginAndTheSigns`, `settings.TestSC2_SlotsAndTheConnection` |
+| SC-g | **Revoke is "stop signing", and is recorded** — removing a grant stamps the unexpired certificates it covered (not one another kept grant covers); a deregister, the reaper's delete and a change of the runner's owner (trigger `runners_owner_changed_drops_cert_grants`, which also drops the grants) stamp every unexpired certificate of the runner; the revoked keys are published for `RevokedKeys` (`GET /agencies/{agencyId}/ssh-ca/revoked-keys`) and written by setup runs | `settings.SetRunnerCertGrants`, `StampRunnerCertificatesRevoked`, `RevokedSSHKeysFile` | **Automated:** `settings.TestSC3_RemovingAGrantRevokes`, `TestSC3_AnOwnerChangeDropsGrantsAndRevokes`, `runner.TestADeregisterRevokesTheRunnersCertificates` |
+| SC-h | **The installation's stop** — off: no signature for a run, a renewal or a test; runs wait | `sshCertificatesEnabled`, `IssueSSHCertificate` (`ErrSSHCertificatesOff`), `SSHCertificatesOnSQL` | **Automated:** `runner.TestCertificatesOffStopsSigning`, `settings.TestSC3_OffStopsTheFirstIssuerAndSigning` |
+| SC-i | **The agent holds the certificate alone** — the per-run key in memory; a shell run never consults the key map, key directory or environment keys; an Ansible run's socket lists only the certificate, refuses Add, Remove, RemoveAll, Lock and Unlock, is `0600` in the `0700` run directory and is removed after the run's control masters end; a target naming `via` fails before any dial | `agent/runcert.go` (`runCert`, `certAgent`, `serveCertAgent`), `agent/executor.go`, `agent/exec_local.go` | **Automated:** `agent.TestACertificateRunLogsInWithEachKeyType`, `TestACertificateRunNeverFallsBackToAKey`, `TestTheRunsAgentHoldsTheCertificateAlone`, `TestAnAnsibleCertificateRunGetsItsOwnAgent`, `TestACertificateRunRefusesAHostBehindABastion`, `runner.TestRunnerAgentE2ECertificateRunAndTest` |
+| SC-j | **A certificate scope stays put** — no move, no rename while runs wait, prune deferred; the switch refuses a bastion host, a scope with no hosts, a bound runner without a grant, and hosts not all ready | `settings.SetScopeSSHAuth`, trigger `scopes_certificate_stays`, `boundScopeBusy`/`BoundScopeBusySQL` | **Automated:** `settings.TestSC3_TheScopesSwitch`, `TestSC3_ACertificateScopeStays`, `api.TestSC3_TheScopeSwitchOverHTTP`, `gitlab.TestSyncPreservesScopeSSHAuth` |
+| SC-k | **A CA's retirement and an emergency** — an ordinary retirement keeps the CA's line on the hosts until its private key is wiped (30 days, or the next switch if sooner); an emergency retirement wipes it at once, stamps every unexpired certificate it signed revoked; its line comes off the hosts only by a separate setup run (*Remove retired CAs from the hosts*, or any setup run but Retire), which the scope's panel offers, naming the hosts that still hold it | `settings/ssh_ca_lifecycle.go` (`SwitchSSHIssuer`, `EmergencyRetireSSHCA`, `WipeRetiredSSHCAs`) | **Automated:** `settings.TestSC5_TheSwitch`, `TestSC5_AReturnAndTheWipe`, `TestSC5_AnEmergencyRetirement`, `TestSC5_ThePublishedFile` |
+| SC-l | **The setup helper on a host** (below) — Cronomicon's input never templated; one writer per host; atomic writes; only its own agency's lines; a login's files reached by descriptor | `internal/sshsetup/ssh-certificates-setup.yml` | **Automated:** `sshsetup.TestTheInputIsOpaque`, `TestALaterRunKeepsTheManagedOptions`, `TestASwappedDirectoryDoesNotRedirectAWrite`, `TestASymlinkedKeysDirectoryIsRefused`, `TestASymlinkBelowALoginsHomeIsRefusedForThePrincipalsFile`, `TestTheOwnerRulesWithoutRoot`, `TestOnlyTheLastMissingLevelIsTheLogins`, `TestAFIFOOrAForeignByteDoesNotStopTheHelper`, `TestASharedPrincipalsFileIsNotWritten`, `TestTheBreakGlassKeysFiles`, `TestRenderAndParse` |
+
+### A leaked CA, and what it opens
+
+A CA's private key signs a certificate for any login, of any length, from any
+address: its holder writes their own, so neither the grants, the maximum
+validity nor `source-address` bound it. It opens every host whose
+`TrustedUserCAKeys` file holds the CA's line, as every login those hosts accept
+by name (principals are plain login names; an `AuthorizedPrincipalsFile` on a
+host narrows it there), until the line is removed from the hosts. The revoked
+keys file revokes certificates already signed; it does not stop new ones.
+
+What a leak takes depends on the issuer and on the route:
+
+- **Through Cronomicon** (the database with the KEK, a backup with the KEK, or
+  control of the running server):
+  - a **Cronomicon-managed CA** is taken, and with it **every** Cronomicon-managed
+    CA in the installation, every agency's, including a next CA published as a
+    standby: they are in one database under one KEK. Retire it in an emergency
+    (Settings → SSH certificates): its key is wiped at once and nothing more is
+    signed with it, and every unexpired certificate it signed is stamped revoked.
+    **The hosts go on trusting the CA until its line is removed from them**,
+    which the next setup run does; until then a certificate the leak's holder
+    signs is accepted. Where the retired CA was the agency's only one, a scope on
+    certificates has no certificate that reaches its hosts, so that setup run
+    must log in another way: over the scope's static key, with the scope switched
+    back to keys, while that key is still on the hosts (Prepare hosts and the
+    break-glass key's run may log in with a key while the agency has no active
+    issuer but still has CAs), or the published playbook run by hand with the
+    break-glass key;
+  - a **Vault / OpenBao CA** is not taken: its key never leaves the store.
+    What is taken is the power to ask the store to sign, within the role's
+    limits, with the agency's sealed store credential. Rotating that credential
+    in the store ends it; the CA need not be retired.
+- **One CA alone** (a store's mount, or a copy of one key): retire that CA in an
+  emergency. An agency with a next CA already published on its hosts switches
+  to it first and then retires the old one (the emergency retirement of an
+  active CA with a next one beside it is refused for that reason). The standby
+  is a real one only when it does not share the leaked CA's route: a Vault /
+  OpenBao next CA beside a Cronomicon-managed active one, or two stores' mounts.
+  An emergency retirement of an agency's only CA leaves it with no issuer; that
+  is a documented limit, and the standby is its remedy.
+- **A host taken over** holds only CA public lines and leaks no CA.
+- **A leaked run certificate** (with its per-run key) is good until it expires,
+  for its principals, from its source addresses: remove the runner's grant and
+  put the revoked keys file on the hosts. It is not a reason to retire the CA.
+
+A retired Cronomicon-managed CA's private key is kept sealed for 30 days, or
+until the next switch if that comes sooner, so that a bad switch can be rolled
+back; older backups still hold it after it is wiped. A database restored from
+before a CA was made has no CA, and the hosts go on trusting one nobody holds:
+the break-glass key is the way back in.
+
+### A backup and the KEK together
+
+A Cronomicon-managed CA's private key is sealed under the KEK, so a backup alone
+does not open it. A backup and the KEK together sign as the agency on every host
+that trusts the CA, and backups are kept longer and in more places than the
+database. Creating a Cronomicon-managed CA while backups are not encrypted asks
+for a custody acknowledgement (a confirmation, not a refusal), and the notice
+`ssh_ca_in_plain_backups` stands, one per agency, filed under the
+administration, until backups are encrypted (Settings → Backups, keys the server
+never holds; *Secrets guarded (2.5.1)*, SG-b) or the agency's
+Cronomicon-managed CAs are retired and their keys wiped. Encryption is not
+retroactive, and a wiped key stays in every backup taken before the wipe. An
+agency that has its own Vault / OpenBao keeps its CA's key out of both.
+
+### The break-glass key: a static key kept on purpose
+
+Before Retire removes a scope's static keys, the scope needs a break-glass key:
+a key pair the agency makes and keeps offline, whose **public** half an
+administrator records on the scope (an `authorized_keys` line with no options
+and no private material; the fingerprint is the server's). Setup runs install it
+for the scope's logins in the first file of each login's effective
+`AuthorizedKeysFile` and read it back; Retire is offered only when the latest
+reading on every host says it is present, and never removes it. It is a
+long-lived static key again, deliberately: outside Cronomicon's revoke, its
+ledger and its record (only the host's own log sees its use), and its safety is
+how the agency keeps the private half. "Present" means written and read back,
+not a login that worked: Cronomicon cannot test a key it does not hold, so try
+it once from outside. Replacing it is recording a new public half and running
+Install the break-glass key (or Prepare hosts) again, which removes the old
+line by its key.
+
+### A job's author within a run's window
+
+Since 2.5.7 a person who can write a job that uses a key can take the key.
+Under a certificate they cannot: the per-run key stays in the agent's memory and
+is never exported. What they get is the run's window:
+
+- **An Ansible run.** A play runs on the agent as the agent's user, and its
+  tasks (a `local_action`, a `shell` delegated to localhost) can use the run's
+  socket to log in to any host that trusts the agency's CA, not only the
+  scope's hosts, as any of the certificate's principals, from the runner, while
+  the run lives. Where the run's login is not known to the server (an inventory
+  that sets its own users), the certificate carries every login the runner's
+  grants cover on the scope.
+- **A shell run.** The script runs on the target, as its login; the certificate
+  carries no `permit-agent-forwarding`, so the target cannot reach back to the
+  key.
+- **A session opened while the certificate is valid is not ended when it
+  expires**: `sshd` checks a certificate at login only. A play can start a
+  long-lived session inside the window.
+- The window ends with the run: renewal stops, the socket is closed and removed,
+  and the certificate lasts at most the run's timeout plus two minutes, capped by
+  the agency's maximum validity.
+
+### `source-address`
+
+Each runner has a list of addresses and CIDR blocks (`runners.cert_source_addresses`,
+set by `configureApp` on its owner on its row in Runners; no host names; at most
+32), empty by default. Every certificate issued to the runner carries it, and
+the ledger records it. Empty means no `source-address`: a certificate is good
+from anywhere, and the notice `cert_source_address_unset` lists the agency's
+runners that hold a grant and have none. It must be the address the hosts see
+(through NAT): a wrong one makes every certificate refused. It bounds a copied
+certificate used from elsewhere. It does not bound use from the runner itself
+(the run's socket, any process of the agent's user), from another machine behind
+the same NAT address, or a leaked CA, whose holder signs without it. Restore
+placement carries the list to the accepting runner, to confirm; *Replace this
+runner* carries it when the replacement has none.
+
+### The setup helper on the targets
+
+Preparing hosts (and Retire, the break-glass key, publishing a next CA) is a
+setup run: the published playbook (`/ssh-certificates-setup.yml`, the same
+bytes Cronomicon runs) with a Python helper (3.6 and later, standard library)
+it runs **as root** on each host. Cronomicon builds the run's inventory from the
+scope's host records (name, address, port), not from the scope's inventory
+file, so no inventory variable can make the run local, add a jump, add a key or
+change how it becomes root; a host left out of it (unresolved, behind a bastion,
+a name or address the inventory cannot carry) reports nothing. Its input is
+base64 JSON, never templated by Ansible. It holds a lock file
+(`/run/cronomicon-ssh-setup.lock`) for its edits, writes every file through a
+temporary file and a rename, checks the change with `sshd -t` (a change to
+`sshd_config` itself before it is in place; a drop-in just after it is put in
+place, and removed or restored on a refusal), and owns only its own agency's lines in the CA and
+revoked-keys files (each marked `cronomicon:<agency id>:<fingerprint>`).
+
+A login's own files (its `authorized_keys`, a principals file) sit in
+directories the login may control, which root then writes in. The helper walks
+to each one from `/` a name at a time, opening each directory
+`O_DIRECTORY|O_NOFOLLOW` and judging it by `fstat`, and reads, writes and
+renames by directory descriptor, so nothing is resolved by path between the
+check and the write: a directory renamed in between (the rename race) leaves the
+write in the directory that was checked. It follows a symlink only where it sits
+in a directory only root writes (`/home -> /var/home`). It refuses, and records
+per login with the path it stopped at:
+
+- a symlink a login could have placed, and a directory on the login's side that
+  is neither root's nor the login's (homes under a third account's directory,
+  `/opt/app/users/…`, are refused), and a symlink in a group-writable root
+  directory (`unsafe_path`);
+- a file that is not a regular file with one link, owned by root or the login
+  (`not_regular_file`, `unsafe_path`), or larger than 4 MiB (`too_large`).
+
+A missing directory is made with only its last level the login's (0700 for its
+keys); levels above it are root's (0755). A principals file every account shares
+(an absolute `AuthorizedPrincipalsFile` naming no login) is not written. A
+binary KRL `RevokedKeys` is left alone, asked with `ssh-keygen -Q`, and when it
+does not revoke the agency's revoked keys the notice `revoked_keys_not_applied`
+says so: on that host the agency's revocations do not apply.
+
+**What Retire does not prove.** Retire removes the ticked keys' lines (matched by
+key, never by comment) from every file `sshd -T -C user=<login>,host=<host>,addr=<addr>`
+names for each login, and from the default one, and reads them back. Its
+confirmation says "retired as far as the files show", because:
+
+- a host whose configuration sets `AuthorizedKeysCommand` cannot be judged from
+  files (*not confirmed: keys come from a command*);
+- the reading is made for the run's own address, so a `Match` block for other
+  addresses is not seen, and `host=` is the inventory name, so a `Match Host`
+  written for the host's real name may be judged differently;
+- configuration management may put a line back (every later setup run re-checks,
+  shows *retired key present again* and raises `retired_key_present`);
+- the private key still exists wherever it was kept.
+
+Trying each retired key once from outside Cronomicon, and seeing it refused, is
+the only full proof. Retire then revokes each key in Cronomicon (RK-14) unless a
+job or host record of another scope, or any bastion, still uses it, or a host did
+not read it gone.
+
+**Not promised, and why:**
+
+- **A revoke does not take back a certificate already signed.** Removing a grant,
+  a deregister and the installation's switch stop signing; a signed certificate
+  is accepted until it expires (the agency's maximum validity at most) unless
+  the revoked keys file reaches the hosts, which a host with a binary KRL does
+  not get.
+- **The agent account's `~/.ssh`**, and keys named by other SSH arguments
+  (above).
+- **The run's socket is the agent user's** while the run lives, other runs on
+  the same agent included (above).
+- **A session outlives its certificate** (above).
+- **The per-run key may linger in the agent's memory** after the run (Go does
+  not promise to clear it).
+- **Requests per run are not rate-limited**; each is a ledger row and, for a
+  store issuer, a store call. They come from an agent's own key for its own
+  running run.
+- **One setup run per scope is a check, not a constraint**: two requests at the
+  same instant could both pass. The helper's lock still keeps one writer per
+  host.
+- **A crash between the drop-in's rename and `sshd -t`** leaves a drop-in `sshd`
+  has not validated; the next setup run checks it again, and a reload still owed
+  is kept by a marker (`/run/cronomicon-ssh-setup.reload-pending`).
+- **After a restart, `agency_ssh_issuer_failing`** is raised again by the next
+  signature that fails, not carried over.
+- **A store's clock.** A Vault / OpenBao issuer sets a certificate's end from its
+  own clock; one running more than 30 seconds ahead of Cronomicon's fails every
+  signature (Test signing says *the store's clock is ahead*). Keep both on NTP.

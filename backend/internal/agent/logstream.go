@@ -30,9 +30,15 @@ type logBuffer struct {
 
 // writeLine appends one log line (a trailing newline is added). The agent
 // streams RAW bytes — the server redacts on ingest (S7), so the agent must not.
+//
+// A line written after seal is dropped: the envelope must stay the last line,
+// or the server reads the run as a lost stream (the review of SC4, test 8).
 func (b *logBuffer) writeLine(line string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.sealed {
+		return
+	}
 	b.buf.WriteString(line)
 	b.buf.WriteByte('\n')
 }
