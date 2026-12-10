@@ -6953,8 +6953,9 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 </ul>
                 <p><strong>The playbook</strong> is <code>ssh-certificates-setup.yml</code>, served by the server at
                     <code>/ssh-certificates-setup.yml</code> beside the manuals; it is the same file a setup run runs.
-                    It needs <strong>Python 3.6 or later</strong> on each host (RHEL 8's platform-python) and becomes
-                    root. On each host it:</p>
+                    Its helper needs <strong>Python 3.6 or later</strong> on each host (RHEL 8's platform-python is
+                    enough for the helper) and becomes root; the Ansible that runs it must also support the host's
+                    Python (<em>Python on the hosts</em>, below). On each host it:</p>
                 <ul>
                     <li>writes the agency's CA lines into the file <code>sshd</code>'s <code>TrustedUserCAKeys</code>
                         already names, else <code>/etc/ssh/cronomicon_trusted_user_ca_keys</code>. It owns only its own
@@ -7108,6 +7109,24 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         address, port), not from the scope's inventory file and its variables. A host left out of it
                         (one that does not resolve, one behind a bastion, a name or address it cannot carry) is not set
                         up and reports nothing.</li>
+                    <li><strong>Python on the hosts.</strong> The helper runs on Python 3.6, but Ansible's own modules
+                        run first, and they need a Python the agent's ansible-core supports. The <strong>fat runner
+                        image's ansible-core (2.21) does not support Python 3.6</strong>, so on a RHEL 8 host whose
+                        only Python is 3.6 (platform-python, or the <code>python36</code> package as
+                        <code>/usr/bin/python3</code>) a setup run from it fails at its first task, as an ordinary play
+                        does. Either:
+                        <ul>
+                            <li><strong>install a newer Python on the host</strong> from AppStream (<code>dnf install
+                                python3.12</code>). Ansible's interpreter discovery finds <code>/usr/bin/python3.12</code>
+                                by itself, even where <code>/usr/bin/python3</code> is 3.6. Install it where discovery
+                                looks: a setup run's inventory carries no <code>ansible_python_interpreter</code>; or</li>
+                            <li><strong>let an agent installed on a host take the scope's setup runs and plays</strong>,
+                                with an ansible-core that still drives Python 3.6: 2.16 or older. RHEL 8.10's AppStream
+                                has 2.16 (on Python 3.12) and RHEL 9's has 2.14 (on Python 3.9); Red Hat supports that
+                                package only for its own automation content, and upstream no longer maintains either
+                                version. Bind the scope to that agent.</li>
+                        </ul>
+                        The same holds for route B when your own Ansible runs the playbook.</li>
                     <li><strong>One at a time per scope</strong> (<code>409 setup_run_busy</code>). It is a check, not
                         a lock: two requests at the same instant could both pass.</li>
                     <li><strong>It is a run of the scope, not a job</strong>: History lists it by its action, with its

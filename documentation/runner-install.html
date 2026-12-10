@@ -465,7 +465,7 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
 </tbody>
 </table></div>
 
-<blockquote><p><strong>The version pin is a routing fact, not a fleet ceiling.</strong> A runner held at ansible-core 2.16 to serve RHEL 8 targets (platform python 3.6; core 2.17 dropped 3.6 <em>target</em> support) does not cap the rest of the fleet. Bind the scopes with RHEL 8 targets to the 2.16-line runner and let newer runners serve newer targets — but note such a runner is below no threshold that matters here: 2.16 is comfortably past <code>become-file</code>'s 2.12.</p></blockquote>
+<blockquote><p><strong>The version pin is a routing fact, not a fleet ceiling.</strong> A runner held at ansible-core 2.16 to serve RHEL 8 targets (platform python 3.6; core 2.17 dropped 3.6 <em>target</em> support) does not cap the rest of the fleet. Bind the scopes with RHEL 8 targets to the 2.16-line runner and let newer runners serve newer targets — but note such a runner is below no threshold that matters here: 2.16 is comfortably past <code>become-file</code>'s 2.12. The <strong>fat image cannot be held at 2.16</strong> with <code>ANSIBLE_VERSION</code>: 2.16 does not run on the image's Python 3.13. Use an agent installed on a host for those targets (RHEL 8.10's AppStream has ansible-core 2.16, RHEL 9's 2.14), or install a newer Python on the RHEL 8 targets (<code>dnf install python3.12</code>), which the fat image's ansible-core then finds by itself.</p></blockquote>
 
 <p>A run that no online runner can claim records <em>why</em>, so a mis-provisioned new runner shows up as a named reason on the waiting run rather than as an unexplained queue — see <a href="administrator-manual.html#troubleshooting">Administrator Manual §11</a>.</p>
 
