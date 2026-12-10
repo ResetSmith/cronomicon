@@ -116,7 +116,12 @@ the scopes on keys, before going back.
   setup_run_busy`). A setup run's gate refusals use the codes a job's Run
   answers (`suppressed_by_calendar`, `concurrency_cap`, `run_refused`). That is route A; route B is the agency's own
   configuration management, and route C its baked images, which need only the
-  published files and the playbook.
+  published files and the playbook. The playbook's helper runs on Python 3.6,
+  but the Ansible running it must support the host's Python: **the fat
+  image's ansible-core 2.21 does not drive a RHEL 8 host whose only Python is
+  3.6**. Install a newer Python on the host (`dnf install python3.12`, which
+  interpreter discovery finds), or set the scope up from an agent installed on
+  a host with an ansible-core of 2.16 or older (RHEL 8.10's AppStream has 2.16).
 - **Readiness.** A scope's hosts are each tested with a certificate (the
   connection test, now per host and login) and the switch is offered once all
   are ready for the active CA; FIPS mode, the break-glass key's presence,
