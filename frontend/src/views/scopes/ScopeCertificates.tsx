@@ -6,6 +6,8 @@ import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../components/ui";
 import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
+import { FreezeNote } from "../freezes/FreezeNote";
+import type { FreezeInForceView } from "../freezes/freezeWords";
 
 // A scope's SSH certificates (2.5.8 SC6b; SC-8, SC-19 to SC-21): how its
 // hosts are reached, its readiness table with the setup runs' readings and
@@ -707,6 +709,11 @@ function SetupRunDialog({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [errItems, setErrItems] = useState<string[]>([]);
+  // 2.5.9 FO-4, FO-9 (question 264): the freezes a refusal names, whether the
+  // reader may start the run through them, and the reason held for it.
+  const [freezes, setFreezes] = useState<FreezeInForceView[]>([]);
+  const [freezesOverridable, setFreezesOverridable] = useState(false);
+  const [overrideReason, setOverrideReason] = useState<string | null>(null);
 
   const extra = logins
     .split(/[\s,]+/)
@@ -733,12 +740,21 @@ function SetupRunDialog({
         becomeSecret: become === "secret" ? becomeSecret.trim() : undefined,
         principalsFiles: action !== "retire" && principalsFiles ? true : undefined,
         retireKeys: action === "retire" ? retire : undefined,
+        freezeOverride: overrideReason !== null ? { reason: overrideReason } : undefined,
       },
     });
     setBusy(false);
     if (error) {
       setErr(errMsg(error));
       setErrItems(errParts(error).items);
+      // The refusal decides: its freezes replace any shown, and a held reason
+      // is dropped, to be confirmed again against them.
+      const fz = (error as { freezes?: FreezeInForceView[]; overridable?: boolean }).freezes;
+      if (fz) {
+        setFreezes(fz);
+        setFreezesOverridable(!!(error as { overridable?: boolean }).overridable);
+        setOverrideReason(null);
+      }
       return;
     }
     const skipped = data?.skipped ?? [];
@@ -773,6 +789,14 @@ function SetupRunDialog({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <Para>{removeWiped ? (action === "prepare_new" ? REMOVE_WIPED_NEW_HELP : REMOVE_WIPED_HELP) : ACTION_HELP[action]}</Para>
+        <FreezeNote
+          freezes={freezes}
+          offerOverride={freezesOverridable}
+          overrideReason={overrideReason}
+          onOverride={setOverrideReason}
+          onDropOverride={() => setOverrideReason(null)}
+          what="this setup run"
+        />
         <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
           Log in as
           {keyed ? (

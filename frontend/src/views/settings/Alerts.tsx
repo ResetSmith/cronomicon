@@ -406,7 +406,7 @@ const EMPTY_RULE: RuleForm = {
 // spec, and until FX-D4 nothing could ever emit one — so offering it here before
 // would have been the FIRST half of the VF-15 defect (a rule that can be created
 // and can never fire) exactly as omitting it now is the second.
-const OFFERED_TRIGGERS = [
+export const OFFERED_TRIGGERS = [
   "failure",
   "success",
   "skipped",
@@ -415,6 +415,12 @@ const OFFERED_TRIGGERS = [
   "secret-revealed",
   "secret-changed",
   "backup-key-changed",
+  // 2.5.3 CA-28: honoured by the server since then, and never offered here
+  // until 2.5.9 (question 270).
+  "calendar-update-available",
+  "calendar-updated",
+  // 2.5.9 FO-7.
+  "freeze-overridden",
 ] as const;
 const TRIGGER_LABELS: Record<string, string> = {
   failure: "Job fails",
@@ -425,10 +431,22 @@ const TRIGGER_LABELS: Record<string, string> = {
   "secret-revealed": "A secret is revealed",
   "secret-changed": "A secret or SSH key changes",
   "backup-key-changed": "The backup keys change",
+  "calendar-update-available": "A calendar copied from the administration is behind it",
+  "calendar-updated": "A calendar copied from the administration was updated",
+  "freeze-overridden": "A run is started during a freeze",
 };
 // 2.5.1 SG-17: not about a job, so their rule's target is "all"; and the
 // backup keys are the installation's, so only a Global rule offers that one.
-const NOT_JOB_TRIGGERS = new Set(["secret-revealed", "secret-changed", "backup-key-changed"]);
+// 2.5.3's calendar triggers are no job's either; 2.5.9's freeze-overridden is
+// every run's (question 270: a rule for it names no job).
+const NOT_JOB_TRIGGERS = new Set([
+  "secret-revealed",
+  "secret-changed",
+  "backup-key-changed",
+  "calendar-update-available",
+  "calendar-updated",
+  "freeze-overridden",
+]);
 // G-1 (A-19) — a rule's trigger is matched against the run STATUS
 // (notify.go's triggerMatches), so a STORED trigger can be any status word, and
 // the seeded `warning` rule is real and does fire. The offered set is narrower,

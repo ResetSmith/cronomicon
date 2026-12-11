@@ -98,8 +98,15 @@ export function CalendarsTab() {
   // and every write was a global composer's (GC, 2.2.2).
   const [canCompose, setCanCompose] = useState(false);
   const [composeAdmin, setComposeAdmin] = useState(false);
+  // 2.5.9 FO-11: a freeze calendar is Manage freezes's, an ordinary one
+  // compose's. Either makes the caller a calendar editor somewhere.
+  const [canFreeze, setCanFreeze] = useState(false);
+  const [freezeGlobal, setFreezeGlobal] = useState(false);
   const access = useMyAccess();
   const composesOn = new Set(agenciesFor(access ?? null, "compose").map((a) => a.id));
+  const freezesOn = new Set(agenciesFor(access ?? null, "manageFreezes").map((a) => a.id));
+  const composesHere = (owner?: string | null) => composeAdmin || access == null || composesOn.has(owner || GLOBAL_AGENCY);
+  const freezesHere = (owner?: string | null) => freezeGlobal || freezesOn.has(owner || GLOBAL_AGENCY);
   const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
   const agencyName = (id?: string | null) =>
     !id || id === GLOBAL_AGENCY ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
@@ -125,6 +132,8 @@ export function CalendarsTab() {
     fetchCapabilities().then((caps) => {
       setCanCompose(caps.compose || !!caps.composeAdmin);
       setComposeAdmin(!!caps.composeAdmin);
+      setCanFreeze(!!caps.manageFreezes || !!caps.manageFreezesGlobal);
+      setFreezeGlobal(!!caps.manageFreezesGlobal);
     });
   }, []);
 
@@ -138,7 +147,10 @@ export function CalendarsTab() {
         name={editing.name}
         owner={editing.owner}
         ownerName={agencyName(editing.owner)}
-        mayWrite={editing.name === "" ? canCompose : (editing.canEdit ?? mayWrite(editing.owner))}
+        mayWrite={editing.name === "" ? canCompose || canFreeze : (editing.canEdit ?? mayWrite(editing.owner))}
+        composesHere={composesHere}
+        freezesHere={freezesHere}
+        composesSomewhere={canCompose}
         canDelete={editing.canDelete}
         origin={editing.origin}
         onClose={() => setEditing(null)}
@@ -168,12 +180,12 @@ export function CalendarsTab() {
           )}
           <DocLink href={DOC_LINKS.calendars}>How the veto is applied</DocLink>
         </div>
-        {canCompose && !inCentral && (
+        {(canCompose || canFreeze) && !inCentral && (
           <Btn onClick={() => setAddingFromCentral(true)} style={{ padding: "8px 14px", fontSize: c.fontSm }}>
             Add from {globalAgencyName()}
           </Btn>
         )}
-        {canCompose && (
+        {(canCompose || canFreeze) && (
           <Btn primary onClick={() => setEditing({ name: "" })} style={{ padding: "8px 14px", fontSize: c.fontSm }}>
             + New calendar
           </Btn>
@@ -386,6 +398,9 @@ function CalendarEditor({
   mayWrite,
   canDelete,
   origin,
+  composesHere,
+  freezesHere,
+  composesSomewhere,
   onClose,
   onSaved,
 }: {
@@ -399,6 +414,11 @@ function CalendarEditor({
   canDelete?: boolean;
   /** Set on a copy of a Central calendar (CA-26). */
   origin?: Calendar["fromCentral"];
+  /** 2.5.9 FO-11: the caller holds compose / Manage freezes on an agency. */
+  composesHere: (owner?: string | null) => boolean;
+  freezesHere: (owner?: string | null) => boolean;
+  /** The caller composes somewhere (else a new calendar can only be a freeze). */
+  composesSomewhere: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -406,13 +426,14 @@ function CalendarEditor({
   const agencyQuery = owner ? { agencyId: owner } : {};
   // Whose a new calendar is: an agency the caller composes on, or Global for a
   // global composer (its default).
-  const ownerPick = useCreationAgencies(isEdit, "compose");
+  const ownerPick = useCreationAgencies(isEdit, composesSomewhere ? "compose" : "manageFreezes");
   // Whose the calendar is (and so whose schedules its "global" reaches): the
   // agency chosen, for a new one.
   const ownerLabel = isEdit ? ownerName : (ownerPick.agencies.find((a) => a.id === ownerPick.selected)?.name ?? "its agency");
   const [slug, setSlug] = useState(name);
   const [description, setDescription] = useState("");
-  const [global, setGlobal] = useState(false);
+  const [global, setGlobal] = useState(!isEdit && !composesSomewhere);
+  const [calCanManage, setCalCanManage] = useState<boolean | undefined>(undefined);
   const [recordSuppressed, setRecordSuppressed] = useState(false);
   const [days, setDays] = useState<CalendarDay[]>([]);
   const [usedBy, setUsedBy] = useState<NonNullable<Calendar["usedBy"]>>([]);
@@ -435,6 +456,7 @@ function CalendarEditor({
       setSlug(cal.name ?? name);
       setDescription(cal.description ?? "");
       setGlobal(!!cal.global);
+      setCalCanManage(cal.canManage);
       setRecordSuppressed(!!cal.recordSuppressed);
       setDays(cal.days ?? []);
       setUsedBy(cal.usedBy ?? []);
@@ -446,6 +468,22 @@ function CalendarEditor({
   }, [name, isEdit, owner]);
 
   const readOnly = !mayWrite;
+  // 2.5.9 FO-11: the freeze flag is set by the kind's permission before AND
+  // after, so changing it takes both compose and Manage freezes on the owner;
+  // a new calendar is created as the kind the caller may write.
+  const kindOwner = isEdit ? owner : ownerPick.selected || owner;
+  const mayCompose = composesHere(kindOwner);
+  const mayFreeze = calCanManage ?? freezesHere(kindOwner);
+  const kindLocked = !(mayCompose && mayFreeze);
+  const kindWhy = !kindLocked
+    ? ""
+    : mayFreeze
+      ? isEdit
+        ? "Lifting a freeze calendar into an ordinary one takes compose on its agency as well as Manage freezes."
+        : "You may create freeze calendars here (Manage freezes), not ordinary ones (compose)."
+      : isEdit
+        ? "Making a calendar a freeze takes Manage freezes on its agency as well as compose."
+        : "Making a freeze calendar takes Manage freezes on its agency.";
   // The API refuses global on a calendar bound as a run-day calendar anywhere —
   // mirror it here so the checkbox explains itself rather than 422ing on save.
   const boundAsOnly = usedBy.filter((b) => b.polarity === "only");
@@ -580,13 +618,21 @@ function CalendarEditor({
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: c.fontSm, color: c.text }}>
-          <input type="checkbox" checked={global} onChange={(e) => setGlobal(e.target.checked)} disabled={readOnly || boundAsOnly.length > 0} style={{ marginTop: 3 }} />
+          <input
+            type="checkbox"
+            checked={global}
+            onChange={(e) => setGlobal(e.target.checked)}
+            disabled={readOnly || boundAsOnly.length > 0 || kindLocked}
+            title={kindLocked && !readOnly ? kindWhy : undefined}
+            style={{ marginTop: 3 }}
+          />
           <span>
             Freeze: forbid its days to every start of {ownerLabel}
             <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 2 }}>
               No job, workflow or schedule entry of {ownerLabel} starts on its days, whether or not it names the calendar — a
               change freeze as one checkbox instead of N edits. Other agencies are not affected. Forbid only: a freeze
               calendar can never be an Allow calendar.
+              {kindLocked && !readOnly && <span style={{ color: c.textSec }}> {kindWhy}</span>}
               {boundAsOnly.length > 0 && (
                 <span style={{ color: c.warning }}>
                   {" "}Unavailable — it is named as an Allow calendar {boundAsOnly.length} time{boundAsOnly.length === 1 ? "" : "s"}.

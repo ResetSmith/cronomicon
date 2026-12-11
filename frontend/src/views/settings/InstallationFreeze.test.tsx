@@ -97,12 +97,15 @@ describe("the installation freeze (C11)", () => {
 
   // 2.5.1 (the owner): the card is a global administrator's alone; anyone else
   // sees only the banner.
-  it("is not shown to anyone but a global administrator", async () => {
+  // 2.5.9 (question 269, FX-7): a global administrator without Manage freezes
+  // reads it, every control disabled with the reason.
+  it("is read-only, with the reason, to someone without Manage freezes on every agency", async () => {
     FREEZE = { on: true, reason: "Audit week" };
     render(<InstallationFreezeCard canWrite={false} />);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByText("Installation freeze")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Lift the freeze" })).toBeNull();
+    const lift = (await screen.findByRole("button", { name: "Lift the freeze" })) as HTMLButtonElement;
+    expect(lift.disabled).toBe(true);
+    expect(lift.title).toMatch(/Manage freezes on a grant that reaches every agency/);
+    expect(screen.getByText(/Read-only: setting, scheduling and lifting/)).toBeTruthy();
   });
 });
 

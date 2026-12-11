@@ -563,5 +563,38 @@ describe("ScopeCertificatesField — the review of 2.5.8", () => {
     expect(init.params.path).toEqual({ scopeId: "sc-web", traceId: "t-9" });
     expect(await screen.findByText(/Stopped Prepare hosts/)).toBeTruthy();
   });
+
+  // 2.5.9 FO-9 (question 264): a setup dialog learns of a freeze from the
+  // refusal, offers the override to someone who may, and sends it with the
+  // reason on the next start.
+  it("offers a setup run during a freeze from the refusal, and sends the reason", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] });
+    POST.mockResolvedValueOnce({
+      data: undefined,
+      error: {
+        code: "suppressed_by_calendar", message: "Suppressed: the installation is frozen (year-end)", overridable: true,
+        freezes: [{ kind: "installation", setAt: "2026-12-01T00:00:00Z", reason: "year-end", overridable: true }],
+      },
+    });
+    renderField();
+    const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
+    await screen.findByRole("option", { name: "deploy_key" });
+    fireEvent.change(screen.getByLabelText("With the key"), { target: { value: "deploy_key" } });
+    const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    const note = await screen.findByTestId("freeze-note");
+    expect(note.textContent).toMatch(/the installation freeze \(year-end\)/);
+    fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
+    fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "leaked key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start: Prepare hosts" }));
+    await waitFor(() => expect(POST).toHaveBeenCalledTimes(2));
+    const body = (POST.mock.calls[1] as unknown as [string, { body: { freezeOverride?: { reason: string } } }])[1].body;
+    expect(body.freezeOverride).toEqual({ reason: "leaked key" });
+  });
 });
 

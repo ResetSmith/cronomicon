@@ -197,6 +197,10 @@ describe("Alert Rules form — the removals (J-2)", () => {
       // 2.5.1 SG-17: not about a job; backup-key-changed is a Global rule's only.
       "secret-revealed",
       "secret-changed",
+      // 2.5.3 CA-28, offered since 2.5.9 (question 270), and 2.5.9's FO-7.
+      "calendar-update-available",
+      "calendar-updated",
+      "freeze-overridden",
     ]);
     // And never a raw wire token on screen (G-1's rule).
     expect([...select.options].map((o) => o.textContent)).toEqual([
@@ -207,6 +211,9 @@ describe("Alert Rules form — the removals (J-2)", () => {
       "Scheduled run never happened",
       "A secret is revealed",
       "A secret or SSH key changes",
+      "A calendar copied from the administration is behind it",
+      "A calendar copied from the administration was updated",
+      "A run is started during a freeze",
     ]);
   });
 });

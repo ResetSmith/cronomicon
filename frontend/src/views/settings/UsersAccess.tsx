@@ -30,7 +30,7 @@ const useRoles = (bump?: number) => {
   return { roles: rows<Role>(q.data), loading: q.loading, error: q.error };
 };
 
-// The seven permissions, in wire order, with the labels the editor renders. Kept
+// The eight permissions, in wire order, with the labels the editor renders. Kept
 // beside the type so adding one to the contract surfaces here as a missing entry
 // rather than silently disappearing from the UI.
 const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = [
@@ -51,6 +51,15 @@ const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: stri
       "Author jobs, workflows, reusable schedules and calendars within the agencies this role is granted, " +
       "and restore their deleted definitions from the Recycle Bin.",
   },
+  // 2.5.9 FO-2, FO-10. The permission that sets a freeze is the one that
+  // walks through it.
+  {
+    key: "manageFreezes",
+    label: "Manage freezes",
+    hint:
+      "Set, schedule and lift freezes (an agency's freeze calendars; on every agency, the installation freeze and the " +
+      "catalogue's), and start one run during a freeze, with a reason, recorded and announced.",
+  },
 ];
 
 const EMPTY_PERMS: RolePermissions = {
@@ -61,6 +70,7 @@ const EMPTY_PERMS: RolePermissions = {
   configureApp: false,
   manageRoles: false,
   compose: false,
+  manageFreezes: false,
 };
 
 // Default column widths (px) for table-layout:fixed before the user drags
@@ -781,7 +791,7 @@ function RolesCard() {
   );
 }
 
-// RoleEditor — name, description, rank, and the six permission checkboxes.
+// RoleEditor — name, description, rank, and the permission checkboxes.
 function RoleEditor({ role, isNew, busy, onCancel, onSave }: {
   role: Role; isNew: boolean; busy: boolean; onCancel: () => void; onSave: (r: Role) => void;
 }) {

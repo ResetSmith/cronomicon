@@ -16,6 +16,7 @@ const ROLES = [
   { name: "admin", description: "Full access", builtin: true, rank: 3, permissions: { manageRoles: true, configureApp: true } },
   { name: "viewer", description: "Read-only", builtin: true, rank: 1, permissions: {} },
   { name: "tax-operator", description: "Tax dept", builtin: false, rank: 2, permissions: { triggerJobs: true } },
+  { name: "freezer", description: "Freezes", builtin: false, rank: 2, permissions: { triggerJobs: true, manageFreezes: true } },
 ];
 const AGENCIES = [
   { id: "ag-tax", name: "Tax" },
@@ -295,6 +296,19 @@ describe("Roles card (RB-11)", () => {
     expect(within(roleRow("admin")).queryByText("Delete")).toBeNull();
     expect(within(roleRow("admin")).queryByText("built-in")).toBeTruthy();
     expect(within(roleRow("tax-operator")).queryByText("Delete")).toBeTruthy();
+  });
+
+  // 2.5.9 FO-10: the eighth permission is on the card, and a role that holds
+  // it keeps it when saved untouched (a role PUT that omits it clears it).
+  it("offers Manage freezes and keeps it on an untouched save", async () => {
+    await renderSection();
+    fireEvent.click(within(roleRow("freezer")).getByText("Edit"));
+    await waitFor(() => expect(screen.getByText("Manage freezes")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(posts.some((p) => p.path.includes("/roles"))).toBe(true));
+    const put = posts.find((p) => p.path.includes("/roles")) as { body: { permissions: Record<string, boolean> } };
+    expect(put.body.permissions.manageFreezes).toBe(true);
+    expect(put.body.permissions.triggerJobs).toBe(true);
   });
 
   it("shows a viewer holding no permissions as a statement, not a blank", async () => {
