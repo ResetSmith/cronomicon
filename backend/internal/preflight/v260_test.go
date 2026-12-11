@@ -121,3 +121,60 @@ func TestThe260SectionReadsItsOldestSchema(t *testing.T) {
 		t.Fatalf("at schema %d: %+v, %v", MinSchema260, rep, err)
 	}
 }
+
+// DS-6 (question 273): the section lists each name an agency holds both in
+// the app and in its repository, and what refers to it with which of the two
+// it takes today: a Git workflow's step its own source, an in-app one's its
+// pin, a reaction the uid it holds, a schedule binding its schedule's uid,
+// and the trigger route refuses.
+func TestThe260SectionListsTheNamesHeldTwice(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "pf260names.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.MigrateTo(pool, 1870); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('r-fin', 'ag-fin', 'https://git/fin', 'main')`,
+		`INSERT INTO jobs (uid, name, source, run_type, command, synced_at, owner_agency, repo_id, deleted_at) VALUES
+		   ('ja', 'backup', 'cronomicon', 'bash', 'true', 't', 'ag-fin', NULL, 't'),
+		   ('jg', 'backup', 'git', 'bash', 'true', 't', 'global', 'r-fin', NULL)`,
+		`INSERT INTO workflows (uid, name, source, steps, synced_at, owner_agency, repo_id) VALUES
+		   ('wg', 'nightly-git', 'git', '[{"type":"job","name":"backup"}]', 't', 'ag-fin', 'r-fin'),
+		   ('wa', 'nightly-app', 'cronomicon', '[{"type":"parallel","jobs":[{"type":"job","name":"backup","jobUid":"ja"}]}]', 't', 'ag-fin', NULL)`,
+		`INSERT INTO reactions (owner_source, owner_kind, owner_name, name, on_source, on_kind, on_name, on_outcome, position, on_uid)
+		   VALUES ('cronomicon', 'job', 'other', 'after-backup', 'git', 'job', 'backup', 'success', 0, 'jg')`,
+		`INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency, repo_id) VALUES
+		   ('sa', 'yearly', 'cronomicon', '0 2 1 1 *', 'h', 'ag-fin', NULL), ('sg', 'yearly', 'git', '0 3 1 1 *', 'h', 'ag-fin', 'r-fin')`,
+		`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, schedule_uid)
+		   VALUES ('git', 'job', 'backup', 'yearly', '0 3 1 1 *', 0, 'yearly', 'jg', 'sg')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	rep, err := Build260(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	rep.Write(&b)
+	out := b.String()
+	for _, want := range []string{
+		"2.6.0 will REFUSE TO START", "file of a repository (2)",
+		"the job backup: in the app FIN, in the recycle bin; in Git FIN",
+		"a step of the Git workflow nightly-git takes the Git one",
+		"a step of the in-app workflow nightly-app takes the one built in the app",
+		"the reaction after-backup of the job other listens to the Git one",
+		"the trigger route (POST /trigger/jobs/backup) refuses the name",
+		"the schedule yearly: in the app FIN; in Git FIN",
+		"the job backup follows the Git one",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the section does not say %q:\n%s", want, out)
+		}
+	}
+}

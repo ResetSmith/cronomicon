@@ -666,6 +666,35 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	collect(schedResolveErrs)
 	schedsOK = schedsOK && len(schedResolveErrs) == 0
 
+	// 2.6.0 DS-3: a name is one definition per agency and kind. A file whose
+	// name a definition built in the app holds (one in the recycle bin too,
+	// question 274) is not synced. It is that file's problem, in the
+	// repository's problems list, and no more: it does not mark the sync
+	// partial (allErrs) and switches no prune off, as a held scope name does
+	// not (upsertScopes). Asked before the transaction, on the pool: the
+	// composers ask the same rule (execspec.NamePoolConflict), and the
+	// schedules' index (1890) holds the rule for a schedule whatever the race.
+	heldByApp := func(kind, file, name string) {
+		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
+			"the %s name %q is held by a %s built in the app (one in the recycle bin holds its name too): this file was not "+
+				"synced. Rename it here, or delete the app's (purge it from the recycle bin, or restore and rename it)",
+			kind, name, kind)})
+	}
+	heldScheds := map[string]bool{}
+	for name, rs := range resolvedScheds {
+		held, herr := execspec.ScheduleNameConflict(ctx, s.db, "git", name, s.agency(), "")
+		if herr != nil {
+			allErrs = append(allErrs, "check the schedules' names: "+herr.Error())
+			schedsOK = false
+			continue
+		}
+		if held {
+			heldScheds[name] = true
+			delete(resolvedScheds, name)
+			heldByApp("schedule", rs.sourcePath, name)
+		}
+	}
+
 	// A reference resolves in this repository and nowhere else (§0a, IN-1,
 	// IN-8): an agency's repository takes nothing from Global's (as it did from
 	// 2.4.0's GR-16 until §0a), and Global's nothing from an agency's.
@@ -676,8 +705,12 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		bad := false
 		for _, ref := range refs {
 			if _, ok := resolvedScheds[ref]; !ok {
-				ve := ValidationError{File: file, Field: "spec.scheduleRefs",
-					Message: fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref)}
+				msg := fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref)
+				if heldScheds[ref] {
+					msg = fmt.Sprintf("scheduleRef %q names a schedule file that was not synced: a schedule built in the app "+
+						"holds the name (2.6.0: a name is one schedule per agency). Rename the schedule file and this reference", ref)
+				}
+				ve := ValidationError{File: file, Field: "spec.scheduleRefs", Message: msg}
 				allErrs = append(allErrs, ve.Error())
 				res.Errors = append(res.Errors, ve)
 				bad = true
@@ -933,6 +966,26 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			res.Errors = append(res.Errors, ve)
 		}
 	}
+	// A job file whose name the app holds (DS-3; heldByApp above). After jobsOK
+	// is settled: it switches no prune off.
+	{
+		free := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			held, herr := execspec.NamePoolConflict(ctx, s.db, "jobs", "git", j.Metadata.Name, s.agency(), "")
+			if herr != nil {
+				allErrs = append(allErrs, "check the jobs' names: "+herr.Error())
+				jobsOK = false
+				free = append(free, j)
+				continue
+			}
+			if held {
+				heldByApp("job", j.SourcePath, j.Metadata.Name)
+				continue
+			}
+			free = append(free, j)
+		}
+		goodJobs = free
+	}
 
 	// Same dangling-scheduleRef guard for workflows.
 	goodWfs := make([]WorkflowYAML, 0, len(wfs))
@@ -953,6 +1006,26 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 	if len(goodWfs) != len(wfs) {
 		wfsOK = false
+	}
+	// A workflow file whose name the app holds (DS-3; heldByApp above). After
+	// wfsOK is settled: it switches no prune off.
+	{
+		free := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			held, herr := execspec.WorkflowNamePoolConflict(ctx, s.db, "git", wf.Metadata.Name, s.agency(), "")
+			if herr != nil {
+				allErrs = append(allErrs, "check the workflows' names: "+herr.Error())
+				wfsOK = false
+				free = append(free, wf)
+				continue
+			}
+			if held {
+				heldByApp("workflow", wf.SourcePath, wf.Metadata.Name)
+				continue
+			}
+			free = append(free, wf)
+		}
+		goodWfs = free
 	}
 
 	tx, txErr := s.db.BeginTx(ctx, nil)

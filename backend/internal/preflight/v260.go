@@ -3,9 +3,12 @@ package preflight
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/ResetSmith/cronomicon/internal/db"
 )
 
 // The 2.6.0 section (DS1, question 280): bastions are removed. The upgrade
@@ -21,7 +24,8 @@ import (
 // runner's ledger (1200, 1260) is older.
 const MinSchema260 = 1410
 
-// SchemaDropsBastions is the migration that removes them (1880).
+// SchemaDropsBastions is the migration that removes them (1880). A database
+// past it has no bastion to report; its names are read until db.SchemaNameIndex.
 const SchemaDropsBastions = 1880
 
 // BastionUse is one record the upgrade drops or changes.
@@ -42,6 +46,18 @@ type Report260 struct {
 	// an approved key for. Nothing dials a bastion after the upgrade, and the
 	// key would vouch for whatever a record dialled at that address reaches.
 	TrustedBastions []BastionUse
+	// Collisions are the names an agency holds both in the app and in a
+	// repository (DS-6, question 273): 2.6.0 refuses to start until each is
+	// resolved on 2.5.9 (db.NameCollisions is the start's own question).
+	Collisions []NameCollisionReport
+}
+
+// NameCollisionReport is one name held in both sources, with what refers to
+// it and which of the two each reference resolves to today (the sites
+// disagree: DS-6).
+type NameCollisionReport struct {
+	db.NameCollision
+	Referrers []string
 }
 
 // dialPattern is the known_hosts host a record is verified under, as
@@ -61,6 +77,15 @@ func dialPattern(address, name string, port int) string {
 // Build260 reads the section. An imported host record is its scope's agency's.
 func Build260(ctx context.Context, pool *sql.DB) (Report260, error) {
 	var rep Report260
+	// The bastions are read while they are there (below 1880); the names
+	// until 1890 (db.NameCollisions).
+	var bastionsTable int
+	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bastions'`).Scan(&bastionsTable); err != nil {
+		return rep, err
+	}
+	if bastionsTable == 0 {
+		return rep, rep.addCollisions(ctx, pool)
+	}
 	read := func(query string, into *[]BastionUse) error {
 		rows, err := pool.QueryContext(ctx, query)
 		if err != nil {
@@ -172,12 +197,227 @@ func Build260(ctx context.Context, pool *sql.DB) (Report260, error) {
 			rep.TrustedBastions = append(rep.TrustedBastions, BastionUse{Agency: b.agency, What: b.what + " (" + b.pattern + ")"})
 		}
 	}
-	return rep, nil
+	return rep, rep.addCollisions(ctx, pool)
+}
+
+// addCollisions reads the names held in both sources, each with what refers
+// to it.
+func (rep *Report260) addCollisions(ctx context.Context, pool *sql.DB) error {
+	found, err := db.NameCollisions(ctx, pool)
+	if err != nil {
+		return err
+	}
+	for _, c := range found {
+		refs, err := nameReferrers(ctx, pool, c)
+		if err != nil {
+			return fmt.Errorf("read what refers to the %s %q: %w", c.Kind, c.Name, err)
+		}
+		rep.Collisions = append(rep.Collisions, NameCollisionReport{NameCollision: c, Referrers: refs})
+	}
+	return nil
+}
+
+// refStep is the part of a workflow step (workflow.Step) a reference reads.
+type refStep struct {
+	Type        string    `json:"type"`
+	Name        string    `json:"name"`
+	JobSource   string    `json:"jobSource"`
+	JobUID      string    `json:"jobUid"`
+	Workflow    string    `json:"workflow"`
+	WorkflowUID string    `json:"workflowUid"`
+	Jobs        []refStep `json:"jobs"`
+	Steps       []refStep `json:"steps"`
+	Pass        *struct {
+		Steps []refStep `json:"steps"`
+	} `json:"pass"`
+	Fail *struct {
+		Steps []refStep `json:"steps"`
+	} `json:"fail"`
+}
+
+// walkSteps calls f on every step of a graph, nested ones included.
+func walkSteps(steps []refStep, f func(refStep)) {
+	for _, st := range steps {
+		f(st)
+		walkSteps(st.Jobs, f)
+		walkSteps(st.Steps, f)
+		if st.Pass != nil {
+			walkSteps(st.Pass.Steps, f)
+		}
+		if st.Fail != nil {
+			walkSteps(st.Fail.Steps, f)
+		}
+	}
+}
+
+// sourceWord names a definition's source as the person sees it.
+func sourceWord(src string) string {
+	if src == "git" {
+		return "the Git one"
+	}
+	return "the one built in the app"
+}
+
+// nameReferrers lists what refers to a name held in both sources, in the two
+// agencies concerned (every agency's, when the in-app one is the built-in
+// agency's: its pool overlaps them all), and which one each takes today:
+// a workflow step takes its own pin, else the source it names, else its
+// workflow's own source first (workflow.StepSourceOrder); a reaction and a
+// schedule binding the one whose uid they hold. The trigger route refuses
+// the name (409 ambiguous_name).
+func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]string, error) {
+	var out []string
+	agencies := []any{c.AppAgencyID, c.GitAgencyID}
+	inAgencies := `IN (?, ?)`
+	if c.AppAgencyID == "global" {
+		inAgencies, agencies = `IS NOT NULL`, nil
+	}
+	whose := func(uid string) string {
+		switch uid {
+		case c.AppUID:
+			return sourceWord("cronomicon")
+		case c.GitUID:
+			return sourceWord("git")
+		}
+		return ""
+	}
+	switch c.Kind {
+	case "job", "workflow":
+		rows, err := pool.QueryContext(ctx, `
+			SELECT w.name, w.source, w.steps FROM workflows w
+			 WHERE w.deleted_at IS NULL
+			   AND COALESCE(CASE WHEN w.source = 'git'
+			         THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(w.repo_id, 'global'))
+			         ELSE w.owner_agency END, 'global') `+inAgencies+`
+			 ORDER BY w.name, w.source`, agencies...)
+		if err != nil {
+			return nil, err
+		}
+		type wf struct{ name, source, steps string }
+		var wfs []wf
+		for rows.Next() {
+			var w wf
+			if err := rows.Scan(&w.name, &w.source, &w.steps); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			wfs = append(wfs, w)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, w := range wfs {
+			var steps []refStep
+			if json.Unmarshal([]byte(w.steps), &steps) != nil {
+				continue
+			}
+			walkSteps(steps, func(st refStep) {
+				var takes string
+				switch {
+				case c.Kind == "job" && st.Type != "workflow" && st.Name == c.Name && st.Workflow == "":
+					switch {
+					case st.JobUID != "":
+						takes = whose(st.JobUID)
+						if takes == "" {
+							return
+						}
+					case st.JobSource != "":
+						takes = sourceWord(st.JobSource)
+					default:
+						takes = sourceWord(w.source)
+					}
+				case c.Kind == "workflow" && st.Type == "workflow" && st.Workflow == c.Name:
+					if st.WorkflowUID != "" {
+						takes = whose(st.WorkflowUID)
+						if takes == "" {
+							return
+						}
+					} else {
+						takes = sourceWord(w.source)
+					}
+				default:
+					return
+				}
+				out = append(out, fmt.Sprintf("a step of the %s workflow %s takes %s",
+					map[string]string{"git": "Git", "cronomicon": "in-app"}[w.source], w.name, takes))
+			})
+		}
+		rrows, err := pool.QueryContext(ctx, `
+			SELECT r.owner_kind, r.owner_name, r.name, COALESCE(r.on_uid, ''), COALESCE(r.on_source, 'git')
+			  FROM reactions r WHERE r.on_kind = ? AND r.on_name = ? ORDER BY r.owner_name, r.name`, c.Kind, c.Name)
+		if err != nil {
+			return nil, err
+		}
+		for rrows.Next() {
+			var ownerKind, ownerName, name, onUID, onSource string
+			if err := rrows.Scan(&ownerKind, &ownerName, &name, &onUID, &onSource); err != nil {
+				rrows.Close()
+				return nil, err
+			}
+			takes := whose(onUID)
+			if takes == "" {
+				takes = sourceWord(onSource)
+			}
+			out = append(out, fmt.Sprintf("the reaction %s of the %s %s listens to %s", name, ownerKind, ownerName, takes))
+		}
+		rrows.Close()
+		if err := rrows.Err(); err != nil {
+			return nil, err
+		}
+		out = append(out, "the trigger route (POST /trigger/"+c.Kind+"s/"+c.Name+") refuses the name (409 ambiguous_name)")
+	case "schedule":
+		rows, err := pool.QueryContext(ctx, `
+			SELECT ds.owner_kind, ds.owner_name, COALESCE(ds.schedule_uid, '') FROM definition_schedules ds
+			 WHERE ds.source_ref = ? AND ds.schedule_uid IN (?, ?)
+			 ORDER BY ds.owner_kind, ds.owner_name`, c.Name, c.AppUID, c.GitUID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var kind, name, uid string
+			if err := rows.Scan(&kind, &name, &uid); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, fmt.Sprintf("the %s %s follows %s", kind, name, whose(uid)))
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Write prints the section.
 func (r Report260) Write(w io.Writer) {
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }
+	p("Cronomicon 2.6.0 — one name, one definition")
+	p("")
+	if len(r.Collisions) == 0 {
+		p("No agency holds a name both in the app and in its repository: nothing to do.")
+	} else {
+		p("!! 2.6.0 will REFUSE TO START on this database, and change nothing, because from 2.6.0 a name is one")
+		p("   definition per agency and these names are held both by a definition built in the app and by a")
+		p("   file of a repository (%d). Rename or delete one of each pair on 2.5.9 (the app's in the app, Git's", len(r.Collisions))
+		p("   in its repository; one in the recycle bin is purged), then run `cronomicon preflight` again.")
+		p("   What refers to each name, and which of the two it takes today:")
+		for _, c := range r.Collisions {
+			binned := ""
+			if c.AppBinned {
+				binned = ", in the recycle bin"
+			}
+			p("    the %s %s: in the app %s%s; in Git %s", c.Kind, c.Name, c.AppAgencyName, binned, c.GitAgencyName)
+			if len(c.Referrers) == 0 {
+				p("      nothing refers to it")
+			}
+			for _, ref := range c.Referrers {
+				p("      %s", ref)
+			}
+		}
+	}
+	p("")
 	p("Cronomicon 2.6.0 — bastions removed")
 	p("")
 	if len(r.Bastions)+len(r.Hosts) == 0 {

@@ -133,6 +133,11 @@ export interface paths {
          *     Compose capability (Admin-only in v20). The referenced script's run_type +
          *     body + executor are denormalized onto the job so it runs through the same
          *     scheduler/executor seam as a Git job.
+         *
+         *     v2.6.0 (DS-3): a name is one job per agency, built in the app or a file
+         *     of the agency's repository; one in the recycle bin holds its name, and
+         *     the built-in agency's in-app jobs hold theirs against every agency.
+         *     A name in use is 409 "name already in use", whichever holds it.
          */
         post: operations["createJob"];
         delete?: never;
@@ -842,6 +847,11 @@ export interface paths {
          *     optional plaintext env) authored without a Git round-trip. Requires the
          *     Compose capability on the owner agency (ownerAgency; v2.4.0, see ScheduleInput). Git-source schedules are read-only
          *     here; they are authored through the Git publish flow.
+         *
+         *     v2.6.0 (DS-3): a name is one schedule per agency, built in the app or a
+         *     file of the agency's repository (until then a Git schedule of the name
+         *     could coexist). A name in use is 409 "name already in use"; one held by
+         *     a schedule in the recycle bin says so.
          */
         post: operations["createScheduleDef"];
         delete?: never;
@@ -908,6 +918,11 @@ export interface paths {
          *     over jobs — with no Git round-trip. Requires the Compose capability
          *     (Admin-only in v20). Steps resolve their jobs via the A11 source precedence
          *     (per-step jobSource > the workflow's source > fallback).
+         *
+         *     v2.6.0 (DS-3): a name is one workflow per agency, built in the app or a
+         *     file of the agency's repository; one in the recycle bin holds its name,
+         *     and the built-in agency's in-app workflows hold theirs against every
+         *     agency. A name in use is 409 "name already in use", whichever holds it.
          */
         post: operations["createWorkflow"];
         delete?: never;

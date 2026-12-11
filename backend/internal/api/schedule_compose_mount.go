@@ -16,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/cronutil"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/envref"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
@@ -210,19 +211,24 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 	}
 
 	if isCreate {
-		// Disjoint namespaces (Q-A): only an existing CRONOMICON schedule of this name
-		// conflicts; a git schedule of the same name may coexist. A binned one
-		// still holds its name — say so, or the operator has no way to know why.
-		var exists int
-		var deleted sql.NullString
-		// Within the agency (§0a, IN-5; I2): another agency's schedule of the
-		// name is nothing to this one.
-		_ = s.db.QueryRowContext(r.Context(),
-			`SELECT COUNT(*), MAX(deleted_at) FROM schedules WHERE source='cronomicon' AND owner_agency=? AND name=?`,
-			owner, in.Name).Scan(&exists, &deleted)
-		if exists > 0 {
-			msg := "this agency already has an in-app schedule of this name"
-			if deleted.Valid {
+		// A name is one schedule per agency, built in the app or a file of the
+		// agency's repository (2.6.0 DS-3; until then a Git schedule of the
+		// name could coexist, Q-A). Within the agency (§0a, IN-5; I2): another
+		// agency's schedule of the name is nothing to this one. A binned one
+		// still holds its name (question 274) — say so, or the operator has no
+		// way to know why.
+		conflict, cerr := execspec.ScheduleNameConflict(r.Context(), s.db, "cronomicon", in.Name, owner, "")
+		if cerr != nil {
+			httpx.Fail500(w, s.log, "db_error", cerr)
+			return
+		}
+		if conflict {
+			var binned int
+			_ = s.db.QueryRowContext(r.Context(),
+				`SELECT COUNT(*) FROM schedules WHERE source='cronomicon' AND owner_agency=? AND name=? AND deleted_at IS NOT NULL`,
+				owner, in.Name).Scan(&binned)
+			msg := execspec.NamePoolRefusal
+			if binned > 0 {
 				msg = "a schedule with this name is in the recycle bin — restore or purge it to reuse the name"
 			}
 			httpx.Fail(w, http.StatusConflict, "conflict", msg)

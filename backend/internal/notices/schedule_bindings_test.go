@@ -23,13 +23,14 @@ func TestScheduleBindingAmbiguousIsAnEntryTiedToNoSchedule(t *testing.T) {
 	mustExec(t, pool, `INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'Finance', 't')`)
 	mustExec(t, pool, `INSERT INTO scopes (id, name, source, created_at) VALUES ('sc-fin', 'fin-prod', 'cronomicon', 't')`)
 	mustExec(t, pool, `INSERT INTO scope_agencies (scope_id, agency_id) VALUES ('sc-fin', 'ag-fin')`)
-	// `nightly` twice (Git's and an in-app one), `solo` once — Global's, and
-	// Finance's own (I2: a definition is bound to its own agency's schedules
-	// only, and each agency has its own of a name).
+	// `nightly` (in the app) and `solo` (Git's) — Global's, and Finance's own
+	// (I2: a definition is bound to its own agency's schedules only, and each
+	// agency has its own of a name). Until 2.6.0 each agency also had a Git
+	// `nightly` beside the in-app one; a name is one schedule now (DS-3).
 	mustExec(t, pool, `INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency) VALUES
-		('s-git', 'nightly', 'git', '0 0 1 * * *', 'h', 'global'), ('s-app', 'nightly', 'cronomicon', '0 0 3 * * *', 'h', 'global'),
+		('s-app', 'nightly', 'cronomicon', '0 0 3 * * *', 'h', 'global'),
 		('s-solo', 'solo', 'git', '0 0 4 * * *', 'h', 'global'),
-		('s-git-f', 'nightly', 'git', '0 0 1 * * *', 'h', 'ag-fin'), ('s-app-f', 'nightly', 'cronomicon', '0 0 3 * * *', 'h', 'ag-fin'),
+		('s-app-f', 'nightly', 'cronomicon', '0 0 3 * * *', 'h', 'ag-fin'),
 		('s-solo-f', 'solo', 'git', '0 0 4 * * *', 'h', 'ag-fin')`)
 	job := func(uid, name, scope string, deleted any) {
 		mustExec(t, pool, `INSERT INTO jobs (uid, name, source, run_type, scope, synced_at, deleted_at) VALUES (?, ?, 'cronomicon', 'bash', NULLIF(?, ''), 't', ?)`,
@@ -95,7 +96,7 @@ func TestScheduleBindingAmbiguousIsAnEntryTiedToNoSchedule(t *testing.T) {
 	if n.AgencyID != "ag-fin" {
 		t.Errorf("the notice is filed under %q, want the job's scope's agency ag-fin", n.AgencyID)
 	}
-	for _, want := range []string{"ambiguous", "nightly", "2 schedules", "save it"} {
+	for _, want := range []string{"ambiguous", "nightly", "A schedule of that name exists", "save it"} {
 		if !strings.Contains(n.Detail, want) {
 			t.Errorf("the detail does not say %q: %s", want, n.Detail)
 		}

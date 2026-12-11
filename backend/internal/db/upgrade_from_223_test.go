@@ -81,9 +81,11 @@ func seed223(t *testing.T, pool *sql.DB) {
 	}
 	// A Forbid job, whose concurrency key a queued run holds.
 	exec(`INSERT INTO jobs (uid, name, source, run_type, command, created_at, concurrency_policy, concurrency_key) VALUES ('j-nc','nightly-clean','git','bash','echo',?,'Forbid','nightly-clean')`, ts223)
-	exec(`INSERT INTO schedules (uid, name, source, cron, content_hash, skip_calendars) VALUES ('s-git','nightly','git','0 2 * * *','x','["holidays"]'),('s-app','nightly','cronomicon','0 3 * * *','y',NULL)`)
+	exec(`INSERT INTO schedules (uid, name, source, cron, content_hash, skip_calendars) VALUES ('s-git','nightly','git','0 2 * * *','x','["holidays"]'),('s-app','nightly-app','cronomicon','0 3 * * *','y',NULL)`)
+	// The in-app schedule had the Git one's name until 2.6.0, which refuses to
+	// start on a name held in both sources (DS-6; db.TestTheNameGuard holds that).
 	exec(`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, schedule_uid) VALUES ('git','job','backup','nightly','0 2 * * *',0,'nightly','j-ops','s-git')`)
-	exec(`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, skip_calendars) VALUES ('cronomicon','job','rotate','nightly','0 3 * * *',0,'nightly','j-web','["holidays"]')`)
+	exec(`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, skip_calendars) VALUES ('cronomicon','job','rotate','nightly-app','0 3 * * *',0,'nightly-app','j-web','["holidays"]')`)
 	exec(`INSERT INTO calendars (source, name, global, created_at) VALUES ('cronomicon','freeze',1,?),('cronomicon','holidays',0,?)`, ts223, ts223)
 	exec(`INSERT INTO calendar_days (calendar_source, calendar_name, day) VALUES ('cronomicon','freeze','2026-12-24'),('cronomicon','holidays','2026-12-25')`)
 	exec(`INSERT INTO workflows (uid, name, source, steps, created_at) VALUES ('w-web','webflow','cronomicon','[{"id":"a","type":"job","name":"rotate"}]',?)`, ts223)
@@ -154,8 +156,8 @@ func TestC11_TheUpgradeFrom223(t *testing.T) {
 	if err := db.Migrate(pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if v, dirty, err := db.Status(pool); err != nil || dirty || v != 1880 {
-		t.Errorf("schema %d dirty %v (%v), want 1880 clean", v, dirty, err)
+	if v, dirty, err := db.Status(pool); err != nil || dirty || v != 1890 {
+		t.Errorf("schema %d dirty %v (%v), want 1890 clean", v, dirty, err)
 	}
 	var fk int
 	if err := pool.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {

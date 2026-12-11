@@ -42,19 +42,22 @@ func SetCentralLeftoverRepoCheck(f func(context.Context, interface {
 }
 
 // centralHeld is one kind of row the built-in agency may hold: the query
-// lists its names, the remedy says what a global administrator does. A job,
-// workflow or schedule in the recycle bin is not held (deleting it is the
-// way out). A host record imported for a scope is the scope's, whatever its
+// lists its names, the remedy says what a global administrator does. A job or
+// workflow in the recycle bin IS held, and listed as such (2.6.0 DS0, from the
+// survey of DS-3): the built-in agency's in-app names overlap every agency's,
+// a binned row holds its name (question 274), so until it is purged no agency
+// can make one of the name, in the app or in its repository. A schedule in the
+// recycle bin is not held (schedules are not in the overlapping pool). A host record imported for a scope is the scope's, whatever its
 // owner column says (migration 1230): only a hand-written one is listed, and
 // a scope of Central's is listed as a scope.
 var centralHeld = []struct {
 	kind, noun, query, remedy string
 }{
-	{"job", "jobs built in the app", `SELECT name FROM jobs WHERE source <> 'git' AND owner_agency = 'global' AND deleted_at IS NULL ORDER BY name`,
+	{"job", "jobs built in the app", `SELECT name || CASE WHEN deleted_at IS NOT NULL THEN ' (in the recycle bin)' ELSE '' END FROM jobs WHERE source <> 'git' AND owner_agency = 'global' ORDER BY name`,
 		"A job's name is the installation's, and this one keeps it here and in the recycle bin: note its settings, delete it " +
 			"here and then for good (Settings → Recycle Bin → Delete forever), then make it again in the agency whose work it is " +
 			"(Jobs, working in that agency) or publish it into that agency's repository. Jobs built in the app are not moved."},
-	{"workflow", "workflows built in the app", `SELECT name FROM workflows WHERE source <> 'git' AND owner_agency = 'global' AND deleted_at IS NULL ORDER BY name`,
+	{"workflow", "workflows built in the app", `SELECT name || CASE WHEN deleted_at IS NOT NULL THEN ' (in the recycle bin)' ELSE '' END FROM workflows WHERE source <> 'git' AND owner_agency = 'global' ORDER BY name`,
 		"A workflow's name is the installation's, and this one keeps it here and in the recycle bin: note its steps, delete " +
 			"it here and then for good (Settings → Recycle Bin → Delete forever), then make it again in its agency or publish " +
 			"it into that agency's repository."},

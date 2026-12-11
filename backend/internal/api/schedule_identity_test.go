@@ -14,7 +14,9 @@ import (
 // have removed the timing of a job that may be bound to the other schedule.
 func TestGR1_APurgeLeavesAnEntryTiedToNoSchedule(t *testing.T) {
 	a := newGRSchedAPI(t)
-	a.gitScheduleWithJob("nightly", "0 0 1 * * *", "git-job")
+	// Until 2.6.0 Git's `nightly` stood beside the in-app one; an agency holds
+	// a name once now (DS-3), and the entry tied to no schedule is what this
+	// holds.
 	a.must(http.MethodPost, "/api/v1/schedule-defs", map[string]any{"name": "nightly", "cron": "0 0 3 * * *"}, http.StatusCreated)
 	a.exec(`INSERT INTO jobs(uid, name, source, run_type, command, synced_at) VALUES('j-amb', 'amb-job', 'cronomicon', 'bash', 'echo hi', 't')`)
 	a.exec(`INSERT INTO definition_schedules(owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, schedule_uid)
@@ -39,9 +41,6 @@ func TestGR1_APurgeLeavesAnEntryTiedToNoSchedule(t *testing.T) {
 	a.must(http.MethodDelete, "/api/v1/recycle-bin/schedule/nightly", nil, http.StatusOK, http.StatusNoContent)
 	if cron, n := entry(); n != 1 || cron != "0 0 1 * * *" {
 		t.Errorf("purging the in-app schedule removed or changed an entry tied to no schedule: %d entries at %q", n, cron)
-	}
-	if n := a.count(`SELECT COUNT(*) FROM definition_schedules WHERE owner_name='git-job'`); n != 1 {
-		t.Errorf("the Git job has %d entries after the purge, want its own one", n)
 	}
 }
 

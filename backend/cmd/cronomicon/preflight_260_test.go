@@ -61,7 +61,35 @@ func TestPreflightPrintsThe260Section(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool.Close()
-	if out := run(now); !strings.Contains(out, "already past the 2.6.0 removal of bastions") {
+	if out := run(now); !strings.Contains(out, "already past the 2.6.0 upgrade") {
 		t.Errorf("on a 2.6.0 database:\n%s", out)
+	}
+}
+
+// DS-6: a database 2.6.0 will refuse (a name held in both sources) makes
+// preflight exit 4, as 2.5.8's refusal does.
+func TestPreflightExitsFourWhen260WillRefuse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "names.db")
+	pool, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateTo(pool, 1870); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'Finance', 't');
+		INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency) VALUES
+		  ('sa', 'nightly', 'cronomicon', '0 2 * * *', 'h', 'ag-fin'), ('sg', 'nightly', 'git', '0 3 * * *', 'h', 'ag-fin')`); err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	stdout := os.Stdout
+	devnull, _ := os.Open(os.DevNull)
+	os.Stdout = devnull
+	got := runPreflight([]string{"-db", path})
+	os.Stdout = stdout
+	devnull.Close()
+	if got != 4 {
+		t.Errorf("preflight exited %d, want 4", got)
 	}
 }

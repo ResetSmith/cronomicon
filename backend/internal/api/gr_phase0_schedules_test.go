@@ -115,136 +115,20 @@ func (a *grSchedAPI) gitScheduleWithJob(schedule, cron, job string) {
 	        VALUES('git', 'job', ?, ?, ?, 0, ?, ?, ?)`, job, schedule, cron, schedule, "j-"+job, "s-git-"+schedule)
 }
 
-// An in-app schedule has nothing to do with the definitions bound to Git's
-// schedule of the same name.
-//
-// Until Phase R1 (present defects 12 and 15; H12 of the plan) it did: it
-// counted Git's schedule's job as its user, refused to be deleted because of
-// it, rewrote that job's timing when it was edited, and removed that job's
-// timing when it was force-deleted.
-func TestGR1_AnInAppScheduleLeavesGitsScheduleOfThatNameAlone(t *testing.T) {
-	a := newGRSchedAPI(t)
-	a.gitScheduleWithJob("nightly", "0 0 1 * * *", "git-job")
-	a.must(http.MethodPost, "/api/v1/schedule-defs", map[string]any{"name": "nightly", "cron": "0 0 3 * * *"}, http.StatusCreated)
-	// An in-app job bound to the IN-APP schedule: the composer takes the in-app
-	// schedule of a name before Git's.
-	a.must(http.MethodPost, "/api/v1/jobs",
-		map[string]any{"name": "app-job", "scriptRef": "backup-db", "scope": workScope, "scheduleRefs": []string{"nightly"}}, http.StatusCreated)
-	entryOf := func(source, job string) (cron string, n int) {
-		n = a.count(`SELECT COUNT(*) FROM definition_schedules WHERE owner_source=? AND owner_name=?`, source, job)
-		if n > 0 {
-			cron = a.str(`SELECT cron FROM definition_schedules WHERE owner_source=? AND owner_name=?`, source, job)
-		}
-		return
-	}
-	usedBy := func(source string) (int, []string) {
-		raw := a.must(http.MethodGet, "/api/v1/schedule-defs/nightly?source="+source, nil, http.StatusOK)
-		var def struct {
-			UsedByCount int `json:"usedByCount"`
-			UsedBy      []struct {
-				Name string `json:"name"`
-			} `json:"usedBy"`
-		}
-		_ = json.Unmarshal(raw, &def)
-		names := []string{}
-		for _, u := range def.UsedBy {
-			names = append(names, u.Name)
-		}
-		return def.UsedByCount, names
-	}
+// TestGR1_AnInAppScheduleLeavesGitsScheduleOfThatNameAlone and
+// TestGR1_AnUnusedInAppScheduleIsNotHeldByGitsUsers stood here (present
+// defects 12 and 15: an in-app schedule counted, edited and deleted Git's
+// schedule's users by the name they shared). From 2.6.0 an agency cannot hold
+// a schedule name in both sources (DS-3; the index of 1890, TestDS2_…), so
+// their premise cannot arise. What they guarded, a schedule's users found by
+// uid and not by name, is held by TestGR1_ARestoredSchedulesBindingsAreBindings
+// and gitlab's TestAnInAppDefinitionFollowsItsGitSchedule.
 
-	// Each schedule counts its own user and not the other's.
-	if n, names := usedBy("cronomicon"); n != 1 || len(names) != 1 || names[0] != "app-job" {
-		t.Errorf("the in-app schedule is used by %v (count %d), want [app-job]", names, n)
-	}
-	if n, names := usedBy("git"); n != 1 || len(names) != 1 || names[0] != "git-job" {
-		t.Errorf("Git's schedule is used by %v (count %d), want [git-job]", names, n)
-	}
-	// The list agrees with the detail.
-	raw := a.must(http.MethodGet, "/api/v1/schedule-defs?pageSize=50", nil, http.StatusOK)
-	var list struct {
-		Items []struct {
-			Name        string `json:"name"`
-			Source      string `json:"source"`
-			UsedByCount int    `json:"usedByCount"`
-		} `json:"items"`
-	}
-	_ = json.Unmarshal(raw, &list)
-	for _, it := range list.Items {
-		if it.Name == "nightly" && it.UsedByCount != 1 {
-			t.Errorf("list: nightly (%s) usedByCount = %d, want 1 (by name it was 2)", it.Source, it.UsedByCount)
-		}
-	}
-
-	// Editing the in-app schedule reaches its own user and leaves Git's alone.
-	a.must(http.MethodPut, "/api/v1/schedule-defs/nightly", map[string]any{"cron": "0 0 5 * * *"}, http.StatusOK)
-	if cron, _ := entryOf("cronomicon", "app-job"); cron != "0 0 5 * * *" {
-		t.Errorf("the in-app job's entry is %q after its schedule was edited, want '0 0 5 * * *'", cron)
-	}
-	if cron, n := entryOf("git", "git-job"); n != 1 || cron != "0 0 1 * * *" {
-		t.Errorf("after editing the IN-APP schedule the Git job has %d entries at %q, want its own '0 0 1 * * *' untouched", n, cron)
-	}
-	if got := a.str(`SELECT cron FROM schedules WHERE source='git' AND name='nightly'`); got != "0 0 1 * * *" {
-		t.Errorf("the Git schedule itself was changed: %q", got)
-	}
-
-	// The delete is refused on account of the in-app job, and names it alone.
-	code, body := a.do(http.MethodDelete, "/api/v1/schedule-defs/nightly", nil)
-	if code != http.StatusConflict {
-		t.Fatalf("deleting the in-app schedule while app-job uses it = %d, want 409", code)
-	}
-	if !bytes.Contains(body, []byte("app-job")) || bytes.Contains(body, []byte("git-job")) {
-		t.Errorf("the refusal should name app-job and not git-job: %s", body)
-	}
-	// Forced: the in-app job is detached, Git's keeps its timing.
-	a.must(http.MethodDelete, "/api/v1/schedule-defs/nightly?force=true", nil, http.StatusNoContent)
-	if _, n := entryOf("cronomicon", "app-job"); n != 0 {
-		t.Errorf("the force-delete left the in-app job bound (%d entries)", n)
-	}
-	if cron, n := entryOf("git", "git-job"); n != 1 || cron != "0 0 1 * * *" {
-		t.Errorf("after force-deleting the IN-APP schedule the Git job has %d entries at %q, want its own untouched", n, cron)
-	}
-	// Purging it from the recycle bin does not reach Git's either.
-	a.must(http.MethodDelete, "/api/v1/recycle-bin/schedule/nightly", nil, http.StatusOK, http.StatusNoContent)
-	if _, n := entryOf("git", "git-job"); n != 1 {
-		t.Errorf("purging the in-app schedule removed the Git job's entry (%d left)", n)
-	}
-}
-
-// An in-app schedule with no user of its own is deleted without ceremony, even
-// when Git's schedule of that name is in use. (It used to be refused, 409, on
-// account of Git's schedule's job.)
-func TestGR1_AnUnusedInAppScheduleIsNotHeldByGitsUsers(t *testing.T) {
-	a := newGRSchedAPI(t)
-	a.gitScheduleWithJob("nightly", "0 0 1 * * *", "git-job")
-	a.must(http.MethodPost, "/api/v1/schedule-defs", map[string]any{"name": "nightly", "cron": "0 0 3 * * *"}, http.StatusCreated)
-	a.must(http.MethodDelete, "/api/v1/schedule-defs/nightly", nil, http.StatusNoContent)
-	if n := a.count(`SELECT COUNT(*) FROM definition_schedules WHERE owner_name='git-job'`); n != 1 {
-		t.Errorf("deleting the unused in-app schedule left the Git job with %d entries, want 1", n)
-	}
-}
-
-// A job that ticks `weekly` is bound to a LIVE schedule of that name. With the
-// in-app `weekly` in the recycle bin and Git's `weekly` live, it is Git's.
-// (Until Phase R1, present defect 14, it was the binned one: the lookup had no
-// filter for the recycle bin and took whichever source sorted first.)
+// A job is never bound to a schedule in the recycle bin. (Until Phase R1,
+// present defect 14, a binned in-app schedule was taken over Git's live one of
+// the name; from 2.6.0 the two cannot share a name, DS-3.)
 func TestGR1_TheComposerNeverBindsABinnedSchedule(t *testing.T) {
 	a := newGRSchedAPI(t)
-	a.must(http.MethodPost, "/api/v1/schedule-defs", map[string]any{"name": "weekly", "cron": "0 0 2 * * 1"}, http.StatusCreated)
-	a.must(http.MethodDelete, "/api/v1/schedule-defs/weekly", nil, http.StatusNoContent)
-	if n := a.count(`SELECT COUNT(*) FROM schedules WHERE source='cronomicon' AND name='weekly' AND deleted_at IS NOT NULL`); n != 1 {
-		t.Fatalf("the in-app schedule is not in the recycle bin (count %d)", n)
-	}
-	a.exec(`INSERT INTO schedules(uid, name, source, cron, content_hash, synced_at, repo_id, owner_agency) VALUES('s-git-weekly', 'weekly', 'git', '0 0 7 * * 1', 'h', 't', ?, ?)`, workRepo, workAgency)
-
-	a.must(http.MethodPost, "/api/v1/jobs",
-		map[string]any{"name": "weekly-job", "scriptRef": "backup-db", "scope": workScope, "scheduleRefs": []string{"weekly"}}, http.StatusCreated)
-	if got := a.str(`SELECT cron FROM definition_schedules WHERE owner_name='weekly-job' AND name='weekly'`); got != "0 0 7 * * 1" {
-		t.Errorf("the job's entry is %q, want the live Git schedule's '0 0 7 * * 1'", got)
-	}
-	if got := a.str(`SELECT schedule_uid FROM definition_schedules WHERE owner_name='weekly-job' AND name='weekly'`); got != "s-git-weekly" {
-		t.Errorf("the job's entry is tied to %q, want the live Git schedule", got)
-	}
 
 	// With only a binned schedule of the name, there is nothing to bind.
 	a.must(http.MethodPost, "/api/v1/schedule-defs", map[string]any{"name": "gone", "cron": "0 0 2 * * 1"}, http.StatusCreated)

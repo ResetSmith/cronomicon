@@ -81,8 +81,13 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(got["central:host"].Detail, "imported-01") || strings.Contains(got["central:job"].Detail, "binned-job") {
-		t.Errorf("an imported host record or a deleted job is listed: %s / %s", got["central:host"].Detail, got["central:job"].Detail)
+	if strings.Contains(got["central:host"].Detail, "imported-01") {
+		t.Errorf("an imported host record is listed: %s", got["central:host"].Detail)
+	}
+	// A binned job holds its name against every agency (2.6.0, from DS-3): it
+	// is listed, and says it is in the recycle bin.
+	if !strings.Contains(got["central:job"].Detail, "binned-job (in the recycle bin)") {
+		t.Errorf("the binned job is not listed as in the recycle bin: %s", got["central:job"].Detail)
 	}
 
 	// A check run with no reader of the leftover leaves its finding as it was.
@@ -92,11 +97,16 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 	}
 	notices.SetCentralLeftoverRepoCheck(leftover)
 
-	// Moved out, deleted (to the recycle bin, as the app deletes), or
-	// re-enrolled: each finding clears with its kind.
+	// Moved out, deleted (a job or workflow for good: in the recycle bin it
+	// still holds its name; a schedule to the bin), or re-enrolled: each
+	// finding clears with its kind.
 	mustExec(t, pool, `UPDATE git_repos SET url = '' WHERE id = 'global'`)
 	mustExec(t, pool, `UPDATE jobs SET deleted_at = 't' WHERE uid = 'j1'`)
-	mustExec(t, pool, `UPDATE workflows SET deleted_at = 't' WHERE uid = 'w1'`)
+	if n, ok := check()["central:job"]; !ok || !strings.Contains(n.Detail, "left-job (in the recycle bin)") {
+		t.Errorf("a binned job cleared the finding: %+v (open=%v)", n, ok)
+	}
+	mustExec(t, pool, `DELETE FROM jobs WHERE uid IN ('j1', 'j-bin')`)
+	mustExec(t, pool, `DELETE FROM workflows WHERE uid = 'w1'`)
 	mustExec(t, pool, `UPDATE schedules SET deleted_at = 't' WHERE uid = 's1'`)
 	mustExec(t, pool, `DELETE FROM scope_agencies WHERE scope_id = 'sc1'`)
 	mustExec(t, pool, `INSERT INTO scope_agencies (scope_id, agency_id) VALUES ('sc1', 'ag-fin')`)

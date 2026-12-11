@@ -24,8 +24,9 @@ import (
 // Exit status: 0 when the report was produced, 3 when it found that no global
 // administrator exists (a finding that makes the upgrade unsafe to take
 // unattended), 4 when the new release will refuse to start on this database
-// (2.5.8: an agency connection 2.5.5's pass never converted; it takes
-// precedence over 3), 1 on an error, 2 on bad usage.
+// (2.5.8: an agency connection 2.5.5's pass never converted; 2.6.0: a name
+// held both in the app and in a repository; it takes precedence over 3), 1 on
+// an error, 2 on bad usage.
 func runPreflight(args []string) int {
 	fs := flag.NewFlagSet("preflight", flag.ContinueOnError)
 	dbPath := fs.String("db", "", "database path (default: CRONOMICON_DB_PATH from config)")
@@ -40,8 +41,9 @@ run once the SSH executor becomes the local runner, hosts with no stored host
 key. For 2.5.7: Ansible jobs that would fail without the runner's Vault password
 file. For 2.5.8: agency secret store connections that would refuse the start,
 and bastions. For 2.5.9: the grants that lose what they could do with freezes
-(Manage freezes). For 2.6.0: the bastions and the host records that name one,
-which 2.6.0 removes. Read-only; safe to run against a live database.`)
+(Manage freezes). For 2.6.0: the names an agency holds both in the app and in a
+repository, which refuse the start, and the bastions and the host records that
+name one, which 2.6.0 removes. Read-only; safe to run against a live database.`)
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -169,10 +171,10 @@ which 2.6.0 removes. Read-only; safe to run against a live database.`)
 	}
 	fmt.Println()
 	switch {
-	case schema >= preflight.SchemaDropsBastions:
-		fmt.Println("Cronomicon 2.6.0 — this database is already past the 2.6.0 removal of bastions.")
+	case schema >= db.SchemaNameIndex:
+		fmt.Println("Cronomicon 2.6.0 — this database is already past the 2.6.0 upgrade (one name, one definition; bastions removed).")
 	case schema < preflight.MinSchema260:
-		fmt.Println("Cronomicon 2.6.0 — bastions are not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
+		fmt.Println("Cronomicon 2.6.0 — not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
 	default:
 		rep260, err := preflight.Build260(ctx, pool)
 		if err != nil {
@@ -180,6 +182,7 @@ which 2.6.0 removes. Read-only; safe to run against a live database.`)
 			return 1
 		}
 		rep260.Write(os.Stdout)
+		refused = refused || len(rep260.Collisions) > 0
 	}
 	if refused {
 		return 4
