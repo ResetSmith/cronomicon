@@ -368,8 +368,8 @@ func (s *Server) requireComposeStepScopes(w http.ResponseWriter, r *http.Request
 
 func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, in workflowComposeInput, actor string, isCreate bool, uid string, rep repairInput) {
 	// Validate the step graph parses, and that each referenced job resolves to an
-	// existing job (in either source — the A11 precedence picks the effective one
-	// at run time, defaulting to the workflow's own cronomicon source).
+	// existing job (in either source: within the workflow's agency a name is one
+	// definition, 2.6.0 DS-3, and the engine looks in both places at once).
 	steps, err := workflow.ParseSteps(string(in.Steps))
 	if err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid steps: "+err.Error())
@@ -852,9 +852,9 @@ func copySeen(m map[string]bool) map[string]bool {
 //
 // The composed workflow's source is 'cronomicon': these endpoints only write
 // cronomicon-source workflows, so that is the wfSource the engine will resolve
-// with. Sharing workflow.StepSourceOrder is the point — the previous
-// implementation asked `ORDER BY source LIMIT 1`, which authorized against
-// whichever source sorted first rather than the one that will actually run.
+// with. Asking as the engine asks is the point — an earlier implementation
+// asked `ORDER BY source LIMIT 1`, which authorized against whichever source
+// sorted first rather than the one that will actually run.
 func (s *Server) stepJobScope(r *http.Request, ref workflow.StepRef) (sql.NullString, bool) {
 	// R2F-2 — a pinned step resolves by identity alone, exactly as the engine's
 	// resolveJobDef does; a name-only one in the workflow's agency, as the
@@ -1137,6 +1137,11 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 	if err := rows.Err(); err != nil {
 		return "", "", err
 	}
+	// The workflows built in the app before the files: the caller's pools reach
+	// across agencies (every agency the caller composes on), where two may hold
+	// the name, one in each source. Within one agency a name is one definition
+	// since 2.6.0 (DS-3), so this order is a choice between agencies and stays
+	// (DS-4 deletes the order within an agency; DS-5).
 	for _, pool := range [][]string{inApp, fromGit} {
 		switch len(pool) {
 		case 0:

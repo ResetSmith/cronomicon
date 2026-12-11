@@ -17238,8 +17238,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Disambiguates a name present in both sources. Omit when the name is
-                 *     unique; a name in two sources without this is 409 `ambiguous_name`.
+                 * @description Says which source the job must be of: only a job of that source
+                 *     answers (a statement that must hold). Within one agency a name is
+                 *     one definition across both sources (2.6.0), so it is needed only
+                 *     where the token reaches two agencies' jobs of the name, one of each
+                 *     source; a name this token reaches twice is otherwise 409
+                 *     `ambiguous_name`.
                  */
                 source?: "git" | "cronomicon";
             };
@@ -17282,7 +17286,10 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             /**
-             * @description The name is ambiguous across sources (`ambiguous_name`), the
+             * @description The name is held by more than one job this token reaches
+             *     (`ambiguous_name`: two agencies' jobs of the name, for a token that
+             *     reaches every agency; use the agency's own token, or `?source=`
+             *     when they are of different sources), the
              *     concurrency cap is full (`concurrency_cap`), a Forbid-policy run
              *     is already active (`concurrency_conflict`), the job is paused
              *     (`job_paused`), a fleet-wide working calendar suppresses today

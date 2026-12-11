@@ -2681,8 +2681,8 @@ type wfAgencyInput struct{ uid, stepsJSON string }
 // its scope is the scope of that name in the job's agency. Until 2.5.0 C12 both
 // were by name across every agency (present defect 97): a FIN workflow whose
 // step TAX also has a job of showed TAX among its agencies, to FIN's readers.
-// Job-name resolution ignores the A11 per-step source override: this is a
-// display hint. Authorization does the precise walk.
+// Job-name resolution ignores a step's jobSource: this is a display hint.
+// Authorization does the precise lookup.
 func (s *Server) workflowAgencies(r *http.Request, in []wfAgencyInput) map[string][]string {
 	out := map[string][]string{}
 	if len(in) == 0 {

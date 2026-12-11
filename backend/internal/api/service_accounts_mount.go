@@ -394,9 +394,13 @@ func (s *Server) revokeServiceAccount(w http.ResponseWriter, r *http.Request) {
 // resolveDefinitionByName maps a name (+ optional ?source=) to a rowid under the
 // dual-source model. Returns ok=false having already written the response.
 //
-// The ambiguity case matters: git and cronomicon namespaces are disjoint, so the
-// SAME name can name two different definitions. Picking one silently would mean
-// a monitoring system triggering whichever the query planner returned first.
+// The ambiguity case matters: a name can name two different definitions, and
+// picking one silently would mean a monitoring system triggering whichever the
+// query planner returned first. Within one agency a name is one definition
+// across both sources since 2.6.0 (DS-3), so a token of an agency sees at most
+// one; a token that reaches every agency can see two agencies' definitions of
+// the name, and is refused. ?source= is a statement that must hold (question
+// 276): only a definition of that source answers.
 func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request, table, name string) (int64, string, bool) {
 	source := strings.TrimSpace(r.URL.Query().Get("source"))
 	if source != "" && source != "git" && source != "cronomicon" {
@@ -477,13 +481,19 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 	case 1:
 		return hits[0].id, hits[0].src, true
 	default:
-		srcs := make([]string, 0, len(hits))
+		// 2.6.0 DS3: until then this said the name "exists in more than one
+		// source", which was wrong whenever the two were two agencies' of one
+		// source, and is now the only way two can be found.
+		sources := map[string]bool{}
 		for _, h := range hits {
-			srcs = append(srcs, h.src)
+			sources[h.src] = true
+		}
+		how := "use a token of the agency whose definition it should run"
+		if len(sources) > 1 {
+			how += ", or pass ?source= to say which source"
 		}
 		httpx.Fail(w, http.StatusConflict, "ambiguous_name",
-			"the name "+strconv.Quote(name)+" exists in more than one source ("+strings.Join(srcs, ", ")+
-				"); pass ?source= to choose")
+			"the name "+strconv.Quote(name)+" is held by more than one definition this token reaches: "+how)
 		return 0, "", false
 	}
 }

@@ -1063,6 +1063,7 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 	type pendingRef struct {
 		file, field, kind, name string
 		step, sourceGiven       bool
+		sourceApp               bool // a step's jobSource: cronomicon (question 275)
 	}
 	var pending []pendingRef
 	pendReactions := func(file, ownerKind, ownerName string, rs []ReactionEntry) {
@@ -1089,11 +1090,8 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			return
 		}
 		for _, ref := range workflow.CollectStepRefs(steps) {
-			if ref.Source == "cronomicon" {
-				continue
-			}
 			pending = append(pending, pendingRef{file: file, field: "spec.steps", kind: "job", name: ref.Name,
-				step: true, sourceGiven: ref.Source == "git"})
+				step: true, sourceGiven: ref.Source == "git", sourceApp: ref.Source == "cronomicon"})
 		}
 		for _, ref := range workflow.CollectWorkflowRefs(steps) {
 			pending = append(pending, pendingRef{file: file, field: "spec.steps", kind: "workflow", name: ref.Name, step: true})
@@ -1107,6 +1105,22 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			} else {
 				_, ok = seenJobNames[p.name]
 			}
+			if p.sourceApp {
+				// jobSource: cronomicon is a statement that must hold (question
+				// 276): only a job built in the app answers. An agency holds a
+				// name once across both sources (2.6.0, DS-3), so beside this
+				// repository's job of the name no job built in the app can be.
+				if ok {
+					warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
+						Message: fmt.Sprintf("step job %q says jobSource: cronomicon, but this repository holds a job of that name, "+
+							"and an agency holds a name once: no job answers the step, which fails when the workflow runs", p.name)})
+				} else {
+					warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
+						Message: fmt.Sprintf("step job %q is not a job of this repository: it runs the agency's job of that name "+
+							"built in the app (managed in the app, not here), and fails if there is none", p.name)})
+				}
+				continue
+			}
 			if ok {
 				continue
 			}
@@ -1118,8 +1132,8 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 					Message: fmt.Sprintf("step job %q is not a job of this repository: the step fails when the workflow runs", p.name)})
 			default:
 				warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
-					Message: fmt.Sprintf("step %s %q is not a %s of this repository: when the workflow runs it is looked for "+
-						"among the %ss built in the app, and the step fails if there is none", p.kind, p.name, p.kind, p.kind)})
+					Message: fmt.Sprintf("step %s %q is not a %s of this repository: it runs the agency's %s of that name "+
+						"built in the app (managed in the app, not here), and fails if there is none", p.kind, p.name, p.kind, p.kind)})
 			}
 		}
 	}

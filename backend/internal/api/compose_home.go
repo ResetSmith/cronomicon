@@ -85,20 +85,26 @@ func (s *Server) stepJobRow(ctx context.Context, ref workflow.StepRef) (scope sq
 		ok = read(`j.uid = ?`, ref.UID)
 		return scope, agency, ok
 	}
-	sources := workflow.StepSourceOrder(ref.Source, "cronomicon")
+	// In the workflow's agency: its repository's job of the name or its job
+	// built in the app, with no order between them (2.6.0 DS-4: a name is one
+	// definition per agency across both, DS-3). A jobSource is a statement
+	// that must hold (question 276) and narrows the lookup to that source.
 	if home := composeAgencyOf(ctx); home != "" {
-		for _, src := range sources {
-			if src == "git" {
-				ok = read(`j.name = ? AND j.source = 'git' AND COALESCE(j.repo_id, '`+repoid.Global+`') IN (SELECT g.id FROM git_repos g WHERE g.agency_id = ?)`, ref.Name, home)
-			} else {
-				ok = read(`j.name = ? AND j.source = 'cronomicon' AND `+agencyid.JobOwnerSQL("j")+` = ?`, ref.Name, home)
-			}
-			if ok {
-				return scope, agency, true
-			}
+		where := `j.name = ? AND j.source IN ('git', 'cronomicon')
+		          AND ((j.source = 'git' AND COALESCE(j.repo_id, '` + repoid.Global + `') IN (SELECT g.id FROM git_repos g WHERE g.agency_id = ?))
+		               OR (j.source = 'cronomicon' AND ` + agencyid.JobOwnerSQL("j") + ` = ?))`
+		args := []any{ref.Name, home, home}
+		if ref.Source != "" {
+			where += ` AND j.source = ?`
+			args = append(args, ref.Source)
+		}
+		if read(where, args...) {
+			return scope, agency, true
 		}
 	}
-	for _, src := range sources {
+	// Across agencies, where two may hold the name, one in each source: the
+	// order stays, as a choice between agencies (SourceOrderAcrossAgencies).
+	for _, src := range workflow.SourceOrderAcrossAgencies(ref.Source, "cronomicon") {
 		if ok = read(`j.name = ? AND j.source = ?`, ref.Name, src); ok {
 			return scope, agency, true
 		}

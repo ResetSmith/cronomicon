@@ -1057,6 +1057,9 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		}
 		goodWfs = free
 	}
+	if dbErr == nil {
+		s.warnStepsNotHeld(goodJobs, goodWfs)
+	}
 
 	if dbErr == nil {
 		if uErr := s.upsertJobs(ctx, tx, goodJobs, resolved, resolvedScheds, nowStr, sha); uErr != nil {
@@ -4152,3 +4155,61 @@ func (s *Service) inAppOfThisAgency(kind string) (string, []any) {
 // jobsAgencySQL is the agency of the row `jobs` (agencyid.JobSQL; an in-app
 // job's owner since 1400).
 var jobsAgencySQL = agencyid.JobSQL("jobs")
+
+// warnStepsNotHeld warns, as a row of the repository's problems, of each step
+// of a workflow of this repository whose job or sub-workflow the repository
+// does not hold (2.6.0, question 275, answered (a)). Such a step keeps working:
+// it runs the agency's definition of that name built in the app, the one
+// definition of the name the agency can hold (DS-3). The warning says the
+// repository refers to something it does not hold, and so is not decided by
+// the repository alone; `cronomicon validate` says the same of a checkout. A
+// step whose jobSource is git and whose job the repository does not hold fails
+// when the workflow runs (the source is a statement that must hold, question
+// 276), and is warned of as that.
+func (s *Service) warnStepsNotHeld(jobs []JobYAML, wfs []WorkflowYAML) {
+	heldJobs := make(map[string]bool, len(jobs))
+	for _, j := range jobs {
+		heldJobs[j.Metadata.Name] = true
+	}
+	heldWfs := make(map[string]bool, len(wfs))
+	for _, wf := range wfs {
+		heldWfs[wf.Metadata.Name] = true
+	}
+	for _, wf := range wfs {
+		raw, err := json.Marshal(wf.Spec.Steps)
+		if err != nil {
+			continue
+		}
+		steps, err := workflow.ParseSteps(string(raw))
+		if err != nil {
+			continue // validateYAMLBytes's and the engine's to report
+		}
+		for _, ref := range workflow.CollectStepRefs(steps) {
+			if heldJobs[ref.Name] {
+				if ref.Source == "cronomicon" {
+					s.logWarn("git sync: a workflow's step says jobSource: cronomicon, but this repository holds a job of "+
+						"that name, and an agency holds a name once: no job answers the step, which fails when the workflow runs",
+						"workflow", wf.Metadata.Name, "job", ref.Name, "source_path", wf.SourcePath)
+				}
+				continue
+			}
+			if ref.Source == "git" {
+				s.logWarn("git sync: a workflow's step names a job this repository does not hold, with jobSource git: "+
+					"the step fails when the workflow runs",
+					"workflow", wf.Metadata.Name, "job", ref.Name, "source_path", wf.SourcePath)
+				continue
+			}
+			s.logWarn("git sync: a workflow's step names a job this repository does not hold: it runs the agency's "+
+				"job of that name built in the app (managed in the app, not here), and fails if there is none",
+				"workflow", wf.Metadata.Name, "job", ref.Name, "source_path", wf.SourcePath)
+		}
+		for _, ref := range workflow.CollectWorkflowRefs(steps) {
+			if heldWfs[ref.Name] {
+				continue
+			}
+			s.logWarn("git sync: a workflow's sub-workflow step names a workflow this repository does not hold: it runs "+
+				"the agency's workflow of that name built in the app (managed in the app, not here), and fails if there is none",
+				"workflow", wf.Metadata.Name, "step", ref.Name, "source_path", wf.SourcePath)
+		}
+	}
+}

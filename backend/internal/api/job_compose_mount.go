@@ -1113,28 +1113,13 @@ func (s *Server) resolveComposeSchedules(ctx context.Context, in jobComposeInput
 		// migration 1050, but the column itself allows NULL, and a row without
 		// one must bind as an entry tied to no schedule, not fail the save.
 		var refUID, envJSON, refStart, refEnd, refInterval, refSkip, refOnly sql.NullString
-		// Which schedule a name means: a LIVE one (a schedule in the recycle bin
-		// is never bound; until 1300 this had no such filter, and with an in-app
-		// schedule binned and Git's of the same name live the job was expanded
-		// from the binned one), the in-app one before Git's, as it has always
-		// been.
-		//
-		// Among Git's, GR-16 (2.4.0): the schedule of the definition's own
-		// agency's repository (then Global's, until §0a), and never another
-		// agency's. Two repositories may each hold a schedule of the name, and
-		// until then this took whichever the query returned. (GR-16 as written also puts Git's
-		// BEFORE the in-app one; that would reverse what a name has always meant
-		// here, and is left as it is until the owner says.)
-		//
-		// §0a (IN-8): Git's is the definition's own agency's repository's, and
-		// the in-app one the definition's own agency's (the owner's answer to
-		// question 32; until then any of the name, every one being Global's).
-		err := s.db.QueryRowContext(ctx,
-			`SELECT uid, cron, env, start_at, end_at, interval, skip_calendars, only_calendars
-			   FROM schedules
-			  WHERE name = ?1 AND deleted_at IS NULL
-			    AND ((source = 'cronomicon' AND owner_agency = ?4) OR (source = 'git' AND COALESCE(repo_id, ?3) = ?2))
-			  ORDER BY (source = 'cronomicon') DESC LIMIT 1`, ref, home, repoid.Global, agency).
+		// Which schedule a name means: the definition's agency's schedule of
+		// the name, built in the app or a file of its repository (2.6.0 DS-3:
+		// one per agency across both sources, held by 1890's index, so there
+		// is no order between the two any more, DS-4), and a LIVE one (a
+		// schedule in the recycle bin is never bound; until 1300 this had no
+		// such filter). Never another agency's (GR-16, §0a IN-8).
+		err := s.db.QueryRowContext(ctx, scheduleRefQuery, ref, home, repoid.Global, agency).
 			Scan(&refUID, &cron, &envJSON, &refStart, &refEnd, &refInterval, &refSkip, &refOnly)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "scheduleRef does not resolve to any schedule: " + ref
@@ -1359,3 +1344,12 @@ func (s *Server) composeVaultPasswords(w http.ResponseWriter, r *http.Request, i
 	}
 	return list, true
 }
+
+// scheduleRefQuery is the schedule a composed definition's scheduleRef names
+// (composeScheduleEntries): ?1 the name, ?2 the agency's repository, ?3
+// Global's repository id, ?4 the agency. Its own constant so that DS-5's test
+// runs it (ds5_composer_internal_test.go).
+const scheduleRefQuery = `SELECT uid, cron, env, start_at, end_at, interval, skip_calendars, only_calendars
+	   FROM schedules
+	  WHERE name = ?1 AND deleted_at IS NULL
+	    AND ((source = 'cronomicon' AND owner_agency = ?4) OR (source = 'git' AND COALESCE(repo_id, ?3) = ?2))`

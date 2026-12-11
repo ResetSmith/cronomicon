@@ -104,3 +104,57 @@ func TestAFileWhoseNameTheAppHoldsIsNotSynced(t *testing.T) {
 		t.Error("the file's problem was not cleared")
 	}
 }
+
+// 2.6.0, question 275 (a): a workflow of the repository may go on naming a job
+// or sub-workflow the repository does not hold (it runs the agency's one built
+// in the app), and sync warns of it, as a warning in the repository's
+// problems: the sync is not partial and the workflow is synced. A step whose
+// jobSource is git, or cronomicon beside the repository's own job of the
+// name, cannot be answered (question 276), and is warned of as failing.
+func TestSyncWarnsOfAStepTheRepositoryDoesNotHold(t *testing.T) {
+	svc, repo, remote := newSyncFixture(t)
+	grCommitFiles(t, repo, remote, map[string]string{
+		"jobs/here.yaml": jobYAML("here"),
+		"workflows/flow.yaml": "apiVersion: cronomicon.io/v1\nkind: Workflow\nmetadata:\n  name: flow\nspec:\n  steps:\n" +
+			"    - {type: job, name: here}\n" +
+			"    - {type: job, name: app-made}\n" +
+			"    - {type: job, name: gone-git, jobSource: git}\n" +
+			"    - {type: job, name: here, jobSource: cronomicon}\n" +
+			"    - {type: workflow, workflow: app-flow}\n",
+	}, "a workflow naming what the repository does not hold")
+	res := grSync(t, svc, "sync")
+	if res.Status != "success" {
+		t.Fatalf("sync status = %q (%s), want success: these are warnings", res.Status, res.ErrorMessage)
+	}
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM workflows WHERE source='git' AND name='flow'`); n != 1 {
+		t.Fatal("the workflow was not synced")
+	}
+	var all []string
+	rows, err := svc.db.Query(`SELECT message FROM git_sync_problems WHERE repo_id = ? AND path = 'workflows/flow.yaml' AND severity = 'warning'`, fixtureRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var m string
+		_ = rows.Scan(&m)
+		all = append(all, m)
+	}
+	rows.Close()
+	joined := strings.Join(all, "\n")
+	for _, want := range []string{
+		"names a job this repository does not hold: it runs the agency's job of that name built in the app",
+		"job app-made",
+		"names a job this repository does not hold, with jobSource git: the step fails",
+		"job gone-git",
+		"says jobSource: cronomicon, but this repository holds a job of that name",
+		"sub-workflow step names a workflow this repository does not hold",
+		"step app-flow",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the warnings do not say %q:\n%s", want, joined)
+		}
+	}
+	if strings.Count(joined, "job here") != 1 {
+		t.Errorf("the step on the repository's own job is warned of (or the jobSource: cronomicon one is not):\n%s", joined)
+	}
+}

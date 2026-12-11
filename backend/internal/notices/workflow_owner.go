@@ -64,6 +64,15 @@ type SpanningWorkflow struct {
 // save not yet committed in it, which is how a save asks whether it would
 // make a workflow span (the API's refuseNewSpan). One reading for the notice
 // and for that refusal.
+//
+// One difference from the engine, found in 2.6.0's DS3 and left as it is (it
+// is not an order between sources, and changing it would change which saves
+// are refused): a name-only step of a workflow built in the app is read here
+// among EVERY agency's jobs of the name, one source after the other, while
+// the engine has looked in the workflow's own agency since 2.5.0 C11
+// (Engine.Home, AgencyHome). Two agencies' jobs of the name can therefore
+// count where the engine would run neither of them. A step that pins its job
+// by identity (jobUid) is read alike by both.
 func SpanningWorkflows(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }) ([]SpanningWorkflow, error) {
@@ -129,8 +138,13 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		     WHERE r.depth < 3
 		),
 		-- A job step of each reached workflow, and the sources its job is looked
-		-- for in, in the engine's order (StepSourceOrder): the step's own, else
-		-- the workflow's and then the other.
+		-- for in: the step's own (a jobSource is a statement that must hold,
+		-- question 276), else both. For a Git workflow both are its agency's, a
+		-- name is one definition there (2.6.0 DS-3) and only one can answer, so
+		-- ord does not choose; for a workflow built in the app each source is
+		-- counted across every agency (see the note above SpanningWorkflows),
+		-- where two agencies may hold the name, and the order is the engine's
+		-- across agencies (workflow.SourceOrderAcrossAgencies).
 		stepref(root, prow, name, juid, src, ord) AS MATERIALIZED (
 		    SELECT r.root, p.rowid, json_extract(n.value, '$.name'), COALESCE(json_extract(n.value, '$.jobUid'), ''),
 		           CASE WHEN COALESCE(json_extract(n.value, '$.jobSource'), '') <> '' THEN json_extract(n.value, '$.jobSource') ELSE p.source END,

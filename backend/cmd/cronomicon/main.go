@@ -712,7 +712,9 @@ func runValidate(args []string) int {
 // a directory was read as Global's repository, which no longer exists), and a
 // reference resolves in the checkout or is an error, as at sync (§0a, IN-8;
 // `-library`, which looked in a checkout of Global's repository too, went with
-// borrowing).
+// borrowing) — except a workflow's step, whose job or sub-workflow the
+// checkout does not hold: that is a WARNING, since the step runs the agency's
+// definition of the name built in the app (2.6.0, question 275).
 func validatePaths(args []string, out, errOut io.Writer) int {
 	const usage = "usage: cronomicon validate [-agency] <path>...\n" +
 		"  <path> is a file, or a repository's checkout (a directory) for the checks across its files"

@@ -16,10 +16,11 @@ import (
 // timing, the schedule's name, and since 1300 the schedule's uid, which is what
 // an edit of the schedule, its deletion and its "used by" list find the entry
 // by. The upgrade filled the uid wherever it could tell which schedule an entry
-// came from. It could not for an in-app definition whose name is held by two
-// schedules (Git's and one built in the app): the entry was expanded from
-// whichever the composer found when the definition was last saved, and that is
-// not recorded. It was left without a uid, not guessed.
+// came from. It could not for an in-app definition whose name was held by two
+// schedules (Git's and one built in the app, which one agency cannot hold since
+// 2.6.0, DS-3): the entry was expanded from whichever the composer found when
+// the definition was last saved, and that is not recorded. It was left without
+// a uid, not guessed.
 //
 // The same holds for an entry whose uid names a schedule that has since gone,
 // when another schedule now holds the name: a Git schedule removed from its
@@ -28,10 +29,10 @@ import (
 // expects it to govern them. Until 2.4.0 it did, by the name.
 //
 // Such an entry is not broken. It fires at the timing it has. But it follows
-// neither schedule: an edit of either does not reach it, and neither counts the
-// definition among its users. Saving the definition again settles it (the
-// composer binds a live schedule of the name, the in-app one before Git's) and
-// this notice resolves.
+// no schedule: an edit of the schedule does not reach it, and the schedule does
+// not count the definition among its users. Saving the definition again
+// settles it (the composer binds its agency's live schedule of the name, one
+// since 2.6.0 whatever its source) and this notice resolves.
 //
 // Subject: "<job|workflow>:<owner uid>:<entry name>". Filed under the agency of
 // a job's scope when the scope is in exactly one, otherwise under Global; a
@@ -48,8 +49,6 @@ func checkScheduleBindingAmbiguous(ctx context.Context, database *sql.DB) error 
 		SELECT ds.owner_kind,
 		       COALESCE(NULLIF(ds.owner_uid, ''), ds.owner_source || ':' || ds.owner_name),
 		       ds.owner_name, ds.owner_source, ds.name, ds.source_ref, ds.cron,
-		       (SELECT COUNT(*) FROM schedules s WHERE s.name = ds.source_ref AND s.deleted_at IS NULL
-		                 AND s.owner_agency = COALESCE(`+ownerDefinitionSQL+`, '`+agencyid.Global+`')),
 		       COALESCE(CASE WHEN ds.owner_kind = 'job' THEN `+ownerDefinitionSQL+` END, ?)
 		  FROM definition_schedules ds
 		 -- tied to no schedule: no uid, or the uid of a schedule that has gone
@@ -85,14 +84,9 @@ func checkScheduleBindingAmbiguous(ctx context.Context, database *sql.DB) error 
 	var found []Finding
 	for rows.Next() {
 		var kind, ownerKey, ownerName, ownerSource, entry, ref, cron, agency string
-		var live int
-		if err := rows.Scan(&kind, &ownerKey, &ownerName, &ownerSource, &entry, &ref, &cron, &live, &agency); err != nil {
+		if err := rows.Scan(&kind, &ownerKey, &ownerName, &ownerSource, &entry, &ref, &cron, &agency); err != nil {
 			rows.Close()
 			return err
-		}
-		which := "A schedule of that name exists"
-		if live > 1 {
-			which = fmt.Sprintf("%d schedules have that name (one from Git, one built in the app)", live)
 		}
 		how := "Open the " + kind + " and save it"
 		if ownerSource == "git" {
@@ -102,13 +96,13 @@ func checkScheduleBindingAmbiguous(ctx context.Context, database *sql.DB) error 
 			AgencyID: agency,
 			Subject:  kind + ":" + ownerKey + ":" + entry,
 			Detail: fmt.Sprintf("The %s %s takes the timing %q from a reusable schedule called %s, and its entry is tied to "+
-				"no schedule that exists. %s, and which one this %s is bound to is not recorded: either it was saved "+
-				"before 2.4.0, when a definition was tied to its schedule by the name alone, or the schedule it was bound "+
-				"to has since been removed. The entry was left as it is and not guessed. It still fires, at %s, but it "+
-				"follows neither schedule: an edit of the schedule does not reach it, and the schedule does not list the %s "+
-				"among its users. %s: it is bound to a live schedule of that name, the one built in the app before Git's, "+
-				"and this notice clears. To bind it to the other one, rename or remove the schedule you do not want first.",
-				kind, ownerName, entry, ref, which, kind, cron, kind, how),
+				"no schedule that exists. A schedule of that name exists, and whether this %s is bound to it is not "+
+				"recorded: either it was saved before 2.4.0, when a definition was tied to its schedule by the name alone, "+
+				"or the schedule it was bound to has since been removed. The entry was left as it is and not guessed. It "+
+				"still fires, at %s, but it follows no schedule: an edit of the schedule does not reach it, and the "+
+				"schedule does not list the %s among its users. %s: it is bound to its agency's live schedule of that "+
+				"name, and this notice clears.",
+				kind, ownerName, entry, ref, kind, cron, kind, how),
 		})
 	}
 	if err := rows.Err(); err != nil {
