@@ -74,6 +74,11 @@ func TestThe260SectionListsWhatUsesABastion(t *testing.T) {
 	for _, q := range []string{
 		`UPDATE ssh_hosts SET address = '10.9.0.1' WHERE id = 'h3'`,          // the address of the bastion tax-jump
 		`UPDATE ssh_hosts SET address = '10.0.0.2' WHERE id IN ('h1', 'h2')`, // db1 (via) and db2 (direct) share one
+		// db1 imported for a scope at its own address, twice (an inventory cannot
+		// name a bastion): the same host, not another machine, and said once.
+		`INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc-fin2', 'fin-web2', 'cronomicon', 't', 'ag-fin'), ('sc-fin3', 'fin-web3', 'cronomicon', 't', 'ag-fin')`,
+		`INSERT INTO ssh_hosts (id, hostname, address, port, scope_id, owner_agency, created_at) VALUES
+		   ('h4', 'db1', '10.0.0.2', 22, 'sc-fin2', 'global', 't'), ('h5', 'db1', '10.0.0.2', 22, 'sc-fin3', 'global', 't')`,
 		`INSERT INTO runners (id, name, kind, status, registered_at, created_at, owner_agency) VALUES ('rn-local', 'Local runner', 'server', 'online', 't', 't', 'global')`,
 		`INSERT INTO host_key_ledger (batch_id, runner_id, runner_name, host, key_type, fingerprint, known_hosts_line, decision, source, actor, decided_at)
 		   VALUES ('b', 'rn-local', 'Local runner', '10.9.0.1', 'ssh-ed25519', 'SHA256:x', '10.9.0.1 ssh-ed25519 AAAA', 'approved', 'pasted', 't', 't')`,
@@ -89,7 +94,7 @@ func TestThe260SectionListsWhatUsesABastion(t *testing.T) {
 	rep.Write(&b)
 	out = b.String()
 	for _, want := range []string{"Host records whose own address another record also uses (2)",
-		"FIN: db1 (10.0.0.2, also the host record db2)", "TAX: db3 (10.9.0.1, also the bastion tax-jump)",
+		"FIN: db1 (10.0.0.2, also the host record db2)\n", "TAX: db3 (10.9.0.1, also the bastion tax-jump)",
 		"trusts a key for these bastions' addresses (1)", "TAX: tax-jump (10.9.0.1)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the section does not say %q:\n%s", want, out)

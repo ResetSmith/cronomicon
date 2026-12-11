@@ -135,15 +135,25 @@ func Build260(ctx context.Context, pool *sql.DB) (Report260, error) {
 		if !h.via {
 			continue
 		}
+		// Another record of the SAME host name is the same host (a scope's
+		// inventory imports it without the bastion, as it could not name one;
+		// found on the dev stack's real 2.5.9 database): not another machine.
 		var with []string
+		seen := map[string]bool{}
+		add := func(s string) {
+			if !seen[s] {
+				seen[s] = true
+				with = append(with, s)
+			}
+		}
 		for _, b := range bastions {
 			if b.pattern == h.pattern {
-				with = append(with, "the bastion "+b.what)
+				add("the bastion " + b.what)
 			}
 		}
 		for _, o := range hosts {
-			if o.id != h.id && !o.via && o.pattern == h.pattern {
-				with = append(with, "the host record "+o.what)
+			if o.id != h.id && !o.via && o.pattern == h.pattern && o.what != h.what {
+				add("the host record " + o.what)
 			}
 		}
 		if len(with) > 0 {
