@@ -73,10 +73,35 @@ func certFor(t *testing.T, r sshca.Request, ca ssh.Signer, now time.Time, mut fu
 	if mut != nil {
 		mut(c)
 	}
+	if len(c.ValidPrincipals) == 0 {
+		signWithoutPrincipals(t, c, ca)
+		return c
+	}
 	if err := c.SignCert(rand.Reader, ca); err != nil {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// signWithoutPrincipals signs c as SignCert does, without its refusal of a
+// certificate with no principals (x/crypto 0.60): an issuer outside Cronomicon
+// may still return one, which Check must refuse, so the test makes one. The
+// signed bytes are x/crypto's bytesForSigning: Marshal with no signature, less
+// the signature's trailing length.
+func signWithoutPrincipals(t *testing.T, c *ssh.Certificate, ca ssh.Signer) {
+	t.Helper()
+	c.Nonce = make([]byte, 32)
+	if _, err := rand.Read(c.Nonce); err != nil {
+		t.Fatal(err)
+	}
+	c.SignatureKey = ca.PublicKey()
+	c.Signature = nil
+	out := c.Marshal()
+	sig, err := ca.Sign(rand.Reader, out[:len(out)-4])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Signature = sig
 }
 
 func TestCheckRefusesWhatIsWider(t *testing.T) {
