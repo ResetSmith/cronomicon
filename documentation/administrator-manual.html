@@ -11673,7 +11673,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dd>Each Job, Workflow, Schedule, and Scope can live in its agency's Git repository
                         (version-controlled, read-only over the API, prunable), or an operator can author it in-app in
                         that agency (then it is its own source of truth, and it is never pruned). Both go through the
-                        same engine. Definitions become Git-only in 2.6.0.</dd>
+                        same engine.</dd>
                     <dt>Envelope encryption</dt>
                     <dd>The scheme in which a per-secret DEK encrypts the value, and the KEK encrypts the DEK. Thus the
                         database never holds plaintext or an unwrapped key.</dd>
