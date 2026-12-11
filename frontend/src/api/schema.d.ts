@@ -216,7 +216,25 @@ export interface paths {
         /**
          * Trigger a manual run
          * @description Enqueues a run. The backend mints the trace ID (UUIDv7, S11) and writes
-         *     the run for the runner executor — the only one since v2.3.0. Which
+         *     the run for the runner executor — the only one since v2.3.0.
+         *
+         *     *Running during a freeze* (v2.5.9 FO-1 to FO-6): with
+         *     `freezeOverride: {reason}` a person starts the run now through every
+         *     freeze in force for the run's agency. It takes the run's own
+         *     `triggerJobs` and `manageFreezes` from ONE grant: for the installation
+         *     freeze, a grant that reaches every agency; for an agency's freeze
+         *     calendar, a grant on the run's agency covering its scope (a job with no
+         *     scope: every agency). Without that, 403 `freeze_override_not_allowed`
+         *     names the freeze the caller lacks (with `freezes`). With no freeze in
+         *     force the field is ignored. The run records the override
+         *     (`Run.freezeOverride`), a change-log row (category `Runs`) and an
+         *     activity row are written, and the alert `freeze-overridden` is raised.
+         *     Once written, a run carrying an override is never stopped by a freeze
+         *     while it waits for a runner (midnight, the freeze saved again, another
+         *     freeze). A run parked by Queue policy carries the override, honoured at
+         *     promotion only while every freeze in force is one it named (the
+         *     installation freeze by its save, a freeze calendar by itself, on any
+         *     day); else it is held. Which
          *     runner takes it is decided when it is claimed: an agent, or the server
          *     itself as the local runner, that serves the run's agency, is named by
          *     the scope's binding if it has one, and has the run type (A6.3). If
@@ -1339,8 +1357,8 @@ export interface paths {
          * What the built-in agency's calendar catalogue offers (v2.5.3)
          * @description The catalogue is the built-in agency's calendars, which global
          *     administrators write with the ordinary calendar routes while working in
-         *     it; no run reads them. Any agency's calendar editor (compose on some
-         *     agency) reads it here (403 otherwise), to add a copy to an agency
+         *     it; no run reads them. Any agency's calendar editor (compose, or since
+         *     v2.5.9 manageFreezes, on some agency) reads it here (403 otherwise), to add a copy to an agency
          *     (POST /calendars/from-central). Each item carries the hash of its
          *     content; `copiedAs` names the copies of it that the agency the request
          *     works in holds. The name `catalogue` is reserved for this route: no
@@ -4208,8 +4226,9 @@ export interface paths {
         get: operations["getInstallationFreeze"];
         /**
          * Freeze or thaw the installation
-         * @description A global administrator's (configureApp on every agency). Turning it on
-         *     takes a reason (422 without one), at most 500 characters. Audited.
+         * @description Manage freezes on a grant that reaches every agency (v2.5.9 FO-11;
+         *     configureApp on every agency until then). Turning it on takes a reason
+         *     (422 without one), at most 500 characters. Audited.
          *
          *     2.5.2 (FZ-1 to FZ-6): it may carry a window, `from` and `until` (RFC 3339,
          *     stored in UTC), each optional: no `from` is from now, no `until` is until
@@ -7132,12 +7151,62 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description v2.5.9 (FO-4) — start this run now through the freezes in force, with why. */
+        FreezeOverrideRequest: {
+            reason: string;
+        };
+        /**
+         * @description v2.5.9 — one freeze in force: the installation freeze (`kind:
+         *     installation`, identified by its `setAt`, with its reason and window)
+         *     or an agency's freeze calendar (`kind: calendar`, identified by its
+         *     `uid` and the `day` it holds, with its name, agency and the day's
+         *     label).
+         */
+        FreezeInForce: {
+            /** @enum {string} */
+            kind: "installation" | "calendar";
+            setAt?: string;
+            reason?: string;
+            from?: string;
+            until?: string;
+            uid?: string;
+            name?: string;
+            agencyId?: string;
+            agency?: string;
+            day?: string;
+            label?: string;
+        };
+        FreezeInForceView: components["schemas"]["FreezeInForce"] & {
+            /** @description The caller may start this run through this freeze. */
+            overridable: boolean;
+        };
+        /**
+         * @description v2.5.9 (FO-6) — the run was started during a freeze: who, why, when,
+         *     how they stood to the run's agency, and every freeze overridden.
+         *     Absent on every other run.
+         */
+        FreezeOverride: {
+            by: string;
+            reason: string;
+            /** Format: date-time */
+            at: string;
+            relation?: string;
+            freezes: components["schemas"]["FreezeInForce"][];
+        };
         Error: {
             /** @description Machine-readable error code (e.g. forbidden, not_found, base_sha_mismatch, vault_unreachable, log_stream_lost, reactions_watching). */
             code: string;
             message: string;
             /** @description Server request correlation ID, if available. */
             traceId?: string;
+            /**
+             * @description v2.5.9 (FO-4): on a freeze's 409 `suppressed_by_calendar` and on 403
+             *     `freeze_override_not_allowed`, every freeze in force for the run's
+             *     agency, each with whether the caller may start the run through it.
+             */
+            freezes?: components["schemas"]["FreezeInForceView"][];
+            /** @description v2.5.9 (FO-4) — with `freezes`, the caller may start this run through every one of them (`freezeOverride`). */
+            overridable?: boolean;
         };
         /**
          * @description A move refused because it would take Vault-backed rows to an owner on
@@ -7311,6 +7380,13 @@ export interface components {
              */
             allowCalendars?: string[];
             calendarToday?: components["schemas"]["CalendarToday"];
+            /**
+             * @description v2.5.9 (FO-9), on the detail: the freezes in force now for the
+             *     job's agency, each with whether the caller may start a run through
+             *     it on the job's own scope. Absent when none. The refusal decides at
+             *     the click.
+             */
+            readonly freezes?: components["schemas"]["FreezeInForceView"][];
             /** @description AF-4a — the definition's stable surrogate identity, assigned when the row is first seen (by sync or by the composer) and preserved across syncs, edits and restores. Unlike `id` (a numeric handle) and unlike the name (which a later phase will allow to repeat across agencies), the uid never changes for the life of the row. New integrations should key on it. */
             readonly uid?: string;
             readonly name?: string;
@@ -8448,7 +8524,13 @@ export interface components {
          *     polarities; see ScheduleInput.skipCalendars / onlyCalendars.
          *
          *     A calendar belongs to one agency (v2.4.0). Writing it takes compose on
-         *     that agency (403 otherwise); until v2.4.0 every calendar was Global's
+         *     that agency (403 otherwise), and since v2.5.9 (FO-11) a freeze
+         *     calendar (`global`) takes manageFreezes there instead: every write
+         *     needs the permission of the calendar's kind before AND after the
+         *     change, so making a calendar a freeze or lifting one needs both. A
+         *     catalogue calendar's (the built-in agency's) is a global
+         *     administrator's of that permission. A write that finds the kind
+         *     changed under it is 409 `calendar_changed`. Until v2.4.0 every calendar was Global's
          *     and only an installation administrator wrote them. An entry names its
          *     own agency's calendars (another agency's reads as unknown). The name is
          *     unique within its agency: two agencies may each have `holidays`, and
@@ -8476,10 +8558,12 @@ export interface components {
             readonly copies?: components["schemas"]["CalendarCopyRef"][];
             /** @description The agency id the calendar belongs to (v2.4.0). */
             ownerAgency?: string;
-            /** @description v2.4.2, on the list. The caller's writes to this calendar would pass: compose on its agency. */
+            /** @description v2.4.2; on every calendar answer since v2.5.9. The caller's writes to this calendar would pass: the permission of its kind on its agency (compose for an ordinary calendar, manageFreezes for a freeze); false on a catalogue copy, read-only until made its own. */
             canEdit?: boolean;
-            /** @description v2.4.2, on the list. As canEdit. */
+            /** @description v2.4.2. As canEdit, a copy included. */
             canDelete?: boolean;
+            /** @description v2.5.9 (FO-11). The caller holds manageFreezes on the calendar's agency: may make it a freeze, or lift one (with compose too, for a conversion). */
+            canManage?: boolean;
             /** @description Always 'cronomicon' — calendars are operator-authored, never Git-authored. */
             source?: string;
             description?: string;
@@ -8883,6 +8967,7 @@ export interface components {
              *     kind, so asking only one answers half the graph.
              */
             readonly reactedToRunId?: string | null;
+            freezeOverride?: components["schemas"]["FreezeOverride"];
             /**
              * @description v2.5.8 (SC-19): present on a scope's setup run only, which has no
              *     job behind it (its jobName is `cronomicon:setup:<action>`).
@@ -10431,6 +10516,10 @@ export interface components {
             manageEnvVarsGlobal?: boolean;
             /** @description Global publisher — may publish schedule and workflow files, unscoped jobs, and jobs in any scope. */
             publishScheduleGlobal?: boolean;
+            /** @description v2.5.9 — union: the caller may manage freezes SOMEWHERE. Never a route gate: a calendar row's canManage and a refusal's overridable are the per-object answers. */
+            manageFreezes: boolean;
+            /** @description v2.5.9 — manageFreezes on one grant that reaches every agency — may set, schedule and lift the installation freeze and the administration's catalogue freezes. */
+            manageFreezesGlobal?: boolean;
             /** @description The caller holds compose AND configureApp on one all-agencies grant: the gate on reusable schedules, calendars, reactions, revisions and the recycle bin, none of which has an owning agency. */
             composeAdmin?: boolean;
         };
@@ -12397,9 +12486,10 @@ export interface components {
              *
              *     `secret-revealed`, `secret-changed` and `backup-key-changed` (v2.5.1) are not about runs either: a stored secret was revealed; a secret or SSH key was created, rotated, updated, moved or deleted; the installation's backup keys changed. They are matched by a rule whose target is `all` only. An agency's rule hears of its own agency's secrets, Global's of every agency's, and `backup-key-changed` is Global's alone. The message names the actor and says when they are outside the agency.
              *     `calendar-update-available` and `calendar-updated` (v2.5.3) are an agency's copy of a calendar from the built-in agency's catalogue falling behind it (update mode ask, or an automatic update its bindings refused), and being updated from it (automatically, or pushed by a global administrator). Matched by a rule whose target is `all`; an agency's rule hears of its own copies, the built-in agency's of every agency's.
+             *     `freeze-overridden` (v2.5.9) is a person starting a run through a freeze in force, with a reason: the message names who, the reason, each freeze and the run (with its `Open:` link). It is the run's agency's event, matched by a rule whose target is `all`; no rule is made by default.
              * @enum {string}
              */
-            trigger: "failure" | "success" | "warning" | "killed" | "skipped" | "any" | "sla-breach" | "missed-run" | "secret-revealed" | "secret-changed" | "backup-key-changed" | "calendar-update-available" | "calendar-updated";
+            trigger: "failure" | "success" | "warning" | "killed" | "skipped" | "any" | "sla-breach" | "missed-run" | "secret-revealed" | "secret-changed" | "backup-key-changed" | "calendar-update-available" | "calendar-updated" | "freeze-overridden";
             channels: ("email" | "apprise")[];
             recipients?: string;
             owner?: string | null;
@@ -12755,7 +12845,8 @@ export interface components {
             otherAgencyRecords?: number;
         };
         /**
-         * @description The fixed permission set a role carries. SIX permissions as of v0.56.1:
+         * @description The fixed permission set a role carries: EIGHT since v2.5.9
+         *     (`manageFreezes`), seven since AF-2 (`compose`). Six as of v0.56.1:
          *     `viewDashboard` and `editSchedules` were removed (RB-Q9/RB-Q13) because
          *     neither had an enforcement point anywhere and neither could get one —
          *     `viewDashboard` gates nothing a session does not already reach, and the
@@ -12776,6 +12867,8 @@ export interface components {
             manageRoles?: boolean;
             /** @description AF-2 — authoring cronomicon-source JOBS and WORKFLOWS. Agency-bound: the holder may author within the scopes their grant reaches, never everywhere. An All-scoped (unscoped) job stays admin-only, which is what keeps a scheduled fire of an unbound job unreachable to a departmental composer (RB-30). The other surfaces the old admin gate covered — schedule-defs, calendars, reactions, the recycle bin — act on objects with no scope and remain admin-only. */
             compose?: boolean;
+            /** @description v2.5.9 (FO-2, FO-11) — setting, scheduling and lifting freezes (an agency's freeze calendars; the administration's catalogue freezes and the installation freeze, on a grant that reaches every agency) and starting one run through a freeze in force, with a reason, recorded and announced. Agency-bound like the others; the upgrade gives it to the built-in admin role only. */
+            manageFreezes?: boolean;
         };
         Role: components["schemas"]["RoleInput"] & {
             /** @description Built-in roles ship with the product, cannot be deleted, and cannot have this flag cleared. Their permissions ARE editable, subject to the admin/manageRoles lockout floors. */
@@ -13699,6 +13792,7 @@ export interface operations {
                      *     of a Run; cancel via DELETE /pending-runs/{id}.
                      */
                     runAt?: string | null;
+                    freezeOverride?: components["schemas"]["FreezeOverrideRequest"];
                 };
             };
         };
@@ -13715,7 +13809,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. */
+            /** @description `suppressed_by_calendar`: a freeze refused the start (since v2.5.9 the body also carries `freezes`, every freeze in force for the run's agency with the caller's `overridable` on each, and `overridable` for all; a service account's start refused by the job's own calendars carries neither). Or the concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13728,6 +13822,9 @@ export interface operations {
              * @description Validation failed. `Error.code` distinguishes the cases:
              *     `ansible_only` — `ansibleLimit`, or one of the advanced ansible
              *     options, was given for a run type that is not ansible.
+             *     `freeze_override_person_only` (v2.5.9) — a service account's start
+             *     carried `freezeOverride`. `freeze_override_now_only` — with `runAt`.
+             *     `validation_failed` — its reason is not 1 to 500 characters.
              *     (`invalid_executor` and `scope_requires_runner`, returned until
              *     v2.3.0, are retired: there is no executor to ask for. The body's
              *     `executor` field, ignored since v2.3.0, left the contract in
@@ -14969,6 +15066,8 @@ export interface operations {
                      * @description AR — defer this workflow run to an RFC3339 instant (see runJob.runAt). A deferred trigger answers 202 with a PendingRun.
                      */
                     runAt?: string | null;
+                    /** @description v2.5.9 — refused, 422 `freeze_override_person_only`. A workflow is not started through a freeze; start the jobs it needs one by one. */
+                    freezeOverride?: components["schemas"]["FreezeOverrideRequest"];
                 };
             };
         };
@@ -14985,8 +15084,17 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Workflow is disabled. */
+            /** @description Workflow is disabled; or a freeze refused the start (`suppressed_by_calendar`; since v2.5.9 with `freezes` and `overridable: false`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation failed; `freeze_override_person_only` (v2.5.9). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17705,6 +17813,18 @@ export interface operations {
                     becomeSecret?: string;
                     principalsFiles?: boolean;
                     retireKeys?: string[];
+                    /**
+                     * @description v2.5.9 (FO-3) — start the setup run now through every
+                     *     freeze in force for the scope's agency, with a reason. It
+                     *     takes `configureApp` and `manageFreezes` from ONE grant on
+                     *     the scope's agency (on every agency for the installation
+                     *     freeze); else 403 `freeze_override_not_allowed` (with
+                     *     `freezes`). A freeze's 409 `suppressed_by_calendar` carries
+                     *     `freezes` and `overridable`; a freeze that came into force as
+                     *     the run was started is that 409 too. Recorded and announced
+                     *     as for a job's run.
+                     */
+                    freezeOverride?: components["schemas"]["FreezeOverrideRequest"];
                 };
             };
         };

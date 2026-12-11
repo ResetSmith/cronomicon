@@ -37,7 +37,7 @@ import (
 func TestGateMatrix_EveryOriginIsClassified(t *testing.T) {
 	for _, o := range []RunOrigin{
 		OriginCron, OriginManual, OriginToken, OriginReaction, OriginPromotion,
-		OriginPromotionAdHoc, OriginFileArrival,
+		OriginPromotionAdHoc, OriginFileArrival, OriginSetup, // OriginSetup: 2.5.9 FO0 found it missing
 	} {
 		if _, ok := originPolicies[o]; !ok {
 			t.Errorf("origin %q has no policy row — it would silently inherit the strict default "+
@@ -68,6 +68,8 @@ func TestGateMatrix_MatchesTheDecisionsOnRecord(t *testing.T) {
 		// (FX2-Q2): scheduled runs due during a pause are held; only the live
 		// click (OriginManual, confirm dialog) walks through a pause.
 		OriginPromotionAdHoc: {pause: true, freeze: true, entryCals: false, cap: true, enabled: false},
+		// 2.5.8 SC-19: a scope's setup run (2.5.9 FO0 found it missing here).
+		OriginSetup: {pause: true, freeze: true, entryCals: false, cap: true, enabled: false},
 	}
 	for origin, w := range matrix {
 		p := PolicyFor(origin)

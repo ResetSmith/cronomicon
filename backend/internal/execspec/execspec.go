@@ -766,6 +766,19 @@ func EligibleOnlineRunnerForRun(ctx context.Context, db *sql.DB, runID string) (
 	if err != nil {
 		return false, requires, err
 	}
+	// 2.5.9 FO-13: the claim's freeze rule, a property of the run and not of a
+	// runner, so beside anyRunnerClaims and never in it (the setup route's
+	// RegisteredRunnerCouldClaim shares that body, and a freeze there answers
+	// its own 409). A read that fails is no freeze, as at the claim.
+	if ok {
+		if f, ferr := FreezesNowForClaim(ctx, db); ferr == nil {
+			frozen, _, rerr := RunFrozen(ctx, db, runID, f)
+			if rerr != nil {
+				return false, requires, rerr
+			}
+			ok = !frozen
+		}
+	}
 	return ok, requires, nil
 }
 

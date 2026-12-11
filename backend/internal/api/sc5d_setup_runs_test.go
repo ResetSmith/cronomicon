@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 2.5.8 SC5 (SC-19, SC-20): a scope's setup runs. How the run connects
@@ -152,12 +153,41 @@ func TestSC5_SetupRuns(t *testing.T) {
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":true,"reason":"change freeze"}`); rec.Code/100 != 2 {
 		t.Fatalf("freeze = %d %s", rec.Code, rec.Body)
 	}
-	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "suppressed_by_calendar") {
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy"}`); code != http.StatusConflict || !strings.Contains(body, "suppressed_by_calendar") ||
+		!strings.Contains(body, `"overridable":false`) || !strings.Contains(body, `"kind":"installation"`) {
 		t.Errorf("under a freeze = %d %s", code, body)
 	}
+	// 2.5.9 FO-3: a setup run may be started through a freeze by someone who
+	// could lift it. The installation freeze is the installation's: FIN's
+	// administrator may not; a global administrator may, recorded.
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy","freezeOverride":{"reason":"rebuilt host"}}`); code != http.StatusForbidden ||
+		!strings.Contains(body, "freeze_override_not_allowed") {
+		t.Errorf("FIN's administrator overriding the installation freeze = %d %s", code, body)
+	}
+	if code, body := post(gRoot, `{"action":"prepare","login":"deploy","freezeOverride":{"reason":"rebuilt host"}}`); code != http.StatusAccepted {
+		t.Fatalf("a global administrator's setup run through the freeze = %d %s", code, body)
+	}
+	var fo string
+	_ = pool.QueryRow(`SELECT COALESCE(freeze_override, '') FROM runs WHERE setup_action = 'prepare' AND status = 'queued'`).Scan(&fo)
+	var foLogged int
+	_ = pool.QueryRow(`SELECT COUNT(*) FROM change_log WHERE category = 'Runs' AND action = 'Started during a freeze' AND agency_id = 'ag:FIN'`).Scan(&foLogged)
+	if !strings.Contains(fo, "rebuilt host") || !strings.Contains(fo, `"kind":"installation"`) || foLogged != 1 {
+		t.Errorf("the setup run's override: %s, change log %d", fo, foLogged)
+	}
+	exec(`UPDATE runs SET status = 'success' WHERE setup_action IS NOT NULL`)
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, `{"on":false}`); rec.Code/100 != 2 {
 		t.Fatalf("lift = %d %s", rec.Code, rec.Body)
 	}
+	// FIN's own freeze calendar: FIN's administrator (configureApp and Manage
+	// freezes on FIN, one grant) may.
+	exec(`INSERT INTO calendars (source, name, global, record_suppressed, created_at, owner_agency, uid) VALUES ('cronomicon', 'fin-freeze', 1, 0, 't', 'ag:FIN', 'uid-ffz')`)
+	exec(`INSERT INTO calendar_days (calendar_owner, calendar_source, calendar_name, day, label) VALUES ('ag:FIN', 'cronomicon', 'fin-freeze', ?, 'audit')`,
+		time.Now().UTC().Format("2006-01-02"))
+	if code, body := post(gFinAdmin, `{"action":"prepare","login":"deploy","freezeOverride":{"reason":"leaked key"}}`); code != http.StatusAccepted {
+		t.Errorf("FIN's administrator through FIN's freeze = %d %s", code, body)
+	}
+	exec(`UPDATE runs SET status = 'success' WHERE setup_action IS NOT NULL`)
+	exec(`DELETE FROM calendar_days WHERE calendar_name = 'fin-freeze'`)
 	// The agency's own cap counts against the scope's agency, never the
 	// administration (GateRequest.Agency).
 	exec(`UPDATE agencies SET max_concurrent = 1 WHERE id = 'ag:FIN'`)

@@ -882,7 +882,8 @@ func TestGC_CapabilitiesReportInstallWideAuthority(t *testing.T) {
 		return m
 	}
 	fin := caps(gFinAdmin)
-	if !fin["configureApp"] || fin["configureAppGlobal"] || fin["manageRolesGlobal"] || fin["composeAdmin"] {
+	if !fin["configureApp"] || fin["configureAppGlobal"] || fin["manageRolesGlobal"] || fin["composeAdmin"] ||
+		!fin["manageFreezes"] || fin["manageFreezesGlobal"] {
 		t.Errorf("an admin of one agency holds configureApp somewhere and nothing install-wide, got %v", fin)
 	}
 	mixed := caps(gMixed)
@@ -890,7 +891,7 @@ func TestGC_CapabilitiesReportInstallWideAuthority(t *testing.T) {
 		t.Errorf("an unrestricted viewer who administers one agency is not a global admin, got %v", mixed)
 	}
 	root := caps(gRoot)
-	for _, k := range []string{"configureAppGlobal", "manageRolesGlobal", "manageEnvVarsGlobal", "publishScheduleGlobal", "composeAdmin"} {
+	for _, k := range []string{"configureAppGlobal", "manageRolesGlobal", "manageEnvVarsGlobal", "publishScheduleGlobal", "manageFreezesGlobal", "composeAdmin"} {
 		if !root[k] {
 			t.Errorf("a global admin must report %s", k)
 		}

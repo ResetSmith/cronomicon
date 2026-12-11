@@ -83,12 +83,16 @@ const (
 	// catalogue, set to update automatically, was updated from it (2.5.3,
 	// CA-28). The agency's event.
 	TriggerCalendarUpdated = "calendar-updated"
+	// TriggerFreezeOverridden — a person started a run through a freeze in
+	// force, with a reason (2.5.9 FO-7). The run's agency's event; a rule
+	// for it names no job (every run). No rule is made by default.
+	TriggerFreezeOverridden = "freeze-overridden"
 )
 
 // alertTriggers is the closed set, and the single source the guard and the
 // dispatcher both read.
 var alertTriggers = []string{TriggerSLABreach, TriggerMissedRun, TriggerSecretRevealed, TriggerSecretChanged, TriggerBackupKeyChanged,
-	TriggerCalendarUpdateAvailable, TriggerCalendarUpdated}
+	TriggerCalendarUpdateAvailable, TriggerCalendarUpdated, TriggerFreezeOverridden}
 
 // AlertEvent is a non-run-terminal alert.
 //

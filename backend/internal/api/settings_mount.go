@@ -2064,7 +2064,8 @@ func validateAlertRuleInput(inp settings.AlertRuleInput) (code, msg string) {
 func notJobTrigger(trigger string) bool {
 	switch strings.ToLower(trigger) {
 	case notify.TriggerSecretRevealed, notify.TriggerSecretChanged, notify.TriggerBackupKeyChanged,
-		notify.TriggerCalendarUpdateAvailable, notify.TriggerCalendarUpdated: // 2.5.3 CA-28
+		notify.TriggerCalendarUpdateAvailable, notify.TriggerCalendarUpdated, // 2.5.3 CA-28
+		notify.TriggerFreezeOverridden: // 2.5.9 FO-7, question 270: every run, no job named
 		return true
 	}
 	return false
@@ -2847,7 +2848,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	// answer "somewhere" and are true for an administrator of one agency, who
 	// since v2.2.2 is refused by every install-wide route; the SPA reads these
 	// to say so on the control instead of teaching the rule by 403.
-	var globalConfigureApp, globalManageRoles, globalManageEnvVars, globalPublish, composeAdmin bool
+	var globalConfigureApp, globalManageRoles, globalManageEnvVars, globalPublish, globalManageFreezes, composeAdmin bool
 	if id, ok := auth.IdentityFrom(r.Context()); ok {
 		perms = permsForRoles(id.Roles)
 		unrestricted = id.Unrestricted()
@@ -2855,6 +2856,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		globalManageRoles = id.GlobalAdmin(auth.PermManageRoles)
 		globalManageEnvVars = id.GlobalAdmin(auth.PermManageEnvVars)
 		globalPublish = id.GlobalAdmin(auth.PermPublishSchedule)
+		globalManageFreezes = id.GlobalAdmin(auth.PermManageFreezes)
 		composeAdmin = isComposeAdmin(id)
 		// AF-2 — may this caller author an ALL-scoped (unscoped) definition? Only
 		// an unrestricted compose grant may, because a scheduled fire of an unbound
@@ -2872,20 +2874,26 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	// delete outright in Phase 1 — a permission that cannot be enforced should not
 	// be advertised as if it were.
 	httpx.JSON(w, http.StatusOK, map[string]bool{
-		"vault":                 vaultOK,
-		"apprise":               s.cfg.AppriseURL != "",
-		"compose":               compose,
-		"manageRoles":           perms.ManageRoles,
-		"configureApp":          perms.ConfigureApp,
-		"manageEnvVars":         perms.ManageEnvVars,
-		"publishSchedule":       perms.PublishSchedule,
-		"triggerJobs":           perms.TriggerJobs,
-		"killJobs":              perms.KillJobs,
+		"vault":           vaultOK,
+		"apprise":         s.cfg.AppriseURL != "",
+		"compose":         compose,
+		"manageRoles":     perms.ManageRoles,
+		"configureApp":    perms.ConfigureApp,
+		"manageEnvVars":   perms.ManageEnvVars,
+		"publishSchedule": perms.PublishSchedule,
+		"triggerJobs":     perms.TriggerJobs,
+		"killJobs":        perms.KillJobs,
+		// 2.5.9 FO-10: "somewhere", for the nav; the calendars' row flags and a
+		// refusal's overridable are the per-object answers.
+		"manageFreezes":         perms.ManageFreezes,
 		"composeUnbound":        composeUnbound,
 		"configureAppGlobal":    globalConfigureApp,
 		"manageRolesGlobal":     globalManageRoles,
 		"manageEnvVarsGlobal":   globalManageEnvVars,
 		"publishScheduleGlobal": globalPublish,
+		// 2.5.9 FO-10: the installation freeze's (Settings → Freezes, which has
+		// no row to carry a flag).
+		"manageFreezesGlobal": globalManageFreezes,
 		// Reusable schedules, calendars, reactions, revisions and the recycle
 		// bin — see requireComposeAdmin.
 		"composeAdmin": composeAdmin,

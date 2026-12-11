@@ -297,7 +297,10 @@ func TestTheClaimStatementSeeksEveryTable(t *testing.T) {
 	svc := newTestService(t)
 	for _, disarmed := range []bool{false, true} {
 		text := claimSQLText(disarmed)
-		args := claimStatementArgs("rn", "t", `["bash"]`, 1, 0, execspec.RunnerIDPlaceholders(execspec.DeliveryRuleSQL("runs", "?", !disarmed)), 5)
+		// The freezes bound as a freeze in force would bind them (2.5.9 FO-13):
+		// a json_each list reads as a virtual table, never a scan.
+		args := claimStatementArgs("rn", "t", `["bash"]`, 1, 0, execspec.RunnerIDPlaceholders(execspec.DeliveryRuleSQL("runs", "?", !disarmed)), 5,
+			[]any{1, `[{"a":"ag","u":"uid","d":"2026-12-10"}]`})
 		rows, err := svc.db.Query("EXPLAIN QUERY PLAN "+text, args...)
 		if err != nil {
 			t.Fatalf("explain: %v", err)

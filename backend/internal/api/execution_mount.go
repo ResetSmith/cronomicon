@@ -200,6 +200,11 @@ type jobRow struct {
 	ForbidCalendars []string       `json:"forbidCalendars,omitempty"`
 	AllowCalendars  []string       `json:"allowCalendars,omitempty"`
 	CalendarToday   *calendarToday `json:"calendarToday,omitempty"`
+	// Freezes (2.5.9 FO-9, question 271) are the freezes in force now for the
+	// job's agency, each with whether THIS caller may start a run through it
+	// (on the job's own scope): the Run dialog's note when it opens. The
+	// refusal decides at the click. Detail only; absent when none.
+	Freezes []freezeInForceView `json:"freezes,omitempty"`
 	// DeletedAt is the recycle-bin stamp (RH). Non-nil means the definition is
 	// binned: hidden from the catalog, never fired, and refused by the run and
 	// edit paths until it is restored.
@@ -764,6 +769,11 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	}
 	jr.ForbidCalendars, jr.AllowCalendars = calendar.ParseNames(j.forbidCals.String), calendar.ParseNames(j.allowCals.String)
 	jr.CalendarToday = s.calendarTodayOf(r, "job", j.source, j.name, j.uid.String)
+	if fs := s.freezesFor(r.Context(), agencyOrGlobal(j.ownerAgency)); len(fs) > 0 {
+		caller, _ := auth.IdentityFrom(r.Context())
+		scope := j.scope.String // the job's own scope (jr.Scope is set below)
+		jr.Freezes, _ = freezeViews(caller, fs, overrideStart{perm: auth.PermTriggerJobs, agency: agencyOrGlobal(j.ownerAgency), scope: scope}, true)
+	}
 	// AN-2 — the FULL annotation on the detail path, where the expanded view
 	// renders the notes. A follow-up query rather than a join: the row above is
 	// read with QueryRowContext, which consumes and closes its result set before
@@ -1074,11 +1084,34 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		// pending loop promotes the frozen trigger through the normal enqueue
 		// seam. Empty ⇒ run immediately (the pre-AR behavior).
 		RunAt string `json:"runAt"`
+		// FreezeOverride (2.5.9 FO-4): start this run now through the freeze
+		// in force, with a reason. A person's start only, never deferred.
+		FreezeOverride *freezeOverrideIn `json:"freezeOverride"`
 	}
 	// Body is optional; tolerate an empty body but reject malformed JSON (F1).
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid request body")
 		return
+	}
+	// FO-3, FO-4: an override is a person's start, now. A service account's
+	// start carrying one is refused before any gate.
+	overrideReason := ""
+	if body.FreezeOverride != nil {
+		if triggerKind == triggerKindAPI {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "freeze_override_person_only",
+				"a freeze override is a person's start from the Run dialog, never a service account's")
+			return
+		}
+		if strings.TrimSpace(body.RunAt) != "" {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "freeze_override_now_only",
+				"a freeze override starts a run now; a deferred run is judged on its day")
+			return
+		}
+		var msg string
+		if overrideReason, msg = freezeOverrideReason(body.FreezeOverride); msg != "" {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", msg)
+			return
+		}
 	}
 	// AR — validate the deferral first: everything below is identical for a
 	// deferred run EXCEPT the cap/Forbid gates (judged at promotion instead —
@@ -1661,8 +1694,26 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 	if triggerKind == triggerKindAPI {
 		origin = scheduler.OriginToken
 	}
+	// FO-2: the freezes in force, then the person's authority over each,
+	// before the gate (the 403 names the freeze they lack). None in force: the
+	// override is ignored, not an error (a freeze may end between the dialog
+	// and the click), and nothing is recorded as overridden.
+	overrideSt := overrideStart{perm: auth.PermTriggerJobs, agency: runAgency, scope: scope}
+	overriding := false
+	var judged []calendar.FreezeInForce
+	if overrideReason != "" {
+		if fs := s.freezesFor(r.Context(), runAgency); len(fs) > 0 {
+			views, all := freezeViews(id, fs, overrideSt, true)
+			if !all {
+				failOverrideNotAllowed(w, views)
+				return
+			}
+			overriding, judged = true, fs
+		}
+	}
+	var overrode []calendar.FreezeInForce
 	if g := scheduler.Evaluate(r.Context(), s.db, s.log, scheduler.GateRequest{
-		Origin: origin, Source: jobSrc, OwnerKind: "job", Name: jr.Name, UID: jr.UID,
+		Origin: origin, Source: jobSrc, OwnerKind: "job", Name: jr.Name, UID: jr.UID, OverrideFreeze: overriding,
 	}, s.appLocation()); !g.Allowed {
 		// The cap keeps its own status code and message: integrations already
 		// distinguish it, and it is transient where the other two are decisions.
@@ -1682,8 +1733,13 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 					// (2.5.3, CA-32): dropped and recorded, an Allow miss included.
 					if g.Level != "" {
 						s.recordRefusedTokenStart(r, jr, jobSrc, scope, id.Email, g)
+						httpx.Fail(w, http.StatusConflict, "suppressed_by_calendar", g.Reason)
+						return
 					}
-					httpx.Fail(w, http.StatusConflict, "suppressed_by_calendar", g.Reason)
+					// A freeze (FO-4): every freeze in force, and whether this
+					// caller may walk through them (a person's start only).
+					views, all := freezeViews(id, g.Freezes, overrideSt, origin == scheduler.OriginManual)
+					failFrozen(w, g.Reason, views, all, "")
 				}
 				return
 			}
@@ -1695,6 +1751,21 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			// disabled, or any gate added later: refuse, deferred or not. These are
 			// catalog facts rather than moments in time, so parking does not help.
 			httpx.Fail(w, http.StatusConflict, "run_refused", g.Reason)
+			return
+		}
+	} else if overriding {
+		// The gate read the freezes again (the review of FO1, finding 1): a
+		// freeze that came into force between the two reads was never judged
+		// against the person's authority, so the start is refused, listing
+		// what is in force now. A gate that could not read them (fail-open)
+		// returns none: the freezes judged are recorded.
+		overrode = g.Overrode
+		if g.FreezesUnread {
+			overrode = judged
+		}
+		if !scheduler.FreezesCovered(judged, overrode) {
+			views, all := freezeViews(id, overrode, overrideSt, true)
+			failFrozen(w, "a freeze came into force as the run was started: start it again", views, all, "")
 			return
 		}
 	}
@@ -1966,6 +2037,14 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		AgenciesJSON:   execspec.MarshalAgencies(runAgencies),
 		Priority:       body.Priority,
 	}
+	// FO-6: the override's record, written with the run row at insert, or
+	// carried by a run parked behind an active one (FO-5) to be judged again,
+	// and written, at promotion. Never on a deferred run (refused above).
+	var freezeOverride scheduler.FreezeOverride
+	if len(overrode) > 0 {
+		freezeOverride = newFreezeOverride(r.Context(), id, overrideReason, runAgency, overrode)
+		params.FreezeOverride = freezeOverride.JSON()
+	}
 
 	// AR — park a deferred run instead of enqueueing it. The frozen params ARE
 	// this fully-validated trigger; the pending loop replays them through the
@@ -2039,6 +2118,12 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		triggerNote = "Run triggered via the API by " + id.Email
 	}
 	_ = workflow.InsertChangeLog(r.Context(), s.db, s.jobAgency(r.Context(), jr.UID), id.Email, "Jobs", "Triggered", jr.Name, triggerNote)
+	if len(overrode) > 0 {
+		s.announceFreezeOverride(r.Context(), scheduler.FreezeOverrideNotice{
+			TraceID: traceID, Agency: runAgency, JobName: jr.Name, JobUID: jr.UID, Scope: scope,
+			What: "the job " + jr.Name, Override: freezeOverride,
+		})
+	}
 
 	run := s.fetchRunByID(r, traceID)
 	httpx.JSON(w, http.StatusAccepted, run)
@@ -3156,9 +3241,17 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 		// Trigger button sends none) and malformed JSON is rejected like runJob's.
 		var body struct {
 			RunAt string `json:"runAt"`
+			// FreezeOverride is refused (2.5.9 FO-3, question 261): a workflow
+			// is not started through a freeze; its jobs are, one by one.
+			FreezeOverride *freezeOverrideIn `json:"freezeOverride"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid request body")
+			return
+		}
+		if body.FreezeOverride != nil {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "freeze_override_person_only",
+				"a freeze override is a person's start of one job or setup run, never a workflow's: start the jobs it needs one by one")
 			return
 		}
 		runAt, runAtErr := parseRunAt(body.RunAt)
@@ -3202,8 +3295,12 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 			}, s.appLocation()); !g.Allowed && g.Gate == "calendar" {
 				if g.Level != "" {
 					s.recordRefusedWorkflowTokenStart(r, wr, id.Email, g)
+					httpx.Fail(w, http.StatusConflict, "suppressed_by_calendar", g.Reason)
+					return
 				}
-				httpx.Fail(w, http.StatusConflict, "suppressed_by_calendar", g.Reason)
+				// A freeze (FO-4): listed, and never overridable for a workflow.
+				views, _ := freezeViews(id, g.Freezes, overrideStart{}, false)
+				failFrozen(w, g.Reason, views, false, "A workflow is not started through a freeze: start the jobs it needs one by one")
 				return
 			}
 		} else if origin == scheduler.OriginToken {
@@ -4478,7 +4575,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency, setup_action ` +
+		runner_name, script_uid, owner_agency, setup_action, freeze_override ` +
 		base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -4600,7 +4697,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency, setup_action
+		       runner_name, script_uid, owner_agency, setup_action, freeze_override
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
@@ -4668,6 +4765,8 @@ type runRaw struct {
 	ownerAgency sql.NullString
 	// setupAction marks a setup run (2.5.8 SC-19): a scope's run with no job.
 	setupAction sql.NullString
+	// freezeOverride is the record of a start through a freeze (2.5.9 FO-6).
+	freezeOverride sql.NullString
 }
 
 // runOwnerOf is whose a run is, by the no-owner rule: Global's for a row
@@ -4688,7 +4787,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -4712,6 +4811,11 @@ type runMapCaches struct {
 	// large runs-list page is never slowed for the rare row that carries outputs
 	// (H2 scopes the vault-source unmasking concern to the run-detail API).
 	detail bool
+	// freezes are the freezes in force, read once per render (2.5.9 FO-13, the
+	// review of FO1, finding 9): a queued run a freeze stops says so whatever
+	// reason it stored.
+	freezes     calendar.FreezesNow
+	freezesRead bool
 	// injectResolver is the lazily-built, Vault-wired resolver used to recover a
 	// run's injected secret values for output masking (H2). Built at most once per
 	// request; injectResolverBuilt guards the (possibly nil) result.
@@ -4835,14 +4939,28 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		stored, statusReason = "", nil
 	}
 	localWhy := ""
-	if stored == "" && rr.status == "queued" {
+	// A freeze that came into force stops a queued run until the freeze tick
+	// ends it (2.5.9 FO-13): it outranks a stored reason, which was true of
+	// the run before the freeze.
+	if rr.status == "queued" {
+		if !caches.freezesRead {
+			caches.freezes, _ = execspec.FreezesNowForClaim(context.Background(), s.db)
+			caches.freezesRead = true
+		}
+		if frozen, why, _ := execspec.RunFrozen(context.Background(), s.db, rr.id, caches.freezes); frozen {
+			localWhy = "Waiting: " + why
+			statusReason = localWhy
+		}
+	}
+	if localWhy == "" && stored == "" && rr.status == "queued" {
 		// The three causes 2.3.0 added, which the older branches below would
 		// misname ("no online runner in …" for a server that is merely turned
 		// off, the run type for the key rule) or not see at all (a row still
 		// frozen onto the SSH executor).
 		switch why, _ := execspec.UnclaimableReason(context.Background(), s.db, rr.id); why {
 		case execspec.ReasonLocalRunnerOff, execspec.ReasonKeyNeedsAgent, execspec.ReasonQueuedForSSHExecutor,
-			execspec.ReasonCertificatesOff, execspec.ReasonNoCertificateRunner:
+			execspec.ReasonCertificatesOff, execspec.ReasonNoCertificateRunner,
+			execspec.ReasonFrozenInstallation, execspec.ReasonFrozenCalendar: // 2.5.9 FO-13
 			localWhy = "Waiting: " + why
 			statusReason = localWhy
 		}
@@ -4936,6 +5054,11 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	// which keeps the run rows' byte-identity goldens still.
 	if rr.setupAction.Valid {
 		out["setupAction"] = rr.setupAction.String
+	}
+	// 2.5.9 FO-6: started during a freeze, by whom, why, and which; absent on
+	// every other run (so the run rows' goldens and answers stand).
+	if o, ok := scheduler.ParseFreezeOverride(rr.freezeOverride.String); ok {
+		out["freezeOverride"] = o
 	}
 	return out
 }

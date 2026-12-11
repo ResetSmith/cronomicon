@@ -12,6 +12,7 @@ entity_code = 00000001
 env_json = {"JOB_LEVEL":"1"}
 executor = runner
 exit_code = <NULL>
+freeze_override = <NULL>
 id = <id>
 injection_audited = false
 injects_secret = false

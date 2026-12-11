@@ -13,6 +13,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/auth"
+	"github.com/ResetSmith/cronomicon/internal/calendar"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/hostkeys"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
@@ -99,6 +100,16 @@ type setupRunBody struct {
 	PrincipalsFiles bool   `json:"principalsFiles"`
 	// RetireKeys are the stored keys Retire removes, by label (question 255).
 	RetireKeys []string `json:"retireKeys"`
+	// FreezeOverride (2.5.9 FO-3, FO-4): start the run through the freeze in
+	// force, with a reason (configureApp and Manage freezes from one grant).
+	FreezeOverride *freezeOverrideIn `json:"freezeOverride"`
+}
+
+// setupActionWords are the setup actions as the screens say them, for the
+// override's record and alert.
+var setupActionWords = map[string]string{
+	sshsetup.ActionPrepare: "Prepare hosts", sshsetup.ActionPrepareNew: "Prepare new hosts", sshsetup.ActionRetire: "Retire the static key",
+	sshsetup.ActionBreakGlass: "the break-glass key", sshsetup.ActionPublishNext: "Publish the next CA",
 }
 
 func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +123,14 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(sshsetup.Actions, in.Action) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "action is one of "+strings.Join(sshsetup.Actions, ", "))
 		return
+	}
+	overrideReason := ""
+	if in.FreezeOverride != nil {
+		var msg string
+		if overrideReason, msg = freezeOverrideReason(in.FreezeOverride); msg != "" {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", msg)
+			return
+		}
 	}
 	scopeID := r.PathValue("scopeId")
 	var name, owner, sshAuth string
@@ -429,9 +448,27 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// FO-2 for a setup run: configureApp and Manage freezes from one grant,
+	// on the scope's agency (every agency for the installation freeze); read
+	// before the gate so the 403 names the freeze the caller lacks.
+	overrideSt := overrideStart{perm: auth.PermConfigureApp, agency: owner, setup: true}
+	overriding := false
+	var judged []calendar.FreezeInForce
+	if overrideReason != "" {
+		if fs := s.freezesFor(ctx, owner); len(fs) > 0 {
+			views, all := freezeViews(id, fs, overrideSt, true)
+			if !all {
+				failOverrideNotAllowed(w, views)
+				return
+			}
+			overriding, judged = true, fs
+		}
+	}
 	// The gate, with the scope's agency (a freeze stops it).
+	var overrode []calendar.FreezeInForce
 	if g := scheduler.Evaluate(ctx, s.db, s.log, scheduler.GateRequest{
 		Origin: scheduler.OriginSetup, Source: "cronomicon", OwnerKind: "job", Name: scheduler.SetupJobName(in.Action), Agency: owner,
+		OverrideFreeze: overriding,
 	}, s.appLocation()); !g.Allowed {
 		// The job route's codes (2.5.9's question 265): one code per refusal
 		// for every screen and client. The setup origin's pause finds nothing
@@ -441,13 +478,31 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		// review).
 		switch g.Gate {
 		case "calendar":
-			httpx.Fail(w, http.StatusConflict, "suppressed_by_calendar", g.Reason)
+			// FO-4: the freezes in force, and whether this caller may start
+			// the setup run through them.
+			views, all := freezeViews(id, g.Freezes, overrideSt, true)
+			failFrozen(w, g.Reason, views, all, "")
 		case "cap":
 			httpx.Fail(w, http.StatusConflict, "concurrency_cap", capMessage(g.CapAgency))
 		default:
 			httpx.Fail(w, http.StatusConflict, "run_refused", g.Reason)
 		}
 		return
+	} else if overriding {
+		// As the job route (the review of FO1, finding 1).
+		overrode = g.Overrode
+		if g.FreezesUnread {
+			overrode = judged
+		}
+		if !scheduler.FreezesCovered(judged, overrode) {
+			views, all := freezeViews(id, overrode, overrideSt, true)
+			failFrozen(w, "a freeze came into force as the setup run was started: start it again", views, all, "")
+			return
+		}
+	}
+	var freezeOverride scheduler.FreezeOverride
+	if len(overrode) > 0 {
+		freezeOverride = newFreezeOverride(ctx, id, overrideReason, owner, overrode)
 	}
 
 	traceID, err := scheduler.EnqueueRowWithID(ctx, s.db, scheduler.RunRow{
@@ -455,6 +510,7 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 			JobName: scheduler.SetupJobName(in.Action), JobSource: "cronomicon", RunType: "ansible", Scope: name,
 			TriggeredBy: id.Email, TriggerKind: "manual", OverrideJSON: string(ov),
 			SSHUser: in.Login, SSHCredential: sshCred, AgenciesJSON: agenciesJSON,
+			FreezeOverride: overrideJSONOrEmpty(overrode, freezeOverride),
 		},
 		NoDefinition: true, SetupAction: in.Action, BecomeSecret: in.BecomeSecret,
 	})
@@ -485,6 +541,15 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = auditlog.WriteChangeLog(ctx, s.db, owner, id.Email, "Scopes", "setup-run", name, "action="+in.Action+" trace="+traceID)
+	// The override's record is on the run row since the insert; its
+	// change-log row, activity and alert wait for the run to stand (after the
+	// certificates-off self-stop above, FO0).
+	if len(overrode) > 0 {
+		s.announceFreezeOverride(ctx, scheduler.FreezeOverrideNotice{
+			TraceID: traceID, Agency: owner, JobName: scheduler.SetupJobName(in.Action), Scope: name,
+			What: "the setup run " + setupActionWords[in.Action], Override: freezeOverride,
+		})
+	}
 	httpx.JSON(w, http.StatusAccepted, map[string]any{"traceId": traceID, "hosts": limit, "skipped": skipped})
 }
 

@@ -20,11 +20,12 @@ import (
 // calendar gave every agency until calendars became their agency's.
 //
 //	GET /api/v1/settings/freeze  anyone signed in: whether the installation is frozen, and why
-//	PUT /api/v1/settings/freeze  a global administrator: {on, reason, from?, until?}; a reason is required to
+//	PUT /api/v1/settings/freeze  Manage freezes on every agency (2.5.9 FO-11; a global administrator's
+//	                             configureApp until then): {on, reason, from?, until?}; a reason is required to
 //	                             turn it on; from and until (2.5.2 FZ-1) bound it, each optional
 func (s *Server) mountFreeze(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/settings/freeze", s.auth.RequireSession(http.HandlerFunc(s.getFreeze)))
-	mux.Handle("PUT /api/v1/settings/freeze", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.putFreeze)))
+	mux.Handle("PUT /api/v1/settings/freeze", s.requireGlobal(auth.PermManageFreezes)(http.HandlerFunc(s.putFreeze)))
 }
 
 // freezeView is the freeze with its state now (2.5.2 FZ-4): off, scheduled,

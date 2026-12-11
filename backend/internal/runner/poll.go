@@ -597,13 +597,15 @@ type ClaimRequest struct {
 // (id, name stamp), the start time, the caps (run type, requires), the runner
 // (agency, binding), the injection and local flags, the local flag and the
 // runner again (an off local runner claims nothing), the runner once per
-// occurrence in the delivery rule, and the installation's cap.
-func claimStatementArgs(runnerID, ts, caps string, injectFlag, localFlag, deliveryIDs int, capMax any) []any {
+// occurrence in the delivery rule, the installation's cap, and the freezes in
+// force (2.5.9 FO-13, execspec.FreezeArgs).
+func claimStatementArgs(runnerID, ts, caps string, injectFlag, localFlag, deliveryIDs int, capMax any, freezes []any) []any {
 	args := []any{runnerID, runnerID, ts, caps, caps, runnerID, runnerID, injectFlag, localFlag, localFlag, runnerID}
 	for range deliveryIDs {
 		args = append(args, runnerID)
 	}
-	return append(args, capMax)
+	args = append(args, capMax)
+	return append(args, freezes...)
 }
 
 // Claimed is the run a Claim moved from queued to running.
@@ -678,8 +680,15 @@ func Claim(ctx context.Context, database *sql.DB, log *slog.Logger, req ClaimReq
 	if err != nil {
 		return nil, err
 	}
+	// 2.5.9 FO-13: the freezes in force now, judged once per claim. A read
+	// that fails admits, logged, as at production.
+	freezes, ferr := execspec.FreezesNowForClaim(ctx, database)
+	if ferr != nil {
+		log.Error("claim: read the freezes in force — claiming as if none", "error", ferr)
+	}
 	err = stmt.QueryRowContext(ctx,
-		claimStatementArgs(runnerID, ts, string(capsJSON), injectFlag, localFlag, execspec.RunnerIDPlaceholders(execspec.DeliveryRuleSQL("runs", "?", !req.Disarmed)), runcap.Max(ctx, database))...,
+		claimStatementArgs(runnerID, ts, string(capsJSON), injectFlag, localFlag, execspec.RunnerIDPlaceholders(execspec.DeliveryRuleSQL("runs", "?", !req.Disarmed)), runcap.Max(ctx, database),
+			execspec.FreezeArgs(freezes))...,
 	).Scan(&traceID, &jobName, &runType, &scope)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -856,6 +865,10 @@ func claimSQLText(disarmed bool) string {
 			  -- agency's against its own; waiting runs are not counted here, so an
 			  -- agent that comes back takes its backlog a slot at a time.
 			  ` + runcap.ClaimSQL + `
+			  -- 2.5.9 FO-13: no freeze in force stops it (a workflow's step, and
+			  -- a run started through the very freezes in force, excepted). Binds
+			  -- execspec.FreezeArgs.
+			  AND ` + execspec.FreezeRuleSQL("runs") + `
 			-- QP: highest priority first, then oldest. The index
 			-- idx_runs_claimable is cut (status, executor, priority DESC,
 			-- created_at ASC) to match this mixed-direction sort exactly; a

@@ -3,12 +3,15 @@ package execspec
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/calendar"
 )
 
 // The rules a runner's claim applies are written three times: the claim query
@@ -635,3 +638,86 @@ func RequirementCountsSQL(expr string) string {
 
 // RequirementCounts is RequirementCountsSQL in Go.
 func RequirementCounts(tok string) bool { return !slices.Contains(RetiredRequirementTokens, tok) }
+
+// FreezeRuleSQL (2.5.9 FO-13): no freeze in force stops the run aliased r
+// from being taken. A freeze is judged at production only until 2.5.9; a run
+// already queued when one came into force was taken by the next runner. Since
+// then the claim, its two mirrors and the scheduler's freeze tick (which ends
+// such a run, skipped) read this one rule. Exempt: a step of a workflow run
+// already running (question 267: it finishes), and a run started through a
+// freeze (it carries runs.freeze_override): once a person has started a run
+// during a freeze it goes ahead, whatever happens while it waits for a
+// runner: midnight, the freeze lifted or saved again, another freeze (the
+// owner, 2026-12-10, replacing "a freeze that comes into force after the
+// override stops it"). The run's agency is its stamped owner
+// (runs.owner_agency).
+//
+// Binds two values, FreezeArgs's, in order: 1 when the installation freeze is
+// in effect, and the JSON list of every agency's freeze calendars holding
+// today ([{"a": agency id, "u": uid, "d": day}]; only "a" is read). Values,
+// never text: the claim's statement is prepared once.
+func FreezeRuleSQL(r string) string {
+	return `(` + r + `.workflow_run_id IS NOT NULL OR COALESCE(` + r + `.freeze_override, '') <> '' OR (
+	    ? = 0
+	    AND NOT EXISTS (SELECT 1 FROM json_each(?) fzc
+	                     WHERE json_extract(fzc.value, '$.a') = COALESCE(` + r + `.owner_agency, 'global'))))`
+}
+
+// FreezeArgs are FreezeRuleSQL's values for the freezes in force.
+func FreezeArgs(f calendar.FreezesNow) []any {
+	on := 0
+	if f.Installation != nil {
+		on = 1
+	}
+	type cal struct {
+		A string `json:"a"`
+		U string `json:"u"`
+		D string `json:"d"`
+	}
+	cals := make([]cal, 0, len(f.Calendars))
+	for _, c := range f.Calendars {
+		cals = append(cals, cal{A: c.AgencyID, U: c.UID, D: c.Day})
+	}
+	b, _ := json.Marshal(cals)
+	return []any{on, string(b)}
+}
+
+// FreezesNowForClaim is the freezes in force now, as the claim, its mirrors
+// and the tick judge them. A read that fails is none, logged by the caller
+// (fail-open, as at production, FO-13): a freeze the process cannot read
+// must not stop every run.
+func FreezesNowForClaim(ctx context.Context, database *sql.DB) (calendar.FreezesNow, error) {
+	return calendar.ReadFreezesNow(ctx, database, time.Now(), nil)
+}
+
+// Reasons a run a freeze stops waits (2.5.9 FO-13), for the run's hint until
+// the freeze tick ends it.
+const (
+	ReasonFrozenInstallation = "the installation freeze came into force before a runner took it: it is not started, and is ended as skipped"
+	ReasonFrozenCalendar     = "a freeze calendar of its agency holds today, and it came into force before a runner took it: it is not started, and is ended as skipped"
+)
+
+// RunFrozen reports whether the freezes in force stop run runID (the rule
+// above, over its row), and which reason says so: the installation's when it
+// is the one not overridden, else the calendar's.
+func RunFrozen(ctx context.Context, database *sql.DB, runID string, f calendar.FreezesNow) (bool, string, error) {
+	if !f.Any() {
+		return false, "", nil
+	}
+	var allowed, instAllowed bool
+	args := append(FreezeArgs(f), runID)
+	none := FreezeArgs(calendar.FreezesNow{Installation: f.Installation})
+	args = append(none, args...)
+	err := database.QueryRowContext(ctx, `SELECT `+FreezeRuleSQL("r")+`, `+FreezeRuleSQL("r")+` FROM runs r WHERE r.id = ?`,
+		args...).Scan(&instAllowed, &allowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil || allowed {
+		return false, "", err
+	}
+	if !instAllowed {
+		return true, ReasonFrozenInstallation, nil
+	}
+	return true, ReasonFrozenCalendar, nil
+}
