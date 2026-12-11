@@ -284,6 +284,14 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 			// Its owner, as the create named it (§0a, question 32; until then
 			// every one was Global's). It has no repository.
 			owner); err != nil {
+			// The name taken since the question above (a sync of the same name
+			// committing between them): the index of 1890 refuses the row, and
+			// the person is told the name is in use, not a server error (the
+			// review of DS2, finding 4).
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				httpx.Fail(w, http.StatusConflict, "conflict", execspec.NamePoolRefusal)
+				return
+			}
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}

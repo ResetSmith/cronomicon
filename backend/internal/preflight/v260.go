@@ -258,20 +258,28 @@ func sourceWord(src string) string {
 	return "the one built in the app"
 }
 
-// nameReferrers lists what refers to a name held in both sources, in the two
-// agencies concerned (every agency's, when the in-app one is the built-in
-// agency's: its pool overlaps them all), and which one each takes today:
-// a workflow step takes its own pin, else the source it names, else its
-// workflow's own source first (workflow.StepSourceOrder); a reaction and a
-// schedule binding the one whose uid they hold. The trigger route refuses
-// the name (409 ambiguous_name).
+// nameReferrers lists what refers to a name held in both sources and which
+// of the two each reference takes today, resolved as the code resolves it:
+//
+//   - A workflow step resolves within its OWN workflow's agency
+//     (workflow.resolveJobDef, loadChildWorkflow): the in-app definition of
+//     that agency, or the Git one of that agency's repository. So only a
+//     workflow of the in-app one's agency or the Git one's refers to the pair
+//     at all. A pinned step takes the uid it holds (another uid: not this
+//     pair); otherwise its jobSource alone, else its workflow's own source
+//     first and the other second, the first that EXISTS. A job step stops at
+//     a binned in-app job and refuses; a sub-workflow step passes over a
+//     binned in-app workflow.
+//   - A reaction takes the uid it holds (another uid: not this pair), else
+//     its onSource.
+//   - A schedule binding takes the schedule whose uid it holds; one with no
+//     uid names the schedule by name only and follows neither
+//     (schedule_binding_ambiguous).
+//   - The trigger route refuses a name that two LIVE definitions of one
+//     agency hold (409 ambiguous_name); a binned one is absent to it, and a
+//     token of an agency sees its own agency's rows.
 func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]string, error) {
 	var out []string
-	agencies := []any{c.AppAgencyID, c.GitAgencyID}
-	inAgencies := `IN (?, ?)`
-	if c.AppAgencyID == "global" {
-		inAgencies, agencies = `IS NOT NULL`, nil
-	}
 	whose := func(uid string) string {
 		switch uid {
 		case c.AppUID:
@@ -281,27 +289,60 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 		}
 		return ""
 	}
+	// What a step of a workflow of `agency` and `wfSource` takes.
+	takes := func(agency, wfSource, pinned, jobSource string) string {
+		if pinned != "" {
+			w := whose(pinned)
+			if w == sourceWord("cronomicon") && c.AppBinned {
+				// A pinned step finds the binned row and refuses, a job's and a
+				// sub-workflow's alike.
+				return "refuses (pinned to the one built in the app, which is in the recycle bin)"
+			}
+			return w
+		}
+		has := map[string]bool{
+			"cronomicon": c.AppAgencyID == agency && !(c.Kind == "workflow" && c.AppBinned),
+			"git":        c.GitAgencyID == agency,
+		}
+		order := []string{wfSource, map[string]string{"git": "cronomicon", "cronomicon": "git"}[wfSource]}
+		if jobSource != "" {
+			order = []string{jobSource}
+		}
+		for _, src := range order {
+			if !has[src] {
+				continue
+			}
+			if src == "cronomicon" && c.Kind == "job" && c.AppBinned {
+				return "refuses (the one built in the app, which it finds first, is in the recycle bin)"
+			}
+			return "takes " + sourceWord(src)
+		}
+		return ""
+	}
 	switch c.Kind {
 	case "job", "workflow":
 		rows, err := pool.QueryContext(ctx, `
-			SELECT w.name, w.source, w.steps FROM workflows w
-			 WHERE w.deleted_at IS NULL
-			   AND COALESCE(CASE WHEN w.source = 'git'
+			SELECT w.name, w.source, w.steps,
+			       COALESCE(CASE WHEN w.source = 'git'
 			         THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(w.repo_id, 'global'))
-			         ELSE w.owner_agency END, 'global') `+inAgencies+`
-			 ORDER BY w.name, w.source`, agencies...)
+			         ELSE NULLIF(w.owner_agency, '') END, 'global') AS agency
+			  FROM workflows w
+			 WHERE w.deleted_at IS NULL
+			 ORDER BY w.name, w.source`)
 		if err != nil {
 			return nil, err
 		}
-		type wf struct{ name, source, steps string }
+		type wf struct{ name, source, steps, agency string }
 		var wfs []wf
 		for rows.Next() {
 			var w wf
-			if err := rows.Scan(&w.name, &w.source, &w.steps); err != nil {
+			if err := rows.Scan(&w.name, &w.source, &w.steps, &w.agency); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			wfs = append(wfs, w)
+			if w.agency == c.AppAgencyID || w.agency == c.GitAgencyID {
+				wfs = append(wfs, w)
+			}
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -313,38 +354,25 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 				continue
 			}
 			walkSteps(steps, func(st refStep) {
-				var takes string
+				var t string
 				switch {
 				case c.Kind == "job" && st.Type != "workflow" && st.Name == c.Name && st.Workflow == "":
-					switch {
-					case st.JobUID != "":
-						takes = whose(st.JobUID)
-						if takes == "" {
-							return
-						}
-					case st.JobSource != "":
-						takes = sourceWord(st.JobSource)
-					default:
-						takes = sourceWord(w.source)
-					}
+					t = takes(w.agency, w.source, st.JobUID, st.JobSource)
 				case c.Kind == "workflow" && st.Type == "workflow" && st.Workflow == c.Name:
-					if st.WorkflowUID != "" {
-						takes = whose(st.WorkflowUID)
-						if takes == "" {
-							return
-						}
-					} else {
-						takes = sourceWord(w.source)
-					}
-				default:
+					t = takes(w.agency, w.source, st.WorkflowUID, "")
+				}
+				if t == "" {
 					return
 				}
-				out = append(out, fmt.Sprintf("a step of the %s workflow %s takes %s",
-					map[string]string{"git": "Git", "cronomicon": "in-app"}[w.source], w.name, takes))
+				if !strings.HasPrefix(t, "refuses") && !strings.HasPrefix(t, "takes") {
+					t = "takes " + t
+				}
+				out = append(out, fmt.Sprintf("a step of the %s workflow %s %s",
+					map[string]string{"git": "Git", "cronomicon": "in-app"}[w.source], w.name, t))
 			})
 		}
 		rrows, err := pool.QueryContext(ctx, `
-			SELECT r.owner_kind, r.owner_name, r.name, COALESCE(r.on_uid, ''), COALESCE(r.on_source, 'git')
+			SELECT r.owner_kind, r.owner_name, r.name, COALESCE(r.on_uid, ''), COALESCE(NULLIF(r.on_source, ''), 'git')
 			  FROM reactions r WHERE r.on_kind = ? AND r.on_name = ? ORDER BY r.owner_name, r.name`, c.Kind, c.Name)
 		if err != nil {
 			return nil, err
@@ -355,22 +383,36 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 				rrows.Close()
 				return nil, err
 			}
-			takes := whose(onUID)
-			if takes == "" {
-				takes = sourceWord(onSource)
+			listens := sourceWord(onSource)
+			if onUID != "" {
+				if listens = whose(onUID); listens == "" {
+					continue // another agency's definition of the name: not this pair
+				}
 			}
-			out = append(out, fmt.Sprintf("the reaction %s of the %s %s listens to %s", name, ownerKind, ownerName, takes))
+			out = append(out, fmt.Sprintf("the reaction %s of the %s %s listens to %s", name, ownerKind, ownerName, listens))
 		}
 		rrows.Close()
 		if err := rrows.Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, "the trigger route (POST /trigger/"+c.Kind+"s/"+c.Name+") refuses the name (409 ambiguous_name)")
+		if !c.AppBinned && c.AppAgencyID == c.GitAgencyID {
+			out = append(out, "the trigger route (POST /trigger/"+c.Kind+"s/"+c.Name+") refuses the name (409 ambiguous_name)")
+		}
 	case "schedule":
 		rows, err := pool.QueryContext(ctx, `
 			SELECT ds.owner_kind, ds.owner_name, COALESCE(ds.schedule_uid, '') FROM definition_schedules ds
-			 WHERE ds.source_ref = ? AND ds.schedule_uid IN (?, ?)
-			 ORDER BY ds.owner_kind, ds.owner_name`, c.Name, c.AppUID, c.GitUID)
+			 WHERE ds.source_ref = ?
+			   AND (ds.schedule_uid IN (?, ?)
+			        OR (ds.schedule_uid IS NULL AND COALESCE(
+			              (SELECT COALESCE(CASE WHEN j.source = 'git' AND j.repo_id IS NOT NULL
+			                       THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = j.repo_id)
+			                       ELSE NULLIF(j.owner_agency, '') END, 'global')
+			                 FROM jobs j WHERE ds.owner_kind = 'job' AND j.uid = ds.owner_uid),
+			              (SELECT COALESCE(CASE WHEN w.source = 'git'
+			                       THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(w.repo_id, 'global'))
+			                       ELSE NULLIF(w.owner_agency, '') END, 'global')
+			                 FROM workflows w WHERE ds.owner_kind = 'workflow' AND w.uid = ds.owner_uid)) = ?))
+			 ORDER BY ds.owner_kind, ds.owner_name`, c.Name, c.AppUID, c.GitUID, c.AppAgencyID)
 		if err != nil {
 			return nil, err
 		}
@@ -379,6 +421,10 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 			if err := rows.Scan(&kind, &name, &uid); err != nil {
 				rows.Close()
 				return nil, err
+			}
+			if uid == "" {
+				out = append(out, fmt.Sprintf("the %s %s names it by name only, tied to neither (it follows neither)", kind, name))
+				continue
 			}
 			out = append(out, fmt.Sprintf("the %s %s follows %s", kind, name, whose(uid)))
 		}

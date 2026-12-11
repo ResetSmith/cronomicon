@@ -5,7 +5,8 @@
 -- redundant. A schedule in the recycle bin is a row and holds its name
 -- (question 274): the index is not partial.
 --
--- It cannot fail here: the start refuses a database that holds a name in both
--- sources before any migration runs (db.refuseNameCollisions, DS-6), and the
+-- It does not fail here: the start refuses a database that holds a name in
+-- both sources before any migration runs (db.refuseNameCollisions, DS-6, which
+-- reads an empty owner as the built-in agency's, as 1460 rewrites it), and the
 -- database is left as it was.
 CREATE UNIQUE INDEX ux_schedules_owner_name ON schedules (owner_agency, name);

@@ -137,14 +137,16 @@ func TestThe260SectionListsTheNamesHeldTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't')`,
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't'), ('ag-tax', 'TAX', 't')`,
 		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('r-fin', 'ag-fin', 'https://git/fin', 'main')`,
 		`INSERT INTO jobs (uid, name, source, run_type, command, synced_at, owner_agency, repo_id, deleted_at) VALUES
 		   ('ja', 'backup', 'cronomicon', 'bash', 'true', 't', 'ag-fin', NULL, 't'),
 		   ('jg', 'backup', 'git', 'bash', 'true', 't', 'global', 'r-fin', NULL)`,
 		`INSERT INTO workflows (uid, name, source, steps, synced_at, owner_agency, repo_id) VALUES
 		   ('wg', 'nightly-git', 'git', '[{"type":"job","name":"backup"}]', 't', 'ag-fin', 'r-fin'),
-		   ('wa', 'nightly-app', 'cronomicon', '[{"type":"parallel","jobs":[{"type":"job","name":"backup","jobUid":"ja"}]}]', 't', 'ag-fin', NULL)`,
+		   ('wa', 'nightly-app', 'cronomicon', '[{"type":"parallel","jobs":[{"type":"job","name":"backup","jobUid":"ja"}]}]', 't', 'ag-fin', NULL),
+		   ('wu', 'unpinned-app', 'cronomicon', '[{"type":"job","name":"backup"}]', 't', 'ag-fin', NULL),
+		   ('wt', 'tax-flow', 'cronomicon', '[{"type":"job","name":"backup"}]', 't', 'ag-tax', NULL)`,
 		`INSERT INTO reactions (owner_source, owner_kind, owner_name, name, on_source, on_kind, on_name, on_outcome, position, on_uid)
 		   VALUES ('cronomicon', 'job', 'other', 'after-backup', 'git', 'job', 'backup', 'success', 0, 'jg')`,
 		`INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency, repo_id) VALUES
@@ -167,14 +169,72 @@ func TestThe260SectionListsTheNamesHeldTwice(t *testing.T) {
 		"2.6.0 will REFUSE TO START", "file of a repository (2)",
 		"the job backup: in the app FIN, in the recycle bin; in Git FIN",
 		"a step of the Git workflow nightly-git takes the Git one",
-		"a step of the in-app workflow nightly-app takes the one built in the app",
+		// Pinned to the binned in-app job, or finding it first: the step refuses.
+		"a step of the in-app workflow nightly-app refuses (pinned to the one built in the app, which is in the recycle bin)",
+		"a step of the in-app workflow unpinned-app refuses (the one built in the app, which it finds first, is in the recycle bin)",
 		"the reaction after-backup of the job other listens to the Git one",
-		"the trigger route (POST /trigger/jobs/backup) refuses the name",
 		"the schedule yearly: in the app FIN; in Git FIN",
 		"the job backup follows the Git one",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the section does not say %q:\n%s", want, out)
 		}
+	}
+	// TAX's workflow resolves within TAX: this pair is nothing to it. And the
+	// trigger route takes the Git one, the in-app one being binned.
+	for _, not := range []string{"tax-flow", "trigger route"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the section says %q:\n%s", not, out)
+		}
+	}
+}
+
+// The review of DS2, finding 2: the built-in agency's in-app job against an
+// agency's file is resolved as the engine resolves it, within the step's
+// workflow's agency: an in-app workflow of FIN finds no in-app job of FIN's
+// and takes the Git one, and the trigger route (a token of FIN's sees FIN's
+// rows) is not said to refuse. A live pair of one agency is: it refuses.
+func TestThe260SectionResolvesAsTheEngineDoes(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "pf260engine.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.MigrateTo(pool, 1870); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('r-fin', 'ag-fin', 'https://git/fin', 'main')`,
+		`INSERT INTO jobs (uid, name, source, run_type, command, synced_at, owner_agency, repo_id) VALUES
+		   ('jc', 'sweep', 'cronomicon', 'bash', 'true', 't', 'global', NULL),
+		   ('jg', 'sweep', 'git', 'bash', 'true', 't', 'global', 'r-fin'),
+		   ('ja2', 'live', 'cronomicon', 'bash', 'true', 't', 'ag-fin', NULL),
+		   ('jg2', 'live', 'git', 'bash', 'true', 't', 'global', 'r-fin')`,
+		`INSERT INTO workflows (uid, name, source, steps, synced_at, owner_agency, repo_id) VALUES
+		   ('wf', 'fin-flow', 'cronomicon', '[{"type":"job","name":"sweep"},{"type":"job","name":"live"}]', 't', 'ag-fin', NULL)`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	rep, err := Build260(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	rep.Write(&b)
+	out := b.String()
+	sweep := out[strings.Index(out, "the job sweep:"):]
+	if i := strings.Index(sweep[1:], "    the job "); i > 0 {
+		sweep = sweep[:i+1]
+	}
+	if !strings.Contains(sweep, "a step of the in-app workflow fin-flow takes the Git one") || strings.Contains(sweep, "trigger route") {
+		t.Errorf("the built-in agency's job against FIN's file:\n%s", sweep)
+	}
+	live := out[strings.Index(out, "the job live:"):]
+	if !strings.Contains(live, "a step of the in-app workflow fin-flow takes the one built in the app") ||
+		!strings.Contains(live, "the trigger route (POST /trigger/jobs/live) refuses the name") {
+		t.Errorf("a live pair of one agency:\n%s", live)
 	}
 }

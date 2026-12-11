@@ -175,6 +175,8 @@ name one, which 2.6.0 removes. Read-only; safe to run against a live database.`)
 		fmt.Println("Cronomicon 2.6.0 — this database is already past the 2.6.0 upgrade (one name, one definition; bastions removed).")
 	case schema < preflight.MinSchema260:
 		fmt.Println("Cronomicon 2.6.0 — not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
+		fmt.Println("Note: started on this database, 2.6.0 first brings it to 2.5.9's schema (1870), then checks that no agency holds a")
+		fmt.Println("name both in the app and in a repository, and stops there if one does (start 2.5.9 on it then to resolve it).")
 	default:
 		rep260, err := preflight.Build260(ctx, pool)
 		if err != nil {

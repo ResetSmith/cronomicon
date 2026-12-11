@@ -119,3 +119,49 @@ func TestTheNameGuardOnAnOlderDatabase(t *testing.T) {
 		t.Fatalf("schema %d, want %d", v, lastSchema259)
 	}
 }
+
+// The review of DS2, finding 1: at a schema before 1460 an owner may be empty,
+// which 1460 rewrites to the built-in agency's AFTER the guard has asked. The
+// guard reads it so: a Git schedule with an empty owner and an in-app one of
+// the built-in agency's are one name twice (or 1890's index would fail
+// mid-upgrade), and so are an in-app workflow with an empty owner and an
+// agency's file (the built-in agency's in-app pool overlaps every agency's).
+func TestTheNameGuardReadsAnEmptyOwnerAsTheBuiltInAgencys(t *testing.T) {
+	pool, err := Open(filepath.Join(t.TempDir(), "empty.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := MigrateTo(pool, 1450); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-a', 'Alpha', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('r-a', 'ag-a', 'https://git/a', 'main')`,
+		`INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency) VALUES
+		   ('sa', 'nightly', 'cronomicon', '0 2 * * *', 'h', 'global'), ('sg', 'nightly', 'git', '0 3 * * *', 'h', '')`,
+		`INSERT INTO workflows (uid, name, source, steps, synced_at, owner_agency, repo_id) VALUES
+		   ('wa', 'flow', 'cronomicon', '[]', 't', '', NULL), ('wg', 'flow', 'git', '[]', 't', 'ag-a', 'r-a')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	found, err := NameCollisions(t.Context(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range found {
+		got = append(got, c.Kind+":"+c.Name)
+	}
+	if strings.Join(got, " ") != "schedule:nightly workflow:flow" {
+		t.Fatalf("collisions = %v, want the schedule and the workflow", got)
+	}
+	if err := Migrate(pool); !errors.Is(err, ErrNameCollisions) {
+		t.Fatalf("Migrate = %v, want the refusal", err)
+	}
+	if v, dirty, _ := Status(pool); v != 1450 || dirty {
+		t.Errorf("schema %d dirty %v after the refusal, want 1450 as it was", v, dirty)
+	}
+}

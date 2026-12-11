@@ -912,6 +912,17 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 	if !ok {
 		return
 	}
+	// The name, asked again INSIDE the write transaction, which holds the
+	// write lock from BEGIN (_txlock=immediate): a sync, or another save,
+	// cannot take the name between the question asked above and this write
+	// (2.6.0, the review of DS2, finding 3).
+	if conflict, cerr := execspec.NamePoolConflict(r.Context(), tx, "jobs", "cronomicon", in.Name, owner, uid); cerr != nil {
+		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	} else if conflict {
+		httpx.Fail(w, http.StatusConflict, "conflict", execspec.NamePoolRefusal)
+		return
+	}
 
 	// Upsert the cronomicon job row (source='cronomicon'); denormalized executable fields
 	// come from the script so the scheduler/execspec/serializers read jobs.* unchanged.

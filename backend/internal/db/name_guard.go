@@ -71,15 +71,19 @@ func NameCollisions(ctx context.Context, pool *sql.DB) ([]NameCollision, error) 
 		return nil, nil
 	}
 	agencyName := `COALESCE((SELECT a.name FROM agencies a WHERE a.id = %s), %s)`
+	// An empty owner is the built-in agency's, as execspec.NameConflicts and
+	// migration 1460 (which rewrites it, AFTER this asks) read it (the review
+	// of DS2, finding 1: at 1400 to 1450 an empty owner passed the guard and
+	// then failed 1890's index, or left a conflict the code refuses).
 	jobOwner := func(alias string) string {
-		return `COALESCE(CASE WHEN ` + alias + `.source = 'git' AND ` + alias + `.repo_id IS NOT NULL
+		return `COALESCE(NULLIF(CASE WHEN ` + alias + `.source = 'git' AND ` + alias + `.repo_id IS NOT NULL
 		   THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = ` + alias + `.repo_id)
-		   ELSE ` + alias + `.owner_agency END, 'global')`
+		   ELSE ` + alias + `.owner_agency END, ''), 'global')`
 	}
 	wfOwner := func(alias string) string {
-		return `COALESCE(CASE WHEN ` + alias + `.source = 'git'
+		return `COALESCE(NULLIF(CASE WHEN ` + alias + `.source = 'git'
 		   THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(` + alias + `.repo_id, 'global'))
-		   ELSE ` + alias + `.owner_agency END, 'global')`
+		   ELSE ` + alias + `.owner_agency END, ''), 'global')`
 	}
 	pairs := func(kind, table string, owner func(string) string, overlap bool) string {
 		cond := `aown = gown`
@@ -95,7 +99,7 @@ func NameCollisions(ctx context.Context, pool *sql.DB) ([]NameCollision, error) 
 	}
 	query := pairs("job", "jobs", jobOwner, true) + `
 		UNION ALL ` + pairs("workflow", "workflows", wfOwner, true) + `
-		UNION ALL ` + pairs("schedule", "schedules", func(alias string) string { return alias + `.owner_agency` }, false) + `
+		UNION ALL ` + pairs("schedule", "schedules", func(alias string) string { return `COALESCE(NULLIF(` + alias + `.owner_agency, ''), 'global')` }, false) + `
 		ORDER BY 1, 2, 5`
 	rows, err := pool.QueryContext(ctx, query)
 	if err != nil {

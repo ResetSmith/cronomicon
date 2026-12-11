@@ -671,9 +671,11 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	// question 274) is not synced. It is that file's problem, in the
 	// repository's problems list, and no more: it does not mark the sync
 	// partial (allErrs) and switches no prune off, as a held scope name does
-	// not (upsertScopes). Asked before the transaction, on the pool: the
-	// composers ask the same rule (execspec.NamePoolConflict), and the
-	// schedules' index (1890) holds the rule for a schedule whatever the race.
+	// not (upsertScopes). A schedule is asked here, before the transaction,
+	// because the jobs' scheduleRefs are judged against what is left; the
+	// schedules' index (1890) holds the rule whatever a race does (the sync
+	// fails that cycle and the next asks again). Jobs and workflows are asked
+	// inside the transaction (below).
 	heldByApp := func(kind, file, name string) {
 		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
 			"the %s name %q is held by a %s built in the app (one in the recycle bin holds its name too): this file was not "+
@@ -966,26 +968,6 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			res.Errors = append(res.Errors, ve)
 		}
 	}
-	// A job file whose name the app holds (DS-3; heldByApp above). After jobsOK
-	// is settled: it switches no prune off.
-	{
-		free := goodJobs[:0:0]
-		for _, j := range goodJobs {
-			held, herr := execspec.NamePoolConflict(ctx, s.db, "jobs", "git", j.Metadata.Name, s.agency(), "")
-			if herr != nil {
-				allErrs = append(allErrs, "check the jobs' names: "+herr.Error())
-				jobsOK = false
-				free = append(free, j)
-				continue
-			}
-			if held {
-				heldByApp("job", j.SourcePath, j.Metadata.Name)
-				continue
-			}
-			free = append(free, j)
-		}
-		goodJobs = free
-	}
 
 	// Same dangling-scheduleRef guard for workflows.
 	goodWfs := make([]WorkflowYAML, 0, len(wfs))
@@ -1006,26 +988,6 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 	if len(goodWfs) != len(wfs) {
 		wfsOK = false
-	}
-	// A workflow file whose name the app holds (DS-3; heldByApp above). After
-	// wfsOK is settled: it switches no prune off.
-	{
-		free := goodWfs[:0:0]
-		for _, wf := range goodWfs {
-			held, herr := execspec.WorkflowNamePoolConflict(ctx, s.db, "git", wf.Metadata.Name, s.agency(), "")
-			if herr != nil {
-				allErrs = append(allErrs, "check the workflows' names: "+herr.Error())
-				wfsOK = false
-				free = append(free, wf)
-				continue
-			}
-			if held {
-				heldByApp("workflow", wf.SourcePath, wf.Metadata.Name)
-				continue
-			}
-			free = append(free, wf)
-		}
-		goodWfs = free
 	}
 
 	tx, txErr := s.db.BeginTx(ctx, nil)
@@ -1054,6 +1016,46 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		} else {
 			res.SchedulesSynced = len(resolvedScheds)
 		}
+	}
+
+	// A job or workflow file whose name the app holds (DS-3; heldByApp above),
+	// asked INSIDE the transaction: it holds the write lock from BEGIN
+	// (_txlock=immediate), and the composers ask in theirs, so a name cannot
+	// be taken by both between the question and the write (the review of DS2,
+	// finding 3). After jobsOK and wfsOK are settled: it switches no prune off.
+	if dbErr == nil {
+		free := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			held, herr := execspec.NamePoolConflict(ctx, tx, "jobs", "git", j.Metadata.Name, s.agency(), "")
+			if herr != nil {
+				allErrs = append(allErrs, "check the jobs' names: "+herr.Error())
+				dbErr = herr
+				break
+			}
+			if held {
+				heldByApp("job", j.SourcePath, j.Metadata.Name)
+				continue
+			}
+			free = append(free, j)
+		}
+		goodJobs = free
+	}
+	if dbErr == nil {
+		free := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			held, herr := execspec.WorkflowNamePoolConflict(ctx, tx, "git", wf.Metadata.Name, s.agency(), "")
+			if herr != nil {
+				allErrs = append(allErrs, "check the workflows' names: "+herr.Error())
+				dbErr = herr
+				break
+			}
+			if held {
+				heldByApp("workflow", wf.SourcePath, wf.Metadata.Name)
+				continue
+			}
+			free = append(free, wf)
+		}
+		goodWfs = free
 	}
 
 	if dbErr == nil {

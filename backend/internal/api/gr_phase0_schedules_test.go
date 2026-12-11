@@ -115,14 +115,69 @@ func (a *grSchedAPI) gitScheduleWithJob(schedule, cron, job string) {
 	        VALUES('git', 'job', ?, ?, ?, 0, ?, ?, ?)`, job, schedule, cron, schedule, "j-"+job, "s-git-"+schedule)
 }
 
-// TestGR1_AnInAppScheduleLeavesGitsScheduleOfThatNameAlone and
-// TestGR1_AnUnusedInAppScheduleIsNotHeldByGitsUsers stood here (present
-// defects 12 and 15: an in-app schedule counted, edited and deleted Git's
-// schedule's users by the name they shared). From 2.6.0 an agency cannot hold
-// a schedule name in both sources (DS-3; the index of 1890, TestDS2_…), so
-// their premise cannot arise. What they guarded, a schedule's users found by
-// uid and not by name, is held by TestGR1_ARestoredSchedulesBindingsAreBindings
-// and gitlab's TestAnInAppDefinitionFollowsItsGitSchedule.
+// An in-app schedule has nothing to do with the definitions bound to a Git
+// schedule of the same name.
+//
+// Until Phase R1 (present defects 12 and 15; H12 of the plan) it did: it
+// counted Git's schedule's job as its user, refused to be deleted because of
+// it, rewrote that job's timing when it was edited, and removed that job's
+// timing when it was force-deleted. From 2.6.0 one agency cannot hold the name
+// in both sources (DS-3), so the Git `nightly` here is ANOTHER agency's, where
+// a name in both places is still legal (the review of DS2: the test was first
+// retired, and its guarantee still matters across agencies).
+func TestGR1_AnInAppScheduleLeavesGitsScheduleOfThatNameAlone(t *testing.T) {
+	a := newGRSchedAPI(t)
+	a.exec(`INSERT OR IGNORE INTO agencies (id, name, created_at) VALUES ('ag-other', 'Other', 't')`)
+	a.exec(`INSERT OR IGNORE INTO git_repos (id, agency_id, url, branch) VALUES ('repo-other', 'ag-other', 'https://git.example/other', 'main')`)
+	a.exec(`INSERT INTO schedules(uid, name, source, cron, content_hash, synced_at, repo_id, owner_agency) VALUES('s-git-nightly', 'nightly', 'git', '0 0 1 * * *', 'h', 't', 'repo-other', 'ag-other')`)
+	a.exec(`INSERT INTO jobs(uid, name, source, run_type, command, synced_at, repo_id) VALUES('j-git-job', 'git-job', 'git', 'bash', 'echo hi', 't', 'repo-other')`)
+	a.exec(`INSERT INTO definition_schedules(owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, schedule_uid)
+	        VALUES('git', 'job', 'git-job', 'nightly', '0 0 1 * * *', 0, 'nightly', 'j-git-job', 's-git-nightly')`)
+	a.must(http.MethodPost, "/api/v1/schedule-defs", map[string]any{"name": "nightly", "cron": "0 0 3 * * *"}, http.StatusCreated)
+	a.must(http.MethodPost, "/api/v1/jobs",
+		map[string]any{"name": "app-job", "scriptRef": "backup-db", "scope": workScope, "scheduleRefs": []string{"nightly"}}, http.StatusCreated)
+	gitEntry := func() (string, int) {
+		n := a.count(`SELECT COUNT(*) FROM definition_schedules WHERE owner_uid='j-git-job'`)
+		if n == 0 {
+			return "", 0
+		}
+		return a.str(`SELECT cron FROM definition_schedules WHERE owner_uid='j-git-job'`), n
+	}
+	appUID := a.str(`SELECT uid FROM schedules WHERE source='cronomicon' AND name='nightly'`)
+	if got := a.str(`SELECT schedule_uid FROM definition_schedules WHERE owner_name='app-job' AND name='nightly'`); got != appUID {
+		t.Fatalf("the in-app job is bound to %q, want its agency's in-app schedule %q", got, appUID)
+	}
+	raw := a.must(http.MethodGet, "/api/v1/schedule-defs/nightly?source=cronomicon", nil, http.StatusOK)
+	var def struct {
+		UsedByCount int `json:"usedByCount"`
+	}
+	_ = json.Unmarshal(raw, &def)
+	if def.UsedByCount != 1 {
+		t.Errorf("the in-app schedule is used by %d, want 1 (the other agency's Git job is not its user)", def.UsedByCount)
+	}
+	// Editing it reaches its own user and leaves the Git one alone.
+	a.must(http.MethodPut, "/api/v1/schedule-defs/nightly", map[string]any{"cron": "0 0 5 * * *"}, http.StatusOK)
+	if got := a.str(`SELECT cron FROM definition_schedules WHERE owner_name='app-job' AND name='nightly'`); got != "0 0 5 * * *" {
+		t.Errorf("the in-app job's entry is %q after its schedule was edited", got)
+	}
+	if cron, n := gitEntry(); n != 1 || cron != "0 0 1 * * *" {
+		t.Errorf("after editing the in-app schedule the Git job has %d entries at %q, want its own untouched", n, cron)
+	}
+	// The delete is refused on account of the in-app job, and names it alone.
+	code, body := a.do(http.MethodDelete, "/api/v1/schedule-defs/nightly", nil)
+	if code != http.StatusConflict || !bytes.Contains(body, []byte("app-job")) || bytes.Contains(body, []byte("git-job")) {
+		t.Errorf("deleting the in-app schedule while app-job uses it = %d %s, want 409 naming app-job alone", code, body)
+	}
+	// Forced, then purged: the Git job keeps its timing throughout.
+	a.must(http.MethodDelete, "/api/v1/schedule-defs/nightly?force=true", nil, http.StatusNoContent)
+	if cron, n := gitEntry(); n != 1 || cron != "0 0 1 * * *" {
+		t.Errorf("after force-deleting the in-app schedule the Git job has %d entries at %q", n, cron)
+	}
+	a.must(http.MethodDelete, "/api/v1/recycle-bin/schedule/nightly", nil, http.StatusOK, http.StatusNoContent)
+	if _, n := gitEntry(); n != 1 {
+		t.Errorf("purging the in-app schedule removed the Git job's entry (%d left)", n)
+	}
+}
 
 // A job is never bound to a schedule in the recycle bin. (Until Phase R1,
 // present defect 14, a binned in-app schedule was taken over Git's live one of
