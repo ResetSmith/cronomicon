@@ -945,35 +945,6 @@ func TestResolveLocalScope(t *testing.T) {
 	}
 }
 
-// 2.6.0 DS1: a local-inventory host that still names a bastion fails with a
-// reason; it is never dialled directly in silence, and its neighbours resolve.
-func TestResolveLocalScopeRefusesABastion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "inv.json")
-	if err := os.WriteFile(path, []byte(`{
-		"prod": [ {"name":"h1","address":"10.0.0.1","via":"jump.example:22"},
-		          {"name":"h2","address":"10.0.0.2"} ]
-	}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	inv, err := loadLocalInventory(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosts, err := resolveLocalScope(inv, "prod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(hosts) != 2 {
-		t.Fatalf("hosts = %+v", hosts)
-	}
-	if !strings.Contains(hosts[0].ResolveErr, "bastion") || !strings.Contains(hosts[0].ResolveErr, "jump.example:22") {
-		t.Errorf("h1 ResolveErr = %q", hosts[0].ResolveErr)
-	}
-	if hosts[1].ResolveErr != "" {
-		t.Errorf("h2 ResolveErr = %q", hosts[1].ResolveErr)
-	}
-}
-
 // ── RP-9 · identity override as connection extra-vars ────────────────────────
 //
 // RP-Q1: `-e` is ansible's highest-precedence tier, so the operator's override
@@ -1219,5 +1190,24 @@ func TestLocalCommandNoAnsibleOptions(t *testing.T) {
 	}
 	if len(argv) != 2 || argv[0] != "ansible-playbook" || argv[1] != "/dev/stdin" {
 		t.Errorf("plain ansible argv changed: %v", argv)
+	}
+}
+
+// 2.6.0 DS1 and the owner (question 280; 2026-12-11): Cronomicon has no
+// bastions, but a jump an administrator writes into the runner's OWN local
+// inventory keeps working, unsupported and undocumented. The host keeps its
+// "via" (dial hops through it), and is not refused.
+func TestALocalInventoryJumpIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inv.json")
+	if err := os.WriteFile(path, []byte(`{"prod": [ {"name":"h1","address":"10.0.0.1","via":"jump.example:22"} ]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := loadLocalInventory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := resolveLocalScope(inv, "prod")
+	if err != nil || len(hosts) != 1 || hosts[0].Via != "jump.example:22" || hosts[0].ResolveErr != "" {
+		t.Fatalf("hosts %+v, %v; want h1 kept with its jump", hosts, err)
 	}
 }

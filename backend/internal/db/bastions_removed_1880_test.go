@@ -29,8 +29,9 @@ func TestMigrate1880RemovesBastions(t *testing.T) {
 	}
 	exec(`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'Finance', 't'), ('ag-tax', 'Tax', 't')`)
 	exec(`INSERT INTO bastions (id, hostname, name, address, port, created_at, owner_agency) VALUES ('b1', 'jump', 'jump', '10.9.0.1', 22, 't', 'ag-tax')`)
-	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, via, bastion_id, created_at, owner_agency)
-	      VALUES ('h1', 'db1', '10.0.0.1', 22, 'jump', 'b1', 't', 'ag-fin'), ('h2', 'db2', '10.0.0.2', 22, NULL, NULL, 't', 'ag-fin')`)
+	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, via, bastion_id, status, last_checked_at, created_at, owner_agency)
+	      VALUES ('h1', 'db1', '10.0.0.1', 22, 'jump', 'b1', 'verified', 't', 't', 'ag-fin'),
+	             ('h2', 'db2', '10.0.0.2', 22, NULL, NULL, 'verified', 't', 't', 'ag-fin')`)
 	exec(`INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc1', 'web', 'cronomicon', 't', 'ag-fin')`)
 	exec(`INSERT INTO scope_readiness (scope_id, host, ca_fingerprint, state, at) VALUES
 	      ('sc1', 'db1', 'fp', 'behind_bastion', 't'), ('sc1', 'db2', 'fp', 'ready', 't')`)
@@ -52,6 +53,14 @@ func TestMigrate1880RemovesBastions(t *testing.T) {
 	}
 	if err := pool.QueryRow(`SELECT COUNT(*) FROM ssh_hosts`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("%d host records kept, want both (%v)", n, err)
+	}
+	// A record tested through its bastion is not verified any more; the other is.
+	var st1, st2 string
+	var checked1 *string
+	_ = pool.QueryRow(`SELECT status, last_checked_at FROM ssh_hosts WHERE id = 'h1'`).Scan(&st1, &checked1)
+	_ = pool.QueryRow(`SELECT status FROM ssh_hosts WHERE id = 'h2'`).Scan(&st2)
+	if st1 != "unverified" || checked1 != nil || st2 != "verified" {
+		t.Errorf("statuses after the up: db1 %q (checked %v), db2 %q; want unverified with no check, and verified", st1, checked1, st2)
 	}
 	var states string
 	_ = pool.QueryRow(`SELECT group_concat(host || ':' || state) FROM scope_readiness`).Scan(&states)

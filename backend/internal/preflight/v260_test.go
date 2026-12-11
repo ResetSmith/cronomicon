@@ -63,4 +63,56 @@ func TestThe260SectionListsWhatUsesABastion(t *testing.T) {
 	if strings.Contains(out, "db2") {
 		t.Errorf("a host with no bastion is listed:\n%s", out)
 	}
+	if strings.Contains(out, "!!") || strings.Contains(out, "trusts a key for these bastions") {
+		t.Errorf("a warning with no shared address and no trusted bastion:\n%s", out)
+	}
+
+	// The review of DS1, finding 1: a host behind a bastion whose own address a
+	// bastion or a direct record also has reaches THAT machine once dialled
+	// directly; and a key the local runner trusts for a bastion's address
+	// vouches for whatever is dialled there next.
+	for _, q := range []string{
+		`UPDATE ssh_hosts SET address = '10.9.0.1' WHERE id = 'h3'`,         // the address of the bastion tax-jump
+		`UPDATE ssh_hosts SET address = '10.0.0.2' WHERE id IN ('h1', 'h2')`, // db1 (via) and db2 (direct) share one
+		`INSERT INTO runners (id, name, kind, status, registered_at, created_at, owner_agency) VALUES ('rn-local', 'Local runner', 'server', 'online', 't', 't', 'global')`,
+		`INSERT INTO host_key_ledger (batch_id, runner_id, runner_name, host, key_type, fingerprint, known_hosts_line, decision, source, actor, decided_at)
+		   VALUES ('b', 'rn-local', 'Local runner', '10.9.0.1', 'ssh-ed25519', 'SHA256:x', '10.9.0.1 ssh-ed25519 AAAA', 'approved', 'pasted', 't', 't')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	if rep, err = Build260(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	b.Reset()
+	rep.Write(&b)
+	out = b.String()
+	for _, want := range []string{"Host records whose own address another record also uses (2)",
+		"FIN: db1 (10.0.0.2, also the host record db2)", "TAX: db3 (10.9.0.1, also the bastion tax-jump)",
+		"trusts a key for these bastions' addresses (1)", "TAX: tax-jump (10.9.0.1)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the section does not say %q:\n%s", want, out)
+		}
+	}
+}
+
+// The review of DS1, finding 2: the section reads the oldest schema it says
+// it reads.
+func TestThe260SectionReadsItsOldestSchema(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "pf260old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.MigrateTo(pool, MinSchema260); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(`INSERT INTO ssh_hosts (id, hostname, port, via, created_at) VALUES ('h1', 'db1', 22, 'jump', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Build260(context.Background(), pool)
+	if err != nil || len(rep.Hosts) != 1 {
+		t.Fatalf("at schema %d: %+v, %v", MinSchema260, rep, err)
+	}
 }

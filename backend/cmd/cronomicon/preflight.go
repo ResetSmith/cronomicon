@@ -172,7 +172,7 @@ which 2.6.0 removes. Read-only; safe to run against a live database.`)
 	case schema >= preflight.SchemaDropsBastions:
 		fmt.Println("Cronomicon 2.6.0 — this database is already past the 2.6.0 removal of bastions.")
 	case schema < preflight.MinSchema260:
-		fmt.Println("Cronomicon 2.6.0 — bastions are not reported for a database before 2.3.0: run `cronomicon preflight` again once it is on 2.3.0 or later.")
+		fmt.Println("Cronomicon 2.6.0 — bastions are not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
 	default:
 		rep260, err := preflight.Build260(ctx, pool)
 		if err != nil {

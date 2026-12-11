@@ -191,10 +191,9 @@ import (
 //	      itself (ConnectionTestMaterial) and answers (ConnectionTestResult).
 //	      From 15 a new ABILITY is a feature name, not a version; the version
 //	      still moves for a change of wire shape.
-//	      2.6.0 (DS1): ManifestTarget.Via is gone with bastions. Within 15,
-//	      as a removal both sides read alike: every decode is non-strict, an
-//	      older agent reads an absent "via" as a direct dial, and the field was
-//	      in no digest or registration check.
+//	      2.6.0 (DS1): a 2.6.0 server sends no ManifestTarget.Via (bastions
+//	      are gone). Within 15: an absent "via" was always a direct dial.
+//	      The agent keeps its hop for its own local inventory's "via".
 const ProtocolVersion = 15
 
 // Poll query params (2.3.2, and process in 2.5.0), beside configDigest and
@@ -802,6 +801,14 @@ type ManifestTarget struct {
 	Address       string `json:"address"`
 	Port          int    `json:"port"`
 	User          string `json:"user"`
+	// Via is a jump host the agent dials the target through. Since 2.6.0
+	// (DS1) the server never sets it: Cronomicon has no bastions. An agent
+	// still honours it, unsupported and undocumented, where the runner's OWN
+	// local inventory names one (an administrator's host file, which the
+	// owner said keeps working, question 280), and where a 2.5.9 server
+	// still sends one (so an agent upgraded first does not change how it
+	// reaches that host).
+	Via           string `json:"via,omitempty"`
 	AuthKeyEnvVar string `json:"authKeyEnvVar"` // env-var NAME only, never the key
 	// ResolveErr is non-empty when a scope host could not be resolved to an
 	// ssh_hosts record — surfaced as a per-host failure, not a silent skip.

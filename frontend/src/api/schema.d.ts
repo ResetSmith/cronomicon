@@ -11963,6 +11963,11 @@ export interface components {
             address?: string;
             port?: number;
             user?: string;
+            /**
+             * @deprecated
+             * @description A jump host the agent dials the target through. A v2.6.0 server never sends it (Cronomicon has no bastions); an agent honours it, unsupported, where its own local inventory names one, or a v2.5.9 server sends one. Within protocol 15.
+             */
+            via?: string;
             /** @description NAME of the env var holding the private key (never the key bytes, D1). */
             authKeyEnvVar?: string;
             /** @description Non-empty when this host could not be resolved (per-host failure, not a silent skip). */
@@ -11971,8 +11976,7 @@ export interface components {
              * @description v2.5.8 (SC-22): `certificate` when the run's scope logs in with SSH
              *     certificates: the agent makes a per-run key and logs in with the
              *     certificate the server signs, and `authKeyEnvVar` is empty. Absent
-             *     is a key, as before. (`via`, a bastion, was here until v2.6.0
-             *     removed bastions: within protocol 15, as no decode was strict.)
+             *     is a key, as before.
              * @enum {string}
              */
             auth?: "certificate";

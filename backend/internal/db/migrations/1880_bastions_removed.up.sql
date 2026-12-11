@@ -43,6 +43,12 @@ END;
 -- The table, with its index and its three triggers (1230, 1670).
 DROP TABLE bastions;
 
+-- A host record that named a bastion was last tested THROUGH it: that status
+-- describes a connection it will not make again (settings/inventory.go resets
+-- it the same way when a record's dial address moves). The review of DS1,
+-- finding 3.
+UPDATE ssh_hosts SET status = 'unverified', last_checked_at = NULL WHERE COALESCE(via, '') <> '';
+
 -- A host record's bastion: `via` (040, the one that was read) and `bastion_id`
 -- (004, read by nothing since 040). Neither is used by an index, a trigger or
 -- a constraint, so DROP COLUMN takes them (1270's precedent on this table).

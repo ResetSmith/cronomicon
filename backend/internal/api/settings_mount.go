@@ -2428,6 +2428,11 @@ func failProbe(w http.ResponseWriter, log *slog.Logger, err error, kind string) 
 	}
 }
 
+// decodeCredentialInput parses an SSH key credential create/update body. material
+// (the private key) is write-only and never echoed back.
+// decodeCredentialInput also returns the agencyIds the caller asked to place a
+// NEW credential in (RF-Q2(a)); the update route ignores them — membership edits
+// stay on PUT /ssh-credential-agencies.
 func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, error) {
 	var body struct {
 		Label       string   `json:"label"`

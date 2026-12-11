@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // The 2.6.0 section (DS1, question 280): bastions are removed. The upgrade
@@ -14,9 +15,11 @@ import (
 // upgrade, what it drops, so each host can be given a runner inside its
 // network first.
 
-// MinSchema260 is the oldest schema the section reads: a bastion and a host
-// record have an owner since 2.3.0 (1230_host_owner).
-const MinSchema260 = 1230
+// MinSchema260 is the oldest schema the section reads: a host record imported
+// for a scope is the scope's agency's, read from scopes.owner_agency, since
+// 1410 (the review of DS1, finding 2: at 1230 the query failed). The local
+// runner's ledger (1200, 1260) is older.
+const MinSchema260 = 1410
 
 // SchemaDropsBastions is the migration that removes them (1880).
 const SchemaDropsBastions = 1880
@@ -30,6 +33,29 @@ type BastionUse struct {
 type Report260 struct {
 	// Bastions are the bastion records; Hosts the host records that name one.
 	Bastions, Hosts []BastionUse
+	// SharedAddress are the host records that name a bastion and whose own
+	// address is also a bastion's, or a record's dialled directly: dialled
+	// directly after the upgrade, such a record reaches THAT machine rather
+	// than failing as unreachable (the review of DS1, finding 1).
+	SharedAddress []BastionUse
+	// TrustedBastions are the bastions whose address the local runner holds
+	// an approved key for. Nothing dials a bastion after the upgrade, and the
+	// key would vouch for whatever a record dialled at that address reaches.
+	TrustedBastions []BastionUse
+}
+
+// dialPattern is the known_hosts host a record is verified under, as
+// hostkeys.Pattern(hostkeys.Target) builds it: the address (else the name),
+// bracketed with its port when that is not 22.
+func dialPattern(address, name string, port int) string {
+	addr := address
+	if addr == "" {
+		addr = name
+	}
+	if port == 0 || port == 22 {
+		return addr
+	}
+	return fmt.Sprintf("[%s]:%d", addr, port)
 }
 
 // Build260 reads the section. An imported host record is its scope's agency's.
@@ -65,6 +91,77 @@ func Build260(ctx context.Context, pool *sql.DB) (Report260, error) {
 		 ORDER BY 1, 2`, &rep.Hosts); err != nil {
 		return rep, fmt.Errorf("read host records behind a bastion: %w", err)
 	}
+
+	// Where each kind of record is dialled.
+	type rec struct {
+		id, agency, what, pattern string
+		via                       bool
+	}
+	var bastions, hosts []rec
+	readRecs := func(query string, into *[]rec) error {
+		rows, err := pool.QueryContext(ctx, query)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r rec
+			var address, name string
+			var port int
+			if err := rows.Scan(&r.id, &r.agency, &r.what, &address, &name, &port, &r.via); err != nil {
+				return err
+			}
+			r.pattern = dialPattern(address, name, port)
+			*into = append(*into, r)
+		}
+		return rows.Err()
+	}
+	if err := readRecs(`
+		SELECT b.id, COALESCE(a.name, b.owner_agency), COALESCE(NULLIF(b.name, ''), b.hostname),
+		       COALESCE(b.address, ''), b.hostname, COALESCE(b.port, 22), 0
+		  FROM bastions b LEFT JOIN agencies a ON a.id = b.owner_agency ORDER BY 2, 3`, &bastions); err != nil {
+		return rep, fmt.Errorf("read bastions' addresses: %w", err)
+	}
+	if err := readRecs(`
+		SELECT h.id, COALESCE(a.name, COALESCE(sc.owner_agency, h.owner_agency)), h.hostname,
+		       COALESCE(h.address, ''), h.hostname, COALESCE(h.port, 22), COALESCE(h.via, '') <> ''
+		  FROM ssh_hosts h
+		  LEFT JOIN scopes sc ON sc.id = h.scope_id
+		  LEFT JOIN agencies a ON a.id = COALESCE(sc.owner_agency, h.owner_agency)
+		 ORDER BY 2, 3`, &hosts); err != nil {
+		return rep, fmt.Errorf("read host records' addresses: %w", err)
+	}
+	for _, h := range hosts {
+		if !h.via {
+			continue
+		}
+		var with []string
+		for _, b := range bastions {
+			if b.pattern == h.pattern {
+				with = append(with, "the bastion "+b.what)
+			}
+		}
+		for _, o := range hosts {
+			if o.id != h.id && !o.via && o.pattern == h.pattern {
+				with = append(with, "the host record "+o.what)
+			}
+		}
+		if len(with) > 0 {
+			rep.SharedAddress = append(rep.SharedAddress, BastionUse{Agency: h.agency,
+				What: fmt.Sprintf("%s (%s, also %s)", h.what, h.pattern, strings.Join(with, ", "))})
+		}
+	}
+	for _, b := range bastions {
+		var n int
+		if err := pool.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM host_key_ledger l JOIN runners rn ON rn.id = l.runner_id AND rn.kind = 'server'
+			 WHERE l.host = ? AND l.decision = 'approved' AND l.superseded_at IS NULL`, b.pattern).Scan(&n); err != nil {
+			return rep, fmt.Errorf("read the local runner's keys for bastions: %w", err)
+		}
+		if n > 0 {
+			rep.TrustedBastions = append(rep.TrustedBastions, BastionUse{Agency: b.agency, What: b.what + " (" + b.pattern + ")"})
+		}
+	}
 	return rep, nil
 }
 
@@ -89,6 +186,22 @@ func (r Report260) Write(w io.Writer) {
 	if len(r.Hosts) > 0 {
 		p("  Host records dialled directly from now on (%d):", len(r.Hosts))
 		for _, u := range r.Hosts {
+			p("    %s: %s", u.Agency, u.What)
+		}
+	}
+	if len(r.SharedAddress) > 0 {
+		p("!! Host records whose own address another record also uses (%d). Dialled directly, each reaches", len(r.SharedAddress))
+		p("   THAT machine rather than failing; it connects if the runner trusts that machine's key and the")
+		p("   login is accepted there. Give each host a runner inside its network, or change its address:")
+		for _, u := range r.SharedAddress {
+			p("    %s: %s", u.Agency, u.What)
+		}
+	}
+	if len(r.TrustedBastions) > 0 {
+		p("  The local runner trusts a key for these bastions' addresses (%d). Nothing dials a bastion after", len(r.TrustedBastions))
+		p("  the upgrade: remove each key under Runners → Local runner → Host keys unless a host record is")
+		p("  dialled there. An agent's own known_hosts may hold them too: remove them there as well.")
+		for _, u := range r.TrustedBastions {
 			p("    %s: %s", u.Agency, u.What)
 		}
 	}

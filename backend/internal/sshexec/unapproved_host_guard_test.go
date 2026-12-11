@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -44,9 +45,16 @@ func TestSSHExecutorDoesNotConnectToAnUnapprovedHost(t *testing.T) {
 	if _, err := sec.Create(context.Background(), secrets.CreateInput{Key: "DB_PASS", Source: "stored", Scope: new(scope), Value: secretVal}, "tester"); err != nil {
 		t.Fatalf("create secret: %v", err)
 	}
-	// No key is approved for the target.
+	// A host that is up and would accept the run's key: only its host key,
+	// which nobody has approved for the local runner, stands in the way (the
+	// review of DS1, finding 5: the fixture once named no key and no server,
+	// so the run failed before host-key trust was ever asked).
+	client, clientPEM := newKey(t)
+	addr, _ := testSSHServer(t, client.PublicKey(), "x")
+	host, port, _ := net.SplitHostPort(addr)
+	storeKey(t, pool, "SSH_KEY", clientPEM)
 	if _, err := pool.Exec(`INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_key_env_var, created_at)
-	      VALUES('h1','testhost','127.0.0.1',2222,'tester','SSH_KEY',?)`, now); err != nil {
+	      VALUES('h1','testhost',?,?,'tester','SSH_KEY',?)`, host, atoiPort(port), now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(`INSERT INTO jobs(name, source, run_type, command, concurrency_policy, synced_at)
@@ -81,6 +89,9 @@ func TestSSHExecutorDoesNotConnectToAnUnapprovedHost(t *testing.T) {
 		t.Errorf("run status = %q, want a failure: the host's key is not approved", status)
 	}
 	logStr := readLog(t, logDir, "run-1")
+	if !strings.Contains(logStr, HostKeyUnverified) {
+		t.Errorf("the run did not fail for the host's unapproved key:\n%s", logStr)
+	}
 	if strings.Contains(logStr, "cmd: ") {
 		t.Errorf("the run reached the target and issued a command:\n%s", logStr)
 	}
