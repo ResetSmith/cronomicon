@@ -23,7 +23,6 @@ const (
 	ReadyReady            = "ready"
 	ReadyDoesNotTrust     = "does_not_trust"
 	ReadyHostKeyUntrusted = "host_key_untrusted"
-	ReadyBehindBastion    = "behind_bastion"
 	ReadyUnreachable      = "unreachable"
 	// Derived, never stored:
 	ReadyFIPSEd25519 = "fips_ed25519" // in FIPS mode: not ready for an ed25519 CA
@@ -142,8 +141,7 @@ func ScopeBreakGlass(ctx context.Context, q rowsQuerier, scopeID string) (*Break
 // RecordCertTestReadiness writes what a finished certificate connection test
 // showed of each host of its scope, for the CA it was signed by, in the
 // caller's transaction (the test's answer). A host is ready when any login
-// connected; behind a bastion when the server refused it for that; otherwise
-// its strongest answer.
+// connected; otherwise its strongest answer.
 func RecordCertTestReadiness(ctx context.Context, tx *sql.Tx, testID string) error {
 	var scope, owner, caFP, runnerID sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT scope, owner_agency, ca_fingerprint, runner_id FROM runner_tests WHERE id = ? AND auth = 'certificate'`, testID).
@@ -198,8 +196,6 @@ func RecordCertTestReadiness(ctx context.Context, tx *sql.Tx, testID string) err
 		switch {
 		case slices.Contains(a.results, "connected"):
 			state, a.detail = ReadyReady, ""
-		case slices.Contains(a.results, "refused") && strings.Contains(a.detail, "bastion"):
-			state = ReadyBehindBastion
 		case slices.Contains(a.results, "host_key_untrusted"):
 			state = ReadyHostKeyUntrusted
 		case allAre(a.results, "auth_refused"):
@@ -280,13 +276,6 @@ func ScopeReadiness(ctx context.Context, database *sql.DB, scopeID, caFingerprin
 		if state.Valid {
 			r.State, r.Detail, r.TestedAt = state.String, detail.String, at.String
 		}
-		t, err := execspec.HostByName(ctx, database, owner, name, h)
-		if err != nil {
-			return nil, err // fail closed: never "not behind a bastion" on a guess
-		}
-		if t != nil && strings.TrimSpace(t.Via) != "" {
-			r.State, r.Detail = ReadyBehindBastion, "reached through the bastion "+t.Via
-		}
 		readings, err := database.QueryContext(ctx, `SELECT kind, subject, state, COALESCE(detail, '') FROM scope_host_readings WHERE scope_id = ? AND host = ?
 			ORDER BY kind, CASE WHEN subject = '`+NoteRevokedKeysBinary+`' THEN 0 ELSE 1 END, subject`, scopeID, h)
 		if err != nil {
@@ -323,7 +312,7 @@ func ScopeReadiness(ctx context.Context, database *sql.DB, scopeID, caFingerprin
 		if err := readings.Err(); err != nil {
 			return nil, err
 		}
-		if r.FIPS != nil && *r.FIPS && alg == "ed25519" && r.State != ReadyBehindBastion {
+		if r.FIPS != nil && *r.FIPS && alg == "ed25519" {
 			r.State, r.Detail = ReadyFIPSEd25519, "the host is in FIPS mode, and the CA is ed25519"
 		}
 		out = append(out, r)

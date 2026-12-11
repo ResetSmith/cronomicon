@@ -71,8 +71,6 @@ var centralHeld = []struct {
 		"Give each to the agency whose hosts it opens (Env Vars → SSH Keys → the row → Repair: move to another agency…, with a reason)."},
 	{"host", "host records", `SELECT hostname FROM ssh_hosts WHERE scope_id IS NULL AND owner_agency = 'global' ORDER BY hostname`,
 		"Give each to the agency whose scope reaches the host (a repair, with a reason), or make it again there."},
-	{"bastion", "bastions", `SELECT COALESCE(NULLIF(name, ''), hostname) AS n FROM bastions WHERE owner_agency = 'global' ORDER BY n`,
-		"Give each to the agency whose hosts it reaches (a repair, with a reason), or make it again there."},
 	{"runner", "agents serving it alone", `
 		SELECT rn.name FROM runners rn
 		 WHERE rn.kind <> 'server' AND rn.owner_agency = 'global'

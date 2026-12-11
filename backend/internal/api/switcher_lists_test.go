@@ -76,7 +76,7 @@ func seedSwitcher(t *testing.T, pool *sql.DB) {
 		exec(`UPDATE ` + table + ` SET created_by = 'x', last_modified_by = 'x', last_modified_at = '` + at + `'`)
 	}
 	defer func() {
-		for _, table := range []string{"secrets", "env_vars", "ssh_credentials", "ssh_hosts", "bastions"} {
+		for _, table := range []string{"secrets", "env_vars", "ssh_credentials", "ssh_hosts"} {
 			audit(table)
 		}
 		exec(`UPDATE secrets SET scope = '', description = '' WHERE id LIKE 'sec-%'`)
@@ -112,10 +112,6 @@ func seedSwitcher(t *testing.T, pool *sql.DB) {
 	        ('h-fin',  's0-fin-host',  'ag:FIN', ?),
 	        ('h-tax',  's0-tax-host',  'ag:TAX', ?),
 	        ('h-glob', 's0-glob-host', 'global', ?)`, at, at, at)
-	exec(`INSERT INTO bastions (id, hostname, name, owner_agency, created_at) VALUES
-	        ('b-fin',  's0-fin-bastion',  's0-fin-bastion',  'ag:FIN', ?),
-	        ('b-tax',  's0-tax-bastion',  's0-tax-bastion',  'ag:TAX', ?),
-	        ('b-glob', 's0-glob-bastion', 's0-glob-bastion', 'global', ?)`, at, at, at)
 	exec(`INSERT INTO calendars (name, source, owner_agency, created_at) VALUES
 	        ('s0-fin-cal',  'cronomicon', 'ag:FIN', ?),
 	        ('s0-tax-cal',  'cronomicon', 'ag:TAX', ?),
@@ -168,7 +164,6 @@ var switcherLists = []switcherList{
 	{"/api/v1/env-vars?scoped=1", "S0_FIN_SCOPED_VAR", "S0_TAX_SCOPED_VAR", "S0_GLOB_VAR"},
 	{"/api/v1/ssh/credentials", "s0-fin-key", "s0-tax-key", "s0-glob-key"},
 	{"/api/v1/ssh/hosts", "s0-fin-host", "s0-tax-host", "s0-glob-host"},
-	{"/api/v1/ssh/bastions", "s0-fin-bastion", "s0-tax-bastion", "s0-glob-bastion"},
 	{"/api/v1/calendars", "s0-fin-cal", "s0-tax-cal", "s0-glob-cal"},
 	{"/api/v1/notices", "s0-fin-notice", "s0-tax-notice", "s0-glob-notice"},
 	{"/api/v1/git-repo-names", `"repo-fin"`, `"repo-tax"`, `"global"`},
@@ -201,7 +196,7 @@ var switcherPeople = []struct{ name, groups string }{
 //
 // 2.4.4 pinned here the read gaps its survey found (every agency's workflows,
 // workflow runs, schedule definitions, scopes, runners, agency-wide secrets and
-// variables, SSH keys, hosts, bastions and calendars listed to everyone; FIN's
+// variables, SSH keys, hosts and calendars listed to everyone; FIN's
 // job with no scope, and its run, to TAX; every agency's grants to any agency's
 // administrator). 2.5.0 C1 and C2 closed them: each list now answers by CF-1,
 // an agency's rows to its own people and Global's only to those who reach
@@ -224,7 +219,6 @@ var switcherToday = map[string][6]string{
 	"/api/v1/env-vars?scoped=1":               {"YYY", "YYY", "Y..", ".Y.", "YY.", "Y.."},
 	"/api/v1/ssh/credentials":                 {"YYY", "YYY", "Y..", ".Y.", "YY.", "Y.."},
 	"/api/v1/ssh/hosts":                       {"YYY", "YYY", "Y..", ".Y.", "YY.", "Y.."},
-	"/api/v1/ssh/bastions":                    {"YYY", "YYY", "Y..", ".Y.", "YY.", "Y.."},
 	"/api/v1/calendars":                       {"YYY", "YYY", "Y..", ".Y.", "YY.", "Y.."},
 	"/api/v1/notices":                         {"YYY", "...", "Y..", ".Y.", "YY.", "..."},
 	"/api/v1/git-repo-names":                  {"YY.", "YY.", "Y..", ".Y.", "YY.", "Y.."},

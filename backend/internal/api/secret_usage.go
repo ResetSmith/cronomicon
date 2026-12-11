@@ -25,11 +25,11 @@ import (
 // usageReference is one thing that would inject or connect with the row.
 type usageReference struct {
 	// Via: binding (a job's or a script's declared binding), become (a job's
-	// become password), connectAs (a job's connect-as key), host or bastion
-	// (a record that authenticates with the key).
+	// become password), connectAs (a job's connect-as key), host (a record
+	// that authenticates with the key; bastion too before 2.6.0).
 	Via       string `json:"via"`
-	OwnerKind string `json:"ownerKind"` // job | script | host | bastion
-	OwnerID   string `json:"ownerId"`   // a job's or script's uid, a host's or bastion's id
+	OwnerKind string `json:"ownerKind"` // job | script | host
+	OwnerID   string `json:"ownerId"`   // a job's or script's uid, a host's id
 	Name      string `json:"name"`
 	Scope     string `json:"scope,omitempty"`
 	As        string `json:"as,omitempty"`
@@ -80,19 +80,18 @@ type rowUsage struct {
 	Uses       usageCounts      `json:"uses"`
 	Recent     []usageUse       `json:"recent"`
 	Changes    []usageChange    `json:"changes"`
-	// For a key: the host records and bastions that name it by id, as the
-	// route answered before 2.5.1 (the delete's refusal reads them too).
-	Hosts    []sshkeys.Ref `json:"hosts,omitempty"`
-	Bastions []sshkeys.Ref `json:"bastions,omitempty"`
-	// OtherAgencyRecords counts the host records and bastions that name the
+	// For a key: the host records that name it by id, as the route answered
+	// before 2.5.1 (the delete's refusal reads them too).
+	Hosts []sshkeys.Ref `json:"hosts,omitempty"`
+	// OtherAgencyRecords counts the host records that name the
 	// key but belong to agencies the caller does not read: counted, never
 	// named (2.5.1 review A3).
 	OtherAgencyRecords int `json:"otherAgencyRecords,omitempty"`
 }
 
-// keepReadableRecords drops from a key's Usage the host records and bastions
-// the caller does not read (a record is its owner agency's, as on the host and
-// bastion lists) and counts them. A key Global holds for an agency, or one a
+// keepReadableRecords drops from a key's Usage the host records the caller
+// does not read (a record is its owner agency's, as on the host list) and
+// counts them. A key Global holds for an agency, or one a
 // record of another agency named before 2.3.0, is named by records its reader
 // may not see: their hostnames are that agency's (2.5.1 review A3).
 func (s *Server) keepReadableRecords(r *http.Request, u *rowUsage) error {
@@ -130,10 +129,7 @@ func (s *Server) keepReadableRecords(r *http.Request, u *rowUsage) error {
 	if u.Hosts, err = keep("ssh_hosts", u.Hosts); err != nil {
 		return err
 	}
-	if u.Bastions, err = keep("bastions", u.Bastions); err != nil {
-		return err
-	}
-	viaTable := map[string]string{"host": "ssh_hosts", "bastion": "bastions"}
+	viaTable := map[string]string{"host": "ssh_hosts"}
 	refs := u.References[:0]
 	for _, ref := range u.References {
 		if table := viaTable[ref.Via]; table != "" {
@@ -288,7 +284,7 @@ func (s *Server) rowReferences(ctx context.Context, kind runref.Kind, id, name, 
 		return nil, err
 	}
 	if kind == runref.KindKey {
-		for _, t := range []struct{ table, nameCol, via string }{{"ssh_hosts", "hostname", "host"}, {"bastions", "hostname", "bastion"}} {
+		for _, t := range []struct{ table, nameCol, via string }{{"ssh_hosts", "hostname", "host"}} {
 			hrows, err := s.db.QueryContext(ctx, `SELECT id, `+t.nameCol+` FROM `+t.table+` WHERE auth_credential_id = ? ORDER BY `+t.nameCol, id) //nolint:gosec // fixed identifiers
 			if err != nil {
 				return nil, err

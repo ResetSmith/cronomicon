@@ -226,8 +226,7 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The hosts: never one behind a bastion (SC-22); Prepare new hosts only
-	// the hosts not ready; Retire not one another key scope reaches.
+	// The hosts: Prepare new hosts only the hosts not ready; Retire not one another key scope reaches.
 	hosts, err := execspec.ScopeHosts(ctx, s.db, owner, name)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
@@ -258,9 +257,6 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, h := range readiness {
 		switch {
-		case h.State == settings.ReadyBehindBastion:
-			skipped = append(skipped, runner.SetupSkippedHost{Host: h.Host, Reason: "reached through a bastion, which a setup run does not use"})
-			continue
 		case in.Action == sshsetup.ActionPrepareNew && h.State == settings.ReadyReady:
 			continue
 		case in.Action == sshsetup.ActionRetire:

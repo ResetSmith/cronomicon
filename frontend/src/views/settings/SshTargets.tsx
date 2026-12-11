@@ -15,8 +15,6 @@ import { MoveAgency } from "../envvars/MoveAgency";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
-type SshBastion = components["schemas"]["SshBastion"];
-type SshBastionInput = components["schemas"]["SshBastionInput"];
 type Credential = components["schemas"]["SshCredential"];
 
 interface HostForm {
@@ -24,7 +22,6 @@ interface HostForm {
   address: string;
   port: number;
   os: "Linux" | "Windows";
-  via: string;
   authKeyEnvVar: string;
   authCredentialId: string;
   user: string;
@@ -32,7 +29,7 @@ interface HostForm {
   ownerAgency: string;
 }
 
-const EMPTY_HOST: HostForm = { hostname: "", address: "", port: 22, os: "Linux", via: "", authKeyEnvVar: "", authCredentialId: "", user: "", ownerAgency: "" };
+const EMPTY_HOST: HostForm = { hostname: "", address: "", port: 22, os: "Linux", authKeyEnvVar: "", authCredentialId: "", user: "", ownerAgency: "" };
 
 function hostToForm(h: SshHost): HostForm {
   return {
@@ -40,7 +37,6 @@ function hostToForm(h: SshHost): HostForm {
     address: h.address ?? "",
     port: h.port ?? 22,
     os: h.os ?? "Linux",
-    via: h.via ?? "",
     authKeyEnvVar: h.authKeyEnvVar ?? "",
     authCredentialId: h.authCredentialId ?? "",
     user: h.user ?? "",
@@ -57,50 +53,10 @@ function hostToInput(f: HostForm, withOwner = false): SshHostInput {
     address: f.address,
     port: f.port,
     os: f.os,
-    via: f.via || null,
     authKeyEnvVar: f.authKeyEnvVar,
     // An FK column: empty MUST be null, never "" (no credential has id "").
     authCredentialId: f.authCredentialId || null,
     user: f.user,
-  };
-}
-
-interface BastionForm {
-  name: string;
-  address: string;
-  port: number;
-  username: string;
-  authKeyEnvVar: string;
-  authCredentialId: string;
-  zone: string;
-  ownerAgency: string;
-}
-
-const EMPTY_BASTION: BastionForm = { name: "", address: "", port: 22, username: "jump", authKeyEnvVar: "", authCredentialId: "", zone: "", ownerAgency: "" };
-
-function bastionToForm(b: SshBastion): BastionForm {
-  return {
-    name: b.name,
-    address: b.address,
-    port: b.port ?? 22,
-    username: b.username ?? "",
-    authKeyEnvVar: b.authKeyEnvVar ?? "",
-    authCredentialId: b.authCredentialId ?? "",
-    zone: b.zone ?? "",
-    ownerAgency: b.ownerAgency ?? "",
-  };
-}
-
-function bastionToInput(f: BastionForm, withOwner = false): SshBastionInput {
-  return {
-    ...(withOwner && f.ownerAgency ? { ownerAgency: f.ownerAgency } : {}),
-    name: f.name,
-    address: f.address,
-    port: f.port,
-    username: f.username,
-    authKeyEnvVar: f.authKeyEnvVar,
-    authCredentialId: f.authCredentialId || null,
-    zone: f.zone,
   };
 }
 
@@ -114,8 +70,8 @@ function shortFp(fp?: string): string {
   return body.length > 12 ? "…" + body.slice(-12) : body;
 }
 
-// HostKeyBadge shows the host key the LOCAL RUNNER trusts for a target's or a
-// bastion's address (FU-1; 2.3.0). The server connects only to a host with a
+// HostKeyBadge shows the host key the LOCAL RUNNER trusts for a target's
+// address (FU-1; 2.3.0). The server connects only to a host with a
 // key an operator approved for the local runner — it captures nothing on first
 // connect any more — so this is the answer to "can the server reach this host":
 // approved ⇒ green lock + short fingerprint (hover for the full SHA256 to
@@ -147,7 +103,7 @@ function HostKeyBadge({ pinned, fingerprint, keyType }: { pinned?: boolean; fing
   );
 }
 
-// KeyPicker chooses how a host/bastion's key is resolved. Two permanent,
+// KeyPicker chooses how a host record's key is resolved. Two permanent,
 // coequal mechanisms (SK.17): a first-class **SSH key credential** (preferred for
 // app-managed hosts the in-app executor dials) OR a key **by name** — required for
 // runner-executed hosts (the runner agent resolves the name to a key it holds
@@ -207,22 +163,8 @@ const HOST_COL_W: Record<string, number> = {
   hostname: 160,
   address: 150,
   os: 70,
-  via: 120,
   authKey: 150,
   user: 90,
-  owner: 110,
-  status: 100,
-  lastChecked: 130,
-  actions: 200,
-};
-
-const BASTION_COL_W: Record<string, number> = {
-  name: 160,
-  address: 150,
-  port: 70,
-  user: 90,
-  authKey: 150,
-  zone: 100,
   owner: 110,
   status: 100,
   lastChecked: 130,
@@ -242,10 +184,11 @@ const SSH_STATUS_RANK: Record<string, number> = { cred_error: 0, conn_error: 0, 
 
 // `canWrite` — the caller is a global administrator for configureApp.
 //
-// A bastion and a hand-written host record belong to ONE agency (v2.3.0,
-// LR-69): its administrators create and change them, and Global's are a global
-// administrator's. Until 2.3.0 both were a global administrator's alone, since
-// neither had an owner. So:
+// A hand-written host record belongs to ONE agency (v2.3.0, LR-69): its
+// administrators create and change it, and Global's are a global
+// administrator's. Until 2.3.0 it was a global administrator's alone, since it
+// had no owner. (Bastions were the other such record until 2.6.0 removed
+// them.) So:
 //
 //   - "+ Add" asks whose the record is, offering the agencies the caller
 //     administers (Global too, for a global administrator);
@@ -254,8 +197,7 @@ const SSH_STATUS_RANK: Record<string, number> = { cred_error: 0, conn_error: 0, 
 //     judges; this view does not guess, and its actions stay live.
 export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   const inCentral = useInCentral(); // 2.5.3 CA-12: Central has no create actions
-  // LR-69 (v2.3.0) — a bastion and a hand-written host record belong to ONE
-  // agency. Its administrators create and change them; Global's are a global
+  // LR-69 (v2.3.0) — a hand-written host record belongs to ONE agency. Its administrators create and change them; Global's are a global
   // administrator's. `owners` is what this caller may create a record for:
   // never Central, which owns none since 2.5.3 (CA-1, CA-14). A global
   // administrator still changes what Central holds from before, to move it out.
@@ -313,9 +255,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   const defaultOwner = here ? here.id : owners.length === 1 ? owners[0].id : "";
   const [bump, setBump] = useState(0);
   const hostsQ = useGet<unknown>(() => api.GET("/ssh/hosts"), [bump]);
-  const bastionsQ = useGet<unknown>(() => api.GET("/ssh/bastions"), [bump]);
   const hosts = rows<SshHost>(hostsQ.data);
-  const bastions = rows<SshBastion>(bastionsQ.data);
   const credsQ = useGet<unknown>(() => api.GET("/ssh/credentials"), [bump]);
   const creds = rows<Credential>(credsQ.data);
   const credById = new Map(creds.map((cr) => [cr.id, cr]));
@@ -326,7 +266,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   const [testingId, setTestingId] = useState<number | string | null>(null);
 
   const hostCw = useColumnWidths("ssh-hosts");
-  const bastionCw = useColumnWidths("ssh-bastions");
 
   // host state
   const [hostSearch, setHostSearch] = useState("");
@@ -334,12 +273,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   const [addHostForm, setAddHostForm] = useState<HostForm>({ ...EMPTY_HOST });
   const [editHostId, setEditHostId] = useState<string | null>(null);
   const [editHostForm, setEditHostForm] = useState<HostForm>({ ...EMPTY_HOST });
-
-  // bastion state
-  const [showAddBastion, setShowAddBastion] = useState(false);
-  const [addBastionForm, setAddBastionForm] = useState<BastionForm>({ ...EMPTY_BASTION });
-  const [editBastionId, setEditBastionId] = useState<string | null>(null);
-  const [editBastionForm, setEditBastionForm] = useState<BastionForm>({ ...EMPTY_BASTION });
 
   const done = (e: unknown) => {
     setBusy(false);
@@ -390,47 +323,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     done(error);
   }
 
-  async function createBastion() {
-    if (!addBastionForm.name.trim() || !addBastionForm.address.trim()) {
-      setActionErr("Bastion name and address are required.");
-      return;
-    }
-    setBusy(true);
-    setActionErr(null);
-    const owner = addBastionForm.ownerAgency || defaultOwner;
-    if (!owner && known) {
-      setBusy(false);
-      setActionErr("Choose the agency that owns this bastion.");
-      return;
-    }
-    const { error } = await api.POST("/ssh/bastions", { params: { header: csrfHeader }, body: bastionToInput({ ...addBastionForm, ownerAgency: owner }, true) });
-    if (done(error)) {
-      setShowAddBastion(false);
-      setAddBastionForm({ ...EMPTY_BASTION });
-    }
-  }
-
-  async function saveBastion(id: string) {
-    setBusy(true);
-    setActionErr(null);
-    const { error } = await api.PUT("/ssh/bastions/{bastionId}", {
-      params: { path: { bastionId: id }, header: csrfHeader },
-      body: bastionToInput(editBastionForm),
-    });
-    if (done(error)) setEditBastionId(null);
-  }
-
-  async function removeBastion(b: SshBastion) {
-    if (b.id == null) return;
-    const affected = hosts.filter((h) => h.via === b.name).length;
-    const warn = affected > 0 ? ` ${affected} host(s) route through this bastion.` : "";
-    if (!window.confirm(`Remove bastion ${b.name}?${warn}`)) return;
-    setBusy(true);
-    setActionErr(null);
-    const { error } = await api.DELETE("/ssh/bastions/{bastionId}", { params: { path: { bastionId: b.id }, header: csrfHeader } });
-    done(error);
-  }
-
   async function testHost(h: SshHost) {
     if (h.id == null) return;
     setTestingId(h.id);
@@ -457,26 +349,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     setBump((b) => b + 1); // re-pull list so status + Last Checked + the host-key badge reflect server truth
   }
 
-  async function testBastion(b: SshBastion) {
-    if (b.id == null) return;
-    setTestingId(b.id);
-    setActionErr(null);
-    setActionOk(null);
-    const { data, error } = await api.POST("/ssh/bastions/{bastionId}/test", {
-      params: { path: { bastionId: b.id }, header: csrfHeader },
-    });
-    setTestingId(null);
-    if (error) {
-      setActionErr(errMsg(error));
-      return;
-    }
-    if (data?.status === "verified" || data?.status === "reachable") {
-      const fp = data.hostKeyFingerprint ? ` — host key ${data.hostKeyFingerprint}` : "";
-      setActionOk(`${b.name}: ${data.message ?? "connection verified"}${fp}`);
-    } else if (data?.message) setActionErr(`${b.name}: ${data.message}`);
-    setBump((bp) => bp + 1); // re-pull list so status + Last Checked + the host-key badge reflect server truth
-  }
-
   const filteredHosts = hosts.filter(
     (h) =>
       !hostSearch ||
@@ -493,27 +365,14 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     { key: "hostname", get: (h) => h.hostname, type: "text" },
     { key: "address", get: (h) => h.address, type: "text" },
     { key: "os", get: (h) => h.os, type: "text" },
-    { key: "via", get: (h) => h.via, type: "text" },
     { key: "authKey", get: (h) => authKeyDisplay(h.authCredentialId, h.authKeyEnvVar), type: "text" },
     { key: "user", get: (h) => h.user, type: "text" },
     { key: "owner", get: (h) => (h.scopeId ? "" : ownerName(h.ownerAgency, h.ownerAgencyName)), type: "text" },
     { key: "status", get: (h) => h.status, type: "rank", rank: SSH_STATUS_RANK },
     { key: "lastChecked", get: (h) => h.lastCheckedAt, type: "date" },
   ];
-  const bastionSortCols: SortColumn<SshBastion>[] = [
-    { key: "name", get: (b) => b.name, type: "text" },
-    { key: "address", get: (b) => b.address, type: "text" },
-    { key: "port", get: (b) => b.port, type: "number" },
-    { key: "user", get: (b) => b.username, type: "text" },
-    { key: "authKey", get: (b) => authKeyDisplay(b.authCredentialId, b.authKeyEnvVar), type: "text" },
-    { key: "zone", get: (b) => b.zone, type: "text" },
-    { key: "owner", get: (b) => ownerName(b.ownerAgency, b.ownerAgencyName), type: "text" },
-    { key: "status", get: (b) => b.status, type: "rank", rank: SSH_STATUS_RANK },
-    { key: "lastChecked", get: (b) => b.lastCheckedAt, type: "date" },
-  ];
   // Sort after the search filter, before render (there is no paging here).
   const hostSort = useTableSort(filteredHosts, hostSortCols, { key: "hostname", dir: "asc" }, { tableId: "ssh-hosts" });
-  const bastionSort = useTableSort(bastions, bastionSortCols, { key: "name", dir: "asc" }, { tableId: "ssh-bastions" });
 
   // CO-4 — the two column specs. Built in render: cells read `c.*` and close
   // over the edit/test state and the credential lookup.
@@ -547,14 +406,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
       cell: (h) => <code style={{ fontSize: c.fontSm, fontFamily: c.mono, color: h.address ? c.text : c.textSec }}>{h.address || "—"}</code>,
     },
     { key: "os", label: "OS", sortKey: "os", width: HOST_COL_W.os, fixed: true, tdStyle: { color: c.textSec }, cell: (h) => h.os ?? "—" },
-    {
-      key: "via",
-      label: "Connect Via",
-      sortKey: "via",
-      width: HOST_COL_W.via,
-      fixed: true,
-      cell: (h) => (h.via ? <span style={{ color: c.primary, fontWeight: 500 }}>{h.via}</span> : <span style={{ color: c.textSec }}>Direct</span>),
-    },
     {
       key: "authKey",
       label: "Auth Key",
@@ -663,133 +514,10 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     },
   ]);
 
-  const bastionCols = useTableColumns<SshBastion>("ssh-bastions", [
-    { key: "name", label: "Name", sortKey: "name", width: BASTION_COL_W.name, pin: "first", tdStyle: { fontWeight: 600 }, cell: (b) => b.name },
-    {
-      key: "address",
-      label: "Address",
-      sortKey: "address",
-      width: BASTION_COL_W.address,
-      cell: (b) => <code style={{ fontSize: c.fontSm, fontFamily: c.mono }}>{b.address}</code>,
-    },
-    { key: "port", label: "Port", sortKey: "port", width: BASTION_COL_W.port, fixed: true, tdStyle: { color: c.textSec }, cell: (b) => b.port ?? 22 },
-    { key: "user", label: "User", sortKey: "user", width: BASTION_COL_W.user, fixed: true, tdStyle: { color: c.textSec }, cell: (b) => b.username || "—" },
-    {
-      key: "authKey",
-      label: "Auth Key",
-      sortKey: "authKey",
-      width: BASTION_COL_W.authKey,
-      cell: (b) => {
-        const keyCred = b.authCredentialId ? credById.get(b.authCredentialId) : undefined;
-        return keyCred ? (
-          <span style={{ fontSize: c.fontSm, fontWeight: 500, color: c.primary }} title={keyCred.fingerprint || keyCred.label}>
-            {keyCred.label}
-          </span>
-        ) : (
-          <code style={{ fontSize: c.fontXs, fontFamily: c.mono, color: b.authKeyEnvVar ? c.text : c.textSec }}>{b.authKeyEnvVar || "—"}</code>
-        );
-      },
-    },
-    {
-      key: "zone",
-      label: "Zone",
-      sortKey: "zone",
-      width: BASTION_COL_W.zone,
-      fixed: true,
-      cell: (b) =>
-        b.zone ? (
-          <span style={{ padding: "2px 8px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontWeight: 600, background: `${c.primary}24`, color: c.primary }}>
-            {b.zone}
-          </span>
-        ) : (
-          <span style={{ color: c.textSec }}>—</span>
-        ),
-    },
-    {
-      key: "owner",
-      label: "Owner",
-      sortKey: "owner",
-      width: BASTION_COL_W.owner,
-      tdStyle: { color: c.textSec },
-      cell: (b) => ownerName(b.ownerAgency, b.ownerAgencyName),
-    },
-    {
-      key: "status",
-      label: "Status",
-      sortKey: "status",
-      width: BASTION_COL_W.status,
-      fixed: true,
-      cell: (b) => (
-        <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
-          <StatusBadge status={b.status} />
-          <HostKeyBadge pinned={b.hostKeyPinned} fingerprint={b.hostKeyFingerprint} keyType={b.hostKeyType} />
-        </div>
-      ),
-    },
-    {
-      key: "lastChecked",
-      label: "Last Checked",
-      sortKey: "lastChecked",
-      width: BASTION_COL_W.lastChecked,
-      fixed: true,
-      tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (b) => fmtDateTime(b.lastCheckedAt),
-    },
-    {
-      key: "actions",
-      label: "",
-      menuLabel: "Actions",
-      width: BASTION_COL_W.actions,
-      fixed: true,
-      pin: "last",
-      tdStyle: { whiteSpace: "nowrap" },
-      cell: (b) => {
-        const editing = editBastionId === (b.id ?? "");
-        const derived = ownedWhy(b.ownerAgency, b.ownerAgencyName, "bastion");
-        const why = flagWhy(b.canEdit, derived, b.ownerAgency, b.ownerAgencyName, "bastion");
-        const delWhy = flagWhy(b.canDelete, derived, b.ownerAgency, b.ownerAgencyName, "bastion");
-        return (
-          <div style={{ display: "flex", gap: 4 }}>
-            {editing ? (
-              <>
-                <Btn primary onClick={() => b.id != null && saveBastion(b.id)} disabled={busy}>
-                  Save
-                </Btn>
-                <Btn onClick={() => setEditBastionId(null)}>Cancel</Btn>
-              </>
-            ) : (
-              <>
-                <Btn onClick={() => testBastion(b)} disabled={testingId === b.id || busy || !!why} title={why || undefined}>
-                  {testingId === b.id ? "Testing…" : "Test"}
-                </Btn>
-                <Btn
-                  disabled={!!why}
-                  title={why || undefined}
-                  onClick={() => {
-                    setEditBastionId(b.id ?? null);
-                    setEditBastionForm(bastionToForm(b));
-                    setActionErr(null);
-                  }}
-                >
-                  Edit
-                </Btn>
-                <Btn danger onClick={() => removeBastion(b)} disabled={busy || !!delWhy} title={delWhy || undefined}>
-                  Remove
-                </Btn>
-              </>
-            )}
-          </div>
-        );
-      },
-    },
-  ]);
-
   const verified = hosts.filter((h) => h.status === "verified").length;
   const reachable = hosts.filter((h) => h.status === "reachable").length;
   const errored = hosts.filter((h) => h.status === "cred_error" || h.status === "conn_error").length;
   const unverified = hosts.filter((h) => h.status === "unverified" || !h.status).length;
-
-  const viaOptions = [{ v: "", l: "Direct" }, ...bastions.map((b) => ({ v: b.name, l: b.name }))];
 
   // The keys a record may name: its owner's (§0a, IN-6: Global's are Global's
   // records' only; until 2.4.2 they were offered to every agency's, and the
@@ -840,35 +568,8 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
         <option value="Linux">Linux</option>
         <option value="Windows">Windows</option>
       </select>
-      <select value={form.via} onChange={(e) => set({ via: e.target.value })} style={smallInput({ cursor: "pointer" })}>
-        {viaOptions.map((o) => (
-          <option key={o.v} value={o.v}>
-            {o.l}
-          </option>
-        ))}
-      </select>
       <KeyPicker credentialId={form.authCredentialId} keyEnvVar={form.authKeyEnvVar} set={set} creds={keysFor(form.ownerAgency, form.authCredentialId)} />
       <input value={form.user} onChange={(e) => set({ user: e.target.value })} placeholder="user" style={smallInput({ width: 80 })} />
-    </>
-  );
-
-  const bastionFields = (form: BastionForm, set: (p: Partial<BastionForm>) => void, isAdd: boolean) => (
-    <>
-      {isAdd && ownerPick(form.ownerAgency, (id) => set({ ownerAgency: id, authCredentialId: "" }), "bastion")}
-      {isAdd && (
-        <input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Name (e.g. bastion-prod)" style={smallInput({ width: 150 })} />
-      )}
-      <input value={form.address} onChange={(e) => set({ address: e.target.value })} placeholder="Address" style={smallInput({ width: 130 })} />
-      <input
-        type="number"
-        value={form.port}
-        onChange={(e) => set({ port: Number(e.target.value) || 22 })}
-        placeholder="Port"
-        style={smallInput({ width: 60 })}
-      />
-      <input value={form.username} onChange={(e) => set({ username: e.target.value })} placeholder="User" style={smallInput({ width: 80 })} />
-      <KeyPicker credentialId={form.authCredentialId} keyEnvVar={form.authKeyEnvVar} set={set} creds={keysFor(form.ownerAgency, form.authCredentialId)} />
-      <input value={form.zone} onChange={(e) => set({ zone: e.target.value })} placeholder="Zone" style={smallInput({ width: 90 })} />
     </>
   );
 
@@ -946,7 +647,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
         )}
         {!hostsQ.loading && !hostsQ.error && filteredHosts.length > 0 && (
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm, tableLayout: "auto", minWidth: 1170 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm, tableLayout: "auto", minWidth: 1050 }}>
               <thead>
                 <TableHead columns={hostCols.visible} sort={hostSort} cw={hostCw} />
               </thead>
@@ -1000,98 +701,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
         )}
       </Card>
 
-      {/* Bastions */}
-      <Card
-        title="Bastion Configuration"
-        noPad
-        action={
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <ColumnsMenu cols={bastionCols} cw={bastionCw} />
-            {!inCentral && (
-              <Btn
-                primary
-                disabled={!!addWhy}
-                title={addWhy || undefined}
-                onClick={() => {
-                  setShowAddBastion((s) => !s);
-                  setActionErr(null);
-                }}
-              >
-                {showAddBastion ? "Cancel" : "+ Add Bastion"}
-              </Btn>
-            )}
-          </div>
-        }
-      >
-        {showAddBastion && (
-          <div style={{ padding: 14, borderBottom: `1px solid ${c.border}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", background: `${c.primary}0d` }}>
-            {bastionFields(addBastionForm, (p) => setAddBastionForm((f) => ({ ...f, ...p })), true)}
-            <Btn primary onClick={createBastion} disabled={busy}>
-              Add
-            </Btn>
-          </div>
-        )}
-        {bastionsQ.loading && <div style={{ padding: 16 }}><SkeletonRows rows={5} /></div>}
-        {bastionsQ.error && <div style={{ color: c.danger, padding: 16 }}>Error: {bastionsQ.error}</div>}
-        {!bastionsQ.loading && !bastionsQ.error && bastions.length === 0 && (
-          <div style={{ color: c.textSec, padding: 16 }}>
-            No bastions configured, so hosts connect directly. Choose + Add Bastion above to route them through a jump
-            host instead.
-          </div>
-        )}
-        {!bastionsQ.loading && !bastionsQ.error && bastions.length > 0 && (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm, tableLayout: "auto", minWidth: 1150 }}>
-              <thead>
-                <TableHead columns={bastionCols.visible} sort={bastionSort} cw={bastionCw} />
-              </thead>
-              <tbody>
-                {bastionSort.sorted.map((b) => {
-                  const editing = editBastionId === (b.id ?? "");
-                  return (
-                    <Fragment key={b.id ?? b.name}>
-                      <tr style={{ borderBottom: `1px solid ${c.border}`, background: editing ? `${c.primary}0d` : "transparent" }}>
-                        {renderCells(bastionCols.visible, b, {})}
-                      </tr>
-                      {editing && (
-                        <tr style={{ borderBottom: `1px solid ${c.border}` }}>
-                          <DetailCell colSpan={bastionCols.visible.length} padding="10px 14px" background={`${c.primary}0d`}>
-                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                              {bastionFields(editBastionForm, (p) => setEditBastionForm((f) => ({ ...f, ...p })), false)}
-                            </div>
-                            {/* 2.5.3 CA-17: a bastion is given to another agency by a repair. */}
-                            {b.id != null && (
-                              <MoveAgency
-                                kind="bastion"
-                                id={b.id}
-                                name={b.name}
-                                ownerName={b.ownerAgencyName || ownerName(b.ownerAgency)}
-                                canRepair={(b as { canRepair?: boolean }).canRepair}
-                                send={(to, repair) =>
-                                  api.PUT("/ssh/bastions/{bastionId}", {
-                                    params: { path: { bastionId: b.id as string }, header: csrfHeader },
-                                    body: { ...bastionToInput(bastionToForm(b)), ownerAgency: to, ...repair },
-                                  })
-                                }
-                                onMoved={(m) => {
-                                  setActionOk(m);
-                                  setEditBastionId(null);
-                                  setBump((n) => n + 1);
-                                }}
-                                onError={setActionErr}
-                              />
-                            )}
-                          </DetailCell>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
     </div>
   );
 }

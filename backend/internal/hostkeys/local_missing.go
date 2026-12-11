@@ -65,14 +65,14 @@ func LocalRunnerMissingKeys(ctx context.Context, database *sql.DB) ([]notices.Fi
 	}
 	var found []notices.Finding
 	for _, s := range scopes {
-		plan, err := PlanScopeFor(ctx, database, s.agency, s.name, true)
+		plan, err := PlanScope(ctx, database, s.agency, s.name)
 		if err != nil {
 			return nil, err
 		}
 		var missing []string
 		dialled := 0
 		for _, h := range plan {
-			if h.Target == "" && h.Via == "" {
+			if h.Target == "" {
 				continue // no host record: the server never dials it
 			}
 			dialled++
@@ -96,7 +96,7 @@ func LocalRunnerMissingKeys(ctx context.Context, database *sql.DB) ([]notices.Fi
 				"hosts it would connect to there (%s%s). A run it takes fails for those hosts (host_key_unverified). Until "+
 				"2.3.0 the server captured a host's key the first time it connected; it now connects only to a host whose "+
 				"key has been approved. The local runner's agency's administrators scan the scope and approve the keys under Runners → Local "+
-				"runner → Host keys; a host reached through a bastion cannot be scanned, and its key is pasted there. Or "+
+				"runner → Host keys. Or "+
 				"bind the scope to an agent, which has trusted keys of its own.",
 				s.name, len(missing), dialled, strings.Join(names, ", "), more),
 		})

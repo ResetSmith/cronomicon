@@ -87,7 +87,7 @@ func TestTestConnectionRefusesARestrictedKeyTheServerIsNotAssigned(t *testing.T)
 	if _, err := pool.Exec(`UPDATE ssh_credentials SET runner_restricted = 1 WHERE id = ?`, credID); err != nil {
 		t.Fatal(err)
 	}
-	insertHostCred(t, pool, "h1", host, atoiPort(port), "tester", credID, string(ssh.MarshalAuthorizedKey(hostKey)), "")
+	insertHostCred(t, pool, "h1", host, atoiPort(port), "tester", credID, string(ssh.MarshalAuthorizedKey(hostKey)))
 
 	res, err := svc.ProbeHost(context.Background(), "h1")
 	if err != nil {

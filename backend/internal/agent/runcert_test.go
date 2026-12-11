@@ -247,36 +247,6 @@ func TestACertificateRunNeverFallsBackToAKey(t *testing.T) {
 	}
 }
 
-// SC-22 (c): a certificate run reaches no host behind a bastion, by any way,
-// and says why; the other hosts run.
-func TestACertificateRunRefusesAHostBehindABastion(t *testing.T) {
-	ca := testCA(t, sshca.KeyEd25519)
-	h := newCertHost(t, ca.PublicKey(), nil, "")
-	rc, err := obtainCert(context.Background(), sshca.KeyEd25519, (&certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}).ask)
-	if err != nil {
-		t.Fatal(err)
-	}
-	behind := h.target("web02", "deploy")
-	behind.Via = h.addr // the hop would be this very host
-	var lines []string
-	var mu sync.Mutex
-	code, _ := (&sshRunner{knownHostsFile: knownHosts(t, h)}).withCertificate(rc).fanOut(context.Background(),
-		[]runnerproto.ManifestTarget{h.target("web01", "deploy"), behind},
-		buildRemoteCommand(&runnerproto.ManifestResponse{RunType: "bash", Body: "true"}),
-		func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() })
-	if code == 0 || strings.Join(h.seen(), ",") != "deploy certificate" ||
-		!strings.Contains(strings.Join(lines, "\n"), "[web02] cronomicon: host web02 is reached through the bastion") {
-		t.Errorf("exit %d, logins %v, log %v", code, h.seen(), lines)
-	}
-	// dial itself refuses a hop under a certificate run: nothing reaches the
-	// would-be bastion.
-	before := len(h.seen())
-	if _, _, err := (&sshRunner{knownHostsFile: knownHosts(t, h)}).withCertificate(rc).dial(context.Background(), behind, rc.authMethod()); err == nil ||
-		len(h.seen()) != before {
-		t.Errorf("dial: %v, logins %v", err, h.seen())
-	}
-}
-
 // SC-10: a wrong_key_type answer makes a key of the type named and asks
 // again, once; a server that refuses the type it named is an error.
 func TestWrongKeyTypeMakesTheKeyNamed(t *testing.T) {
@@ -501,8 +471,7 @@ func TestTheExecutorAsksForACertificateOnlyForACertificateRun(t *testing.T) {
 }
 
 // SC-13 for a local toolchain: the run's own ssh-agent in place of the
-// host's, no key wired, and a host behind a bastion left out and failing the
-// run (SC-22 c).
+// host's, and no key wired.
 func TestAnAnsibleCertificateRunGetsItsOwnAgent(t *testing.T) {
 	stateDir, err := os.MkdirTemp("", "crn-st-")
 	if err != nil {
@@ -521,20 +490,15 @@ func TestAnAnsibleCertificateRunGetsItsOwnAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &runnerproto.ManifestResponse{RunType: "ansible", Body: "- hosts: all\n", SSHAuth: "certificate", EnvPassthrough: []string{}, SSHKeyRef: "deploy_key",
-		Targets: []runnerproto.ManifestTarget{{Name: "web01", AuthKeyEnvVar: "deploy_key"}, {Name: "web02", Via: "jump-1"}}}
+		Targets: []runnerproto.ManifestTarget{{Name: "web01", AuthKeyEnvVar: "deploy_key"}, {Name: "web02"}}}
 	code, _ := runLocalToolchainReason(context.Background(), m, Config{StateDir: stateDir, KeyDir: keyDir}, rc, emit)
 	out := strings.Join(lines(), "\n")
-	if code != 1 || !strings.Contains(out, "sock="+stateDir) || !strings.Contains(out, "sock-is-socket") ||
+	if code != 0 || !strings.Contains(out, "sock="+stateDir) || !strings.Contains(out, "sock-is-socket") ||
 		strings.Contains(out, "/host/agent.sock") || strings.Contains(out, "--private-key") ||
-		!strings.Contains(out, "--limit all:!web02") || !strings.Contains(out, "host web02 is reached through the bastion jump-1") ||
 		strings.Contains(out, keyDir) || !strings.Contains(out, "-e ansible_ssh_private_key_file= ") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
-	// Without web02 the run succeeds; nothing is left in the state directory.
-	m.Targets = m.Targets[:1]
-	if code, _ := runLocalToolchainReason(context.Background(), m, Config{StateDir: stateDir}, rc, emit); code != 0 {
-		t.Errorf("exit %d", code)
-	}
+	// Nothing is left in the state directory.
 	if left, _ := os.ReadDir(stateDir); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
@@ -551,9 +515,7 @@ func TestACertificateTestTriesEachHostAndLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := (&sshRunner{knownHostsFile: knownHosts(t, h1, h2)}).withCertificate(rc)
-	behind := h1.target("web03", "")
-	behind.Via = "jump-1"
-	res := r.tryCertificate(context.Background(), []runnerproto.ManifestTarget{h1.target("web01", ""), h2.target("web02", ""), behind}, rc.principals())
+	res := r.tryCertificate(context.Background(), []runnerproto.ManifestTarget{h1.target("web01", ""), h2.target("web02", "")}, rc.principals())
 	got := map[string]string{}
 	for _, p := range res.Hosts {
 		got[p.Host+"/"+p.Login] = p.Result
@@ -700,15 +662,6 @@ func TestNothingIsWrittenAfterTheSeal(t *testing.T) {
 	b.writeLine("late")
 	if strings.Contains(b.buf.String(), "late") {
 		t.Errorf("%q", b.buf.String())
-	}
-}
-
-// The review of SC4, finding 2: the exclusions join as the limit does.
-func TestExcludeHosts(t *testing.T) {
-	for in, want := range map[string]string{"": "all:!c", "web": "web:!c", "a,c,b": "a,c,b,!c"} {
-		if got := excludeHosts(in, []string{"c"}); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
-		}
 	}
 }
 

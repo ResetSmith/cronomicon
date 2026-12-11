@@ -756,8 +756,7 @@ export function ReferenceBindingsEditor({
 // A declared key is not payload the way a secret or a variable is. It resolves to
 // key MATERIAL that an agent writes out as a key FILE for the run to use
 // (runref/resolve.go's Keys / D8), so it is what a playbook or script consumes as
-// CRONOMICON_KEY_<label> — and in practice it is single-valued, a second one only for a
-// bastion. It is also the one kind outside the References section's scope model:
+// CRONOMICON_KEY_<label> — and in practice it is single-valued. It is also the one kind outside the References section's scope model:
 // ssh_credentials carries no scope column, so a key is agency-filtered rather than
 // scope-filtered and NEVER gets a resolved-scope pill (runref/validate.go — keys take
 // the !scoped branch, then an agency-membership check). Both facts argued for lifting
@@ -857,8 +856,8 @@ export function JobKeyField({
       {/* The picker renders only while NO key is bound. Assigning the FIRST key must
           stay here — for a git-synced job this field is the only persistent authoring
           surface (the composer is cronomicon-source only, D6). But once one is bound the
-          "Add another key…" state is gone by request: the multi-key case (a second
-          key for a bastion) is composer territory, and here it read as an open-ended
+          "Add another key…" state is gone by request: the multi-key case is
+          composer territory, and here it read as an open-ended
           list invitation on every expanded job. Remove (×) above still works, so
           swapping a key is remove-then-assign. */}
       {canManage && keys.length === 0 && (

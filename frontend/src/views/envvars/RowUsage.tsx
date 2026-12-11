@@ -23,11 +23,10 @@ const VIA: Record<string, string> = {
   become: "become password",
   connectAs: "connects as it",
   host: "host record",
-  bastion: "bastion",
   override: "per-run reference",
   connect_as: "connect-as",
   host_auth: "host connection",
-  bastion_auth: "bastion connection",
+  bastion_auth: "bastion connection", // history: a run before 2.6.0 removed bastions
   test: "connection test",
   vault_password: "Ansible Vault password",
 };
@@ -136,7 +135,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
     recent: q.data.recent ?? [],
     changes: q.data.changes ?? [],
     uses: q.data.uses ?? { days7: 0, days30: 0, days90: 0 },
-    // A key's host records and bastions of agencies the reader does not read:
+    // A key's host records of agencies the reader does not read:
     // counted by the server, never named (2.5.1 review A3).
     others: q.data.otherAgencyRecords ?? 0,
   };
@@ -165,7 +164,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
           )}
           {u.others > 0 && (
             <div style={muted}>
-              {u.others === 1 ? "1 host record or bastion" : `${u.others} host records or bastions`} of other agencies, not named here.
+              {u.others === 1 ? "1 host record" : `${u.others} host records`} of other agencies, not named here.
             </div>
           )}
         </div>

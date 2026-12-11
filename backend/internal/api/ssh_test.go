@@ -193,45 +193,39 @@ func TestSshTestRecordsRun(t *testing.T) {
 	}
 }
 
-// TestSshBastionTestEndpoint covers the bastion test route's not-found and
-// persistence paths.
-func TestSshBastionTestEndpoint(t *testing.T) {
+// TestBastionsAreGone (2.6.0 DS1): the bastion routes are not served, and a
+// host record that names a bastion is refused rather than saved as a record
+// dialled directly; one that names none (null or "") is written as before.
+func TestBastionsAreGone(t *testing.T) {
 	ts, pool := newTestServer(t)
 	client, csrf := devLogin(t, ts.URL)
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	// Names an auth key that resolves to nothing ⇒ cred_error offline, no dial.
-	// (A keyless bastion would now take the TT reachability tier and dial.)
-	if _, err := pool.Exec(`
-		INSERT INTO bastions(id, hostname, name, address, port, username, auth_key_env_var, created_at)
-		VALUES('b1','jump.example','jump','10.0.0.8',22,'jump','MISSING_KEY',?)`, now); err != nil {
-		t.Fatal(err)
+	ag := seedWorkAgency(t, pool)
+	do := func(method, path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Content-Type", "application/json")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return r.StatusCode, string(b)
 	}
-
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/ssh/bastions/b1/test", nil)
-	req.Header.Set("X-CSRF-Token", csrf)
-	r, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	for _, c := range [][2]string{{http.MethodGet, "/api/v1/ssh/bastions"}, {http.MethodPost, "/api/v1/ssh/bastions"},
+		{http.MethodPost, "/api/v1/ssh/bastions/b1/test"}, {http.MethodDelete, "/api/v1/ssh/bastions/b1"}} {
+		if code, _ := do(c[0], c[1], "{}"); code == http.StatusOK || code == http.StatusCreated || code == http.StatusNoContent {
+			t.Errorf("%s %s = %d: the route is still served", c[0], c[1], code)
+		}
 	}
-	r.Body.Close()
-	if r.StatusCode != http.StatusOK {
-		t.Fatalf("POST /ssh/bastions/b1/test = %d, want 200", r.StatusCode)
+	code, body := do(http.MethodPost, "/api/v1/ssh/hosts", `{"hostname":"behind01","address":"10.0.0.9","via":"jump","ownerAgency":"`+ag+`"}`)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, "bastions are removed in 2.6.0") {
+		t.Errorf("a host record naming a bastion = %d %s, want 422 saying bastions are removed", code, body)
 	}
-	var status string
-	_ = pool.QueryRow(`SELECT status FROM bastions WHERE id='b1'`).Scan(&status)
-	if status != "cred_error" {
-		t.Fatalf("persisted bastion status = %q, want cred_error", status)
-	}
-
-	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/ssh/bastions/ghost/test", nil)
-	req.Header.Set("X-CSRF-Token", csrf)
-	r, err = client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Body.Close()
-	if r.StatusCode != http.StatusNotFound {
-		t.Fatalf("POST unknown bastion = %d, want 404", r.StatusCode)
+	for _, via := range []string{`null`, `""`} {
+		if code, body := do(http.MethodPost, "/api/v1/ssh/hosts", `{"hostname":"direct-`+strings.Trim(via, `"`)+`x","address":"10.0.0.8","via":`+via+`,"ownerAgency":"`+ag+`"}`); code != http.StatusCreated {
+			t.Errorf("a host record with via %s = %d %s, want 201", via, code, body)
+		}
 	}
 }

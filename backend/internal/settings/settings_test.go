@@ -557,7 +557,7 @@ func TestAuditWritesChangeLog(t *testing.T) {
 	}
 }
 
-// ── SSH Hosts + Bastions ──────────────────────────────────────────────────────
+// ── SSH Hosts ──────────────────────────────────────────────────────
 
 func TestSshHostCRUD(t *testing.T) {
 	pool := openTestPool(t)
@@ -583,31 +583,6 @@ func TestSshHostCRUD(t *testing.T) {
 	found, err := DeleteSshHost(ctx, pool, h.ID, "alice@example.com")
 	if err != nil || !found {
 		t.Fatalf("DeleteSshHost: %v %v", found, err)
-	}
-}
-
-func TestBastionCRUD(t *testing.T) {
-	pool := openTestPool(t)
-	ctx := context.Background()
-
-	b, err := CreateBastion(ctx, pool, SshBastionInput{
-		Name: "bastion-us-east", Address: "10.0.0.1", Port: 22,
-	}, "alice@example.com")
-	if err != nil {
-		t.Fatalf("CreateBastion: %v", err)
-	}
-	if b.Name != "bastion-us-east" {
-		t.Fatalf("unexpected name: %s", b.Name)
-	}
-
-	list, err := ListBastions(ctx, pool)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("ListBastions: %v %v", list, err)
-	}
-
-	found, err := DeleteBastion(ctx, pool, b.ID, "alice@example.com")
-	if err != nil || !found {
-		t.Fatalf("DeleteBastion: %v %v", found, err)
 	}
 }
 

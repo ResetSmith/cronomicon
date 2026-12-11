@@ -55,8 +55,7 @@ type sshRunner struct {
 	offKeyDir    string
 
 	// cert (2.5.8 SC-13) is a certificate run's certificate: every host logs
-	// in with it and with nothing else, and none is reached through a bastion
-	// (SC-22 c). nil for a run that logs in with keys.
+	// in with it and with nothing else. nil for a run that logs in with keys.
 	cert *runCert
 }
 
@@ -67,14 +66,6 @@ func (r *sshRunner) withCertificate(rc *runCert) *sshRunner {
 	clone.keyMap, clone.keyDir, clone.offKeyMap, clone.offKeyDir = nil, "", nil, ""
 	clone.cert = rc
 	return &clone
-}
-
-// bastionRefusal is why a certificate run does not reach a host behind a
-// bastion (SC-22 c): a hop would be offered the run's certificate, or a key.
-func bastionRefusal(host, via string) string {
-	return fmt.Sprintf("host %s is reached through the bastion %s, and this scope logs in with SSH certificates, "+
-		"which are never offered to a bastion (bastions are removed in 2.6.0): move the host to a scope that logs in "+
-		"with keys, or place an agent inside its network", host, via)
 }
 
 // withoutLocalKeys is a per-run copy of r that resolves the delivered keys and
@@ -347,11 +338,6 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 	}
 	var auth ssh.AuthMethod
 	if r.cert != nil {
-		if strings.TrimSpace(t.Via) != "" {
-			why := bastionRefusal(t.Name, t.Via)
-			emit(t.Name, "cronomicon: "+why)
-			return hostResult{host: t.Name, exitCode: -1, err: errors.New(why)}
-		}
 		auth = r.cert.authMethod()
 	} else {
 		signer, err := r.loadSigner(t.AuthKeyEnvVar)
@@ -454,10 +440,8 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 	return hostResult{host: t.Name, exitCode: exit, err: runErr}
 }
 
-// dial opens an SSH client to the target — directly, or jumped through its
-// bastion (ProxyJump-style via Via). The returned closer tears down both hops.
-// The bastion's address/user come from the manifest target's Via (a bastion
-// host the agent can reach); the agent uses its OWN key for both hops.
+// dial opens an SSH client to the target, directly (Cronomicon has no
+// bastions since 2.6.0).
 func (r *sshRunner) dial(ctx context.Context, t runnerproto.ManifestTarget,
 	auth ssh.AuthMethod) (*ssh.Client, func(), error) {
 
@@ -475,49 +459,11 @@ func (r *sshRunner) dial(ctx context.Context, t runnerproto.ManifestTarget,
 		HostKeyCallback: hostCB,
 		Timeout:         sshDialTimeout,
 	}
-
-	if t.Via == "" {
-		client, err := dialContext(ctx, dialAddr(t.Address, t.Name, t.Port), cfg)
-		if err != nil {
-			return nil, nil, fmt.Errorf("dial %s: %w", t.Name, err)
-		}
-		return client, func() { client.Close() }, nil
-	}
-
-	// Bastion hop: Via is the bastion's dial address (host or host:port). The
-	// agent reaches the bastion directly, then tunnels to the target through it.
-	bAddr := t.Via
-	if _, _, err := net.SplitHostPort(bAddr); err != nil {
-		bAddr = net.JoinHostPort(bAddr, "22")
-	}
-	if r.cert != nil {
-		// The belt for runTarget's refusal: no hop is ever built under a
-		// certificate run (SC-22 c).
-		return nil, nil, errors.New(bastionRefusal(t.Name, t.Via))
-	}
-	bCfg := &ssh.ClientConfig{
-		User:            user,
-		Auth:            []ssh.AuthMethod{auth},
-		HostKeyCallback: hostCB,
-		Timeout:         sshDialTimeout,
-	}
-	bClient, err := dialContext(ctx, bAddr, bCfg)
+	client, err := dialContext(ctx, dialAddr(t.Address, t.Name, t.Port), cfg)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dial bastion %s: %w", t.Via, err)
+		return nil, nil, fmt.Errorf("dial %s: %w", t.Name, err)
 	}
-	targetAddr := dialAddr(t.Address, t.Name, t.Port)
-	conn, err := bClient.DialContext(ctx, "tcp", targetAddr)
-	if err != nil {
-		bClient.Close()
-		return nil, nil, fmt.Errorf("bastion %s → %s: %w", t.Via, t.Name, err)
-	}
-	ncc, chans, reqs, err := ssh.NewClientConn(conn, targetAddr, cfg)
-	if err != nil {
-		bClient.Close()
-		return nil, nil, fmt.Errorf("ssh handshake to %s via bastion: %w", t.Name, err)
-	}
-	client := ssh.NewClient(ncc, chans, reqs)
-	return client, func() { client.Close(); bClient.Close() }, nil
+	return client, func() { client.Close() }, nil
 }
 
 func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {

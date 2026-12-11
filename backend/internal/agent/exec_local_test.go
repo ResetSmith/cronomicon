@@ -945,6 +945,35 @@ func TestResolveLocalScope(t *testing.T) {
 	}
 }
 
+// 2.6.0 DS1: a local-inventory host that still names a bastion fails with a
+// reason; it is never dialled directly in silence, and its neighbours resolve.
+func TestResolveLocalScopeRefusesABastion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inv.json")
+	if err := os.WriteFile(path, []byte(`{
+		"prod": [ {"name":"h1","address":"10.0.0.1","via":"jump.example:22"},
+		          {"name":"h2","address":"10.0.0.2"} ]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := loadLocalInventory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := resolveLocalScope(inv, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosts) != 2 {
+		t.Fatalf("hosts = %+v", hosts)
+	}
+	if !strings.Contains(hosts[0].ResolveErr, "bastion") || !strings.Contains(hosts[0].ResolveErr, "jump.example:22") {
+		t.Errorf("h1 ResolveErr = %q", hosts[0].ResolveErr)
+	}
+	if hosts[1].ResolveErr != "" {
+		t.Errorf("h2 ResolveErr = %q", hosts[1].ResolveErr)
+	}
+}
+
 // ── RP-9 · identity override as connection extra-vars ────────────────────────
 //
 // RP-Q1: `-e` is ansible's highest-precedence tier, so the operator's override

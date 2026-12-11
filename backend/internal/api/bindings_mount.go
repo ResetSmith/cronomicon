@@ -609,7 +609,7 @@ func (s *Server) loadScriptBody(w http.ResponseWriter, r *http.Request, name str
 // scope-filtered lists. Secrets and env_vars carry a scope column, so they are
 // filtered by the caller's grants (global always visible; unrestricted "*" ⇒ all;
 // empty grants ⇒ global only, A5 fix). ssh_credentials has NO scope column (access
-// is the host/bastion FK — the accepted §8 limitation), so key labels are not
+// is the host record FK — the accepted §8 limitation), so key labels are not
 // scope-filtered.
 func (s *Server) knownReferenceNames(r *http.Request) map[string]runref.Kind {
 	id, _ := auth.IdentityFrom(r.Context())

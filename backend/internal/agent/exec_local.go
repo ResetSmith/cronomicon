@@ -51,23 +51,12 @@ func localKeysReason(err error) string {
 // rc is a certificate run's certificate (2.5.8 SC-13), nil otherwise. The
 // toolchain then logs in through an ssh-agent this process serves for the run
 // alone, holding the certificate, and is given no key: not the runner's key
-// map or key directory, no --private-key, and not the host's ssh-agent. A host
-// behind a bastion is left out of the play, said, and fails the run (SC-22 c).
+// map or key directory, no --private-key, and not the host's ssh-agent.
 func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestResponse, cfg Config, rc *runCert, emit func(line string)) (int, string) {
-	var behindBastion []string
 	if rc != nil {
 		cfg.KeyMap, cfg.KeyDir, cfg.offKeyMap, cfg.offKeyDir = nil, "", nil, ""
 		mm := *m
 		mm.SSHKeyRef = ""
-		for _, t := range m.Targets {
-			if strings.TrimSpace(t.Via) != "" {
-				behindBastion = append(behindBastion, t.Name)
-				emit("cronomicon: " + bastionRefusal(t.Name, t.Via))
-			}
-		}
-		if len(behindBastion) > 0 {
-			mm.Limit = excludeHosts(m.Limit, behindBastion)
-		}
 		m = &mm
 	}
 
@@ -242,31 +231,7 @@ func runLocalToolchainReason(ctx context.Context, m *runnerproto.ManifestRespons
 		}
 		code = ee.ExitCode()
 	}
-	if code == 0 && len(behindBastion) > 0 {
-		emit("cronomicon: ssh: the run fails: it left out " + strings.Join(behindBastion, ", ") + ", behind a bastion")
-		code = 1
-	}
 	return code, ""
-}
-
-// excludeHosts is an Ansible --limit that leaves hosts out of limit (all
-// hosts when limit is empty).
-//
-// Ansible splits a pattern on commas when it has one and on colons only when
-// it has none, so the exclusions join the way the limit already does
-// (execspec.AnsibleLimit joins with commas; the review of SC4, finding 2).
-func excludeHosts(limit string, hosts []string) string {
-	if limit == "" {
-		limit = "all"
-	}
-	sep := ":!"
-	if strings.Contains(limit, ",") {
-		sep = ",!"
-	}
-	for _, h := range hosts {
-		limit += sep + h
-	}
-	return limit
 }
 
 // withAuthSock is env with SSH_AUTH_SOCK set to sock, and no other.
@@ -869,11 +834,21 @@ func scanLines(r io.Reader, fn func(string)) {
 // the simplest documented convention — a JSON file of the shape:
 //
 //	{ "prod": [ {"name":"h1","address":"10.0.0.1","port":22,"user":"deploy",
-//	             "authKeyEnvVar":"PROD_KEY","via":"bastion.local:22"} ] }
+//	             "authKeyEnvVar":"PROD_KEY"} ] }
 //
 // In "local" mode the server ships only the scope name (manifest.Targets is
 // empty); the agent expands it here against hosts Cronomicon can't see.
-type localInventory map[string][]runnerproto.ManifestTarget
+type localInventory map[string][]localInventoryHost
+
+// localInventoryHost is one host of the local inventory. Via is read only to
+// refuse it: a host reached through a bastion was dialled through it before
+// 2.6.0, and Cronomicon has no bastions now (2.6.0 DS1). Ignoring the key
+// would dial the host directly in silence, so the host fails its run with a
+// reason instead, and the others of the scope are unaffected.
+type localInventoryHost struct {
+	runnerproto.ManifestTarget
+	Via string `json:"via"`
+}
 
 func loadLocalInventory(path string) (localInventory, error) {
 	if path == "" {
@@ -901,7 +876,16 @@ func resolveLocalScope(inv localInventory, scope string) ([]runnerproto.Manifest
 	if !ok {
 		return nil, fmt.Errorf("scope %q not found in local inventory", scope)
 	}
-	return hosts, nil
+	out := make([]runnerproto.ManifestTarget, 0, len(hosts))
+	for _, h := range hosts {
+		t := h.ManifestTarget
+		if strings.TrimSpace(h.Via) != "" && t.ResolveErr == "" {
+			t.ResolveErr = fmt.Sprintf("host %s names the bastion %q in this runner's local inventory, and Cronomicon "+
+				"has no bastions since 2.6.0: remove \"via\" and place a runner where it reaches the host", t.Name, h.Via)
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // setupOutputEnv is the Ansible output a setup run's findings are read from

@@ -1681,7 +1681,7 @@ func (s *Server) handleCloneScope(w http.ResponseWriter, r *http.Request) {
 	}
 	note := "The clone is a scope of its own and does not follow the original. Its runners are not bound and no host key is approved for it."
 	if copied.HostRecords > 0 {
-		note += " Its host records were copied without their SSH keys and bastions: it connects to nothing until its agency sets its own."
+		note += " Its host records were copied without their SSH keys: it connects to nothing until its agency sets its own."
 	}
 	httpx.JSON(w, http.StatusCreated, map[string]any{"scope": sc, "copied": copied, "note": note})
 }

@@ -7,9 +7,9 @@ import { c } from "../../theme";
 import { inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
 
-type Kind = "secret" | "env-var" | "ssh-credential" | "host" | "bastion";
+type Kind = "secret" | "env-var" | "ssh-credential" | "host";
 
-const NOUN: Record<Kind, string> = { secret: "secret", "env-var": "variable", "ssh-credential": "SSH key", host: "host record", bastion: "bastion" };
+const NOUN: Record<Kind, string> = { secret: "secret", "env-var": "variable", "ssh-credential": "SSH key", host: "host record" };
 const ROUTE = {
   secret: "/secret-agencies",
   "env-var": "/env-var-agencies",
@@ -33,7 +33,7 @@ const ROUTE = {
  * of what it held before (CA-17). Anyone else reads that the agency does not
  * change (REPAIR_HINT).
  *
- * A host record and a bastion (2.5.3 CA-17) are moved by their own full update
+ * A host record (2.5.3 CA-17) is moved by their own full update
  * with the new owner and the repair: the caller gives it as `send`.
  */
 export function MoveAgency({
@@ -54,7 +54,7 @@ export function MoveAgency({
   ownerName?: string | null;
   /** The row's own canRepair (R8); without it, whether the caller is a global administrator. */
   canRepair?: boolean;
-  /** Sends the move to `targetId` (a host record, a bastion); the assignments route otherwise. */
+  /** Sends the move to `targetId` (a host record); the assignments route otherwise. */
   send?: (targetId: string, repair: RepairBody) => Promise<{ error?: unknown }>;
   onMoved: (message: string) => void;
   onError: (message: string) => void;

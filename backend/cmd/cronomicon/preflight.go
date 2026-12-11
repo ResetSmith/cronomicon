@@ -40,7 +40,8 @@ run once the SSH executor becomes the local runner, hosts with no stored host
 key. For 2.5.7: Ansible jobs that would fail without the runner's Vault password
 file. For 2.5.8: agency secret store connections that would refuse the start,
 and bastions. For 2.5.9: the grants that lose what they could do with freezes
-(Manage freezes). Read-only; safe to run against a live database.`)
+(Manage freezes). For 2.6.0: the bastions and the host records that name one,
+which 2.6.0 removes. Read-only; safe to run against a live database.`)
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -165,6 +166,20 @@ and bastions. For 2.5.9: the grants that lose what they could do with freezes
 			return 1
 		}
 		rep259.Write(os.Stdout)
+	}
+	fmt.Println()
+	switch {
+	case schema >= preflight.SchemaDropsBastions:
+		fmt.Println("Cronomicon 2.6.0 — this database is already past the 2.6.0 removal of bastions.")
+	case schema < preflight.MinSchema260:
+		fmt.Println("Cronomicon 2.6.0 — bastions are not reported for a database before 2.3.0: run `cronomicon preflight` again once it is on 2.3.0 or later.")
+	default:
+		rep260, err := preflight.Build260(ctx, pool)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "preflight:", err)
+			return 1
+		}
+		rep260.Write(os.Stdout)
 	}
 	if refused {
 		return 4

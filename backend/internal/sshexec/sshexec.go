@@ -1,6 +1,6 @@
 // Package sshexec is the local runner's engine (execution-update.md EX.4;
 // 2.3.0, LR-40): an opt-in, in-process worker pool that executes shell runs
-// over SSH (direct or via a bastion) against a single host or a scope of
+// over SSH against a single host or a scope of
 // hosts. It has no claim of its own: it claims through runner.Claim, as the
 // local runner's row, so agencies, scope bindings and requirements apply to
 // the server as they do to an agent. It shares the runner subsystem's
@@ -66,7 +66,7 @@ type Service struct {
 	fanout      int
 
 	// probeMu serializes "Test connection" probes per target (key
-	// "host:<id>" / "bastion:<id>") so double-clicks and concurrent operators
+	// "host:<id>") so double-clicks and concurrent operators
 	// can't stack parallel dials at the same host (ssh-update.md TC.2).
 	probeMu sync.Map
 
@@ -743,11 +743,6 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 		defer tcancel()
 	}
 
-	// (The SU-4 interim guard stood here: it refused to inject secrets over a
-	// bastion to a target whose key had only been captured on first connect.
-	// Nothing is captured on first connect any more. A target the local runner
-	// has no approved key for is not connected to, with or without secrets.)
-
 	// Every key this run connects with must be one its agency may use (see
 	// keyGuard). The agencies are the run's FROZEN snapshot, as for reference
 	// injection, and are read here unconditionally: this is an isolation check,
@@ -761,8 +756,8 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 	guard := keyGuard{checked: true, scope: r.scope, agencies: runAgencies}
 
 	cmd := remoteCommand(interp, body, r.envJSON, s.injectedEnv(r, resolved))
-	// 2.5.1 SG2.2: the keys this run connects with (each host's, each
-	// bastion's) are recorded as the run's uses of them.
+	// 2.5.1 SG2.2: the keys this run connects with (each host's) are
+	// recorded as the run's uses of them.
 	results := s.fanOut(withKeyUse(execCtx, r.traceID, "host_auth"), targets, cmd, sink, guard)
 
 	// H2/DEC-2 parity with the runner log-ingest path (runner/log.go): an

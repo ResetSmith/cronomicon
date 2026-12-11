@@ -16,8 +16,7 @@ import (
 
 // Connection tests (2.5.7 RK-8). The poll hands the agent a test's id only;
 // the agent fetches the host and the key with its own key, once, logs in to
-// the host as a run would (the same dial, the same known_hosts, the same
-// bastion hop), and answers. The key is parsed in memory and never written to
+// the host as a run would (the same dial, the same known_hosts), and answers. The key is parsed in memory and never written to
 // disk. Nothing is run on the host: a login that succeeds is the answer.
 
 // connTestBudget bounds the attempt, well inside the server's
@@ -159,9 +158,6 @@ func (r *sshRunner) tryCertificate(ctx context.Context, targets []runnerproto.Ma
 	var pairs []pair
 	for _, l := range logins {
 		for _, t := range targets {
-			if strings.TrimSpace(t.Via) != "" {
-				continue // never handed by the server, which answers it (SC-22 c)
-			}
 			pairs = append(pairs, pair{t, l})
 		}
 	}

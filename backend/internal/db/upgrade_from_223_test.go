@@ -113,8 +113,12 @@ func seed223(t *testing.T, pool *sql.DB) {
 }
 
 var tables223 = []string{"scopes", "scope_hosts", "scope_groups", "scope_group_hosts", "scope_group_vars", "scope_host_vars",
-	"scope_runners", "runners", "secrets", "env_vars", "ssh_credentials", "ssh_hosts", "bastions", "scripts", "reference_bindings",
+	"scope_runners", "runners", "secrets", "env_vars", "ssh_credentials", "ssh_hosts", "scripts", "reference_bindings",
 	"jobs", "schedules", "definition_schedules", "calendar_days", "workflows", "runs", "activity", "change_log", "alert_config", "access_grants"}
+
+// The 2.2.3 fixture's bastion (and its host record's via) are not in
+// tables223: 2.6.0's 1880 removes bastions, refusing nothing, and its down
+// does not bring them back (question 280). The two tests say so on their own.
 
 func counts223(t *testing.T, pool *sql.DB) map[string]int {
 	t.Helper()
@@ -150,8 +154,8 @@ func TestC11_TheUpgradeFrom223(t *testing.T) {
 	if err := db.Migrate(pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if v, dirty, err := db.Status(pool); err != nil || dirty || v != 1870 {
-		t.Errorf("schema %d dirty %v (%v), want 1870 clean", v, dirty, err)
+	if v, dirty, err := db.Status(pool); err != nil || dirty || v != 1880 {
+		t.Errorf("schema %d dirty %v (%v), want 1880 clean", v, dirty, err)
 	}
 	var fk int
 	if err := pool.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {
@@ -162,6 +166,10 @@ func TestC11_TheUpgradeFrom223(t *testing.T) {
 		if after[tb] < before[tb] {
 			t.Errorf("%s: %d row(s) before, %d after", tb, before[tb], after[tb])
 		}
+	}
+	var bastionsLeft int
+	if err := pool.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'bastions'`).Scan(&bastionsLeft); err != nil || bastionsLeft != 0 {
+		t.Errorf("the bastions table survived the upgrade to 2.6.0 (%v)", err)
 	}
 
 	// 1590: the queued SSH-executor runs are closed, with the reason, and block

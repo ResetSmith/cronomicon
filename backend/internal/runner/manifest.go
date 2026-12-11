@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -317,9 +316,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// 2.5.8 SC-8, SC-22 (b): every host of a certificate scope logs in
-		// with the run's certificate and names no key (certScope, above); one
-		// reached through a bastion fails with the reason, and the other hosts
-		// run.
+		// with the run's certificate and names no key (certScope, above).
 		targets = make([]runnerproto.ManifestTarget, 0, len(resolved))
 		for _, t := range resolved {
 			// References only (D1): carry AuthKeyEnvVar as the var NAME, never
@@ -329,15 +326,11 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 				Address:       t.Address,
 				Port:          t.Port,
 				User:          t.User,
-				Via:           t.Via,
 				AuthKeyEnvVar: t.AuthKeyEnvVar,
 				ResolveErr:    t.ResolveErr,
 			}
 			if certScope {
 				mt.Auth, mt.AuthKeyEnvVar = "certificate", ""
-				if strings.TrimSpace(t.Via) != "" && mt.ResolveErr == "" {
-					mt.ResolveErr = certificateBastionReason(t.Name, t.Via)
-				}
 			}
 			targets = append(targets, mt)
 		}
@@ -354,8 +347,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		// 2.5.8 SC-19: a setup run reaches the hosts the scope lists as
 		// Cronomicon resolves them (their host records' addresses), which are
 		// the hosts its readiness table shows, whatever inventory the scope
-		// has or lacks. A host that did not resolve, or is behind a bastion,
-		// is left out.
+		// has or lacks. A host that did not resolve is left out.
 		inv = &runnerproto.ManifestInventory{Raw: setupInventory(targets), Format: "ini"}
 	} else if inventoryMode == "cronomicon" && runType == "ansible" && scope.String != "" {
 		var raw, format sql.NullString
@@ -731,14 +723,6 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 // reference is warned and skipped here — runner key-MATERIAL delivery (D8) is a
 // follow-up, mirroring the SSH executor's remote-key deferral. Fails closed on the
 // first out-of-scope / missing / un-revealable binding.
-// certificateBastionReason is why a host of a certificate scope behind a
-// bastion is not reached (SC-22 b): the run's and the connection test's words.
-func certificateBastionReason(host, via string) string {
-	return fmt.Sprintf("host %s is reached through the bastion %s, which is never offered a certificate "+
-		"(bastions are removed in 2.6.0): move the host to a scope that logs in with keys, or place an agent inside its network",
-		host, via)
-}
-
 func sshAuthOf(certScope bool) string {
 	if certScope {
 		return "certificate"

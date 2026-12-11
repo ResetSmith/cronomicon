@@ -8,7 +8,7 @@ import (
 
 // The lists carry, per row, what the caller may do with it (2.4.0 Phase R8;
 // the owner's answer to question 49), and each flag says what the row's own
-// route answers: for every row of the scope, host record, bastion and agency
+// route answers: for every row of the scope, host record and agency
 // lists, as an agency's administrator and as a global administrator, the
 // row's DELETE is made and its status compared with canDelete. (Delete is
 // asked rather than edit: it needs no body, and every one of these routes has
@@ -27,15 +27,11 @@ func TestR8_EachRowsFlagsSayWhatItsRouteAnswers(t *testing.T) {
 		exec(`INSERT INTO ssh_hosts (id, hostname, port, source, status, created_by, created_at, last_modified_by, last_modified_at, owner_agency)
 		      VALUES ('h-fin', 'fin01', 22, 'cronomicon', 'unknown', 't', 't', 't', 't', 'ag:FIN'),
 		             ('h-tax', 'tax01', 22, 'cronomicon', 'unknown', 't', 't', 't', 't', 'ag:TAX')`)
-		exec(`INSERT INTO bastions (id, hostname, name, address, port, created_by, created_at, last_modified_by, last_modified_at, owner_agency)
-		      VALUES ('b-fin', 'jump-fin', 'bf', '10.0.0.1', 22, 't', 't', 't', 't', 'ag:FIN'),
-		             ('b-glob', 'jump-glob', 'bg', '10.0.0.2', 22, 't', 't', 't', 't', 'global')`)
 		global := who == gRoot
 
 		for _, c := range []struct{ list, del string }{
 			{"/api/v1/scopes", "/api/v1/scopes/"},
 			{"/api/v1/ssh/hosts", "/api/v1/ssh/hosts/"},
-			{"/api/v1/ssh/bastions", "/api/v1/ssh/bastions/"},
 			{"/api/v1/agencies", "/api/v1/agencies/"},
 		} {
 			rec := gateReq(t, h, http.MethodGet, c.list, who, "")

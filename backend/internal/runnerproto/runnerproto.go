@@ -191,6 +191,10 @@ import (
 //	      itself (ConnectionTestMaterial) and answers (ConnectionTestResult).
 //	      From 15 a new ABILITY is a feature name, not a version; the version
 //	      still moves for a change of wire shape.
+//	      2.6.0 (DS1): ManifestTarget.Via is gone with bastions. Within 15,
+//	      as a removal both sides read alike: every decode is non-strict, an
+//	      older agent reads an absent "via" as a direct dial, and the field was
+//	      in no digest or registration check.
 const ProtocolVersion = 15
 
 // Poll query params (2.3.2, and process in 2.5.0), beside configDigest and
@@ -475,9 +479,8 @@ type PollControl struct {
 // log in with. Handed over once; the agent holds the key in memory only.
 //
 // A certificate test (2.5.8 SC-14, Auth "certificate") hands no key: Targets
-// are every host of the scope the agent is to try (a host behind a bastion,
-// or one that does not resolve, is not among them: the server answers for
-// it), Logins the logins to try on each, KeyType the per-run key to make. The
+// are every host of the scope the agent is to try (a host that does not
+// resolve is not among them: the server answers for it), Logins the logins to try on each, KeyType the per-run key to make. The
 // agent then asks POST …/connection-tests/{testId}/ssh-certificate for the
 // certificate (RunCertificateRequest, answered RunCertificateResponse with
 // purpose "test"), tries each host and login, and answers with Hosts, all
@@ -799,7 +802,6 @@ type ManifestTarget struct {
 	Address       string `json:"address"`
 	Port          int    `json:"port"`
 	User          string `json:"user"`
-	Via           string `json:"via"`           // bastion id/name; empty ⇒ direct
 	AuthKeyEnvVar string `json:"authKeyEnvVar"` // env-var NAME only, never the key
 	// ResolveErr is non-empty when a scope host could not be resolved to an
 	// ssh_hosts record — surfaced as a per-host failure, not a silent skip.

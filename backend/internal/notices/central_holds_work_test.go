@@ -37,7 +37,6 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 	mustExec(t, pool, `INSERT INTO env_vars (id, key, value, created_at) VALUES ('ev1', 'LEFT_VAR', 'v', 't')`)
 	mustExec(t, pool, `INSERT INTO ssh_credentials (id, label, source, created_at, last_modified_at) VALUES ('k1', 'left_key', 'stored', 't', 't')`)
 	mustExec(t, pool, `INSERT INTO ssh_hosts (id, hostname, created_at) VALUES ('h1', 'left-host', 't')`)
-	mustExec(t, pool, `INSERT INTO bastions (id, name, hostname, created_at) VALUES ('b1', 'left-jump', 'jump.example', 't')`)
 	mustExec(t, pool, `INSERT INTO runners (id, name, kind, status, os, capabilities, load, max_concurrent, version, registered_at, created_at, owner_agency)
 	                   VALUES ('rn1', 'left-agent', 'agent', 'offline', 'Linux', '["bash"]', 0, 1, '1', 't', 't', 'global')`)
 	// Not held (the review of CA4): a host record imported for an agency's
@@ -66,7 +65,6 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 		"central:env-var":        {"LEFT_VAR"},
 		"central:ssh-credential": {"left_key"},
 		"central:host":           {"left-host"},
-		"central:bastion":        {"left-jump"},
 		"central:runner":         {"left-agent", "registration token minted in its agency"},
 	} {
 		n, ok := got[subject]
@@ -107,7 +105,6 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 		`UPDATE env_vars SET owner_agency = 'ag-fin' WHERE id = 'ev1'`,
 		`UPDATE ssh_credentials SET owner_agency = 'ag-fin' WHERE id = 'k1'`,
 		`UPDATE ssh_hosts SET owner_agency = 'ag-fin' WHERE id = 'h1'`,
-		`UPDATE bastions SET owner_agency = 'ag-fin' WHERE id = 'b1'`,
 		`DELETE FROM runners WHERE id = 'rn1'`,
 	} {
 		mustExec(t, pool, q)

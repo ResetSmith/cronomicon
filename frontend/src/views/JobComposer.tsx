@@ -1102,9 +1102,7 @@ export function JobComposer() {
               ) : null}{" "}
               from the scope's inventory on every host.
             </>
-          ) : (
-            <>Bastion hops are unaffected.</>
-          )}
+          ) : null}
         </div>
       )}
 

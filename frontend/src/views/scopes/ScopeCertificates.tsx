@@ -77,7 +77,6 @@ export const READINESS_WORDS: Record<string, string> = {
   ready: "Ready",
   does_not_trust: "Does not trust the CA yet",
   host_key_untrusted: "The runner does not trust its host key",
-  behind_bastion: "Behind a bastion: stays on keys (bastions go in 2.6.0)",
   unreachable: "Unreachable",
   fips_ed25519: "In FIPS mode: not ready for an ed25519 CA",
   not_tested: "Not tested yet",
@@ -917,8 +916,8 @@ function SetupRunDialog({
               <span>
                 Retired as far as the files show: Retire reads back every file sshd reads for each login, but not keys from an
                 AuthorizedKeysCommand, a Match block for other addresses, or configuration management that puts a line back.
-                Try each retired key once from outside Cronomicon and expect it refused. A key no other scope's job, host record
-                or bastion uses is revoked for every runner.
+                Try each retired key once from outside Cronomicon and expect it refused. A key no other scope's job or host record
+                uses is revoked for every runner.
               </span>
             </label>
           </>

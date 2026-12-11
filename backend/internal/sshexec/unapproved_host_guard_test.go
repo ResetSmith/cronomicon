@@ -15,13 +15,13 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 )
 
-// TestSSHExecutorDoesNotConnectThroughAnUnapprovedBastion. The SU-4 interim guard
-// refused to inject secrets over a bastion to a target whose key had only been
-// captured on first connect. Nothing is captured on first connect since 2.3.0:
-// a hop the local runner has no approved key for is not connected to at all, so
-// a run that injects a secret fails there — before the target is reached, and
-// with the secret nowhere in the log.
-func TestSSHExecutorDoesNotConnectThroughAnUnapprovedBastion(t *testing.T) {
+// TestSSHExecutorDoesNotConnectToAnUnapprovedHost. The SU-4 interim guard
+// refused to inject secrets to a target whose key had only been captured on
+// first connect. Nothing is captured on first connect since 2.3.0: a host the
+// local runner has no approved key for is not connected to at all, so a run
+// that injects a secret fails there — before a command is sent, and with the
+// secret nowhere in the log. (It was a bastion's hop until 2.6.0.)
+func TestSSHExecutorDoesNotConnectToAnUnapprovedHost(t *testing.T) {
 	pool, err := db.Open(filepath.Join(t.TempDir(), "guard.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -44,13 +44,9 @@ func TestSSHExecutorDoesNotConnectThroughAnUnapprovedBastion(t *testing.T) {
 	if _, err := sec.Create(context.Background(), secrets.CreateInput{Key: "DB_PASS", Source: "stored", Scope: new(scope), Value: secretVal}, "tester"); err != nil {
 		t.Fatalf("create secret: %v", err)
 	}
-	// Target routed VIA a bastion; no key is approved for either hop.
-	if _, err := pool.Exec(`INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_key_env_var, via, created_at)
-	      VALUES('h1','testhost','127.0.0.1',2222,'tester','SSH_KEY','jump',?)`, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(`INSERT INTO bastions(id, name, hostname, address, port, username, created_at)
-	      VALUES('bj','jump','jumphost','127.0.0.1',2222,'jump',?)`, now); err != nil {
+	// No key is approved for the target.
+	if _, err := pool.Exec(`INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_key_env_var, created_at)
+	      VALUES('h1','testhost','127.0.0.1',2222,'tester','SSH_KEY',?)`, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(`INSERT INTO jobs(name, source, run_type, command, concurrency_policy, synced_at)
@@ -82,7 +78,7 @@ func TestSSHExecutorDoesNotConnectThroughAnUnapprovedBastion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if status != "failure" && status != "warning" {
-		t.Errorf("run status = %q, want a failure: the bastion's key is not approved", status)
+		t.Errorf("run status = %q, want a failure: the host's key is not approved", status)
 	}
 	logStr := readLog(t, logDir, "run-1")
 	if strings.Contains(logStr, "cmd: ") {

@@ -602,13 +602,14 @@ func TestRefreshRequestsOneReport(t *testing.T) {
 	}
 }
 
-// seedScope builds a scope with three hosts: one direct on a non-default port,
-// one behind a bastion, and one with no SSH host record.
+// seedScope builds a scope with three hosts: one on a non-default port, one on
+// 22, and one with no SSH host record. (The second was behind a bastion until
+// 2.6.0 removed them.)
 func (f *hkFixture) seedScope(name string) string {
 	f.t.Helper()
 	scopeID := db.NewID()
 	insertScopeRow(f.t, f.svc, scopeID, name)
-	for _, h := range []string{"direct", "fronted", "norecord"} {
+	for _, h := range []string{"direct", "second", "norecord"} {
 		if _, err := f.svc.db.Exec(`INSERT INTO scope_hosts(scope_id, host) VALUES (?, ?)`, scopeID, h); err != nil {
 			f.t.Fatalf("scope host: %v", err)
 		}
@@ -616,11 +617,10 @@ func (f *hkFixture) seedScope(name string) string {
 	for _, h := range []struct {
 		host, addr string
 		port       int
-		via        any
-	}{{"direct", "10.1.0.5", 2222, nil}, {"fronted", "10.2.0.5", 22, "bastion-a"}} {
+	}{{"direct", "10.1.0.5", 2222}, {"second", "10.2.0.5", 22}} {
 		if _, err := f.svc.db.Exec(`
-			INSERT INTO ssh_hosts(id, hostname, address, port, username, via, created_at)
-			VALUES (?, ?, ?, ?, 'deploy', ?, ?)`, db.NewID(), h.host, h.addr, h.port, h.via, now()); err != nil {
+			INSERT INTO ssh_hosts(id, hostname, address, port, username, created_at)
+			VALUES (?, ?, ?, ?, 'deploy', ?)`, db.NewID(), h.host, h.addr, h.port, now()); err != nil {
 			f.t.Fatalf("ssh host: %v", err)
 		}
 	}
@@ -640,20 +640,19 @@ func TestScopeScanExpandsAndNamesWhatItSkips(t *testing.T) {
 		Skipped []skippedScanHost `json:"skipped"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	// The directly reachable host, and the bastion — which is itself dialled
-	// directly, and whose key the runner checks on the way to the host behind it.
-	if want := []string{"10.1.0.5:2222", "bastion-a"}; !slices.Equal(out.Hosts, want) {
+	// The two hosts with a record, each at its address.
+	if want := []string{"10.1.0.5:2222", "10.2.0.5"}; !slices.Equal(out.Hosts, want) {
 		t.Fatalf("queued %v; want %v", out.Hosts, want)
 	}
 	reasons := map[string]string{}
 	for _, s := range out.Skipped {
 		reasons[s.Host] = s.Reason
 	}
-	if !strings.Contains(reasons["fronted"], "not scannable, provide the key") || !strings.Contains(reasons["norecord"], "no SSH host record") {
-		t.Fatalf("skipped = %+v; want both unscannable hosts, each with its reason", out.Skipped)
+	if len(out.Skipped) != 1 || !strings.Contains(reasons["norecord"], "no SSH host record") {
+		t.Fatalf("skipped = %+v; want the host with no record, with the reason", out.Skipped)
 	}
 	// The runner is told addresses, and nothing about the scope.
-	if got := f.control()["keyscan"].Hosts; !slices.Equal(got, []string{"10.1.0.5:2222", "bastion-a"}) {
+	if got := f.control()["keyscan"].Hosts; !slices.Equal(got, []string{"10.1.0.5:2222", "10.2.0.5"}) {
 		t.Fatalf("keyscan op carried %v", got)
 	}
 
@@ -725,8 +724,7 @@ func TestScopeCoverage(t *testing.T) {
 	bindScope(t, f.svc, scopeID, f.id, "cov")
 	bindScope(t, f.svc, scopeID, "runner-gone", "gone")
 
-	// direct: approved here. fronted: its own key is in the runner's file — but
-	// not, yet, the key of the bastion in front of it.
+	// direct: approved here. second: its key is in the runner's file.
 	directKey := testHostKey(t)
 	direct := knownHostsEntry{Line: 1, Hosts: "[10.1.0.5]:2222", KeyType: directKey.Type(), Fingerprint: ssh.FingerprintSHA256(directKey)}
 	seeded := knownHostsEntry{Line: 2, Hosts: "10.2.0.*", KeyType: "ssh-ed25519", Fingerprint: "SHA256:seeded"}
@@ -743,22 +741,17 @@ func TestScopeCoverage(t *testing.T) {
 	}
 	// Approved but not yet sent: on its way, so not counted as missing.
 	if n := missing(); n != 2 {
-		t.Fatalf("with the key queued, missing = %d; want 2 (the fronted host and the one with no record)", n)
+		t.Fatalf("with the key queued, missing = %d; want 2 (the second host and the one with no record)", n)
 	}
 	f.control() // delivered
 	// The runner's own report contradicts the ledger: the key is NOT in its file.
 	// Coverage must believe the file, or the scope reads as covered while the
 	// runner refuses the host.
 	f.report(seeded)
-	if n := missing(); n != 3 {
-		t.Fatalf("with the approved key absent from the reported file, missing = %d; want 3", n)
-	}
-	// In the file now — but the fronted host still lacks its bastion's key.
-	f.report(direct, seeded)
 	if n := missing(); n != 2 {
-		t.Fatalf("with the bastion's key missing, missing = %d; want 2", n)
+		t.Fatalf("with the approved key absent from the reported file, missing = %d; want 2 (direct and the one with no record)", n)
 	}
-	f.report(direct, seeded, knownHostsEntry{Line: 3, Hosts: "bastion-a", KeyType: "ssh-ed25519", Fingerprint: "SHA256:bastion"})
+	f.report(direct, seeded)
 
 	rec := f.do(f.svc.HandleScopeHostKeyCoverage, http.MethodGet, "/x", "", "scopeId", scopeID)
 	if rec.Code != http.StatusOK {
@@ -803,7 +796,7 @@ func TestScopeCoverage(t *testing.T) {
 		}
 		switch r.RunnerID {
 		case f.id:
-			if states["direct"] != hostkeys.StateApproved || states["fronted"] != hostkeys.StateInFile || states["norecord"] != "" || r.Missing != 1 {
+			if states["direct"] != hostkeys.StateApproved || states["second"] != hostkeys.StateInFile || states["norecord"] != "" || r.Missing != 1 {
 				t.Errorf("bound runner states = %v missing %d", states, r.Missing)
 			}
 		case "runner-gone":

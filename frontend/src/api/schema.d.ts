@@ -2500,7 +2500,7 @@ export interface paths {
          *     naming each, while anything else is the agency's: a job, workflow or
          *     schedule built in the app (the recycle bin's too), a calendar built in
          *     the app, a scope made in the app, a runner, a secret, variable or key,
-         *     a host record or bastion, an access grant, an active service account.
+         *     a host record, an access grant, an active service account.
          *     409 `scopes_busy` while a scope of its repository is bound to runners
          *     and has runs queued or parked, and nothing is removed. Historical run
          *     agency snapshots never block deletion. The built-in agency Global
@@ -2541,9 +2541,9 @@ export interface paths {
          *     **Not copied:** the runner bindings (the receiving agency has its own
          *     agents); the approved host keys (each runner approves its own); the
          *     jobs (they are the giving agency's); and, of the host records, the SSH
-         *     key and the bastion. Each host's record (address, port, user, operating
-         *     system) is copied into a record of the clone, the receiving agency's,
-         *     with the key and the bastion unset: the clone connects to nothing until
+         *     key. Each host's record (address, port, user, operating system) is
+         *     copied into a record of the clone, the receiving agency's, with the key
+         *     unset: the clone connects to nothing until
          *     its agency sets its own. `note` in the answer says so.
          *
          *     **Who:** `configureApp` on the agency the scope is in AND on the agency
@@ -2683,8 +2683,7 @@ export interface paths {
          *     `run_refused` (any other); for `retire`, 409 `hosts_not_ready` and
          *     `break_glass_not_present` (every host ready, the break-glass key
          *     present on each), and `retireKeys` (stored keys, never the
-         *     break-glass key). Hosts behind a bastion are skipped, and Retire
-         *     skips a host another scope of the agency still set to keys reaches
+         *     break-glass key). Retire skips a host another scope of the agency still set to keys reaches
          *     (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
          *     left. The run is of the hosts judged here (always recorded), never of
          *     a host a sync adds while it waits. A secret named for `becomeSecret`
@@ -2738,7 +2737,7 @@ export interface paths {
          * A scope's readiness for SSH certificates (v2.5.8)
          * @description SC-19: per host the scope lists, for the agency's CA in `slot` (active
          *     by default, or next during a rotation): `ready`, `does_not_trust`,
-         *     `host_key_untrusted`, `behind_bastion`, `unreachable` (each as the
+         *     `host_key_untrusted`, `unreachable` (each as the
          *     latest certificate connection test showed), `fips_ed25519` (in FIPS
          *     mode: not ready for an ed25519 CA) or `not_tested`; with the setup
          *     runs' readings: `fips`, the break-glass key (`present` / `absent`),
@@ -2797,8 +2796,6 @@ export interface paths {
          *     while the installation has certificates off (SC-18); 409
          *     `no_ssh_issuer` while the agency has no active issuer; 422
          *     `scope_lists_no_hosts` when the scope lists no hosts; 422
-         *     `bastion_host_needs_key` (with `hosts`) when a host is reached through
-         *     a bastion (bastions are removed in 2.6.0); 422
          *     `bound_runner_without_grant` (with `runners`) when a runner bound to
          *     the scope holds no certificate grant for it; 422 `hosts_not_ready`
          *     (with `hosts`, each with its state) until every host's latest
@@ -3652,10 +3649,7 @@ export interface paths {
          *     addresses, never scope names — and is accepted only for a scope the
          *     caller can read and the runner is eligible for by agency. Hosts it
          *     cannot include come back in `skipped`, each with the reason: a host with
-         *     no SSH host record has no address to scan, and a host reached through a
-         *     bastion is not scannable (provide its key instead). The bastion itself
-         *     is dialled directly, so it IS scanned — the runner checks its key too on
-         *     the way to the host behind it. The keys that come back are filed under
+         *     no SSH host record has no address to scan. The keys that come back are filed under
          *     the scope and the host's own name.
          */
         post: operations["requestHostKeyScan"];
@@ -4713,79 +4707,9 @@ export interface paths {
         put?: never;
         /**
          * Test the SSH connection to a host
-         * @description Opens a real SSH connection to the host (direct or via its bastion) and verifies key-based login, persisting the outcome to the host's status. A test that runs but fails to authenticate/connect still returns 200 — the result is data; 4xx/5xx mean the test could not be run.
+         * @description Opens a real SSH connection to the host and verifies key-based login, persisting the outcome to the host's status. A test that runs but fails to authenticate/connect still returns 200 — the result is data; 4xx/5xx mean the test could not be run.
          */
         post: operations["testSshHost"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ssh/bastions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List SSH bastions */
-        get: operations["listSshBastions"];
-        put?: never;
-        /**
-         * Create a bastion
-         * @description A bastion belongs to ONE agency (v2.3.0, LR-69): the `ownerAgency` named,
-         *     which the caller must hold `configureApp` on; with none named, the
-         *     caller's only agency; and **Global** for a global administrator who names
-         *     none (422 `agency_required` for a caller who holds `configureApp` on
-         *     several and names none). Until v2.3.0 every bastion was a global
-         *     administrator's.
-         */
-        post: operations["createSshBastion"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ssh/bastions/{bastionId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Update a bastion
-         * @description `configureApp` on the bastion's owner agency (v2.3.0; a global
-         *     administrator for Global's, as every bastion was before). See
-         *     SshBastionInput.ownerAgency for giving it to another agency and for the
-         *     key rule (422 `unknown_credential`).
-         */
-        put: operations["updateSshBastion"];
-        post?: never;
-        /** Delete a bastion */
-        delete: operations["deleteSshBastion"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ssh/bastions/{bastionId}/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Test the SSH connection to a bastion
-         * @description Opens a real SSH connection to the bastion, authenticating with the bastion's own user + key, and persists the outcome to its status. Same 200-with-result contract as the host test.
-         */
-        post: operations["testSshBastion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4834,7 +4758,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an SSH key credential
-         * @description Refuses with 409 (returning the referencing hosts/bastions) when the credential is still in use, unless force=true — which clears those references first, then deletes.
+         * @description Refuses with 409 (returning the referencing host records) when the credential is still in use, unless force=true — which clears those references first, then deletes.
          */
         delete: operations["deleteSshCredential"];
         options?: never;
@@ -4852,8 +4776,8 @@ export interface paths {
         /**
          * An SSH key's Usage
          * @description v2.5.1: the key's Usage, as for a secret (references, runs that used
-         *     it, changes and who made them), with the host records and bastions
-         *     that name it by id in `hosts` and `bastions` as before.
+         *     it, changes and who made them), with the host records that name it by
+         *     id in `hosts` as before.
          */
         get: operations["sshCredentialUsage"];
         put?: never;
@@ -4950,7 +4874,7 @@ export interface paths {
          * @description v2.5.7 (RK-8). The agent logs in to the host, as a run's target is
          *     resolved (the runner's agency's own host record of that name, or the
          *     scope's host when `scope` is given), with the key, through the same
-         *     known_hosts and bastion hop a run uses, runs nothing, and answers:
+         *     known_hosts a run uses, runs nothing, and answers:
          *     `connected`, `host_key_untrusted`, `auth_refused`, `unreachable` or
          *     `timed_out`. The poll hands the agent the test's id only; it fetches
          *     the host and the key itself, once, and that handover is recorded in
@@ -4983,8 +4907,8 @@ export interface paths {
          *     `scope_lists_no_hosts`, an unknown one 422 `unknown_scope`, an empty
          *     slot 409 `no_ssh_issuer`, SSH certificates off for the installation
          *     409 `ssh_certificates_off`. The answer window grows with the number of
-         *     hosts (`answerWindowSeconds`). A host behind a bastion, or one that
-         *     does not resolve, is answered by the server (`refused`).
+         *     hosts (`answerWindowSeconds`). A host that does not resolve is
+         *     answered by the server (`refused`).
          */
         post: operations["requestConnectionTest"];
         delete?: never;
@@ -5061,8 +4985,8 @@ export interface paths {
          *     v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
          *     login it was handed and no other (422). The logins to answer are the
          *     certificate's `principals`: a login whose grant went before the
-         *     signature is answered `refused` by the server, as a host behind a
-         *     bastion is, and an agent's answer for a pair the server answered is
+         *     signature is answered `refused` by the server, as a host that does not
+         *     resolve is, and an agent's answer for a pair the server answered is
          *     ignored. A pair not answered is recorded `timed_out` (`refused` when
          *     the certificate does not carry its login). `result` with no `hosts`
          *     answers every pair alike. A pair answered `connected` with no
@@ -9702,12 +9626,10 @@ export interface components {
              *     - `target_host_outside_scope` — a job whose fixed target host is not
              *       one of its scope's hosts. Subject: the job's uid. Filed under the
              *       scope's agency.
-             *     - `record_key_outside_owner` — a hand-written host record or a
-             *       bastion that names an SSH key its owner may not use, by id or (a
-             *       bastion) by name. A bastion in that state fails every run routed
-             *       through it; a host record connects only for runs of the key's own
-             *       agency. Subject `ssh-host:<id>` or `bastion:<id>`. Filed under the
-             *       record's owner.
+             *     - `record_key_outside_owner` — a hand-written host record that
+             *       names an SSH key its owner may not use. It connects only for runs
+             *       of the key's own agency. Subject `ssh-host:<id>` (`bastion:<id>`
+             *       before v2.6.0 removed bastions). Filed under the record's owner.
              *     - `vault_path_outside_prefix` — a Vault-backed secret or SSH key an
              *       agency owns whose path is not inside the Vault path prefixes
              *       assigned to that agency (every such row, until an upgraded
@@ -9732,10 +9654,10 @@ export interface components {
              *       its runs fail for them, `host_key_unverified` (subject: the
              *       scope's id). Until v2.3.0 the server captured a key on first
              *       connect.
-             *     - `host_key_conflict` — the upgrade to v2.3.0 found a host record or
-             *       bastion whose stored key differs from the one the server now
-             *       trusts for the same address; it trusts one per address (subject:
-             *       `host:<id>` or `bastion:<id>`).
+             *     - `host_key_conflict` — the upgrade to v2.3.0 found a host record
+             *       whose stored key differs from the one the server now trusts for
+             *       the same address; it trusts one per address (subject: `host:<id>`;
+             *       `bastion:<id>` before v2.6.0).
              *     - `leftover_executor_key` — jobs synced from Git (or the script
              *       sidecars they take it from) still declare `executor`, which has
              *       been ignored since v2.3.0; one notice per agency, naming the jobs
@@ -9886,12 +9808,12 @@ export interface components {
              *       moved automatically. One notice per kind, naming the rows (the
              *       first ten, and how many more) and saying the way out: jobs,
              *       workflows and schedules built in the app are made again in an
-             *       agency; scopes, secrets, variables, SSH keys, host records and
-             *       bastions are given to an agency (a repair, with a reason); an
+             *       agency; scopes, secrets, variables, SSH keys and host records
+             *       are given to an agency (a repair, with a reason); an
              *       agent serving the built-in agency alone is enrolled again with a
              *       token of its agency's; a leftover repository is removed and the
              *       same URL and branch connected to an agency. Subject
-             *       `central:<job|workflow|schedule|scope|secret|env-var|ssh-credential|host|bastion|runner|repository>`.
+             *       `central:<job|workflow|schedule|scope|secret|env-var|ssh-credential|host|runner|repository>`.
              *       Filed under the built-in agency. Each clears when the built-in
              *       agency holds none of its kind. Its calendars are not listed: they
              *       are the catalogue.
@@ -9979,7 +9901,7 @@ export interface components {
              *     - `key_unassigned_in_use` — v2.5.7: a restricted key that no
              *       runner that exists is assigned, and that is in use: a queued run
              *       waits for it (no runner can take the run), the agency's jobs
-             *       bind it, or a host record or bastion logs in with it. A key's
+             *       bind it, or a host record logs in with it. A key's
              *       assignments are removed when it moves to another agency and when
              *       a runner changes owner; this is where that shows. One per
              *       agency, naming the keys and why each is in use. Subject: the
@@ -10013,12 +9935,9 @@ export interface components {
              *       CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
              *       under that agency. It clears when the slot next signs, or when
              *       the slot is gone.
-             *     - `bastion_in_use` — v2.5.8: an agency still uses a bastion (a
-             *       bastion record it owns, or a host record that names one). Bastions
-             *       are removed in 2.6.0; an agent placed inside the network replaces
-             *       the hop. One per agency, naming them. Subject: the agency's id.
-             *       Filed under the owning agency (the built-in agency for its own
-             *       records). It clears when none is left.
+             *     - `bastion_in_use` — v2.5.8 to v2.5.9: an agency still used a
+             *       bastion. v2.6.0 removed bastions and resolved every open one; none
+             *       is raised again.
              *     - `key_binding_unused` — v2.5.8: jobs on a scope that logs in with
              *       SSH certificates still bind an SSH key (by themselves or through
              *       their script); the key is not delivered for their runs. One per
@@ -10508,7 +10427,7 @@ export interface components {
             composeUnbound: boolean;
             /** @description Scope REACH, not a permission: the caller holds a grant covering every scope. Drives the Run dialog's unscoped-job binding path (RB-26/RB-29). */
             unrestricted: boolean;
-            /** @description GC-15 (2.2.2) — the caller is a GLOBAL administrator for configureApp: one grant covers every agency AND carries the permission. This is what every install-wide route asks (settings, the audit export, the agency catalog, alert rules, bastions and manual host records, Git sync). `configureApp` alone is true for an administrator of one agency, who is refused by all of them. */
+            /** @description GC-15 (2.2.2) — the caller is a GLOBAL administrator for configureApp: one grant covers every agency AND carries the permission. This is what every install-wide route asks (settings, the audit export, the agency catalog, alert rules and manual host records, Git sync). `configureApp` alone is true for an administrator of one agency, who is refused by all of them. */
             configureAppGlobal?: boolean;
             /** @description Global administrator for manageRoles — may edit role templates and write all-agencies grants and service accounts. */
             manageRolesGlobal?: boolean;
@@ -11318,14 +11237,6 @@ export interface components {
                 target: string;
                 /** @description Why a scope scan leaves this host out. */
                 notScannable?: string;
-                /** @description The bastion the host is reached through */
-                via?: string;
-                /**
-                 * @description The known_hosts host of the bastion hop. A runner verifies BOTH
-                 *     hops, so a host behind a bastion counts as trusted only when
-                 *     the bastion's key and its own key both are.
-                 */
-                viaPattern?: string;
             }[];
             /** @description One entry per BOUND runner. */
             runners: {
@@ -11538,7 +11449,7 @@ export interface components {
             /** @description The agency's sync was started; the job appears when it finishes. */
             syncStarted: boolean;
         };
-        /** @description What the caller may do with this row (v2.4.0 R8), worked out by the same check the row's write route makes, so a screen offers exactly what the server allows. Present on the rows of the scope, secret, variable, SSH key, host record, bastion and agency lists. */
+        /** @description What the caller may do with this row (v2.4.0 R8), worked out by the same check the row's write route makes, so a screen offers exactly what the server allows. Present on the rows of the scope, secret, variable, SSH key, host record and agency lists. */
         RowFlags: {
             /** @description The row's PUT/PATCH would pass its agency gate. */
             readonly canEdit: boolean;
@@ -12052,8 +11963,6 @@ export interface components {
             address?: string;
             port?: number;
             user?: string;
-            /** @description Bastion id/name; empty ⇒ direct. */
-            via?: string;
             /** @description NAME of the env var holding the private key (never the key bytes, D1). */
             authKeyEnvVar?: string;
             /** @description Non-empty when this host could not be resolved (per-host failure, not a silent skip). */
@@ -12061,9 +11970,9 @@ export interface components {
             /**
              * @description v2.5.8 (SC-22): `certificate` when the run's scope logs in with SSH
              *     certificates: the agent makes a per-run key and logs in with the
-             *     certificate the server signs, and `authKeyEnvVar` is empty. A host
-             *     reached through a bastion then has `resolveErr` (bastions are
-             *     removed in 2.6.0). Absent is a key, as before.
+             *     certificate the server signs, and `authKeyEnvVar` is empty. Absent
+             *     is a key, as before. (`via`, a bastion, was here until v2.6.0
+             *     removed bastions: within protocol 15, as no decode was strict.)
              * @enum {string}
              */
             auth?: "certificate";
@@ -12575,7 +12484,10 @@ export interface components {
             port: number;
             /** @enum {string} */
             os?: "Linux" | "Windows";
-            /** @description Bastion name, or null for direct. */
+            /**
+             * @deprecated
+             * @description Removed in v2.6.0 with bastions: a host record is dialled directly. Never returned; a write that names one (anything but null or "") is 422 `invalid_json`, rather than saved as a record dialled directly.
+             */
             via?: string | null;
             /** @description Name of the ENV_SECRETS key holding the SSH private key (legacy; prefer authCredentialId). */
             authKeyEnvVar?: string;
@@ -12586,46 +12498,7 @@ export interface components {
             repair?: boolean;
             /** @description The repair's reason */
             reason?: string;
-            /** @description The id of the agency the record belongs to (v2.3.0, LR-69). On a record written by hand it is settable: at create, and later to give the record to another agency. On a record imported for a scope it is READ-ONLY and reports that scope's agency. For a scope that predates v2.3.0 and is still in several agencies it reports `global`, though each of those agencies' administrators may edit the record, as they may the scope. A scope resolves a hand-written record only when the record is its own agency's or Global's, and a record routes only through a bastion of its own agency or Global's. */
-            ownerAgency?: string;
-        };
-        SshBastion: components["schemas"]["RowFlags"] & components["schemas"]["SshBastionInput"] & {
-            /**
-             * Format: uuid
-             * @description UUIDv7.
-             */
-            readonly id?: string;
-            /**
-             * @description Connection-test outcome; see SshHost.status.
-             * @enum {string}
-             */
-            readonly status?: "verified" | "reachable" | "cred_error" | "conn_error" | "unverified";
-            /** Format: date-time */
-            readonly lastCheckedAt?: string | null;
-            /** @description Whether the local runner has an approved host key for the bastion's own address (SU-4/FU-1). See SshHost.hostKeyPinned. */
-            readonly hostKeyPinned?: boolean;
-            /** @description SHA256 fingerprint of that key, for out-of-band comparison. Absent when there is none. */
-            readonly hostKeyFingerprint?: string;
-            /** @description Algorithm of that key. Absent when there is none. */
-            readonly hostKeyType?: string;
-            /** @description The name of `ownerAgency`. */
-            readonly ownerAgencyName?: string;
-        } & components["schemas"]["AuditFields"];
-        SshBastionInput: {
-            name: string;
-            address: string;
-            /** @default 22 */
-            port: number;
-            username?: string;
-            authKeyEnvVar?: string;
-            /** @description First-class SSH key credential id; resolved before authKeyEnvVar. */
-            authCredentialId?: string | null;
-            zone?: string;
-            /** @description Required (true) on an update that names another ownerAgency: a global administrator's repair (v2.4.0, IN-7); 403 for anyone else, 409 `repair_required` without it. Not read on create. */
-            repair?: boolean;
-            /** @description The repair's reason */
-            reason?: string;
-            /** @description The id of the agency the bastion belongs to (v2.3.0, LR-69): the one named at create (the caller's only agency, or Global for a global administrator, when none is), changed later by naming another, with `configureApp` on both. Its administrators write it. A host routes through it only when the host record is the same agency's (any agency's, for a Global bastion), and the key it names must be its owner's or Global's. */
+            /** @description The id of the agency the record belongs to (v2.3.0, LR-69). On a record written by hand it is settable: at create, and later to give the record to another agency. On a record imported for a scope it is READ-ONLY and reports that scope's agency. For a scope that predates v2.3.0 and is still in several agencies it reports `global`, though each of those agencies' administrators may edit the record, as they may the scope. A scope resolves a hand-written record only when the record is its own agency's or Global's. */
             ownerAgency?: string;
         };
         /** @description Outcome of a "Test connection" probe (POST .../test). */
@@ -12641,7 +12514,7 @@ export interface components {
             latencyMs?: number;
             /** Format: date-time */
             checkedAt: string;
-            /** @description SHA256 fingerprint of the host key the local runner trusts for the target (or bastion) (FU-1) — shown so the operator can compare it out-of-band. Present when it has one. */
+            /** @description SHA256 fingerprint of the host key the local runner trusts for the target (FU-1) — shown so the operator can compare it out-of-band. Present when it has one. */
             hostKeyFingerprint?: string;
             /** @description Algorithm of that key (e.g. ssh-ed25519). */
             hostKeyType?: string;
@@ -12765,15 +12638,14 @@ export interface components {
              */
             readonly runners?: string[];
         } & components["schemas"]["AuditFields"];
-        /** @description A host or bastion referencing a credential. */
+        /** @description A host record referencing a credential. */
         SshCredentialRef: {
             id?: string;
             name?: string;
         };
-        /** @description Hosts and bastions that reference a credential by id (the refusal of a delete names them). */
+        /** @description Host records that reference a credential by id (the refusal of a delete names them). */
         SshCredentialUsage: {
             hosts?: components["schemas"]["SshCredentialRef"][];
-            bastions?: components["schemas"]["SshCredentialRef"][];
         };
         /** @description A stored secret's or SSH key's Usage (v2.5.1). */
         RowUsage: {
@@ -12786,10 +12658,10 @@ export interface components {
             owner: string;
             references: {
                 /** @enum {string} */
-                via: "binding" | "become" | "connectAs" | "host" | "bastion";
+                via: "binding" | "become" | "connectAs" | "host";
                 /** @enum {string} */
-                ownerKind: "job" | "script" | "host" | "bastion";
-                /** @description A job's or script's uid, a host record's or bastion's id. */
+                ownerKind: "job" | "script" | "host";
+                /** @description A job's or script's uid, a host record's id. */
                 ownerId: string;
                 name: string;
                 scope?: string;
@@ -12839,9 +12711,7 @@ export interface components {
             }[];
             /** @description For a key, the host records that name it by id and whose agency the caller reads (2.5.1). */
             hosts?: components["schemas"]["SshCredentialRef"][];
-            /** @description For a key, the bastions that name it by id and whose agency the caller reads (2.5.1). */
-            bastions?: components["schemas"]["SshCredentialRef"][];
-            /** @description For a key, the host records and bastions that name it but belong to agencies the caller does not read: counted, never named, and left out of `hosts`, `bastions` and `references` (2.5.1). Omitted when none. */
+            /** @description For a key, the host records that name it but belong to agencies the caller does not read: counted, never named, and left out of `hosts` and `references` (2.5.1). Omitted when none. */
             otherAgencyRecords?: number;
         };
         /**
@@ -13218,7 +13088,6 @@ export interface components {
         /** @description A push target's id (2.5.0 C4). */
         targetId: string;
         hostId: string;
-        bastionId: string;
         credentialId: string;
         mappingId: string;
     };
@@ -13665,8 +13534,7 @@ export interface operations {
                     /**
                      * @description CA — per-run "connect as" override: the SSH login used for every
                      *     resolved target of THIS run, in place of each host's configured
-                     *     username (per-host default when omitted; bastion hops unaffected,
-                     *     CA-Q4). Plain username charset only (letters, digits, '.', '-',
+                     *     username (per-host default when omitted; CA-Q4). Plain username charset only (letters, digits, '.', '-',
                      *     '_'; starts with a letter or '_'; ≤32 chars) — else 422.
                      *     Identity-capable run types only (ssh-family + ansible): on an
                      *     ansible run it is delivered as the `ansible_user` connection
@@ -21132,158 +21000,6 @@ export interface operations {
             };
         };
     };
-    listSshBastions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bastions. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshBastion"][];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    createSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SshBastionInput"];
-            };
-        };
-        responses: {
-            /** @description Created. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshBastion"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            422: components["responses"]["Validation"];
-        };
-    };
-    updateSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                bastionId: components["parameters"]["bastionId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SshBastionInput"];
-            };
-        };
-        responses: {
-            /** @description Updated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshBastion"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `repair_required`: a change of the bastion's agency is a global administrator's repair (v2.4.0, IN-7), and the request did not say `repair: true`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: components["responses"]["Validation"];
-        };
-    };
-    deleteSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                bastionId: components["parameters"]["bastionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    testSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                bastionId: components["parameters"]["bastionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Test ran; outcome in the body. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshTestResult"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description A connection test is already in progress for this target. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     listSshCredentials: {
         parameters: {
             query?: {
@@ -21430,7 +21146,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Still referenced by hosts/bastions; retry with force=true. */
+            /** @description Still referenced by host records; retry with force=true. */
             409: {
                 headers: {
                     [name: string]: unknown;

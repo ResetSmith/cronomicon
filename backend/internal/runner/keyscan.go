@@ -128,9 +128,7 @@ func (s *Service) HandleKeyscan(w http.ResponseWriter, r *http.Request) {
 				"this runner cannot serve that scope (a scope takes a runner that serves its agency; a scope that is Global's takes a runner that serves Global), so it cannot scan it")
 			return
 		}
-		// The plan is the scanning runner's own: the server reaches a bastion
-		// through its record, an agent by the name it resolves itself.
-		plan, err := hostkeys.PlanScopeForRunner(r.Context(), s.db, scopeOwner, scopeName, runnerID)
+		plan, err := hostkeys.PlanScope(r.Context(), s.db, scopeOwner, scopeName)
 		if err != nil {
 			s.log.Error("keyscan: expand scope", "error", err)
 			httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
@@ -140,15 +138,7 @@ func (s *Service) HandleKeyscan(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_error", "that scope has no hosts")
 			return
 		}
-		bastions := map[string]bool{}
 		for _, h := range plan {
-			// A bastion is dialled directly, so IT can be scanned even though
-			// the host behind it cannot — and the runner checks both keys.
-			if h.ViaTarget != "" && !bastions[h.ViaTarget] && validScanTarget(h.ViaTarget) {
-				bastions[h.ViaTarget] = true
-				hosts = append(hosts, h.ViaTarget)
-				targets = append(targets, target{h.ViaTarget, req.ScopeID, scopeName, h.Via + " (bastion)"})
-			}
 			if h.Target == "" {
 				skipped = append(skipped, skippedScanHost{Host: h.Host, Reason: h.NotScannable, Pattern: h.Pattern})
 				continue

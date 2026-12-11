@@ -23,7 +23,7 @@ import (
 // — the kind discriminator is what lets History badge it as a Test and lets the
 // Dashboard/job-failure metrics exclude diagnostics (excluded in the frontend).
 //
-// agency is the tested host's or bastion's (present defect 71, 2.5.0 C1): the
+// agency is the tested host's (present defect 71, 2.5.0 C1): the
 // run has no job, so 1480's trigger made it Global's whatever the host's
 // agency, and Global's viewers saw an agency's test while the agency did not.
 func (s *Server) recordSSHTestRun(ctx context.Context, agency, targetName string, probe sshexec.ProbeResult, actor string) {

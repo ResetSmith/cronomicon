@@ -47,10 +47,10 @@ const (
 	// its scope's hosts (LR-71). Its runs fail for that host. Subject: the job's
 	// uid. Filed under the scope's agency.
 	KindTargetHostOutsideScope = "target_host_outside_scope"
-	// KindRecordKeyOutsideOwner — a hand-written host record or a bastion that
-	// names an SSH key its owner may not use (LR-72): one that predates 2.3.0,
-	// when such a record belonged to nobody. A run that reaches it fails for
-	// that host. Subject: "ssh-host:<id>" or "bastion:<id>".
+	// KindRecordKeyOutsideOwner — a hand-written host record that names an
+	// SSH key its owner may not use (LR-72): one that predates 2.3.0, when such
+	// a record belonged to nobody. A run that reaches it fails for that host.
+	// Subject: "ssh-host:<id>" ("bastion:<id>" before 2.6.0).
 	KindRecordKeyOutsideOwner = "record_key_outside_owner"
 	// KindVaultPathOutsidePrefix — a Vault-backed secret or SSH key that an
 	// agency owns and whose path is not inside the Vault paths assigned to that

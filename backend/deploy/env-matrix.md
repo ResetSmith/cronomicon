@@ -62,7 +62,7 @@ job-definitions repo and in SSH Targets:
   reference from the Env Vars page).
 - **Inventories** → `lookup('env','CRONOMICON_KEY_<label>')` /
   `lookup('env','CRONOMICON_SECRET_<key>')`.
-- **Host / bastion `authKeyEnvVar` fields** → `CRONOMICON_KEY_<label>`.
+- **Host record `authKeyEnvVar` fields** → `CRONOMICON_KEY_<label>`.
 
 Each site is independent — verify one with a **doctor auth-chain probe** or a
 single **test run** before writing the next. On a runner host, the agent's

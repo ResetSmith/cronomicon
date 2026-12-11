@@ -507,7 +507,7 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	}
 	httpx.JSON(w, http.StatusOK, runnerproto.ConnectionTestMaterial{
 		TestID: testID,
-		Target: &runnerproto.ManifestTarget{Name: t.Name, Address: t.Address, Port: t.Port, User: login, Via: t.Via, AuthKeyEnvVar: ref},
+		Target: &runnerproto.ManifestTarget{Name: t.Name, Address: t.Address, Port: t.Port, User: login, AuthKeyEnvVar: ref},
 		Key:    &runnerproto.ManifestKey{Name: label, Reference: ref, Material: material},
 	})
 }

@@ -1019,7 +1019,7 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		// CA (the ssh-user plan) — per-run "connect as" identity:
 		// remote username and/or stored SSH credential LABEL (CA-Q2, names only —
 		// key bytes never ride the request). Applied over every resolved target's
-		// per-host identity at dispatch; bastion hops unaffected (CA-Q4).
+		// per-host identity at dispatch (CA-Q4).
 		// ssh-family run types only; picking a credential needs ManageEnvVars
 		// (CA-Q1, the V2-11 "reference = material grant" rule).
 		SSHUser       string `json:"sshUser"`

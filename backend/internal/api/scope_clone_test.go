@@ -99,8 +99,8 @@ func TestAScopeIsClonedToAnAgency(t *testing.T) {
 	}
 	// Its host records: where and as whom, the target agency's, with no key.
 	if got := one(`SELECT GROUP_CONCAT(r, ';') FROM (SELECT hostname || '|' || port || '|' || username || '|' || address || '|' || os || '|' || owner_agency || '|' || source
-	                  || '|' || COALESCE(auth_key_env_var, '') || '|' || COALESCE(auth_credential_id, '') || '|' || COALESCE(bastion_id, '') AS r
-	                  FROM ssh_hosts WHERE scope_id = ? ORDER BY hostname)`, id); got != "h1|2222|deploy|10.0.0.1|Linux|ag:TAX|cronomicon|||;h2|22|deploy|10.0.0.2|Linux|ag:TAX|cronomicon|||" {
+	                  || '|' || COALESCE(auth_key_env_var, '') || '|' || COALESCE(auth_credential_id, '') AS r
+	                  FROM ssh_hosts WHERE scope_id = ? ORDER BY hostname)`, id); got != "h1|2222|deploy|10.0.0.1|Linux|ag:TAX|cronomicon||;h2|22|deploy|10.0.0.2|Linux|ag:TAX|cronomicon||" {
 		t.Errorf("the clone's host records: %q", got)
 	}
 	// Not its runners, and not its jobs.

@@ -28,9 +28,11 @@ func TestASetupRunsManifestAndCertificate(t *testing.T) {
 			r.id, "cronomicon:setup:"+r.action, started, started, r.action, r.cred)
 		f.exec(t, `INSERT OR IGNORE INTO run_agencies (run_id, agency) VALUES (?, 'alpha')`, r.id)
 	}
+	// web02 has no host record: it does not resolve, and is left out (a host
+	// behind a bastion was, until 2.6.0 removed them).
 	f.exec(t, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-web', 'web01'), ('sc-web', 'web02')`)
-	f.exec(t, `INSERT INTO ssh_hosts (id, hostname, address, port, username, via, owner_agency, created_at)
-	           VALUES ('h1', 'web01', '192.0.2.1', 2222, 'deploy', NULL, 'a1', 't'), ('h2', 'web02', '192.0.2.2', 22, 'deploy', 'jump-1', 'a1', 't')`)
+	f.exec(t, `INSERT INTO ssh_hosts (id, hostname, address, port, username, owner_agency, created_at)
+	           VALUES ('h1', 'web01', '192.0.2.1', 2222, 'deploy', 'a1', 't')`)
 	m := getManifest(t, f.svc, f.as, "setup-p", "crn_run_r1")
 	if m.Inventory == nil || !strings.Contains(m.Inventory.Raw, "web01 ansible_host=192.0.2.1 ansible_port=2222") || strings.Contains(m.Inventory.Raw, "web02") {
 		t.Errorf("inventory %+v", m.Inventory)

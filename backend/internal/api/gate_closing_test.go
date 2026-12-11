@@ -354,25 +354,22 @@ func TestGC_ReplacingARunnerNeedsEveryBoundScope(t *testing.T) {
 }
 
 // GC-7, LR-69 — a host record imported for a scope follows that scope; one
-// written by hand, and every bastion, belongs to an agency. Until 2.3.0 the
-// hand-written kind belonged to nobody, applied to every scope, and was a
-// global administrator's alone: an agency could not describe its own jump host.
-func TestGC_HostAndBastionRecords(t *testing.T) {
+// written by hand belongs to an agency. Until 2.3.0 the hand-written kind
+// belonged to nobody, applied to every scope, and was a global administrator's
+// alone. (Bastions were the other such record until 2.6.0 removed them.)
+func TestGC_HostRecords(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
-	// What an upgraded installation holds: hand-written records and bastions
-	// with no owner named, which are Global's.
+	// What an upgraded installation holds: hand-written records with no owner
+	// named, which are Global's.
 	for _, r := range [][3]any{{"h-manual", "db01", nil}, {"h-fin", "fin01", "sc:fin"}, {"h-tax", "tax01", "sc:tax"}} {
 		exec(`INSERT INTO ssh_hosts (id, hostname, port, source, scope_id, created_by, created_at, last_modified_by, last_modified_at)
 		      VALUES (?,?,22,'cronomicon',?,'seed','2026-01-01T00:00:00Z','seed','2026-01-01T00:00:00Z')`, r[0], r[1], r[2])
 	}
-	exec(`INSERT INTO bastions (id, name, hostname, address, port, created_by, created_at, last_modified_by, last_modified_at)
-	      VALUES ('b-old','jump-old','jump-old','10.0.0.9',22,'seed','2026-01-01T00:00:00Z','seed','2026-01-01T00:00:00Z')`)
-	if n := count(t, pool, `SELECT (SELECT COUNT(*) FROM ssh_hosts WHERE id='h-manual' AND owner_agency='global') + (SELECT COUNT(*) FROM bastions WHERE id='b-old' AND owner_agency='global')`); n != 2 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE id='h-manual' AND owner_agency='global'`); n != 1 {
 		t.Fatal("fixture: a record with no owner named is not Global's")
 	}
 	const hostBody = `{"hostname":"x01","port":22}`
-	const bastionBody = `{"name":"b","address":"10.0.0.1","port":22}`
 
 	for _, c := range []struct {
 		method, path, body string
@@ -384,12 +381,8 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 		{http.MethodPost, "/api/v1/ssh/hosts/h-manual/test", "", true},
 		{http.MethodPut, "/api/v1/ssh/hosts/h-tax", hostBody, true},
 		{http.MethodDelete, "/api/v1/ssh/hosts/h-tax", "", true},
-		{http.MethodPut, "/api/v1/ssh/bastions/b-old", bastionBody, true},
-		{http.MethodDelete, "/api/v1/ssh/bastions/b-old", "", true},
-		{http.MethodPost, "/api/v1/ssh/bastions/b-old/test", "", true},
 		// Nor may it create one in TAX (in Global: below).
 		{http.MethodPost, "/api/v1/ssh/hosts", `{"hostname":"x03","port":22,"ownerAgency":"ag:TAX"}`, true},
-		{http.MethodPost, "/api/v1/ssh/bastions", `{"name":"b3","address":"10.0.0.3","port":22,"ownerAgency":"ag:TAX"}`, true},
 		// Its own scope's imported record is its own, as since 2.2.2.
 		{http.MethodPut, "/api/v1/ssh/hosts/h-fin", `{"hostname":"fin01","port":2222}`, false},
 	} {
@@ -398,20 +391,19 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 			t.Errorf("fin admin %s %s = %d, want forbidden=%v (%s)", c.method, c.path, rec.Code, c.forbidden, rec.Body)
 		}
 	}
-	// Nor in Global: 403 until 2.5.3; since CA-4 no host record or bastion is
-	// Central's, whoever asks, and that refusal is asked first.
+	// Nor in Global: 403 until 2.5.3; since CA-4 no host record is Central's,
+	// whoever asks, and that refusal is asked first.
 	for _, c := range []struct{ path, body string }{
 		{"/api/v1/ssh/hosts", `{"hostname":"x02","port":22,"ownerAgency":"global"}`},
-		{"/api/v1/ssh/bastions", `{"name":"b2","address":"10.0.0.2","port":22,"ownerAgency":"global"}`},
 	} {
 		if rec := gateReq(t, h, http.MethodPost, c.path, gFinAdmin, c.body); rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "central_runs_nothing" {
 			t.Errorf("fin admin POST %s in Global = %d, want 422 central_runs_nothing (%s)", c.path, rec.Code, rec.Body)
 		}
 	}
-	if n := count(t, pool, `SELECT (SELECT COUNT(*) FROM ssh_hosts WHERE id IN ('h-manual','h-tax')) + (SELECT COUNT(*) FROM bastions WHERE id='b-old')`); n != 3 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE id IN ('h-manual','h-tax')`); n != 2 {
 		t.Error("a record outside the caller's agency was deleted")
 	}
-	if n := count(t, pool, `SELECT (SELECT COUNT(*) FROM ssh_hosts WHERE hostname IN ('x02','x03')) + (SELECT COUNT(*) FROM bastions WHERE name IN ('b2','b3'))`); n != 0 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE hostname IN ('x02','x03')`); n != 0 {
 		t.Error("a refused record was created")
 	}
 
@@ -429,22 +421,11 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 		t.Errorf("fin admin's host record is owned by %q, want ag:FIN", made.OwnerAgency)
 	}
 	finHost := made.ID
-	rec = gateReq(t, h, http.MethodPost, "/api/v1/ssh/bastions", gFinAdmin, bastionBody)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("fin admin creating a bastion = %d, want 201 (%s)", rec.Code, rec.Body)
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &made)
-	if made.OwnerAgency != "ag:FIN" {
-		t.Errorf("fin admin's bastion is owned by %q, want ag:FIN", made.OwnerAgency)
-	}
-	finBastion := made.ID
 
-	// TAX's administrator cannot change either; FIN's and a global administrator can.
+	// TAX's administrator cannot change it; FIN's and a global administrator can.
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodPut, "/api/v1/ssh/hosts/" + finHost, hostBody},
 		{http.MethodDelete, "/api/v1/ssh/hosts/" + finHost, ""},
-		{http.MethodPut, "/api/v1/ssh/bastions/" + finBastion, bastionBody},
-		{http.MethodDelete, "/api/v1/ssh/bastions/" + finBastion, ""},
 	} {
 		if rec := gateReq(t, h, c.method, c.path, gTaxAdmin, c.body); rec.Code != http.StatusForbidden {
 			t.Errorf("tax admin %s %s = %d, want 403 (%s)", c.method, c.path, rec.Code, rec.Body)
@@ -453,16 +434,16 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gFinAdmin, `{"hostname":"x01","port":2200}`); rec.Code != http.StatusOK {
 		t.Errorf("fin admin editing its own host record = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+finBastion, gRoot, bastionBody); rec.Code != http.StatusOK {
-		t.Errorf("root editing FIN's bastion = %d, want 200 (%s)", rec.Code, rec.Body)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gRoot, `{"hostname":"x01","port":2201}`); rec.Code != http.StatusOK {
+		t.Errorf("root editing FIN's host record = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 
 	// Giving a record to another agency is a move: authority on both sides.
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gFinAdmin, `{"hostname":"x01","port":22,"ownerAgency":"ag:TAX"}`); rec.Code != http.StatusForbidden {
 		t.Errorf("fin admin giving its host record to TAX = %d, want 403 (%s)", rec.Code, rec.Body)
 	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+finBastion, gFinAdmin, `{"name":"b","address":"10.0.0.1","port":22,"ownerAgency":"global"}`); rec.Code != http.StatusForbidden {
-		t.Errorf("fin admin making its bastion Global's = %d, want 403 (%s)", rec.Code, rec.Body)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gFinAdmin, `{"hostname":"x01","port":22,"ownerAgency":"global"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("fin admin making its host record Global's = %d, want 403 (%s)", rec.Code, rec.Body)
 	}
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gRoot, `{"hostname":"x01","port":22,"ownerAgency":"no-such-agency"}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("giving a host record to an agency that does not exist = %d, want 422 (%s)", rec.Code, rec.Body)
@@ -505,19 +486,18 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE hostname='everyones'`); n != 0 {
 		t.Error("the refused host record was written")
 	}
-	// An agency that owns a record or a bastion cannot be deleted from under it.
+	// An agency that owns a record cannot be deleted from under it.
 	exec(`INSERT INTO agencies (id,name,created_at) VALUES ('ag:OPS','OPS','2026-01-01T00:00:00Z')`)
-	exec(`INSERT INTO bastions (id, name, hostname, address, port, created_at, owner_agency) VALUES ('b-ops','jump-ops','jump-ops','10.0.0.8',22,'2026-01-01T00:00:00Z','ag:OPS')`)
-	if rec := gateReq(t, h, http.MethodDelete, "/api/v1/agencies/ag:OPS", gRoot, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "bastion") {
-		t.Errorf("deleting an agency that owns a bastion = %d (%s), want 409 naming the bastion", rec.Code, rec.Body)
+	exec(`INSERT INTO ssh_hosts (id, hostname, port, source, created_at, owner_agency) VALUES ('h-ops','ops01',22,'cronomicon','2026-01-01T00:00:00Z','ag:OPS')`)
+	if rec := gateReq(t, h, http.MethodDelete, "/api/v1/agencies/ag:OPS", gRoot, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "host record") {
+		t.Errorf("deleting an agency that owns a host record = %d (%s), want 409 naming it", rec.Code, rec.Body)
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM agencies WHERE id='ag:OPS'`); n != 1 {
-		t.Error("the agency was deleted from under its bastion")
+		t.Error("the agency was deleted from under its host record")
 	}
 }
 
-// LR-72 — a hand-written host record and a bastion name only a key their owner
-// may use: the owner's own, or Global's. Credential ids are listed to every
+// LR-72 — a hand-written host record names only a key its owner may use: the owner's own, or Global's. Credential ids are listed to every
 // session, so the rule is what stops a record being pointed at another
 // agency's key. It binds a global administrator too.
 func TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse(t *testing.T) {
@@ -534,11 +514,7 @@ func TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse(t *testing.T) {
 		return gateReq(t, h, http.MethodPost, "/api/v1/ssh/hosts", who,
 			`{"hostname":"h-`+cred+`-`+owner+`","port":22,"authCredentialId":"`+cred+`","ownerAgency":"`+owner+`"}`).Code
 	}
-	bastion := func(who, cred, owner string) int {
-		return gateReq(t, h, http.MethodPost, "/api/v1/ssh/bastions", who,
-			`{"name":"b-`+cred+`-`+owner+`","address":"10.0.0.1","port":22,"authCredentialId":"`+cred+`","ownerAgency":"`+owner+`"}`).Code
-	}
-	for _, create := range []func(who, cred, owner string) int{host, bastion} {
+	for _, create := range []func(who, cred, owner string) int{host} {
 		for _, c := range []struct {
 			who, cred, owner string
 			want             int
@@ -556,7 +532,7 @@ func TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse(t *testing.T) {
 	}
 	// A Global record named a Global key, and only one, until 2.5.3. Since CA-4
 	// no record is created as Global's, whichever key it names.
-	for _, path := range []string{"/api/v1/ssh/hosts", "/api/v1/ssh/bastions"} {
+	for _, path := range []string{"/api/v1/ssh/hosts"} {
 		for _, cred := range []string{"k-fin", "k-shared"} {
 			body := `{"hostname":"h-` + cred + `-global","name":"b-` + cred + `-global","address":"10.0.0.1","port":22,"authCredentialId":"` + cred + `","ownerAgency":"global"}`
 			if rec := gateReq(t, h, http.MethodPost, path, gRoot, body); rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "central_runs_nothing" {

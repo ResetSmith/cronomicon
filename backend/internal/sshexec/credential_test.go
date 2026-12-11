@@ -35,13 +35,13 @@ func createCred(t *testing.T, svc *Service, label, pemBody string) string {
 
 // insertHostCred inserts an ssh_hosts row that references a credential by FK
 // (auth_credential_id) rather than the legacy name.
-func insertHostCred(t *testing.T, pool *sql.DB, id, addr string, port int, user, credID, hostKey, via string) {
+func insertHostCred(t *testing.T, pool *sql.DB, id, addr string, port int, user, credID, hostKey string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := pool.Exec(`
-		INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_credential_id, via, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, "host-"+id, addr, port, user, credID, nullable(via), now); err != nil {
+		INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_credential_id, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		id, "host-"+id, addr, port, user, credID, now); err != nil {
 		t.Fatal(err)
 	}
 	trustHostKeyLine(t, pool, addr, port, hostKey)
@@ -58,7 +58,7 @@ func TestProbeHost_Verified_Credential(t *testing.T) {
 
 	credID := createCred(t, svc, "deploy_key", clientPEM)
 	insertHostCred(t, pool, "h1", host, atoiPort(port), "tester", credID,
-		string(ssh.MarshalAuthorizedKey(hostKey)), "")
+		string(ssh.MarshalAuthorizedKey(hostKey)))
 
 	res, err := svc.ProbeHost(context.Background(), "h1")
 	if err != nil {
@@ -82,7 +82,7 @@ func TestProbeHost_CredError_UndecryptableCredential(t *testing.T) {
 	      VALUES('badcred', 'badcred', 'stored', X'00', X'00', X'00', 0, 't')`); err != nil {
 		t.Fatal(err)
 	}
-	insertHostCred(t, pool, "h1", "127.0.0.1", 2222, "tester", "badcred", "", "")
+	insertHostCred(t, pool, "h1", "127.0.0.1", 2222, "tester", "badcred", "")
 
 	res, err := svc.ProbeHost(context.Background(), "h1")
 	if err != nil {

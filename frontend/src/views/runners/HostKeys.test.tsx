@@ -272,7 +272,7 @@ describe("the host keys dialog", () => {
         return {
           data: {
             hosts: ["10.1.0.5", "10.1.0.6:2222"],
-            skipped: [{ host: "db01", pattern: "10.2.0.5", reason: "reached through bastion jump-a; not scannable, provide the key" }],
+            skipped: [{ host: "db01", pattern: "10.2.0.5", reason: "no SSH host record, so there is no address to scan" }],
           },
         };
       }
@@ -283,7 +283,7 @@ describe("the host keys dialog", () => {
     fireEvent.click(button("Queue scan"));
 
     expect(await screen.findByText(/1 host not scanned/)).toBeTruthy();
-    expect(screen.getByText(/reached through bastion jump-a; not scannable, provide the key/)).toBeTruthy();
+    expect(screen.getByText(/no SSH host record, so there is no address to scan/)).toBeTruthy();
     // And what to paste its key under: the name the runner looks it up by.
     expect(screen.getByText("10.2.0.5")).toBeTruthy();
     expect(posted("/runners/{runnerId}/keyscan")[0].body).toEqual({ scopeId: "s-dmz" });
@@ -550,7 +550,7 @@ describe("a scope's host keys on its bound runners", () => {
       hosts: [
         { host: "web01", pattern: "10.1.0.5", target: "10.1.0.5" },
         { host: "web02", pattern: "10.1.0.6", target: "10.1.0.6" },
-        { host: "db01", pattern: "10.2.0.5", target: "", notScannable: "reached through bastion jump-a; not scannable, provide the key" },
+        { host: "db01", pattern: "10.2.0.5", target: "", notScannable: "no SSH host record, so there is no address to scan" },
       ],
       runners: [
         { runnerId: RUNNER.id, name: RUNNER.name, registered: true, states: ["approved", "in-file", ""], missing: 1, reportedAt: null },
@@ -568,7 +568,7 @@ describe("a scope's host keys on its bound runners", () => {
     expect(screen.getByText("In its file")).toBeTruthy();
     expect(screen.getAllByText("Not trusted")).toHaveLength(3);
     expect(screen.getByText("Approved, not yet sent")).toBeTruthy();
-    expect(screen.getByText(/not scannable, provide the key/)).toBeTruthy();
+    expect(screen.getByText(/no SSH host record, so there is no address to scan/)).toBeTruthy();
 
     // The scan opens on this scope, from that runner.
     fireEvent.click(button("Scan this scope from runner-dmz-01"));

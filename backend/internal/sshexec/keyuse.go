@@ -10,7 +10,7 @@ import (
 
 // The local runner's connection keys in the record of which runs used which
 // secret and key (2.5.1 SG2.2). A run's injected references are recorded by
-// the dispatch audit; the key a host record or a bastion names is loaded here,
+// the dispatch audit; the key a host record names is loaded here,
 // at connect, and recorded here too. An agent's connection keys are its own
 // files, not Cronomicon rows, and cannot be recorded.
 //
@@ -21,23 +21,13 @@ type keyUseKey struct{}
 
 type keyUse struct {
 	traceID string
-	via     string // host_auth | bastion_auth
+	via     string // host_auth (bastion_auth before 2.6.0: history)
 }
 
 // withKeyUse marks ctx as run traceID's connect path; the keys loaded under it
 // are recorded as used by the run.
 func withKeyUse(ctx context.Context, traceID, via string) context.Context {
 	return context.WithValue(ctx, keyUseKey{}, keyUse{traceID: traceID, via: via})
-}
-
-// withKeyVia keeps ctx's run and says the keys now loaded authenticate a
-// bastion (or the host). No-op on a context that is not a run's.
-func withKeyVia(ctx context.Context, via string) context.Context {
-	if u, ok := ctx.Value(keyUseKey{}).(keyUse); ok {
-		u.via = via
-		return context.WithValue(ctx, keyUseKey{}, u)
-	}
-	return ctx
 }
 
 // noteKeyUse records that the run on ctx connected with row id of kind (a

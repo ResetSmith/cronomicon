@@ -10,7 +10,7 @@ import (
 // Moves become repair (§0a, IN-7; Phase I4; the owner's answers to questions
 // 42 to 45). On every route that can change an object's agency: an
 // administrator of both agencies is refused (until I4 the two-sided rule let
-// them move a secret, a variable, a key, a host record or a bastion); a
+// them move a secret, a variable, a key or a host record); a
 // global administrator is told the change is a repair (409 repair_required)
 // unless the request says so, and needs a reason (422); the repair goes
 // through and is audited with its reason; and a write that changes no agency
@@ -84,8 +84,8 @@ func TestI4_AMoveIsAGlobalAdministratorsRepairWithAReason(t *testing.T) {
 // From the review of I4: what a write changes is the row's agencies AND its
 // owner; a runner serving nobody is placed by a repair; a body that is not a
 // list nor a wrapper is refused; what is not there is said before anything
-// about repair; a bastion is repaired and audited like the rest; and a
-// removal is audited as one.
+// about repair; and a removal is audited as one. (A bastion was repaired here
+// too until 2.6.0 removed them.)
 func TestI4_ARepairIsAskedOfEveryChangeAndOnlyOfChanges(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
@@ -144,26 +144,6 @@ func TestI4_ARepairIsAskedOfEveryChangeAndOnlyOfChanges(t *testing.T) {
 		if rec := gateReq(t, h, http.MethodPut, c.path, gRoot, c.body); rec.Code != c.want {
 			t.Errorf("%s = %d, want %d (%s)", c.what, rec.Code, c.want, rec.Body)
 		}
-	}
-
-	// A bastion is repaired, and audited with its reason.
-	rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/bastions", gFinAdmin, `{"name":"b","address":"10.0.0.1","port":22}`)
-	var b struct{ ID string }
-	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &b) != nil || b.ID == "" {
-		t.Fatalf("FIN creating a bastion = %d (%s)", rec.Code, rec.Body)
-	}
-	move := `{"name":"b","address":"10.0.0.1","port":22,"ownerAgency":"ag:TAX"}`
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+b.ID, gFinAdmin+","+gTaxAdmin, asRepair(move)); rec.Code != http.StatusForbidden {
-		t.Errorf("an administrator of both agencies moving a bastion = %d, want 403", rec.Code)
-	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+b.ID, gRoot, move); rec.Code != http.StatusConflict {
-		t.Errorf("a global administrator moving a bastion without a repair = %d, want 409", rec.Code)
-	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+b.ID, gRoot, asRepair(move)); rec.Code != http.StatusOK {
-		t.Errorf("a bastion's repair = %d (%s)", rec.Code, rec.Body)
-	}
-	if n := count(t, pool, `SELECT COUNT(*) FROM change_log WHERE action = 'Repaired' AND target = ? AND details LIKE 'owner set to ag:TAX; reason: %'`, "bastion "+b.ID); n != 1 {
-		t.Errorf("the bastion's repair audit row: %d, want 1", n)
 	}
 
 	// A removal on the agency editor is audited as one.

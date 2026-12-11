@@ -30,7 +30,7 @@ import (
 // were carried into the ledger by the upgrade, so a host it was already
 // connecting to goes on working.
 
-// HostKeyUnverified is the code in the error for a host (or bastion) the local
+// HostKeyUnverified is the code in the error for a host the local
 // runner has no approved key for. It is matched by text where the error has
 // passed through the SSH handshake's own wrapping.
 const HostKeyUnverified = "host_key_unverified"
@@ -74,11 +74,10 @@ func (s *Service) trustedHostKeys(ctx context.Context, patterns ...string) ([]ss
 	return keys, nil
 }
 
-// verifyHostKey returns the callback for one hop. what names it for the error
-// ("host db-01", "bastion jump-a"); via is the bastion the hop is reached
-// through, empty for one that is dialled directly; patterns are the
-// known_hosts hosts the key may be approved under.
-func (s *Service) verifyHostKey(ctx context.Context, what, via string, patterns ...string) ssh.HostKeyCallback {
+// verifyHostKey returns the callback for a connection. what names it for the
+// error ("host db-01"); patterns are the known_hosts hosts the key may be
+// approved under.
+func (s *Service) verifyHostKey(ctx context.Context, what string, patterns ...string) ssh.HostKeyCallback {
 	return func(_ string, _ net.Addr, presented ssh.PublicKey) error {
 		// Under the dial's own context: a run that is killed mid-handshake
 		// stops here too, and a cancelled read is an unreadable trust store,
@@ -91,8 +90,8 @@ func (s *Service) verifyHostKey(ctx context.Context, what, via string, patterns 
 			return fmt.Errorf("could not read the approved host keys for %s: %w", what, err)
 		}
 		if len(keys) == 0 {
-			return fmt.Errorf("%w: the local runner has no approved host key for %s (%s) — %s "+
-				"under Runners → Local runner → Host keys", errHostKeyUnverified, what, patterns[0], approveAdvice(via))
+			return fmt.Errorf("%w: the local runner has no approved host key for %s (%s) — scan it and approve its key "+
+				"under Runners → Local runner → Host keys", errHostKeyUnverified, what, patterns[0])
 		}
 		for _, k := range keys {
 			if bytes.Equal(k.Marshal(), presented.Marshal()) {
@@ -108,35 +107,10 @@ func (s *Service) verifyHostKey(ctx context.Context, what, via string, patterns 
 // keys for the address it is dialled at. There is no insecure-ignore path
 // (EX-D3) and, since 2.3.0, no capture-on-first-connect either.
 func (s *Service) hostKeyCallback(ctx context.Context, t target) ssh.HostKeyCallback {
-	return s.verifyHostKey(ctx, "host "+t.Name, t.Via, hostkeys.Pattern(hostkeys.Target(t)))
+	return s.verifyHostKey(ctx, "host "+t.Name, hostkeys.Pattern(hostkeys.Target(t)))
 }
 
-// approveAdvice says how a hop's key comes to be approved. A host that is
-// dialled directly is scanned. One behind a bastion cannot be: a scan does not
-// go through a bastion and lists such a host as not scannable (hostkeys,
-// coverage.go), so its key is provided by hand. Until 2.4.0 both were told to
-// scan.
-func approveAdvice(via string) string {
-	if via != "" {
-		return "it is reached through bastion " + via + " and cannot be scanned: provide its key"
-	}
-	return "scan it and approve its key"
-}
-
-// bastionHostKeyCallback verifies the BASTION hop (SU-4), under the address the
-// bastion's record is dialled at — the same rule as a target. via is the name
-// the host record gives its bastion, for the error only: a name is not a
-// machine (two agencies may each have a "jump"), so a key is never accepted
-// for this bastion because it was approved under a name.
-func (s *Service) bastionHostKeyCallback(ctx context.Context, b target, via string) ssh.HostKeyCallback {
-	name := via
-	if name == "" {
-		name = b.Name
-	}
-	return s.verifyHostKey(ctx, "bastion "+name, "", hostkeys.Pattern(hostkeys.Target(b)))
-}
-
-// hostKeyAlgorithms is the list of host-key algorithms to ask a hop for: those
+// hostKeyAlgorithms is the list of host-key algorithms to ask a host for: those
 // of the keys approved for it, and no others. Without it the client takes
 // whichever key type the two sides prefer, so a host that has an ed25519 and
 // an ecdsa key and one of them approved would be refused as a mismatch half
@@ -174,9 +148,4 @@ func (s *Service) hostKeyAlgorithms(ctx context.Context, patterns ...string) []s
 // hostTrust is the pair every client config for a TARGET takes.
 func (s *Service) hostTrust(ctx context.Context, t target) (ssh.HostKeyCallback, []string) {
 	return s.hostKeyCallback(ctx, t), s.hostKeyAlgorithms(ctx, hostkeys.Pattern(hostkeys.Target(t)))
-}
-
-// bastionTrust is hostTrust for the bastion hop.
-func (s *Service) bastionTrust(ctx context.Context, b target, via string) (ssh.HostKeyCallback, []string) {
-	return s.bastionHostKeyCallback(ctx, b, via), s.hostKeyAlgorithms(ctx, hostkeys.Pattern(hostkeys.Target(b)))
 }

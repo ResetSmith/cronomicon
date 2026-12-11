@@ -29,7 +29,7 @@ const KindKeyUnrestricted = "key_unrestricted"
 
 // KindKeyUnassignedInUse — a restricted key that no runner that exists is
 // assigned, and that is in use: a queued run waits for it (RK-7: no runner can
-// claim the run), or the agency's jobs bind it, or a host record or bastion
+// claim the run), or the agency's jobs bind it, or a host record
 // logs in with it. A key's assignments are deleted when it moves to another
 // agency and when a runner's owner changes, without a line of their own in the
 // change log (RK1); this notice is where that shows. One per agency, naming the
@@ -142,7 +142,7 @@ func checkKeyUnassignedInUse(ctx context.Context, database *sql.DB) error {
 	// Why each key is in use: queued runs that wait for it (the claim's own
 	// resolution, execspec.RunNamesUnheldKeySQL), the agency's jobs that bind
 	// its label (by uid, or by source and name for a binding from before the
-	// uid), and the host records and bastions that log in with it. A script's
+	// uid), and the host records that log in with it. A script's
 	// binding is not counted here: scripts are their repository's, and a run of
 	// a job on the script shows as a waiting run.
 	rows, err := database.QueryContext(ctx, `
@@ -160,7 +160,6 @@ func checkKeyUnassignedInUse(ctx context.Context, database *sql.DB) error {
 		                WHERE b.ref_kind = 'key' AND b.ref_name = u.label
 		                  AND j.owner_agency = u.owner_agency AND j.deleted_at IS NULL),
 		       EXISTS (SELECT 1 FROM ssh_hosts h WHERE h.auth_credential_id = u.id)
-		    OR EXISTS (SELECT 1 FROM bastions bs WHERE bs.auth_credential_id = u.id)
 		  FROM unheld u JOIN agencies a ON a.id = u.owner_agency
 		 ORDER BY u.owner_agency, u.label`, agencyid.Global)
 	if err != nil {

@@ -313,7 +313,7 @@ func (r *Resolver) resolveKey(ctx context.Context, runAgencies []string, b Bindi
 	// legible, not more (three entity types, three different answers).
 	//
 	// Keys get AGENCY membership only, not scope (AG-Q5a): the FK-based access story
-	// (host/bastion) already provides a narrowing signal, and a scope column on
+	// (host record) already provides a narrowing signal, and a scope column on
 	// ssh_credentials would be a bigger migration with a new UNIQUE question.
 	//
 	// **THIS IS A TIGHTENING.** A job binding an out-of-agency key that works today

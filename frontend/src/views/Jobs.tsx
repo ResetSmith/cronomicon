@@ -3042,8 +3042,7 @@ export function RunDialog({
                     identity comes from the scope's inventory and the override is
                     delivered as extra-vars, which BEAT it; naming the two inventory
                     vars is what tells an operator who wired ansible_user in Git that
-                    this wins. Bastion hops are an in-app-SSH concept and are left
-                    out there — ansible routes via the inventory's own ProxyJump. */}
+                    this wins. */}
                 This run connects as{" "}
                 <strong>{sshUser.trim() || (job.type === "ansible" ? "the inventory's user" : "each host's configured user")}</strong>{" "}
                 with{" "}
@@ -3063,9 +3062,7 @@ export function RunDialog({
                     ) : null}{" "}
                     from the scope's inventory.
                   </>
-                ) : (
-                  <> Bastion hops are unaffected.</>
-                )}
+                ) : null}
                 {sshCredential && (
                   <> When an agent takes the run, the key is delivered to it for this run only — agents not flagged for secret injection (or using a local inventory) will not take it.</>
                 )}

@@ -107,7 +107,6 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/secret-agencies":                                 {"one-agency", ""},
 	"/api/v1/service-accounts":                                {"one-agency", ""},
 	"/api/v1/ssh-credential-agencies":                         {"one-agency", ""},
-	"/api/v1/ssh/bastions":                                    {"one-agency", ""},
 	"/api/v1/ssh/credentials":                                 {"one-agency", ""},
 	"/api/v1/ssh/credentials/{credentialId}":                  {"one-agency", ""},
 	"/api/v1/ssh/credentials/{credentialId}/usage":            {"one-agency", ""},

@@ -278,8 +278,8 @@ func TestSG6_NoSecretOrKeyWriteAnswersAnotherAgency(t *testing.T) {
 	}
 }
 
-// The review's A3: a held key's Usage named every host record and bastion
-// that connects with it, another agency's included. They are counted, not
+// The review's A3: a held key's Usage named every host record that connects
+// with it, another agency's included. They are counted, not
 // named, for a caller who does not read their agency.
 func TestSG6_AHeldKeysUsageNamesOnlyRecordsTheCallerReads(t *testing.T) {
 	h, pool := gateServer(t)
@@ -292,8 +292,6 @@ func TestSG6_AHeldKeysUsageNamesOnlyRecordsTheCallerReads(t *testing.T) {
 	exec(`INSERT INTO ssh_hosts (id, hostname, port, source, auth_credential_id, created_by, created_at, last_modified_by, last_modified_at, owner_agency) VALUES
 	      ('h-fin','fin-db.internal',22,'cronomicon','pk-held','seed',?,'seed',?,'ag:FIN'),
 	      ('h-tax','tax-payroll-db.internal',22,'cronomicon','pk-held','seed',?,'seed',?,'ag:TAX')`, at, at, at, at)
-	exec(`INSERT INTO bastions (id, name, hostname, address, port, created_at, owner_agency, auth_credential_id)
-	      VALUES ('pb-tax','tax-jump-name','tax-jump.internal','10.9.9.9',22,?,'ag:TAX','pk-held')`, at)
 
 	usage := func(who string) (string, int) {
 		t.Helper()
@@ -310,7 +308,7 @@ func TestSG6_AHeldKeysUsageNamesOnlyRecordsTheCallerReads(t *testing.T) {
 
 	for _, who := range []string{gFinViewer, gFinAdmin} {
 		body, others := usage(who)
-		for _, l := range []string{"tax-payroll-db", "tax-jump", "h-tax", "pb-tax"} {
+		for _, l := range []string{"tax-payroll-db", "h-tax"} {
 			if strings.Contains(body, l) {
 				t.Errorf("%s's view of the held key's Usage names TAX's record %q: %s", who, l, body)
 			}
@@ -318,8 +316,8 @@ func TestSG6_AHeldKeysUsageNamesOnlyRecordsTheCallerReads(t *testing.T) {
 		if !strings.Contains(body, "fin-db.internal") {
 			t.Errorf("%s's view of the held key's Usage leaves out FIN's own record: %s", who, body)
 		}
-		if others != 2 {
-			t.Errorf("%s's view counts %d records of other agencies, want 2", who, others)
+		if others != 1 {
+			t.Errorf("%s's view counts %d records of other agencies, want 1", who, others)
 		}
 	}
 	body, others := usage(gRoot)
