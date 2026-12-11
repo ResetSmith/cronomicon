@@ -820,7 +820,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	// definition the repo cannot see) is looked up in the DB.
 	incomingJobs := make(map[string]bool, len(jobs))
 	for _, j := range jobs {
-		incomingJobs[j.Metadata.Name] = true
+		incomingJobs[j.StoredName()] = true
 	}
 	incomingWfs := make(map[string]bool, len(wfs))
 	for _, wf := range wfs {
@@ -954,11 +954,11 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		if s.repo() == repoid.Global {
 			stays := make(map[string]bool, len(kept))
 			for _, j := range kept {
-				stays[j.Metadata.Name] = true
+				stays[j.StoredName()] = true
 			}
 			for _, j := range goodJobs {
-				if !stays[j.Metadata.Name] {
-					keepAsWas = append(keepAsWas, j.Metadata.Name)
+				if !stays[j.StoredName()] {
+					keepAsWas = append(keepAsWas, j.StoredName())
 				}
 			}
 		}
@@ -1023,17 +1023,19 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	// (_txlock=immediate), and the composers ask in theirs, so a name cannot
 	// be taken by both between the question and the write (the review of DS2,
 	// finding 3). After jobsOK and wfsOK are settled: it switches no prune off.
+	appHeldJobs, appHeldWfs := map[string]bool{}, map[string]bool{}
 	if dbErr == nil {
 		free := goodJobs[:0:0]
 		for _, j := range goodJobs {
-			held, herr := execspec.NamePoolConflict(ctx, tx, "jobs", "git", j.Metadata.Name, s.agency(), "")
+			held, herr := execspec.NamePoolConflict(ctx, tx, "jobs", "git", j.StoredName(), s.agency(), "")
 			if herr != nil {
 				allErrs = append(allErrs, "check the jobs' names: "+herr.Error())
 				dbErr = herr
 				break
 			}
 			if held {
-				heldByApp("job", j.SourcePath, j.Metadata.Name)
+				heldByApp("job", j.SourcePath, j.StoredName())
+				appHeldJobs[j.StoredName()] = true
 				continue
 			}
 			free = append(free, j)
@@ -1051,6 +1053,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			}
 			if held {
 				heldByApp("workflow", wf.SourcePath, wf.Metadata.Name)
+				appHeldWfs[wf.Metadata.Name] = true
 				continue
 			}
 			free = append(free, wf)
@@ -1058,7 +1061,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		goodWfs = free
 	}
 	if dbErr == nil {
-		s.warnStepsNotHeld(goodJobs, goodWfs)
+		s.warnStepsNotHeld(jobs, wfs, appHeldJobs, appHeldWfs, goodWfs)
 	}
 
 	if dbErr == nil {
@@ -2926,10 +2929,7 @@ func defPath(sourcePath, fallback string) string {
 // here — TestJobTagsSurviveSync guards this.
 func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, resolved map[string]resolvedScript, resolvedScheds map[string]resolvedSchedule, now string, sha string) error {
 	for _, j := range jobs {
-		name := j.Metadata.Name
-		if name == "" {
-			name = strings.TrimSuffix(filepath.Base(j.Spec.TargetHost), ".yaml")
-		}
+		name := j.StoredName()
 		enabled := 1
 		if j.Spec.Enabled != nil && !*j.Spec.Enabled {
 			enabled = 0
@@ -4166,14 +4166,25 @@ var jobsAgencySQL = agencyid.JobSQL("jobs")
 // step whose jobSource is git and whose job the repository does not hold fails
 // when the workflow runs (the source is a statement that must hold, question
 // 276), and is warned of as that.
-func (s *Service) warnStepsNotHeld(jobs []JobYAML, wfs []WorkflowYAML) {
-	heldJobs := make(map[string]bool, len(jobs))
-	for _, j := range jobs {
-		heldJobs[j.Metadata.Name] = true
+//
+// What the repository holds is every job and workflow file read this sync,
+// not only those synced (the review of DS3, finding 2): a file dropped for
+// another problem switches pruning off and its stored row goes on answering
+// the step, so it is still the repository's. The exception is a file skipped
+// because the app holds its name (appHeld*): the app's definition is then the
+// one the step runs, which is what the warning says.
+func (s *Service) warnStepsNotHeld(allJobs []JobYAML, allWfs []WorkflowYAML, appHeldJobs, appHeldWfs map[string]bool, wfs []WorkflowYAML) {
+	heldJobs := make(map[string]bool, len(allJobs))
+	for _, j := range allJobs {
+		if !appHeldJobs[j.StoredName()] {
+			heldJobs[j.StoredName()] = true
+		}
 	}
-	heldWfs := make(map[string]bool, len(wfs))
-	for _, wf := range wfs {
-		heldWfs[wf.Metadata.Name] = true
+	heldWfs := make(map[string]bool, len(allWfs))
+	for _, wf := range allWfs {
+		if !appHeldWfs[wf.Metadata.Name] {
+			heldWfs[wf.Metadata.Name] = true
+		}
 	}
 	for _, wf := range wfs {
 		raw, err := json.Marshal(wf.Spec.Steps)
@@ -4185,6 +4196,9 @@ func (s *Service) warnStepsNotHeld(jobs []JobYAML, wfs []WorkflowYAML) {
 			continue // validateYAMLBytes's and the engine's to report
 		}
 		for _, ref := range workflow.CollectStepRefs(steps) {
+			if ref.Source != "" && ref.Source != "git" && ref.Source != "cronomicon" {
+				continue // ValidateSteps' structural warning says it (upsertWorkflows)
+			}
 			if heldJobs[ref.Name] {
 				if ref.Source == "cronomicon" {
 					s.logWarn("git sync: a workflow's step says jobSource: cronomicon, but this repository holds a job of "+
@@ -4212,4 +4226,19 @@ func (s *Service) warnStepsNotHeld(jobs []JobYAML, wfs []WorkflowYAML) {
 				"workflow", wf.Metadata.Name, "step", ref.Name, "source_path", wf.SourcePath)
 		}
 	}
+}
+
+// StoredName is the name a job file is stored under: its metadata.name, and
+// for a file with none the basename of its spec.target_host (the legacy
+// fallback upsertJobs has always applied). Every place sync keys a job by
+// name asks this, never metadata.name: the held-name filter (2.6.0 DS-3) once
+// asked metadata.name and so let a nameless file land beside the agency's
+// in-app job of its target host's name (the review of DS3, finding 1), the
+// pair every other writer refuses. AGENTS.md's gotcha under Gates names the
+// same fallback as an earlier bypass.
+func (j JobYAML) StoredName() string {
+	if j.Metadata.Name != "" {
+		return j.Metadata.Name
+	}
+	return strings.TrimSuffix(filepath.Base(j.Spec.TargetHost), ".yaml")
 }

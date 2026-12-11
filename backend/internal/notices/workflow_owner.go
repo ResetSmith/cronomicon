@@ -96,8 +96,11 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		           -- by the step's workflowUid when it pins one; a parent built in
 		           -- the app that pins none, the one workflow built in the app of
 		           -- the name, else Global's repository's; a Git parent, its own
-		           -- source's first. One that is binned or disabled is no child,
-		           -- and is not replaced by another of its name.
+		           -- repository's workflow of the name, else its agency's built in
+		           -- the app (both its agency's: a name is one definition there,
+		           -- 2.6.0 DS-3, so the COALESCE chooses nothing). One that is
+		           -- binned or disabled is no child, and is not replaced by another
+		           -- of its name.
 		           CASE
 		             WHEN COALESCE(json_extract(n.value, '$.workflowUid'), '') <> '' THEN
 		               (SELECT CASE WHEN c.enabled = 1 AND c.deleted_at IS NULL THEN c.rowid END

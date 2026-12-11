@@ -482,15 +482,23 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 		return hits[0].id, hits[0].src, true
 	default:
 		// 2.6.0 DS3: until then this said the name "exists in more than one
-		// source", which was wrong whenever the two were two agencies' of one
-		// source, and is now the only way two can be found.
-		sources := map[string]bool{}
+		// source", which was wrong whenever the two were of one source. The
+		// advice says what would settle it: two agencies' (a token reaching
+		// every agency), a token of the one whose definition it should run,
+		// and ?source= when each source holds exactly one; one agency's two
+		// (only built in the app, left from before a name was one per
+		// agency), a rename.
+		bySource, agencies := map[string]int{}, map[string]bool{}
 		for _, h := range hits {
-			sources[h.src] = true
+			bySource[h.src]++
+			agencies[h.agency] = true
 		}
 		how := "use a token of the agency whose definition it should run"
-		if len(sources) > 1 {
+		if len(bySource) > 1 && bySource["git"] == 1 && bySource["cronomicon"] == 1 {
 			how += ", or pass ?source= to say which source"
+		}
+		if len(agencies) == 1 {
+			how = "they are one agency's: rename one of them"
 		}
 		httpx.Fail(w, http.StatusConflict, "ambiguous_name",
 			"the name "+strconv.Quote(name)+" is held by more than one definition this token reaches: "+how)

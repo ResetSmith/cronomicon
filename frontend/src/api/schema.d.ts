@@ -2396,8 +2396,8 @@ export interface paths {
          *
          *     TWO refusals are specific to this route: a job must be marked
          *     `requestable: true` to be externally triggerable at all (403
-         *     `not_requestable`), and a bare name matching more than one source is a
-         *     409 rather than a silent pick.
+         *     `not_requestable`), and a bare name that names more than one job this
+         *     token reaches is a 409 rather than a silent pick.
          */
         post: operations["triggerJobByName"];
         delete?: never;

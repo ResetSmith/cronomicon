@@ -1090,6 +1090,15 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			return
 		}
 		for _, ref := range workflow.CollectStepRefs(steps) {
+			if ref.Source != "" && ref.Source != "git" && ref.Source != "cronomicon" {
+				// A jobSource that names no source answers nothing (question
+				// 276): the step fails when the workflow runs (sync warns of it
+				// too, through workflow.ValidateSteps).
+				warnings = append(warnings, ValidationError{File: file, Field: "spec.steps",
+					Message: fmt.Sprintf("step job %q: jobSource %q names no source (want git or cronomicon, or none): "+
+						"the step fails when the workflow runs", ref.Name, ref.Source)})
+				continue
+			}
 			pending = append(pending, pendingRef{file: file, field: "spec.steps", kind: "job", name: ref.Name,
 				step: true, sourceGiven: ref.Source == "git", sourceApp: ref.Source == "cronomicon"})
 		}

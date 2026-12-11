@@ -158,3 +158,49 @@ func TestSyncWarnsOfAStepTheRepositoryDoesNotHold(t *testing.T) {
 		t.Errorf("the step on the repository's own job is warned of (or the jobSource: cronomicon one is not):\n%s", joined)
 	}
 }
+
+// The review of DS3, finding 1: a job file with no metadata.name is stored
+// under its target host's name, and the held-name filter asks THAT name. Until
+// then it asked the empty name, and the file landed beside the agency's in-app
+// job of the target host's name: one name held in both sources by one agency,
+// which the engine then refuses.
+func TestANamelessJobFileIsJudgedByTheNameItIsStoredUnder(t *testing.T) {
+	svc, repo, remote := newSyncFixture(t)
+	if _, err := svc.db.Exec(`INSERT INTO jobs(uid, name, source, run_type, command, synced_at, owner_agency) VALUES
+	      ('a-host', 'hosta', 'cronomicon', 'bash', 'echo app', 't', ?)`, fixtureAgency); err != nil {
+		t.Fatal(err)
+	}
+	grCommitFiles(t, repo, remote, map[string]string{
+		"jobs/nameless.yaml": "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata: {}\nspec:\n  run_type: bash\n  command: echo hi\n  target_host: hosta\n",
+		"jobs/named.yaml":    jobYAML("named"),
+	}, "a job file with no name")
+	grSync(t, svc, "sync")
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM jobs WHERE source = 'git' AND name = 'hosta'`); n != 0 {
+		t.Fatal("the nameless file was stored beside the agency's in-app job of its target host's name")
+	}
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM git_sync_problems WHERE repo_id = ? AND path = 'jobs/nameless.yaml' AND message LIKE '%"hosta" is held%'`, fixtureRepo); n != 1 {
+		t.Error("the nameless file's problem does not name the name it would be stored under")
+	}
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM jobs WHERE source = 'git' AND name = 'named'`); n != 1 {
+		t.Error("the other file was not synced")
+	}
+}
+
+// The review of DS3, finding 2: a job file dropped this sync for another
+// problem is still the repository's (pruning is off, its stored row answers
+// the step), so a step naming it is not warned of as held by nothing.
+func TestAStepOnAJobFileDroppedForAnotherProblemIsNotWarnedOf(t *testing.T) {
+	svc, repo, remote := newSyncFixture(t)
+	grCommitFiles(t, repo, remote, map[string]string{
+		"jobs/broken.yaml": "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: broken\nspec:\n  script_ref: no-such-script\n",
+		"workflows/flow.yaml": "apiVersion: cronomicon.io/v1\nkind: Workflow\nmetadata:\n  name: flow\nspec:\n  steps:\n" +
+			"    - {type: job, name: broken}\n",
+	}, "a workflow naming a job file that does not validate")
+	grSync(t, svc, "sync")
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM git_sync_problems WHERE repo_id = ? AND path = 'workflows/flow.yaml' AND message LIKE '%does not hold%'`, fixtureRepo); n != 0 {
+		t.Error("the step on the repository's own (dropped) job file is warned of as held by nothing")
+	}
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM git_sync_problems WHERE repo_id = ? AND path = 'jobs/broken.yaml'`, fixtureRepo); n == 0 {
+		t.Error("the job file's own problem is not there: the fixture does not drop it")
+	}
+}

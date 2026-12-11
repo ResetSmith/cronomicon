@@ -42,10 +42,15 @@ import (
 
 // Step is one element in a workflow's steps array.
 type Step struct {
-	Type   string `json:"type"` // job | parallel | branch | sequence | workflow
-	Name   string `json:"name,omitempty"`
-	Label  string `json:"label,omitempty"`
-	Source string `json:"jobSource,omitempty"` // git|cronomicon: a statement that must hold (2.6.0, question 276): only a job of that source answers the step; empty ⇒ either
+	Type  string `json:"type"` // job | parallel | branch | sequence | workflow
+	Name  string `json:"name,omitempty"`
+	Label string `json:"label,omitempty"`
+	// Source is the step's jobSource, git|cronomicon: a statement that must hold
+	// (2.6.0, question 276): only a job of that source answers the step; empty
+	// ⇒ either. One exception, kept from before 2.6.0 (collectStepRefs): two
+	// name-only steps of one graph that name the same job are one reference,
+	// the last one's jobSource winning for both.
+	Source string `json:"jobSource,omitempty"`
 	// JobUID pins the step to ONE job by its permanent identity (R2F-2). Since
 	// R2-5 a name may belong to two departments' jobs, and a name-only step whose
 	// name is ambiguous REFUSES at run time — correct, but it makes a legal
@@ -626,8 +631,8 @@ func (e *Engine) runJob(
 	// inherits the parent workflow run's env snapshot so sshexec injection applies
 	// uniformly to scheduled-workflow steps.
 	// Every run is written for the runner executor (LR-42); where a step runs is
-	// decided at claim time. The job source qualifies the concurrency key (A11
-	// precedence; v20 Phase 4).
+	// decided at claim time. The source of the job the step resolved to
+	// qualifies the concurrency key (v20 Phase 4).
 	jobSrc := jd.source
 	if jobSrc == "" {
 		jobSrc = "git"
@@ -1227,8 +1232,8 @@ type jobDef struct {
 }
 
 // StepRef is one distinct job reference in a step graph: the name the step
-// displays, the A11 source override it declares, and — since R2F-2 — the
-// identity it pins, when it pins one.
+// displays, the jobSource it declares, and — since R2F-2 — the identity it
+// pins, when it pins one.
 type StepRef struct {
 	Name   string
 	Source string
@@ -1647,7 +1652,8 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 	// order between them. A name is one definition per agency across both
 	// (DS-3, held by the start guard and every writer), so there is no second
 	// one for an order to choose against; two that are found are refused, as
-	// two in one place always were (R2-5). A step's jobSource is a statement
+	// two jobs built in the app by one agency always were (R2-5; a repository
+	// holds a name once, 1320). A step's jobSource is a statement
 	// that must hold (question 276): it narrows the lookup to that source, and
 	// a job of the other source does not answer it. (The existence rule of
 	// FX-A1 holds: a binned or disabled job is found, and refuses the step.)
@@ -2017,6 +2023,7 @@ func validateStepSeq(steps []Step, upstream map[string]bool, errs *[]ValidationE
 			}
 			validateInputs(step, upstream, errs)
 			validateRetry(step, errs)
+			validateJobSource(step, errs)
 			if step.Name != "" {
 				upstream[step.Name] = true
 			}
@@ -2062,6 +2069,7 @@ func validateStepSeq(steps []Step, upstream map[string]bool, errs *[]ValidationE
 					}
 					validateInputs(pj, upstream, errs)
 					validateRetry(pj, errs)
+					validateJobSource(pj, errs)
 					if pj.Name != "" {
 						produced[pj.Name] = true
 					}
@@ -2179,6 +2187,19 @@ func validateInputs(step Step, upstream map[string]bool, errs *[]ValidationError
 }
 
 // validateRetry rejects negative per-step retry config (WB-R1).
+// validateJobSource refuses a jobSource that names no source (2.6.0, the
+// review of DS3, finding 4). A jobSource is a statement that must hold
+// (question 276): only a job of that source answers the step, so a value that
+// is neither source can never be answered, and before 2.6.0 the composer and
+// the engine read such a value differently. Empty is "either".
+func validateJobSource(step Step, errs *[]ValidationError) {
+	switch step.Source {
+	case "", "git", "cronomicon":
+	default:
+		addStepErr(errs, step, "jobSource", "jobSource "+strconv.Quote(step.Source)+" names no source (want git or cronomicon, or none)")
+	}
+}
+
 func validateRetry(step Step, errs *[]ValidationError) {
 	if step.Retries != nil && *step.Retries < 0 {
 		addStepErr(errs, step, "retries", "retries must be ≥ 0")
