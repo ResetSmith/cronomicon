@@ -72,7 +72,7 @@ func TestThe260SectionListsWhatUsesABastion(t *testing.T) {
 	// directly; and a key the local runner trusts for a bastion's address
 	// vouches for whatever is dialled there next.
 	for _, q := range []string{
-		`UPDATE ssh_hosts SET address = '10.9.0.1' WHERE id = 'h3'`,         // the address of the bastion tax-jump
+		`UPDATE ssh_hosts SET address = '10.9.0.1' WHERE id = 'h3'`,          // the address of the bastion tax-jump
 		`UPDATE ssh_hosts SET address = '10.0.0.2' WHERE id IN ('h1', 'h2')`, // db1 (via) and db2 (direct) share one
 		`INSERT INTO runners (id, name, kind, status, registered_at, created_at, owner_agency) VALUES ('rn-local', 'Local runner', 'server', 'online', 't', 't', 'global')`,
 		`INSERT INTO host_key_ledger (batch_id, runner_id, runner_name, host, key_type, fingerprint, known_hosts_line, decision, source, actor, decided_at)
