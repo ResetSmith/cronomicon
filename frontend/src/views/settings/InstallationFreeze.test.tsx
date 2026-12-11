@@ -57,7 +57,7 @@ describe("the installation freeze (C11)", () => {
     render(<InstallationFreezeBanner />);
     const banner = await screen.findByTestId("installation-freeze-banner");
     expect(banner.textContent).not.toMatch(/unaffected|go on/i);
-    expect(banner.textContent).toContain("Run, tokens");
+    expect(banner.textContent).toContain("Run and tokens are refused");
   });
 
   it("freezes with a reason, and the banner follows at once", async () => {

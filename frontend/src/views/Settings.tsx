@@ -203,7 +203,7 @@ export function Settings() {
               {/* 2.5.9 (question 269): the freeze has a section of its own. */}
               <div style={{ marginTop: 16, fontSize: c.fontSm, color: c.textSec }}>
                 The installation freeze is set, scheduled and lifted under{" "}
-                <a href="?tab=freezes" onClick={(e) => { e.preventDefault(); setSection("freezes"); }}>Settings → Freezes</a>, by
+                <a href="?tab=freezes" style={{ color: c.primary }} onClick={(e) => { e.preventDefault(); setSection("freezes"); }}>Settings → Freezes</a>, by
                 whoever holds Manage freezes on every agency.
               </div>
             </>

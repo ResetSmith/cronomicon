@@ -94,7 +94,9 @@ export function RunCalendarNote({
         <div data-testid="run-frozen" style={{ marginTop: notes.length > 0 ? 4 : 0, color: c.warning, fontWeight: 600 }}>
           {at ? "That day" : "Today"} is frozen by {frozen.label ? `${frozen.label} (${frozen.by})` : frozen.by}: a freeze stops
           every start of this agency, a person&rsquo;s Run included, so this run{" "}
-          {at ? "will be skipped at the instant you picked" : "will be refused"}.
+          {at
+            ? "waits at the instant you picked until the freeze ends, and is recorded as missed if that is more than a day later"
+            : "will be refused"}.
         </div>
       ) : (
         <div style={{ marginTop: 4 }}>

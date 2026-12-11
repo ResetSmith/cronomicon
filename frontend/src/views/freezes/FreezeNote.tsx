@@ -4,7 +4,8 @@
 // all (`overridable`, the server's answer for THIS reader), it offers "Run
 // during the freeze…", which asks for the reason (1 to 500 characters) and
 // names each freeze before the reason is held for the run. When they may not,
-// it says who may and leaves the run to wait (FX-7: a precondition explains).
+// it says who may and offers nothing (FX-7: a precondition explains); the
+// person's Run is refused while the freeze holds.
 // The refusal decides at the click: a dialog replaces the list it shows with
 // the one a refusal carries, and drops a held reason.
 import { useState } from "react";

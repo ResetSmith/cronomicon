@@ -17,8 +17,8 @@ import (
 // its place under the caps and (a setup run) its scope's setup slot, so it
 // never stands in the way of an override, and nothing lands all at once when
 // the freeze ends. Exempt as at the claim, by the same rule: a step of a
-// running workflow (question 267), a run started through the very freezes in
-// force. A running run is not touched (a freeze stops starts; Stop is a
+// running workflow (question 267), and any run started during a freeze (the
+// owner, 2026-12-10: an overridden run is never stopped while it waits). A running run is not touched (a freeze stops starts; Stop is a
 // person's). Beside the row: a run-end activity row and no alert (question
 // 272: the freeze announced itself, and a freeze over a full queue would page
 // once per run).

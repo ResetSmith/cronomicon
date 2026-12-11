@@ -78,9 +78,10 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
     <div style={{ marginTop: 16 }}>
     <Card title="Installation freeze">
       <div style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 12 }}>
-        While the installation is frozen, no run starts in any agency: schedules, Run, tokens, reactions, deferred runs
-        and file arrivals are all skipped, with the reason, and a run already waiting for a runner when the freeze comes
-        into force is not started and is ended as skipped. Runs already going finish, and so do a running workflow's
+        While the installation is frozen, no run starts in any agency: schedules, reactions and file arrivals are
+        skipped, with the reason; Run and tokens are refused; a deferred run waits for the freeze to end (and is
+        recorded as missed if that is more than a day after its time); and a run already waiting for a runner when the
+        freeze comes into force is not started and is ended as skipped. Runs already going finish, and so do a running workflow's
         steps. Someone holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and
         announced. An agency freezes its own work with a freeze calendar of its own (Schedules → Calendars).
       </div>
@@ -181,7 +182,8 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
           )}
         </AlertBanner>
         <ul style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6, margin: "12px 0", paddingLeft: 18 }}>
-          <li>Scheduled fires, reactions, deferred runs and file arrivals are skipped, each with the reason.</li>
+          <li>Scheduled fires, reactions and file arrivals are skipped, each with the reason.</li>
+          <li>Deferred runs wait for the freeze to end; one more than a day past its time is recorded as missed.</li>
           <li>Run and service-account tokens are refused too; a person holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and announced.</li>
           <li>Runs waiting for a runner when the freeze comes into force are not started, and are ended as skipped.</li>
           <li>Runs already going finish, and so do a running workflow's steps.</li>
