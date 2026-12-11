@@ -121,7 +121,7 @@ export function InstallationFreezeBanner() {
       )}
       . Schedules, Run, tokens, reactions and file arrivals are all skipped, and runs waiting for a runner are not
       started; runs already going finish. Whoever holds Manage freezes on every agency lifts it under Settings →
-      Freezes, and may start one run through it, with a reason.
+      Freezes, and, with the run's own permission on the same grant, may start one run through it, with a reason.
     </div>
   );
 }

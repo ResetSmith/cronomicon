@@ -1744,13 +1744,17 @@ export function RunDialog({
 
   // 2.5.9 FO-9 (question 264, 271): the freezes in force when the dialog
   // opens, from the job's answer (judged for this reader on the job's own
-  // scope); a refusal replaces them. The reason held for an override, or null.
-  const [freezes, setFreezes] = useState<FreezeInForceView[]>([]);
-  const [freezesJudgedHere, setFreezesJudgedHere] = useState(false);
+  // scope); a refusal replaces them for the scope it was judged on (the review
+  // of FO2, finding 3: another scope picked after it falls back to the job's
+  // answer). The reason held for an override, or null.
+  const [refusedFreezes, setRefusedFreezes] = useState<{ scope: string; freezes: FreezeInForceView[] } | null>(null);
   const [overrideReason, setOverrideReason] = useState<string | null>(null);
-  useEffect(() => {
-    if (detailQ.data) setFreezes((detailQ.data as { freezes?: FreezeInForceView[] }).freezes ?? []);
-  }, [detailQ.data]);
+  const refusedHere = refusedFreezes !== null && refusedFreezes.scope === effScope;
+  const freezes: FreezeInForceView[] = refusedHere
+    ? refusedFreezes.freezes
+    : ((detailQ.data as { freezes?: FreezeInForceView[] } | undefined)?.freezes ?? []);
+  // Whether `overridable` was judged on the scope this run names.
+  const freezesJudgedHere = refusedHere || (!!job.scope && effScope === job.scope);
 
   // UDV1 — declared run inputs. Pre-fill each with its default so an untouched default
   // is still submitted (UDV8). Answers fold into the per-run env overrides.
@@ -1944,8 +1948,7 @@ export function RunDialog({
       // 2.5.9 FO-4: the refusal decides. Its list replaces the one the dialog
       // showed, and a held reason is dropped: the person confirms again
       // against what is in force now.
-      setFreezes(res.freezes);
-      setFreezesJudgedHere(true);
+      setRefusedFreezes({ scope: effScope, freezes: res.freezes });
       setOverrideReason(null);
     }
     if (res.ok) {
@@ -3124,8 +3127,8 @@ export function RunDialog({
       {runAt === null && (
         <FreezeNote
           freezes={freezes}
-          offerOverride={freezes.length > 0 && (freezesJudgedHere || scope === (job.scope ?? "") ? freezes.every((f) => f.overridable) : true)}
-          neutral={!freezesJudgedHere && (scope !== (job.scope ?? "") || !job.scope)}
+          offerOverride={freezes.length > 0 && (freezesJudgedHere ? freezes.every((f) => f.overridable) : true)}
+          neutral={!freezesJudgedHere}
           overrideReason={overrideReason}
           onOverride={setOverrideReason}
           onDropOverride={() => setOverrideReason(null)}

@@ -142,7 +142,19 @@ export function CopyActions({ cal, onChanged }: { cal: Calendar; onChanged: () =
 }
 
 /** Add from Central (CA-26): an agency's calendar editor takes a copy of a catalogue calendar. */
-export function AddFromCentralDialog({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+export function AddFromCentralDialog({
+  onClose,
+  onAdded,
+  mayTake,
+}: {
+  onClose: () => void;
+  onAdded: () => void;
+  /**
+   * 2.5.9 FO-11: whether the reader may take a copy of this kind here: true,
+   * or the reason they may not (the choice is disabled with it, FX-7).
+   */
+  mayTake?: (freeze: boolean) => true | string;
+}) {
   const q = useGet<{ items?: CatalogueCalendar[] }>(() => api.GET("/calendars/catalogue"), []);
   const items = q.data?.items ?? [];
   const [picked, setPicked] = useState<CatalogueCalendar | null>(null);
@@ -192,12 +204,19 @@ export function AddFromCentralDialog({ onClose, onAdded }: { onClose: () => void
         )}
         {items.map((it) => {
           const on = picked?.uid === it.uid;
+          const may = mayTake ? mayTake(!!it.global) : true;
+          const why = may === true ? undefined : may;
           return (
-            <label key={it.uid} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: 8, border: `1px solid ${on ? c.primary : c.border}`, borderRadius: c.radiusChip, cursor: "pointer" }}>
+            <label
+              key={it.uid}
+              title={why}
+              style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: 8, border: `1px solid ${on ? c.primary : c.border}`, borderRadius: c.radiusChip, cursor: why ? "not-allowed" : "pointer", opacity: why ? 0.6 : 1 }}
+            >
               <input
                 type="radio"
                 name="catalogue"
                 checked={on}
+                disabled={!!why}
                 onChange={() => {
                   setPicked(it);
                   setName(it.name ?? "");
@@ -212,6 +231,7 @@ export function AddFromCentralDialog({ onClose, onAdded }: { onClose: () => void
                   {it.dayCount} days{it.lastDay ? `, through ${it.lastDay}` : ""}
                 </span>
                 {it.description && <div style={{ color: c.textSec, fontSize: c.fontXs }}>{it.description}</div>}
+                {why && <div style={{ color: c.textMuted, fontSize: c.fontXs }}>{why}</div>}
                 {(it.copiedAs ?? []).length > 0 && (
                   <div style={{ color: c.textMuted, fontSize: c.fontXs }}>Already here as {(it.copiedAs ?? []).join(", ")}.</div>
                 )}

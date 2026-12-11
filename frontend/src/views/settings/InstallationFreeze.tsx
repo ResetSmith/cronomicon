@@ -81,7 +81,7 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
         While the installation is frozen, no run starts in any agency: schedules, Run, tokens, reactions, deferred runs
         and file arrivals are all skipped, with the reason, and a run already waiting for a runner when the freeze comes
         into force is not started and is ended as skipped. Runs already going finish, and so do a running workflow's
-        steps. Someone holding Manage freezes on every agency may start one run through it, with a reason, recorded and
+        steps. Someone holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and
         announced. An agency freezes its own work with a freeze calendar of its own (Schedules → Calendars).
       </div>
       {!canWrite && (
@@ -182,7 +182,7 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
         </AlertBanner>
         <ul style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6, margin: "12px 0", paddingLeft: 18 }}>
           <li>Scheduled fires, reactions, deferred runs and file arrivals are skipped, each with the reason.</li>
-          <li>Run and service-account tokens are refused too; a person holding Manage freezes on every agency may start one run through it, with a reason, recorded and announced.</li>
+          <li>Run and service-account tokens are refused too; a person holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and announced.</li>
           <li>Runs waiting for a runner when the freeze comes into force are not started, and are ended as skipped.</li>
           <li>Runs already going finish, and so do a running workflow's steps.</li>
           <li>Every person sees a banner with the reason, your name and the time, on every page{when === "schedule" ? ", from now" : ""}.</li>

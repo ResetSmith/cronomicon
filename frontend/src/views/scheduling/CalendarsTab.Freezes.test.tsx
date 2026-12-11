@@ -9,10 +9,12 @@ import { MemoryRouter } from "react-router-dom";
 
 let caps: Record<string, boolean> = {};
 let grants: { role: string; agencyId: string; agencyName: string; allScopes: boolean; permissions: string[] }[] = [];
-const CALS = [
+const freshCals = () => [
   { name: "ord", global: false, ownerAgency: "ag-fin", canEdit: true, canDelete: true, canManage: false },
   { name: "fz", global: true, ownerAgency: "ag-fin", canEdit: true, canDelete: true, canManage: true },
 ];
+let CALS = freshCals();
+let CATALOGUE: { uid: string; name: string; global: boolean; dayCount: number }[] = [];
 
 vi.mock("./calendars", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./calendars")>();
@@ -42,6 +44,7 @@ vi.mock("../../api/client", async (importOriginal) => {
           return { data: { ...cal, days: [], usedBy: [] } };
         }
         if (path === "/agencies") return { data: [{ id: "ag-fin", name: "FIN" }] };
+        if (path === "/calendars/catalogue") return { data: { items: CATALOGUE } };
         return { data: [] };
       }),
       POST: vi.fn(async () => ({ data: {} })),
@@ -57,6 +60,8 @@ afterEach(() => {
   cleanup();
   caps = {};
   grants = [];
+  CALS = freshCals();
+  CATALOGUE = [];
 });
 
 const open = () =>
@@ -96,6 +101,49 @@ describe("calendars and Manage freezes (2.5.9 FO-11)", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: /^Edit/ }))[0]);
     await new Promise((r) => setTimeout(r, 20));
     expect(freezeBox().disabled).toBe(false);
-    CALS[0].canManage = false;
+  });
+
+  // The review of FO2, finding 1: compose elsewhere, Manage freezes here.
+  it("makes a new calendar a freeze for someone who composes elsewhere and freezes here", async () => {
+    caps = { compose: true, manageFreezes: true };
+    grants = [
+      { role: "composer", agencyId: "ag-ops", agencyName: "OPS", allScopes: false, permissions: ["compose"] },
+      { role: "freezer", agencyId: "ag-fin", agencyName: "FIN", allScopes: false, permissions: ["manageFreezes"] },
+    ];
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "+ New calendar" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(freezeBox().checked).toBe(true);
+    expect(freezeBox().disabled).toBe(true);
+  });
+
+  // The review of FO2, finding 2: compose on an every-agency grant, without
+  // configureApp, is compose on this agency's calendars.
+  it("lets an every-agency composer with Manage freezes change the flag", async () => {
+    caps = { compose: true, composeUnbound: true, manageFreezes: true, manageFreezesGlobal: true };
+    grants = [{ role: "author", agencyId: "", agencyName: "", allScopes: true, permissions: ["compose", "manageFreezes"] }];
+    CALS[0].canManage = true;
+    open();
+    fireEvent.click((await screen.findAllByRole("button", { name: /^Edit/ }))[0]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(freezeBox().disabled).toBe(false);
+  });
+
+  // The review of FO2, finding 4: a copy is its catalogue calendar's kind.
+  it("disables, with the reason, a catalogue calendar of a kind the reader may not take", async () => {
+    caps = { compose: true };
+    grants = [{ role: "composer", agencyId: "ag-fin", agencyName: "FIN", allScopes: false, permissions: ["compose"] }];
+    CATALOGUE = [
+      { uid: "u-h", name: "holidays", global: false, dayCount: 3 },
+      { uid: "u-f", name: "year-end", global: true, dayCount: 5 },
+    ];
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: /^Add from/ }));
+    await screen.findByText("year-end");
+    const radios = screen.getAllByRole("radio", { name: /holidays|year-end/ }) as HTMLInputElement[];
+    const byName = (n: string) => radios.find((r) => r.closest("label")!.textContent!.includes(n))!;
+    expect(byName("holidays").disabled).toBe(false);
+    expect(byName("year-end").disabled).toBe(true);
+    expect(screen.getByText("Copying a freeze calendar takes Manage freezes on this agency.")).toBeTruthy();
   });
 });

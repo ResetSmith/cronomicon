@@ -85,7 +85,7 @@ export function FreezeNote({
       ) : (
         <div style={{ marginTop: 4, color: c.textSec }}>
           {what[0].toUpperCase() + what.slice(1)} is refused while it holds. Only {whoMayOverride(lacking[0] ?? freezes[0])} may start it
-          during the freeze; otherwise it waits until the freeze is lifted.
+          during the freeze; otherwise it cannot be started until the freeze is lifted.
         </div>
       )}
       {asking && (

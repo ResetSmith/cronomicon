@@ -38,6 +38,7 @@ import { th, td } from "./ui";
 import { useNameDisambiguator } from "../../utils/disambiguate";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { useAgencyOptional } from "../../agency";
 import { AddFromCentralDialog, CentralCopyDialog, CopiesSummary, CopyActions, CopyState } from "./CalendarCatalogue";
 
 // ExpiryBadge (CAL-16) — the only warning surface this feature has, since there
@@ -124,6 +125,8 @@ export function CalendarsTab() {
   // 2.5.3 CA-25 to CA-29: working in Central, this is the catalogue agencies copy
   // from; in an agency, its own calendars and its copies from Central.
   const inCentral = useInCentral();
+  // The agency a copy from Central becomes (the agency in use).
+  const agencyInUse = useAgencyOptional()?.agency;
   const [addingFromCentral, setAddingFromCentral] = useState(false);
   const [centralDialog, setCentralDialog] = useState<{ cal: Calendar; kind: "add" | "push" } | null>(null);
   const [said, setSaid] = useState<string | null>(null);
@@ -131,7 +134,10 @@ export function CalendarsTab() {
   useEffect(() => {
     fetchCapabilities().then((caps) => {
       setCanCompose(caps.compose || !!caps.composeAdmin);
-      setComposeAdmin(!!caps.composeAdmin);
+      // compose on an every-agency grant is compose on every agency's
+      // calendars (the server's CanAgency), configureApp or not: the review of
+      // FO2, finding 2.
+      setComposeAdmin(!!caps.composeAdmin || !!caps.composeUnbound);
       setCanFreeze(!!caps.manageFreezes || !!caps.manageFreezesGlobal);
       setFreezeGlobal(!!caps.manageFreezesGlobal);
     });
@@ -198,6 +204,13 @@ export function CalendarsTab() {
       )}
       {addingFromCentral && (
         <AddFromCentralDialog
+          // 2.5.9 FO-11 (the review of FO2, finding 4): a copy is the kind of
+          // its catalogue calendar, written by that kind's permission here.
+          mayTake={(freeze) =>
+            freeze
+              ? freezesHere(agencyInUse) || "Copying a freeze calendar takes Manage freezes on this agency."
+              : composesHere(agencyInUse) || "Copying a calendar takes compose on this agency."
+          }
           onClose={() => setAddingFromCentral(false)}
           onAdded={() => {
             setAddingFromCentral(false);
@@ -232,7 +245,7 @@ export function CalendarsTab() {
             run reads a calendar here. <strong>Cronomicon ships no holiday dates</strong>: the editor takes a pasted block of{" "}
             <code>YYYY-MM-DD,label</code> lines, or a CSV or .ics file.
           </div>
-          {canCompose && (
+          {(canCompose || canFreeze) && (
             <div style={{ marginTop: 14 }}>
               <Btn small onClick={() => setEditing({ name: "" })}>New calendar</Btn>
             </div>
@@ -264,14 +277,15 @@ export function CalendarsTab() {
               stays an annual task with an owner.
             </p>
           </div>
-          {canCompose && (
+          {(canCompose || canFreeze) && (
             <div style={{ marginTop: 14 }}>
               <Btn small onClick={() => setEditing({ name: "" })}>New calendar</Btn>
             </div>
           )}
-          {!canCompose && (
+          {!canCompose && !canFreeze && (
             <div style={{ marginTop: 14, fontSize: c.fontSm, color: c.textMuted }}>
-              Authoring a calendar requires the <strong>Compose</strong> capability.
+              Authoring a calendar requires <strong>Compose</strong>, or <strong>Manage freezes</strong> for a freeze
+              calendar.
             </div>
           )}
         </div>
@@ -475,6 +489,12 @@ function CalendarEditor({
   const mayCompose = composesHere(kindOwner);
   const mayFreeze = calCanManage ?? freezesHere(kindOwner);
   const kindLocked = !(mayCompose && mayFreeze);
+  // A new calendar is the kind the caller may make on its agency when only one
+  // is open to them there (the review of FO2, finding 1: the flat flag said
+  // "composes somewhere" while the agency in use was a freeze-only one).
+  useEffect(() => {
+    if (!isEdit && kindLocked) setGlobal(mayFreeze && !mayCompose);
+  }, [isEdit, kindLocked, mayFreeze, mayCompose]);
   const kindWhy = !kindLocked
     ? ""
     : mayFreeze

@@ -1637,3 +1637,63 @@ describe("RunDialog — running during a freeze (2.5.9 FO-9)", () => {
     expect(q.queryByTestId("freeze-note")).toBeNull();
   });
 });
+
+// The review of FO2 (finding 7): the neutral branch, a later instant, and a
+// refusal judged on one scope not sticking to another (finding 3).
+describe("RunDialog — a freeze across scopes and instants (2.5.9, the review of FO2)", () => {
+  const INST = { kind: "installation" as const, setAt: "2026-12-01T00:00:00Z", reason: "year-end" };
+  const SCOPES = [{ scope: "Prod" }, { scope: "Dev" }] as unknown as ComponentProps<typeof RunDialog>["scopes"];
+  const renderWithScopes = (job: Job) => {
+    const onRun = vi.fn<OnRun>(async () => ({ ok: true }));
+    const { container } = render(<RunDialog job={job} scopes={SCOPES} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />);
+    const q = within(container);
+    const buttons = () => q.getAllByRole("button");
+    return { q, onRun, runBtn: () => buttons()[buttons().length - 1] as HTMLButtonElement };
+  };
+  const pickScope = (q: ReturnType<typeof within>, value: string) => {
+    if (q.queryAllByRole("combobox").length === 0) fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    const select = q.getAllByRole("combobox").find((s: HTMLElement) => [...(s as HTMLSelectElement).options].some((o) => o.value === "Dev")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value } });
+  };
+
+  it("offers the override in neutral words for a job with no scope", async () => {
+    const job = { ...makeJob([]), scope: undefined } as unknown as Job;
+    detailResponse = { ...job, freezes: [{ ...INST, overridable: false }] };
+    const { q } = renderDialog(job);
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    expect(note.textContent).toMatch(/judged on the scope it runs on/);
+    expect(within(note).getByRole("button", { name: "Run during the freeze…" })).toBeTruthy();
+  });
+
+  it("speaks neutrally on another scope, and a refusal there does not stick to the job's own", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: true }] };
+    const { q, onRun, runBtn } = renderWithScopes(makeJob([]));
+    await vi.waitFor(() => expect(q.getByTestId("freeze-note").textContent).toMatch(/You hold Manage freezes here/));
+    pickScope(q, "Dev");
+    expect(q.getByTestId("freeze-note").textContent).toMatch(/judged on the scope it runs on/);
+    onRun.mockResolvedValueOnce({ ok: false, code: "freeze_override_not_allowed", message: "no", overridable: false, freezes: [{ ...INST, overridable: false }] });
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(q.getByTestId("freeze-note").textContent).toMatch(/Only someone holding Manage freezes/));
+    pickScope(q, "Prod");
+    expect(q.getByTestId("freeze-note").textContent).toMatch(/You hold Manage freezes here/);
+  });
+
+  it("drops a held reason when a later instant is picked", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: true }] };
+    const { q, runBtn, onRun } = renderDialog(makeJob([]));
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
+    fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
+    fireEvent.click(q.getByRole("button", { name: /Timing/ }));
+    fireEvent.click(q.getByRole("radio", { name: "At a specific time" }));
+    expect(q.queryByTestId("freeze-note")).toBeNull();
+    fireEvent.click(q.getByRole("radio", { name: /Now/ }));
+    expect(q.getByTestId("freeze-note").textContent).not.toMatch(/will start during the freeze/);
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    expect(onRun.mock.calls[0][5]?.freezeOverride).toBeUndefined();
+  });
+});
