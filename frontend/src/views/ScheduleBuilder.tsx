@@ -74,6 +74,10 @@ export function ScheduleBuilder() {
 
   // Edit mode: load the existing cronomicon schedule into the form.
   useEffect(() => {
+    // A change of address (back/forward between two builder links) must not
+    // leave the last schedule's notice or error over the next one's form.
+    setGitSource(null);
+    setLoadErr(null);
     if (!editName) return;
     let cancelled = false;
     (async () => {
@@ -190,7 +194,6 @@ export function ScheduleBuilder() {
     return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   }
 
-
   return (
     // Centered, carded form column (VC.12) — matches the Settings container
     // language instead of a hard-left column against bare page background.
@@ -211,12 +214,12 @@ export function ScheduleBuilder() {
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>
-            Editing the <strong>cronomicon-source</strong> schedule <span style={{ fontFamily: c.mono }}>{editName}</span>.
+            Editing the <strong>in-app</strong> schedule <span style={{ fontFamily: c.mono }}>{editName}</span>.
             Saving propagates the new cron to every job and workflow that references it.
           </>
         ) : (
           <>
-            Author an <strong>cronomicon-source</strong> schedule: a reusable named cron that jobs and workflows
+            Author an <strong>in-app</strong> schedule: a reusable named cron that jobs and workflows
             can bind via <em>scheduleRefs</em> — no Git round-trip.
           </>
         )}

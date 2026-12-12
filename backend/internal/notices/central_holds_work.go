@@ -56,11 +56,11 @@ var centralHeld = []struct {
 	{"job", "jobs built in the app", `SELECT name || CASE WHEN deleted_at IS NOT NULL THEN ' (in the recycle bin)' ELSE '' END FROM jobs WHERE source <> 'git' AND owner_agency = 'global' ORDER BY name`,
 		"A job's name is the installation's, and this one keeps it here and in the recycle bin: note its settings, delete it " +
 			"here (one marked in the recycle bin already is) and then for good (Settings → Recycle Bin → Delete forever), then make it again in the agency whose work it is " +
-			"(Jobs, working in that agency) or publish it into that agency's repository. Jobs built in the app are not moved."},
+			"(Jobs, working in that agency) or write it as a file of that agency's repository. Jobs built in the app are not moved."},
 	{"workflow", "workflows built in the app", `SELECT name || CASE WHEN deleted_at IS NOT NULL THEN ' (in the recycle bin)' ELSE '' END FROM workflows WHERE source <> 'git' AND owner_agency = 'global' ORDER BY name`,
 		"A workflow's name is the installation's, and this one keeps it here and in the recycle bin: note its steps, delete " +
-			"it here (one marked in the recycle bin already is) and then for good (Settings → Recycle Bin → Delete forever), then make it again in its agency or publish " +
-			"it into that agency's repository."},
+			"it here (one marked in the recycle bin already is) and then for good (Settings → Recycle Bin → Delete forever), then make it again in its agency or write " +
+			"it as a file of that agency's repository."},
 	{"schedule", "schedules built in the app", `SELECT name FROM schedules WHERE source <> 'git' AND owner_agency = 'global' AND deleted_at IS NULL ORDER BY name`,
 		"Make each again in the agency whose definitions use it, then delete it here."},
 	{"scope", "scopes built in the app", `SELECT name FROM scopes WHERE source <> 'git' AND owner_agency = 'global' ORDER BY name`,

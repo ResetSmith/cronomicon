@@ -20,10 +20,12 @@ let composeAdminOn = false;
 let deleteStatus = 200;
 const deletes: { path: string; jobId: unknown }[] = [];
 
+const GIT_JOB = { id: 2, name: "git-job", type: "bash", scope: "Prod", source: "git", status: "success" };
+const GIT_JOB_ROW = { ...GIT_JOB, sourcePath: "jobs/git-job.yaml" };
 const JOBS = {
   items: [
     { id: 1, name: "cronomicon-job", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
-    { id: 2, name: "git-job", type: "bash", scope: "Prod", source: "git", status: "success" },
+    GIT_JOB_ROW,
   ],
   totalItems: 2,
   totalPages: 1,
@@ -39,7 +41,7 @@ const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
 // The agency in use and the person's access (2.5.0 C11): none unless a test
 // sets them, which keeps every older test as it was.
 const { inUse, myAccess } = vi.hoisted(() => ({
-  inUse: { current: null as null | { agency: string; agencyName: string } },
+  inUse: { current: null as null | { agency: string; agencyName: string; nameOf?: (id: string) => string } },
   myAccess: { current: null as unknown },
 }));
 vi.mock("../agency", async (importOriginal) => {
@@ -56,13 +58,16 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     api: {
-      GET: vi.fn(async (path: string) => {
+      GET: vi.fn(async (path: string, opts?: { params?: { path?: { jobId?: number } } }) => {
         if (path === "/jobs") {
           await laterTick();
           return { data: JOBS };
         }
         // JobDetail's own re-fetch: undefined ⇒ it falls back to the list row.
-        if (path === "/jobs/{jobId}") return { data: undefined };
+        // The Git job's detail is the server's shape (DS5): the list row has
+        // no ownerAgency, the detail has it and the file.
+        if (path === "/jobs/{jobId}")
+          return { data: opts?.params?.path?.jobId === 2 ? { ...GIT_JOB, sourcePath: "jobs/git-job.yaml", ownerAgency: "ag-ops" } : undefined };
         if (path === "/runs") return { data: { items: [] } };
         if (path === "/job-reference-bindings/{jobId}") return { data: { bindings: [] } };
         return { data: [] };
@@ -269,7 +274,7 @@ describe("Jobs — expanded-row Delete", () => {
     fireEvent.click(q.getByRole("button", { name: "Delete Job" }));
 
     await waitFor(() =>
-      expect(q.getByText(/Only cronomicon-source jobs can be deleted in-app\./)).toBeTruthy(),
+      expect(q.getByText(/Only a job built in the app is deleted here: one managed in Git is deleted from its repository\./)).toBeTruthy(),
     );
     // The server's raw message must not be what the operator reads instead.
     expect(q.queryByText(/job is git-managed/)).toBeNull();
@@ -316,6 +321,24 @@ describe("Jobs — download a Git-owned job's files", () => {
     expandRow(q, "cronomicon-job");
     await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
     expect(download(q)).toBeNull();
+  });
+
+  // 2.6.0 DS5: the panel says where a Git-owned job is changed, once the
+  // detail (which alone carries its agency) is read; a job built in the app
+  // says nothing of the kind.
+  it("says a Git job is managed in Git, naming its file and its agency's repository", async () => {
+    inUse.current = { agency: "ag-ops", agencyName: "Operations", nameOf: (id) => (id === "ag-ops" ? "Operations" : id) };
+    const q = await renderJobs();
+    await capsLanded();
+    expandRow(q, "git-job");
+    const note = await waitFor(() => q.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
+    expect(note.textContent).toBe(
+      "This job is managed in Git: read-only here. Change jobs/git-job.yaml in Operations's repository; the next sync brings the change in.",
+    );
+    expandRow(q, "git-job");
+    expandRow(q, "cronomicon-job");
+    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    expect(q.queryAllByRole("note").filter((n) => /managed in Git/.test(n.textContent ?? ""))).toHaveLength(0);
   });
 
   it("offers no Publish link any more", async () => {

@@ -128,7 +128,7 @@ describe("JobComposer — ?cloneFrom= (clone into create mode)", () => {
     });
     // The original row must be untouched.
     expect(puts.filter((p) => p.path === "/jobs/{jobId}")).toHaveLength(0);
-    await waitFor(() => expect(q.getByText(/created \(cronomicon-source\)/)).toBeTruthy());
+    await waitFor(() => expect(q.getByText(/created \(built in the app\)/)).toBeTruthy());
   });
 
   it("carries the source job's SSH-key bindings onto the NEW job's id", async () => {

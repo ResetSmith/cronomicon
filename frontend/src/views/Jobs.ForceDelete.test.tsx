@@ -140,7 +140,7 @@ describe("Jobs — deleting a job reactions watch (RX-24)", () => {
     await openDeleteDialog(q);
     fireEvent.click(q.getByRole("button", { name: "Delete Job" }));
 
-    await waitFor(() => expect(q.getByText(/Only cronomicon-source jobs can be deleted in-app/)).toBeTruthy());
+    await waitFor(() => expect(q.getByText(/Only a job built in the app is deleted here/)).toBeTruthy());
     expect(q.queryByRole("button", { name: "Delete anyway" })).toBeNull();
     expect(deletes).toHaveLength(1); // no retry against a refusal that cannot lift
   });

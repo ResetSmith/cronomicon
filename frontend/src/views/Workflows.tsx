@@ -461,7 +461,7 @@ export function Workflows() {
       setDelBlock(null);
       const msg =
         response.status === 409
-          ? "Only cronomicon-source workflows can be deleted in-app."
+          ? "Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository."
           : (err as { message?: string } | undefined)?.message ?? `Delete failed (${response.status}).`;
       setActionError(`Delete failed for ${wf.name}: ${msg}`);
       return;

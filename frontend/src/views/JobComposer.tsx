@@ -346,6 +346,10 @@ export function JobComposer() {
   // empty so the carried-over SSH keys count as dirty and are written to the NEW
   // job after the POST.
   useEffect(() => {
+    // As the schedule builder: a new address starts without the last job's
+    // managed-in-Git notice or load error.
+    setGitSource(null);
+    setLoadErr(null);
     if (!loadId) return;
     let cancelled = false;
     (async () => {
@@ -650,7 +654,7 @@ export function JobComposer() {
       setDelErr(
         errMessage(error) ||
           (response.status === 409
-            ? "Only cronomicon-source jobs can be deleted in-app."
+            ? "Only a job built in the app is deleted here: one managed in Git is deleted from its repository."
             : `Delete failed (${response.status}).`),
       );
       setPendingDelete(false);
@@ -819,7 +823,7 @@ export function JobComposer() {
       }
     }
     setBusy(false);
-    setOkMsg(`Job "${name.trim()}" ${isEdit ? "updated" : "created"} (cronomicon-source).`);
+    setOkMsg(`Job "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
     // Keep the form populated after an edit; only reset on create.
     if (isEdit) return;
     setName("");
@@ -842,7 +846,8 @@ export function JobComposer() {
   // and a reader without Compose is better told where the file is.
   if (gitSource) {
     return (
-      <ManagedInGit kind="job" sourcePath={gitSource.path} agencyId={gitSource.agency} editor />
+      // A clone is a copy, not an edit: say what is refused (review of DS5).
+      <ManagedInGit kind="job" sourcePath={gitSource.path} agencyId={gitSource.agency} editor={cloneId ? "copied" : true} />
     );
   }
 
@@ -858,7 +863,6 @@ export function JobComposer() {
   if (loadErr) {
     return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   }
-
 
   return (
     // Centered, carded form column (VC.12) — matches the Settings container
@@ -882,19 +886,19 @@ export function JobComposer() {
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>
-            Editing the <strong>cronomicon-source</strong> job <span style={{ fontFamily: c.mono }}>{name}</span>.
+            Editing the <strong>in-app</strong> job <span style={{ fontFamily: c.mono }}>{name}</span>.
             Saving rebinds its script, schedules, scope, and execution options. It runs through the same
             engine as a Git job — only its origin differs.
           </>
         ) : cloneId ? (
           <>
-            Cloning an existing job into a <strong>new cronomicon-source</strong> job: every setting is
+            Cloning an existing job into a <strong>new in-app</strong> job: every setting is
             prefilled from the original — adjust what differs (starting with the name) and create it.
             The original job is not touched.
           </>
         ) : (
           <>
-            Compose an <strong>cronomicon-source</strong> job: bind a Git script to schedules, a scope, and
+            Compose an <strong>in-app</strong> job: bind a Git script to schedules, a scope, and
             execution options. It runs through the same engine as a Git job — only its origin differs.
           </>
         )}
@@ -916,7 +920,7 @@ export function JobComposer() {
         <ScriptPicker value={scriptRef} onChange={setScriptRef} onResolved={setSelectedScript} onMissing={setScriptMissing} style={input()} />
         {/* JC-P9 — cross-link to the (Git-only) Scripts catalog + surface lint warnings. */}
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
-          Scripts are Git-defined (read-only).{" "}
+          Scripts live in Git (read-only here).{" "}
           <button type="button" onClick={() => navigate("/scripts")} style={linkBtn()}>
             Browse the Scripts catalog →
           </button>

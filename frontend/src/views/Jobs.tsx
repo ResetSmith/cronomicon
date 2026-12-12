@@ -553,7 +553,7 @@ export function Jobs() {
       setDelBlock(null);
       const msg =
         response.status === 409
-          ? "Only cronomicon-source jobs can be deleted in-app."
+          ? "Only a job built in the app is deleted here: one managed in Git is deleted from its repository."
           : (err as { message?: string } | undefined)?.message ?? `Delete failed (${response.status}).`;
       setActionError(`Delete failed for ${job.name}: ${msg}`);
       return;
@@ -1083,7 +1083,7 @@ export function Jobs() {
 // stay in sync); onTagsSaved propagates an edit back up for the optimistic table
 // update. Tags are operator-owned and SQLite-only (tags-support.md D6).
 function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit, resolveAnnotation, onSaveAnnotation, annotationErr }: { jobId?: number; fallback: Job; tags: string[]; onSaveTags: (tags: string[]) => void; tagErr?: string; actions?: React.ReactNode; canEdit?: boolean; resolveAnnotation?: (base: Annotation) => Annotation; onSaveAnnotation?: (next: Annotation) => void; annotationErr?: string }) {
-  const { data } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
+  const { data, error: detailErr } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
   const j = data ?? fallback;
   const name = j.name ?? fallback.name ?? "";
   // SB — which runners this job's scope is bound to. The job says nothing about
@@ -1211,8 +1211,11 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
 
       {/* 2.6.0 DS5 — a Git-owned job says where it is changed, which is why
           the strip above offers no Edit (DS-2: one owner per definition). */}
-      {j.source === "git" && (
-        <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(j as { ownerAgency?: string }).ownerAgency} />
+      {/* The list row carries no ownerAgency (the detail does), so the
+          notice waits for the detail rather than change its words when it
+          arrives; a failed detail read leaves the words without the agency. */}
+      {j.source === "git" && (data || detailErr) && (
+        <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
       )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity

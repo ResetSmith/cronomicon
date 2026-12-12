@@ -144,6 +144,15 @@ function JobInspector({ node, tree, set }: { node: CanvasNode; tree: CanvasNode[
           <option value="cronomicon">built in the app</option>
         </select>
       </Row>
+      {/* The hint is visible, not only a tooltip (review of DS5): a keyboard
+          or touch user never sees a title. Shown once a kind is set. */}
+      {node.jobSource && (
+        <div style={{ fontSize: c.fontXs, color: c.textMuted, lineHeight: 1.5 }}>
+          {node.jobUid
+            ? "This step names its job by identity: it runs that job whatever this says."
+            : `Only a job ${node.jobSource === "git" ? "managed in Git" : "built in the app"} of this name answers this step; otherwise it fails.`}
+        </div>
+      )}
       <Row label="Retries">
         <input type="number" min={0} value={node.retries ?? ""} onChange={(e) => set({ retries: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} style={inpNum()} />
       </Row>

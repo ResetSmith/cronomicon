@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
@@ -230,11 +229,6 @@ export function SchedulePushesTab() {
                     colSpan={cols.visible.length}
                     title="No schedule pushes yet"
                     hint="Cronomicon no longer writes to a repository (2.6.0): this list keeps the pushes made before."
-                    action={
-                      <Link to="/schedules" style={{ textDecoration: "none" }}>
-                        <Btn small>Go to Schedules</Btn>
-                      </Link>
-                    }
                   />
                 ) : (
                   <EmptyRow

@@ -520,7 +520,7 @@ export function WorkflowEditor() {
       if (isEdit && isRepairRequired(error)) {
         askRepair(body, async () => {
           await persistReactions();
-          setOkMsg(`Workflow "${name.trim()}" updated (cronomicon-source).`);
+          setOkMsg(`Workflow "${name.trim()}" updated (built in the app).`);
         });
         return;
       }
@@ -528,7 +528,7 @@ export function WorkflowEditor() {
       return;
     }
     await persistReactions();
-    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (cronomicon-source).`);
+    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
     if (isEdit) return;
     setName("");
     setDescription("");
@@ -552,7 +552,7 @@ export function WorkflowEditor() {
         setDelErr(null);
         return; // stay in the confirm row, now offering the forced delete
       }
-      setDelErr(errMessage(error) || (response.status === 409 ? "Only cronomicon-source workflows can be deleted in-app." : `Delete failed (${response.status}).`));
+      setDelErr(errMessage(error) || (response.status === 409 ? "Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository." : `Delete failed (${response.status}).`));
       setPendingDelete(false);
       setDelBlock(null);
       return;
@@ -621,7 +621,7 @@ export function WorkflowEditor() {
       if (isEdit && isRepairRequired(error)) {
         askRepair(body, async () => {
           await persistReactions();
-          setOkMsg(`Workflow "${name.trim()}" updated (cronomicon-source).`);
+          setOkMsg(`Workflow "${name.trim()}" updated (built in the app).`);
           setCanvasDirty(false);
         });
         return;
@@ -630,7 +630,7 @@ export function WorkflowEditor() {
       return;
     }
     await persistReactions();
-    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (cronomicon-source).`);
+    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
     setCanvasDirty(false);
     if (!isEdit) {
       setName("");
@@ -687,9 +687,9 @@ export function WorkflowEditor() {
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ color: c.textSec, fontSize: c.fontSm, maxWidth: 760 }}>
           {isEdit ? (
-            <>Editing the <strong>cronomicon-source</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span> in the <strong>graph editor</strong>.</>
+            <>Editing the <strong>in-app</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span> in the <strong>graph editor</strong>.</>
           ) : (
-            <>Composing a new <strong>cronomicon-source</strong> workflow in the <strong>graph editor</strong>.</>
+            <>Composing a new <strong>in-app</strong> workflow in the <strong>graph editor</strong>.</>
           )}{" "}
           The canvas authors the full structure — jobs, parallel groups, and nested branch arms.
           {canvasDirty && <span style={{ color: c.warning, marginLeft: 6, fontWeight: 600 }}>• unsaved changes</span>}
@@ -784,11 +784,11 @@ export function WorkflowEditor() {
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>
-            Editing the <strong>cronomicon-source</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span>.
+            Editing the <strong>in-app</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span>.
             Steps can be jobs, parallel groups, or a branch; it runs through the same engine as a Git workflow.
           </>
         ) : (
-          <>Compose an <strong>cronomicon-source</strong> workflow: a chain of job, parallel, and branch steps, optionally scheduled.</>
+          <>Compose an <strong>in-app</strong> workflow: a chain of job, parallel, and branch steps, optionally scheduled.</>
         )}
       </div>
 

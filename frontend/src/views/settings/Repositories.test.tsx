@@ -79,7 +79,7 @@ describe("Settings → Repositories", () => {
     // The row as `git_sync_problems` holds it (gitlab/sync.go, heldByApp).
     problems = [{
       path: "jobs/nightly.yaml", kind: "job", severity: "error",
-      message: 'the job name "nightly" is held by a job built in the app, so this file was not synced. Change the name in this file, or rename or delete the app\'s job (a deleted one holds its name until it is purged from the recycle bin)',
+      message: 'the job name "nightly" is held by a job built in the app, so this file was not synced. Change the name in this file, or rename or delete the app\'s job (one in the recycle bin holds its name until it is purged, or restored and renamed)',
       firstSeen: "2026-12-12T08:00:00Z",
     }];
     render(<RepositoriesSection isGlobal={false} />);

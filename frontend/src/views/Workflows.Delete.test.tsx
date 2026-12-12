@@ -16,7 +16,7 @@ const deletes: { path: string; workflowId: unknown }[] = [];
 
 const WORKFLOWS = [
   { id: 1, name: "cronomicon-wf", source: "cronomicon", status: "success", steps: [] },
-  { id: 2, name: "git-wf", source: "git", status: "success", steps: [] },
+  { id: 2, name: "git-wf", source: "git", status: "success", steps: [] } as Record<string, unknown>,
 ];
 
 // The list fetch resolves a macrotask late while fetchCapabilities resolves on a
@@ -28,7 +28,7 @@ const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
 // The agency in use and the person's access (2.5.0 C11): none unless a test
 // sets them.
 const { inUse, myAccess } = vi.hoisted(() => ({
-  inUse: { current: null as null | { agency: string; agencyName: string } },
+  inUse: { current: null as null | { agency: string; agencyName: string; nameOf?: (id: string) => string } },
   myAccess: { current: null as unknown },
 }));
 vi.mock("../agency", async (importOriginal) => {
@@ -145,6 +145,30 @@ describe("Workflows — expanded-row Delete", () => {
     expect(q.queryByRole("button", { name: "Download files" })).toBeNull();
   });
 
+  // 2.6.0 DS5: the panel says where a Git-owned workflow is changed (the
+  // list row carries its file and agency); one built in the app does not.
+  it("says a Git workflow is managed in Git, naming its file and its agency's repository", async () => {
+    inUse.current = { agency: "ag-ops", agencyName: "Operations", nameOf: (id) => (id === "ag-ops" ? "Operations" : id) };
+    // The list row as the server sends it: its file and its agency. The tree
+    // shows a Git workflow under its file's name.
+    Object.assign(WORKFLOWS[1], { sourcePath: "workflows/git-wf.yaml", ownerAgency: "ag-ops" });
+    try {
+      const q = await renderWorkflows();
+      expandRow(q, "git-wf.yaml");
+      const note = await waitFor(() => q.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
+      expect(note.textContent).toBe(
+        "This workflow is managed in Git: read-only here. Change workflows/git-wf.yaml in Operations's repository; the next sync brings the change in.",
+      );
+      expandRow(q, "git-wf.yaml");
+      expandRow(q, "cronomicon-wf");
+      await waitFor(() => expect(panelOpen(q)).toBeTruthy());
+      expect(q.queryAllByRole("note").filter((n) => /managed in Git/.test(n.textContent ?? ""))).toHaveLength(0);
+    } finally {
+      delete WORKFLOWS[1].sourcePath;
+      delete WORKFLOWS[1].ownerAgency;
+    }
+  });
+
   it("hides Delete when the compose capability is off", async () => {
     composeOn = false;
     const q = await renderWorkflows();
@@ -222,7 +246,7 @@ describe("Workflows — expanded-row Delete", () => {
     fireEvent.click(q.getByRole("button", { name: "Delete Workflow" }));
 
     await waitFor(() =>
-      expect(q.getByText(/Only cronomicon-source workflows can be deleted in-app\./)).toBeTruthy(),
+      expect(q.getByText(/Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository\./)).toBeTruthy(),
     );
     expect(q.queryByText(/workflow is git-managed/)).toBeNull();
     expect(q.queryByText('Workflow "cronomicon-wf" deleted.')).toBeNull();

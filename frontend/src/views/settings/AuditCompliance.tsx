@@ -59,7 +59,7 @@ const RETENTION_FIELDS: { k: keyof RetentionDays; label: string; hint: string }[
   {
     k: "definitionRevisions",
     label: "Definition History",
-    hint: "How long the snapshot history of in-app definitions is kept. Git-source definitions are unaffected — their history is Git's.",
+    hint: "How long the snapshot history of in-app definitions is kept. Definitions managed in Git are unaffected — their history is Git's.",
   },
   {
     k: "runnerPlacementHistory",

@@ -27,6 +27,7 @@ import { c } from "../../theme";
 import { Btn } from "../../components/ui";
 import type { components } from "../../api/schema";
 import { input, label } from "./ui";
+import { ManagedInGit } from "../../components/ManagedInGit";
 
 export type ReactionDraft = components["schemas"]["ReactionInput"];
 type ServerReaction = components["schemas"]["Reaction"];
@@ -166,6 +167,7 @@ export function ReactionsEditor({
   ownerKind,
   ownerName,
   ownerSource,
+  ownerAgency,
   disabled: disabledProp,
   disabledReason,
   loadError,
@@ -175,6 +177,8 @@ export function ReactionsEditor({
   ownerKind: "job" | "workflow";
   ownerName: string;
   ownerSource?: string;
+  /** The owner definition's agency, for the managed-in-Git notice's words. */
+  ownerAgency?: string;
   disabled?: boolean;
   /** GC (v2.2.2) — why this caller may not author reactions at all. A reaction
    *  makes one definition run when ANOTHER finishes, so it crosses agencies by
@@ -205,10 +209,9 @@ export function ReactionsEditor({
   // than only refusing, is the difference between a dead end and a redirect.
   if (ownerSource === "git") {
     return (
-      <div role="note" style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6 }}>
-        This {ownerKind} is <strong>managed in Git</strong>, and so are its reactions: they are the{" "}
-        <code>spec.reactions</code> list in its file, changed in its agency's repository.
-      </div>
+      <ManagedInGit kind={ownerKind} agencyId={ownerAgency}>
+        So are its reactions: they are the <code>spec.reactions</code> list in its file.
+      </ManagedInGit>
     );
   }
 

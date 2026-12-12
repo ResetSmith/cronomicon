@@ -679,7 +679,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	heldByApp := func(kind, file, name string) {
 		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
 			"the %s name %q is held by a %s built in the app, so this file was not synced. Change the name in this file, "+
-				"or rename or delete the app's %s (a deleted one holds its name until it is purged from the recycle bin)",
+				"or rename or delete the app's %s (one in the recycle bin holds its name until it is purged, or restored and renamed)",
 			kind, name, kind, kind)})
 	}
 	heldScheds := map[string]bool{}
