@@ -24,7 +24,9 @@ import (
 // The compose routes say whose the workflow is on the request's context, and
 // the step lookups below read it: the stored owner on an edit or a delete, and
 // on a create or a dry run the agency the request works in (else the agency it
-// names). With none, the lookup is across agencies, as it was.
+// names). With none, the lookup is across agencies for a global administrator,
+// as it was, and among the agencies the caller composes on for anyone else
+// (composeReachOf; 2.6.0, question 283).
 
 type composeAgencyKey struct{}
 
@@ -54,6 +56,111 @@ func storedGraphOf(ctx context.Context) bool {
 	return stored
 }
 
+// composeReach is where a name of the graph being SAVED is looked for
+// (2.6.0, question 283, the owner's answer (a)): a name-only step is its
+// workflow's own agency's job or workflow, or it is unknown. Until then the
+// lookup went on to any agency's definition of the name, so that "a step on a
+// job of another agency is refused by the scope it is on, not answered
+// unknown" (2.5.0 C11): FIN's composer naming a job only TAX holds was
+// answered 403 "compose is required on scope tax-hosts", which says that
+// another agency holds the name and names its scope, where a name nobody
+// holds is answered "unknown job". The engine runs nothing for such a step.
+//
+// A global administrator keeps the lookup across agencies: a repair names
+// another agency's jobs by name, and the save's owner follows from them
+// (workflowSaveOwner). A caller with no home (a composer of several agencies
+// who sends no agency and names no owner) is read among the agencies they
+// hold compose on, and nowhere else. A step that names a definition BY
+// IDENTITY is not asked this: it keeps the refusals it had.
+type composeReach struct {
+	everywhere bool     // a global administrator
+	agencies   []string // else: the home, or with none the caller's own
+}
+
+// composeReachOf reads the reach of the request behind ctx. No identity on
+// the context is nobody's reach: nothing is found by name.
+func composeReachOf(ctx context.Context) composeReach {
+	id, ok := auth.IdentityFrom(ctx)
+	if ok && id.GlobalAdmin(auth.PermCompose) {
+		return composeReach{everywhere: true}
+	}
+	if home := composeAgencyOf(ctx); home != "" {
+		return composeReach{agencies: []string{home}}
+	}
+	if !ok {
+		return composeReach{}
+	}
+	return composeReach{agencies: id.AgenciesFor(auth.PermCompose)}
+}
+
+// incomingHome is the engine's home for the walk of a graph being saved: the
+// workflow's agency for anyone but a global administrator, whose walk stays
+// across agencies ("").
+func incomingHome(ctx context.Context) string {
+	if composeReachOf(ctx).everywhere {
+		return ""
+	}
+	if home := composeAgencyOf(ctx); home != "" {
+		return workflow.AgencyHome(home)
+	}
+	return ""
+}
+
+// incomingWalk is the graph and the home for the engine's walk of a graph
+// being saved (its sub-workflows' jobs: authorization, and whose the workflow
+// becomes). The engine walks with ONE home or across agencies. A caller with
+// no home who is not a global administrator has neither, and a walk across
+// agencies would let another agency's workflow of a name answer for a step
+// by name. Their sub-workflow steps by name are walked as the save will pin
+// them (childToPin: the one workflow of the name among those they compose
+// in), and one it would not pin is left out, since the save refuses it.
+func (s *Server) incomingWalk(ctx context.Context, steps []workflow.Step) ([]workflow.Step, string) {
+	if composeReachOf(ctx).everywhere || composeAgencyOf(ctx) != "" {
+		return steps, incomingHome(ctx)
+	}
+	id, _ := auth.IdentityFrom(ctx)
+	return s.asPinned(ctx, steps, id), ""
+}
+
+// asPinned is the graph with each sub-workflow step by name pinned as
+// childToPin would pin it for the caller, or left out.
+func (s *Server) asPinned(ctx context.Context, steps []workflow.Step, id auth.Identity) []workflow.Step {
+	out := make([]workflow.Step, 0, len(steps))
+	for _, st := range steps {
+		if name := strings.TrimSpace(st.Workflow); name != "" && strings.TrimSpace(st.WorkflowUID) == "" {
+			uid, _, err := s.childToPin(ctx, st.Name, name, "", id)
+			if err != nil || uid == "" {
+				continue
+			}
+			st.WorkflowUID = uid
+		}
+		st.Jobs = s.asPinned(ctx, st.Jobs, id)
+		st.Steps = s.asPinned(ctx, st.Steps, id)
+		for _, arm := range []**workflow.Branch{&st.Pass, &st.Fail} {
+			if *arm != nil {
+				b := **arm
+				b.Steps = s.asPinned(ctx, b.Steps, id)
+				*arm = &b
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// agencyPlaceholders is "?, ?, …" and the arguments for an IN over agencies;
+// with none it is a list that matches nothing.
+func agencyPlaceholders(agencies []string) (string, []any) {
+	if len(agencies) == 0 {
+		return "NULL", nil
+	}
+	args := make([]any, len(agencies))
+	for i, a := range agencies {
+		args[i] = a
+	}
+	return strings.TrimSuffix(strings.Repeat("?, ", len(agencies)), ", "), args
+}
+
 // creationComposeAgency is a new workflow's agency: the one the request works
 // in, else the one it names, else the caller's one agency to compose in (as
 // workflowSaveOwner decides a new workflow's owner); "" for anyone else (a
@@ -78,20 +185,20 @@ func creationComposeAgency(r *http.Request, named string) string {
 // owner cannot be read is Global's). A name-only step is that agency's job of
 // the name when it has one, as the engine runs it.
 //
-// When it has none, what is asked depends on the graph. Of a graph being
-// SAVED the lookup goes on, as before, to any agency's job of the name: the
-// incoming graph's jobs say whose the workflow becomes (workflowSaveOwner; a
-// global administrator's repair names another agency's jobs), and a step on
-// a job of another agency is refused by the scope it is on, not answered
-// "unknown". Of a graph that is STORED (asStoredGraph: the one an edit
-// replaces, the one a delete removes) it stops there: the engine runs nothing
-// for such a step, so there is nothing of it to hold authority over (2.6.0,
-// the review of DS3a). Until then the stored graph was read across agencies
-// too, and asked the caller for compose on the other agency's scope. That was
-// out of an ordinary composer's reach while another agency's job of a name a
-// step names was refused (the check DS3a corrected); once it is not, FIN's
-// administrator could neither edit nor delete FIN's own workflow whose step
-// names, by name, a job TAX made later, and the 403 named TAX's scope.
+// When it has none, the step has no job: the engine runs nothing for it, so
+// it is "unknown" to the save (composeReach, question 283) and there is
+// nothing of it to hold authority over in a graph that is STORED
+// (asStoredGraph: the one an edit replaces, the one a delete removes; 2.6.0,
+// the review of DS3a). Until 2.6.0 both went on to any agency's job of the
+// name. For the stored graph that was out of an ordinary composer's reach
+// while another agency's job of a name a step names was refused (the check
+// DS3a corrected); once it is not, FIN's administrator could neither edit nor
+// delete FIN's own workflow whose step names, by name, a job TAX made later,
+// and the 403 named TAX's scope.
+//
+// Two callers go on. A global administrator saving a graph: across agencies,
+// as before (a repair). A caller with no home: among the agencies they hold
+// compose on.
 func (s *Server) stepJobRow(ctx context.Context, ref workflow.StepRef) (scope sql.NullString, agency string, ok bool) {
 	read := func(where string, args ...any) bool {
 		var a sql.NullString
@@ -131,10 +238,21 @@ func (s *Server) stepJobRow(ctx context.Context, ref workflow.StepRef) (scope sq
 			return sql.NullString{}, "", false
 		}
 	}
+	reach := composeReachOf(ctx)
+	if !reach.everywhere && composeAgencyOf(ctx) != "" {
+		return sql.NullString{}, "", false // not its agency's: unknown (question 283)
+	}
 	// Across agencies, where two may hold the name, one in each source: the
 	// order stays, as a choice between agencies (SourceOrderAcrossAgencies).
+	// Every agency for a global administrator; the caller's own for a caller
+	// with no home.
+	within, withinArgs := "", []any(nil)
+	if !reach.everywhere {
+		list, args := agencyPlaceholders(reach.agencies)
+		within, withinArgs = ` AND `+agencyid.JobOwnerSQL("j")+` IN (`+list+`)`, args
+	}
 	for _, src := range workflow.SourceOrderAcrossAgencies(ref.Source, "cronomicon") {
-		if ok = read(`j.name = ? AND j.source = ?`, ref.Name, src); ok {
+		if ok = read(`j.name = ? AND j.source = ?`+within, append([]any{ref.Name, src}, withinArgs...)...); ok {
 			return scope, agency, true
 		}
 	}

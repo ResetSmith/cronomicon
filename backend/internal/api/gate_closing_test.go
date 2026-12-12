@@ -691,8 +691,8 @@ func seedWorkflowPair(t *testing.T, pool *sql.DB) (parentRowID string) {
 	// The steps pin their jobs by uid, as the editor saves them (R2F-2): since
 	// 2.5.0 C11 a name-only step of a workflow built in the app is looked up in
 	// its own agency only (defect 79), and these jobs are another agency's.
-	exec(`INSERT INTO workflows (name, source, steps, enabled, created_at)
-	      VALUES ('tax-child','cronomicon',json_array(json_object('type','job','name','tax-job','jobUid',(SELECT uid FROM jobs WHERE name = 'tax-job'))),1,'2026-01-01T00:00:00Z')`)
+	exec(`INSERT INTO workflows (uid, name, source, steps, enabled, created_at)
+	      VALUES ('wf-tax-child','tax-child','cronomicon',json_array(json_object('type','job','name','tax-job','jobUid',(SELECT uid FROM jobs WHERE name = 'tax-job'))),1,'2026-01-01T00:00:00Z')`)
 	exec(`INSERT INTO workflows (name, source, steps, enabled, created_at)
 	      VALUES ('parent','cronomicon','[{"type":"workflow","name":"go","workflow":"tax-child"}]',1,'2026-01-01T00:00:00Z')`)
 	return rowID(t, pool, `SELECT rowid FROM workflows WHERE name='parent'`)
@@ -716,11 +716,22 @@ func TestGC_WorkflowAuthorizationFollowsSubWorkflows(t *testing.T) {
 		t.Errorf("a refused trigger started %d workflow run(s)", n)
 	}
 
-	// Compose: FIN may not author a workflow that reaches TAX's job through a child.
+	// Compose: FIN may not author a workflow that reaches TAX's job through a
+	// child. The step names the child by its identity; by its name alone a
+	// workflow FIN does not hold is unknown, in the words a name nobody holds
+	// gets (2.6.0, question 283: it was 403 naming TAX's scope).
 	rec := gateReq(t, h, http.MethodPost, "/api/v1/workflows", gFinAdmin,
-		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"tax-child"}]}`)
+		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"tax-child","workflowUid":"wf-tax-child"}]}`)
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("fin admin composing a workflow around TAX's sub-workflow = %d, want 403 (%s)", rec.Code, rec.Body)
+	}
+	byName := gateReq(t, h, http.MethodPost, "/api/v1/workflows", gFinAdmin,
+		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"tax-child"}]}`)
+	nobody := gateReq(t, h, http.MethodPost, "/api/v1/workflows", gFinAdmin,
+		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"nobody-holds-this"}]}`)
+	if want := strings.ReplaceAll(nobody.Body.String(), "nobody-holds-this", "tax-child"); byName.Code != http.StatusUnprocessableEntity ||
+		nobody.Code != http.StatusUnprocessableEntity || byName.Body.String() != want {
+		t.Errorf("fin admin naming TAX's sub-workflow by name = %d %s; want what a name nobody holds gets, %d %s", byName.Code, byName.Body, nobody.Code, want)
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM workflows WHERE name='fin-wrapper'`); n != 0 {
 		t.Error("a refused workflow was saved")

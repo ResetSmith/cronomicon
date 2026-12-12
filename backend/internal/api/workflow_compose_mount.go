@@ -406,7 +406,23 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 	// graph names must be one this actor could author. updateWorkflow separately
 	// checks the graph being REPLACED, for the same both-sides reason job edits do.
 	actorID, _ := auth.IdentityFrom(r.Context())
-	if !s.requireComposeStepScopes(w, r, actorID, steps, "") {
+	// Question 283: a sub-workflow step the pin left by name is walked in the
+	// workflow's own agency (incomingHome), not into another agency's workflow
+	// of the name. With no home there is no agency to walk it in, and one
+	// left by name there is unknown, as the validator would have said.
+	if reach := composeReachOf(r.Context()); !reach.everywhere && composeAgencyOf(r.Context()) == "" {
+		for _, ref := range workflow.CollectWorkflowRefs(steps) {
+			if ref.UID == "" && strings.TrimSpace(ref.Name) != "" {
+				msg := "step references unknown workflow: " + ref.Name
+				httpx.FailDetails(w, http.StatusUnprocessableEntity, "validation_failed", msg, map[string]any{"errors": []workflow.ValidationError{
+					{Step: ref.Name, Field: "workflow", Message: msg}}})
+				return
+			}
+		}
+	}
+	// (The job steps are asked of the whole graph; only the walk into
+	// sub-workflows takes the home.)
+	if !s.requireComposeStepScopes(w, r, actorID, steps, incomingHome(r.Context())) {
 		return
 	}
 	// GR-7 — whose the workflow is: the one agency its jobs belong to. One whose
@@ -692,17 +708,30 @@ func (s *Server) validateComposedWorkflowSteps(ctx context.Context, selfName str
 // check never saw.
 func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, steps []workflow.Step) []workflow.ValidationError {
 	var errs []workflow.ValidationError
-	refs := workflow.WorkflowRefs(steps)
+	refs := workflow.CollectWorkflowRefs(steps)
 	if len(refs) == 0 {
 		return nil
 	}
-
-	seenRef := map[string]bool{}
+	// A name some step gives with no identity is looked for where the save
+	// may look (composeReach; 2.6.0, question 283): until then a workflow of
+	// the name in ANY agency made it known, and the save went on to refuse it
+	// by the scope of a job inside the other agency's workflow. One every
+	// step pins is asked as before, by its name anywhere: the pin's own
+	// checks follow (childToPin).
+	byName := map[string]bool{}
+	var names []string
 	for _, ref := range refs {
-		if seenRef[ref] {
+		name := strings.TrimSpace(ref.Name)
+		if name == "" {
 			continue
 		}
-		seenRef[ref] = true
+		if _, seen := byName[name]; !seen {
+			names = append(names, name)
+		}
+		byName[name] = byName[name] || ref.UID == ""
+	}
+	reach := composeReachOf(ctx)
+	for _, ref := range names {
 		if selfName != "" && ref == selfName {
 			errs = append(errs, workflow.ValidationError{
 				Step: ref, Field: "workflow",
@@ -711,8 +740,15 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 			continue
 		}
 		var n int
-		_ = s.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM workflows WHERE name = ? AND deleted_at IS NULL`, ref).Scan(&n)
+		if byName[ref] && !reach.everywhere {
+			list, args := agencyPlaceholders(reach.agencies)
+			_ = s.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM workflows w WHERE w.name = ? AND w.deleted_at IS NULL AND `+agencyid.WorkflowOwnerSQL+` IN (`+list+`)`,
+				append([]any{ref}, args...)...).Scan(&n)
+		} else {
+			_ = s.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM workflows WHERE name = ? AND deleted_at IS NULL`, ref).Scan(&n)
+		}
 		if n == 0 {
 			errs = append(errs, workflow.ValidationError{
 				Step: ref, Field: "workflow",
@@ -724,7 +760,7 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 		return errs // don't walk a graph with known-bad edges
 	}
 
-	edges, err := s.workflowRefEdges(ctx)
+	graph, err := s.workflowRefGraph(ctx)
 	if err != nil {
 		// Fail OPEN with a loud log, matching the calendar gate's stance: a
 		// transient DB error must not block authoring, and the runtime ceiling is
@@ -732,59 +768,140 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 		s.log.Error("workflow: could not load sub-workflow edges; skipping cycle check", "err", err)
 		return nil
 	}
-	if selfName != "" {
-		edges[selfName] = refs // the proposed graph replaces the stored one
+	// The workflow being saved is judged in its own agency. With no home
+	// (composeReach) it is judged in each agency it could become, and a cycle
+	// in any of them refuses.
+	candidates := reach.agencies
+	if reach.everywhere {
+		if home := composeAgencyOf(ctx); home != "" {
+			candidates = []string{home}
+		} else {
+			candidates = graph.agencies
+		}
 	}
-	if path := findWorkflowCycle(selfName, edges); path != "" {
-		errs = append(errs, workflow.ValidationError{
-			Field:   "workflow",
-			Message: "sub-workflow reference would create a cycle: " + path,
-		})
+	for _, agency := range candidates {
+		if path := graph.cycleFrom(agency, selfName, refs); path != "" {
+			errs = append(errs, workflow.ValidationError{
+				Field:   "workflow",
+				Message: "sub-workflow reference would create a cycle: " + path,
+			})
+			break
+		}
 	}
 	return errs
 }
 
-// workflowRefEdges reads every workflow's sub-workflow references, across both
-// sources — a cycle can close through a git workflow just as easily.
-func (s *Server) workflowRefEdges(ctx context.Context) (map[string][]string, error) {
+// wfNode is a workflow in the reference graph: a name in an agency. A name is
+// one definition per agency across both sources (2.6.0 DS-3), and a step by
+// name runs its own agency's workflow of the name (§0a, IN-8).
+type wfNode struct{ agency, name string }
+
+// workflowRefGraph is every workflow's sub-workflow references, across both
+// sources (a cycle can close through a Git workflow just as easily), each
+// read in its own agency.
+//
+// Until 2.6.0 the edges were joined by NAME alone, across every agency. Names
+// are per agency (R2), so another agency's workflows closed cycles that were
+// not there: with TAX holding b → a, FIN's own a → b was refused "would create
+// a cycle: a → b → a", over edges FIN cannot see (found planning question
+// 283).
+type workflowRefGraph struct {
+	edges    map[wfNode][]wfNode
+	byUID    map[string]wfNode
+	agencies []string
+}
+
+func (s *Server) workflowRefGraph(ctx context.Context) (*workflowRefGraph, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, COALESCE(steps,'[]') FROM workflows WHERE deleted_at IS NULL`)
+		`SELECT COALESCE(w.uid, ''), w.name, `+agencyid.WorkflowOwnerSQL+`, COALESCE(w.steps, '[]')
+		   FROM workflows w WHERE w.deleted_at IS NULL`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string][]string{}
+	type row struct {
+		node wfNode
+		refs []workflow.WorkflowRef
+	}
+	g := &workflowRefGraph{edges: map[wfNode][]wfNode{}, byUID: map[string]wfNode{}}
+	seenAgency := map[string]bool{}
+	var all []row
 	for rows.Next() {
-		var name, raw string
-		if err := rows.Scan(&name, &raw); err != nil {
+		var uid, name, agency, raw string
+		if err := rows.Scan(&uid, &name, &agency, &raw); err != nil {
 			return nil, err
+		}
+		node := wfNode{agency, name}
+		if uid != "" {
+			g.byUID[uid] = node
+		}
+		if !seenAgency[agency] {
+			seenAgency[agency] = true
+			g.agencies = append(g.agencies, agency)
 		}
 		parsed, perr := workflow.ParseSteps(raw)
 		if perr != nil {
 			continue // an unparseable stored graph is the sync's problem to report
 		}
-		if refs := workflow.WorkflowRefs(parsed); len(refs) > 0 {
-			out[name] = append(out[name], refs...)
+		if refs := workflow.CollectWorkflowRefs(parsed); len(refs) > 0 {
+			all = append(all, row{node, refs})
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, r := range all {
+		g.edges[r.node] = append(g.edges[r.node], g.children(r.node.agency, r.refs)...)
+	}
+	return g, nil
 }
 
-// findWorkflowCycle returns a human-readable path when start can reach itself.
-func findWorkflowCycle(start string, edges map[string][]string) string {
-	if start == "" {
+// children is what a workflow of the agency runs for its references: the
+// workflow a step pins, else its own agency's of the name.
+func (g *workflowRefGraph) children(agency string, refs []workflow.WorkflowRef) []wfNode {
+	var out []wfNode
+	for _, ref := range refs {
+		if ref.UID != "" {
+			if node, ok := g.byUID[ref.UID]; ok {
+				out = append(out, node)
+			}
+			continue // a pin that names no live workflow runs nothing
+		}
+		if name := strings.TrimSpace(ref.Name); name != "" {
+			out = append(out, wfNode{agency, name})
+		}
+	}
+	return out
+}
+
+// cycleFrom returns a human-readable path when the workflow `name` of the
+// agency, given `refs` for its references, can reach itself. The proposed
+// references REPLACE the stored ones of that workflow, or a write that
+// removes a cycle is judged against the cycle it just removed.
+func (g *workflowRefGraph) cycleFrom(agency, name string, refs []workflow.WorkflowRef) string {
+	if name == "" {
 		return ""
 	}
+	start := wfNode{agency, name}
+	stored, had := g.edges[start]
+	g.edges[start] = g.children(agency, refs)
+	defer func() {
+		if had {
+			g.edges[start] = stored
+		} else {
+			delete(g.edges, start)
+		}
+	}()
 	var path []string
-	onPath := map[string]bool{}
-	var walk func(node string) string
-	walk = func(node string) string {
+	onPath := map[wfNode]bool{}
+	var walk func(node wfNode) string
+	walk = func(node wfNode) string {
 		if onPath[node] {
-			return strings.Join(append(path, node), " → ")
+			return strings.Join(append(path, node.name), " → ")
 		}
 		onPath[node] = true
-		path = append(path, node)
-		for _, next := range edges[node] {
+		path = append(path, node.name)
+		for _, next := range g.edges[node] {
 			if p := walk(next); p != "" {
 				return p
 			}
@@ -1004,7 +1121,16 @@ func (s *Server) requireJoblessWorkflowOwner(w http.ResponseWriter, r *http.Requ
 // save that would change a workflow's agency asks of the graph it replaces
 // (empty: the workflow had no jobs, and its agency was only the default).
 func (s *Server) workflowJobAgencies(r *http.Request, steps []workflow.Step) (map[string]bool, error) {
-	nested, err := workflow.New(s.db, s.log).SubWorkflowJobAgencyScopesAt(r.Context(), steps, "cronomicon", "")
+	// A sub-workflow step by name is walked where the engine would run it:
+	// in the workflow's own agency for a stored graph (asStoredGraph) and for
+	// a save by anyone but a global administrator (question 283). Until 2.6.0
+	// it was walked across agencies, so another agency's workflow of a name
+	// answered for a step that runs nothing.
+	walked, home := s.incomingWalk(r.Context(), steps)
+	if storedGraphOf(r.Context()) && composeAgencyOf(r.Context()) != "" {
+		walked, home = steps, workflow.AgencyHome(composeAgencyOf(r.Context()))
+	}
+	nested, err := workflow.New(s.db, s.log).SubWorkflowJobAgencyScopesAt(r.Context(), walked, "cronomicon", home)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
@@ -22,6 +23,12 @@ import (
 // agencies, where the order stays); every shape of reference.
 
 type ds5ComposerSlot struct{ uid, source, owner, repo string }
+
+// Who saves: a global administrator, and a composer of the agency B alone.
+var (
+	ds5GlobalAdmin = auth.Identity{Email: "root@test", Grants: []auth.RoleGrant{{Role: "admin", Scopes: []string{auth.AllScopes}}}}
+	ds5ComposerOfB = auth.Identity{Email: "b@test", Grants: []auth.RoleGrant{{Role: "admin", Agency: "ag-b", Scopes: []string{"b-hosts"}}}}
+)
 
 var ds5ComposerSlots = []ds5ComposerSlot{
 	{"u-ab", "cronomicon", "ag-b", ""},
@@ -54,6 +61,11 @@ func ds5ComposerSeedPool(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { pool.Close() })
 	if err := db.Migrate(pool); err != nil {
+		t.Fatal(err)
+	}
+	// The roles as the database holds them: the compiled-in fallback's admin
+	// predates compose.
+	if err := auth.RefreshRoles(context.Background(), pool); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -117,7 +129,10 @@ func TestDS5_TheComposerFindsAStepsJobAsBefore(t *testing.T) {
 			continue
 		}
 		for _, agency := range []string{"ag-b", "ag-c", "global", ""} {
-			ctx := context.WithValue(context.Background(), composeAgencyKey{}, agency)
+			home := context.WithValue(context.Background(), composeAgencyKey{}, agency)
+			// A global administrator's save reads as 2.5.9 did (a repair names
+			// another agency's jobs by name).
+			ctx := auth.WithIdentity(home, ds5GlobalAdmin)
 			for _, ref := range refs {
 				gs, ga, gok := s.stepJobRow(ctx, ref)
 				ws, wa, wok := s.stepJobRow259(ctx, ref)
@@ -134,6 +149,35 @@ func TestDS5_TheComposerFindsAStepsJobAsBefore(t *testing.T) {
 				if sok != wantOK || (sok && (ss != gs || sa != ga)) {
 					t.Errorf("%v, agency %q, %+v, of a stored graph: got %v %q %v, want found %v (as saved: %v %q %v)",
 						arr, agency, ref, ss, sa, sok, wantOK, gs, ga, gok)
+				}
+				// Anyone else's save (2.6.0, question 283): a step by name is
+				// the workflow's own agency's job or unknown; a pin as before.
+				// With no home it is read among the agencies the caller
+				// composes on: here B alone, which holds at most one live row
+				// of the name (DS-3), the one of the source the step states.
+				cs, ca, cok := s.stepJobRow(auth.WithIdentity(home, ds5ComposerOfB), ref)
+				switch {
+				case ref.UID != "" || agency != "":
+					want := gok && (ref.UID != "" || ga == agency)
+					if cok != want || (cok && (cs != gs || ca != ga)) {
+						t.Errorf("%v, agency %q, %+v, a composer's save: got %v %q %v, want found %v (a global administrator's: %v %q %v)",
+							arr, agency, ref, cs, ca, cok, want, gs, ga, gok)
+					}
+				default:
+					wantScope := ""
+					for i, sl := range ds5ComposerSlots[:2] { // B's two places
+						if (arr[i] == 1 || arr[i] == 2) && (ref.Source == "" || ref.Source == sl.source) {
+							wantScope = "scope-" + sl.uid
+						}
+					}
+					if cok != (wantScope != "") || (cok && (cs.String != wantScope || ca != "ag-b")) {
+						t.Errorf("%v, no home, %+v, a composer of B's save: got %v %q %v, want scope %q of ag-b",
+							arr, ref, cs, ca, cok, wantScope)
+					}
+				}
+				// And a request with nobody behind it finds nothing by name.
+				if _, _, nok := s.stepJobRow(home, ref); nok != (cok && (ref.UID != "" || agency != "")) {
+					t.Errorf("%v, agency %q, %+v, with no identity: found %v", arr, agency, ref, nok)
 				}
 			}
 		}
