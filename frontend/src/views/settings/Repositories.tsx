@@ -203,8 +203,8 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
       <div style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.7 }}>
         {unconnected ? (
           <span role="note" style={{ color: c.warning }}>
-            No repository is connected. Every agency has one: it is where its definitions live, and where its publishes and the
-            assignments it is given are committed. Connect it below.
+            No repository is connected. It is where an agency's scripts live, and the definitions it keeps as files.
+            Connect it below.
           </span>
         ) : (
           <>

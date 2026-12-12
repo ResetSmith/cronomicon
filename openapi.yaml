@@ -310,11 +310,15 @@ paths:
         says nothing of another agency. Until v2.6.0 a name another agency
         held was answered 403 naming that agency's scope. A step that names
         another agency's definition by identity (`jobUid`, `workflowUid`)
-        keeps its refusals (403 on the scope, 409 `crosses_agencies`), and a
-        global administrator still names another agency's job by name, as a
+        keeps its refusals (403 on the scope, 409 `crosses_agencies`); an
+        identity that names nothing is unknown, whatever name is beside it.
+        A global administrator still names another agency's job by name, as a
         repair does. With no agency in use and no `ownerAgency`, a name is
-        looked for among the agencies the caller composes in. A sub-workflow
-        cycle is judged within the workflow's own agency.
+        looked for among the agencies the caller composes in; an `ownerAgency`
+        the caller does not compose in holds no name for them. A step by name
+        is pinned to the workflow's own agency's definition, and a sub-workflow
+        cycle is judged within that agency. A revision restored is read the
+        same way.
       parameters: [{ $ref: '#/components/parameters/jobId' }]
       requestBody:
         required: true
@@ -384,11 +388,15 @@ paths:
         may not read answers 404, as its detail does. Every file is read
         from the repository's objects at the commit it last synced, never
         from a working tree; a symbolic link or submodule in a script's
-        project directory is left out and named in the README.
+        project directory is left out and named in the README, as is a file
+        whose path is not a clean path inside the repository (`..`, a
+        backslash, a `.git` directory). One file is read where one is meant:
+        only a script's project directory is copied whole.
 
         422 `not_in_git` for a job built in the app (it has no files), 409
         `unsynced` when its repository has no synced commit, 422 `unreadable`
-        when a file is not in that commit, 422 `too_large` over 64 MiB.
+        when a file is not in that commit or is a directory where a file is
+        meant, 422 `too_large` over 64 MiB (judged before anything is read).
       parameters: [{ $ref: '#/components/parameters/jobId' }]
       responses:
         '200':
@@ -1859,11 +1867,15 @@ paths:
         says nothing of another agency. Until v2.6.0 a name another agency
         held was answered 403 naming that agency's scope. A step that names
         another agency's definition by identity (`jobUid`, `workflowUid`)
-        keeps its refusals (403 on the scope, 409 `crosses_agencies`), and a
-        global administrator still names another agency's job by name, as a
+        keeps its refusals (403 on the scope, 409 `crosses_agencies`); an
+        identity that names nothing is unknown, whatever name is beside it.
+        A global administrator still names another agency's job by name, as a
         repair does. With no agency in use and no `ownerAgency`, a name is
-        looked for among the agencies the caller composes in. A sub-workflow
-        cycle is judged within the workflow's own agency.
+        looked for among the agencies the caller composes in; an `ownerAgency`
+        the caller does not compose in holds no name for them. A step by name
+        is pinned to the workflow's own agency's definition, and a sub-workflow
+        cycle is judged within that agency. A revision restored is read the
+        same way.
 
         **A save that changes a workflow's agency is a repair (v2.4.0, IN-7).**
         A workflow's agency follows its jobs, so an edit that gives FIN's
@@ -1946,11 +1958,15 @@ paths:
         may not read answers 404, as its detail does. Every file is read
         from the repository's objects at the commit it last synced, never
         from a working tree; a symbolic link or submodule in a script's
-        project directory is left out and named in the README. A job a step runs on a scope the caller does not read is left out and named too.
+        project directory is left out and named in the README, as is a file
+        whose path is not a clean path inside the repository (`..`, a
+        backslash, a `.git` directory). One file is read where one is meant:
+        only a script's project directory is copied whole. A job a step runs on a scope the caller does not read is left out and named too.
 
         422 `not_in_git` for a workflow built in the app (it has no files), 409
         `unsynced` when its repository has no synced commit, 422 `unreadable`
-        when a file is not in that commit, 422 `too_large` over 64 MiB.
+        when a file is not in that commit or is a directory where a file is
+        meant, 422 `too_large` over 64 MiB (judged before anything is read).
       parameters: [{ $ref: '#/components/parameters/workflowId' }]
       responses:
         '200':
@@ -8545,7 +8561,9 @@ paths:
         Omit `pat` to keep the stored token; the masked value a read returns is
         taken the same way when it is sent back. `writeBranch`, `botName`,
         `botEmail` and `tokenExpiryNotifyDays` take their defaults when left
-        out of a first write. The connection is applied when it is saved: the
+        out of a first write. (`botName` and `botEmail` were who a publish
+        committed as; since v2.6.0 nothing commits, and they are stored and
+        read by nothing.) The connection is applied when it is saved: the
         repository's sync service is started (or rebuilt) from it and syncs at
         once.
 

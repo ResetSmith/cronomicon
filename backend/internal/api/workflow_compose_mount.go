@@ -387,7 +387,7 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 	// 50), before anything below walks the graph, so that what is authorized
 	// and owned is what will run.
 	saver, _ := auth.IdentityFrom(r.Context())
-	pinned, why, perr := s.pinChildWorkflows(r.Context(), in.Steps, saver)
+	pinned, why, perr := s.pinChildWorkflows(r.Context(), in.Steps, saver, s.graphHome(r.Context(), steps))
 	if perr != nil {
 		httpx.Fail500(w, s.log, "db_error", perr)
 		return
@@ -712,47 +712,57 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 	if len(refs) == 0 {
 		return nil
 	}
-	// A name some step gives with no identity is looked for where the save
-	// may look (composeReach; 2.6.0, question 283): until then a workflow of
-	// the name in ANY agency made it known, and the save went on to refuse it
-	// by the scope of a job inside the other agency's workflow. One every
-	// step pins is asked as before, by its name anywhere: the pin's own
-	// checks follow (childToPin).
-	byName := map[string]bool{}
-	var names []string
+	// A step that names its workflow with no identity is looked for where the
+	// save may look (composeReach; 2.6.0, question 283): until then a
+	// workflow of the name in ANY agency made it known, and the save went on
+	// to refuse it by the scope of a job inside the other agency's workflow.
+	//
+	// A step that pins its workflow is judged by the identity ALONE, as a job
+	// step is: an identity that names no workflow is unknown. Until the
+	// review of DS4 a pinned step's NAME was counted in every agency, so any
+	// workflowUid at all, a made-up one included, turned the step into a
+	// question of whether some agency holds the name (a dry run's "ok", or
+	// the save's "names no workflow", against "unknown workflow" for a name
+	// nobody holds). What the pin then says of an identity that exists (its
+	// workflow's name, the recycle bin) is childToPin's, and is said to
+	// whoever holds the identity.
+	reach := composeReachOf(ctx)
+	seen := map[workflow.WorkflowRef]bool{}
+	selfSaid, unknownSaid := false, map[string]bool{}
 	for _, ref := range refs {
 		name := strings.TrimSpace(ref.Name)
-		if name == "" {
+		if name == "" || seen[ref] {
 			continue
 		}
-		if _, seen := byName[name]; !seen {
-			names = append(names, name)
-		}
-		byName[name] = byName[name] || ref.UID == ""
-	}
-	reach := composeReachOf(ctx)
-	for _, ref := range names {
-		if selfName != "" && ref == selfName {
-			errs = append(errs, workflow.ValidationError{
-				Step: ref, Field: "workflow",
-				Message: "a workflow cannot run itself: " + ref,
-			})
+		seen[ref] = true
+		if selfName != "" && name == selfName {
+			if !selfSaid {
+				selfSaid = true
+				errs = append(errs, workflow.ValidationError{
+					Step: name, Field: "workflow",
+					Message: "a workflow cannot run itself: " + name,
+				})
+			}
 			continue
 		}
 		var n int
-		if byName[ref] && !reach.everywhere {
+		switch {
+		case ref.UID != "":
+			_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflows WHERE uid = ?`, ref.UID).Scan(&n)
+		case !reach.everywhere:
 			list, args := agencyPlaceholders(reach.agencies)
 			_ = s.db.QueryRowContext(ctx,
 				`SELECT COUNT(*) FROM workflows w WHERE w.name = ? AND w.deleted_at IS NULL AND `+agencyid.WorkflowOwnerSQL+` IN (`+list+`)`,
-				append([]any{ref}, args...)...).Scan(&n)
-		} else {
+				append([]any{name}, args...)...).Scan(&n)
+		default:
 			_ = s.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM workflows WHERE name = ? AND deleted_at IS NULL`, ref).Scan(&n)
+				`SELECT COUNT(*) FROM workflows WHERE name = ? AND deleted_at IS NULL`, name).Scan(&n)
 		}
-		if n == 0 {
+		if n == 0 && !unknownSaid[name] {
+			unknownSaid[name] = true
 			errs = append(errs, workflow.ValidationError{
-				Step: ref, Field: "workflow",
-				Message: "step references unknown workflow: " + ref,
+				Step: name, Field: "workflow",
+				Message: "step references unknown workflow: " + name,
 			})
 		}
 	}
@@ -771,13 +781,19 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 	// The workflow being saved is judged in its own agency. With no home
 	// (composeReach) it is judged in each agency it could become, and a cycle
 	// in any of them refuses.
+	// No home: the workflow becomes its jobs' agency (graphHome), so that is
+	// where it is judged. Only one with no job that resolves, or with jobs of
+	// several agencies (refused as a span later), is judged in every agency
+	// it could become: the caller's own, and every agency for a global
+	// administrator. (Until the review of DS4 it was judged in all of them
+	// whatever its jobs: with TAX holding b → a, a global administrator
+	// creating FIN's a → b was refused a cycle.)
 	candidates := reach.agencies
 	if reach.everywhere {
-		if home := composeAgencyOf(ctx); home != "" {
-			candidates = []string{home}
-		} else {
-			candidates = graph.agencies
-		}
+		candidates = graph.agencies
+	}
+	if home := s.graphHome(ctx, steps); home != "" {
+		candidates = []string{home}
 	}
 	for _, agency := range candidates {
 		if path := graph.cycleFrom(agency, selfName, refs); path != "" {
@@ -1170,7 +1186,7 @@ func (s *Server) workflowJobAgencies(r *http.Request, steps []workflow.Step) (ma
 //
 // The steps are rewritten as JSON maps, so every other field of a step, the
 // editor's included, is kept as it was sent.
-func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id auth.Identity) (json.RawMessage, string, error) {
+func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id auth.Identity, home string) (json.RawMessage, string, error) {
 	var steps []any
 	if len(raw) == 0 || json.Unmarshal(raw, &steps) != nil {
 		return raw, "", nil // parse errors were the validator's to report
@@ -1189,7 +1205,7 @@ func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id 
 				given, _ := m["workflowUid"].(string)
 				if name = strings.TrimSpace(name); name != "" {
 					step, _ := m["name"].(string)
-					uid, msg, err := s.childToPin(ctx, step, name, strings.TrimSpace(given), id)
+					uid, msg, err := s.childToPin(ctx, step, name, strings.TrimSpace(given), id, home)
 					switch {
 					case err != nil:
 						ferr = err
@@ -1226,7 +1242,7 @@ func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id 
 
 // childToPin is pinChildWorkflows' choice for one step: the identity to pin,
 // or the reason the save is refused, or neither (left by name).
-func (s *Server) childToPin(ctx context.Context, step, name, given string, id auth.Identity) (string, string, error) {
+func (s *Server) childToPin(ctx context.Context, step, name, given string, id auth.Identity, home string) (string, string, error) {
 	if given != "" {
 		var have string
 		var binned bool
@@ -1253,7 +1269,13 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 	}
 	defer rows.Close()
 	everywhere := id.GlobalAdmin(auth.PermCompose)
-	var inApp, fromGit []string
+	// The workflow's own agency first (question 283; the review of DS4): a
+	// step by name runs its own agency's workflow of the name, so that is the
+	// one to pin, whoever else the saver composes for. Until then a composer
+	// of FIN and TAX saving FIN's workflow with a step `b` both hold was told
+	// "more than one workflow you may use is named b".
+	// (home: graphHome, the agency the request says or its jobs make it.)
+	var inApp, fromGit, atHome []string
 	for rows.Next() {
 		var uid, source, owner, repo, repoAgency string
 		if err := rows.Scan(&uid, &source, &owner, &repo, &repoAgency); err != nil {
@@ -1262,6 +1284,9 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 		if source == "cronomicon" {
 			if everywhere || (owner != "" && id.CanAgency(auth.PermCompose, owner)) {
 				inApp = append(inApp, uid)
+				if home != "" && owner == home {
+					atHome = append(atHome, uid)
+				}
 			}
 			continue
 		}
@@ -1273,10 +1298,28 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 		}
 		if everywhere || (repoAgency != "" && id.CanAgency(auth.PermCompose, repoAgency)) {
 			fromGit = append(fromGit, uid)
+			if home != "" && repoAgency == home {
+				atHome = append(atHome, uid)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", "", err
+	}
+	if home != "" {
+		switch len(atHome) {
+		case 1:
+			return atHome[0], "", nil
+		case 0:
+			if !everywhere && composeAgencyOf(ctx) != "" {
+				return "", "", nil // not its agency's: nothing to pin by name
+			}
+			// A global administrator's repair names another agency's, and a
+			// caller with no agency in use is read among their own: below.
+		default:
+			return "", fmt.Sprintf("step %q: more than one workflow of this workflow's agency is named %q; "+
+				"set the step's workflowUid to the one it should run", step, name), nil
+		}
 	}
 	// The workflows built in the app before the files: the caller's pools reach
 	// across agencies (every agency the caller composes on), where two may hold

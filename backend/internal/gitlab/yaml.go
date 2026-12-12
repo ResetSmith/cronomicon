@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -279,15 +280,23 @@ type JobYAML struct {
 		// it, which a step may override (jobs.backoff_seconds,
 		// continue_on_error; the engine reads them from the job, whatever its
 		// source). Spelled as their neighbours are (timeout_seconds, retries).
-		Env             map[string]string `yaml:"env"`
-		BackoffSeconds  int               `yaml:"backoff_seconds"`
-		ContinueOnError bool              `yaml:"continue_on_error"`
+		//
+		// Read as raw nodes and typed by hand (StepDefaults), not by the
+		// decode: until 2.6.0 these keys were not keys at all, and a file
+		// could say anything under them (`env:` as a list) and sync. A typed
+		// field would fail the whole file's decode on such a value, and take
+		// a job that synced on 2.5.9 out of sync on the upgrade. A value of
+		// the wrong shape is a warning at sync, stored as none, and an error
+		// in `cronomicon validate` (the review of DS4).
+		Env             yaml.Node `yaml:"env"`
+		BackoffSeconds  yaml.Node `yaml:"backoff_seconds"`
+		ContinueOnError yaml.Node `yaml:"continue_on_error"`
 		// The same two as a workflow STEP spells them. Not read: a job's file
 		// says backoff_seconds and continue_on_error. They are fields only so
 		// that the mistake is told (JobKeyMistakes); the decode is not strict,
 		// and a key the struct did not know would be dropped in silence.
-		BackoffSecondsAsAStep  *int  `yaml:"backoffSeconds"`
-		ContinueOnErrorAsAStep *bool `yaml:"continueOnError"`
+		BackoffSecondsAsAStep  yaml.Node `yaml:"backoffSeconds"`
+		ContinueOnErrorAsAStep yaml.Node `yaml:"continueOnError"`
 		// SL — soft deadlines. Distinct from TimeoutSeconds, which KILLS: these
 		// only warn, because a job running long is often healthy and merely slow.
 		WarnAfterSeconds int    `yaml:"warn_after_seconds"`
@@ -370,50 +379,82 @@ type JobYAML struct {
 	SourcePath string `yaml:"-"` // repo-relative path, set during recursive discovery (folder support)
 }
 
-// NormalizeJobEnv holds a job's spec.env (2.6.0 DS-8) to the rule the
-// composer holds a job's env to (envref.ValidateOperatorEnv): no name in the
-// CRONOMICON_ namespace, which is what Cronomicon injects. It returns the env
-// to store, nil when there is none or it is refused, and what is wrong with
-// it. `cronomicon validate` reports that as an error; sync warns and stores
-// no env (a refused job would be dropped from the repository whole).
-func NormalizeJobEnv(env map[string]string) (map[string]string, []ValidationError) {
-	if len(env) == 0 {
-		return nil, nil
-	}
-	var errs []ValidationError
-	for k := range env {
-		if strings.TrimSpace(k) == "" {
-			errs = append(errs, ValidationError{Field: "spec.env", Message: "an env name is empty"})
+// StepDefaults reads a job's spec.env, spec.backoff_seconds and
+// spec.continue_on_error (2.6.0 DS-8): what to store, and what is wrong with
+// what the file says. A key that is wrong is stored as none (no env, no
+// backoff, not continue-on-error) and the others are still read.
+// `cronomicon validate` reports what is wrong as errors; sync warns, and the
+// job syncs (a refused job would be dropped from the repository whole).
+//
+// env is held to the rule the composer holds a job's env to
+// (envref.ValidateOperatorEnv): no name in the CRONOMICON_ namespace, which
+// is what Cronomicon injects. Its values are plain values (a number or a
+// boolean is stored as written); a list or a mapping as a value is refused.
+func (j *JobYAML) StepDefaults() (env map[string]string, backoff int, continueOnError bool, errs []ValidationError) {
+	bad := func(field, msg string) { errs = append(errs, ValidationError{Field: field, Message: msg}) }
+	absent := func(n yaml.Node) bool { return n.Kind == 0 || n.Tag == "!!null" }
+
+	if n := j.Spec.Env; !absent(n) {
+		ok := n.Kind == yaml.MappingNode
+		if !ok {
+			bad("spec.env", "env must be a mapping of names to values")
+		}
+		read := map[string]string{}
+		for i := 0; ok && i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			switch {
+			case k.Kind != yaml.ScalarNode || strings.TrimSpace(k.Value) == "":
+				bad("spec.env", "an env name is empty or is not a plain name")
+				ok = false
+			case v.Kind != yaml.ScalarNode:
+				bad("spec.env", fmt.Sprintf("the value of %s must be a plain value, not a list or a mapping", k.Value))
+				ok = false
+			default:
+				read[k.Value] = v.Value
+				if v.Tag == "!!null" {
+					read[k.Value] = ""
+				}
+			}
+		}
+		if ok {
+			if err := envref.ValidateOperatorEnv(read); err != nil {
+				bad("spec.env", err.Error())
+				ok = false
+			}
+		}
+		if ok && len(read) > 0 {
+			env = read
 		}
 	}
-	if err := envref.ValidateOperatorEnv(env); err != nil {
-		errs = append(errs, ValidationError{Field: "spec.env", Message: err.Error()})
+	if n := j.Spec.BackoffSeconds; !absent(n) {
+		v, err := strconv.Atoi(strings.TrimSpace(n.Value))
+		switch {
+		case n.Kind != yaml.ScalarNode || n.Tag != "!!int" || err != nil:
+			bad("spec.backoff_seconds", "backoff_seconds must be a whole number of seconds")
+		case v < 0:
+			bad("spec.backoff_seconds", "backoff_seconds must be ≥ 0")
+		default:
+			backoff = v
+		}
 	}
-	if len(errs) > 0 {
-		return nil, errs
+	if n := j.Spec.ContinueOnError; !absent(n) {
+		if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" || n.Decode(&continueOnError) != nil {
+			continueOnError = false
+			bad("spec.continue_on_error", "continue_on_error must be true or false")
+		}
 	}
-	return env, nil
-}
-
-// NormalizeJobBackoff holds spec.backoff_seconds to "not negative", as a
-// step's own is held: the seconds to store (0 when refused), and what is
-// wrong.
-func NormalizeJobBackoff(seconds int) (int, []ValidationError) {
-	if seconds < 0 {
-		return 0, []ValidationError{{Field: "spec.backoff_seconds", Message: "backoff_seconds must be ≥ 0"}}
-	}
-	return seconds, nil
+	return env, backoff, continueOnError, errs
 }
 
 // JobKeyMistakes are a job file's keys that are another shape's spelling and
 // are not read: a warning each, at sync and in `cronomicon validate`.
 func (j *JobYAML) JobKeyMistakes() []ValidationError {
 	var out []ValidationError
-	if j.Spec.BackoffSecondsAsAStep != nil {
+	if j.Spec.BackoffSecondsAsAStep.Kind != 0 {
 		out = append(out, ValidationError{Field: "spec.backoffSeconds",
 			Message: "backoffSeconds is a workflow step's key and is not read on a job: write backoff_seconds"})
 	}
-	if j.Spec.ContinueOnErrorAsAStep != nil {
+	if j.Spec.ContinueOnErrorAsAStep.Kind != 0 {
 		out = append(out, ValidationError{Field: "spec.continueOnError",
 			Message: "continueOnError is a workflow step's key and is not read on a job: write continue_on_error"})
 	}
@@ -868,6 +909,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 			// a typo in a field that does nothing until 2.5.7 must not take a
 			// working job out of sync. It is an error in `cronomicon validate`
 			// (ValidateRepoWith) and a warning at sync (upsertJobs).
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Job", err)})
 		}
 	}
 
@@ -922,6 +968,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 					Message: fmt.Sprintf("unknown run_type %q", sc.Spec.RunType)})
 			}
 			// spec.executor: retired, as on a Job (retiredJobKeyWarnings).
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Script", err)})
 		}
 	}
 
@@ -944,6 +995,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
 					Message: fmt.Sprintf("invalid cron expression %q", cron)})
 			}
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Schedule", err)})
 		}
 	}
 
@@ -964,6 +1020,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				}
 			}
 			errs = append(errs, definitionCalendarShape(file, wf.Spec.ForbidCalendars, wf.Spec.AllowCalendars)...)
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Workflow", err)})
 		}
 	}
 	return errs, nil
@@ -1259,9 +1320,8 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			// 2.6.0 DS-8: a job's env and its step defaults. Malformed is an
 			// error here, so CI catches it before merge; sync warns and stores
 			// none. A step's spelling of a key is a warning: it is not read.
-			_, envErrs := NormalizeJobEnv(j.Spec.Env)
-			_, backoffErrs := NormalizeJobBackoff(j.Spec.BackoffSeconds)
-			for _, e := range append(envErrs, backoffErrs...) {
+			_, _, _, ds8Errs := j.StepDefaults()
+			for _, e := range ds8Errs {
 				e.File = path
 				errs = append(errs, e)
 			}

@@ -42,7 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export const useAuth = () => useContext(AuthCtx);
 
 // canTriggerJobs reports whether the operator may run/kill/pause jobs per the
-// role matrix (TriggerJobs/KillJobs = admin|approver|operator, not viewer).
+// role matrix (TriggerJobs/KillJobs = admin|operator, not viewer; approver is named for an
+// installation that kept the role as an ordinary one when 2.6.0 removed the built-in).
 //
 // @deprecated Use the server-computed `triggerJobs` / `killJobs` capability flags
 // (RB-3) instead — `fetchCapabilities()` in api/client.ts. This function hardcodes

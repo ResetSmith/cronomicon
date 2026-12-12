@@ -106,6 +106,31 @@ func incomingHome(ctx context.Context) string {
 	return ""
 }
 
+// graphHome is the agency a graph being saved is at home in: the one the
+// request says (composeAgencyOf), else, with none, the ONE agency its job
+// steps belong to, which is whose the save makes it (workflowOwner). "" when
+// there is neither: no job resolves, or they are several agencies'.
+func (s *Server) graphHome(ctx context.Context, steps []workflow.Step) string {
+	if home := composeAgencyOf(ctx); home != "" {
+		return home
+	}
+	owner := ""
+	for _, ref := range workflow.CollectStepRefs(steps) {
+		if ref.Name == "" {
+			continue
+		}
+		_, agency, ok := s.stepJobRow(ctx, ref)
+		switch {
+		case !ok:
+		case owner == "":
+			owner = agency
+		case owner != agency:
+			return ""
+		}
+	}
+	return owner
+}
+
 // incomingWalk is the graph and the home for the engine's walk of a graph
 // being saved (its sub-workflows' jobs: authorization, and whose the workflow
 // becomes). The engine walks with ONE home or across agencies. A caller with
@@ -119,27 +144,27 @@ func (s *Server) incomingWalk(ctx context.Context, steps []workflow.Step) ([]wor
 		return steps, incomingHome(ctx)
 	}
 	id, _ := auth.IdentityFrom(ctx)
-	return s.asPinned(ctx, steps, id), ""
+	return s.asPinned(ctx, steps, id, s.graphHome(ctx, steps)), ""
 }
 
 // asPinned is the graph with each sub-workflow step by name pinned as
 // childToPin would pin it for the caller, or left out.
-func (s *Server) asPinned(ctx context.Context, steps []workflow.Step, id auth.Identity) []workflow.Step {
+func (s *Server) asPinned(ctx context.Context, steps []workflow.Step, id auth.Identity, home string) []workflow.Step {
 	out := make([]workflow.Step, 0, len(steps))
 	for _, st := range steps {
 		if name := strings.TrimSpace(st.Workflow); name != "" && strings.TrimSpace(st.WorkflowUID) == "" {
-			uid, _, err := s.childToPin(ctx, st.Name, name, "", id)
+			uid, _, err := s.childToPin(ctx, st.Name, name, "", id, home)
 			if err != nil || uid == "" {
 				continue
 			}
 			st.WorkflowUID = uid
 		}
-		st.Jobs = s.asPinned(ctx, st.Jobs, id)
-		st.Steps = s.asPinned(ctx, st.Steps, id)
+		st.Jobs = s.asPinned(ctx, st.Jobs, id, home)
+		st.Steps = s.asPinned(ctx, st.Steps, id, home)
 		for _, arm := range []**workflow.Branch{&st.Pass, &st.Fail} {
 			if *arm != nil {
 				b := **arm
-				b.Steps = s.asPinned(ctx, b.Steps, id)
+				b.Steps = s.asPinned(ctx, b.Steps, id, home)
 				*arm = &b
 			}
 		}
@@ -161,16 +186,35 @@ func agencyPlaceholders(agencies []string) (string, []any) {
 	return strings.TrimSuffix(strings.Repeat("?, ", len(agencies)), ", "), args
 }
 
+// noAgencyHome is the home of a workflow whose named agency its saver may not
+// compose in: no agency has this id (an id never starts with a NUL), so no
+// name is found there.
+const noAgencyHome = "\x00no agency"
+
 // creationComposeAgency is a new workflow's agency: the one the request works
 // in, else the one it names, else the caller's one agency to compose in (as
 // workflowSaveOwner decides a new workflow's owner); "" for anyone else (a
 // global administrator naming none: across agencies, as before).
+//
+// An agency the request NAMES (ownerAgency) is the home only for a caller who
+// composes in it, or a global administrator. For anyone else it is a home
+// that holds nothing (noAgencyHome): the save is refused for the agency
+// (workflowSaveOwner), and until the review of DS4 the names of the graph
+// were looked for in the named agency first, so FIN's composer who wrote
+// "ownerAgency": TAX's and sent no agency header was told which of TAX's
+// names exist (a 403 naming tax-hosts, a dry run's "ok", a cycle spelled in
+// TAX's workflows' names) where a name nobody holds was "unknown". An agency
+// in the header that the caller cannot read is already nobody's
+// (agencyctx.From).
 func creationComposeAgency(r *http.Request, named string) string {
 	if a, ok := agencyctx.From(r); ok {
 		return a
 	}
 	if named = strings.TrimSpace(named); named != "" {
-		return named
+		if id, ok := auth.IdentityFrom(r.Context()); ok && (id.GlobalAdmin(auth.PermCompose) || id.CanAgency(auth.PermCompose, named)) {
+			return named
+		}
+		return noAgencyHome
 	}
 	if id, ok := auth.IdentityFrom(r.Context()); ok && !id.GlobalAdmin(auth.PermCompose) {
 		if mine := id.AgenciesFor(auth.PermCompose); len(mine) == 1 {

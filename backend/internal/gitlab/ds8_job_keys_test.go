@@ -32,9 +32,26 @@ func TestDS8_SyncStoresAJobsEnvAndStepDefaults(t *testing.T) {
 		"  env:\n    CRONOMICON_SECRET_X: spoofed\n    OK: fine\n  backoff_seconds: -5\n  continue_on_error: true\n"), "bad")
 	// A step's spelling of the two keys: not read, and said.
 	gitCommitFile(t, repo, remote, "jobs/camel.yaml", ds8Job("camel", "  backoffSeconds: 30\n  continueOnError: true\n"), "camel")
+	// Values of the wrong shape. Until 2.6.0 these keys were not keys, and a
+	// file could say anything under them and sync: it still syncs (the
+	// review of DS4: a typed field failed the file's decode and took the job
+	// out of sync), with the key stored as none.
+	wrong := map[string]string{
+		"env-list":   "  env:\n    - REGION=eu\n",
+		"env-nested": "  env:\n    A:\n      b: c\n",
+		"backoff-w":  "  backoff_seconds: soon\n",
+		"backoff-f":  "  backoff_seconds: 1.5\n",
+		"continue-w": "  continue_on_error: maybe\n",
+		"camel-w":    "  backoffSeconds: soon\n  continueOnError: maybe\n",
+	}
+	for name, extra := range wrong {
+		gitCommitFile(t, repo, remote, "jobs/"+name+".yaml", ds8Job(name, extra+"  timeout_seconds: 30\n"), name)
+	}
+	// Plain values that are not text are stored as written.
+	gitCommitFile(t, repo, remote, "jobs/typed.yaml", ds8Job("typed", "  env:\n    PORT: 8080\n    ON: true\n    EMPTY:\n"), "typed")
 	r := svc.SyncBlocking(ctx, "manual")
-	if r.Status == "failed" {
-		t.Fatalf("sync: %s", r.ErrorMessage)
+	if r.Status != "success" {
+		t.Fatalf("sync: %s %s %v", r.Status, r.ErrorMessage, r.Errors)
 	}
 	stored := func(name string) (env string, backoff int, cont bool) {
 		t.Helper()
@@ -57,6 +74,17 @@ func TestDS8_SyncStoresAJobsEnvAndStepDefaults(t *testing.T) {
 	if env, backoff, cont := stored("camel"); env != "(null)" || backoff != 0 || cont {
 		t.Errorf("a step's spelling was read on a job: env %s, backoff %d, continue %v", env, backoff, cont)
 	}
+	for name := range wrong {
+		if env, backoff, cont := stored(name); env != "(null)" || backoff != 0 || cont {
+			t.Errorf("%s: a value of the wrong shape stored env %s, backoff %d, continue %v; want none, and the job synced", name, env, backoff, cont)
+		}
+		if n := grString(t, svc.db, `SELECT COALESCE(timeout_seconds, 0) FROM jobs WHERE source = 'git' AND name = ?`, name); n != "30" {
+			t.Errorf("%s: the rest of the file was not read (timeout_seconds %s)", name, n)
+		}
+	}
+	if env, _, _ := stored("typed"); env != `{"EMPTY":"","ON":"true","PORT":"8080"}` {
+		t.Errorf("plain values that are not text stored %s", env)
+	}
 	// Said where a repository's problems are shown, not only in the log.
 	var all []string
 	rows, err := svc.db.Query(`SELECT path || ': ' || message FROM git_sync_problems WHERE severity = 'warning'`)
@@ -72,7 +100,8 @@ func TestDS8_SyncStoresAJobsEnvAndStepDefaults(t *testing.T) {
 	}
 	rows.Close()
 	warned := strings.Join(all, "\n")
-	for _, want := range []string{"CRONOMICON_SECRET_X", "backoff_seconds must be", "write backoff_seconds", "write continue_on_error"} {
+	for _, want := range []string{"CRONOMICON_SECRET_X", "backoff_seconds must be ≥ 0", "write backoff_seconds", "write continue_on_error",
+		"env must be a mapping", "must be a plain value", "must be a whole number", "must be true or false"} {
 		if !strings.Contains(warned, want) {
 			t.Errorf("the sync did not warn of %q:\n%s", want, warned)
 		}
@@ -109,6 +138,11 @@ func TestDS8_ValidateHoldsAJobsNewKeys(t *testing.T) {
 		"    - type: job\n      name: good\n      backoff_seconds: 5\n      retries: 2\n"+
 		"    - type: parallel\n      name: both\n      jobs:\n        - type: job\n          name: camel\n          job_source: git\n"+
 		"    - type: branch\n      name: b\n      condition:\n        type: job_status\n        jobRef: good\n        opperator: eq\n      pass:\n        steps:\n          - type: job\n            name: bad\n            continueOnError: true\n")
+	write("jobs/env-list.yaml", ds8Job("env-list", "  scope: hosts\n  env:\n    - REGION=eu\n"))
+	write("jobs/backoff-w.yaml", ds8Job("backoff-w", "  scope: hosts\n  backoff_seconds: soon\n"))
+	write("jobs/continue-w.yaml", ds8Job("continue-w", "  scope: hosts\n  continue_on_error: maybe\n"))
+	// A typed key of the wrong shape, which sync refuses the file on.
+	write("jobs/retries-w.yaml", ds8Job("retries-w", "  scope: hosts\n  retries: many\n"))
 	errs, warnings, err := ValidateRepoWith(dir, ValidateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +155,9 @@ func TestDS8_ValidateHoldsAJobsNewKeys(t *testing.T) {
 		return strings.Join(out, "\n")
 	}
 	gotErrs, gotWarnings := said(errs), said(warnings)
-	for _, want := range []string{"jobs/bad.yaml spec.env: ", "CRONOMICON_RUN_ID", "jobs/bad.yaml spec.backoff_seconds: "} {
+	for _, want := range []string{"jobs/bad.yaml spec.env: ", "CRONOMICON_RUN_ID", "jobs/bad.yaml spec.backoff_seconds: ",
+		"jobs/env-list.yaml spec.env: env must be a mapping", "jobs/backoff-w.yaml spec.backoff_seconds: ", "jobs/continue-w.yaml spec.continue_on_error: ",
+		"jobs/retries-w.yaml : the file does not read as a Job"} {
 		if !strings.Contains(gotErrs, want) {
 			t.Errorf("validate does not refuse %q:\n%s", want, gotErrs)
 		}

@@ -170,10 +170,15 @@ func TestGR0_BinningAChildMakesItsParentRunAnotherAgencysChild(t *testing.T) {
 		t.Fatalf("seed: %d %s", rec.Code, rec.Body)
 	}
 	mustExec(t, pool)(`UPDATE workflows SET name = 'nightly' WHERE name = 'fin-nightly2'`)
+	// Two workflows are named nightly now, FIN's and TAX's. Working in TAX,
+	// the step is TAX's own (2.6.0, question 283, the review of DS4: a step by
+	// name runs its workflow's own agency's workflow of the name; until then
+	// the administrator was asked which of the two).
 	rec = rootInTax(`{"name":"root-parent2","steps":[{"type":"workflow","name":"go","workflow":"nightly"}]}`)
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "workflowUid") {
-		t.Errorf("a global administrator's parent naming two workflows it may compose = %d %s, want 422 asking for workflowUid", rec.Code, rec.Body)
+	if rec.Code/100 != 2 || !strings.Contains(stepsOf("root-parent2"), `"workflowUid":"`+taxNightly+`"`) {
+		t.Errorf("a global administrator's parent in TAX naming a workflow FIN and TAX both hold = %d %s, want it pinned to TAX's", rec.Code, rec.Body)
 	}
+
 	// Given, it is kept.
 	rec = rootInTax(
 		`{"name":"root-parent3","steps":[{"type":"workflow","name":"go","workflow":"nightly","workflowUid":"` + taxNightly + `"}]}`)
@@ -181,9 +186,10 @@ func TestGR0_BinningAChildMakesItsParentRunAnotherAgencysChild(t *testing.T) {
 		t.Errorf("a parent that gives its child's identity = %d %s", rec.Code, rec.Body)
 	}
 	// One that names nothing, another name's workflow, or one in the bin, is
-	// refused.
+	// refused. (An identity that names nothing is "unknown workflow" since
+	// 2.6.0, whatever name is beside it: the review of DS4.)
 	for uid, says := range map[string]string{
-		"no-such-uid": "names no workflow",
+		"no-such-uid": "unknown workflow",
 		uidOf(`SELECT uid FROM workflows WHERE name = 'tax-parent'`): "is the workflow",
 		finNightly: "recycle bin",
 	} {

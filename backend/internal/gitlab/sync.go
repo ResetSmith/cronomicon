@@ -3143,9 +3143,8 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 		// warning and is stored as none, never a refusal of the job
 		// (`cronomicon validate` is where it is an error), as the Vault
 		// password's names are.
-		jobEnv, envErrs := NormalizeJobEnv(j.Spec.Env)
-		jobBackoff, backoffErrs := NormalizeJobBackoff(j.Spec.BackoffSeconds)
-		for _, e := range append(envErrs, backoffErrs...) {
+		jobEnv, jobBackoff, jobContinue, ds8Errs := j.StepDefaults()
+		for _, e := range ds8Errs {
 			s.logWarn("git sync: a job's value is malformed; stored as none",
 				"job", name, "source_path", j.SourcePath, "field", e.Field, "problem", e.Message)
 		}
@@ -3253,7 +3252,7 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			MarshalVaultPasswords(vaultPasswords),
 			// DS-8: read at every fire and by every workflow step, whatever
 			// the job's source (scheduler.go, workflow/engine.go).
-			MarshalJobEnv(jobEnv), jobBackoff, j.Spec.ContinueOnError)
+			MarshalJobEnv(jobEnv), jobBackoff, jobContinue)
 		if err != nil {
 			return fmt.Errorf("upsert job %q: %w", name, err)
 		}

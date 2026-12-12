@@ -605,19 +605,6 @@ func TestGC_VaultPathsAreAGlobalAdministrators(t *testing.T) {
 	}
 }
 
-func jobYAML(name, scope string) string {
-	y := "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: " + name + "\nspec:\n  run_type: bash\n  command: echo hi\n"
-	if scope != "" {
-		y += "  scope: " + scope + "\n"
-	}
-	return y
-}
-
-func publishBody(path, content string) string {
-	b, _ := json.Marshal(map[string]any{"filePath": path, "content": content, "commitMessage": "m", "new": true})
-	return string(b)
-}
-
 // seedWorkflowPair builds a workflow that reaches a TAX job only through a
 // sub-workflow: parent → child → job tax-job. Returns the parent's row id.
 func seedWorkflowPair(t *testing.T, pool *sql.DB) (parentRowID string) {

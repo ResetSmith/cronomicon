@@ -169,9 +169,27 @@ func (r *Registry) Download(ctx context.Context, req DownloadRequest) (*Download
 	return res, nil
 }
 
-// read reads a file or directory of the repository at its synced commit.
-func (st *downloadState) read(p string) ([]CommitFile, error) {
-	files, links, err := ReadCommitTree(st.cloneDir, st.sha, p)
+// tooLarge is the refusal of a download over the bound.
+func tooLarge() *DownloadError {
+	return noDownload(http.StatusUnprocessableEntity, "too_large",
+		"the files are more than %d MiB together (a script's project directory is copied whole): take them from the repository itself", MaxDownloadBytes>>20)
+}
+
+// read reads a path of the repository at its synced commit: ONE file, unless
+// dir says a directory's files are wanted (a script's project directory, and
+// nothing else). A job's `scriptPath` that names a directory would otherwise
+// bring the whole directory, `jobs` itself included, past the question of
+// which jobs the caller may read. What is left of the bound is held against
+// the files' sizes before any of them is read.
+func (st *downloadState) read(p string, dir bool) ([]CommitFile, error) {
+	left := int64(MaxDownloadBytes - st.size)
+	if left < 1 {
+		left = 1
+	}
+	files, links, err := ReadCommitTree(st.cloneDir, st.sha, p, TreeRead{Budget: left, FileOnly: !dir})
+	if errors.Is(err, ErrTreeTooLarge) {
+		return nil, tooLarge()
+	}
 	if err != nil {
 		return nil, noDownload(http.StatusUnprocessableEntity, "unreadable", "%v", err)
 	}
@@ -184,7 +202,7 @@ func (st *downloadState) read(p string) ([]CommitFile, error) {
 // repository's to name (git refuses ".." and a backslash when it checks a
 // tree out; an object store need not), the zip is unpacked by another
 // agency's people, and an entry named ".." would write outside where they
-// unpack it.
+// unpack it, as one under a nested .git would plant a hook there.
 func (st *downloadState) add(f CommitFile, role string) error {
 	if _, have := st.files[f.Path]; have {
 		return nil
@@ -194,8 +212,7 @@ func (st *downloadState) add(f CommitFile, role string) error {
 		return nil
 	}
 	if st.size += len(f.Content); st.size > MaxDownloadBytes {
-		return noDownload(http.StatusUnprocessableEntity, "too_large",
-			"the files are more than %d MiB together (a script's project directory is copied whole): take them from the repository itself", MaxDownloadBytes>>20)
+		return tooLarge()
 	}
 	st.files[f.Path] = DownloadedFile{CommitFile: f, Role: role}
 	return nil
@@ -204,7 +221,7 @@ func (st *downloadState) add(f CommitFile, role string) error {
 // addJob takes a job's file, its script and its schedules.
 func (st *downloadState) addJob(row defRow) error {
 	st.jobsSeen[row.name] = true
-	files, err := st.read(row.path)
+	files, err := st.read(row.path, false)
 	if err != nil {
 		return err
 	}
@@ -239,7 +256,7 @@ func (st *downloadState) addJob(row defRow) error {
 			return err
 		}
 	} else if p := strings.TrimSpace(spec.Spec.ScriptPath); p != "" {
-		body, err := st.read(p)
+		body, err := st.read(p, false)
 		if err != nil {
 			return err
 		}
@@ -270,18 +287,24 @@ func (st *downloadState) addScript(ref, job string) error {
 		return err
 	}
 	st.bindingOwners = append(st.bindingOwners, uid)
-	paths := []string{src}
+	// The script's document or file, then its project directory (the one
+	// place a directory's files are wanted) or its body file.
+	type want struct {
+		path string
+		dir  bool
+	}
+	paths := []want{{src, false}}
 	switch {
 	case project != "":
-		paths = append(paths, project)
+		paths = append(paths, want{project, true})
 	case body != "" && body != src:
-		paths = append(paths, body)
+		paths = append(paths, want{body, false})
 	}
-	for _, p := range paths {
-		if p == "" {
+	for _, w := range paths {
+		if w.path == "" {
 			continue
 		}
-		files, err := st.read(p)
+		files, err := st.read(w.path, w.dir)
 		if err != nil {
 			return err
 		}
@@ -338,7 +361,7 @@ func (st *downloadState) addSchedules(by string, refs []string, entries []Schedu
 			}
 			return err
 		}
-		files, err := st.read(src)
+		files, err := st.read(src, false)
 		if err != nil {
 			return err
 		}
@@ -359,7 +382,7 @@ func (st *downloadState) addSchedules(by string, refs []string, entries []Schedu
 // sub-workflow its steps run.
 func (st *downloadState) addWorkflow(row defRow) error {
 	st.wfsSeen[row.name] = true
-	files, err := st.read(row.path)
+	files, err := st.read(row.path, false)
 	if err != nil {
 		return err
 	}

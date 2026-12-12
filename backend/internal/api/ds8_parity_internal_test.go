@@ -219,6 +219,17 @@ func TestDS8_AFileCanSayWhatTheEditorCan(t *testing.T) {
 		}
 	}
 
+	// What a key holds, beneath the top level, is one Go type on both sides
+	// (a job's prompts, watches and Vault passwords), so its fields cannot
+	// drift: this fails if either side stops using the shared type.
+	job, file := reflect.TypeOf(jobComposeInput{}), reflect.TypeOf(gitlab.JobYAML{}.Spec)
+	for composeField, fileField := range map[string]string{"Prompts": "Prompts", "Watch": "Watch", "VaultPasswords": "VaultPasswords"} {
+		a, okA := job.FieldByName(composeField)
+		b, okB := file.FieldByName(fileField)
+		if !okA || !okB || a.Type != b.Type {
+			t.Errorf("a job's %s: the editor's is %v, a file's %v; want one type", composeField, a.Type, b.Type)
+		}
+	}
 	// An inline schedule entry is one shape said twice.
 	if a, b := tagNames(reflect.TypeOf(composeScheduleEntry{}), "json"), tagNames(reflect.TypeOf(gitlab.ScheduleEntry{}), "yaml"); !reflect.DeepEqual(a, b) {
 		t.Errorf("an inline schedule entry: the editor says %v, a file %v", a, b)

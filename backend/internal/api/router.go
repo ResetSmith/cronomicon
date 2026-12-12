@@ -153,8 +153,8 @@ type Options struct {
 	// LogArchiveChanged is called after the archive store is rebuilt from a
 	// settings save, so the sweep re-reads its schedule (SL-2). Optional.
 	LogArchiveChanged func()
-	// RepoTest tests a repository's connection: it lists the remote's refs and
-	// asks whether the token may push (2.4.0 Phase I3). gitlab.TestConnection
+	// RepoTest tests a repository's connection: it lists the remote's refs
+	// (2.4.0 Phase I3; no push handshake since 2.6.0). gitlab.TestConnection
 	// when nil; a test replaces it rather than reach a remote.
 	RepoTest func(ctx context.Context, cfg *config.Config, url, token, branch string) gitlab.ConnectionTest
 }

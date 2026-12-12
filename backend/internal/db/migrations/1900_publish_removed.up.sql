@@ -34,14 +34,17 @@ SELECT EXISTS (
        AND a.manage_freezes = o.manage_freezes
 ) AS same;
 
--- A role is matched as login matches it (auth.CanonRole: trimmed, lowercase).
+-- A role is matched as login matches it (auth.CanonRole: Go's TrimSpace and
+-- ToLower). SQL's trim() takes off spaces alone, so the white space TrimSpace
+-- knows is named: a hand-written grant on "approver<TAB>" resolved to the role
+-- at login, and would have been left naming a role that is gone.
 UPDATE OR IGNORE access_grants SET role = 'operator'
- WHERE lower(trim(role)) = 'approver' AND (SELECT same FROM _approver_260) = 1;
+ WHERE lower(trim(role, char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288))) = 'approver' AND (SELECT same FROM _approver_260) = 1;
 -- What the dedupe index held back: the group holds `operator` there already.
 DELETE FROM access_grants
- WHERE lower(trim(role)) = 'approver' AND (SELECT same FROM _approver_260) = 1;
+ WHERE lower(trim(role, char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288))) = 'approver' AND (SELECT same FROM _approver_260) = 1;
 UPDATE service_accounts SET role = 'operator'
- WHERE lower(trim(role)) = 'approver' AND (SELECT same FROM _approver_260) = 1;
+ WHERE lower(trim(role, char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288))) = 'approver' AND (SELECT same FROM _approver_260) = 1;
 DELETE FROM roles
  WHERE name = 'approver' AND (SELECT same FROM _approver_260) = 1;
 

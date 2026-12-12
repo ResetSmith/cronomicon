@@ -661,7 +661,7 @@ export function WorkflowEditor() {
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
         In-app workflow composition requires the <strong>Compose</strong> capability (Admin-only in v20).
-        Git-defined workflows are authored through the publish flow.
+        A workflow that is a file of a repository is managed in Git: it is changed there.
       </div>
     );
   }
@@ -669,8 +669,8 @@ export function WorkflowEditor() {
   if (gitSource)
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
-        This workflow is <strong>Git-authored</strong> — read-only here. Edit it through the publish flow;
-        only cronomicon-source workflows are editable in-app.
+        This workflow is <strong>managed in Git</strong>: read-only here. Change its file in its agency's repository
+        and sync; only a workflow built in the app is edited here.
       </div>
     );
   if ((complexGraph || forceCanvas) && canvasTree) {

@@ -48,7 +48,7 @@ const scriptName = (s: Script) => s.name ?? "";
 
 // Read-only catalog over scripts/*.yaml synced from GitLab (B-Git). A script is
 // the reusable executable unit; the "used by" reverse index makes a shared
-// script's blast radius visible. Authoring is via the Git publish flow — no edit
+// script's blast radius visible. A script is written in its repository — no edit
 // surface here.
 // Sortable columns (TS-8, the sorting-update plan) — flat/search mode only;
 // browse mode keeps the folder tree's alpha order. Tags excluded (multi-value).

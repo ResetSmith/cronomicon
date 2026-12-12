@@ -182,12 +182,154 @@ func TestQ283_AnotherAgencysWorkflowsCloseNoCycle(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "would create a cycle: b → a → b") {
 		t.Errorf("a real cycle within FIN: %s", rec.Body)
 	}
-	// And a global administrator, who has no home on a create, is judged in
-	// each agency the workflow could become: a cycle through TAX's is one.
+	// A global administrator's edit is judged in the workflow's own agency
+	// too: a cycle through TAX's is one.
 	taxA := "/api/v1/workflows/" + one(`SELECT rowid FROM workflows WHERE name = 'a' AND owner_agency = 'ag:TAX'`)
 	rec = do("TAX's a made to run TAX's b", gRoot, http.MethodPut, taxA, wf("a", child("b")), http.StatusUnprocessableEntity)
 	if !strings.Contains(rec.Body.String(), "would create a cycle") {
 		t.Errorf("a real cycle within TAX, saved by a global administrator: %s", rec.Body)
+	}
+}
+
+// A caller with no home (no agency in use, no ownerAgency): the workflow
+// becomes its jobs' agency, and that is where a cycle is judged. Judged in
+// every agency it could become, FIN's new c → b was refused over TAX's b → c
+// (the review of DS4). And the step is pinned to the workflow's own agency's
+// workflow of the name, where both agencies hold one.
+func TestQ283_ACallerWithNoHomeIsJudgedInTheWorkflowsOwnAgency(t *testing.T) {
+	_, _, do, one := q283Cast(t)
+	wf := func(name, steps string) string { return `{"name":"` + name + `","steps":[` + steps + `]}` }
+	child := func(name string) string { return `{"type":"workflow","name":"go","workflow":"` + name + `"}` }
+	both := gFinAdmin + "," + gTaxAdmin
+	do("TAX's c", gTaxAdmin, http.MethodPost, "/api/v1/workflows", wf("c", `{"type":"job","name":"tax-only"}`), http.StatusCreated)
+	do("TAX's b runs TAX's c", gTaxAdmin, http.MethodPost, "/api/v1/workflows", wf("b", child("c")), http.StatusCreated)
+	do("FIN's b", gFinAdmin, http.MethodPost, "/api/v1/workflows", wf("b", `{"type":"job","name":"fin-own"}`), http.StatusCreated)
+	finB := one(`SELECT uid FROM workflows WHERE name = 'b' AND owner_agency = 'ag:FIN'`)
+	for i, who := range []string{gRoot, both} {
+		name := []string{"c1", "c2"}[i]
+		// Named c1/c2, with FIN's job and a step on `b`: FIN's, and no cycle.
+		do(who+" creating FIN's workflow with no agency in use", who, http.MethodPost, "/api/v1/workflows",
+			wf(name, `{"type":"job","name":"fin-own"},`+child("b")), http.StatusCreated)
+		if owner := one(`SELECT owner_agency FROM workflows WHERE name = ?`, name); owner != "ag:FIN" {
+			t.Errorf("%s: the workflow is %s's, want FIN's", who, owner)
+		}
+		if steps := one(`SELECT steps FROM workflows WHERE name = ?`, name); !strings.Contains(steps, finB) {
+			t.Errorf("%s: the step on b is not pinned to FIN's b (%s): %s", who, finB, steps)
+		}
+	}
+	// The same with the owner named, and a step on `b` alone: FIN's b.
+	for i, who := range []string{gRoot, both} {
+		name := []string{"d1", "d2"}[i]
+		do(who+" creating a workflow FIN is named the owner of", who, http.MethodPost, "/api/v1/workflows",
+			`{"name":"`+name+`","ownerAgency":"ag:FIN","steps":[`+child("b")+`]}`, http.StatusCreated)
+		if steps := one(`SELECT steps FROM workflows WHERE name = ?`, name); !strings.Contains(steps, finB) {
+			t.Errorf("%s: with FIN named the owner, the step on b is not pinned to FIN's b: %s", who, steps)
+		}
+	}
+	// And a real cycle through the new workflow's own name is still one: TAX's
+	// b runs c, so TAX's c made to run b is refused, for a caller with no home.
+	rec := do("a real cycle, created with no agency in use", gRoot, http.MethodPost, "/api/v1/workflows",
+		wf("e", `{"type":"job","name":"tax-only"},`+child("e")), http.StatusUnprocessableEntity)
+	if !strings.Contains(rec.Body.String(), "cannot run itself") {
+		t.Errorf("a workflow that runs itself: %s", rec.Body)
+	}
+}
+
+// The review of DS4: two requests still told a name another agency holds
+// from one nobody holds.
+func TestQ283_NoRequestTellsAnotherAgencysNameFromNobodys(t *testing.T) {
+	h, _, do, _ := q283Cast(t)
+	const nobody = "nobody-holds-this"
+	do("TAX's a", gTaxAdmin, http.MethodPost, "/api/v1/workflows", `{"name":"a","steps":[{"type":"job","name":"tax-only"}]}`, http.StatusCreated)
+	do("TAX's b runs TAX's a", gTaxAdmin, http.MethodPost, "/api/v1/workflows",
+		`{"name":"b","steps":[{"type":"workflow","name":"go","workflow":"a"}]}`, http.StatusCreated)
+	same := func(what, who, path, header, held, heldBody, nobodyBody string) {
+		t.Helper()
+		send := func(body string) (int, string) {
+			if header != "" {
+				rec := gateReqWithHeader(t, h, http.MethodPost, path, who, body, "X-Cronomicon-Agency", header)
+				return rec.Code, rec.Body.String()
+			}
+			rec := gateReq(t, h, http.MethodPost, path, who, body)
+			return rec.Code, rec.Body.String()
+		}
+		gotCode, got := send(heldBody)
+		refCode, ref := send(nobodyBody)
+		if want := strings.ReplaceAll(ref, nobody, held); gotCode != refCode || got != want {
+			t.Errorf("%s (%s, %s, agency in use %q)\n  a name TAX holds: %d %s\n  a name nobody holds: %d %s", what, who, path, header, gotCode, got, refCode, want)
+		}
+		if strings.Contains(got, "tax-hosts") || gotCode/100 == 2 && strings.HasSuffix(path, "/workflows") {
+			t.Errorf("%s: %d %s", what, gotCode, got)
+		}
+	}
+	for _, who := range []string{gFinAdmin, gFinComposer} {
+		for _, path := range []string{"/api/v1/workflows", "/api/v1/workflows/validate"} {
+			// H1: the body names TAX the owner, and no agency is in use.
+			for _, c := range [][2]string{
+				{"tax-only", `{"name":"x","ownerAgency":"ag:TAX","steps":[{"type":"job","name":"%s"}]}`},
+				{"tax-flow", `{"name":"x","ownerAgency":"ag:TAX","steps":[{"type":"workflow","name":"go","workflow":"%s"}]}`},
+				// A cycle spelled in TAX's workflows' names: `a` with a step on `b`.
+				{"b", `{"name":"a","ownerAgency":"ag:TAX","steps":[{"type":"workflow","name":"go","workflow":"%s"}]}`},
+				// The workflow's own name is one TAX holds.
+				{"tax-flow", `{"name":"%s","ownerAgency":"ag:TAX","steps":[{"type":"job","name":"fin-own"}]}`},
+			} {
+				same("TAX named the owner by FIN's composer", who, path, "", c[0],
+					strings.Replace(c[1], "%s", c[0], 1), strings.Replace(c[1], "%s", nobody, 1))
+			}
+			// H2: a step that carries an identity, a made-up one included.
+			for _, header := range []string{"", "ag:FIN"} {
+				const pinned = `{"name":"x","steps":[{"type":"workflow","name":"go","workflow":"%s","workflowUid":"made-up-uid"}]}`
+				same("a made-up workflowUid", who, path, header, "tax-flow",
+					strings.Replace(pinned, "%s", "tax-flow", 1), strings.Replace(pinned, "%s", nobody, 1))
+				const jobPinned = `{"name":"x","steps":[{"type":"job","name":"%s","jobUid":"made-up-uid"}]}`
+				same("a made-up jobUid", who, path, header, "tax-only",
+					strings.Replace(jobPinned, "%s", "tax-only", 1), strings.Replace(jobPinned, "%s", nobody, 1))
+			}
+		}
+	}
+}
+
+// A revision restored is at home in its workflow's agency, as an edit is (the
+// review of DS4): its steps by name are its own agency's jobs.
+func TestQ283_ARevisionRestoredIsReadInItsWorkflowsAgency(t *testing.T) {
+	h, pool, do, one := q283Cast(t)
+	job := func(name, scope string) string {
+		return `{"name":"` + name + `","scriptRef":"backup-db","scope":"` + scope + `"}`
+	}
+	// TAX's first: read across agencies, the name finds the older row.
+	do("TAX's dup", gTaxAdmin, http.MethodPost, "/api/v1/jobs", job("dup", "tax-hosts"), http.StatusCreated)
+	do("FIN's dup", gFinAdmin, http.MethodPost, "/api/v1/jobs", job("dup", "fin-hosts"), http.StatusCreated)
+	finDup := one(`SELECT uid FROM jobs WHERE name = 'dup' AND owner_agency = 'ag:FIN'`)
+	do("FIN's workflow", gFinAdmin, http.MethodPost, "/api/v1/workflows", `{"name":"fw","steps":[{"type":"job","name":"fin-own"}]}`, http.StatusCreated)
+	path := "/api/v1/workflows/" + one(`SELECT rowid FROM workflows WHERE name = 'fw'`)
+	do("an edit, which keeps revision 1", gFinAdmin, http.MethodPut, path, `{"name":"fw","steps":[{"type":"job","name":"fin-own"}]}`, http.StatusOK)
+	// Revision 1 as a release before the pin kept it: a step by name.
+	if _, err := pool.Exec(`UPDATE definition_revisions SET snapshot_json = json_set(snapshot_json, '$.steps', json('[{"type":"job","name":"dup"}]'))
+	                         WHERE kind = 'workflow' AND name = 'fw' AND revision_no = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if n := one(`SELECT COUNT(*) FROM definition_revisions WHERE kind = 'workflow' AND name = 'fw' AND revision_no = 1 AND snapshot_json LIKE '%"dup"%'`); n != "1" {
+		t.Fatalf("revision 1 was not rewritten (%s)", n)
+	}
+	const restore = "/api/v1/definitions/workflow/fw/revisions/1/restore"
+	for _, who := range []string{gFinAdmin + "," + gTaxAdmin, gRoot} {
+		for _, header := range []string{"", "ag:FIN"} {
+			var code int
+			var body string
+			if header != "" {
+				rec := gateReqWithHeader(t, h, http.MethodPost, restore, who, `{}`, "X-Cronomicon-Agency", header)
+				code, body = rec.Code, rec.Body.String()
+			} else {
+				rec := gateReq(t, h, http.MethodPost, restore, who, "")
+				code, body = rec.Code, rec.Body.String()
+			}
+			if code/100 != 2 {
+				t.Errorf("%s restoring FIN's revision (agency in use %q) = %d %s, want it restored", who, header, code, body)
+			}
+			if owner, steps := one(`SELECT owner_agency FROM workflows WHERE name = 'fw'`), one(`SELECT steps FROM workflows WHERE name = 'fw'`); owner != "ag:FIN" || !strings.Contains(steps, finDup) {
+				t.Errorf("%s: after the restore the workflow is %s's and runs %s; want FIN's, FIN's dup (%s)", who, owner, steps, finDup)
+			}
+		}
 	}
 }
 

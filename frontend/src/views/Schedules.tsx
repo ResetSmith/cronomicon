@@ -152,7 +152,7 @@ export function Schedules() {
 // Read-only catalog over first-class Schedules (A10a) — schedules/*.yaml synced
 // from GitLab plus operator-authored (cronomicon-source) rows. A schedule is the
 // reusable cron primitive; the "used by" reverse index makes a shared schedule's
-// blast radius visible. Git authoring is via the publish flow; cronomicon authoring
+// blast radius visible. A Git-owned schedule is changed in its repository; cronomicon authoring
 // is the Schedule Builder (+ New schedule). Rendered as the Catalog tab of the
 // Schedules surface.
 // Sortable columns (TS-8, the sorting-update plan); see the tableId note at
@@ -607,7 +607,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
           )
         ) : (
           <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
-            Authored in Git{s.sourcePath ? <> (<span style={{ fontFamily: c.mono }}>{s.sourcePath}</span>)</> : null} — read-only here; edit via the publish flow.
+            Authored in Git{s.sourcePath ? <> (<span style={{ fontFamily: c.mono }}>{s.sourcePath}</span>)</> : null} — managed in Git: read-only here; change the file in its repository.
           </span>
         )}
         {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}

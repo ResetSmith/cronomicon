@@ -45,6 +45,10 @@ type ApproverOutcome struct {
 	Differs []string
 }
 
+// roleSpace is the white space login trims from a role's name (Go's
+// TrimSpace), as SQL's trim() takes it: migration 1900 names the same.
+const roleSpace = "char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)"
+
 // approverPermissions are the permissions that stay, by column and by the
 // name the Roles card shows. The comparison is over those the schema read
 // has (compose since 990, manage_freezes since 1870: a migration on the way
@@ -143,7 +147,7 @@ func (rep *Report260) addReadOnly(ctx context.Context, pool *sql.DB) error {
 		       EXISTS (SELECT 1 FROM access_grants o
 		                WHERE o.role = 'operator' AND o.ad_group = g.ad_group
 		                  AND COALESCE(o.agency_id, '') = COALESCE(g.agency_id, '') AND o.all_scopes = g.all_scopes)
-		  FROM access_grants g WHERE lower(trim(g.role)) = 'approver' ORDER BY g.ad_group, 2`)
+		  FROM access_grants g WHERE lower(trim(g.role, `+roleSpace+`)) = 'approver' ORDER BY g.ad_group, 2`)
 	if err != nil {
 		return err
 	}
@@ -163,7 +167,7 @@ func (rep *Report260) addReadOnly(ctx context.Context, pool *sql.DB) error {
 	if err := grants.Err(); err != nil {
 		return err
 	}
-	accounts, err := pool.QueryContext(ctx, `SELECT name FROM service_accounts WHERE lower(trim(role)) = 'approver' ORDER BY name`)
+	accounts, err := pool.QueryContext(ctx, `SELECT name FROM service_accounts WHERE lower(trim(role, `+roleSpace+`)) = 'approver' ORDER BY name`)
 	if err != nil {
 		return err
 	}

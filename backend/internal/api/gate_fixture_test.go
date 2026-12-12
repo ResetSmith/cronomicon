@@ -169,10 +169,8 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 }
 
 // fakeRepoTest stands in for a remote (2.4.0 Phase I3): every connection
-// answers and may push, except a URL that says it is read-only, or a token
-// that does (may not push), or a URL that says it is unreachable (does not
-// answer). The real check is the gitlab package's, tested there against git
-// http-backend.
+// answers, except a URL that says it is unreachable, or a token that does.
+// (Until 2.6.0 it also said whether the token might push.)
 func fakeRepoTest(_ context.Context, _ *config.Config, url, token, branch string) gitlab.ConnectionTest {
 	if strings.Contains(token, "unreachable") {
 		url += "/unreachable"

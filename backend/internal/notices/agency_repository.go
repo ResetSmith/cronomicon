@@ -45,10 +45,13 @@ func checkAgencyNoRepository(ctx context.Context, database *sql.DB) error {
 		found = append(found, Finding{
 			AgencyID: id,
 			Subject:  id,
-			Detail: "The agency " + name + " has no repository connected. A repository is where an agency's definitions " +
-				"live, and where its publishes and the assignments it is given are committed. Until it is connected the agency " +
-				"works as it does now, and cannot receive an assignment or be published to. Its administrator (configureApp on " +
-				name + ") connects it (a URL on the allowed hosts, and a token that can push) under Settings → Repositories; " +
+			// (Until 2.6.0 it said the repository was where publishes and
+			// assignments were committed, and asked for a token that can push:
+			// Cronomicon reads a repository and never writes to one now.)
+			Detail: "The agency " + name + " has no repository connected. A repository is where an agency's scripts live, " +
+				"and the definitions it keeps as files. Until it is connected the agency works as it does now, with what is " +
+				"built in the app, and has no files to sync. Its administrator (configureApp on " +
+				name + ") connects it (a URL on the allowed hosts, and a token that can read it) under Settings → Repositories; " +
 				"this notice clears when it is done.",
 		})
 	}

@@ -396,6 +396,18 @@ func (s *Server) restoreRevision(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength != 0 {
 			_ = json.NewDecoder(r.Body).Decode(&rep)
 		}
+		// At home in its agency, as an edit is (compose_home.go; question 283,
+		// the review of DS4). A restore had no home, so a revision's steps by
+		// name were read across agencies: with FIN and TAX each holding `dup`,
+		// a composer of both was refused the restore as a change of agency,
+		// and a global administrator told to repair made FIN's workflow TAX's,
+		// where the same graph sent as an edit stays FIN's.
+		var home string
+		if err := s.db.QueryRowContext(r.Context(), `SELECT COALESCE(owner_agency, '') FROM workflows WHERE uid = ?`, liveUID).Scan(&home); err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		r = withComposeAgency(r, home)
 		s.writeComposedWorkflow(w, r, in, id.Email, false, liveUID, rep)
 	case revKindSchedule:
 		var in scheduleInput

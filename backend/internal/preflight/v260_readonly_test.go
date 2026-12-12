@@ -27,7 +27,7 @@ import (
 // (1870's Manage freezes), which is that release's change and not this one's.
 func access260(t *testing.T, pool *sql.DB, perms []string) map[string]string {
 	t.Helper()
-	bits := "COALESCE((SELECT " + strings.Join(perms, " || ") + " FROM roles r WHERE r.name = lower(trim(x.role))), 'no role')"
+	bits := "COALESCE((SELECT " + strings.Join(perms, " || ") + " FROM roles r WHERE r.name = lower(trim(x.role, " + roleSpace + "))), 'no role')"
 	out := map[string]string{}
 	for _, q := range []string{
 		`SELECT 'group ' || x.ad_group || '|' || COALESCE(x.agency_id, '*'), ` + bits + ` FROM access_grants x`,
@@ -69,9 +69,12 @@ func TestThe260SectionSaysWhatTheMigrationDoesWithApprover(t *testing.T) {
 		  ('g4', 'both', 'operator', 'ag-tax', 0, 't'),
 		  ('g5', 'both', 'operator', 'ag-fin', 0, 't'),
 		  ('g6', 'odd-case', ' Approver', 'ag-fin', 0, 't'),
+		  ('g8', 'odd-tab', 'approver' || char(9), 'ag-tax', 0, 't'),
+		  ('g9', 'odd-newline', char(10) || 'APPROVER' || char(13), 'ag-tax', 0, 't'),
 		  ('g7', 'fin-admins', 'admin', 'ag-fin', 0, 't');
 		INSERT INTO service_accounts (id, name, token_hash, role, agency_id, all_scopes, created_by, created_at) VALUES
 		  ('s1', 'ci-approver', 'h1', 'approver', 'ag-fin', 0, 't', 't'),
+		  ('s3', 'ci-odd', 'h3', char(9) || 'Approver', 'ag-fin', 0, 't', 't'),
 		  ('s2', 'ci-operator', 'h2', 'operator', NULL, 1, 't', 't');`
 	cases := []struct {
 		name, seed, want string
@@ -82,7 +85,8 @@ func TestThe260SectionSaysWhatTheMigrationDoesWithApprover(t *testing.T) {
 		{"as shipped, nothing names it", ``, ApproverRemoved, false, []string{"nothing names it: the upgrade removes it"}},
 		{"as shipped, named", named, ApproverMoved, false,
 			[]string{"the group fin-approvers, on FIN", "the group all-approvers, on every agency",
-				"the group both, on TAX (the group holds operator there already", "the group odd-case, on FIN", "the service account ci-approver"}},
+				"the group both, on TAX (the group holds operator there already", "the group odd-case, on FIN", "the service account ci-approver",
+				"the group odd-tab, on TAX", "the group odd-newline, on TAX", "the service account ci-odd"}},
 		{"publish taken off approver, named", named + `UPDATE roles SET publish_schedule = 0 WHERE name = 'approver';`, ApproverMoved, false, nil},
 		{"approver given more", named + `UPDATE roles SET manage_env_vars = 1 WHERE name = 'approver';`, ApproverKept, true,
 			[]string{"differ in more (Manage variables and secrets)", "the group fin-approvers, on FIN"}},
@@ -162,8 +166,8 @@ func TestThe260SectionSaysWhatTheMigrationDoesWithApprover(t *testing.T) {
 					t.Errorf("the kept role still says it publishes: %q", description)
 				}
 				var naming int
-				_ = pool.QueryRow(`SELECT (SELECT COUNT(*) FROM access_grants WHERE lower(trim(role)) = 'approver') +
-				                          (SELECT COUNT(*) FROM service_accounts WHERE lower(trim(role)) = 'approver')`).Scan(&naming)
+				_ = pool.QueryRow(`SELECT (SELECT COUNT(*) FROM access_grants WHERE lower(trim(role, ` + roleSpace + `)) = 'approver') +
+				                          (SELECT COUNT(*) FROM service_accounts WHERE lower(trim(role, ` + roleSpace + `)) = 'approver')`).Scan(&naming)
 				if !c.approverAfter && naming != 0 {
 					t.Errorf("%d grant(s) or service account(s) name a role that is gone", naming)
 				}

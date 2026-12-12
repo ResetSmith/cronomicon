@@ -222,3 +222,44 @@ func TestADownloadLeavesOutAnUnsafePath(t *testing.T) {
 		t.Errorf("taken %v, left out %v", st.files, st.unsafe)
 	}
 }
+
+// One file is read where one file is meant (the review of DS4). A job's
+// `scriptPath` that names a directory, `jobs` itself for one, brought every
+// file under it into the zip as "script", past the question of which jobs the
+// caller may read: it is refused. And a project directory over the bound is
+// refused on its files' sizes, before any of them is read.
+func TestADownloadReadsOneFileWhereOneIsMeant(t *testing.T) {
+	a, repo, remote := newSyncFixture(t)
+	grCommitFiles(t, repo, remote, map[string]string{
+		"jobs/dir.yaml":        "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: dir\nspec:\n  run_type: bash\n  scriptPath: jobs\n",
+		"jobs/secret.yaml":     "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: secret\nspec:\n  run_type: bash\n  command: echo other\n",
+		"scripts/big.yaml":     "apiVersion: cronomicon.io/v1\nkind: Script\nmetadata:\n  name: big\nspec:\n  run_type: ansible\n  project_root: scripts/big\n  entry: scripts/big/site.yml\n",
+		"scripts/big/site.yml": "- hosts: localhost\n  tasks: []\n",
+		"jobs/big.yaml":        "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: big\nspec:\n  script_ref: big\n",
+	}, "a job whose scriptPath is a directory, and a project")
+	grSync(t, a, "the repository")
+	reg := NewRegistry(a.db, slog.New(slog.NewTextHandler(io.Discard, nil)), &config.Config{})
+	reg.cloneDir = func(string) string { return a.cloneDir }
+	uid := grString(t, a.db, `SELECT COALESCE((SELECT uid FROM jobs WHERE name = 'dir' AND repo_id = ?), '')`, fixtureRepo)
+	if uid == "" {
+		t.Skip("sync refuses a scriptPath that names a directory: nothing to download")
+	}
+	res, err := reg.Download(context.Background(), DownloadRequest{Kind: "job", UID: uid, MayReadJob: func(string, string) bool { return false }})
+	var refused *DownloadError
+	if !errors.As(err, &refused) || refused.Code != "unreadable" || !strings.Contains(refused.Message, "is a directory") {
+		t.Errorf("a job whose scriptPath is a directory: %v, %v; want it refused as unreadable", res, err)
+	}
+
+	// The bound, held before the read: with 10 bytes left, the project
+	// directory (more than that) is refused.
+	big := grString(t, a.db, `SELECT uid FROM jobs WHERE name = 'big' AND repo_id = ?`, fixtureRepo)
+	st := &downloadState{ctx: context.Background(), r: reg, repo: fixtureRepo, cloneDir: a.cloneDir, size: MaxDownloadBytes - 10,
+		files: map[string]DownloadedFile{}, scriptsSeen: map[string]bool{}, schedulesSeen: map[string]bool{}, calendars: map[string]bool{}}
+	st.sha = grString(t, a.db, `SELECT last_sha FROM git_repos WHERE id = ?`, fixtureRepo)
+	if _, err := st.read("scripts/big", true); !errors.As(err, &refused) || refused.Code != "too_large" {
+		t.Errorf("a directory over what is left of the bound: %v, want too_large", err)
+	}
+	if res, err := reg.Download(context.Background(), DownloadRequest{Kind: "job", UID: big}); err != nil || !strings.Contains(dlPaths(res), "scripts/big/site.yml") {
+		t.Errorf("the project within the bound: %v, %v", res, err)
+	}
+}
