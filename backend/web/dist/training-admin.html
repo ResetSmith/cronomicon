@@ -4010,8 +4010,8 @@
             workflow that is managed in Git. It gives a zip of the definition's files with what it needs
             (its script or project, its schedules and, for a workflow, every job and sub-workflow its
             steps reach), at their repository paths, with a <code>README.txt</code> that names what the
-            files do not carry: the secrets, variables, SSH keys, scope hosts and target host they refer
-            to. The other agency's people commit the files to their own repository and set
+            files do not carry: the secrets, variables, SSH keys and target hosts they refer to, and
+            that the scopes' hosts are not files. The other agency's people commit the files to their own repository and set
             <code>spec.scope</code>.</p>
         <p>A download is a read. Anyone who can read the definition may take it, and nothing is
             recorded. The copies that <em>Give to an agency…</em> committed before 2.6.0 stay in the

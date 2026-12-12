@@ -2638,10 +2638,10 @@
                         settings. The two never overlap on one definition, because a definition has one owner.</p>
                 </div>
                 <p>What the app keeps <em>about</em> a Git-owned definition is the app's, and stays editable there:
-                    its tags, its notes, and whether it is paused. That leads to the <strong>one documented
-                        exception</strong> to &ldquo;read-only in the app&rdquo;: the per-instance <em>“disable
-                        workflow”</em> toggle. You may disable any workflow — even one managed in Git — from the UI as an
-                    emergency override, without editing its YAML. (See <a href="#workflows">§8</a>.)</p>
+                    its tags, its notes, whether it is paused, the SSH key on a job's panel and the secrets and
+                    variables bound to it. None of these is in the file. <strong>Pause</strong> is the one that
+                    changes what runs: you may pause any job or workflow, even one managed in Git, from the UI as an
+                    emergency stop, without editing its YAML. (See <a href="#workflows">§8</a>.)</p>
 
                 <h3>2.4 Scopes &amp; inventory</h3>
                 <p>A <strong>scope</strong> is a named target environment — a list of hosts. Examples:
@@ -3219,9 +3219,10 @@
                     <p>Until 2.6.0 there was an eighth permission, <strong>Publish</strong>, and a fourth built-in
                         role, <strong>Approver</strong>, which was Operator plus Publish. Cronomicon no longer writes
                         to a repository, so the permission went with the Publish screen. The upgrade settled Approver
-                        in one of three ways, and nobody's access changed in any of them: where nothing named it, the
-                        role was removed; where it granted what Operator grants, its grants and service accounts were
-                        moved to Operator and the role was removed; where an administrator had changed one of the two
+                        in one of three ways, and nobody's access changed in any of them: where it granted what
+                        Operator grants and nothing named it, the role was removed; where it granted what Operator
+                        grants and grants or service accounts named it, they were moved to Operator and the role was
+                        removed; where an administrator had changed one of the two
                         roles, it was kept as an ordinary role that can be edited or deleted. If your access grant
                         read <em>approver</em>, look under <strong>My access</strong> (<a href="#my-access">§3.2</a>):
                         it now reads <em>operator</em>, or still <em>approver</em>.</p>
@@ -5554,10 +5555,11 @@
                     does not exist, one that would close a <strong>loop</strong> (the refusal names the whole path), and
                     one whose upstream you are not allowed to see. <strong>A reaction's upstream is its own agency's</strong>:
                     it resolves by name within the agency, where a name is one job and one workflow, and a reaction
-                    in a Git file points at its own agency's definition or at none, never at another agency's. An
-                    <code>onSource</code> in the file is optional and is a statement that must hold: set, the
-                    reaction resolves only when the watched definition is of that kind (<code>git</code> or
-                    <code>cronomicon</code>). Reactions are written by whoever composes on the
+                    in a Git file points at its own agency's definition or at none, never at another agency's. A reaction's
+                    <code>onSource</code> is a statement that must hold: the reaction resolves only when the watched
+                    definition is of that kind. <strong>Omitted, it means <code>git</code></strong>: to watch a
+                    definition built in the app, write <code>onSource: cronomicon</code>. A file whose reaction
+                    names a definition that its agency does not hold in that kind is not synced. Reactions are written by whoever composes on the
                     definition's agency. A reaction to another agency's definition, made before 2.4.0, no longer fires
                     and is listed in <a href="#notices">Notices</a> (<code>reaction_other_agency</code>).</p>
 
@@ -6202,8 +6204,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         in the README.</li>
                     <li><strong>The file is named</strong> <code>job-&lt;name&gt;.zip</code> or
                         <code>workflow-&lt;name&gt;.zip</code>. Files are read from the repository at the commit it
-                        last synced, not from a later one. A symbolic link or a submodule is never followed: it is
-                        left out and named in the README.</li>
+                        last synced, not from a later one. A symbolic link or a submodule is never followed: one inside a
+                        script's project directory is left out and named in the README, and a file that is itself one
+                        refuses the download (<code>422 unreadable</code>).</li>
                 </ul>
                 <p><strong>The README.txt</strong> names the definition, whose repository it came from and the
                     commit, and has three parts:</p>
@@ -9204,9 +9207,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     </li>
                     <li>For a job or workflow <strong>managed in Git</strong>, do all of this in its file instead, under
                         <code>spec.reactions</code> (<code>onKind</code>, <code>onName</code>, <code>onOutcome</code>).
-                        A name is one definition in the agency, so <code>onName</code> is enough;
-                        <code>onSource</code> is optional and is a statement that must hold: set, the reaction
-                        resolves only when the watched definition is of that kind. The in-app
+                        <code>onSource</code> says which kind the watched definition is, and omitted it means
+                        <code>git</code>: to watch a job or workflow built in the app, write
+                        <code>onSource: cronomicon</code>, or the file is not synced. The in-app
                         editor shows the <em>managed in Git</em> notice in place of its form: <em>So are its
                             reactions: they are the <code>spec.reactions</code> list in its file.</em>
                     </li>

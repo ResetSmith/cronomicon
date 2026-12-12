@@ -4192,7 +4192,8 @@
                         step, a sub-workflow step, a job's schedule) makes one lookup in its agency and finds the
                         one definition. A <code>jobSource</code> on a step, an <code>onSource</code> on a reaction
                         and a <code>?source=</code> on a route are statements that must hold: the reference
-                        resolves only when the one definition is of that kind. In the workflow canvas the select
+                        resolves only when the one definition is of that kind. An omitted <code>onSource</code> is
+                        not neutral: it means <code>git</code>. In the workflow canvas the select
                         is <strong>Job must be</strong>: <em>either kind</em>, <em>managed in Git</em> or
                         <em>built in the app</em>.</li>
                     <li><strong>Cronomicon reads a repository and never writes to it.</strong> There is no Publish
@@ -4235,9 +4236,11 @@
                         History; they are not linked to the new one. Whatever named the old definition by identity
                         must be pointed at the new one: a step of a workflow built in the app is picked again in
                         the editor (it fails with <em>&ldquo;the job this step points to no longer
-                            exists&rdquo;</em> until then, &sect;4.6). Check each reaction that watched it: a
-                        reaction records the kind of its upstream (<code>onSource</code>), and that has
-                        changed. For a schedule, the delete is refused while a job or workflow uses it, until you
+                            exists&rdquo;</em> until then, &sect;4.6). Check each reaction that watched it, because a reaction records
+                        the kind of its upstream (<code>onSource</code>) and that has changed. A reaction built in
+                        the app stays <em>missing</em> and never fires until it is pointed at the new definition. A
+                        reaction in another Git file that says <code>onSource: cronomicon</code> must be changed in
+                        the same commit, or that file stops syncing. For a schedule, the delete is refused while a job or workflow uses it, until you
                         force it (<em>Force delete</em>); the forced delete detaches each of them, and they stop
                         firing on that schedule. After the sync, open each job and workflow built in the app that
                         used it, select the schedule again, and save.</li>
@@ -5571,7 +5574,8 @@ cronomicon validate .                # any checkout, without the -agency checks
                     than one definition of the name answers <code>409 ambiguous_name</code> (&sect;6.5). A
                     <code>?source=</code>, a step's <code>jobSource</code> and a reaction's <code>onSource</code>
                     are <strong>statements that must hold</strong>: the reference resolves only when the one
-                    definition is of that source. They are not an order between the sources. On screen, a
+                    definition is of that source (an omitted <code>onSource</code> means <code>git</code>). They are
+                    not an order between the sources. On screen, a
                     collision inside
                     your own visibility renders the name agency-qualified (<code>deploy &middot; FIN</code>).</p>
 
@@ -9443,8 +9447,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         for each workflow that it changed (the workflow's agency, actor <code>system</code>) and no
                         revision. If a write fails, the marker is not set and the next start tries again.
                         <code>preflight</code> lists the workflows whose steps will be pinned, and each reference
-                        that stays by name, with the reason (no definition of the name in the workflow's own
-                        agency, more than one, or one in the recycle bin). Each step runs what it ran. What
+                        that stays by name, with the reason (for example: no definition of the name in the
+                        workflow's own agency, or none in the source the step states; more than one; one in the
+                        recycle bin; a sub-workflow that is off). Each step runs what it ran. What
                         changes:
                         <ul>
                             <li>A pinned step does not follow a job or workflow that is deleted and made again
