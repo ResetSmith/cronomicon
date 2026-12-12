@@ -13,6 +13,227 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.6.0] - 2026-12-12
+
+One owner per definition. A job, a workflow or a schedule is **managed in
+Git** (a file of its agency's repository, read-only in the app) or **built in
+the app** (made in the editors, held in the database), never both, and a name
+is one definition per agency. Scripts and playbooks stay in Git only. Cronomicon reads an agency's repository and no longer writes to one.
+Bastions are removed.
+
+### Upgrading
+
+**Run `cronomicon preflight` with the new image first, and keep its output.**
+Its 2.6.0 section has four parts, in this order: names held twice, workflow
+steps by identity, what the end of publishing changes, and bastions. The
+first start logs the steps it pinned and no more: for the built-in role
+`approver` the output of `preflight` before the upgrade is the only record
+of what the upgrade did. Migrations **1880** to **1910** (schema v1910). The runner
+protocol stays **15**: an agent of 2.5.9 serves a 2.6.0 server.
+
+**2.6.0 does not start while an agency holds a name twice.** From 2.6.0 a
+name is one job, one workflow and one schedule per agency, whichever way it
+was made. A database where an agency holds a name both in the app and in a
+file of its repository is refused at start and left as it was; `preflight`
+exits 4 and lists each such name, both agencies, and what refers to it with
+which of the two it takes today. A definition in the recycle bin holds its
+name. Resolve each pair **on 2.5.9**: change the name in the repository's
+file (or remove the file), or delete the app's definition and purge it from
+the recycle bin. A definition built in the app cannot be renamed: to keep
+it, build it again under another name first. The built-in agency's definitions built in the app count
+against every agency's, as their names always have. A database older than
+2.4.0 is first brought to 2.5.9's schema (1870) and asked there; refused, it
+stays at 1870, and the message says to start 2.5.9 on it.
+
+**Bastions are removed, and nothing is refused.** The upgrade deletes the
+bastion records and each host record's bastion. A host that was reached
+through one is dialled directly afterwards, which fails as unreachable where
+the hop was needed, and its *verified* state is reset. Before upgrading, put
+a runner inside each such network and bind the scope to it. `preflight` lists
+the records deleted and the hosts dialled directly. It marks one case with
+`!!`: a host whose own address another record also uses (dialled directly it
+reaches THAT machine, and connects if the runner trusts its key and the login
+is accepted there: give the host a runner inside its network, or change its
+address). It also lists the bastion addresses the local runner still trusts
+a key for (remove each key under Runners → Local runner → Host keys unless a
+host record is dialled there; an agent's own `known_hosts` may hold them
+too). A
+host record written with `via` is refused (422). Cronomicon has no bastion
+feature from this release.
+
+**Seven permissions, three built-in roles.** The permission to publish
+(`publishSchedule`) is gone with publishing. The built-in role `approver`
+differed from `operator` only by it, and the upgrade settles it in one of
+three ways, which `preflight` names for your installation: removed where
+nothing names it; its grants and service accounts moved to `operator` and the
+role removed, where it grants what `operator` grants; kept as an ordinary
+role that can be deleted, where an administrator has changed one of the two.
+Nobody's access changes in any of the three. A migration writes no change-log
+row, so run `preflight` before upgrading and keep what it says.
+`/capabilities` no longer carries `publishSchedule` or
+`publishScheduleGlobal`, `/git-repo-names` no `canPublish`; a role `PUT` that
+still sends `publishSchedule` has the key ignored.
+
+**Cronomicon never pushes to a repository.** Publish (its screen, its route
+`POST /schedules/publish` and its permission) and "Give to an agency…"
+(`POST /agencies/{agencyId}/assign`) are removed. A repository's token needs
+read access only; one that can do more keeps working and may be replaced. The
+connection test no longer tries a push and a save no longer refuses a token
+that can only read (`token_cannot_push` is gone). The files earlier
+assignments committed stay in the agencies' repositories and go on syncing;
+the record of them goes (the tables `assignments` and `assignment_files`),
+and with it the notice that an original has changed
+(`assignment_update_available`): nobody is told of that from now on. Schedule
+pushes made before 2.6.0 stay readable in History.
+
+**`cronomicon validate` (and the validation image) is stricter.** It now
+fails a file whose typed key has a value of the wrong shape (`retries: many`),
+which sync has always refused the whole file for and `validate` passed in
+silence. An agency's CI that passed such a file goes red on 2.6.0's image. It
+also warns of a workflow step whose job or sub-workflow the repository does
+not hold, of a step key no reader knows, and of a step's spelling used on a
+job (`backoffSeconds`, `continueOnError`).
+
+**Workflows built in the app: steps are pinned at the first start.** A step
+that names its job or its sub-workflow by name alone is given the identity of
+what it runs today (one change-log row per workflow changed, actor `system`;
+no revision). `preflight` lists the steps that will be pinned and those that
+stay by name, with the reason. Each step runs what it ran. What changes:
+
+- A pinned step does not follow a job or workflow that is deleted and made
+  again under its name (in the app: purged and made again; in Git: its file
+  removed, synced, and added again). The step fails until it is picked again
+  in the editor, as a step picked in the editors always has.
+- A workflow saved through the API by name is stored, and answered, with
+  `jobUid` and `workflowUid`.
+- A save that was refused over ANOTHER agency's job of the same name
+  (`crosses_agencies`) is no longer refused, and a `workflow_spans_agencies`
+  notice raised over one clears. A workflow that does run two agencies' jobs
+  and was not counted may now be listed.
+- A composer who sends a step by name that their own agency does not hold is
+  answered **422 "unknown job"** (or "unknown workflow"), where the answer was
+  403 naming another agency's scope. A global administrator's request is read
+  across agencies as before.
+
+**Moving a definition built in the app to Git is delete and recreate.**
+2.6.0 has no handover that keeps a definition's identity, its run history
+link, its tags and its bindings: delete the app's (and purge it, since a
+binned one holds its name), then sync the file. A handover that keeps
+identity is planned for the next release.
+
+**Going back to 2.5.9** is lossy: the bastion table and the host records'
+`via` come back empty, the assignment records are gone, the permission to
+publish comes back held by `admin` alone, and an `approver` the upgrade
+removed comes back as it shipped with nothing naming it (the grants and
+service accounts moved to `operator` stay there).
+
+### Added
+
+- **Managed in Git.** Every screen that meets a Git-owned job, workflow or
+  schedule says so in one sentence, with the file and whose repository it is
+  in: the job composer, the workflow editor and the schedule builder (in
+  place of the form, to a reader with or without Compose), the job and
+  workflow detail panels, the Schedules list and the reactions editor. The
+  schedule builder opened on a Git schedule shows the notice instead of
+  "Could not load schedule".
+- **Download files** on a Git-owned job or workflow
+  (`GET /jobs/{jobId}/download`, `GET /workflows/{workflowId}/download`): a
+  zip of its files with what it needs (its script or project, its schedules
+  and, for a workflow, every job and sub-workflow its steps reach), at their
+  repository paths, with a `README.txt` that names what the files do not
+  carry: the secrets, variables, SSH keys, scope hosts and target host they
+  refer to, and anything left out. It is how one agency hands a definition
+  to another, which commits the files to its own repository and sets
+  `spec.scope`. A download is a read: anyone who can read the definition may
+  take it, a job a step runs is included only when the caller may read that
+  job, and nothing is recorded. Files are read from the repository at its
+  synced commit; a symbolic link or submodule is never followed; one
+  download is bounded at 64 MiB.
+- **A Git-owned job can say what one built in the app can.** A job's file
+  reads `spec.env` (a mapping; no `CRONOMICON_` name), `spec.backoff_seconds`
+  and `spec.continue_on_error`. A malformed value is an error in
+  `cronomicon validate` and a warning at sync, where it is stored as none and
+  the job still syncs.
+- **A file whose name the app holds is that file's problem**, listed with
+  the repository's problems (Settings → Repositories, and the notice
+  `git_sync_problems`), not a failed sync: the file is not synced, the sync
+  is not marked partial and nothing is pruned for it. It says to change the
+  name in the file, or to delete the app's definition and purge it from the
+  recycle bin (a deleted one holds its name until it is purged, and a
+  definition built in the app cannot be renamed).
+- **Sync warns of a step the repository does not hold.** A Git workflow's
+  step may go on naming a job or workflow built in the app; sync and
+  `validate` say that the repository refers to something it does not hold,
+  and that the step fails if the agency has none.
+- `preflight`'s 2.6.0 section (above), run on any schema from 2.4.0.
+
+### Changed
+
+- **A name is one definition per agency, across both sources**, for jobs,
+  workflows and schedules: the composers' create, a restore from the recycle
+  bin and sync all ask one rule, and the answer to a person is "name already
+  in use". Two agencies may still each hold a name. Schedules have a unique
+  index on agency and name (migration 1890).
+- **The order between the two sources is gone within an agency.** A workflow
+  step, a sub-workflow step, the composer's step check and a composed job's
+  schedule each make one lookup by name in the agency. Nothing that resolved
+  on 2.5.9 resolves differently: a test compares every arrangement with
+  2.5.9's own code.
+- **`jobSource`, `onSource` and `?source=` are statements that must hold**: a
+  reference that names a source resolves only when the one definition is of
+  that source. A `jobSource` that names neither source is refused by the
+  composer and warned of at sync. In the workflow canvas the select is **Job
+  must be** (*either kind*, *managed in Git*, *built in the app*); a step
+  pinned to its job runs that job whatever the select says.
+- **The trigger route's 409 `ambiguous_name`** now says the name "is held by
+  more than one definition this token reaches" and to use a token of the
+  agency whose definition it should run; `?source=` is offered only where the
+  two differ in source.
+- **A workflow's stored steps are read in its own agency** by every check
+  that asks whose a workflow is: another agency's job or workflow of a name
+  no longer makes a workflow that agency's to edit or delete, nor refuses its
+  own administrators.
+- `central_holds_work` lists the built-in agency's jobs and workflows in the
+  recycle bin (they hold their names against every agency until purged), and
+  its remedy no longer names publishing.
+- The repository form no longer asks for a bot name and email (they were who
+  a publish committed as); the API still takes and stores them, unread.
+- Wording in the screens' sentences: "in-app" and "built in the app" for the
+  source `cronomicon`, "managed in Git" for `git` (the Source column's badge
+  is unchanged); the editors' refusal names the Compose permission on the
+  agency.
+
+### Removed
+
+- **Bastions:** the bastion records and Settings → SSH Targets' *Bastion
+  Configuration*, a host record's *Connect Via*, `/ssh/bastions*`, the local
+  runner's hop, a bastion's host-key scan and trust, the readiness state
+  *behind a bastion*, the refusal `bastion_host_needs_key` and the notice
+  `bastion_in_use`. History stays readable (a secret use *bastion_auth*, the
+  change log's Bastions rows).
+- **Publish:** `POST /schedules/publish`, the Publish screen
+  (`/jobs/publish` now opens Jobs), the permission `publishSchedule` and the
+  concurrent-edit check on the base commit that went with it.
+- **Assignment:** `POST /agencies/{agencyId}/assign`, "Give to an agency…",
+  the notice `assignment_update_available`. Sync still accepts
+  `metadata.origin` in a file, and ignores it.
+- The notice text and screens that promised a push, and the connection
+  test's push check and protected-branch warning.
+
+### Fixed
+
+- A job file with no `metadata.name` is judged by the name it is stored
+  under (its target host's), so it cannot land beside the app's job of that
+  name.
+- `cronomicon validate` no longer passes a file sync refuses for a typed key
+  of the wrong shape.
+- The canvas inspector's "Source (A11)" select read as an order between the
+  sources; the held-name sync problem said "rename it here" on a screen of
+  the app.
+- A Git definition of the built-in agency's leftover repository is no longer
+  told that "the next sync" brings a change in: that repository does not
+  sync.
+
 ## [2.5.9] - 2026-12-10
 
 ### Upgrading
