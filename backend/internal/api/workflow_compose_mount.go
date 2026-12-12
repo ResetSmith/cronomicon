@@ -159,10 +159,10 @@ func (s *Server) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 	// AF-2 — the graph being REPLACED. writeComposedWorkflow checks the incoming
 	// one; both must pass, or a departmental composer could take over a workflow
 	// driving out-of-reach jobs simply by sending a graph of their own jobs.
-	if !s.requireComposeStepScopes(w, r, id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
+	if !s.requireComposeStepScopes(w, asStoredGraph(r), id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
 		return
 	}
-	if !s.requireJoblessWorkflowOwner(w, r, id, existing) {
+	if !s.requireJoblessWorkflowOwner(w, asStoredGraph(r), id, existing) {
 		return
 	}
 	// The input, and beside it a repair's fields (question 46): an edit that
@@ -214,10 +214,10 @@ func (s *Server) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// AF-2 — deleting is authoring: same per-job authority as editing the graph.
-	if !s.requireComposeStepScopes(w, r, id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
+	if !s.requireComposeStepScopes(w, asStoredGraph(r), id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
 		return
 	}
-	if !s.requireJoblessWorkflowOwner(w, r, id, existing) {
+	if !s.requireJoblessWorkflowOwner(w, asStoredGraph(r), id, existing) {
 		return
 	}
 	// RX-24 — refuse while reactions WATCH this workflow, unless forced. Its own

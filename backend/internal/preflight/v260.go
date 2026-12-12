@@ -563,8 +563,9 @@ func (r Report260) Write(w io.Writer) {
 		if pinned > 0 {
 			p("")
 			p("The first start gives %d step(s) in %d workflow(s) the identity of what they run today. They run what", pinned, changed)
-			p("they ran. One thing changes: such a step no longer follows a job that is deleted and made again under")
-			p("its name (pick the job again in the editor then), as a step picked in the editor never has.")
+			p("they ran. One thing changes: such a step no longer follows a job or a workflow that is deleted and made")
+			p("again under its name (a job of a repository: one a sync removed and a later sync brought back). Pick it")
+			p("again in the editor then, as for a step picked in the editor today.")
 			for _, w := range r.StepsByName {
 				if w.Pinned > 0 {
 					p("    %s: the workflow %s%s: %d step(s)", w.Agency, w.Workflow, binnedWord(w.Binned), w.Pinned)

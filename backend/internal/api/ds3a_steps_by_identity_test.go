@@ -56,6 +56,34 @@ func TestDS3a_AnotherAgencysJobOfANameIsNotRefusedOverAWorkflowItCannotSee(t *te
 		t.Fatalf("FIN's workflow runs FIN's jobs only, and is listed as spanning: %+v, %v", spanning, err)
 	}
 
+	// And FIN's workflow stays FIN's to change (the review of DS3a): its step
+	// that names, by name, the job TAX has now made runs nothing, so nothing of
+	// TAX's is asked of FIN's administrator. Read across agencies, the stored
+	// graph asked them for compose on TAX's scope: they could neither edit nor
+	// delete their own workflow, and the 403 named tax-hosts.
+	exec(`INSERT INTO workflows (uid, name, source, steps, enabled, synced_at, owner_agency)
+	      VALUES ('w-ghosts', 'ghosts', 'cronomicon', '[{"type":"job","name":"ghost"}]', 1, 't', 'ag:FIN')`)
+	wfID := func(uid string) string { return rowID(t, pool, `SELECT rowid FROM workflows WHERE uid = ?`, uid) }
+	for _, c := range []struct{ what, method, uid, body string }{
+		{"TAX's administrator editing FIN's workflow", http.MethodPut, "w-nightly", `{"name":"nightly","steps":[{"type":"job","name":"ghost"}]}`},
+		{"TAX's administrator deleting FIN's workflow whose one step names TAX's job by name", http.MethodDelete, "w-ghosts", ""},
+	} {
+		if rec := gateReq(t, h, c.method, "/api/v1/workflows/"+wfID(c.uid), gTaxAdmin, c.body); rec.Code/100 == 2 {
+			t.Fatalf("%s: %d (%s)", c.what, rec.Code, rec.Body)
+		}
+	}
+	rec := gateReq(t, h, http.MethodPut, "/api/v1/workflows/"+wfID("w-nightly"), gFinAdmin,
+		`{"name":"nightly","steps":[{"type":"job","name":"backup"},{"type":"job","name":"fin-own"}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("FIN's administrator editing FIN's workflow, dropping the step that runs nothing: %d (%s)", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "tax-hosts") {
+		t.Errorf("the answer names TAX's scope: %s", rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodDelete, "/api/v1/workflows/"+wfID("w-ghosts"), gFinAdmin, ""); rec.Code/100 != 2 {
+		t.Fatalf("FIN's administrator deleting FIN's workflow: %d (%s)", rec.Code, rec.Body)
+	}
+
 	// A workflow that does reach another agency's job, by its identity, is
 	// still what it was: listed, and a save that makes one is refused.
 	var taxBackup string
@@ -70,7 +98,7 @@ func TestDS3a_AnotherAgencysJobOfANameIsNotRefusedOverAWorkflowItCannotSee(t *te
 		t.Fatalf("the workflow pinned to TAX's job: %+v, %v", spanning, err)
 	}
 	const both = gFinAdmin + "," + gTaxAdmin
-	rec := gateReq(t, h, http.MethodPost, "/api/v1/workflows", both,
+	rec = gateReq(t, h, http.MethodPost, "/api/v1/workflows", both,
 		`{"name":"both","ownerAgency":"ag:FIN","steps":[{"type":"job","name":"fin-own"},{"type":"job","name":"backup","jobUid":"`+taxBackup+`"}]}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("a workflow of FIN's job and TAX's, by identity: %d, want 409 (%s)", rec.Code, rec.Body)

@@ -39,6 +39,21 @@ func composeAgencyOf(ctx context.Context) string {
 	return a
 }
 
+type storedGraphKey struct{}
+
+// asStoredGraph is r for the questions asked of a workflow's STORED graph (an
+// edit's, of the graph it replaces; a delete's): its name-only steps are read
+// in the workflow's own agency and nowhere else (stepJobRow).
+func asStoredGraph(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), storedGraphKey{}, true))
+}
+
+// storedGraphOf reports whether asStoredGraph marked the context.
+func storedGraphOf(ctx context.Context) bool {
+	stored, _ := ctx.Value(storedGraphKey{}).(bool)
+	return stored
+}
+
 // creationComposeAgency is a new workflow's agency: the one the request works
 // in, else the one it names, else the caller's one agency to compose in (as
 // workflowSaveOwner decides a new workflow's owner); "" for anyone else (a
@@ -61,11 +76,22 @@ func creationComposeAgency(r *http.Request, named string) string {
 // stepJobRow resolves ONE step's job for a workflow at home in
 // composeAgencyOf(ctx): its scope and its agency (agencyid.JobSQL; a job whose
 // owner cannot be read is Global's). A name-only step is that agency's job of
-// the name when it has one, as the engine runs it; else, as before, any
-// agency's: on a save the incoming graph's jobs say whose the workflow
-// becomes (workflowSaveOwner; a global administrator's repair names another
-// agency's jobs), and a step on a job of another agency is refused by the
-// scope it is on, not answered "unknown".
+// the name when it has one, as the engine runs it.
+//
+// When it has none, what is asked depends on the graph. Of a graph being
+// SAVED the lookup goes on, as before, to any agency's job of the name: the
+// incoming graph's jobs say whose the workflow becomes (workflowSaveOwner; a
+// global administrator's repair names another agency's jobs), and a step on
+// a job of another agency is refused by the scope it is on, not answered
+// "unknown". Of a graph that is STORED (asStoredGraph: the one an edit
+// replaces, the one a delete removes) it stops there: the engine runs nothing
+// for such a step, so there is nothing of it to hold authority over (2.6.0,
+// the review of DS3a). Until then the stored graph was read across agencies
+// too, and asked the caller for compose on the other agency's scope. That was
+// out of an ordinary composer's reach while another agency's job of a name a
+// step names was refused (the check DS3a corrected); once it is not, FIN's
+// administrator could neither edit nor delete FIN's own workflow whose step
+// names, by name, a job TAX made later, and the 403 named TAX's scope.
 func (s *Server) stepJobRow(ctx context.Context, ref workflow.StepRef) (scope sql.NullString, agency string, ok bool) {
 	read := func(where string, args ...any) bool {
 		var a sql.NullString
@@ -100,6 +126,9 @@ func (s *Server) stepJobRow(ctx context.Context, ref workflow.StepRef) (scope sq
 		}
 		if read(where, args...) {
 			return scope, agency, true
+		}
+		if storedGraphOf(ctx) {
+			return sql.NullString{}, "", false
 		}
 	}
 	// Across agencies, where two may hold the name, one in each source: the

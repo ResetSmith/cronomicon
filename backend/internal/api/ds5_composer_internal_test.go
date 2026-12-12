@@ -125,6 +125,16 @@ func TestDS5_TheComposerFindsAStepsJobAsBefore(t *testing.T) {
 				if gs != ws || ga != wa || gok != wok {
 					t.Errorf("%v, agency %q, %+v: got %v %q %v, want %v %q %v", arr, agency, ref, gs, ga, gok, ws, wa, wok)
 				}
+				// A STORED graph (asStoredGraph; 2.6.0, the review of DS3a): a
+				// step by name is its workflow's own agency's job or no job,
+				// never another agency's; a pin, and a workflow with no agency,
+				// read as above.
+				ss, sa, sok := s.stepJobRow(context.WithValue(ctx, storedGraphKey{}, true), ref)
+				wantOK := gok && (ref.UID != "" || agency == "" || ga == agency)
+				if sok != wantOK || (sok && (ss != gs || sa != ga)) {
+					t.Errorf("%v, agency %q, %+v, of a stored graph: got %v %q %v, want found %v (as saved: %v %q %v)",
+						arr, agency, ref, ss, sa, sok, wantOK, gs, ga, gok)
+				}
 			}
 		}
 		if t.Failed() {

@@ -77,6 +77,17 @@ type SpanningWorkflow struct {
 // and the first start now pin such steps (workflow.PinJobSteps,
 // PinStoredSteps); this reading is for what stays by name.
 // workflow.TestDS3a_TheCheckReadsAStepAsTheEngineDoes holds the two equal.
+//
+// Two differences are left, both older than DS3a (its review, finding 4 and a
+// nit). Two steps of one graph that name one job by name and state different
+// jobSources are ONE reference to the engine, the last one's source deciding
+// (collectStepRefs); here each is read with its own, so the workflow's own
+// agency's job may be counted where the engine finds none. Only the
+// workflow's own agency can be added that way, and a save and the first start
+// pin both steps or neither. And the steps are found by json_tree, which
+// reaches an object with a name wherever it sits, where the engine walks
+// only the containers a step kind has (a parallel's jobs, a sequence's
+// steps, a branch's arms).
 func SpanningWorkflows(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }) ([]SpanningWorkflow, error) {

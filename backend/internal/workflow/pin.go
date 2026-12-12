@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
@@ -113,6 +115,16 @@ func (e *Engine) childPinTarget(ctx context.Context, ref WorkflowRef, home strin
 //
 // The JSON walk reaches the steps the engine's walk reaches (stepKind): a
 // parallel's arms, a sequence's steps, a branch's two arms.
+//
+// The two readings of the JSON are not the same reading: the engine's
+// (ParseSteps) takes a key in any letter case, the last of several winning,
+// and the walk here takes the keys as spelled. A graph sent through the API
+// with a key spelled otherwise ("Type", "JobUid") could so be pinned in part,
+// or have a second jobUid written beside the one it carries, and run another
+// job than before (the review of DS3a). So the result is read back as the
+// engine reads it and must be the graph that was read, with exactly the
+// references that were resolved now pinned (pinnedAsMeant); if it is not,
+// nothing is pinned and every reference stays by name.
 func pinSteps(raw []byte, jobUID func(StepRef) (uid, why string), childUID func(WorkflowRef) (uid, why string)) ([]byte, PinResult, error) {
 	var res PinResult
 	typed, err := ParseSteps(string(bytes.TrimSpace(raw)))
@@ -219,7 +231,75 @@ func pinSteps(raw []byte, jobUID func(StepRef) (uid, why string), childUID func(
 	if err := enc.Encode(steps); err != nil {
 		return raw, PinResult{Left: res.Left}, err
 	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), res, nil
+	out := bytes.TrimRight(buf.Bytes(), "\n")
+	if after, err := ParseSteps(string(out)); err != nil || !pinnedAsMeant(typed, after, jobs, children) {
+		// Not pinned at all: left by name, where it runs as it did.
+		left := PinResult{}
+		const why = "its workflow's steps spell a key in another letter case than the pin writes; pick the step again in the editor"
+		for name := range jobs {
+			left.Left = append(left.Left, LeftStep{Names: name, Kind: "job", Why: why})
+		}
+		for name := range children {
+			left.Left = append(left.Left, LeftStep{Names: name, Kind: "workflow", Why: why})
+		}
+		sort.Slice(left.Left, func(i, j int) bool {
+			a, b := left.Left[i], left.Left[j]
+			return a.Kind < b.Kind || (a.Kind == b.Kind && a.Names < b.Names)
+		})
+		return raw, left, nil
+	}
+	return out, res, nil
+}
+
+// pinnedAsMeant reports whether after is before with the resolved references
+// pinned and nothing else different, as the engine reads both: step for step,
+// in the engine's walk, a job step by name whose name was resolved now carries
+// that uid, a sub-workflow step likewise, and every other step names what it
+// named.
+func pinnedAsMeant(before, after []Step, jobs, children map[string]string) bool {
+	flat := func(steps []Step, pin bool) []string {
+		var out []string
+		var walk func([]Step)
+		walk = func(ss []Step) {
+			for _, s := range ss {
+				switch stepKind(s) {
+				case "job":
+					uid := s.JobUID
+					if pin && uid == "" && s.Name != "" {
+						uid = jobs[s.Name]
+					}
+					out = append(out, "job\x00"+s.Name+"\x00"+s.Source+"\x00"+uid)
+				case "parallel":
+					out = append(out, "parallel")
+					walk(s.Jobs)
+				case "sequence":
+					out = append(out, "sequence")
+					walk(s.Steps)
+				case "branch":
+					out = append(out, "branch")
+					if s.Pass != nil {
+						out = append(out, "pass")
+						walk(s.Pass.Steps)
+					}
+					if s.Fail != nil {
+						out = append(out, "fail")
+						walk(s.Fail.Steps)
+					}
+				case stepKindWorkflow:
+					uid := s.WorkflowUID
+					if pin && uid == "" && s.Workflow != "" {
+						uid = children[s.Workflow]
+					}
+					out = append(out, "workflow\x00"+s.Name+"\x00"+s.Workflow+"\x00"+uid)
+				default:
+					out = append(out, "other\x00"+s.Type+"\x00"+s.Name)
+				}
+			}
+		}
+		walk(steps)
+		return out
+	}
+	return slices.Equal(flat(before, true), flat(after, false))
 }
 
 // pinStepsMarker is the settings row that says the first start's pass ran to
@@ -293,7 +373,10 @@ func storedPins(ctx context.Context, e *Engine) (out []StoredPin, unreadable int
 	}
 	// Resolved after the cursor is closed: each lookup is a query of its own.
 	for _, p := range all {
-		home := e.Home(ctx, p.rowid)
+		// The workflow's home as Engine.Home reads it, from the row already
+		// read: Home answers "" when its own read fails, and with no home a
+		// name is looked up across every agency (the review of DS3a).
+		home := AgencyHome(p.Agency)
 		after, res, perr := pinSteps([]byte(p.before),
 			func(ref StepRef) (string, string) { return pinTarget(ctx, e.db, ref, home) },
 			func(ref WorkflowRef) (string, string) { return e.childPinTarget(ctx, ref, home) })

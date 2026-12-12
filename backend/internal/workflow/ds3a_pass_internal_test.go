@@ -205,3 +205,54 @@ func TestDS3a_AnInstallationWithNothingToPinIsMarkedDone(t *testing.T) {
 		t.Fatalf("%+v, %v", rep, err)
 	}
 }
+
+// The review of DS3a, finding 2: the engine reads a key in any letter case,
+// the pin's walk reads it as spelled. Where the two would disagree about which
+// steps are by name, nothing is pinned: a graph pinned in part, or given a
+// second jobUid beside the one it carries, would run another job than before.
+func TestDS3a_AGraphThePinCannotRewriteSafelyIsLeftAsItIs(t *testing.T) {
+	job := func(ref StepRef) (string, string) {
+		if ref.Name == "x" {
+			return "U-NEW", ""
+		}
+		return "", "none"
+	}
+	child := func(ref WorkflowRef) (string, string) {
+		if ref.Name == "kid" {
+			return "W-NEW", ""
+		}
+		return "", "none"
+	}
+	for _, c := range []struct{ what, raw string }{
+		// The pass arm's sequence is one to the engine and no step to the walk:
+		// only the fail arm would be pinned, and the two steps of one name,
+		// one reference before, would be two.
+		{"a container's type in another case", `[{"type":"branch","pass":{"steps":[{"Type":"sequence","steps":[{"name":"x","jobSource":"git"}]}]},"fail":{"steps":[{"name":"x","jobSource":"cronomicon"}]}}]`},
+		// The first step is pinned already, to the engine: a jobUid written
+		// beside its JobUid would win, and re-point it.
+		{"an identity spelled otherwise", `[{"name":"x","JobUid":"U-TWIN"},{"name":"x"}]`},
+		{"a sub-workflow's identity spelled otherwise", `[{"type":"workflow","name":"go","workflow":"kid","WorkflowUid":"W-TWIN"},{"type":"workflow","name":"go2","workflow":"kid"}]`},
+		{"a name spelled otherwise", `[{"Name":"x"},{"name":"x"}]`},
+	} {
+		out, res, err := pinSteps([]byte(c.raw), job, child)
+		if err != nil || string(out) != c.raw || res.Pinned != 0 || len(res.Left) == 0 {
+			t.Errorf("%s: pinned %d, left %+v, %v:\n%s", c.what, res.Pinned, res.Left, err, out)
+			continue
+		}
+		if !strings.Contains(res.Left[0].Why, "letter case") {
+			t.Errorf("%s: left because %q", c.what, res.Left[0].Why)
+		}
+	}
+	// The same graphs spelled as the editors spell them are pinned.
+	out, res, err := pinSteps([]byte(`[{"type":"branch","pass":{"steps":[{"type":"sequence","steps":[{"name":"x","jobSource":"git"}]}]},"fail":{"steps":[{"name":"x","jobSource":"cronomicon"}]}},{"type":"workflow","name":"go","workflow":"kid"}]`), job, child)
+	if err != nil || res.Pinned != 3 || strings.Count(string(out), `"jobUid":"U-NEW"`) != 2 || !strings.Contains(string(out), `"workflowUid":"W-NEW"`) {
+		t.Errorf("the canonical graph: pinned %d, %v:\n%s", res.Pinned, err, out)
+	}
+	// Odd JSON is returned as it came.
+	for _, raw := range []string{``, `  `, `[]`, `null`, `[null]`, `[1,"a"]`, `[{"name":"x","jobUid":"U-OLD"}]`} {
+		out, res, err := pinSteps([]byte(raw), job, child)
+		if string(out) != raw || res.Pinned != 0 {
+			t.Errorf("%q: %q, pinned %d, %v", raw, out, res.Pinned, err)
+		}
+	}
+}

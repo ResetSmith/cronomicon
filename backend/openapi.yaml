@@ -12457,11 +12457,15 @@ components:
             Since 2.6.0 the server fills it in: a step sent with a name alone
             is given the identity of the one job of that name in the workflow's
             own agency (a job of its repository, or one built in the app), and
-            the saved workflow is returned, and stored, with it. A step whose
-            name finds no job there, or more than one, stays by name and is
-            read by name in the workflow's own agency. A pinned step does not
-            follow a job that is deleted and made again under its name: save
-            the step by name again, or pick the job again in the editor.
+            the saved workflow is returned, and stored, with it. A save whose
+            step names no job is refused as before (422), so a step is left by
+            name only where the agency holds more than one job of the name, or
+            in a workflow stored before 2.6.0 whose name found none when the
+            upgrade pinned its steps; such a step is read by name in the
+            workflow's own agency. A pinned step does not follow a job that is
+            deleted and made again under its name (a job of a repository: one
+            a sync removed and a later sync brought back): save the step by
+            name again, or pick the job again in the editor.
             Git-sourced workflows ignore it (names identify jobs within a
             repository).
         status: { $ref: '#/components/schemas/RunStatus' }
