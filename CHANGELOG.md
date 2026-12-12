@@ -233,6 +233,11 @@ service accounts moved to `operator` stay there).
 - A Git definition of the built-in agency's leftover repository is no longer
   told that "the next sync" brings a change in: that repository does not
   sync.
+- No message tells an operator to rename a definition built in the app,
+  whose name is fixed when it is made: the held-name sync problem, the start
+  guard's refusal, `preflight` and the trigger route's 409 now say to change
+  the file's name, or to delete the app's definition and purge it.
+- Dependencies: `github.com/klauspost/compress` 1.20.2 (govulncheck).
 
 ## [2.5.9] - 2026-12-10
 
