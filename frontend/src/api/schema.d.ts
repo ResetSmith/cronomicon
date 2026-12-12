@@ -168,6 +168,20 @@ export interface paths {
          *     agency's jobs. 409 `crosses_agencies`, and nothing is written;
          *     the message names the workflow to a saver who may compose in its
          *     agency.
+         *
+         *     **A name is looked for in the workflow's own agency (v2.6.0).** A
+         *     step that names its job, or its sub-workflow, by name alone is that
+         *     agency's of the name, or it is unknown (422 `validation_failed`,
+         *     "step references unknown job" / "unknown workflow"), whether the name
+         *     is held by nobody or by another agency: the answer is the same, and
+         *     says nothing of another agency. Until v2.6.0 a name another agency
+         *     held was answered 403 naming that agency's scope. A step that names
+         *     another agency's definition by identity (`jobUid`, `workflowUid`)
+         *     keeps its refusals (403 on the scope, 409 `crosses_agencies`), and a
+         *     global administrator still names another agency's job by name, as a
+         *     repair does. With no agency in use and no `ownerAgency`, a name is
+         *     looked for among the agencies the caller composes in. A sub-workflow
+         *     cycle is judged within the workflow's own agency.
          */
         put: operations["updateJob"];
         post?: never;
@@ -184,6 +198,52 @@ export interface paths {
          *     them dangling, flagged `missing` on the Reactions tab.
          */
         delete: operations["deleteJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{jobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the files of a Git-owned job
+         * @description v2.6.0 (question 278). A zip of the job's files WITH what it needs,
+         *     laid out as its repository holds them, and a `README.txt` beside
+         *     them: the job's file, its script (a script document's body file or project
+         *     directory with it) and the reusable schedules it names. The README lists the files, how another agency
+         *     uses them (copy them into its own repository, set each job's
+         *     `spec.scope` to a scope of its own, commit and sync), and what the
+         *     files do not carry: the secrets, SSH keys and variables they name or
+         *     are bound to in the app, target hosts, calendars, the definitions
+         *     they react to, and anything they refer to that the repository does
+         *     not hold.
+         *
+         *     It replaces `POST /agencies/{agencyId}/assign` (removed), which
+         *     committed the same files into another agency's repository. Nothing
+         *     is written here, to a repository or to Cronomicon: nothing is
+         *     stamped, recorded or followed, and nobody is told when the original
+         *     changes.
+         *
+         *     **A read.** Anyone who may read the job may download it (its
+         *     agency's people, and those who reach every agency); one the caller
+         *     may not read answers 404, as its detail does. Every file is read
+         *     from the repository's objects at the commit it last synced, never
+         *     from a working tree; a symbolic link or submodule in a script's
+         *     project directory is left out and named in the README.
+         *
+         *     422 `not_in_git` for a job built in the app (it has no files), 409
+         *     `unsynced` when its repository has no synced commit, 422 `unreadable`
+         *     when a file is not in that commit, 422 `too_large` over 64 MiB.
+         */
+        get: operations["downloadJobFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -383,7 +443,7 @@ export interface paths {
          * @description Scripts are the reusable executable unit (B-Git). Parsed from scripts/*.yaml
          *     in the GitLab clone at sync time and cached read-only (Git wins on read,
          *     §2.4); jobs reference a script via scriptRef. Read-only over the API —
-         *     authoring goes through the Git publish flow. Each row carries usedByCount,
+         *     a script is authored in its repository. Each row carries usedByCount,
          *     the number of jobs referencing it (blast-radius visibility), and since
          *     v2.4.0 `repoId`, the repository it is of.
          *
@@ -846,7 +906,7 @@ export interface paths {
          * @description Creates an in-app (source='cronomicon') first-class Schedule — a named cron (+
          *     optional plaintext env) authored without a Git round-trip. Requires the
          *     Compose capability on the owner agency (ownerAgency; v2.4.0, see ScheduleInput). Git-source schedules are read-only
-         *     here; they are authored through the Git publish flow.
+         *     here; they are authored in their repository.
          *
          *     v2.6.0 (DS-3): a name is one schedule per agency, built in the app or a
          *     file of the agency's repository (until then a Git schedule of the name
@@ -981,6 +1041,20 @@ export interface paths {
          *     the message names the workflow to a saver who may compose in its
          *     agency.
          *
+         *     **A name is looked for in the workflow's own agency (v2.6.0).** A
+         *     step that names its job, or its sub-workflow, by name alone is that
+         *     agency's of the name, or it is unknown (422 `validation_failed`,
+         *     "step references unknown job" / "unknown workflow"), whether the name
+         *     is held by nobody or by another agency: the answer is the same, and
+         *     says nothing of another agency. Until v2.6.0 a name another agency
+         *     held was answered 403 naming that agency's scope. A step that names
+         *     another agency's definition by identity (`jobUid`, `workflowUid`)
+         *     keeps its refusals (403 on the scope, 409 `crosses_agencies`), and a
+         *     global administrator still names another agency's job by name, as a
+         *     repair does. With no agency in use and no `ownerAgency`, a name is
+         *     looked for among the agencies the caller composes in. A sub-workflow
+         *     cycle is judged within the workflow's own agency.
+         *
          *     **A save that changes a workflow's agency is a repair (v2.4.0, IN-7).**
          *     A workflow's agency follows its jobs, so an edit that gives FIN's
          *     workflow TAX's jobs would make it TAX's: a global administrator's
@@ -1011,6 +1085,52 @@ export interface paths {
          *     through Git. CSRF required.
          */
         patch: operations["patchWorkflow"];
+        trace?: never;
+    };
+    "/workflows/{workflowId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the files of a Git-owned workflow
+         * @description v2.6.0 (question 278). A zip of the workflow's files WITH what it needs,
+         *     laid out as its repository holds them, and a `README.txt` beside
+         *     them: the workflow's file, its schedules, and every job and sub-workflow
+         *     its steps reach, with their scripts and schedules. The README lists the files, how another agency
+         *     uses them (copy them into its own repository, set each job's
+         *     `spec.scope` to a scope of its own, commit and sync), and what the
+         *     files do not carry: the secrets, SSH keys and variables they name or
+         *     are bound to in the app, target hosts, calendars, the definitions
+         *     they react to, and anything they refer to that the repository does
+         *     not hold.
+         *
+         *     It replaces `POST /agencies/{agencyId}/assign` (removed), which
+         *     committed the same files into another agency's repository. Nothing
+         *     is written here, to a repository or to Cronomicon: nothing is
+         *     stamped, recorded or followed, and nobody is told when the original
+         *     changes.
+         *
+         *     **A read.** Anyone who may read the workflow may download it (its
+         *     agency's people, and those who reach every agency); one the caller
+         *     may not read answers 404, as its detail does. Every file is read
+         *     from the repository's objects at the commit it last synced, never
+         *     from a working tree; a symbolic link or submodule in a script's
+         *     project directory is left out and named in the README. A job a step runs on a scope the caller does not read is left out and named too.
+         *
+         *     422 `not_in_git` for a workflow built in the app (it has no files), 409
+         *     `unsynced` when its repository has no synced commit, 422 `unreadable`
+         *     when a file is not in that commit, 422 `too_large` over 64 MiB.
+         */
+        get: operations["downloadWorkflowFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/workflows/{workflowId}/trigger": {
@@ -1863,69 +1983,14 @@ export interface paths {
          *     v2.4.0 (GR-26) a publish to an agency's repository is listed for that
          *     agency's people and for those whose grant reaches every agency;
          *     publishes to Global's, for every session.
+         *
+         *     **History since v2.6.0.** Cronomicon no longer pushes to a repository
+         *     (`POST /schedules/publish` and assignment by commit are removed), so
+         *     no new record is written; the list is of the pushes made until then.
          */
         get: operations["listSchedulePushes"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/schedules/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Publish a schedule edit (or new job YAML) to GitLab
-         * @description Commits the YAML to the connection's branch as the bot identity and
-         *     returns the new commit SHA (A2). The If-Match header carries the
-         *     base_sha the edit was based on — REQUIRED (hard contract per
-         *     A2/D2/D13). The validator enforces apiVersion and the YAML schema
-         *     (T10), returning line-numbered 422 errors. CSRF required.
-         *
-         *     **What a publish is based on (v2.4.0).** The server fetches the branch
-         *     first, and goes ahead only when the base_sha, the last synced commit
-         *     and the branch's head on the remote are one commit. Otherwise it
-         *     answers 412 with the diff and `currentSha`, the branch's head on the
-         *     remote, which is the base a retry carries. When the branch has commits
-         *     the last sync does not have, the 412's message says so and the server
-         *     starts a sync: the retry goes through once that sync has run. The push
-         *     is not forced, so a commit that somebody pushes between the fetch and
-         *     the push is not lost: the publish fails (503) and nothing of it is
-         *     left on the server. Until v2.4.0 the base was compared with the last
-         *     synced commit alone and the push was forced, which silently discarded
-         *     commits pushed to the branch since the last sync.
-         *
-         *     **Which repository, and who (v2.4.0, GR-24).** `repoId` in the body
-         *     names the repository; without it the publish is to Global's. A
-         *     repository other than Global's takes publishes from those who hold
-         *     `publishSchedule` on ITS agency: job files in scopes they hold it on,
-         *     and the agency's own `schedules/` and `workflows/` files. Another
-         *     agency's repository and one that is not there are refused 403 in the
-         *     same words; a global publisher is answered 404 for one that is not
-         *     there. **Global's repository takes publishes from a global publisher
-         *     only** (an administrator whose `publishSchedule` covers every agency):
-         *     403 for anyone else, whatever the file. From v2.2.2 to v2.3.x an
-         *     agency's approver could publish there a job file in a scope they held
-         *     the permission on; an agency now publishes to its own repository, and
-         *     one that has none asks a global publisher. Whether a job's name is
-         *     already taken is asked of the repository published to. A repository
-         *     with no connection yet (an agency created without one, v2.5.1 SG-40,
-         *     or Global's with no URL) is 422 `no_repository`.
-         *
-         *     A push that delivers nothing is a failure (503), where it was answered
-         *     as a success. The fetch and the push are each given up after
-         *     `CRONOMICON_GIT_FETCH_TIMEOUT`. Publishes and syncs are serialized
-         *     server-side (one queue).
-         */
-        post: operations["publishSchedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2451,13 +2516,13 @@ export interface paths {
          *     its `repoUrl` (422 `validation_failed`); its connection is held to
          *     `gitAllowedHosts` (422 `repo_url_not_allowed`) and tested before
          *     anything is written, as `PUT /agencies/{agencyId}/git-repo` tests it
-         *     (422 `connection_failed`, 422 `token_cannot_push`), and the answer is
+         *     (422 `connection_failed`; a token that can read is enough since
+         *     v2.6.0), and the answer is
          *     the agency with its repository, whose sync starts at once. Left out,
          *     the agency is created alone (`repository` null): until its
          *     administrator (`configureApp` on it) connects one with
-         *     `PUT /agencies/{agencyId}/git-repo`, it cannot receive an assignment
-         *     (422 `no_repository`) or be published to, and the notice
-         *     `agency_no_repository` says so. A repository is changed afterwards,
+         *     `PUT /agencies/{agencyId}/git-repo`, it has no files to sync, and the
+         *     notice `agency_no_repository` says so. A repository is changed afterwards,
          *     never disconnected.
          *
          *     **`adminGroup` (v2.5.6, ON-1)** names the directory group that
@@ -5204,8 +5269,8 @@ export interface paths {
         get?: never;
         /**
          * Edit a role's permissions (ManageRoles)
-         * @description Built-in roles ARE editable — an operator who wants Approver without
-         *     publishSchedule should not have to invent a parallel role — but two floors
+         * @description Built-in roles ARE editable — an administrator who wants an operator
+         *     that may not stop runs should not have to invent a parallel role — but two floors
          *     are enforced with 409 `last_admin_lockout`:
          *
          *     - the `admin` role can never give up `manageRoles`, because nothing could
@@ -5321,12 +5386,17 @@ export interface paths {
          *     a global administrator). Otherwise 422 `repo_url_not_allowed`, and
          *     nothing is stored. Global's repository is exempt.
          *
-         *     **The token must be able to push (v2.4.0, IN-2).** A first connection,
+         *     **The connection must answer (v2.4.0, IN-2).** A first connection,
          *     and an edit that names another URL, token or branch, is tested first
          *     (as `POST …/git-repo/test` tests): 422 `connection_failed` when the
-         *     remote does not answer, 422 `token_cannot_push` when the token may only
-         *     read, and nothing is stored. An edit that changes neither (the bot's
-         *     name, the webhook, the expiry warning) is not tested again.
+         *     remote does not answer, and nothing is stored. An edit that changes
+         *     neither (the bot's name, the webhook, the expiry warning) is not
+         *     tested again.
+         *
+         *     **A token that can read is enough (v2.6.0).** Cronomicon reads an
+         *     agency's repository and never pushes to one. From v2.4.0 to v2.5.9 a
+         *     token that could only read was refused here (422 `token_cannot_push`),
+         *     because a publish and an assignment pushed; both are removed.
          *
          *     Omit `pat` to keep the stored token; the masked value a read returns is
          *     taken the same way when it is sent back. `writeBranch`, `botName`,
@@ -5574,84 +5644,6 @@ export interface paths {
          */
         put: operations["setAgencyRunnerStorage"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agencies/{agencyId}/assign": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Give a job or a workflow to an agency by one commit into its repository (v2.5.0)
-         * @description A global administrator's (`configureApp` on every agency; 2.5.0 C10,
-         *     IN-12). The job or workflow (`uid`) is a file of another agency's
-         *     repository, Global's or an agency's; one built in the app is refused
-         *     (422 `not_in_git`). One commit into the path agency's repository carries
-         *     its file and what it needs, as they are at the commit its repository
-         *     last synced, on the branch the agency syncs (fetched first, pushed
-         *     without force): a job's script and the reusable schedules it names; a
-         *     workflow's schedules, every job its steps run (in every kind of step)
-         *     with theirs, and every sub-workflow, followed through. A step that runs
-         *     a job built in the app is refused (`not_in_git`). Each copied job names a
-         *     scope the agency owns alone (422 `unknown_scope` otherwise): `scopes`
-         *     by the scope the job runs on in the origin (`""` for none), else
-         *     `scope`; with neither, 422 `scope_required` names the job. Every YAML
-         *     file carries `metadata.origin` (agency, repository, path, commit).
-         *
-         *     A script, schedule, job or sub-workflow the agency's repository has by
-         *     name is its own and is used, not added (`files[].action: usesOwn`,
-         *     `differs` when its content is not the origin's); one the agency has only
-         *     in the app refuses, as the copy's steps would not run it. The
-         *     definition's own name taken in the agency, or a file at a path the
-         *     commit would add, refuses the whole assignment (422 `name_taken`,
-         *     `paths`), and nothing is pushed. Secrets, variables and keys are the agency's own:
-         *     `bindings` lists the job's (and its script's) bindings, which the copy
-         *     does not have, and `lacks` what it names that the agency does not have.
-         *     A calendar the copy's schedules skip or keep to that the agency lacks
-         *     refuses the assignment (422 `calendar_missing`, `calendars`; question
-         *     94): calendars are not files before 2.6.0, and the agency's sync would
-         *     refuse the schedule naming it, and the definition with it. Create the
-         *     calendars in the agency and assign again; since v2.5.3
-         *     `catalogueCalendars` lists those of them the built-in agency's catalogue offers,
-         *     which the agency adds from the built-in agency. So does, for the same reason
-         *     (2.5.0 C11), a schedule that keeps to (`onlyCalendars`) a calendar the
-         *     agency has as global (422 `calendar_not_bindable`, `calendars`), and a
-         *     reaction whose upstream the agency would not have: a Git one not in its
-         *     repository nor in the assignment, one built in the app not the agency's
-         *     (422 `upstream_missing`, `upstreams`, each `kind:name`). Until C11 the
-         *     copy was committed, its file refused by the agency's sync, and every
-         *     later sync of the agency left its prune off.
-         *
-         *     Assigning a definition the agency was given before is an UPDATE (C10.3):
-         *     it replaces only the files the last assignment wrote whose origin has
-         *     changed since, and a job's copy on another scope than the one now
-         *     picked (question 95) (`replaced`), leaves the rest (`unchanged`), and
-         *     refuses,
-         *     naming them, files the agency has changed in its copy since (422
-         *     `changed_by_agency`; nothing is pushed). 409 `up_to_date` when the
-         *     origin has not changed. The record is the new one. When the origin
-         *     changes, `GET /notices` holds `assignment_update_available` for the
-         *     agency.
-         *
-         *     The agency in the path, not the one the request works in, owns the copy:
-         *     the one create that `X-Cronomicon-Agency` does not place. The change-log
-         *     row is the agency's. A sync of its repository is started; the job
-         *     appears when it finishes. 409 `target_unsynced` when the agency's branch
-         *     has commits the server has not synced (a sync is started; assign again),
-         *     409 `origin_unsynced`, 409 `branch_protected` (as a publish answers it).
-         *     422 `no_repository` when the agency has no repository, or one with no
-         *     connection (Global's never connected, an agency's from before 2.4.0;
-         *     v2.5.1, where that one answered `target_unsynced` for good). CSRF required.
-         */
-        post: operations["assignToAgency"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6955,8 +6947,8 @@ export interface paths {
          * Trigger an immediate Git sync (operator)
          * @description Same pipeline as the GitLab webhook and the sync at start-up (§3.1).
          *     Nothing polls a repository on a timer: it is synced when the server
-         *     starts, when its connection is saved, on a webhook delivery, when a
-         *     publish finds commits that were not synced, and by this route. A sync
+         *     starts, when its connection is saved, on a webhook delivery, and by
+         *     this route. A sync
          *     asked for while one is running is not dropped; one more runs after it.
          *     CSRF required.
          *
@@ -7189,15 +7181,6 @@ export interface components {
             field?: string;
             message: string;
         };
-        /** @description 412 body for the A2 base_sha mismatch flow. */
-        PreconditionFailed: components["schemas"]["Error"] & {
-            /** @description The stale SHA the client sent in If-Match. */
-            baseSha?: string;
-            /** @description SHA currently at the tip for the file. */
-            currentSha: string;
-            /** @description Unified diff between the client's base and the current file, so the UI can show "someone else changed this — review and retry." */
-            diff: string;
-        };
         Page: {
             page?: number;
             pageSize?: number;
@@ -7298,9 +7281,9 @@ export interface components {
         };
         /**
          * @description A job definition + DB runtime state. source ∈ {git, cronomicon} (A9): git
-         *     jobs are Git-authored (definition fields read-only over the API; edits go
-         *     through the publish flow); cronomicon jobs are operator-composed in-app via
-         *     POST/PUT /jobs (A11).
+         *     jobs are Git-authored (definition fields read-only over the API; a
+         *     Git-owned job is changed in its repository); cronomicon jobs are
+         *     operator-composed in-app via POST/PUT /jobs (A11).
          */
         Job: {
             readonly id?: number;
@@ -7336,7 +7319,7 @@ export interface components {
             readonly source?: "git" | "cronomicon";
             /**
              * @description v2.4.0 — the repository a Git job is of; `global` for Global's. Absent for a job
-             *     built in the app. Publish edits a job in this repository.
+             *     built in the app.
              */
             readonly repoId?: string;
             /** @description Repo-relative file path (e.g. jobs/db/backup.yaml), for folder browsing. Null for Compose-authored jobs. */
@@ -9395,10 +9378,9 @@ export interface components {
             readonly userEmail?: string;
             readonly commitSha?: string | null;
             /**
-             * @description In the answer to a publish, the branch it was pushed to. In the list
-             *     of past publishes, the branch of the repository's connection as it
-             *     is now: a publish records no branch (until v2.4.0 the list said
-             *     `main` whatever the branch).
+             * @description The branch of the repository's connection as it is now: a publish
+             *     recorded no branch (until v2.4.0 the list said `main` whatever
+             *     the branch).
              */
             branch?: string;
             filesChanged?: string[];
@@ -9409,28 +9391,6 @@ export interface components {
             errorMessage?: string | null;
             /** Format: date-time */
             readonly timestamp?: string;
-        };
-        SchedulePublishRequest: {
-            /**
-             * @description Repo-relative YAML path, e.g. jobs/backup-prod-db.yaml.
-             * @example jobs/backup-prod-db.yaml
-             */
-            filePath: string;
-            /** @description Full YAML file content. Must carry apiVersion cronomicon.io/v1 (T10). */
-            content: string;
-            /** @description Optional override; defaults to a generated message. Committed as the bot identity (§3.2). */
-            commitMessage?: string;
-            /**
-             * @description True when publishing a brand-new job YAML (§3.3). If-Match then carries the repo HEAD SHA.
-             * @default false
-             */
-            new: boolean;
-            /**
-             * @description v2.4.0 (GR-24) — the repository to publish to (see `GET /git-repos`).
-             *     Omitted, or `global`: Global's repository, as a publish always meant.
-             *     If-Match is then that repository's last synced commit.
-             */
-            repoId?: string;
         };
         Scope: components["schemas"]["RowFlags"] & {
             /**
@@ -9698,14 +9658,9 @@ export interface components {
              *       it did, is Global's, and can be narrowed and never widened; the
              *       detail gives the order that settles it. Subject: the runner's id.
              *       Filed under Global.
-             *     - `assignment_update_available` — a job or workflow assigned to an
-             *       agency by commit has changed in its origin's repository since
-             *       (v2.5.0). The detail names the changed files and those the agency
-             *       has changed in its own copy (an update is refused for them).
-             *       Subject: `<agency id>:<origin uid>`. Filed under the agency given
-             *       the copy. It clears when the copy is updated (a global
-             *       administrator assigns it again), the origin goes back, or the
-             *       agency removes its copy.
+             *     - `assignment_update_available` — retired in v2.6.0 (raised no
+             *       more; the open ones are resolved by the upgrade): assignment by
+             *       commit became Download files, which follows nothing.
              *     - `runner_identity_shared` — two agent processes poll on one
              *       runner's identity: its identity file was copied (a VM cloned or
              *       a snapshot taken after enrolment, two containers on one volume,
@@ -9786,8 +9741,8 @@ export interface components {
              *       (v2.4.0): one created without it (v2.5.1, SG-40), one from before
              *       v2.4.0, or Global's repository with no URL in its connection and
              *       none in CRONOMICON_GITLAB_BASE_URL. A connected repository is
-             *       never disconnected. Nothing else is refused; the agency cannot
-             *       receive an assignment or be published to. Its administrator
+             *       never disconnected. Nothing is refused; the agency has no
+             *       files to sync. Its administrator
              *       (`configureApp` on it) connects it. Subject: the agency's id.
              *       Filed under the agency. It clears when the repository is
              *       connected.
@@ -10448,7 +10403,6 @@ export interface components {
             manageRoles: boolean;
             configureApp: boolean;
             manageEnvVars: boolean;
-            publishSchedule: boolean;
             /** @description Union: the caller may trigger SOMEWHERE. Never a route gate. */
             triggerJobs: boolean;
             /** @description Union: the caller may stop runs SOMEWHERE. Never a route gate. */
@@ -10463,8 +10417,6 @@ export interface components {
             manageRolesGlobal?: boolean;
             /** @description Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and edit script reference bindings. */
             manageEnvVarsGlobal?: boolean;
-            /** @description Global publisher — may publish schedule and workflow files, unscoped jobs, and jobs in any scope. */
-            publishScheduleGlobal?: boolean;
             /** @description v2.5.9 — union: the caller may manage freezes SOMEWHERE. Never a route gate: a calendar row's canManage and a refusal's overridable are the per-object answers. */
             manageFreezes: boolean;
             /** @description v2.5.9 — manageFreezes on one grant that reaches every agency — may set, schedule and lift the installation freeze and the administration's catalogue freezes. */
@@ -11441,44 +11393,6 @@ export interface components {
             /** @description Sorted, matched exactly. Empty means the agency's delegates can grant to no group. */
             groups: string[];
         };
-        /** @description What an assignment committed (v2.5.0, IN-12). */
-        Assignment: {
-            assignmentId: string;
-            /** @description The commit on the agency's branch. */
-            commitSha: string;
-            branch: string;
-            /** @description The commit of the origin's repository the files were read at. */
-            originCommit: string;
-            files: {
-                path: string;
-                /** @enum {string} */
-                role: "definition" | "job" | "workflow" | "script" | "schedule";
-                /** @enum {string} */
-                action: "added" | "usesOwn" | "replaced" | "unchanged";
-                /** @description usesOwn: the agency's file is not the origin's. */
-                differs?: boolean;
-            }[];
-            /** @description What the job names that the agency does not have. */
-            lacks: {
-                /** @enum {string} */
-                kind: "secret" | "variable" | "key" | "reactionUpstream" | "targetHost";
-                name: string;
-            }[];
-            /** @description The origin job's and script's bindings, which the copy does not have. */
-            bindings: {
-                /** @enum {string} */
-                kind: "secret" | "var" | "key";
-                name: string;
-                as?: string;
-                /**
-                 * @description v2.5.7: present when the origin delivers it as a file.
-                 * @enum {string}
-                 */
-                delivery?: "file";
-            }[];
-            /** @description The agency's sync was started; the job appears when it finishes. */
-            syncStarted: boolean;
-        };
         /** @description What the caller may do with this row (v2.4.0 R8), worked out by the same check the row's write route makes, so a screen offers exactly what the server allows. Present on the rows of the scope, secret, variable, SSH key, host record and agency lists. */
         RowFlags: {
             /** @description The row's PUT/PATCH would pass its agency gate. */
@@ -12051,9 +11965,9 @@ export interface components {
              *     regard to case; stored lower-cased, without duplicates, sorted.
              *
              *     An EMPTY list allows no host: no agency's repository can be
-             *     connected, and none is synced or published to, until a global
-             *     administrator names one. The list is asked again at every sync and
-             *     publish, so a host taken off it stops being fetched. Global's
+             *     connected, and none is synced, until a global
+             *     administrator names one. The list is asked again at every sync,
+             *     so a host taken off it stops being fetched. Global's
              *     repository is exempt.
              *
              *     Always present when read. On a write, OMITTING the field leaves
@@ -12766,7 +12680,6 @@ export interface components {
             triggerJobs?: boolean;
             killJobs?: boolean;
             manageEnvVars?: boolean;
-            publishSchedule?: boolean;
             configureApp?: boolean;
             manageRoles?: boolean;
             /** @description AF-2 — authoring cronomicon-source JOBS and WORKFLOWS. Agency-bound: the holder may author within the scopes their grant reaches, never everywhere. An All-scoped (unscoped) job stays admin-only, which is what keeps a scheduled fire of an unbound job unreachable to a departmental composer (RB-30). The other surfaces the old admin gate covered — schedule-defs, calendars, reactions, the recycle bin — act on objects with no scope and remain admin-only. */
@@ -13425,6 +13338,32 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    downloadJobFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["jobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`job-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
         };
     };
     listJobFileSightings: {
@@ -14948,6 +14887,32 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    downloadWorkflowFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflowId: components["parameters"]["workflowId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`workflow-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
     triggerWorkflow: {
         parameters: {
             query?: never;
@@ -16464,92 +16429,6 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-        };
-    };
-    publishSchedule: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-                /** @description The base_sha (Git commit SHA) the edit was based on. */
-                "If-Match": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SchedulePublishRequest"];
-            };
-        };
-        responses: {
-            /** @description Committed to GitLab. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SchedulePush"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            /**
-             * @description `branch_protected` (v2.4.0): the remote refused the push because the
-             *     branch the connection writes to is protected and its token may not
-             *     push to it. On GitLab a project's default branch is protected and
-             *     only Maintainers may push to it: give the token Maintainer access,
-             *     allow Developers to push to the branch, or point the connection's
-             *     write branch at one the token may push to. The connection test's
-             *     push check cannot see this (`pushNote` says so). Nothing was
-             *     published; retrying does not help until the connection changes.
-             */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        code: "branch_protected";
-                        /** @description What to change. */
-                        message: string;
-                        /** @description The branch the push was refused on. */
-                        branch: string;
-                        /** @description The remote's own words. */
-                        remote?: string;
-                    };
-                };
-            };
-            /**
-             * @description base_sha mismatch — the edit is not based on the branch's head, or
-             *     the branch has commits that have not been synced (a sync is then
-             *     started; retry with `currentSha` once it has run).
-             */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PreconditionFailed"];
-                };
-            };
-            422: components["responses"]["Validation"];
-            /**
-             * @description GitLab unreachable, or the fetch or the push failed or was refused
-             *     by the remote for another reason — retry later (§11.4 degradation
-             *     matrix). Nothing of the publish is left on the server.
-             */
-            503: {
-                headers: {
-                    "Retry-After"?: number;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     listScopes: {
@@ -21917,8 +21796,6 @@ export interface operations {
                             agencyName: string;
                             /** @description v2.4.2. The caller's POST /git/sync?repo= would be accepted: configureApp on the repository's agency. */
                             canSync?: boolean;
-                            /** @description v2.4.2. The caller may publish to this repository at all (a job's scope is asked at the publish): publishSchedule on its agency, or everywhere; Global's takes only the latter. */
-                            canPublish?: boolean;
                         }[];
                     };
                 };
@@ -22069,12 +21946,6 @@ export interface operations {
                         branches: string[];
                         /** @description The remote's own words when it did not answer. */
                         error?: string;
-                        /** @description The remote offered to receive a push with this token: the handshake `git push` makes before it sends anything; nothing is sent (v2.4.0, IN-2). A protected branch's rule is not part of it and shows at the first push. */
-                        canPush: boolean;
-                        /** @description The remote's words when it refused the push handshake. */
-                        pushError?: string;
-                        /** @description With canPush: what it does not cover. Whether the token may push to the BRANCH named is known only at the first publish; on GitLab a project's default branch is protected and only Maintainers may push to it (v2.4.0). A publish refused for it answers 409 `branch_protected`. */
-                        pushNote?: string;
                     };
                 };
             };
@@ -22325,52 +22196,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            422: components["responses"]["Validation"];
-        };
-    };
-    assignToAgency: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                agencyId: components["parameters"]["agencyId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @enum {string} */
-                    kind: "job" | "workflow";
-                    /** @description The job or workflow to assign. */
-                    uid: string;
-                    /** @description The agency's scope a copied job names, unless scopes names one for it. */
-                    scope?: string;
-                    /** @description The agency's scope for the copied jobs that run on each origin scope (key "" for a job with none). */
-                    scopes?: {
-                        [key: string]: string;
-                    };
-                    commitMessage?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Committed. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Assignment"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
         };
     };

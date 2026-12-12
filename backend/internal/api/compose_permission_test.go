@@ -55,8 +55,8 @@ func composeRBACServer(t *testing.T) (http.Handler, *sql.DB) {
 	// is that this is expressible without being admin.
 	exec(`INSERT INTO roles (name, description, builtin, rank,
 	                         trigger_jobs, kill_jobs, manage_env_vars,
-	                         publish_schedule, configure_app, manage_roles, compose)
-	      VALUES ('composer','Authors jobs within its agencies.',0,2, 0,0,0, 0,0,0, 1)`)
+	                         configure_app, manage_roles, compose)
+	      VALUES ('composer','Authors jobs within its agencies.',0,2, 0,0,0, 0,0, 1)`)
 
 	for _, a := range []struct{ agency, scope string }{{"FIN", "fin-prod"}, {"TAX", "tax-prod"}} {
 		exec(`INSERT INTO agencies (id,name,created_at) VALUES (?,?,'2026-01-01T00:00:00Z')`, "ag:"+a.agency, a.agency)

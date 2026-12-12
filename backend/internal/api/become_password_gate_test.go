@@ -69,8 +69,8 @@ func addProdComposer(t *testing.T, pool *sql.DB) {
 	for _, q := range []string{
 		`INSERT INTO roles (name, description, builtin, rank,
 		                    trigger_jobs, kill_jobs, manage_env_vars,
-		                    publish_schedule, configure_app, manage_roles, compose)
-		 VALUES ('composer-only','Authors jobs, binds no secret.',0,2, 0,0,0, 0,0,0, 1)`,
+		                    configure_app, manage_roles, compose)
+		 VALUES ('composer-only','Authors jobs, binds no secret.',0,2, 0,0,0, 0,0, 1)`,
 		`INSERT INTO access_grants (id, ad_group, role, agency_id, all_scopes, created_at)
 		 VALUES ('g:sec-composers:composer-only','sec-composers','composer-only','ag:prod',0,'2026-01-01T00:00:00Z')`,
 	} {

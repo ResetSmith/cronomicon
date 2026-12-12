@@ -115,19 +115,6 @@ func TestCA2AnAgencysRepositoryIsNotRemoved(t *testing.T) {
 	}
 }
 
-// A publish that names no repository meant Global's; the built-in agency has
-// none since 2.5.3 (CA-6), so it is refused as for an agency that has not
-// connected one, rather than "try again in a moment" (the review of CA2).
-func TestCA2APublishNamingNoRepositoryIsRefusedAsNoRepository(t *testing.T) {
-	h, _ := gateServer(t)
-	r := gateReqWithHeader(t, h, http.MethodPost, "/api/v1/schedules/publish", gRoot,
-		`{"filePath":"schedules/ca2.yaml","content":"apiVersion: cronomicon.io/v1\nkind: Schedule\nmetadata:\n  name: ca2\nspec:\n  cron: \"0 2 * * *\"\n","commitMessage":"ca2"}`,
-		"If-Match", "0000000000000000000000000000000000000000")
-	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(r.Body.String(), "no_repository") {
-		t.Errorf("publishing with no repository named = %d %s, want 422 no_repository", r.Code, r.Body)
-	}
-}
-
 // A Global repository configured through CRONOMICON_GITLAB_BASE_URL never had
 // its URL in the row: its leftover is the rows it synced (the review of CA2).
 // Those are recognised, and removed, as a connection with a URL is.
@@ -150,22 +137,6 @@ func TestCA2ALeftoverWithNoURLInItsRowIsStillALeftover(t *testing.T) {
 	_ = pool.QueryRow(`SELECT COUNT(*) FROM jobs WHERE uid = 'j-env'`).Scan(&n)
 	if n != 0 {
 		t.Errorf("the job it synced is still there")
-	}
-}
-
-// A definition in the leftover is not assigned from: its repository no
-// longer syncs, which answered "try again in a moment" for ever (the review of
-// CA2). The way out is the leftover's removal and the URL reconnected to an
-// agency.
-func TestCA2ADefinitionInTheLeftoverIsNotAssignedFrom(t *testing.T) {
-	h, pool := gateServer(t)
-	seedSwitcher(t, pool)
-	exec := mustExec(t, pool)
-	exec(`UPDATE git_repos SET url = 'https://git.example.com/old-global.git', last_sha = 'abc123' WHERE id = 'global'`)
-	exec(`INSERT INTO jobs (uid, name, source, run_type, repo_id, scope, source_path, created_at) VALUES ('j-left', 'left-job', 'git', 'bash', 'global', 'fin-hosts', 'jobs/left-job.yaml', 't')`)
-	r := gateReq(t, h, http.MethodPost, "/api/v1/agencies/ag:FIN/assign", gRoot, `{"kind":"job","uid":"j-left","scope":"fin-hosts"}`)
-	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(r.Body.String(), "central_runs_nothing") {
-		t.Errorf("assigning a job of the leftover = %d %s, want 422 central_runs_nothing", r.Code, r.Body)
 	}
 }
 

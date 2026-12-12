@@ -770,8 +770,8 @@ func TestAccessEndpointsIntegration(t *testing.T) {
 		Name string `json:"name"`
 	}
 	getJSON(t, client, ts.URL+"/api/v1/roles", &roles)
-	if len(roles) != 4 {
-		t.Fatalf("roles = %+v, want 4 built-ins", roles)
+	if len(roles) != 3 { // approver went with the permission to publish (2.6.0, migration 1900)
+		t.Fatalf("roles = %+v, want 3 built-ins", roles)
 	}
 
 	// ── Access-grant CRUD ────────────────────────────────────────────────────

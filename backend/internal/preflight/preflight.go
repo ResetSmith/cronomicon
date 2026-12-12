@@ -97,9 +97,20 @@ func (r Report) Quiet() bool {
 }
 
 func loadRoles(ctx context.Context, db *sql.DB) (map[string]perms, error) {
+	// The permission to publish is gone from 2.6.0's schema (migration 1900).
+	// This section is built on every database (the command prints it first,
+	// and a first boot may log it), so it reads the column only where it is.
+	publish := "0"
+	var has int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('roles') WHERE name = 'publish_schedule'`).Scan(&has); err != nil {
+		return nil, err
+	}
+	if has > 0 {
+		publish = "publish_schedule"
+	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT lower(name), trigger_jobs, kill_jobs, configure_app, manage_roles, manage_env_vars,
-		       publish_schedule, compose, builtin
+		       `+publish+`, compose, builtin
 		  FROM roles`)
 	if err != nil {
 		return nil, err

@@ -61,7 +61,6 @@ vi.mock("../api/client", async (importOriginal) => {
       manageRoles: false,
       configureApp: false,
       manageEnvVars: false,
-      publishSchedule: false,
       // The union says yes — deliberately. The rows must still win.
       triggerJobs: true,
       killJobs: true,

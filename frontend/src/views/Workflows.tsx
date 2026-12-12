@@ -3,7 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { api, csrfHeader, fetchCapabilities } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
-import { WorkflowAssignDialog } from "./AssignDialog";
+import { DownloadFilesButton } from "../components/DownloadFiles";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -239,9 +239,6 @@ export function Workflows() {
   const [composeAdmin, setComposeAdmin] = useState(false);
   const composeAgency = useAgencyOptional()?.agency;
   const [canRun, setCanRun] = useState(false);
-  // 2.5.0 C7.3 (IN-12): a global administrator gives a Git workflow to an agency.
-  const [globalAdmin, setGlobalAdmin] = useState(false);
-  const [assignFor, setAssignFor] = useState<Workflow | null>(null);
   // GC (v2.2.2) — revision history is listed and restored only for a compose
   // ADMINISTRATOR (see the same note in Jobs.tsx); a departmental composer keeps
   // the row's History button, disabled with the reason.
@@ -250,7 +247,6 @@ export function Workflows() {
       setCanCompose(!!caps.compose);
       setComposeAdmin(!!caps.composeAdmin);
       setCanRun(!!caps.triggerJobs);
-      setGlobalAdmin(!!caps.configureAppGlobal);
     });
   }, []);
   // 2.5.0 C11, defect 88: what is created and edited here is the agency in
@@ -713,10 +709,11 @@ export function Workflows() {
                       {w.disabled ? "Resume" : "Pause"}
                     </Btn>
                   )}
-                  {/* 2.5.0 C7.3 — a Git workflow given to another agency with
-                      what it runs; the same action takes an update. */}
-                  {globalAdmin && w.source === "git" && (
-                    <Btn small onClick={() => setAssignFor(w)}>Give to an agency…</Btn>
+                  {/* 2.6.0 (question 278) — a Git-owned workflow's files with what
+                      it runs, to hand to another agency. A read: anyone who sees
+                      the row. It replaced "Give to an agency…". */}
+                  {w.source === "git" && w.id != null && (
+                    <DownloadFilesButton kind="workflow" id={w.id} name={w.name ?? "workflow"} />
                   )}
                   {/* Delete was previously editor-only; it is now also a row action
                       here, behind the same confirm and the same cronomicon-only gate
@@ -930,13 +927,6 @@ export function Workflows() {
         </Modal>
       )}
 
-      {assignFor && (
-        <WorkflowAssignDialog
-          wf={assignFor as components["schemas"]["Workflow"]}
-          workflows={items as components["schemas"]["Workflow"][]}
-          onClose={() => setAssignFor(null)}
-        />
-      )}
       {historyFor && (
         <RevisionHistory
           kind="workflow"

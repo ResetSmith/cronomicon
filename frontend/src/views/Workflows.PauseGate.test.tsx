@@ -51,7 +51,6 @@ vi.mock("../api/client", async (importOriginal) => {
       manageRoles: false,
       configureApp: false,
       manageEnvVars: false,
-      publishSchedule: false,
       // RB-3: the Pause/Run gate reads the server-computed capability rather than
       // a client-side role list. Derive it from the same mutable `roles` the /me
       // mock serves, so this mock models what the backend actually computes and

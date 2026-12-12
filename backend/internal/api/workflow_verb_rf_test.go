@@ -28,8 +28,8 @@ import (
 func seedVerbRole(t *testing.T, pool *sql.DB, exec func(string, ...any), role, group string, trigger, kill int) {
 	t.Helper()
 	exec(`INSERT INTO roles (name, description, builtin, rank, trigger_jobs, kill_jobs,
-	                         manage_env_vars, publish_schedule, configure_app, manage_roles)
-	      VALUES (?,?,0,2,?,?,0,0,0,0)`, role, "RF-6 fixture", trigger, kill)
+	                         manage_env_vars, configure_app, manage_roles)
+	      VALUES (?,?,0,2,?,?,0,0,0)`, role, "RF-6 fixture", trigger, kill)
 	exec(`INSERT INTO access_grants (id, ad_group, role, agency_id, all_scopes, created_at)
 	      VALUES (?,?,?,NULL,1,'2026-01-01T00:00:00Z')`, "g-"+role, group, role)
 	// The role registry is a process cache bound at api.New (RB-7), so a role

@@ -19,7 +19,6 @@ const PERMISSION_LABELS: Record<string, string> = {
   triggerJobs: "Run jobs",
   killJobs: "Stop and pause",
   manageEnvVars: "Manage variables & secrets",
-  publishSchedule: "Publish schedules",
   configureApp: "Configure",
   manageRoles: "Manage access",
   compose: "Create jobs & workflows",

@@ -247,9 +247,9 @@ func TestPermissionsOrIsCompleteOverEveryField(t *testing.T) {
 			t.Errorf("Has(%q) = false on an all-true Permissions — missing switch case", n)
 		}
 	}
-	if len(names) != 8 {
+	if len(names) != 7 {
 		t.Fatalf("permission list has %d entries; update the OpenAPI Role schema, the roles "+
-			"table columns (migrations 800, 990 and 1870) and this test together", len(names))
+			"table columns (migrations 800, 990, 1870 and 1900) and this test together", len(names))
 	}
 }
 
@@ -259,8 +259,7 @@ func TestPermissionsOrIsCompleteOverEveryField(t *testing.T) {
 func TestPermsForRolesMatchesMatrix(t *testing.T) {
 	want := map[string]Permissions{
 		"admin": {TriggerJobs: true, KillJobs: true, ManageEnvVars: true,
-			PublishSchedule: true, ConfigureApp: true, ManageRoles: true},
-		"approver": {TriggerJobs: true, KillJobs: true, PublishSchedule: true},
+			ConfigureApp: true, ManageRoles: true},
 		"operator": {TriggerJobs: true, KillJobs: true},
 		// viewer holds NOTHING after v0.56.1: its only permission was
 		// viewDashboard, which RB-Q9 deletes. Visibility is not a verb.
@@ -279,9 +278,9 @@ func TestPermsForRolesMatchesMatrix(t *testing.T) {
 	if len(builtinRoles()) != len(want) {
 		t.Errorf("built-in role count = %d, want %d", len(builtinRoles()), len(want))
 	}
-	// The union really unions: operator ∪ approver picks up publishSchedule.
-	if got := PermsForRoles([]string{"operator", "approver"}); !got.PublishSchedule {
-		t.Error("PermsForRoles did not union publishSchedule from approver")
+	// The union really unions: viewer ∪ operator picks up triggerJobs.
+	if got := PermsForRoles([]string{"viewer", "operator"}); !got.TriggerJobs {
+		t.Error("PermsForRoles did not union triggerJobs from operator")
 	}
 }
 

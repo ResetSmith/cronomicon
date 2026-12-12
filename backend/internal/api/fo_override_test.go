@@ -248,8 +248,8 @@ func TestFO_ADelegateCannotGrantManageFreezes(t *testing.T) {
 	h, pool := delegatedGrantServer(t)
 	for _, q := range []string{
 		// Everything fin-admin holds, plus Manage freezes.
-		`INSERT INTO roles (name, description, builtin, rank, trigger_jobs, kill_jobs, manage_env_vars, publish_schedule, configure_app, manage_roles, compose, manage_freezes)
-		 VALUES ('freeze-op', 'Runs jobs and manages freezes.', 0, 2, 1,0,0, 0,0,0, 0, 1)`,
+		`INSERT INTO roles (name, description, builtin, rank, trigger_jobs, kill_jobs, manage_env_vars, configure_app, manage_roles, compose, manage_freezes)
+		 VALUES ('freeze-op', 'Runs jobs and manages freezes.', 0, 2, 1,0,0, 0,0, 0, 1)`,
 		`INSERT INTO agency_groups (agency_id, ad_group, created_at) VALUES ('ag:FIN', 'fin-freezers', 't')`,
 	} {
 		if _, err := pool.Exec(q); err != nil {

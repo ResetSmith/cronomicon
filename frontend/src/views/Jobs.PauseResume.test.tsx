@@ -58,7 +58,6 @@ vi.mock("../api/client", async (importOriginal) => {
       manageRoles: false,
       configureApp: false,
       manageEnvVars: false,
-      publishSchedule: false,
       // RB-3: Run/Kill/Pause/Resume now gate on the server-computed capability
       // rather than a client-side role list. These cases are about an OPERATOR,
       // who holds the verb — the gating itself is covered separately.

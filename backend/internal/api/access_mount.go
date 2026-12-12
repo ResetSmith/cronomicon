@@ -87,16 +87,14 @@ func canonRole(role string) string { return auth.CanonRole(role) }
 func permsForRoles(roles []string) rolePermissions { return auth.PermsForRoles(roles) }
 
 // Permission predicates for requirePerm. Named for readable call sites.
-func permManageRoles(p rolePermissions) bool     { return p.ManageRoles }
-func permConfigureApp(p rolePermissions) bool    { return p.ConfigureApp }
-func permManageEnvVars(p rolePermissions) bool   { return p.ManageEnvVars }
-func permPublishSchedule(p rolePermissions) bool { return p.PublishSchedule }
+func permManageRoles(p rolePermissions) bool   { return p.ManageRoles }
+func permConfigureApp(p rolePermissions) bool  { return p.ConfigureApp }
+func permManageEnvVars(p rolePermissions) bool { return p.ManageEnvVars }
 
 // requirePerm gates a route behind a permission predicate evaluated against the
 // caller's matrix permissions (PP-B1). It chains RequireSession → RequireCSRF →
 // permission check, mirroring requireCompose. Unlike RequireRole (single role),
-// this expresses permissions held by more than one role — e.g. PublishSchedule
-// = admin OR approver. RequireCSRF passes GET/HEAD/OPTIONS through, so the same
+// this expresses permissions held by more than one role. RequireCSRF passes GET/HEAD/OPTIONS through, so the same
 // helper safely gates sensitive reads (Q2) as well as writes.
 //
 // name is the permission's JSON name from rolePermissions — the SAME string
@@ -176,12 +174,12 @@ func (s *Server) writeRole(ctx context.Context, name string, in roleInput, built
 		_, err = s.db.ExecContext(ctx, `
 			INSERT INTO roles (name, description, builtin, rank,
 			                   trigger_jobs, kill_jobs, manage_env_vars,
-			                   publish_schedule, configure_app, manage_roles, compose, manage_freezes,
+			                   configure_app, manage_roles, compose, manage_freezes,
 			                   created_by, created_at, last_modified_by, last_modified_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			name, in.Description, b, in.Rank,
 			p.TriggerJobs, p.KillJobs, p.ManageEnvVars,
-			p.PublishSchedule, p.ConfigureApp, p.ManageRoles, p.Compose, p.ManageFreezes,
+			p.ConfigureApp, p.ManageRoles, p.Compose, p.ManageFreezes,
 			actor, now, actor, now)
 	} else {
 		// builtin is deliberately NOT updatable: it is what makes a role
@@ -189,12 +187,12 @@ func (s *Server) writeRole(ctx context.Context, name string, in roleInput, built
 		_, err = s.db.ExecContext(ctx, `
 			UPDATE roles SET description=?, rank=?,
 			                 trigger_jobs=?, kill_jobs=?, manage_env_vars=?,
-			                 publish_schedule=?, configure_app=?, manage_roles=?, compose=?, manage_freezes=?,
+			                 configure_app=?, manage_roles=?, compose=?, manage_freezes=?,
 			                 last_modified_by=?, last_modified_at=?
 			WHERE name=?`,
 			in.Description, in.Rank,
 			p.TriggerJobs, p.KillJobs, p.ManageEnvVars,
-			p.PublishSchedule, p.ConfigureApp, p.ManageRoles, p.Compose, p.ManageFreezes,
+			p.ConfigureApp, p.ManageRoles, p.Compose, p.ManageFreezes,
 			actor, now, name)
 	}
 	if err != nil {

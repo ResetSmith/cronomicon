@@ -21,7 +21,7 @@ let CATALOG_OVERRIDE: unknown[] | null = null;
 
 const CAPS_OFF = {
   vault: false, apprise: false, compose: false, manageRoles: false,
-  configureApp: false, manageEnvVars: false, publishSchedule: false,
+  configureApp: false, manageEnvVars: false,
   triggerJobs: false, killJobs: false, unrestricted: false,
 };
 

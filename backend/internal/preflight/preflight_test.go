@@ -18,7 +18,10 @@ func seeded(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	if err := db.Migrate(pool); err != nil {
+	// The last schema with the permission to publish and the role approver,
+	// which this section reports on (2.6.0's migration 1900 removes both; the
+	// section on a database past it is held by v260_readonly_test.go).
+	if err := db.MigrateTo(pool, 1890); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{

@@ -48,7 +48,7 @@ func TestAScopeIsClonedToAnAgency(t *testing.T) {
 
 	// Who may not: an administrator of one side alone, and anyone who
 	// administers neither.
-	for _, who := range []string{gFinAdmin, gTaxAdmin, gFinApprover, gAllViewer} {
+	for _, who := range []string{gFinAdmin, gTaxAdmin, gFinOperator, gAllViewer} {
 		if code, _ := clone(who, "sc:fin", toTax); code != http.StatusForbidden {
 			t.Errorf("%s cloning FIN's scope to TAX = %d, want 403", who, code)
 		}

@@ -61,7 +61,6 @@ vi.mock("../api/client", async (importOriginal) => {
       manageRoles: false,
       configureApp: false,
       manageEnvVars: false,
-      publishSchedule: false,
       triggerJobs: true,
       killJobs: true,
     })),

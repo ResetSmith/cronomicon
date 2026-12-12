@@ -30,14 +30,13 @@ const useRoles = (bump?: number) => {
   return { roles: rows<Role>(q.data), loading: q.loading, error: q.error };
 };
 
-// The eight permissions, in wire order, with the labels the editor renders. Kept
+// The seven permissions (eight until 2.6.0 removed Publish), in wire order, with the labels the editor renders. Kept
 // beside the type so adding one to the contract surfaces here as a missing entry
 // rather than silently disappearing from the UI.
 const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = [
   { key: "triggerJobs", label: "Trigger jobs", hint: "Run jobs and workflows, within the scopes this role is granted." },
   { key: "killJobs", label: "Kill jobs", hint: "Stop, pause and resume runs, within the scopes this role is granted." },
   { key: "manageEnvVars", label: "Manage variables & secrets", hint: "Create, edit and reveal variables and secrets." },
-  { key: "publishSchedule", label: "Publish to the repository", hint: "Publish job and schedule definitions to their agency's repository." },
   { key: "configureApp", label: "Configure application", hint: "Settings, integrations, scopes, runners and SSH configuration." },
   { key: "manageRoles", label: "Manage roles & access", hint: "This screen: roles and access grants." },
   // AF-2. The hint states BOTH halves of the rule: it is agency-bound, and
@@ -66,7 +65,6 @@ const EMPTY_PERMS: RolePermissions = {
   triggerJobs: false,
   killJobs: false,
   manageEnvVars: false,
-  publishSchedule: false,
   configureApp: false,
   manageRoles: false,
   compose: false,

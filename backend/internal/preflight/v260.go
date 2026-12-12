@@ -60,6 +60,16 @@ type Report260 struct {
 	// steps do not parse; they do not run, and are left as they are.
 	StepsByName         []StepsByName
 	UnreadableWorkflows int
+	// DS4 (v260_readonly.go): Cronomicon stops writing to a repository.
+	// ReadOnly is false on a database already past that upgrade (1900), where
+	// the rest is not read. PublishRoles are the roles, the two built-in ones
+	// apart, that hold the permission to publish; Approver what the upgrade
+	// does with the built-in role of that name (question 281); Assignments
+	// the records of past assignments it drops (question 278).
+	ReadOnly     bool
+	PublishRoles []string
+	Approver     ApproverOutcome
+	Assignments  int
 }
 
 // StepsByName is one workflow built in the app with steps by name.
@@ -100,7 +110,10 @@ func Build260(ctx context.Context, pool *sql.DB) (Report260, error) {
 	if err != nil {
 		return rep, err
 	}
-	return rep, rep.addStepsByName(ctx, pool)
+	if err := rep.addStepsByName(ctx, pool); err != nil {
+		return rep, err
+	}
+	return rep, rep.addReadOnly(ctx, pool)
 }
 
 // addStepsByName reads what the first start's pass will do (DS3a), by running
@@ -591,6 +604,7 @@ func (r Report260) Write(w io.Writer) {
 		p("")
 		p("%d workflow(s) built in the app hold steps that cannot be read; they do not run, and are left as they are.", r.UnreadableWorkflows)
 	}
+	r.writeReadOnly(w, p)
 	p("")
 	p("Cronomicon 2.6.0 — bastions removed")
 	p("")

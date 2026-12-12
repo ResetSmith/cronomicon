@@ -20,9 +20,8 @@ export interface RepoRow {
   agencyName?: string;
   repoUrl?: string;
   writeBranch?: string;
-  /** 2.4.2 (question 55): what the caller's sync and publish would answer. */
+  /** 2.4.2 (question 55): what the caller's sync would answer. */
   canSync?: boolean;
-  canPublish?: boolean;
 }
 
 /** The label a repository goes by on the screens: its agency's name. */

@@ -37,7 +37,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       vault: false, apprise: false, compose: false, composeUnbound: false, manageRoles: false,
       // The flat flag is deliberately TRUE in both cases: an administrator of
       // one agency holds configureApp and is still refused Global's.
-      configureApp: true, manageEnvVars: false, publishSchedule: false, triggerJobs: false,
+      configureApp: true, manageEnvVars: false, triggerJobs: false,
       killJobs: false, unrestricted: false,
       configureAppGlobal: global,
     })),

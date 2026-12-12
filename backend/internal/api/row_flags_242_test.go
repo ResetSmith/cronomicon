@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -57,10 +58,9 @@ func TestRV_SchedulesCalendarsAndRepositoriesSayWhatTheCallerMayDo(t *testing.T)
 	rec := gateReq(t, h, http.MethodGet, "/api/v1/git-repo-names", gFinAdmin, "")
 	var repos struct {
 		Items []struct {
-			ID         string `json:"id"`
-			AgencyID   string `json:"agencyId"`
-			CanSync    bool   `json:"canSync"`
-			CanPublish bool   `json:"canPublish"`
+			ID       string `json:"id"`
+			AgencyID string `json:"agencyId"`
+			CanSync  bool   `json:"canSync"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &repos); err != nil {
@@ -68,8 +68,12 @@ func TestRV_SchedulesCalendarsAndRepositoriesSayWhatTheCallerMayDo(t *testing.T)
 	}
 	for _, r := range repos.Items {
 		own := r.AgencyID == "ag:FIN"
-		if r.CanSync != own || r.CanPublish != own {
-			t.Errorf("repository %s (%s) says sync %v, publish %v to FIN; want %v for both", r.ID, r.AgencyID, r.CanSync, r.CanPublish, own)
+		if r.CanSync != own {
+			t.Errorf("repository %s (%s) says sync %v to FIN; want %v", r.ID, r.AgencyID, r.CanSync, own)
 		}
+	}
+	// (canPublish went with the publish route in 2.6.0.)
+	if strings.Contains(rec.Body.String(), "canPublish") {
+		t.Errorf("the repositories' names still say canPublish: %s", rec.Body)
 	}
 }

@@ -3,7 +3,9 @@
 //   - Parse jobs/*.yaml, workflows/*.yaml, inventory/*.ini (pragma + sidecar).
 //   - Validate apiVersion (T10) and the cronomicon:v1 inventory pragma (S10).
 //   - Upsert jobs/workflows/scopes into the shared DB tables on sync.
-//   - Implement the schedule write-path (POST /schedules/publish) with A2 If-Match OCC.
+//   - Read a repository, and never write to one (2.6.0: the schedule write-path,
+//     POST /schedules/publish with A2 If-Match OCC, and assignment by commit are gone).
+//   - Gather a definition's files for Download files (download.go).
 //   - Expose ValidateFile for the `cronomicon validate` CLI.
 package gitlab
 
@@ -19,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 	"gopkg.in/yaml.v3"
@@ -267,6 +270,24 @@ type JobYAML struct {
 		TimeoutSeconds  int      `yaml:"timeout_seconds"`
 		Retries         int      `yaml:"retries"`
 		Requestable     bool     `yaml:"requestable"`
+		// 2.6.0 DS-8 — what a job built in the app could say and a file could
+		// not, so that a Git-owned job can say what an app-owned one can. Env
+		// is the job's own plaintext environment, merged beneath a schedule's
+		// and a run's (jobs.env_json, read at every fire); never a secret, and
+		// never a CRONOMICON_ name (NormalizeJobEnv). BackoffSeconds and
+		// ContinueOnError are the job's defaults for a workflow step that runs
+		// it, which a step may override (jobs.backoff_seconds,
+		// continue_on_error; the engine reads them from the job, whatever its
+		// source). Spelled as their neighbours are (timeout_seconds, retries).
+		Env             map[string]string `yaml:"env"`
+		BackoffSeconds  int               `yaml:"backoff_seconds"`
+		ContinueOnError bool              `yaml:"continue_on_error"`
+		// The same two as a workflow STEP spells them. Not read: a job's file
+		// says backoff_seconds and continue_on_error. They are fields only so
+		// that the mistake is told (JobKeyMistakes); the decode is not strict,
+		// and a key the struct did not know would be dropped in silence.
+		BackoffSecondsAsAStep  *int  `yaml:"backoffSeconds"`
+		ContinueOnErrorAsAStep *bool `yaml:"continueOnError"`
 		// SL — soft deadlines. Distinct from TimeoutSeconds, which KILLS: these
 		// only warn, because a job running long is often healthy and merely slow.
 		WarnAfterSeconds int    `yaml:"warn_after_seconds"`
@@ -347,6 +368,68 @@ type JobYAML struct {
 		VaultPasswords      []VaultPassword `yaml:"vault_passwords"`
 	} `yaml:"spec"`
 	SourcePath string `yaml:"-"` // repo-relative path, set during recursive discovery (folder support)
+}
+
+// NormalizeJobEnv holds a job's spec.env (2.6.0 DS-8) to the rule the
+// composer holds a job's env to (envref.ValidateOperatorEnv): no name in the
+// CRONOMICON_ namespace, which is what Cronomicon injects. It returns the env
+// to store, nil when there is none or it is refused, and what is wrong with
+// it. `cronomicon validate` reports that as an error; sync warns and stores
+// no env (a refused job would be dropped from the repository whole).
+func NormalizeJobEnv(env map[string]string) (map[string]string, []ValidationError) {
+	if len(env) == 0 {
+		return nil, nil
+	}
+	var errs []ValidationError
+	for k := range env {
+		if strings.TrimSpace(k) == "" {
+			errs = append(errs, ValidationError{Field: "spec.env", Message: "an env name is empty"})
+		}
+	}
+	if err := envref.ValidateOperatorEnv(env); err != nil {
+		errs = append(errs, ValidationError{Field: "spec.env", Message: err.Error()})
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	return env, nil
+}
+
+// NormalizeJobBackoff holds spec.backoff_seconds to "not negative", as a
+// step's own is held: the seconds to store (0 when refused), and what is
+// wrong.
+func NormalizeJobBackoff(seconds int) (int, []ValidationError) {
+	if seconds < 0 {
+		return 0, []ValidationError{{Field: "spec.backoff_seconds", Message: "backoff_seconds must be ≥ 0"}}
+	}
+	return seconds, nil
+}
+
+// JobKeyMistakes are a job file's keys that are another shape's spelling and
+// are not read: a warning each, at sync and in `cronomicon validate`.
+func (j *JobYAML) JobKeyMistakes() []ValidationError {
+	var out []ValidationError
+	if j.Spec.BackoffSecondsAsAStep != nil {
+		out = append(out, ValidationError{Field: "spec.backoffSeconds",
+			Message: "backoffSeconds is a workflow step's key and is not read on a job: write backoff_seconds"})
+	}
+	if j.Spec.ContinueOnErrorAsAStep != nil {
+		out = append(out, ValidationError{Field: "spec.continueOnError",
+			Message: "continueOnError is a workflow step's key and is not read on a job: write continue_on_error"})
+	}
+	return out
+}
+
+// MarshalJobEnv is a job's env as jobs.env_json stores it: NULL for none.
+func MarshalJobEnv(env map[string]string) any {
+	if len(env) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		return nil
+	}
+	return string(b)
 }
 
 // PromptSpec is one declared prompt variable on a Job (user-defined-vars.md UDV1).
@@ -896,31 +979,6 @@ func safeScriptPath(p string) bool {
 	return cleaned != ".." && !strings.HasPrefix(cleaned, "../") && !strings.Contains(cleaned, "/../")
 }
 
-// publishableDirs are the only top-level directories POST /schedules/publish may
-// write to (PP-B3 / Q4). scripts/, inventory/, and anything outside the clone
-// are rejected.
-var publishableDirs = []string{"jobs/", "schedules/", "workflows/"}
-
-// validatePublishPath guards the operator-supplied publish target against path
-// traversal and arbitrary-file-write (PP-B3). The path must be repo-relative
-// with no '..' escape (safeScriptPath), end in .yaml/.yml, and live under an
-// allowed definition directory. Returns a non-nil error describing the violation.
-func validatePublishPath(p string) error {
-	if !safeScriptPath(p) {
-		return fmt.Errorf("filePath must be a relative path inside the repo with no '..' escape")
-	}
-	cleaned := filepath.Clean(p)
-	if !strings.HasSuffix(cleaned, ".yaml") && !strings.HasSuffix(cleaned, ".yml") {
-		return fmt.Errorf("filePath must end in .yaml or .yml")
-	}
-	for _, d := range publishableDirs {
-		if strings.HasPrefix(cleaned, d) {
-			return nil
-		}
-	}
-	return fmt.Errorf("filePath must be under one of: jobs/, schedules/, workflows/")
-}
-
 // ContentHash returns the Decision-8 content hash of a script body: a
 // 'sha256:'-prefixed lowercase hex digest. Callers pass the resolved body — the
 // inline command/script string, or the bytes read from a scriptPath file.
@@ -1198,6 +1256,19 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 				}
 			}
 			jobScopes = append(jobScopes, [2]string{path, strings.TrimSpace(j.Spec.Scope)})
+			// 2.6.0 DS-8: a job's env and its step defaults. Malformed is an
+			// error here, so CI catches it before merge; sync warns and stores
+			// none. A step's spelling of a key is a warning: it is not read.
+			_, envErrs := NormalizeJobEnv(j.Spec.Env)
+			_, backoffErrs := NormalizeJobBackoff(j.Spec.BackoffSeconds)
+			for _, e := range append(envErrs, backoffErrs...) {
+				e.File = path
+				errs = append(errs, e)
+			}
+			for _, w := range j.JobKeyMistakes() {
+				w.File = path
+				warnings = append(warnings, w)
+			}
 			// 2.5.6 VP-1: a malformed Ansible Vault password is an error here, so
 			// CI catches it before merge; sync only warns and stores no names
 			// (validateYAMLBytes would drop the whole job).
@@ -1263,6 +1334,14 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 					Message: fmt.Sprintf("step %q sets jobUid, which is ignored in git-sourced workflows — "+
 						"a step names its job, which is looked for in the workflow's own repository, "+
 						"and a stored identity would not survive replay into another installation", step)})
+			}
+			// 2.6.0 DS-8: a step's key no reader knows is stored and does
+			// nothing (a job's spelling, backoff_seconds, on a step; a typo).
+			// A warning: ignore-unknown is this parser's standing posture.
+			for _, at := range workflow.UnknownStepKeys(wf.Spec.Steps) {
+				warnings = append(warnings, ValidationError{File: path, Field: "spec." + at,
+					Message: fmt.Sprintf("%s is not a key of a workflow step and is not read (a step's keys: %s)",
+						at[strings.LastIndex(at, ".")+1:], strings.Join(workflow.StepKeys(), ", "))})
 			}
 			resolveScheduleRefs(path, wf.Spec.ScheduleRefs)
 			pendReactions(path, "workflow", wf.Metadata.Name, wf.Spec.Reactions)

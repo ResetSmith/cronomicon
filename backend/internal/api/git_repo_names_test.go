@@ -23,7 +23,7 @@ func TestR8_RepoNamesAreWhatTheCallerMayRead(t *testing.T) {
 		want []string
 	}{
 		{gFinViewer, []string{"repo-fin"}}, // Global's is everywhere-readers' (C2, question 77)
-		{gFinApprover, []string{"repo-fin"}},
+		{gFinOperator, []string{"repo-fin"}},
 		// The built-in agency has no repository since 2.5.3 (CA-6): its row is
 		// listed to nobody, everywhere-readers included.
 		{gAllViewer, []string{"repo-fin", "repo-tax"}},

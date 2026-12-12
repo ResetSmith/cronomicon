@@ -1,0 +1,595 @@
+package gitlab
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Download files (2.6.0, question 278).
+//
+// The files of a Git-owned job or workflow WITH what it needs, for a person to
+// hand to another agency, which commits them to its own repository and syncs
+// it as it would any other file: the definition, its script (and the script's
+// body file or project directory), the reusable schedules it names and, for a
+// workflow, every job and sub-workflow its steps reach, with theirs. Laid out
+// as the repository holds them, with a README naming what the files do not
+// carry.
+//
+// It replaces assignment by commit (2.5.0 C10), which wrote the same files
+// into the other agency's repository itself and followed them afterwards.
+// Nothing is written here, to a repository or to the database: nothing is
+// stamped, recorded or followed, and Cronomicon never pushes.
+//
+// A download is a read. Every file is read from the repository's objects at
+// the commit it last synced, never from the working tree, so a link in an
+// agency's checkout reaches nothing; a symbolic link or submodule in a
+// project directory is left out and named. A job the caller may not read (a
+// workflow's step's, on a scope they do not read) is left out and named too.
+
+// DownloadRequest is one download.
+type DownloadRequest struct {
+	Kind string // "job" or "workflow"
+	UID  string
+	// MayReadJob says whether the caller may read a job of the definition's
+	// agency on the scope: asked for every job a workflow's download would
+	// add. nil reads every job.
+	MayReadJob func(ownerAgency, scope string) bool
+}
+
+// DownloadedFile is one file of a download and what it is.
+type DownloadedFile struct {
+	CommitFile
+	Role string // "job", "workflow", "script", "schedule"
+}
+
+// DownloadResult is a download: the files, in path order, and the README.
+type DownloadResult struct {
+	Kind, Name string
+	Commit     string
+	Files      []DownloadedFile
+	Readme     string
+}
+
+// DownloadError is a refused download, with the HTTP answer it maps to.
+type DownloadError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *DownloadError) Error() string { return e.Message }
+
+func noDownload(status int, code, format string, a ...any) *DownloadError {
+	return &DownloadError{Status: status, Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+// MaxDownloadBytes bounds what one download reads (a script's project
+// directory is copied whole).
+const MaxDownloadBytes = 64 << 20
+
+// defRow is a job or workflow row of a repository.
+type defRow struct{ uid, name, source, owner, repo, path, scope string }
+
+// defRowWhere reads one job or workflow row, not in the recycle bin.
+func (r *Registry) defRowWhere(ctx context.Context, table, where string, args ...any) (defRow, error) {
+	var d defRow
+	scope := `''`
+	if table == "jobs" {
+		scope = `COALESCE(scope, '')`
+	}
+	err := r.db.QueryRowContext(ctx, `
+		SELECT uid, name, source, owner_agency, COALESCE(repo_id, ''), COALESCE(source_path, ''), `+scope+`
+		  FROM `+table+` WHERE `+where+` AND deleted_at IS NULL`, args...).
+		Scan(&d.uid, &d.name, &d.source, &d.owner, &d.repo, &d.path, &d.scope)
+	return d, err
+}
+
+// downloadState is one download being gathered.
+type downloadState struct {
+	ctx context.Context
+	r   *Registry
+	req DownloadRequest
+
+	repo, sha, cloneDir string
+
+	files map[string]DownloadedFile
+	size  int
+
+	jobsSeen, wfsSeen, scriptsSeen, schedulesSeen map[string]bool
+
+	jobScopes     [][2]string // a job's file, the scope it names
+	bindingOwners []string
+	secrets, keys []string
+	hosts         [][2]string // target host, the job
+	calendars     map[string]bool
+	reactions     []string
+	notInRepo     []string // what a file refers to that its repository does not hold
+	unreadable    []string // jobs left out: the caller may not read them
+	links         []string // symbolic links and submodules left out
+	unsafe        []string // files left out: their path is not a clean one inside the repository
+}
+
+// Download gathers the files of a Git-owned job or workflow.
+func (r *Registry) Download(ctx context.Context, req DownloadRequest) (*DownloadResult, error) {
+	table := map[string]string{"job": "jobs", "workflow": "workflows"}[req.Kind]
+	if table == "" {
+		return nil, noDownload(http.StatusUnprocessableEntity, "validation_failed", `kind must be "job" or "workflow"`)
+	}
+	top, err := r.defRowWhere(ctx, table, `uid = ?`, req.UID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, noDownload(http.StatusNotFound, "not_found", "%s not found", req.Kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if top.source != "git" || top.repo == "" || top.path == "" {
+		return nil, noDownload(http.StatusUnprocessableEntity, "not_in_git",
+			"the %s %s was built in the app: it has no files. Download files is for a definition that is a file of a repository", req.Kind, top.name)
+	}
+	// The repository's clone on this server, wherever its sync service is: a
+	// download reads objects that are already there, and starts nothing. (The
+	// built-in agency's leftover repository from before 2.5.3, which no longer
+	// syncs, is read at the commit it last synced, like any other.)
+	cloneDir := r.cloneDir(top.repo)
+	st := &downloadState{ctx: ctx, r: r, req: req, repo: top.repo, cloneDir: cloneDir,
+		files: map[string]DownloadedFile{}, jobsSeen: map[string]bool{}, wfsSeen: map[string]bool{},
+		scriptsSeen: map[string]bool{}, schedulesSeen: map[string]bool{}, calendars: map[string]bool{}}
+	if err := r.db.QueryRowContext(ctx, `SELECT COALESCE(last_sha, '') FROM git_repos WHERE id = ?`, top.repo).Scan(&st.sha); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if st.sha == "" {
+		return nil, noDownload(http.StatusConflict, "unsynced", "the %s's repository has not been synced", req.Kind)
+	}
+	if req.Kind == "job" {
+		err = st.addJob(top)
+	} else {
+		err = st.addWorkflow(top)
+	}
+	if err != nil {
+		return nil, err
+	}
+	res := &DownloadResult{Kind: req.Kind, Name: top.name, Commit: st.sha}
+	for _, f := range st.files {
+		res.Files = append(res.Files, f)
+	}
+	sort.Slice(res.Files, func(i, j int) bool { return res.Files[i].Path < res.Files[j].Path })
+	var agency string
+	_ = r.db.QueryRowContext(ctx, `SELECT name FROM agencies WHERE id = ?`, top.owner).Scan(&agency)
+	if res.Readme, err = st.readme(res, agency); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// read reads a file or directory of the repository at its synced commit.
+func (st *downloadState) read(p string) ([]CommitFile, error) {
+	files, links, err := ReadCommitTree(st.cloneDir, st.sha, p)
+	if err != nil {
+		return nil, noDownload(http.StatusUnprocessableEntity, "unreadable", "%v", err)
+	}
+	st.links = append(st.links, links...)
+	return files, nil
+}
+
+// add takes a file into the download, once. A path that is not a clean path
+// inside the repository is left out and named: a tree's entries are the
+// repository's to name (git refuses ".." and a backslash when it checks a
+// tree out; an object store need not), the zip is unpacked by another
+// agency's people, and an entry named ".." would write outside where they
+// unpack it.
+func (st *downloadState) add(f CommitFile, role string) error {
+	if _, have := st.files[f.Path]; have {
+		return nil
+	}
+	if validateCommitPath(f.Path) != nil {
+		st.unsafe = append(st.unsafe, fmt.Sprintf("%q", f.Path))
+		return nil
+	}
+	if st.size += len(f.Content); st.size > MaxDownloadBytes {
+		return noDownload(http.StatusUnprocessableEntity, "too_large",
+			"the files are more than %d MiB together (a script's project directory is copied whole): take them from the repository itself", MaxDownloadBytes>>20)
+	}
+	st.files[f.Path] = DownloadedFile{CommitFile: f, Role: role}
+	return nil
+}
+
+// addJob takes a job's file, its script and its schedules.
+func (st *downloadState) addJob(row defRow) error {
+	st.jobsSeen[row.name] = true
+	files, err := st.read(row.path)
+	if err != nil {
+		return err
+	}
+	if len(files) != 1 {
+		return noDownload(http.StatusUnprocessableEntity, "unreadable", "%s is not a file", row.path)
+	}
+	if err := st.add(files[0], "job"); err != nil {
+		return err
+	}
+	var spec JobYAML
+	if err := yaml.Unmarshal(files[0].Content, &spec); err != nil {
+		return noDownload(http.StatusUnprocessableEntity, "unreadable", "%s: %v", row.path, err)
+	}
+	st.jobScopes = append(st.jobScopes, [2]string{row.path, strings.TrimSpace(spec.Spec.Scope)})
+	st.bindingOwners = append(st.bindingOwners, row.uid)
+	if n := strings.TrimSpace(spec.Spec.BecomePasswordSecret); n != "" {
+		st.secrets = append(st.secrets, n)
+	}
+	if vps, _ := NormalizeVaultPasswords(spec.Spec.VaultPasswordSecret, spec.Spec.VaultPasswords); len(vps) > 0 {
+		st.secrets = append(st.secrets, VaultPasswordSecrets(vps)...)
+	}
+	if n := strings.TrimSpace(spec.Spec.SSHCredential); n != "" {
+		st.keys = append(st.keys, n)
+	}
+	if h := strings.TrimSpace(spec.Spec.TargetHost); h != "" {
+		st.hosts = append(st.hosts, [2]string{h, row.name})
+	}
+	st.addReactions(spec.Spec.Reactions)
+	st.addCalendars(spec.Spec.ForbidCalendars, spec.Spec.AllowCalendars)
+	if ref := strings.TrimSpace(spec.Spec.ScriptRef); ref != "" {
+		if err := st.addScript(ref, row.name); err != nil {
+			return err
+		}
+	} else if p := strings.TrimSpace(spec.Spec.ScriptPath); p != "" {
+		body, err := st.read(p)
+		if err != nil {
+			return err
+		}
+		for _, f := range body {
+			if err := st.add(f, "script"); err != nil {
+				return err
+			}
+		}
+	}
+	return st.addSchedules("job "+row.name, spec.Spec.ScheduleRefs, spec.Spec.Schedules)
+}
+
+// addScript takes a script by name in the repository: its document or file,
+// and its body file or project directory.
+func (st *downloadState) addScript(ref, job string) error {
+	if st.scriptsSeen[ref] {
+		return nil
+	}
+	st.scriptsSeen[ref] = true
+	var uid, src, body, project string
+	if err := st.r.db.QueryRowContext(st.ctx, `
+		SELECT uid, COALESCE(source_path, ''), COALESCE(script_path, ''), COALESCE(project_root, '')
+		  FROM scripts WHERE repo_id = ? AND name = ?`, st.repo, ref).Scan(&uid, &src, &body, &project); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			st.notInRepo = append(st.notInRepo, fmt.Sprintf("the script %s, which the job %s names", ref, job))
+			return nil
+		}
+		return err
+	}
+	st.bindingOwners = append(st.bindingOwners, uid)
+	paths := []string{src}
+	switch {
+	case project != "":
+		paths = append(paths, project)
+	case body != "" && body != src:
+		paths = append(paths, body)
+	}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		files, err := st.read(p)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if err := st.add(f, "script"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (st *downloadState) addCalendars(lists ...[]string) {
+	for _, l := range lists {
+		for _, c := range l {
+			if c = strings.TrimSpace(c); c != "" {
+				st.calendars[c] = true
+			}
+		}
+	}
+}
+
+func (st *downloadState) addReactions(rs []ReactionEntry) {
+	for _, re := range rs {
+		if name := strings.TrimSpace(re.OnName); name != "" {
+			kind := re.OnKind
+			if kind == "" {
+				kind = "job"
+			}
+			st.reactions = append(st.reactions, kind+" "+name)
+		}
+	}
+}
+
+// addSchedules takes the reusable schedules a definition names, and notes the
+// calendars its own entries and those schedules name.
+func (st *downloadState) addSchedules(by string, refs []string, entries []ScheduleEntry) error {
+	for _, e := range entries {
+		st.addCalendars(e.SkipCalendars, e.OnlyCalendars)
+	}
+	for _, ref := range refs {
+		if ref = strings.TrimSpace(ref); ref == "" || st.schedulesSeen[ref] {
+			continue
+		}
+		st.schedulesSeen[ref] = true
+		var src string
+		if err := st.r.db.QueryRowContext(st.ctx, `
+			SELECT COALESCE(source_path, '') FROM schedules
+			 WHERE repo_id = ? AND name = ? AND source = 'git' AND deleted_at IS NULL`, st.repo, ref).Scan(&src); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				// A file may name a schedule built in the app (question 275).
+				st.notInRepo = append(st.notInRepo, fmt.Sprintf("the schedule %s, which the %s names", ref, by))
+				continue
+			}
+			return err
+		}
+		files, err := st.read(src)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			var sy ScheduleYAML
+			if yaml.Unmarshal(f.Content, &sy) == nil {
+				st.addCalendars(sy.Spec.SkipCalendars, sy.Spec.OnlyCalendars)
+			}
+			if err := st.add(f, "schedule"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// addWorkflow takes a workflow's file, its schedules, and every job and
+// sub-workflow its steps run.
+func (st *downloadState) addWorkflow(row defRow) error {
+	st.wfsSeen[row.name] = true
+	files, err := st.read(row.path)
+	if err != nil {
+		return err
+	}
+	if len(files) != 1 {
+		return noDownload(http.StatusUnprocessableEntity, "unreadable", "%s is not a file", row.path)
+	}
+	if err := st.add(files[0], "workflow"); err != nil {
+		return err
+	}
+	var spec WorkflowYAML
+	if err := yaml.Unmarshal(files[0].Content, &spec); err != nil {
+		return noDownload(http.StatusUnprocessableEntity, "unreadable", "%s: %v", row.path, err)
+	}
+	st.addReactions(spec.Spec.Reactions)
+	st.addCalendars(spec.Spec.ForbidCalendars, spec.Spec.AllowCalendars)
+	if err := st.addSchedules("workflow "+row.name, spec.Spec.ScheduleRefs, spec.Spec.Schedules); err != nil {
+		return err
+	}
+	var jobs []stepRef
+	var wfs []string
+	walkStepRefs(spec.Spec.Steps, func(s stepRef) { jobs = append(jobs, s) }, func(w string) { wfs = append(wfs, w) })
+	for _, j := range jobs {
+		if err := st.depJob(row.name, j); err != nil {
+			return err
+		}
+	}
+	for _, w := range wfs {
+		if err := st.depWorkflow(row.name, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// depJob takes a job a workflow's step runs, when it is a file of the
+// repository and the caller may read it.
+func (st *downloadState) depJob(wf string, s stepRef) error {
+	if st.jobsSeen[s.name] {
+		return nil
+	}
+	st.jobsSeen[s.name] = true
+	if s.source == "cronomicon" {
+		st.notInRepo = append(st.notInRepo, fmt.Sprintf("the job %s, built in the app, which a step of the workflow %s runs", s.name, wf))
+		return nil
+	}
+	row, err := st.r.defRowWhere(st.ctx, "jobs", `repo_id = ? AND name = ? AND source = 'git'`, st.repo, s.name)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A step may run a job built in the app (question 275).
+		st.notInRepo = append(st.notInRepo, fmt.Sprintf("the job %s, which a step of the workflow %s runs", s.name, wf))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.req.MayReadJob != nil && !st.req.MayReadJob(row.owner, row.scope) {
+		st.unreadable = append(st.unreadable, fmt.Sprintf("the job %s, which a step of the workflow %s runs", s.name, wf))
+		return nil
+	}
+	return st.addJob(row)
+}
+
+// depWorkflow takes a sub-workflow, as depJob a job.
+func (st *downloadState) depWorkflow(wf, name string) error {
+	if st.wfsSeen[name] {
+		return nil // taken already, or the workflow itself (a cycle)
+	}
+	st.wfsSeen[name] = true
+	row, err := st.r.defRowWhere(st.ctx, "workflows", `repo_id = ? AND name = ? AND source = 'git'`, st.repo, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		st.notInRepo = append(st.notInRepo, fmt.Sprintf("the workflow %s, which a step of the workflow %s runs", name, wf))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return st.addWorkflow(row)
+}
+
+// stepRef is a job a workflow step runs.
+type stepRef struct{ name, source string }
+
+// walkStepRefs visits every job and sub-workflow a raw step graph runs, in
+// every container the engine walks (a parallel's jobs, a sequence's steps, a
+// branch's pass and fail steps).
+func walkStepRefs(steps []any, job func(stepRef), wf func(string)) {
+	str := func(m map[string]any, k string) string {
+		s, _ := m[k].(string)
+		return strings.TrimSpace(s)
+	}
+	for _, raw := range steps {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch t := str(m, "type"); t {
+		case "workflow":
+			if w := str(m, "workflow"); w != "" {
+				wf(w)
+			}
+		case "job", "":
+			_, nests := m["jobs"]
+			_, seq := m["steps"]
+			if n := str(m, "name"); n != "" && (t == "job" || !nests && !seq && m["pass"] == nil && m["fail"] == nil) {
+				job(stepRef{name: n, source: str(m, "jobSource")})
+			}
+		}
+		for _, key := range []string{"jobs", "steps"} {
+			if nested, ok := m[key].([]any); ok {
+				walkStepRefs(nested, job, wf)
+			}
+		}
+		for _, key := range []string{"pass", "fail"} {
+			if arm, ok := m[key].(map[string]any); ok {
+				if nested, ok := arm["steps"].([]any); ok {
+					walkStepRefs(nested, job, wf)
+				}
+			}
+		}
+	}
+}
+
+// readme is the download's README: the files, how another agency uses them,
+// and what they do not carry.
+func (st *downloadState) readme(res *DownloadResult, agency string) (string, error) {
+	var b strings.Builder
+	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
+	uniq := func(in []string) []string {
+		out := append([]string{}, in...)
+		sort.Strings(out)
+		return slices.Compact(out)
+	}
+	from := "a repository"
+	if agency != "" {
+		from = agency + "'s repository"
+	}
+	line("Cronomicon: the files of the %s %s", res.Kind, res.Name)
+	line("From %s, at commit %.12s.", from, res.Commit)
+	line("")
+	line("FILES")
+	for _, f := range res.Files {
+		line("  %-10s %s", f.Role, f.Path)
+	}
+	line("")
+	line("TO USE THEM IN ANOTHER AGENCY")
+	line("  1. Copy the files into that agency's repository, at the same paths.")
+	line("  2. In each job's file, set spec.scope to a scope of that agency.")
+	line("     As downloaded:")
+	for _, js := range st.jobScopes {
+		scope := js[1]
+		if scope == "" {
+			scope = "(none)"
+		}
+		line("       %s  scope: %s", js[0], scope)
+	}
+	line("  3. Commit, and sync the repository in Cronomicon.")
+	line("  A name that agency already holds, in its repository or built in the app,")
+	line("  is one definition: rename the file's metadata.name, or use theirs.")
+	line("")
+	line("WHAT THESE FILES DO NOT CARRY")
+	line("  Cronomicon keeps these outside the repository. The agency that receives")
+	line("  the files makes its own, under the same names, or changes the names.")
+	nothing := true
+	section := func(title string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		nothing = false
+		line("")
+		line("  %s", title)
+		for _, it := range items {
+			line("    %s", it)
+		}
+	}
+	section("Secrets the jobs name (the become password, Ansible Vault passwords):", uniq(st.secrets))
+	section("SSH keys the jobs name (spec.ssh_credential):", uniq(st.keys))
+	var bindings []string
+	for _, owner := range st.bindingOwners {
+		rows, err := st.r.db.QueryContext(st.ctx, `
+			SELECT ref_kind, ref_name, COALESCE(alias, ''), CASE delivery WHEN 'file' THEN 'file' ELSE '' END FROM reference_bindings
+			 WHERE owner_uid = ? ORDER BY ref_kind, ref_name, alias`, owner)
+		if err != nil {
+			return "", err
+		}
+		for rows.Next() {
+			var kind, name, as, delivery string
+			if err := rows.Scan(&kind, &name, &as, &delivery); err != nil {
+				rows.Close()
+				return "", err
+			}
+			what := map[string]string{"secret": "secret", "var": "variable", "key": "SSH key"}[kind]
+			if what == "" {
+				what = kind
+			}
+			item := what + " " + name
+			if as != "" {
+				item += " (as " + as + ")"
+			}
+			if delivery != "" {
+				item += ", delivered as a file"
+			}
+			bindings = append(bindings, item)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+	}
+	section("Variables, secrets and keys bound to the jobs and scripts in the app:", uniq(bindings))
+	var hosts []string
+	for _, h := range st.hosts {
+		hosts = append(hosts, fmt.Sprintf("%s (the job %s): a host of the scope the job names", h[0], h[1]))
+	}
+	section("Target hosts:", uniq(hosts))
+	var cals []string
+	for c := range st.calendars {
+		cals = append(cals, c)
+	}
+	section("Calendars the files name (a sync refuses a file naming one its agency lacks):", uniq(cals))
+	section("Definitions the files react to:", uniq(st.reactions))
+	section("Referred to, and not in this repository:", uniq(st.notInRepo))
+	section("Left out, because you may not read them:", uniq(st.unreadable))
+	section("Left out: symbolic links and submodules, which are not files:", uniq(st.links))
+	section("Left out: files whose path is not a clean path inside the repository:", uniq(st.unsafe))
+	if nothing {
+		line("")
+		line("  Nothing: these files name no secret, key, variable, target host or calendar.")
+	}
+	line("")
+	line("The scopes' hosts, and the tags, notes and pause state kept in the app, are")
+	line("not files either. Nothing records this download, and nobody is told when")
+	line("the original changes.")
+	return b.String(), nil
+}

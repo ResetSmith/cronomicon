@@ -3138,6 +3138,20 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 		// the job runs on the scope's runners. On an unbound one, or with no scope,
 		// nothing confines the job any more, and that case also goes on the
 		// notice list below so it is seen somewhere other than this log.
+		// 2.6.0 DS-8 — the job's own env and its defaults for a workflow step
+		// that runs it. Held to the composer's rules; a malformed value is a
+		// warning and is stored as none, never a refusal of the job
+		// (`cronomicon validate` is where it is an error), as the Vault
+		// password's names are.
+		jobEnv, envErrs := NormalizeJobEnv(j.Spec.Env)
+		jobBackoff, backoffErrs := NormalizeJobBackoff(j.Spec.BackoffSeconds)
+		for _, e := range append(envErrs, backoffErrs...) {
+			s.logWarn("git sync: a job's value is malformed; stored as none",
+				"job", name, "source_path", j.SourcePath, "field", e.Field, "problem", e.Message)
+		}
+		for _, w := range j.JobKeyMistakes() {
+			s.logWarn("git sync: a job's key is not read", "job", name, "source_path", j.SourcePath, "field", w.Field, "problem", w.Message)
+		}
 		leftoverPin := strings.TrimSpace(j.Spec.RunnerTag)
 		leftoverPinUnconfined := false
 		if leftoverPin != "" {
@@ -3170,8 +3184,9 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			                 project_root, requires_json, prompt_enforcement,
 			                 ssh_user, ssh_credential, become_password_secret,
 			                 warn_after_seconds, must_finish_by, watch_json, uid, script_uid, repo_id,
-			                 forbid_calendars, allow_calendars, vault_passwords_json)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			                 forbid_calendars, allow_calendars, vault_passwords_json,
+			                 env_json, backoff_seconds, continue_on_error)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(repo_id, name) WHERE source = 'git' DO UPDATE SET
 				run_type=excluded.run_type,
 				description=excluded.description,
@@ -3206,7 +3221,10 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 				watch_json=excluded.watch_json,
 				forbid_calendars=excluded.forbid_calendars,
 				allow_calendars=excluded.allow_calendars,
-				vault_passwords_json=excluded.vault_passwords_json`,
+				vault_passwords_json=excluded.vault_passwords_json,
+				env_json=excluded.env_json,
+				backoff_seconds=excluded.backoff_seconds,
+				continue_on_error=excluded.continue_on_error`,
 			name, runType, j.Spec.Description, j.Spec.Scope, j.Spec.TargetHost,
 			nullStr(legacyMirror), enabled,
 			j.Spec.TimeoutSeconds, j.Spec.Retries, requestable,
@@ -3232,7 +3250,10 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			s.repo(),
 			// Its own calendars (2.5.3, CA-30), validated above.
 			nullStr(calendar.MarshalNames(j.Spec.ForbidCalendars)), nullStr(calendar.MarshalNames(j.Spec.AllowCalendars)),
-			MarshalVaultPasswords(vaultPasswords))
+			MarshalVaultPasswords(vaultPasswords),
+			// DS-8: read at every fire and by every workflow step, whatever
+			// the job's source (scheduler.go, workflow/engine.go).
+			MarshalJobEnv(jobEnv), jobBackoff, j.Spec.ContinueOnError)
 		if err != nil {
 			return fmt.Errorf("upsert job %q: %w", name, err)
 		}
@@ -3539,6 +3560,11 @@ func (s *Service) upsertWorkflows(ctx context.Context, tx *sql.Tx, wfs []Workflo
 		// workflow to a uid that means nothing in the next installation the repo is
 		// replayed into. ValidateRepo raises the warning; this makes it true.
 		stripStepJobUIDs(wf.Spec.Steps)
+		// 2.6.0 DS-8: said at sync too, since the key is stored and ignored.
+		for _, at := range workflow.UnknownStepKeys(wf.Spec.Steps) {
+			s.logWarn("git sync: a workflow step carries a key that is not a step's and is not read",
+				"workflow", name, "source_path", wf.SourcePath, "key", at)
+		}
 		stepsJSON, _ := json.Marshal(wf.Spec.Steps)
 		// SW/PF-Q23 — the git plane WARNS, it does not reject.
 		//
