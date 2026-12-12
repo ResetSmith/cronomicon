@@ -79,9 +79,11 @@ func TestAFileWhoseNameTheAppHoldsIsNotSynced(t *testing.T) {
 		}
 	}
 	// 2.6.0 DS5: the sentence is read on Settings → Repositories and in the
-	// notice, in the app: it says which name to change where, never "here".
-	if m := problems["jobs/held.yaml"]; !strings.Contains(m, "Change the name in this file, or rename or delete the app's job") ||
-		strings.Contains(m, " here") {
+	// notice, in the app: it says which name to change where, never "here",
+	// and never to rename the app's (DS6: a name is fixed once a definition is
+	// built in the app, so the remedy there is delete and purge).
+	if m := problems["jobs/held.yaml"]; !strings.Contains(m, "Change the name in this file, or delete the app's job and purge it from the recycle bin") ||
+		strings.Contains(m, " here") || strings.Contains(m, "or rename") {
 		t.Errorf("the held-name problem does not say what to change where: %q", m)
 	}
 	if !strings.Contains(problems["jobs/held.yaml"], "recycle bin") {

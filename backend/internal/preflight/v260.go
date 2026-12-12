@@ -539,8 +539,9 @@ func (r Report260) Write(w io.Writer) {
 	} else {
 		p("!! 2.6.0 will REFUSE TO START on this database, and change nothing, because from 2.6.0 a name is one")
 		p("   definition per agency and these names are held both by a definition built in the app and by a")
-		p("   file of a repository (%d). Rename or delete one of each pair on 2.5.9 (the app's in the app, Git's", len(r.Collisions))
-		p("   in its repository; one in the recycle bin is purged), then run `cronomicon preflight` again.")
+		p("   file of a repository (%d). For each pair, on 2.5.9, change the name in the repository's file (or", len(r.Collisions))
+		p("   remove the file), or delete the app's definition and purge it from the recycle bin (one built in")
+		p("   the app cannot be renamed), then run `cronomicon preflight` again.")
 		p("   What refers to each name, and which of the two it takes today:")
 		for _, c := range r.Collisions {
 			binned := ""

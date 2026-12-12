@@ -146,8 +146,9 @@ func refuseNameCollisions(pool *sql.DB, movedTo int) error {
 		left = fmt.Sprintf("The database was brought to 2.5.9's schema (%d) and no further: start 2.5.9 on it.", movedTo)
 	}
 	return fmt.Errorf("%w: from 2.6.0 a name is one definition per agency, and these names are held both by a "+
-		"definition built in the app and by a file of a repository: %s. Rename or delete one of each pair on 2.5.9 "+
-		"(the app's in the app, Git's in its repository; one in the recycle bin is purged), then start 2.6.0 again. "+
+		"definition built in the app and by a file of a repository: %s. For each pair, on 2.5.9, change the name in the "+
+		"repository's file (or remove the file), or delete the app's definition and purge it from the recycle bin "+
+		"(one built in the app cannot be renamed), then start 2.6.0 again. "+
 		"%s `cronomicon preflight` lists the same names, with what refers to each",
 		ErrNameCollisions, strings.Join(list, "; "), left)
 }

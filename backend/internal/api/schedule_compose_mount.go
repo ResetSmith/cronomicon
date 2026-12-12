@@ -27,7 +27,7 @@ import (
 // first-class Schedules). It is the schedule analog of mountJobCompose /
 // mountWorkflowCompose: an cronomicon-source Schedule is a DB-authored named cron (+
 // optional env) created/edited/deleted in-app — no Git round-trip. Git-source
-// schedules are read-only here (409); they round-trip through the Git publish flow.
+// schedules are read-only here (409); a git schedule is changed in its repository.
 //
 // Addressed by {name} (D2): cronomicon schedule names are unique within source, and git
 // rows are read-only, so writes never need ?source disambiguation. A schedule edit
@@ -149,7 +149,7 @@ func (s *Server) createScheduleDef(w http.ResponseWriter, r *http.Request) {
 func (s *Server) updateScheduleDef(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	ref, ok := s.scheduleRef(w, r, "cronomicon",
-		"only cronomicon-source schedules are editable in-app; git schedules round-trip through the publish flow")
+		"only cronomicon-source schedules are editable in-app; a git schedule is changed in its repository")
 	if !ok {
 		return
 	}

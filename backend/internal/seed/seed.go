@@ -816,6 +816,12 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 	exec(`UPDATE workflows SET repo_id = COALESCE((SELECT j.repo_id FROM jobs j, json_each(workflows.steps) s
 	                                             WHERE s.value ->> 'type' = 'job' AND j.name = s.value ->> 'name' AND j.source = 'git'
 	                                             LIMIT 1), repo_id) WHERE source = 'git'`)
+	// A Git workflow is its repository's agency's, as sync writes it
+	// (workflows.owner_agency, 1360). Left as the built-in agency's, the
+	// workflow's panel called its file a leftover of a repository that no
+	// longer syncs (2.6.0 DS5), which is false of the demo's.
+	exec(`UPDATE workflows SET owner_agency = (SELECT g.agency_id FROM git_repos g WHERE g.id = workflows.repo_id)
+	       WHERE source = 'git' AND repo_id IS NOT NULL AND repo_id <> 'global'`)
 
 	settings := map[string]string{
 		"appName":           "Cronomicon",

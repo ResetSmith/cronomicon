@@ -22,7 +22,7 @@ import (
 // A first-class Schedule is a standalone named cron (+ optional env) parsed from
 // schedules/*.yaml in the GitLab clone and cached read-only. Jobs/workflows
 // reference one via scheduleRefs, expanded into the runtime definition_schedules
-// cache at sync. Authoring of git schedules goes through the Git publish flow;
+// cache at sync. A git schedule is authored in its repository (Cronomicon never writes to one, 2.6.0);
 // operator (source='cronomicon') schedules land via the Phase-3 compose write API.
 //
 // This is a DISTINCT resource from GET /api/v1/schedules (decision Q-E), which

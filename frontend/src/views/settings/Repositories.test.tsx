@@ -79,7 +79,7 @@ describe("Settings → Repositories", () => {
     // The row as `git_sync_problems` holds it (gitlab/sync.go, heldByApp).
     problems = [{
       path: "jobs/nightly.yaml", kind: "job", severity: "error",
-      message: 'the job name "nightly" is held by a job built in the app, so this file was not synced. Change the name in this file, or rename or delete the app\'s job (one in the recycle bin holds its name until it is purged, or restored and renamed)',
+      message: 'the job name "nightly" is held by a job built in the app, so this file was not synced. Change the name in this file, or delete the app\'s job and purge it from the recycle bin (a deleted one holds its name until it is purged, and a job built in the app cannot be renamed)',
       firstSeen: "2026-12-12T08:00:00Z",
     }];
     render(<RepositoriesSection isGlobal={false} />);
@@ -87,7 +87,7 @@ describe("Settings → Repositories", () => {
     expect(screen.getByText("jobs/nightly.yaml")).toBeTruthy();
     const row = screen.getByText("jobs/nightly.yaml").closest("li")!;
     expect(row.textContent).toMatch(/error \(job\): the job name "nightly" is held by a job built in the app, so this file was not synced\./);
-    expect(row.textContent).toMatch(/Change the name in this file, or rename or delete the app's job/);
+    expect(row.textContent).toMatch(/Change the name in this file, or delete the app's job and purge it from the recycle bin/);
   });
 
   it("shows an agency administrator their repository, and the Test says whether it answers (nothing of pushing since 2.6.0)", async () => {

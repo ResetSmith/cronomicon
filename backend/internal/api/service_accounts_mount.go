@@ -46,10 +46,11 @@ import (
 //
 // Trigger routes key on NAME, not rowid. Every other job route takes a rowid,
 // which is correct for a UI that just listed the rows and wrong for a
-// monitoring system holding a config file. Names are unique only per
-// (source, name) under the dual-source model, so `?source=` disambiguates and
-// an ambiguous bare name is a 409 that says which sources matched — never a
-// silent pick.
+// monitoring system holding a config file. A name is one definition per
+// agency (2.6.0), but a token that reaches several agencies may see two, so
+// an ambiguous bare name is a 409 that says to use a token of the agency
+// meant (`?source=` is offered only where the two differ in source) — never
+// a silent pick.
 //
 //	GET    /api/v1/service-accounts            list (hashes only, never plaintext)
 //	POST   /api/v1/service-accounts            mint — returns the token ONCE
@@ -487,7 +488,7 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 		// every agency), a token of the one whose definition it should run,
 		// and ?source= when each source holds exactly one; one agency's two
 		// (only built in the app, left from before a name was one per
-		// agency), a rename.
+		// agency), deleting one (a name is fixed once a definition is built).
 		bySource, agencies := map[string]int{}, map[string]bool{}
 		for _, h := range hits {
 			bySource[h.src]++
@@ -498,7 +499,7 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 			how += ", or pass ?source= to say which source"
 		}
 		if len(agencies) == 1 {
-			how = "they are one agency's: rename one of them"
+			how = "they are one agency's: delete one of them (a definition built in the app cannot be renamed)"
 		}
 		httpx.Fail(w, http.StatusConflict, "ambiguous_name",
 			"the name "+strconv.Quote(name)+" is held by more than one definition this token reaches: "+how)

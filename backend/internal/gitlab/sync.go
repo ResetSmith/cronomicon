@@ -120,11 +120,6 @@ type Service struct {
 	// and before anything is parsed. Tests use it to act "during a sync".
 	afterFetch func()
 
-	// beforePush, when set, is called by a publish once its commit is made and
-	// before it is pushed. Tests use it to act between a publish's fetch and
-	// its push.
-	beforePush func()
-
 	// problems collects what the sync that is under way has to say about the
 	// repository's files (GR-30, problems.go). nil between syncs. One sync of a
 	// Service runs at a time (the queue), so there is one collector at a time;
@@ -679,8 +674,8 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	heldByApp := func(kind, file, name string) {
 		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
 			"the %s name %q is held by a %s built in the app, so this file was not synced. Change the name in this file, "+
-				"or rename or delete the app's %s (one in the recycle bin holds its name until it is purged, or restored and renamed)",
-			kind, name, kind, kind)})
+				"or delete the app's %s and purge it from the recycle bin (a deleted one holds its name until it is purged, and a %s built in the app cannot be renamed)",
+			kind, name, kind, kind, kind)})
 	}
 	heldScheds := map[string]bool{}
 	for name, rs := range resolvedScheds {

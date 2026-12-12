@@ -32,7 +32,7 @@ import (
 // An cronomicon-source Job is a DB-authored binding of a (Git) Script × Schedule(s) ×
 // Scope × execution options — no Git round-trip. It enqueues runs through the same
 // scheduler/executor seam as a Git job; only its origin differs. Git-source jobs are
-// read-only here (mutations return 409 — they round-trip through the Git publish flow).
+// read-only here (mutations return 409 — a git job is changed in its repository).
 //
 // Routes (all behind requireCompose — the FIRST server-side authz enforcement):
 //
@@ -394,7 +394,7 @@ func (s *Server) updateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if existing.Source != "cronomicon" {
-		httpx.Fail(w, http.StatusConflict, "conflict", "only cronomicon-source jobs are editable in-app; git jobs round-trip through the publish flow")
+		httpx.Fail(w, http.StatusConflict, "conflict", "only cronomicon-source jobs are editable in-app; a git job is changed in its repository")
 		return
 	}
 	if existing.DeletedAt != nil {

@@ -275,7 +275,7 @@ type JobYAML struct {
 		// not, so that a Git-owned job can say what an app-owned one can. Env
 		// is the job's own plaintext environment, merged beneath a schedule's
 		// and a run's (jobs.env_json, read at every fire); never a secret, and
-		// never a CRONOMICON_ name (NormalizeJobEnv). BackoffSeconds and
+		// never a CRONOMICON_ name (StepDefaults). BackoffSeconds and
 		// ContinueOnError are the job's defaults for a workflow step that runs
 		// it, which a step may override (jobs.backoff_seconds,
 		// continue_on_error; the engine reads them from the job, whatever its
