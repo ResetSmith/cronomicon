@@ -387,6 +387,23 @@ func run() error {
 				"bound", rep.Bound)
 		}
 	}
+	// 2.6.0 DS3a (DS-10): the steps of the workflows built in the app that name
+	// a job or a workflow by name are given its identity too, once. They run
+	// what they ran; a step whose name finds nothing in its agency stays by
+	// name, and `cronomicon preflight` listed it.
+	if rep, perr := workflow.PinStoredSteps(ctx0, pool, logger); perr != nil {
+		logger.Error("could not pin the workflow steps that name a job by name; they run by name as before and the next start tries again", "error", perr)
+	} else {
+		switch {
+		case rep.AlreadyDone:
+		case rep.Failed > 0:
+			logger.Warn("some workflows' steps could not be pinned to their jobs; they run by name as before and the next start tries again",
+				"workflows", rep.Workflows, "pinned", rep.Pinned, "failed", rep.Failed)
+		case rep.Pinned > 0 || rep.Left > 0 || rep.Unreadable > 0:
+			logger.Info("workflow steps that named a job or a workflow by name now name it by identity too (2.6.0); what they run did not change",
+				"workflows", rep.Workflows, "pinned", rep.Pinned, "left_by_name", rep.Left, "unreadable_workflows", rep.Unreadable)
+		}
+	}
 	// 2.5.5 SM-3's pass, which made each agency connection's two AppRole tokens
 	// one sealed credential, is gone with the columns (migration 1790, 2.5.8
 	// SC2): db.Migrate refused this database above if any row was left.

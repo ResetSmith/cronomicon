@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -510,6 +511,20 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 	} else if conflict {
 		httpx.Fail(w, http.StatusConflict, "conflict", execspec.NamePoolRefusal)
 		return
+	}
+	// 2.6.0 DS3a (DS-10): a job step sent by name is given the identity of the
+	// job the engine would run for it, in the agency this save has decided the
+	// workflow is (workflow.AgencyHome, as Engine.Home reads it back), as a
+	// sub-workflow step was above. Read inside the write transaction, so the
+	// pin and the write are one moment. What the name does not find in that
+	// agency stays by name, and is read there by the engine and by the check
+	// alike. A revision restored comes through here and is pinned again.
+	if pinnedJobs, _, perr := workflow.PinJobSteps(r.Context(), tx, in.Steps, workflow.AgencyHome(ownerOrGlobal(owner))); perr != nil {
+		httpx.Fail500(w, s.log, "db_error", perr)
+		return
+	} else if len(bytes.TrimSpace(pinnedJobs)) > 0 {
+		in.Steps = pinnedJobs
+		stepsJSON = string(pinnedJobs)
 	}
 
 	_, err = tx.ExecContext(r.Context(), `
@@ -1204,12 +1219,19 @@ func (s *Server) spanningBefore(w http.ResponseWriter, r *http.Request, tx *sql.
 // The refusal names the workflow only to somebody who holds compose on the
 // agency it belongs to, who may read it. That is the usual saver: the job or
 // the child being saved was among the parent's, all of one agency's. Not
-// always: a composer of ANOTHER agency who creates a job, or a workflow, of a
-// name that one of the parent's steps names and nothing holds yet makes the
-// parent span too (found by the review of R7). Such a saver is given words
-// that say neither which workflow nor that there is one; that the save was
-// refused at all still tells them something waits on the name, which is one
-// bit, and is left so.
+// always: a composer of ANOTHER agency may save a workflow, or change a job,
+// that the parent pins by identity (a child with no jobs yet, given its first
+// ones; a job a repair moved). Such a saver is given words that say neither
+// which workflow nor that there is one; that the save was refused at all
+// still tells them something holds what they saved, which is one bit, and is
+// left so.
+//
+// Until 2.6.0 DS3a the commonest such saver had done nothing of the kind:
+// they created a job of a NAME that a step of the parent names (found by the
+// review of R7), in their own agency, and were refused over a workflow that
+// would never have run it. A name is read in its workflow's own agency now
+// (notices.SpanningWorkflows), as the engine reads it, so another agency's
+// definition of a name is nothing to the parent.
 func (s *Server) refuseNewSpan(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id auth.Identity, before map[string]bool, self string) bool {
 	spanning, err := notices.SpanningWorkflows(r.Context(), tx)
 	if err != nil {

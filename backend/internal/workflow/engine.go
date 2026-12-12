@@ -63,9 +63,13 @@ type Step struct {
 	// Name and JobUID travel TOGETHER: the name stays the human-readable identity
 	// everywhere (History, the results map, {fromStep}, YAML round-trips) and the
 	// uid is what resolves. Compose refuses a pair that disagrees, or the display
-	// would lie about what runs. Empty is the norm: every graph authored before
-	// this band, and every git-synced graph, is name-only forever (names are the
-	// law in git — see the yaml validator's warning).
+	// would lie about what runs. Every git-synced graph is name-only forever
+	// (names are the law in git — see the yaml validator's warning). A graph
+	// built in the app carries it on every step that names one job of its
+	// agency: the editors write it, a save fills it in for a step sent by name,
+	// and the first start of 2.6.0 did for the graphs stored before (DS3a,
+	// DS-10; pin.go). A step still by name there is one whose name found no
+	// job to pin to.
 	JobUID    string              `json:"jobUid,omitempty"`
 	Inputs    map[string]InputRef `json:"inputs,omitempty"` // A12: env KEY ← an upstream step's captured output
 	Jobs      []Step              `json:"jobs,omitempty"`   // present when type=parallel: the concurrent arms (leaf jobs or sequences, PS-1)
@@ -1390,6 +1394,17 @@ func (e *Engine) stepOutsideWorkflowAgency(ctx context.Context, workflowID int64
 // agency's job the moment that agency builds one. (Until §0a, IN-8, Global's
 // repository's workflows took any agency's.)
 func (e *Engine) agencyOfHome(ctx context.Context, home string) string {
+	return agencyOfHomeOn(ctx, e.db, home)
+}
+
+// rowQuerier is the database, or a transaction with a save not yet committed
+// in it: what a step's job is looked up on (resolveJobDefOn).
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// agencyOfHomeOn is agencyOfHome on q.
+func agencyOfHomeOn(ctx context.Context, q rowQuerier, home string) string {
 	if home == "" {
 		return ""
 	}
@@ -1397,7 +1412,7 @@ func (e *Engine) agencyOfHome(ctx context.Context, home string) string {
 		return a
 	}
 	var agency string
-	if err := e.db.QueryRowContext(ctx, `SELECT agency_id FROM git_repos WHERE id = ?`, home).Scan(&agency); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT agency_id FROM git_repos WHERE id = ?`, home).Scan(&agency); err != nil {
 		// A home that cannot be read confines to nobody: nothing in-app is found.
 		return "\x00no-agency"
 	}
@@ -1578,6 +1593,21 @@ func collectWorkflowRefs(steps []Step) []WorkflowRef {
 // name in either source (2.6.0 DS-4); with no home, in
 // SourceOrderAcrossAgencies.
 func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home string) (string, jobDef, bool) {
+	return resolveJobDefOn(ctx, e.db, ref, wfSource, home)
+}
+
+// The reasons a job that is found may not run (FX-A1). The recycle bin's is
+// read by the pin of 2.6.0 DS3a (pinTarget): a job there is not pinned.
+const (
+	reasonJobBinned   = "Refused: the referenced job is in the recycle bin"
+	reasonJobDisabled = "Refused: the referenced job is disabled"
+)
+
+// resolveJobDefOn is resolveJobDef on q: the database for a run, or the
+// transaction of a save that pins the step to what a run would find (2.6.0
+// DS3a, PinJobSteps). One lookup for both, so a pin can never name another job
+// than the one the engine ran by the name.
+func resolveJobDefOn(ctx context.Context, q rowQuerier, ref StepRef, wfSource, home string) (string, jobDef, bool) {
 	name := ref.Name
 	// scan runs the def query with an arbitrary WHERE and returns the row's own
 	// source, so the identity arm reports where the job actually lives rather
@@ -1589,7 +1619,7 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 		var ck sql.NullString
 		var disabled, binned int
 		var uid, agency string
-		err := e.db.QueryRowContext(ctx,
+		err := q.QueryRowContext(ctx,
 			`SELECT run_type, COALESCE(scope,''), COALESCE(target_host,''), COALESCE(timeout_seconds,0), concurrency_key,
 			        COALESCE(retries,0), COALESCE(backoff_seconds,0), COALESCE(continue_on_error,0),
 			        COALESCE(ssh_user,''), COALESCE(ssh_credential,''),
@@ -1624,9 +1654,9 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 		// operator marked best-effort must not become workflow-fatal by being binned.
 		switch {
 		case binned == 1:
-			jd.unavailable = "Refused: the referenced job is in the recycle bin"
+			jd.unavailable = reasonJobBinned
 		case disabled == 1:
-			jd.unavailable = "Refused: the referenced job is disabled"
+			jd.unavailable = reasonJobDisabled
 		}
 		return rowSrc, jd, true
 	}
@@ -1661,14 +1691,14 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 		cond, arg := homeRepoSQL(home)
 		where := `name = ? AND source IN ('git', 'cronomicon')
 		          AND ((source = 'git' AND ` + cond + `) OR (source = 'cronomicon'` + jobOfAgencySQL + `))`
-		args := []any{name, arg, e.agencyOfHome(ctx, home)}
+		args := []any{name, arg, agencyOfHomeOn(ctx, q, home)}
 		if ref.Source != "" {
 			where += ` AND source = ?`
 			args = append(args, ref.Source)
 		}
 		var nMatches int
 		var src sql.NullString
-		_ = e.db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(source) FROM jobs WHERE `+where, args...).Scan(&nMatches, &src)
+		_ = q.QueryRowContext(ctx, `SELECT COUNT(*), MIN(source) FROM jobs WHERE `+where, args...).Scan(&nMatches, &src)
 		switch {
 		case nMatches > 1:
 			return src.String, jobDef{runType: "bash", source: src.String,
@@ -1690,7 +1720,7 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 	// identity instead.
 	for _, src := range SourceOrderAcrossAgencies(ref.Source, wfSource) {
 		var nMatches int
-		_ = e.db.QueryRowContext(ctx,
+		_ = q.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM jobs WHERE name = ? AND source = ?`, name, src).Scan(&nMatches)
 		if nMatches > 1 {
 			return src, jobDef{runType: "bash", source: src,

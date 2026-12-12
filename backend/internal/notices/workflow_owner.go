@@ -65,14 +65,18 @@ type SpanningWorkflow struct {
 // make a workflow span (the API's refuseNewSpan). One reading for the notice
 // and for that refusal.
 //
-// One difference from the engine, found in 2.6.0's DS3 and left as it is (it
-// is not an order between sources, and changing it would change which saves
-// are refused): a name-only step of a workflow built in the app is read here
-// among EVERY agency's jobs of the name, one source after the other, while
-// the engine has looked in the workflow's own agency since 2.5.0 C11
-// (Engine.Home, AgencyHome). Two agencies' jobs of the name can therefore
-// count where the engine would run neither of them. A step that pins its job
-// by identity (jobUid) is read alike by both.
+// Every step is read as the engine reads it (2.6.0 DS3a, DS-10). A step that
+// pins its job or its child by identity, by that identity. A step by name, in
+// its workflow's own agency: a Git workflow's in its repository and its
+// repository's agency, a workflow's built in the app in its owner agency's
+// repository and among that agency's own (Engine.Home, AgencyHome; 2.5.0
+// C11). Until DS3a a name-only step of a workflow built in the app was read
+// here among EVERY agency's jobs of the name, so another agency's job of a
+// name counted for a workflow that would never run it: that agency's save
+// was refused (refuseNewSpan) over a workflow it could not see. The saves
+// and the first start now pin such steps (workflow.PinJobSteps,
+// PinStoredSteps); this reading is for what stays by name.
+// workflow.TestDS3a_TheCheckReadsAStepAsTheEngineDoes holds the two equal.
 func SpanningWorkflows(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }) ([]SpanningWorkflow, error) {
@@ -93,30 +97,43 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		  UNION
 		    SELECT r.root,
 		           -- The child as the engine finds it (loadChildWorkflow, 2.4.0):
-		           -- by the step's workflowUid when it pins one; a parent built in
-		           -- the app that pins none, the one workflow built in the app of
-		           -- the name, else Global's repository's; a Git parent, its own
-		           -- repository's workflow of the name, else its agency's built in
-		           -- the app (both its agency's: a name is one definition there,
-		           -- 2.6.0 DS-3, so the COALESCE chooses nothing). One that is
-		           -- binned or disabled is no child, and is not replaced by another
-		           -- of its name.
+		           -- by the step's workflowUid when it pins one; otherwise in the
+		           -- parent's own agency, where a name is one definition (2.6.0
+		           -- DS-3). A parent built in the app that pins none (DS3a): its
+		           -- owner agency's repository's workflow of the name (one that is
+		           -- off is no child), else that agency's live one built in the
+		           -- app; both holding the name is no child, as in the engine. A
+		           -- Git parent: its own repository's workflow of the name, else
+		           -- its agency's built in the app (the COALESCE chooses nothing).
+		           -- One that is binned or disabled is no child, and is not
+		           -- replaced by another of its name.
 		           CASE
 		             WHEN COALESCE(json_extract(n.value, '$.workflowUid'), '') <> '' THEN
 		               (SELECT CASE WHEN c.enabled = 1 AND c.deleted_at IS NULL THEN c.rowid END
 		                  FROM workflows c WHERE c.uid = json_extract(n.value, '$.workflowUid'))
 		             WHEN p.source = 'cronomicon' THEN
 		               CASE
-		                 WHEN (SELECT COUNT(*) FROM workflows c
-		                        WHERE c.source = 'cronomicon' AND c.name = json_extract(n.value, '$.workflow')) > 0 THEN
-		                   (SELECT CASE WHEN COUNT(*) = 1 AND MAX(c.enabled = 1 AND c.deleted_at IS NULL) THEN MIN(c.rowid) END
-		                      FROM workflows c
-		                     WHERE c.source = 'cronomicon' AND c.name = json_extract(n.value, '$.workflow'))
+		                 WHEN EXISTS (SELECT 1 FROM workflows c
+		                               WHERE c.source = 'git' AND c.name = json_extract(n.value, '$.workflow')
+		                                 AND COALESCE(c.repo_id, 'global') IN
+		                                     (SELECT g.id FROM git_repos g WHERE g.agency_id = `+agencyid.Owner("p.owner_agency")+`)) THEN
+		                   CASE
+		                     WHEN EXISTS (SELECT 1 FROM workflows c
+		                                   WHERE c.source = 'cronomicon' AND c.name = json_extract(n.value, '$.workflow')
+		                                     AND c.owner_agency = `+agencyid.Owner("p.owner_agency")+`) THEN NULL
+		                     ELSE
+		                       (SELECT CASE WHEN c.enabled = 1 AND c.deleted_at IS NULL THEN c.rowid END
+		                          FROM workflows c
+		                         WHERE c.source = 'git' AND c.name = json_extract(n.value, '$.workflow')
+		                           AND COALESCE(c.repo_id, 'global') IN
+		                               (SELECT g.id FROM git_repos g WHERE g.agency_id = `+agencyid.Owner("p.owner_agency")+`)
+		                         ORDER BY c.rowid LIMIT 1)
+		                   END
 		                 ELSE
-		                   (SELECT CASE WHEN c.enabled = 1 AND c.deleted_at IS NULL THEN c.rowid END
-		                      FROM workflows c
-		                     WHERE c.source = 'git' AND c.name = json_extract(n.value, '$.workflow')
-		                       AND COALESCE(c.repo_id, 'global') = 'global')
+		                   (SELECT MIN(c.rowid) FROM workflows c
+		                     WHERE c.source = 'cronomicon' AND c.name = json_extract(n.value, '$.workflow')
+		                       AND c.enabled = 1 AND c.deleted_at IS NULL
+		                       AND c.owner_agency = `+agencyid.Owner("p.owner_agency")+`)
 		               END
 		             ELSE
 		               -- A Git parent: its own repository's workflow of the name (one
@@ -142,16 +159,15 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		),
 		-- A job step of each reached workflow, and the sources its job is looked
 		-- for in: the step's own (a jobSource is a statement that must hold,
-		-- question 276), else both. For a Git workflow both are its agency's, a
-		-- name is one definition there (2.6.0 DS-3) and only one can answer, so
-		-- ord does not choose; for a workflow built in the app each source is
-		-- counted across every agency (see the note above SpanningWorkflows),
-		-- where two agencies may hold the name, and the order is the engine's
-		-- across agencies (workflow.SourceOrderAcrossAgencies).
-		stepref(root, prow, name, juid, src, ord) AS MATERIALIZED (
+		-- question 276; stated), else both. Both are the workflow's agency's, a
+		-- name is one definition there (2.6.0 DS-3) and only one can answer. A
+		-- Git workflow's two sources are two rows here, and ord does not choose
+		-- between them; a workflow's built in the app are one row, looked up in
+		-- both at once as the engine does (stepfound).
+		stepref(root, prow, name, juid, src, ord, stated) AS MATERIALIZED (
 		    SELECT r.root, p.rowid, json_extract(n.value, '$.name'), COALESCE(json_extract(n.value, '$.jobUid'), ''),
 		           CASE WHEN COALESCE(json_extract(n.value, '$.jobSource'), '') <> '' THEN json_extract(n.value, '$.jobSource') ELSE p.source END,
-		           1
+		           1, COALESCE(json_extract(n.value, '$.jobSource'), '') <> ''
 		      FROM reach r
 		      JOIN workflows p ON p.rowid = r.wf
 		      JOIN json_tree(CASE WHEN json_valid(p.steps) THEN p.steps ELSE '[]' END) n
@@ -160,8 +176,8 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		       AND COALESCE(json_extract(n.value, '$.name'), '') <> ''
 		  UNION ALL
 		    SELECT r.root, p.rowid, json_extract(n.value, '$.name'), COALESCE(json_extract(n.value, '$.jobUid'), ''),
-		           CASE WHEN p.source = 'cronomicon' THEN 'git' ELSE 'cronomicon' END,
-		           2
+		           'cronomicon',
+		           2, 0
 		      FROM reach r
 		      JOIN workflows p ON p.rowid = r.wf
 		      JOIN json_tree(CASE WHEN json_valid(p.steps) THEN p.steps ELSE '[]' END) n
@@ -169,14 +185,18 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		       AND COALESCE(json_extract(n.value, '$.type'), '') IN ('', 'job')
 		       AND COALESCE(json_extract(n.value, '$.name'), '') <> ''
 		       AND COALESCE(json_extract(n.value, '$.jobSource'), '') = ''
+		       AND p.source = 'git'
 		),
 		-- The job found in each source, as resolveJobDef finds it (2.4.2, present
 		-- defect 59: this was the lowest rowid of the name across every
 		-- repository and agency). A Git workflow's: its own repository's job, then
-		-- its repository's agency's jobs built in the app. Otherwise the one job of
-		-- the name in that source. Binned and disabled rows are found (they stop
-		-- the search, as in the engine); a name two jobs hold is -1, ambiguous,
-		-- and the step does not run.
+		-- its repository's agency's jobs built in the app. A workflow's built in
+		-- the app (2.6.0 DS3a): the one job of the name in its owner agency, a
+		-- job of that agency's repository or one the agency built in the app,
+		-- both places at once (resolveJobDef with AgencyHome), and never another
+		-- agency's. Binned and disabled rows are found (they stop the search, as
+		-- in the engine); a name two jobs hold is -1, ambiguous, and the step
+		-- does not run.
 		stepfound(root, prow, name, ord, jrow) AS MATERIALIZED (
 		    SELECT s.root, s.prow, s.name, s.ord,
 		           CASE
@@ -187,9 +207,14 @@ func SpanningWorkflows(ctx context.Context, q interface {
 		               (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(j.rowid) WHEN COUNT(*) > 1 THEN -1 END
 		                  FROM jobs j WHERE j.source = 'cronomicon' AND j.name = s.name
 		                   AND COALESCE(j.owner_agency, 'global') = (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(p.repo_id, 'global')))
-		             ELSE
+		             WHEN p.source = 'cronomicon' THEN
 		               (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(j.rowid) WHEN COUNT(*) > 1 THEN -1 END
-		                  FROM jobs j WHERE j.source = s.src AND j.name = s.name)
+		                  FROM jobs j
+		                 WHERE j.source IN ('git', 'cronomicon') AND j.name = s.name
+		                   AND (s.stated = 0 OR j.source = s.src)
+		                   AND ((j.source = 'git' AND COALESCE(j.repo_id, 'global') IN
+		                             (SELECT g.id FROM git_repos g WHERE g.agency_id = `+agencyid.Owner("p.owner_agency")+`))
+		                     OR (j.source = 'cronomicon' AND `+agencyid.JobOwnerSQL("j")+` = `+agencyid.Owner("p.owner_agency")+`)))
 		           END
 		      FROM stepref s JOIN workflows p ON p.rowid = s.prow
 		     WHERE s.juid = ''

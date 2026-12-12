@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
+	"sort"
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
 // The 2.6.0 section (DS1, question 280): bastions are removed. The upgrade
@@ -50,6 +53,23 @@ type Report260 struct {
 	// repository (DS-6, question 273): 2.6.0 refuses to start until each is
 	// resolved on 2.5.9 (db.NameCollisions is the start's own question).
 	Collisions []NameCollisionReport
+	// StepsByName are the workflows built in the app with a step that names
+	// its job, or its sub-workflow, by name alone (DS3a, DS-10): what the
+	// first start of 2.6.0 pins to the definition the step runs today, and
+	// what it leaves by name. UnreadableWorkflows are those whose stored
+	// steps do not parse; they do not run, and are left as they are.
+	StepsByName         []StepsByName
+	UnreadableWorkflows int
+}
+
+// StepsByName is one workflow built in the app with steps by name.
+type StepsByName struct {
+	Agency, Workflow string
+	Binned           bool
+	// Pinned steps will be given the identity of what they run today; Left
+	// references stay by name, with the reason.
+	Pinned int
+	Left   []workflow.LeftStep
 }
 
 // NameCollisionReport is one name held in both sources, with what refers to
@@ -76,6 +96,58 @@ func dialPattern(address, name string, port int) string {
 
 // Build260 reads the section. An imported host record is its scope's agency's.
 func Build260(ctx context.Context, pool *sql.DB) (Report260, error) {
+	rep, err := build260(ctx, pool)
+	if err != nil {
+		return rep, err
+	}
+	return rep, rep.addStepsByName(ctx, pool)
+}
+
+// addStepsByName reads what the first start's pass will do (DS3a), by running
+// the pass without its writes (workflow.PlanStoredPins): the lookups are the
+// engine's own, so the list is what the start does. They read jobs, workflows
+// and git_repos as they have been since 1400.
+func (rep *Report260) addStepsByName(ctx context.Context, pool *sql.DB) error {
+	pins, unreadable, err := workflow.PlanStoredPins(ctx, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		return fmt.Errorf("read the workflows' steps: %w", err)
+	}
+	rep.UnreadableWorkflows = unreadable
+	names := map[string]string{}
+	rows, err := pool.QueryContext(ctx, `SELECT id, name FROM agencies`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		names[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, p := range pins {
+		agency := names[p.Agency]
+		if agency == "" {
+			agency = p.Agency
+		}
+		rep.StepsByName = append(rep.StepsByName, StepsByName{Agency: agency, Workflow: p.Name, Binned: p.Binned, Pinned: p.Pinned, Left: p.Left})
+	}
+	sort.SliceStable(rep.StepsByName, func(i, j int) bool {
+		a, b := rep.StepsByName[i], rep.StepsByName[j]
+		if a.Agency != b.Agency {
+			return a.Agency < b.Agency
+		}
+		return a.Workflow < b.Workflow
+	})
+	return nil
+}
+
+// build260 is the section but for the workflows' steps.
+func build260(ctx context.Context, pool *sql.DB) (Report260, error) {
 	var rep Report260
 	// The bastions are read while they are there (below 1880); the names
 	// until 1890 (db.NameCollisions).
@@ -436,6 +508,14 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 	return out, nil
 }
 
+// binnedWord marks a workflow that is in the recycle bin.
+func binnedWord(binned bool) string {
+	if binned {
+		return " (in the recycle bin)"
+	}
+	return ""
+}
+
 // Write prints the section.
 func (r Report260) Write(w io.Writer) {
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }
@@ -462,6 +542,53 @@ func (r Report260) Write(w io.Writer) {
 				p("      %s", ref)
 			}
 		}
+	}
+	p("")
+	p("Cronomicon 2.6.0 — workflow steps by identity")
+	p("")
+	pinned, left, changed := 0, 0, 0
+	for _, w := range r.StepsByName {
+		pinned += w.Pinned
+		left += len(w.Left)
+		if w.Pinned > 0 {
+			changed++
+		}
+	}
+	if len(r.StepsByName) == 0 {
+		p("No workflow built in the app names a job or a workflow by name alone: nothing to do.")
+	} else {
+		p("From 2.6.0 a step of a workflow built in the app names its job, and its sub-workflow, by identity as well")
+		p("as by name. A step that carries a name alone was saved before the editors wrote the identity, or sent")
+		p("through the API without it. Nothing is refused.")
+		if pinned > 0 {
+			p("")
+			p("The first start gives %d step(s) in %d workflow(s) the identity of what they run today. They run what", pinned, changed)
+			p("they ran. One thing changes: such a step no longer follows a job that is deleted and made again under")
+			p("its name (pick the job again in the editor then), as a step picked in the editor never has.")
+			for _, w := range r.StepsByName {
+				if w.Pinned > 0 {
+					p("    %s: the workflow %s%s: %d step(s)", w.Agency, w.Workflow, binnedWord(w.Binned), w.Pinned)
+				}
+			}
+		}
+		if left > 0 {
+			p("")
+			p("%d reference(s) stay by name, because the name finds nothing to pin to in the workflow's own agency.", left)
+			p("They are read by name there, as today, and fail when they run until the name finds one definition, or")
+			p("the step is picked again in the editor:")
+			for _, w := range r.StepsByName {
+				for _, l := range w.Left {
+					p("    %s: the workflow %s%s: the %s %s: %s", w.Agency, w.Workflow, binnedWord(w.Binned), l.Kind, l.Names, l.Why)
+				}
+			}
+			if len(r.Collisions) > 0 {
+				p("   (A name held twice, above, reads here as more than one until it is resolved.)")
+			}
+		}
+	}
+	if r.UnreadableWorkflows > 0 {
+		p("")
+		p("%d workflow(s) built in the app hold steps that cannot be read; they do not run, and are left as they are.", r.UnreadableWorkflows)
 	}
 	p("")
 	p("Cronomicon 2.6.0 — bastions removed")

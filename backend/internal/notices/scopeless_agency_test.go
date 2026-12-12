@@ -34,7 +34,10 @@ func TestAWorkflowOfOneAgencyRunningItsScopelessJobDoesNotSpan(t *testing.T) {
 	}
 	wf("own", `[{"type":"job","name":"fin-job"},{"type":"job","name":"own-job"}]`)
 	wf("only-own", `[{"type":"job","name":"own-job"}]`)
-	wf("with-free", `[{"type":"job","name":"fin-job"},{"type":"job","name":"free-job"}]`)
+	// Pinned: by name a step is read in its workflow's own agency (2.6.0 DS3a),
+	// where Finance has no job called free-job.
+	wf("with-free", `[{"type":"job","name":"fin-job"},{"type":"job","name":"free-job","jobUid":"j-free"}]`)
+	wf("free-by-name", `[{"type":"job","name":"fin-job"},{"type":"job","name":"free-job"}]`)
 
 	spanning, err := notices.SpanningWorkflows(context.Background(), pool)
 	if err != nil {
@@ -49,6 +52,9 @@ func TestAWorkflowOfOneAgencyRunningItsScopelessJobDoesNotSpan(t *testing.T) {
 	}
 	if a, ok := got["only-own"]; ok {
 		t.Errorf("a workflow of Finance's scopeless job alone spans %q", a)
+	}
+	if a, ok := got["free-by-name"]; ok {
+		t.Errorf("a Finance workflow naming, by name, a job Finance does not hold spans %q; the engine runs no such job", a)
 	}
 	// A job with no owner at all is still the built-in agency's.
 	if a := got["with-free"]; !strings.Contains(a, "Finance") || !strings.Contains(a, "Global") {

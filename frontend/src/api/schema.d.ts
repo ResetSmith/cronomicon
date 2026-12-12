@@ -8040,7 +8040,9 @@ export interface components {
             name?: string;
             label?: string;
             /**
-             * @description A11 per-step source override; empty ⇒ the workflow's source, then fallback.
+             * @description A statement that must hold (2.6.0): only a job of this source answers
+             *     the step. Omit it and the one job of the name in the workflow's own
+             *     agency answers, whichever source it is of.
              * @enum {string}
              */
             jobSource?: "git" | "cronomicon";
@@ -8052,9 +8054,18 @@ export interface components {
              *     that no longer resolves refuses rather than falling back to a
              *     same-named job. Write it TOGETHER with `name`: the name stays the
              *     human-readable reference everywhere (history, {fromStep}, YAML) and
-             *     the pair must agree — a uid naming a different job is a 422. Omit for
-             *     an unambiguous name-only reference; git-sourced workflows ignore it
-             *     (names identify jobs within a repository).
+             *     the pair must agree — a uid naming a different job is a 422.
+             *
+             *     Since 2.6.0 the server fills it in: a step sent with a name alone
+             *     is given the identity of the one job of that name in the workflow's
+             *     own agency (a job of its repository, or one built in the app), and
+             *     the saved workflow is returned, and stored, with it. A step whose
+             *     name finds no job there, or more than one, stays by name and is
+             *     read by name in the workflow's own agency. A pinned step does not
+             *     follow a job that is deleted and made again under its name: save
+             *     the step by name again, or pick the job again in the editor.
+             *     Git-sourced workflows ignore it (names identify jobs within a
+             *     repository).
              */
             jobUid?: string;
             status?: components["schemas"]["RunStatus"];

@@ -111,8 +111,22 @@ func TestASaveMayNotMakeAnotherWorkflowSpanAgencies(t *testing.T) {
 	// ── A workflow that spans ALREADY (as an upgrade leaves one: nobody can
 	// save one since §0a) is not laid at the door of a later save.
 	refused("a global administrator's workflow of both agencies' jobs", http.MethodPost, "/api/v1/workflows", gRoot, `{"name":"spans","steps":[`+stepA+`,`+stepTax+`]}`)
+	// Its steps name their jobs by identity: by name they would be read in the
+	// workflow's own agency (2.6.0 DS3a), which holds neither, and it would
+	// not span at all.
+	jobUID := func(name string) string {
+		t.Helper()
+		var uid string
+		if err := pool.QueryRow(`SELECT uid FROM jobs WHERE name = ? AND source = 'cronomicon'`, name).Scan(&uid); err != nil {
+			t.Fatal(err)
+		}
+		return uid
+	}
 	exec(`INSERT INTO workflows (uid, name, source, steps, enabled, created_at, owner_agency) VALUES ('wf-spans', 'spans', 'cronomicon', ?, 1, 't', 'global')`,
-		`[`+stepA+`,`+stepTax+`]`)
+		`[{"type":"job","name":"fin-a","jobUid":"`+jobUID("fin-a")+`"},{"type":"job","name":"tax-a","jobUid":"`+jobUID("tax-a")+`"}]`)
+	if n := count(t, pool, `SELECT COUNT(*) FROM workflows WHERE uid = 'wf-spans'`); n != 1 {
+		t.Fatal("the spanning workflow was not seeded")
+	}
 	must("FIN's administrator saving a job the spanning workflow runs, as it is", http.MethodPut, "/api/v1/jobs/"+id("jobs", "fin-a"), gFinAdmin, job("fin-a", "fin-hosts"))
 
 	// ── A global administrator is refused either change too (§0a; until then
