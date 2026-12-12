@@ -47,6 +47,15 @@ func TestDS8_SyncStoresAJobsEnvAndStepDefaults(t *testing.T) {
 	for name, extra := range wrong {
 		gitCommitFile(t, repo, remote, "jobs/"+name+".yaml", ds8Job(name, extra+"  timeout_seconds: 30\n"), name)
 	}
+	// Anchors and a merge, as a file may say a schedule's env: read as YAML
+	// means them (the hand-typed read of the review's fix did not resolve
+	// them at first, and stored none).
+	gitCommitFile(t, repo, remote, "jobs/anchored.yaml",
+		"apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: anchored\ncommon: &common\n  REGION: eu\n  TIER: \"1\"\nwait: &wait 15\n"+
+			"spec:\n  run_type: bash\n  command: echo hi\n  env:\n    <<: *common\n    TIER: \"2\"\n    MODE: nightly\n  backoff_seconds: *wait\n", "anchored")
+	gitCommitFile(t, repo, remote, "jobs/aliased.yaml",
+		"apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: aliased\ncommon: &common\n  REGION: eu\n"+
+			"spec:\n  run_type: bash\n  command: echo hi\n  env: *common\n", "aliased")
 	// Plain values that are not text are stored as written.
 	gitCommitFile(t, repo, remote, "jobs/typed.yaml", ds8Job("typed", "  env:\n    PORT: 8080\n    ON: true\n    EMPTY:\n"), "typed")
 	r := svc.SyncBlocking(ctx, "manual")
@@ -81,6 +90,12 @@ func TestDS8_SyncStoresAJobsEnvAndStepDefaults(t *testing.T) {
 		if n := grString(t, svc.db, `SELECT COALESCE(timeout_seconds, 0) FROM jobs WHERE source = 'git' AND name = ?`, name); n != "30" {
 			t.Errorf("%s: the rest of the file was not read (timeout_seconds %s)", name, n)
 		}
+	}
+	if env, backoff, _ := stored("anchored"); env != `{"MODE":"nightly","REGION":"eu","TIER":"2"}` || backoff != 15 {
+		t.Errorf("a merged env and an aliased backoff stored %s, %d", env, backoff)
+	}
+	if env, _, _ := stored("aliased"); env != `{"REGION":"eu"}` {
+		t.Errorf("an aliased env stored %s", env)
 	}
 	if env, _, _ := stored("typed"); env != `{"EMPTY":"","ON":"true","PORT":"8080"}` {
 		t.Errorf("plain values that are not text stored %s", env)

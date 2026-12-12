@@ -392,28 +392,40 @@ type JobYAML struct {
 // boolean is stored as written); a list or a mapping as a value is refused.
 func (j *JobYAML) StepDefaults() (env map[string]string, backoff int, continueOnError bool, errs []ValidationError) {
 	bad := func(field, msg string) { errs = append(errs, ValidationError{Field: field, Message: msg}) }
+	// A node as the file means it: an alias (`env: *common`) is what it
+	// points at. A raw node is not resolved by the decode, and a file may say
+	// these with anchors as it may say a schedule's env.
+	resolve := func(n yaml.Node) yaml.Node {
+		for i := 0; n.Kind == yaml.AliasNode && n.Alias != nil && i < 8; i++ {
+			n = *n.Alias
+		}
+		return n
+	}
 	absent := func(n yaml.Node) bool { return n.Kind == 0 || n.Tag == "!!null" }
 
-	if n := j.Spec.Env; !absent(n) {
-		ok := n.Kind == yaml.MappingNode
+	if n := resolve(j.Spec.Env); !absent(n) {
+		// Decoded as a mapping, so that a merge (`<<: *common`) is applied as
+		// YAML applies it; the values stay nodes, to tell a plain value from
+		// a list or a mapping and to store a number as it is written.
+		var values map[string]yaml.Node
+		ok := n.Kind == yaml.MappingNode && n.Decode(&values) == nil
 		if !ok {
 			bad("spec.env", "env must be a mapping of names to values")
 		}
 		read := map[string]string{}
-		for i := 0; ok && i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
+		for k, v := range values {
+			v = resolve(v)
 			switch {
-			case k.Kind != yaml.ScalarNode || strings.TrimSpace(k.Value) == "":
-				bad("spec.env", "an env name is empty or is not a plain name")
+			case strings.TrimSpace(k) == "":
+				bad("spec.env", "an env name is empty")
 				ok = false
 			case v.Kind != yaml.ScalarNode:
-				bad("spec.env", fmt.Sprintf("the value of %s must be a plain value, not a list or a mapping", k.Value))
+				bad("spec.env", fmt.Sprintf("the value of %s must be a plain value, not a list or a mapping", k))
 				ok = false
+			case v.Tag == "!!null":
+				read[k] = ""
 			default:
-				read[k.Value] = v.Value
-				if v.Tag == "!!null" {
-					read[k.Value] = ""
-				}
+				read[k] = v.Value
 			}
 		}
 		if ok {
@@ -426,7 +438,7 @@ func (j *JobYAML) StepDefaults() (env map[string]string, backoff int, continueOn
 			env = read
 		}
 	}
-	if n := j.Spec.BackoffSeconds; !absent(n) {
+	if n := resolve(j.Spec.BackoffSeconds); !absent(n) {
 		v, err := strconv.Atoi(strings.TrimSpace(n.Value))
 		switch {
 		case n.Kind != yaml.ScalarNode || n.Tag != "!!int" || err != nil:
@@ -437,7 +449,7 @@ func (j *JobYAML) StepDefaults() (env map[string]string, backoff int, continueOn
 			backoff = v
 		}
 	}
-	if n := j.Spec.ContinueOnError; !absent(n) {
+	if n := resolve(j.Spec.ContinueOnError); !absent(n) {
 		if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" || n.Decode(&continueOnError) != nil {
 			continueOnError = false
 			bad("spec.continue_on_error", "continue_on_error must be true or false")

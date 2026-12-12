@@ -1174,7 +1174,12 @@ func (s *Server) workflowJobAgencies(r *http.Request, steps []workflow.Step) (ma
 //
 // A step that already carries an identity keeps it, if it names a workflow of
 // that name that is not in the recycle bin (the authorization below walks what
-// it runs). Otherwise its child is chosen among the workflows of the name the
+// it runs). Otherwise its child is the workflow of the name of the parent's
+// OWN agency (home: the agency the request works in or names, else the one
+// its jobs make it; 2.6.0, question 283 and the review of DS4), which is what
+// a step by name runs. Only where there is no such agency to say, or for a
+// global administrator whose home holds none (a repair), is it chosen among
+// the workflows of the name the
 // saver may compose: one built in the app of an agency they hold compose on
 // (any, for a global administrator), else a Git one of such an agency's
 // repository (Global's included, for one who holds compose on Global; until
