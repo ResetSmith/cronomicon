@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.5.9-blue" alt="Version 2.5.9"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.6.0-blue" alt="Version 2.6.0"></a>
   <a href="https://cronomicon.io/docs/"><img src="https://img.shields.io/badge/docs-cronomicon.io-blue" alt="Documentation"></a>
   <a href="https://github.com/ResetSmith/cronomicon/pkgs/container/cronomicon"><img src="https://img.shields.io/badge/image-ghcr.io-blue" alt="Container image"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
@@ -23,7 +23,7 @@ Cronomicon runs as **one Go binary with one SQLite database**. There is no messa
 
 - **Six ways to start a run.** A schedule, a click, a Git push, an API call, another run finishing, or a file arriving.
 - **Workflows.** Chain jobs in sequence or in parallel, branch on results, pass values between steps and reuse common sequences.
-- **Definitions in Git or in the app.** Keep jobs as reviewed YAML in a Git repository, or build them in the browser. Both run the same way.
+- **Definitions in Git or in the app.** Keep jobs as reviewed YAML in a Git repository, or build them in the browser. Each definition has one owner, and both kinds run the same way. Cronomicon only reads the repository.
 - **Departmental access control.** Access comes from your directory groups, scoped per department, with roles you can edit.
 - **Secrets by reference.** Jobs name the secrets they need; values are injected at run time from an encrypted store, HashiCorp Vault / OpenBao or AWS Secrets Manager, and masked in every log.
 - **Distributed runners.** Agents inside isolated networks pick up only their own department's work, and install with one command.
@@ -57,7 +57,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e CRONOMICON_DEV_AUTH=true \
   -e CRONOMICON_DEV_SEED=true \
   -e CRONOMICON_COOKIE_SECURE=false \
-  ghcr.io/resetsmith/cronomicon:2.5.9
+  ghcr.io/resetsmith/cronomicon:2.6.0
 ```
 
 Open <http://localhost:8080> and choose **Developer login**. The data disappears when the container stops.
@@ -98,15 +98,15 @@ Every release publishes four images to the GitHub Container Registry. They are p
 | `ghcr.io/resetsmith/cronomicon-runner-fat` | Runner agent with Ansible and Git installed |
 | `ghcr.io/resetsmith/cronomicon-validate` | `cronomicon validate` for a CI pipeline that checks a definitions repository ([`backend/deploy/ci-validate-template.yml`](backend/deploy/ci-validate-template.yml)) |
 
-Each image is tagged with its full version (`2.5.9`), its minor version (`2.5`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
+Each image is tagged with its full version (`2.6.0`), its minor version (`2.6`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
 
 **Verifying a release.** Since 2.5.3 every image carries a build-provenance attestation and a signed SBOM, made by this repository's release workflow from the tag's commit, and the GitHub Release carries each image's SBOM and Trivy report and the source's `govulncheck` and `npm audit` reports. With the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.5.9 --repo ResetSmith/cronomicon
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.5.9 --repo ResetSmith/cronomicon \
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.0 --repo ResetSmith/cronomicon
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.0 --repo ResetSmith/cronomicon \
   --predicate-type https://spdx.dev/Document/v2.3          # the SBOM
-gh attestation verify cronomicon-docs-2.5.9.zip --repo ResetSmith/cronomicon
+gh attestation verify cronomicon-docs-2.6.0.zip --repo ResetSmith/cronomicon
 ```
 
 Each release's notes, SBOMs, scan reports and docs zip are on the [Releases page](https://github.com/ResetSmith/cronomicon/releases), and every attestation the release workflow has made is listed on the repository's [attestations page](https://github.com/ResetSmith/cronomicon/attestations). The scan reports are as of the release; scan the image again for what has been found since.
@@ -169,14 +169,14 @@ docker run -d --name cronomicon --restart unless-stopped \
   -v cronomicon-data:/var/lib/cronomicon \
   -v /etc/cronomicon/kek:/run/secrets/cronomicon_kek:ro \
   --env-file /etc/cronomicon/cronomicon.env \
-  ghcr.io/resetsmith/cronomicon:2.5.9
+  ghcr.io/resetsmith/cronomicon:2.6.0
 ```
 
 Database migrations run automatically at startup. Confirm the server is ready:
 
 ```bash
 curl -s http://localhost:8080/readyz     # 200 once the database is ready
-curl -s http://localhost:8080/version    # {"version":"2.5.9", ...}
+curl -s http://localhost:8080/version    # {"version":"2.6.0", ...}
 ```
 
 <details>
@@ -185,7 +185,7 @@ curl -s http://localhost:8080/version    # {"version":"2.5.9", ...}
 ```yaml
 services:
   cronomicon:
-    image: ghcr.io/resetsmith/cronomicon:2.5.9
+    image: ghcr.io/resetsmith/cronomicon:2.6.0
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -221,7 +221,7 @@ Cronomicon grants nothing by default, so the first step is to make someone an ad
 
 ```bash
 docker stop cronomicon
-docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.5.9 \
+docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.0 \
   grant-admin -db /var/lib/cronomicon/cronomicon.db cronomicon-admins
 docker start cronomicon
 ```
@@ -236,7 +236,7 @@ Group names are case-sensitive and must match your directory exactly.
 #### Step 6: Next steps
 
 - **Name your agency.** A new installation starts with one agency, **Operations**, and opens in it: its Dashboard offers **Name your agency** (a name and, optionally, the directory group that administers it). Add more agencies under **Scopes → Agencies**. The built-in agency, **Administration**, keeps the installation's settings and runs nothing.
-- **Connect each agency's Git repository** of job definitions under **Settings → Repositories**, working in that agency, or start composing jobs in the app. See [Defining jobs as code](#defining-jobs-as-code).
+- **Connect each agency's Git repository** of job definitions under **Settings → Repositories**, working in that agency, or start composing jobs in the app. The repository's token needs read access only. See [Defining jobs as code](#defining-jobs-as-code).
 - **Add your servers** as scopes on the **Scopes** page.
 - **Decide what runs your jobs.** On a new installation nothing does, and runs wait in the queue. Turn on the local runner so that the server runs shell jobs itself, enrol agents, or both: see [Adding runners](#adding-runners).
 - **Configure backups.** The server takes a nightly snapshot of its database to the volume, and uploads it to S3 when the `CRONOMICON_BACKUP_S3_*` settings are present. See [`backend/deploy/backup-restore.md`](backend/deploy/backup-restore.md).
@@ -265,7 +265,7 @@ docker build -f backend/Dockerfile \
   --build-arg VERSION=2.5.2 \
   --build-arg COMMIT=$(git rev-parse --short HEAD) \
   --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-  -t cronomicon:2.5.9 .
+  -t cronomicon:2.6.0 .
 ```
 
 The version arguments are optional. They appear in the interface and at `/version`.
@@ -283,7 +283,7 @@ The fat image's Ansible version is a build argument (`ANSIBLE_VERSION`). To add 
 
 #### Step 4: Deploy
 
-Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.5.9` with `cronomicon:2.5.9`. To run the image on another host, push it to your own registry first.
+Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.6.0` with `cronomicon:2.6.0`. To run the image on another host, push it to your own registry first.
 
 ### Adding runners
 
@@ -323,7 +323,7 @@ Migrations run automatically when a new version starts, and they cannot be rolle
 To roll back, restore the volume from the archive and start the previous version. The [CHANGELOG](CHANGELOG.md) lists what changes in each release.
 
 > [!NOTE]
-> **Upgrading from 2.2.3.** Before you stop the old server, run the report with the new image against the existing database: `docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.5.9 preflight -db /var/lib/cronomicon/cronomicon.db` (read-only). It lists, for this installation, what stops or moves at the first start: Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Lines marked `!!` need action first. After the upgrade, a global administrator reads the **Notices** page, which lists each item by agency.
+> **Upgrading from 2.2.3.** Before you stop the old server, run the report with the new image against the existing database: `docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.0 preflight -db /var/lib/cronomicon/cronomicon.db` (read-only). It lists, for this installation, what stops or moves at the first start: Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Lines marked `!!` need action first. After the upgrade, a global administrator reads the **Notices** page, which lists each item by agency.
 
 > [!IMPORTANT]
 > **Upgrading to 2.5.7: run `preflight` first, and upgrade every runner with the server.** A job that uses Ansible Vault now decrypts only with the password it names (`spec.vault_password_secret`, or the composer's *Ansible Vault password*), delivered to each run; the runner's own password file is no longer read, and a job that names none fails. With `CRONOMICON_SECRETS_INJECTION_ENABLED` off, a job that names a Vault or a become password is refused instead of running without it. The runner protocol is 15, so a 2.5.6 runner is refused until it is upgraded. `preflight` lists, for this installation, the jobs that will fail and why. The administrator manual's *From 2.5.6 to 2.5.7* has the steps.
@@ -333,6 +333,9 @@ To roll back, restore the volume from the archive and start the previous version
 
 > [!IMPORTANT]
 > **Upgrading to 2.5.9: freezes become their own permission, Manage freezes, given to the built-in `admin` role only.** Until now compose set an agency's freeze calendars and configureApp on every agency the installation freeze; other roles lose that. Run `preflight` first: its 2.5.9 section lists every grant that loses something, and Settings → Users & Access → Roles gives the permission back where it belongs. A run waiting for a runner when a freeze comes into force is no longer started; it is ended as skipped with the reason. The runner protocol stays 15.
+
+> [!IMPORTANT]
+> **Upgrading to 2.6.0: run `preflight` first and keep its output. 2.6.0 does not start while an agency holds a name twice.** From 2.6.0 a job, a workflow or a schedule is managed in Git or built in the app, never both, and a name is one definition per agency. A database where an agency holds a name both in the app and in a file of its repository is refused at start and left as it was; `preflight` exits with status 4 and lists each pair, which you resolve on 2.5.9. Bastions are removed, and nothing is refused for them: a host that was reached through one is dialled directly afterwards, so put a runner inside each such network and bind the scope to it before you upgrade. Lines marked `!!` need action first. There are seven permissions: the permission to publish is gone, and `preflight` says what becomes of the built-in role `approver` (its output is the only record of that). Cronomicon no longer pushes to a repository, so a repository's token needs read access only. The runner protocol stays 15. The [CHANGELOG](CHANGELOG.md) and the administrator manual's [*From 2.5.9 to 2.6.0*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-0) have the steps.
 
 ## How Cronomicon works
 
@@ -355,7 +358,7 @@ Cronomicon is built from a few pieces that combine:
 | **Agency** | A department. Every scope, secret, variable, SSH key, host record and runner belongs to exactly one, and access is granted per agency. **Administration** (on an installation made before 2.5.3, **Global** or **Central**, until it is renamed) is the installation's administration: since 2.5.3 it runs nothing, and its global administrators keep the installation's settings, the agency catalog, the calendar catalogue and the alert rules that hear every agency. Agencies are independent: nothing in one agency is another's to use, and an agency's rows are read by its own people and by those whose access reaches every agency. |
 | **Runner** | What executes a run: an **agent** installed inside a network the server cannot reach directly, or the **local runner**, which is the server itself running shell jobs over SSH. |
 
-Jobs, workflows, schedules and scopes can be **defined in Git** and synchronized automatically, or **created in the app**. The two kinds live side by side, each labelled with its source, and run through the same scheduler. Scripts always come from Git.
+A job, a workflow or a schedule has **one owner**. It is **managed in Git** (a file of its agency's repository, synchronized automatically and read-only in the app) or **built in the app** (made in the editors), never both, and a name is one job, one workflow and one schedule per agency. The two kinds are labelled on every screen and run through the same scheduler. Scripts and playbooks always come from Git; a scope comes from an inventory file in Git or is made in the app. Cronomicon reads a repository and never writes to one.
 
 ## Features
 
@@ -376,7 +379,7 @@ Jobs, workflows, schedules and scopes can be **defined in Git** and synchronized
 
 ### Execution
 
-- **One queue, two kinds of runner.** The local runner (the server itself, over SSH, including through bastion hosts) for its agency's shell jobs, and agents for isolated networks and local toolchains such as Ansible. A run goes to the first eligible runner; no job or run setting chooses one.
+- **One queue, two kinds of runner.** The local runner (the server itself, over SSH) for its agency's shell jobs, and agents for isolated networks and local toolchains such as Ansible. A run goes to the first eligible runner; no job or run setting chooses one.
 - **Runner isolation by department.** A run is taken only by a runner that serves its scope's agency. An agent serves exactly the agency that owns it, and an agency's administrators enrol and manage their own agents.
 - **Runners bound to scopes.** A scope can name the runners that reach its hosts. Its jobs then run on those runners only, and wait, with a stated reason, if none is available. Binding is the one control over where a scope's jobs run. Tags on runners are labels and never route work.
 - **SSH certificates.** A scope can log its runs in with a certificate instead of a key: the agent makes a key for the run in memory, the agency's own CA (kept by Cronomicon, or in the agency's Vault or OpenBao) signs it for that run's logins and length, and the hosts trust the CA. No static key reaches the runner (but for Prepare new hosts, which sets new hosts up with one), a runner's grant is the revoke, the host's own log names the run, and Cronomicon prepares the hosts and retires the old keys as runs recorded in History, testing each host before the scope switches.
@@ -388,8 +391,9 @@ Jobs, workflows, schedules and scopes can be **defined in Git** and synchronized
 ### Security and access
 
 - **Directory-driven access.** Grants pair a directory group with a role and a department. Roles are editable, and a department can administer its own access. A change to a grant takes effect within seconds, with no need to sign in again, and **My access** shows each user which permissions they hold in which agency.
-- **Self-sufficient departments.** An agency's administrators manage its scopes, host records, bastions, Vault-backed secrets, agents, Git repository, alerts, recycle bin and the access grants of the directory groups listed for it. What belongs to the whole installation is kept apart in Administration, which runs nothing, and changed only by a global administrator, who can also hand a job or workflow to an agency as one commit into its repository.
-- **Same name, different departments.** Two departments can each own a job called `monthly-close` without conflict.
+- **Self-sufficient departments.** An agency's administrators manage its scopes, host records, Vault-backed secrets, agents, Git repository, alerts, recycle bin and the access grants of the directory groups listed for it. What belongs to the whole installation is kept apart in Administration, which runs nothing, and changed only by a global administrator.
+- **Read-only to Git.** Cronomicon reads each agency's repository and never commits or pushes to one, so a repository's token needs read access only. To hand a job or workflow managed in Git to another agency, **Download files** gives its files with what they need (the script or project, the schedules, and for a workflow every job its steps reach) as a zip, with a README that names the secrets, variables and keys the files refer to; that agency commits them to its own repository.
+- **Same name, different departments.** Two departments can each own a job called `monthly-close` without conflict. Within one department a name is one definition, whether it is managed in Git or built in the app.
 - **Secrets by reference.** Jobs name the secrets they need; the values are injected at run time, masked in logs and audited. With HashiCorp Vault, each agency may point only at the Vault paths assigned to it, or connect a secret store of its own: a Vault, OpenBao or AWS Secrets Manager, read with the agency's own credential.
 - **Secrets an agency can review.** Each secret and key shows which runs used it, what refers to it, and who changed or revealed it, marked when that was someone outside the agency. An agency can download a report of its secrets, be alerted when one is revealed or changed, and make a secret unrevealable for everyone, global administrators included.
 - **Sealed at rest, bound to their place.** Stored secrets, keys and credentials are encrypted with a key kept apart from the database, and each value is bound to its own row, so a copy moved elsewhere in the database does not open.
@@ -458,6 +462,8 @@ spec:
   must_finish_by: "06:00"      # optional: flag a run that will miss this time
 ```
 
+A job's file can say what a job built in the app can. Since 2.6.0 that includes `env` (a mapping of plain variables; no name may start with `CRONOMICON_`), and `backoff_seconds` and `continue_on_error`, the job's defaults for a workflow step that runs it.
+
 **3. Combine jobs into a workflow** (optional):
 
 ```yaml
@@ -485,12 +491,12 @@ The other step types are `branch` (choose a path from an earlier step's result),
 **4. Validate before you push.** The `cronomicon` binary checks syntax and cross-references with the same parser the server uses. You can run it from the image without installing anything:
 
 ```bash
-docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.5.9 validate /repo
+docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.6.0 validate /repo
 ```
 
-**5. Push.** A GitLab webhook triggers a sync automatically, or choose **Resync** on the repository under **Settings → Repositories**. Definitions from Git are read-only in the app; change them in Git.
+**5. Push.** A GitLab webhook triggers a sync automatically, or choose **Resync** on the repository under **Settings → Repositories**. A definition managed in Git is read-only in the app, and every screen that shows one says so and names its file: change the file. A file whose name a definition built in the app already holds is not synced, and is listed with the repository's problems.
 
-**Prefer the browser?** Users holding the *compose* permission can build jobs in **Compose**, workflows in the **Workflow Editor** and schedules in the **Schedule Builder**. These definitions take effect immediately, keep a revision history and can be restored from the recycle bin. The [user manual](https://cronomicon.io/docs/user-manual.html) covers both approaches in full.
+**Prefer the browser?** Users holding the *compose* permission can build jobs in **Compose**, workflows in the **Workflow Editor** and schedules in the **Schedule Builder**. These definitions take effect immediately, keep a revision history and can be restored from the recycle bin. To move a definition built in the app to Git, delete it in the app (and purge it from the recycle bin, where it still holds its name), then sync the file: its run history link, tags and bindings do not carry over. A handover that keeps them is planned for the next release. The [user manual](https://cronomicon.io/docs/user-manual.html) covers both approaches in full.
 
 ## Documentation
 
@@ -540,7 +546,7 @@ The health endpoints need no authentication: `/healthz` (the process is up), `/r
 - **Scripts are bound by a global administrator.** Script reference bindings and script tags are a global administrator's, and an agency's own scripts cannot be tagged or bound yet.
 - **A bound SSH key needs an agent.** A job that binds a stored SSH key receives it as a key file on the machine that runs the job, which only an agent provides. The local runner never takes such a run; it waits for an agent, and is refused when no agent serves its scope. The key a run *connects with* is separate and works on the local runner.
 - **No shared agents.** An agent serves exactly one agency, so serving several agencies from inside one network means enrolling an agent for each.
-- **One host key per address on the local runner.** Two different machines that share an address behind different bastions cannot both be trusted by the local runner.
+- **No bastion hosts.** Cronomicon has no bastion feature. A host that a runner cannot reach directly needs a runner placed inside its network, with the scope bound to it.
 - **Runners must match the server.** The server refuses agents that speak an older protocol version, so upgrade runners with the server.
 
 ## Building from source and contributing
@@ -585,8 +591,8 @@ cd frontend && npm run build && npm test
 | A runner cannot register | The proxy may be redirecting runner traffic to a sign-in page; see [Step 4](#step-4-put-it-behind-your-reverse-proxy). Registration tokens are single-use and expire after 24 hours. |
 | A runner shows as offline | It has not contacted the server recently. Check the agent's log with `journalctl -u cronomicon-runner` or `docker logs`. |
 | A run stays queued | History says why. The usual causes are that no online runner serves the scope's agency, or that the local runner would take the run and is turned off (**Settings → Local runner**). |
-| A job fails over SSH | Check the host record and any bastion under **Settings → SSH Targets**; **Test** reports whether the server can reach the host and authenticate. |
-| A job fails with `host_key_unverified`, or a host-key error | The runner has no approved key for that host, or for the bastion in front of it. Expand the runner under **Runners** (the local runner included), choose **Scan keys…** under **Trusted host keys** and approve the key. For a host behind a bastion, use **Paste keys…**. |
+| A job fails over SSH | Check the host record under **Settings → SSH Targets**; **Test** reports whether the server can reach the host and authenticate. A host the server cannot reach directly needs an agent inside its network. |
+| A job fails with `host_key_unverified`, or a host-key error | The runner has no approved key for that host. Expand the runner under **Runners** (the local runner included), choose **Scan keys…** under **Trusted host keys** and approve the key. |
 | A run stays queued on a scope bound to runners | Its bound runners are offline or were removed; the run's reason names them. Bring one back, or change the binding under **Scopes**. |
 
 Run logs are grouped by job under the log directory configured in **Settings → Log Storage**. The [administrator manual](https://cronomicon.io/docs/administrator-manual.html) has a full troubleshooting chapter.

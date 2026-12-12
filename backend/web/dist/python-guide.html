@@ -2010,7 +2010,7 @@
   </div>
   <p>How to run <strong>Python</strong> well inside Cronomicon: how a <code>python</code> run actually reaches its target and what interpreter it expects there, how env, run inputs and outputs look from inside a Python script, why <code>input()</code> can never work and what to use instead, the exit-code semantics that decide whether your run reads Success or Failed, and how the Scripts catalog detects the variables your code consumes.</p>
 
-<p>Python is a <strong>shell-family</strong> run type, so most of the machinery is shared with Bash: read the <a href="./bash-guide.html">Bash Guide</a> for which runner takes a run, targeting, host keys, bastions and secrets in full depth — this guide states the shared rules briefly and goes deep only where Python differs. Companions: the <a href="user-manual.html">User Manual</a>, the <a href="administrator-manual.html">Administrator Manual</a> (§4, how a run executes), and the <a href="./runner-install.html">Runner Install Guide</a> / <a href="./runner-manage.html">Runner Config Guide</a> / <a href="./runner-security.html">Runner Security Guide</a> guides.</p>
+<p>Python is a <strong>shell-family</strong> run type, so most of the machinery is shared with Bash: read the <a href="./bash-guide.html">Bash Guide</a> for which runner takes a run, targeting, host keys and secrets in full depth — this guide states the shared rules briefly and goes deep only where Python differs. Companions: the <a href="user-manual.html">User Manual</a>, the <a href="administrator-manual.html">Administrator Manual</a> (§4, how a run executes), and the <a href="./runner-install.html">Runner Install Guide</a> / <a href="./runner-manage.html">Runner Config Guide</a> / <a href="./runner-security.html">Runner Security Guide</a> guides.</p>
 
 <blockquote><p><strong>The one-sentence model.</strong> A Python script is a <strong>Script</strong> (run type <code>python</code>), a <strong>Scope</strong> names the hosts it may touch, a <strong>Job</strong> binds the two to schedules and env — and the run executes <em>over SSH</em>: whichever <strong>runner</strong> takes it — an <strong>agent</strong> sitting inside the target's network segment, or the Cronomicon server itself acting as the <strong>local runner</strong> — connects to each target and invokes <code>python3</code> there.</p></blockquote>
 
@@ -2142,7 +2142,7 @@ print(f"run {os.environ['CRONOMICON_RUN_ID']} on scope {os.environ['CRONOMICON_R
 </tbody>
 </table></div>
 
-<p>Anything not listed here — the other queued reasons, <code>host_key_unverified</code> and host-key mismatches, bastions, <code>cred_error</code>/<code>conn_error</code>, <code>key_binding_requires_runner</code>, scope membership, timeouts, <code>executor_lost</code> — behaves exactly as for Bash: see <a href="./bash-guide.html">Bash Guide</a> §7.</p>
+<p>Anything not listed here — the other queued reasons, <code>host_key_unverified</code> and host-key mismatches, <code>cred_error</code>/<code>conn_error</code>, <code>key_binding_requires_runner</code>, scope membership, timeouts, <code>executor_lost</code> — behaves exactly as for Bash: see <a href="./bash-guide.html">Bash Guide</a> §7.</p>
 </section>
 
 </main>

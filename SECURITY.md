@@ -76,3 +76,11 @@ what it does not: what a leaked CA opens, by issuer and by route; a backup
 together with the KEK; the break-glass key each agency keeps outside Cronomicon;
 what a job's author can do within a run's window; `source-address`; and the
 setup helper that runs as root on the target hosts.
+
+Since 2.6.0 Cronomicon reads an agency's Git repository and never writes to
+one, so give each repository a token with read access only. A job, a workflow
+or a schedule has one owner (managed in Git, or built in the app), and bastions
+are removed. The review's *One owner per definition, and Cronomicon read-only
+to Git (2.6.0)* section states what that promises and what it does not: a
+download of a definition's files is a read and is not recorded, and a host that
+was reached through a bastion is dialled directly after the upgrade.
