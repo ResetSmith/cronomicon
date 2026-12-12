@@ -4,6 +4,7 @@ import { api, csrfHeader, fetchCapabilities } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
+import { ManagedInGit } from "../components/ManagedInGit";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -746,6 +747,10 @@ export function Workflows() {
                     onSave={(next) => inlineAnnotation.save(w, next)}
                     error={inlineAnnotation.errors[String(w.id)]}
                   />
+
+                  {/* 2.6.0 DS5 — a Git-owned workflow says where it is changed,
+                      which is why the strip above offers no Edit (DS-2). */}
+                  {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
 
                   <Section title={`Steps (${(w.steps ?? []).length})`}>
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;

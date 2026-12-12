@@ -678,9 +678,9 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	// inside the transaction (below).
 	heldByApp := func(kind, file, name string) {
 		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
-			"the %s name %q is held by a %s built in the app (one in the recycle bin holds its name too): this file was not "+
-				"synced. Rename it here, or delete the app's (purge it from the recycle bin, or restore and rename it)",
-			kind, name, kind)})
+			"the %s name %q is held by a %s built in the app, so this file was not synced. Change the name in this file, "+
+				"or rename or delete the app's %s (a deleted one holds its name until it is purged from the recycle bin)",
+			kind, name, kind, kind)})
 	}
 	heldScheds := map[string]bool{}
 	for name, rs := range resolvedScheds {

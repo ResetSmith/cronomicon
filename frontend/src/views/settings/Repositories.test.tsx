@@ -9,6 +9,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 // says why. A global administrator also gets the allowed hosts.
 
 let repos: unknown[] = [];
+let problems: unknown[] = [];
 let general: Record<string, unknown> = {};
 let outside: unknown[] = [];
 const outsideAsked: unknown[] = [];
@@ -28,7 +29,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       GET: vi.fn(async (path: string, opts?: unknown) => {
         if (path === "/git-repos") return { data: { items: repos } };
         if (path === "/agencies") return { data: [{ id: "global", name: "Global" }, { id: "ag-fin", name: "Finance" }] };
-        if (path === "/git-repos/{repoId}/problems") return { data: { repoId: "x", items: [] } };
+        if (path === "/git-repos/{repoId}/problems") return { data: { repoId: "x", items: problems } };
         if (path === "/settings/general") return { data: general };
         if (path === "/settings/git-allowed-hosts/outside") {
           outsideAsked.push((opts as { params?: { query?: { host?: string[] } } } | undefined)?.params?.query?.host);
@@ -56,6 +57,7 @@ import { RepositoriesSection } from "./Repositories";
 
 beforeEach(() => {
   repos = [];
+  problems = [];
   general = { appName: "Cronomicon", gitAllowedHosts: ["gitlab.example.org"], gitAllowedHostsEnforced: true };
   outside = [];
   outsideAsked.length = 0;
@@ -72,6 +74,22 @@ const finRepo = {
 };
 
 describe("Settings → Repositories", () => {
+  it("shows a file the sync left out because the app holds its name, in the server's words (2.6.0 DS5)", async () => {
+    repos = [{ ...finRepo, lastStatus: "success" }];
+    // The row as `git_sync_problems` holds it (gitlab/sync.go, heldByApp).
+    problems = [{
+      path: "jobs/nightly.yaml", kind: "job", severity: "error",
+      message: 'the job name "nightly" is held by a job built in the app, so this file was not synced. Change the name in this file, or rename or delete the app\'s job (a deleted one holds its name until it is purged from the recycle bin)',
+      firstSeen: "2026-12-12T08:00:00Z",
+    }];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText(/1 problem at its last sync \(1 error\)/)).toBeTruthy());
+    expect(screen.getByText("jobs/nightly.yaml")).toBeTruthy();
+    const row = screen.getByText("jobs/nightly.yaml").closest("li")!;
+    expect(row.textContent).toMatch(/error \(job\): the job name "nightly" is held by a job built in the app, so this file was not synced\./);
+    expect(row.textContent).toMatch(/Change the name in this file, or rename or delete the app's job/);
+  });
+
   it("shows an agency administrator their repository, and the Test says whether it answers (nothing of pushing since 2.6.0)", async () => {
     repos = [finRepo];
     testAnswer = { ok: true, branch: "main", branchFound: true, branches: ["main"] };

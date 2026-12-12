@@ -22,6 +22,7 @@ import { IntervalField, ModePicker } from "./scheduling/ModePicker";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { VAULT_PASSWORD_DELIVERED, VaultPasswordsField, vaultPasswordsToWire, type VaultPassword } from "./jobs/VaultPasswords";
 import type { components } from "../api/schema";
+import { ManagedInGit } from "../components/ManagedInGit";
 
 type Script = components["schemas"]["Script"];
 type Schedule = components["schemas"]["Schedule"];
@@ -181,7 +182,7 @@ function envRowsToMap(rows: EnvKV[]): Record<string, string> {
 
 // In-app Job composition (A11 / v20 Phase 3): bind a Git Script × Schedule(s) ×
 // Scope × execution options into an cronomicon-source Job — no Git round-trip. Gated
-// on the Compose capability (Admin-only in v20); non-admins see a notice. ?id=
+// on the Compose permission on its agency; anyone else sees a notice. ?id=
 // selects edit mode (V1.1-15), reusing the whole composer to PUT an existing
 // cronomicon job; Delete lives in this view behind a confirm (D4). ?cloneFrom=
 // prefills every field from an existing job but stays in create mode (POST,
@@ -325,9 +326,10 @@ export function JobComposer() {
   const [err, setErr] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  // Set when the loaded job is git-sourced — the form is replaced by a read-only
-  // notice (the backend 409s the PUT as a backstop).
-  const [gitSource, setGitSource] = useState(false);
+  // Set when the loaded job is Git-owned — the form is replaced by the "managed
+  // in Git" notice with its file and repository (2.6.0 DS5; the backend 409s
+  // the PUT as a backstop).
+  const [gitSource, setGitSource] = useState<{ path?: string | null; agency?: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [delErr, setDelErr] = useState<string | null>(null);
@@ -358,7 +360,7 @@ export function JobComposer() {
       const j = data as Job;
       if (editId) setJobOwner((j as { ownerAgency?: string }).ownerAgency || undefined);
       if (j.source !== "cronomicon") {
-        setGitSource(true);
+        setGitSource({ path: j.sourcePath, agency: (j as { ownerAgency?: string }).ownerAgency || undefined });
         return;
       }
       setName(cloneId ? `${j.name ?? ""}-copy` : (j.name ?? ""));
@@ -836,11 +838,19 @@ export function JobComposer() {
     setTagsInput("");
   }
 
+  // A Git-owned definition's notice comes first: it is true whoever reads it,
+  // and a reader without Compose is better told where the file is.
+  if (gitSource) {
+    return (
+      <ManagedInGit kind="job" sourcePath={gitSource.path} agencyId={gitSource.agency} editor />
+    );
+  }
+
   if (canCompose === false) {
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
-        In-app job composition requires the <strong>Compose</strong> capability (Admin-only in v20).
-        Git-defined jobs are authored through the publish flow.
+        Building a job in the app requires the <strong>Compose</strong> permission on its agency. A job that is a
+        file of a repository is managed in Git: it is changed there.
       </div>
     );
   }
@@ -849,14 +859,6 @@ export function JobComposer() {
     return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   }
 
-  if (gitSource) {
-    return (
-      <div style={{ color: c.textSec, maxWidth: 560 }}>
-        This job is <strong>Git-authored</strong> — read-only here. Edit it through the GitLab publish
-        flow; only cronomicon-source jobs are editable in-app.
-      </div>
-    );
-  }
 
   return (
     // Centered, carded form column (VC.12) — matches the Settings container

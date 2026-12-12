@@ -14,9 +14,11 @@
 //   - A reaction can only be authored against a definition that EXISTS, since
 //     the endpoint addresses it by name. In create mode the section says so
 //     instead of collecting input it would have to throw away.
-//   - Reactions on a GIT-source definition are authored in Git. The API 409s,
-//     deliberately: an in-app write would be replaced by the next sync, so the
-//     editor points at `spec.reactions` rather than letting someone lose work.
+//   - Reactions on a Git-owned definition are its file's (`spec.reactions`):
+//     one owner per definition (2.6.0 DS-2). The API 409s, deliberately; the
+//     editor says where they are changed rather than letting someone lose work.
+//     (Both hosts open only a definition built in the app, so this arm is the
+//     backstop, not a screen a person reaches today.)
 import { useEffect, useState } from "react";
 import { api, csrfHeader } from "../../api/client";
 import { rows, useGet } from "../../hooks";
@@ -199,13 +201,13 @@ export function ReactionsEditor({
   const set = (i: number, patch: Partial<ReactionDraft>) =>
     onChange(value.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
-  // A git-source definition's reactions live in its YAML. Saying where, rather
+  // A Git-owned definition's reactions live in its file. Saying where, rather
   // than only refusing, is the difference between a dead end and a redirect.
   if (ownerSource === "git") {
     return (
-      <div style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6 }}>
-        This {ownerKind} is defined in Git, so its reactions are authored there too — add a{" "}
-        <code>spec.reactions</code> list to its YAML. An in-app edit here would be replaced by the next sync.
+      <div role="note" style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6 }}>
+        This {ownerKind} is <strong>managed in Git</strong>, and so are its reactions: they are the{" "}
+        <code>spec.reactions</code> list in its file, changed in its agency's repository.
       </div>
     );
   }
@@ -239,7 +241,7 @@ export function ReactionsEditor({
           Field ⓘ (Job Composer and Workflow Editor), because both hosts are
           composer surfaces with the same wall-of-prose problem and lifting it
           fixes the twins together rather than propping one out. The editor's
-          OTHER messages stay: "Save this {kind} first" and the git-source
+          OTHER messages stay: "Save this {kind} first" and the managed-in-Git
           pointer above are CONSEQUENCES of current state, not education. */}
       {value.map((r, i) => (
         <div

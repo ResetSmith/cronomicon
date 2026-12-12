@@ -22,6 +22,7 @@ import { ReactionsEditor, reactionsError, saveReactionsFor, useLoadedReactions }
 import { deleteBlockedNote, reactionsWatchingRefusal } from "./scheduling/reactions";
 import type { components } from "../api/schema";
 import { useAgencyOptional } from "../agency";
+import { ManagedInGit } from "../components/ManagedInGit";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -308,7 +309,9 @@ export function WorkflowEditor() {
   const [validateErrors, setValidateErrors] = useState<ValidationError[]>([]);
 
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [gitSource, setGitSource] = useState(false);
+  // Set when the loaded workflow is Git-owned: the "managed in Git" notice
+  // replaces the editor (2.6.0 DS5; the server refuses the write anyway).
+  const [gitSource, setGitSource] = useState<{ path?: string | null; agency?: string } | null>(null);
   const [complexGraph, setComplexGraph] = useState(false);
   const [canvasTree, setCanvasTree] = useState<CanvasNode[] | null>(null);
   const [canvasLayout, setCanvasLayout] = useState<LayoutMap>({}); // WC-P7 advisory node positions
@@ -340,7 +343,7 @@ export function WorkflowEditor() {
       }
       const wf = data as Workflow;
       if (wf.source !== "cronomicon") {
-        setGitSource(true);
+        setGitSource({ path: wf.sourcePath, agency: wf.ownerAgency || undefined });
         return;
       }
       const loaded = (wf.steps ?? []) as WorkflowStep[];
@@ -657,22 +660,20 @@ export function WorkflowEditor() {
     />
   );
 
+  // A Git-owned workflow's notice comes first: it is true whoever reads it.
+  if (gitSource)
+    return (
+      <ManagedInGit kind="workflow" sourcePath={gitSource.path} agencyId={gitSource.agency} editor />
+    );
   if (canCompose === false) {
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
-        In-app workflow composition requires the <strong>Compose</strong> capability (Admin-only in v20).
+        Building a workflow in the app requires the <strong>Compose</strong> permission on its agency.
         A workflow that is a file of a repository is managed in Git: it is changed there.
       </div>
     );
   }
   if (loadErr) return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
-  if (gitSource)
-    return (
-      <div style={{ color: c.textSec, maxWidth: 560 }}>
-        This workflow is <strong>managed in Git</strong>: read-only here. Change its file in its agency's repository
-        and sync; only a workflow built in the app is edited here.
-      </div>
-    );
   if ((complexGraph || forceCanvas) && canvasTree) {
     const markDirty = () => setCanvasDirty(true);
     const leave = () => {

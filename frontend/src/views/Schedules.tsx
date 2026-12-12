@@ -19,6 +19,7 @@ import { fmtInAppZone } from "../utils/datetime";
 import { RefreshScope } from "../components/RefreshScope";
 import { globalAgencyName } from "../globalName";
 import { CentralGate, useInCentral } from "../components/CentralRunsNothing";
+import { ManagedInGit } from "../components/ManagedInGit";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -603,12 +604,10 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
               )}
             </>
           ) : (
-            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Cronomicon-authored — authoring requires the Compose capability.</span>
+            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
           )
         ) : (
-          <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
-            Authored in Git{s.sourcePath ? <> (<span style={{ fontFamily: c.mono }}>{s.sourcePath}</span>)</> : null} — managed in Git: read-only here; change the file in its repository.
-          </span>
+          <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
         )}
         {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
       </div>

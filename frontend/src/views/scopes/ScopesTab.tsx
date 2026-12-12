@@ -378,7 +378,7 @@ export function ScopesTab({
                 href={row.gitlabUrl}
                 target="_blank"
                 rel="noreferrer"
-                title="Git-source scopes are version-controlled — edit the inventory file in GitLab."
+                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
                 style={{
                   display: "inline-flex",
                   alignItems: "center",

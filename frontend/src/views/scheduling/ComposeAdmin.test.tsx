@@ -95,7 +95,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await expandRow("nightly");
     expect(screen.queryByRole("button", { name: "+ New schedule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByText(/authoring requires the Compose capability/)).toBeTruthy();
+    expect(screen.getByText(/changing it requires the Compose permission on its agency/)).toBeTruthy();
   });
 
   it("lets a Finance composer author Finance's schedule, naming the agency, and not Tax's", async () => {
@@ -134,7 +134,7 @@ describe("Schedule Builder — the page itself (I2; R8)", () => {
   it("says what it takes to a caller who composes nowhere", async () => {
     at("/schedule-builder", <ScheduleBuilder />);
     const note = await waitFor(() => screen.getByRole("note"));
-    expect(note.textContent).toMatch(/Compose<\/strong>|Compose capability on the agency the schedule belongs to/);
+    expect(note.textContent).toMatch(/Compose permission on the agency the schedule belongs to/);
     expect(screen.queryByRole("button", { name: /Create schedule|Save/ })).toBeNull();
   });
 

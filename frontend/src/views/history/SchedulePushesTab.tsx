@@ -229,7 +229,7 @@ export function SchedulePushesTab() {
                   <EmptyRow
                     colSpan={cols.visible.length}
                     title="No schedule pushes yet"
-                    hint="A push is recorded here when a schedule is published to its repository."
+                    hint="Cronomicon no longer writes to a repository (2.6.0): this list keeps the pushes made before."
                     action={
                       <Link to="/schedules" style={{ textDecoration: "none" }}>
                         <Btn small>Go to Schedules</Btn>

@@ -4,6 +4,7 @@ import { api, csrfHeader, fetchCapabilities } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
+import { ManagedInGit } from "../components/ManagedInGit";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
@@ -1206,6 +1207,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           onSave={onSaveAnnotation}
           error={annotationErr}
         />
+      )}
+
+      {/* 2.6.0 DS5 — a Git-owned job says where it is changed, which is why
+          the strip above offers no Edit (DS-2: one owner per definition). */}
+      {j.source === "git" && (
+        <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(j as { ownerAgency?: string }).ownerAgency} />
       )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity
