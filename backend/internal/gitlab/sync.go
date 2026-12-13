@@ -1109,13 +1109,13 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		if !ok || dbErr != nil {
 			continue
 		}
-		did, terr := s.takeOver(ctx, tx, "schedule", uid, name, rs.sourcePath, nowStr)
+		took, terr := s.takeOver(ctx, tx, "schedule", uid, name, rs.sourcePath, nowStr)
 		if terr != nil {
 			allErrs = append(allErrs, terr.Error())
 			dbErr = terr
 			break
 		}
-		if !did {
+		if took == nil {
 			// Binned or unmarked since the marks were read: the app holds the
 			// name, and a file that names the schedule (judged above, against
 			// this file) names the app's (HO-15), or nobody's if it was binned.
@@ -1129,7 +1129,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			}
 			continue
 		}
-		taken = append(taken, takenOver{kind: "schedule", name: name, uid: uid, path: rs.sourcePath})
+		taken = append(taken, *took)
 	}
 
 	if dbErr == nil {
@@ -1152,14 +1152,14 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		for _, j := range goodJobs {
 			if uid, marked := marks.uid("job", j.StoredName()); marked {
 				path := defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml")
-				did, terr := s.takeOver(ctx, tx, "job", uid, j.StoredName(), path, nowStr)
+				took, terr := s.takeOver(ctx, tx, "job", uid, j.StoredName(), path, nowStr)
 				if terr != nil {
 					allErrs = append(allErrs, terr.Error())
 					dbErr = terr
 					break
 				}
-				if did {
-					taken = append(taken, takenOver{kind: "job", name: j.StoredName(), uid: uid, path: path})
+				if took != nil {
+					taken = append(taken, *took)
 					free = append(free, j)
 					continue
 				}
@@ -1184,14 +1184,14 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		for _, wf := range goodWfs {
 			if uid, marked := marks.uid("workflow", wf.Metadata.Name); marked {
 				path := defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml")
-				did, terr := s.takeOver(ctx, tx, "workflow", uid, wf.Metadata.Name, path, nowStr)
+				took, terr := s.takeOver(ctx, tx, "workflow", uid, wf.Metadata.Name, path, nowStr)
 				if terr != nil {
 					allErrs = append(allErrs, terr.Error())
 					dbErr = terr
 					break
 				}
-				if did {
-					taken = append(taken, takenOver{kind: "workflow", name: wf.Metadata.Name, uid: uid, path: path})
+				if took != nil {
+					taken = append(taken, *took)
 					free = append(free, wf)
 					continue
 				}
@@ -1250,6 +1250,12 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			allErrs = append(allErrs, "resolve reaction upstreams: "+uErr.Error())
 			dbErr = uErr
 		}
+	}
+
+	// What the files of the definitions taken over changed (question 286),
+	// read in this transaction now that the upserts have written them.
+	if dbErr == nil {
+		s.compareTakeovers(ctx, tx, taken)
 	}
 
 	if dbErr == nil {

@@ -135,6 +135,10 @@ func TestHO2_AJobHandedOverStaysItself(t *testing.T) {
 	if res.Status != "success" {
 		t.Fatalf("the sync: %s %s\n%s", res.Status, res.ErrorMessage, f.problems("error"))
 	}
+	// The reaction made after the download is named as replaced.
+	if !strings.Contains(f.problems("warning"), "jobs/load.yaml: handed over from the app: the file differs from what the app held in spec.reactions:") {
+		t.Errorf("the handover does not name the reaction the file replaces:\n%s", f.problems("warning"))
+	}
 
 	// One row, the same one, managed in Git.
 	if got := f.str(`SELECT COUNT(*) FROM jobs WHERE name = 'load'`); got != "1" {
@@ -269,6 +273,71 @@ func TestHO2_AWorkflowAndAScheduleAreHandedOver(t *testing.T) {
 	}
 	if !strings.Contains(f.problems("warning"), `scheduleRef "night" is the agency's schedule of that name built in the app`) {
 		t.Errorf("the repository's problems do not say the file names a schedule built in the app:\n%s", f.problems("warning"))
+	}
+	// Neither file was changed after it was written: nothing is named as
+	// overwritten (the comparison reads both sides through one writer).
+	if strings.Contains(f.problems("warning"), "differs from what the app held") ||
+		strings.Contains(f.problems("warning"), "could not be compared") {
+		t.Errorf("an unchanged file is reported as overwriting the app's state:\n%s", f.problems("warning"))
+	}
+}
+
+// Question 286 says the file is the truth at a handover; the review of HO2
+// found that an edit made in the app after the download was then replaced
+// with nothing saying so. The takeover names each field the file changes, in
+// the repository's problems and in the change log, and still takes it over.
+func TestHO2_AFileThatReplacesAnAppEditSaysSo(t *testing.T) {
+	f := newHO2Fixture(t)
+	f.appJob("u-edited", "edited")
+	f.appJob("u-plain", "plain")
+	f.mark("job", "u-edited")
+	f.mark("job", "u-plain")
+	files := map[string]string{}
+	for uid, name := range map[string]string{"u-edited": "edited", "u-plain": "plain"} {
+		r, err := RenderJob(context.Background(), f.svc.db, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["jobs/"+name+".yaml"] = string(r.Content)
+	}
+	// Edited in the app after the download.
+	f.exec(`UPDATE jobs SET description = 'Edited after the download', timeout_seconds = 900 WHERE uid = 'u-edited'`)
+	f.commit(files)
+	res := f.sync()
+	if res.Status != "success" {
+		t.Fatalf("the sync: %s %s\n%s", res.Status, res.ErrorMessage, f.problems("error"))
+	}
+
+	// Taken over, the file in force.
+	if got := f.str(`SELECT source || '|' || description || '|' || COALESCE(timeout_seconds, 0) FROM jobs WHERE uid = 'u-edited'`); got != "git|Built in the app|0" {
+		t.Errorf("the edited job after the handover = %s, want the file's", got)
+	}
+	warnings := f.problems("warning")
+	var line string
+	for _, l := range strings.Split(warnings, "\n") {
+		if strings.Contains(l, "differs from what the app held") {
+			if line != "" {
+				t.Errorf("more than one definition is named as overwritten:\n%s", warnings)
+			}
+			line = l
+		}
+	}
+	if !strings.HasPrefix(line, "jobs/edited.yaml: ") ||
+		!strings.Contains(line, "spec.description, spec.timeout_seconds:") ||
+		!strings.Contains(line, "final revision") {
+		t.Errorf("the warning for the edited job = %q\nall warnings:\n%s", line, warnings)
+	}
+	detail := f.str(`SELECT COALESCE(group_concat(details, '\n'), '') FROM change_log WHERE action = 'Handed over' AND target = 'edited'`)
+	if !strings.Contains(detail, "differs from what the app held in spec.description, spec.timeout_seconds") {
+		t.Errorf("the change log's record of the handover does not name the fields: %q", detail)
+	}
+	if plain := f.str(`SELECT COALESCE(group_concat(details, '\n'), '') FROM change_log WHERE action = 'Handed over' AND target = 'plain'`); plain == "" ||
+		strings.Contains(plain, "differs") {
+		t.Errorf("the change log's record of the unchanged job = %q", plain)
+	}
+	// What the app held is the final revision.
+	if got := f.str(`SELECT action FROM definition_revisions WHERE uid = 'u-edited' ORDER BY revision_no DESC LIMIT 1`); got != "handed_over" {
+		t.Errorf("the last revision of the edited job = %s, want handed_over", got)
 	}
 }
 

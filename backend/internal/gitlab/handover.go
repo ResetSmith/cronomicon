@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"gopkg.in/yaml.v3"
 )
 
 // The handover (2.6.1, HO-1 to HO-5): a job, a workflow or a schedule built in
@@ -87,13 +90,25 @@ func (s *Service) handoverMarks(ctx context.Context, q RenderQuerier) (handoverM
 // the sync has committed.
 type takenOver struct {
 	kind, name, uid, path string
+
+	// The app's last state as its file, rendered before the takeover, or why
+	// it could not be; and the fields of the file that say otherwise, found by
+	// compareTakeovers.
+	before    []byte
+	beforeErr error
+	changed   []string
 }
 
 // takeOver makes a marked definition built in the app this repository's file,
-// in the sync's transaction, before the upsert. It reports false when the row
+// in the sync's transaction, before the upsert. It returns nil when the row
 // is no longer a marked, live definition built in the app (it was binned,
 // unmarked or moved since the sync read the marks), and the caller then treats
 // the file as it would have without a mark.
+//
+// Before it changes anything it renders the row as the app holds it, for
+// compareTakeovers: the file may have been downloaded before an edit in the
+// app, and the file is the truth from this sync (question 286), so what it
+// overwrites is named.
 //
 // It carries every copy of the source that a live reference reads (HO-4; the
 // enumerating test TestHO4_EveryCopyOfASourceIsCarriedOrHistory holds the
@@ -103,11 +118,13 @@ type takenOver struct {
 // reactions and schedule entries are the file's from this sync (the upsert
 // replaces them by its uid). History (runs, the change log, revisions) stays
 // as it was written.
-func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sourcePath, now string) (bool, error) {
+func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sourcePath, now string) (*takenOver, error) {
 	table := map[string]string{"job": "jobs", "workflow": "workflows", "schedule": "schedules"}[kind]
 	if table == "" {
-		return false, fmt.Errorf("take over: unknown kind %q", kind)
+		return nil, fmt.Errorf("take over: unknown kind %q", kind)
 	}
+	t := &takenOver{kind: kind, name: name, uid: uid, path: sourcePath}
+	t.before, t.beforeErr = renderAsStored(ctx, tx, kind, uid)
 	// The row's agency must be this repository's, asked here as well as in
 	// handoverMarks: the takeover is the step that moves a definition, so it
 	// does not rely on its caller to have confined it (the review of HO2).
@@ -122,10 +139,10 @@ func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sou
 		   AND EXISTS (SELECT 1 FROM definition_moves m WHERE m.kind = ? AND m.uid = ? AND m.direction = 'handover')`,
 		s.repo(), sourcePath, now, uid, s.agency(), kind, uid)
 	if err != nil {
-		return false, fmt.Errorf("take over the %s %s: %w", kind, name, err)
+		return nil, fmt.Errorf("take over the %s %s: %w", kind, name, err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return false, nil
+		return nil, nil
 	}
 	steps := []struct {
 		what, query string
@@ -178,15 +195,108 @@ func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sou
 	}
 	for _, st := range steps {
 		if _, err := tx.ExecContext(ctx, st.query, st.args...); err != nil {
-			return false, fmt.Errorf("take over the %s %s: %s: %w", kind, name, st.what, err)
+			return nil, fmt.Errorf("take over the %s %s: %s: %w", kind, name, st.what, err)
 		}
 	}
 	if kind == "job" {
 		if err := s.unstateStepSource(ctx, tx, uid, name); err != nil {
-			return false, fmt.Errorf("take over the job %s: the steps that state its source: %w", name, err)
+			return nil, fmt.Errorf("take over the job %s: the steps that state its source: %w", name, err)
 		}
 	}
-	return true, nil
+	return t, nil
+}
+
+// renderAsStored renders a definition's row as its file, whatever its source.
+func renderAsStored(ctx context.Context, q RenderQuerier, kind, uid string) ([]byte, error) {
+	var r *Rendered
+	var err error
+	switch kind {
+	case "job":
+		r, err = renderJob(ctx, q, uid, true)
+	case "workflow":
+		r, err = renderWorkflow(ctx, q, uid, true)
+	case "schedule":
+		r, err = renderSchedule(ctx, q, uid, true)
+	default:
+		return nil, fmt.Errorf("render: unknown kind %q", kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.Content, nil
+}
+
+// compareTakeovers names, for each definition this sync took over, the fields
+// of its file that say otherwise than the app's last state did, in the
+// repository's problems as a warning and in the change log's record of the
+// handover. A file downloaded and then left while someone went on editing in
+// the app replaces those edits (question 286: the file is the truth), and
+// nothing else would say so.
+//
+// Both sides are renderings of the row, before the takeover and after the
+// upsert, in the sync's transaction: the same writer on both sides, so a field
+// is named only where the stored definition changed, never for the form a
+// person gave a value in. It is advisory: a rendering that fails is said, and
+// fails nothing. What the app held is kept as the final revision (HO-11).
+func (s *Service) compareTakeovers(ctx context.Context, q RenderQuerier, taken []takenOver) {
+	for i := range taken {
+		t := &taken[i]
+		before, beforeErr := t.before, t.beforeErr
+		var after []byte
+		if beforeErr == nil {
+			after, beforeErr = renderAsStored(ctx, q, t.kind, t.uid)
+		}
+		if beforeErr != nil {
+			s.logWarn("git sync: handed over from the app: what the app held could not be compared with the file ("+
+				beforeErr.Error()+"); the file is in force, and what the app held is kept as the "+t.kind+"'s final revision",
+				t.kind, t.name, "file", t.path)
+			continue
+		}
+		changed, err := specFieldsDiffer(before, after)
+		if err != nil {
+			s.logWarn("git sync: handed over from the app: what the app held could not be compared with the file ("+
+				err.Error()+"); the file is in force, and what the app held is kept as the "+t.kind+"'s final revision",
+				t.kind, t.name, "file", t.path)
+			continue
+		}
+		t.changed = changed
+		if len(changed) == 0 {
+			continue
+		}
+		s.logWarn("git sync: handed over from the app: the file differs from what the app held in "+strings.Join(changed, ", ")+
+			": the file is in force (an edit made in the app after the file was downloaded is replaced); "+
+			"what the app held is kept as the "+t.kind+"'s final revision",
+			t.kind, t.name, "file", t.path)
+	}
+}
+
+// specFieldsDiffer names the fields of two renderings' spec that differ, as a
+// file says them (spec.timeoutSeconds), in order.
+func specFieldsDiffer(before, after []byte) ([]string, error) {
+	var a, b struct {
+		Spec map[string]any `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(before, &a); err != nil {
+		return nil, err
+	}
+	if err := yaml.Unmarshal(after, &b); err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for k := range a.Spec {
+		keys[k] = true
+	}
+	for k := range b.Spec {
+		keys[k] = true
+	}
+	var out []string
+	for k := range keys {
+		if !reflect.DeepEqual(a.Spec[k], b.Spec[k]) {
+			out = append(out, "spec."+k)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // unstateStepSource takes `jobSource: cronomicon` off the steps of the
@@ -306,6 +416,10 @@ func (s *Service) recordTakeovers(ctx context.Context, taken []takenOver, sha st
 	for _, t := range taken {
 		detail := fmt.Sprintf("Handed over from the app to the repository %s: its file %s, at commit %.12s. "+
 			"It is managed in Git from now; its identity, history, tags, notes and bindings are kept.", repoPath, t.path, sha)
+		if len(t.changed) > 0 {
+			detail += " The file differs from what the app held in " + strings.Join(t.changed, ", ") +
+				"; what the app held is kept as its final revision."
+		}
 		_ = auditlog.WriteChangeLog(ctx, s.db, s.agency(), "git-sync", category[t.kind], "Handed over", t.name, detail)
 		p := auditlog.ActivityParams{
 			Kind: "config", Outcome: "success", Actor: "git-sync", Category: category[t.kind], Action: "handed over",

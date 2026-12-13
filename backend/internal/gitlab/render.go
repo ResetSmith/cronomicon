@@ -173,6 +173,15 @@ func builtInTheApp(kind, name, source string) error {
 
 // RenderJob writes a job built in the app as its file.
 func RenderJob(ctx context.Context, q RenderQuerier, uid string) (*Rendered, error) {
+	return renderJob(ctx, q, uid, false)
+}
+
+// renderJob, renderWorkflow and renderSchedule are the three renderers. With
+// asStored they render the row whatever its source: the handover compares the
+// app's last state with the row the file made of it, after the sync has taken
+// the row over (compareTakeovers). Nothing hands a person a rendering of a
+// definition managed in Git: its file is in its repository.
+func renderJob(ctx context.Context, q RenderQuerier, uid string, asStored bool) (*Rendered, error) {
 	var (
 		name, source, runType                              string
 		description, scope, targetHost                     string
@@ -216,7 +225,7 @@ func RenderJob(ctx context.Context, q RenderQuerier, uid string) (*Rendered, err
 	if err != nil {
 		return nil, err
 	}
-	if err := builtInTheApp("job", name, source); err != nil {
+	if err := builtInTheApp("job", name, source); err != nil && !asStored {
 		return nil, err
 	}
 
@@ -309,6 +318,10 @@ func RenderJob(ctx context.Context, q RenderQuerier, uid string) (*Rendered, err
 
 // RenderWorkflow writes a workflow built in the app as its file.
 func RenderWorkflow(ctx context.Context, q RenderQuerier, uid string) (*Rendered, error) {
+	return renderWorkflow(ctx, q, uid, false)
+}
+
+func renderWorkflow(ctx context.Context, q RenderQuerier, uid string, asStored bool) (*Rendered, error) {
 	var name, source, description, stepsJSON, forbidCals, allowCals, owner string
 	var enabled int
 	err := q.QueryRowContext(ctx, `
@@ -319,7 +332,7 @@ func RenderWorkflow(ctx context.Context, q RenderQuerier, uid string) (*Rendered
 	if err != nil {
 		return nil, err
 	}
-	if err := builtInTheApp("workflow", name, source); err != nil {
+	if err := builtInTheApp("workflow", name, source); err != nil && !asStored {
 		return nil, err
 	}
 
@@ -357,6 +370,10 @@ func RenderWorkflow(ctx context.Context, q RenderQuerier, uid string) (*Rendered
 
 // RenderSchedule writes a schedule built in the app as its file.
 func RenderSchedule(ctx context.Context, q RenderQuerier, uid string) (*Rendered, error) {
+	return renderSchedule(ctx, q, uid, false)
+}
+
+func renderSchedule(ctx context.Context, q RenderQuerier, uid string, asStored bool) (*Rendered, error) {
 	var name, source, description, cron, envJSON, startAt, endAt, interval, skipCals, onlyCals string
 	err := q.QueryRowContext(ctx, `
 		SELECT name, source, COALESCE(description, ''), COALESCE(cron, ''), COALESCE(env, ''),
@@ -367,7 +384,7 @@ func RenderSchedule(ctx context.Context, q RenderQuerier, uid string) (*Rendered
 	if err != nil {
 		return nil, err
 	}
-	if err := builtInTheApp("schedule", name, source); err != nil {
+	if err := builtInTheApp("schedule", name, source); err != nil && !asStored {
 		return nil, err
 	}
 	spec := newYAMLMap()
