@@ -420,7 +420,9 @@ func (s *Server) moveViewOf(r *http.Request, d *moveDef) (*moveView, error) {
 		if !v.CanMark {
 			ret.Refusal = &moveRefusal{http.StatusForbidden, "forbidden",
 				"marking it needs Create jobs & workflows on its agency, as deleting it would"}
-		} else if ret.Refusal, _, err = s.returnJudgement(r, d); err != nil {
+		} else if ret.Refusal, _, err = s.returnJudgement(r.WithContext(auth.WithQuietDenials(ctx)), d); err != nil {
+			// Asked quietly, as mayMark is: a read asks the editor's checks,
+			// it does not try a save (the review of HO5).
 			return nil, err
 		}
 		ret.Allowed = ret.Refusal == nil

@@ -756,7 +756,7 @@ export function Workflows() {
                   {/* 2.6.1 HO5 — handed over to its repository, or kept in
                       the app when its file is removed, staying itself. */}
                   {w.uid && w.id != null && (
-                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
+                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} source={w.source} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
                   )}
 
                   <Section title={`Steps (${(w.steps ?? []).length})`}>

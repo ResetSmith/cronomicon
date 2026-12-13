@@ -28,26 +28,44 @@ import { AlertBanner, Btn, InlineLoading, Modal } from "./ui";
 type MoveView = components["schemas"]["DefinitionMove"];
 type MoveRef = components["schemas"]["DefinitionMoveRef"];
 
-export function useMove(kind: DefinitionKind, uid: string | null | undefined) {
+/** The definition's move, read again when refreshKey changes (a save in the
+ *  editor, a list row whose source changed under an open panel). An answer
+ *  for another definition, or one overtaken by a later read, is dropped. */
+export function useMove(kind: DefinitionKind, uid: string | null | undefined, refreshKey?: unknown) {
   const [data, setData] = useState<MoveView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const load = useCallback(async () => {
-    if (!uid) return;
-    setLoading(true);
-    const { data: d, error: e } = await api.GET("/moves/{kind}/{uid}", { params: { path: { kind, uid } } });
-    setLoading(false);
-    if (e || !d) {
-      setError(e ? errMsg(e) : "the definition's move could not be read");
-      return;
-    }
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    setData(null);
     setError(null);
-    setData(d);
   }, [kind, uid]);
   useEffect(() => {
-    void load();
-  }, [load]);
-  return { data, setData, error, loading, reload: load };
+    if (!uid) return;
+    let current = true;
+    setLoading(true);
+    void (async () => {
+      const { data: d, error: e } = await api.GET("/moves/{kind}/{uid}", { params: { path: { kind, uid } } });
+      if (!current) return;
+      setLoading(false);
+      if (e || !d) {
+        setError(e ? errMsg(e) : "the definition's move could not be read");
+        return;
+      }
+      setError(null);
+      setData(d);
+    })();
+    return () => {
+      current = false;
+    };
+  }, [kind, uid, refreshKey, tick]);
+  const reload = useCallback(() => setTick((n) => n + 1), []);
+  return { data, setData, error, loading, reload };
+}
+
+/** A request's error in words, or that there was no answer at all. */
+function why(e: unknown): string {
+  return e ? errMsg(e) : "the server gave no answer";
 }
 
 async function putMark(kind: string, uid: string, direction: "handover" | "return") {
@@ -107,15 +125,19 @@ export function MovePanel({
   kind,
   uid,
   name,
+  source,
   download,
 }: {
   kind: DefinitionKind;
   uid: string | null | undefined;
   name: string;
+  /** The list row's source: when a sync moves the definition while the panel
+   *  is open, the row's source changes and the move is read again. */
+  source?: string | null;
   /** What Download files fetches, offered in the handover dialog. */
   download?: DownloadTarget;
 }) {
-  const { data, setData, error, loading } = useMove(kind, uid);
+  const { data, setData, error, loading, reload } = useMove(kind, uid, source);
   const [dialog, setDialog] = useState<"handover" | "return" | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -135,7 +157,9 @@ export function MovePanel({
       setErr(errMsg(e));
       return;
     }
-    setData({ ...data, mark: null });
+    // Read again: what it uses may have been marked with it since the read
+    // the panel holds (the review of HO5).
+    reload();
   };
   const mark = data.mark;
   const builtInApp = data.source === "cronomicon";
@@ -148,7 +172,8 @@ export function MovePanel({
           <strong>Marked to be handed over</strong> to {repoWord}
           <MarkedBy mark={mark} />: the sync that finds its file there takes it over and it keeps its identity (its runs,
           tags, notes, bindings and pause). Until then it stays built in the app. If its file was downloaded already,
-          download it again after any edit here, or the file in the repository will replace the edit.
+          download it again after any edit here, or the file in the repository will replace the edit. Withdrawing this
+          mark leaves the marks of what it uses: withdraw those on their own panels.
         </div>
       )}
       {!builtInApp && mark?.direction === "return" && (
@@ -161,10 +186,17 @@ export function MovePanel({
       )}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {mark ? (
-          <Btn small disabled={busy || !data.canMark} onClick={() => void withdraw()}
-            title={data.canMark ? undefined : "Withdrawing the mark needs Create jobs & workflows on its agency, as deleting it would"}>
-            {busy ? "Working…" : mark.direction === "handover" ? "Withdraw the handover" : "Withdraw: keep it in Git"}
-          </Btn>
+          data.canMark ? (
+            <Btn small disabled={busy} onClick={() => void withdraw()}>
+              {busy ? "Working…" : mark.direction === "handover" ? "Withdraw the handover" : "Withdraw: keep it in Git"}
+            </Btn>
+          ) : (
+            <MoveButton
+              label={mark.direction === "handover" ? "Withdraw the handover" : "Withdraw: keep it in Git"}
+              refusal="Withdrawing the mark needs Create jobs & workflows on its agency, as deleting it would"
+              onClick={() => undefined}
+            />
+          )
         ) : builtInApp ? (
           <MoveButton
             label="Hand over to its repository…"
@@ -247,20 +279,25 @@ function HandoverDialog({
     // own: the results say which.
     const self = await putMark(view.kind, view.uid, "handover");
     if (self.error || !self.data) {
-      out.push({ kind: view.kind, name, ok: false, message: errMsg(self.error) });
-    } else {
-      out.push({ kind: view.kind, name, ok: true });
-      onDone(self.data);
+      // The definition itself refused: nothing it uses is marked for a
+      // handover that is not happening (the review of HO5).
+      out.push({ kind: view.kind, name, ok: false, message: why(self.error) });
+      setResults(out);
+      setBusy(false);
+      return;
     }
+    out.push({ kind: view.kind, name, ok: true });
+    onDone(self.data);
     for (const u of uses) {
       if (u.marked || !ticked[`${u.kind}:${u.uid}`] || !u.uid) continue;
       const r = await putMark(u.kind, u.uid, "handover");
-      out.push(r.error ? { kind: u.kind, name: u.name, ok: false, message: errMsg(r.error) } : { kind: u.kind, name: u.name, ok: true });
+      out.push(r.error || !r.data ? { kind: u.kind, name: u.name, ok: false, message: why(r.error) } : { kind: u.kind, name: u.name, ok: true });
     }
     setResults(out);
     setBusy(false);
   };
   const failed = results?.filter((r) => !r.ok) ?? [];
+  const selfMarked = !!results?.[0]?.ok;
 
   return (
     <Modal
@@ -270,7 +307,7 @@ function HandoverDialog({
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {results ? (
             <>
-              {download && <DownloadFilesButton {...download} />}
+              {download && selfMarked && <DownloadFilesButton {...download} />}
               <Btn small onClick={onClose}>Close</Btn>
             </>
           ) : (
@@ -376,7 +413,7 @@ function ReturnDialog({
     const { data, error } = await putMark(view.kind, view.uid, "return");
     setBusy(false);
     if (error || !data) {
-      setErr(errMsg(error));
+      setErr(why(error));
       return;
     }
     onDone(data);
@@ -427,8 +464,17 @@ function ReturnDialog({
 /** What an editor says of the definition it edits: that it is marked to be
  *  handed over (an edit after the download is replaced by the file), or what
  *  it has to check since a return. Nothing otherwise. */
-export function MoveEditorNote({ kind, uid }: { kind: DefinitionKind; uid: string | null | undefined }) {
-  const { data } = useMove(kind, uid);
+export function MoveEditorNote({
+  kind,
+  uid,
+  refreshKey,
+}: {
+  kind: DefinitionKind;
+  uid: string | null | undefined;
+  /** Changed by the editor after a save, which clears what it had to check. */
+  refreshKey?: unknown;
+}) {
+  const { data } = useMove(kind, uid, refreshKey);
   if (!data || data.source !== "cronomicon") return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>

@@ -1224,7 +1224,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           when the panel opens (the read runs the editor's checks for a Git
           job), never per row. */}
       {j.uid && j.id != null && (
-        <MovePanel kind="job" uid={j.uid} name={j.name ?? "job"} download={{ kind: "job", id: j.id, name: j.name ?? "job" }} />
+        <MovePanel kind="job" uid={j.uid} name={j.name ?? "job"} source={j.source} download={{ kind: "job", id: j.id, name: j.name ?? "job" }} />
       )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity

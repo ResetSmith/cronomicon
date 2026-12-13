@@ -631,6 +631,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
           kind="schedule"
           uid={s.uid}
           name={s.name}
+          source={s.source}
           download={{ kind: "schedule", name: s.name, source: isCronomicon ? "cronomicon" : "git", agencyId: s.ownerAgency || undefined }}
         />
       )}

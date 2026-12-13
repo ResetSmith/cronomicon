@@ -199,6 +199,9 @@ export function JobComposer() {
   const isEdit = !!editId;
   // The uid of the job being edited, for what its move says (2.6.1 HO5).
   const [editUid, setEditUid] = useState<string | null>(null);
+  // Counts the saves of an edit: the editor's note reads the move again (a
+  // save clears what the job had to check).
+  const [saves, setSaves] = useState(0);
   // The job to prefill the form from, in either mode.
   const loadId = editId ?? cloneId;
   // 2.4.4 (SW-8) — a link to another agency's job switches to its agency.
@@ -366,11 +369,12 @@ export function JobComposer() {
       }
       const j = data as Job;
       if (editId) setJobOwner((j as { ownerAgency?: string }).ownerAgency || undefined);
-      if (editId) setEditUid(j.uid || null);
       if (j.source !== "cronomicon") {
         setGitSource({ path: j.sourcePath, agency: (j as { ownerAgency?: string }).ownerAgency || undefined });
         return;
       }
+      // A job built in the app being edited (not a clone): what its move says.
+      if (editId) setEditUid(j.uid || null);
       setName(cloneId ? `${j.name ?? ""}-copy` : (j.name ?? ""));
       setScriptRef(j.scriptRef ?? "");
       // JC23 — a custom (non-suggestion) scope round-trips as-is; the creatable
@@ -829,7 +833,10 @@ export function JobComposer() {
     setBusy(false);
     setOkMsg(`Job "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
     // Keep the form populated after an edit; only reset on create.
-    if (isEdit) return;
+    if (isEdit) {
+      setSaves((n) => n + 1);
+      return;
+    }
     setName("");
     setScriptRef("");
     // Not chosen yet, not "" (a job with no scope; CA7).
@@ -889,7 +896,7 @@ export function JobComposer() {
     >
       {/* 2.6.1 HO5 — marked to be handed over (an edit after the download is
           replaced by the file), or kept in the app with something to check. */}
-      {editUid && <MoveEditorNote kind="job" uid={editUid} />}
+      {editUid && <MoveEditorNote kind="job" uid={editUid} refreshKey={saves} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>
