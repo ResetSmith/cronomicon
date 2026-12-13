@@ -24,7 +24,7 @@ import (
 // definition's revision `returned`, the shape a revision is restored from.
 //
 // Every key is written, its zero value included, so that two rows that say
-// the same thing give the same bytes (ComposeInputDigest). What is app data
+// the same thing give the same bytes (ReturnDigest). What is app data
 // and not the definition's is left out: a job's and a workflow's owner (an
 // edit keeps it), a schedule's owner. Tags are written, as a save writes them;
 // a restore puts the live ones back.
@@ -45,16 +45,47 @@ func ComposeInputOf(ctx context.Context, q RenderQuerier, kind, uid string) (inp
 	return nil, "", fmt.Errorf("compose input: unknown kind %q", kind)
 }
 
-// ComposeInputDigest is what a return's mark is judged on: the input's bytes,
-// hashed. encoding/json writes a map's keys in order, so the same input gives
-// the same digest.
-func ComposeInputDigest(in map[string]any) (string, error) {
-	b, err := json.Marshal(in)
+// ReturnDigest is what a return's mark is judged on (2.6.1 HO-9): the
+// definition's editor input, and for a job the run type of the script it
+// names, hashed. encoding/json writes a map's keys in order, so the same
+// input gives the same digest.
+//
+// Tags are left out: they are operator-owned and anyone signed in may change
+// them on a Git definition (PUT /job-tags), and no check of the editor reads
+// them, so a tag changed after the mark is not a change of what was judged
+// (the review of HO3, finding 2). The script's run type is put in: it is not
+// the definition's row but the editor judges by it (a become or Vault
+// password, envPassthrough, an SSH identity are each refused on some types),
+// and a file can change it after the mark (the review of HO3, finding 3).
+// What else the editor's checks read outside the row (a secret, a key, a
+// scope's hosts, a calendar) can change after the mark for a definition built
+// in the app too, and is not covered.
+func ReturnDigest(in map[string]any, scriptRunType string) (string, error) {
+	judged := make(map[string]any, len(in)+1)
+	for k, v := range in {
+		if k != "tags" {
+			judged[k] = v
+		}
+	}
+	if scriptRunType != "" {
+		judged["~scriptRunType"] = scriptRunType
+	}
+	b, err := json.Marshal(judged)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// ScriptRunTypeOf is the run type of the script a Git job names, in its own
+// repository, as the editor reads it ("" when it names none that is there).
+func ScriptRunTypeOf(ctx context.Context, q RenderQuerier, jobUID string) (string, error) {
+	var rt string
+	err := q.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT sc.run_type FROM scripts sc WHERE sc.name = j.script_ref AND sc.repo_id = j.repo_id), '')
+		  FROM jobs j WHERE j.uid = ?`, jobUID).Scan(&rt)
+	return rt, err
 }
 
 func jobComposeInputOf(ctx context.Context, q RenderQuerier, uid string) (map[string]any, string, error) {

@@ -712,7 +712,8 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	for _, sc := range scheds {
 		readNames["schedule"][sc.Metadata.Name] = true
 	}
-	returns := s.planReturns(ctx, rmarks, readNames, map[string]bool{"job": jobsOK, "workflow": wfsOK, "schedule": schedsOK})
+	// Judged below, once this sync's scripts and schedules are settled.
+	var returns returnPlan
 
 	for name, rs := range resolvedScheds {
 		if _, marked := marks.uid("schedule", name); marked {
@@ -889,6 +890,39 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	// A repo whose validity depends on how many times it has been synced is not a
 	// validation rule, it is a race. Only an `cronomicon`-source upstream (an in-app
 	// definition the repo cannot see) is looked up in the DB.
+	// The marked definitions whose file this sync did not read (return.go),
+	// judged now that this sync's scripts and schedules are known: what a job
+	// kept in the app will run, and which schedules will answer to a name.
+	returns = s.planReturns(ctx, rmarks, readNames, map[string]bool{"job": jobsOK, "workflow": wfsOK, "schedule": schedsOK},
+		func(name string) (string, bool) {
+			if rs, ok := resolved[name]; ok {
+				return rs.runType, true
+			}
+			if scriptsOK {
+				return "", false // this commit removes it
+			}
+			// A script file is refused this sync, so no script is pruned:
+			// one that is not read is still there as it was.
+			var rt string
+			if err := s.db.QueryRowContext(ctx, `SELECT run_type FROM scripts WHERE name = ? AND repo_id = ?`, name, s.repo()).Scan(&rt); err != nil {
+				return "", false
+			}
+			return rt, true
+		},
+		func(name string) bool {
+			if _, ok := resolvedScheds[name]; ok {
+				return true
+			}
+			if _, ok, err := s.appSchedule(ctx, name); ok || err != nil {
+				return true // an unreadable answer is no opinion, as definitionExists's
+			}
+			if schedsOK {
+				return false // this commit removes it
+			}
+			var one int
+			return s.db.QueryRowContext(ctx, `SELECT 1 FROM schedules WHERE source = 'git' AND repo_id = ? AND name = ?`, s.repo(), name).Scan(&one) == nil
+		})
+
 	incomingJobs := make(map[string]bool, len(jobs))
 	for _, j := range jobs {
 		incomingJobs[j.StoredName()] = true
@@ -1123,6 +1157,69 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		goodWfs = keptWfs
 	}
 
+	// A return happens only where its kind's prune runs (return.go), and the
+	// flags are settled only now. A definition planned to be kept in the app
+	// whose kind's prune is off this sync stays a file of the repository, so a
+	// file accepted above for saying onSource: cronomicon of it would be
+	// written with a reaction that watches nothing: it is refused instead,
+	// with the reason, and keeps what it said before. A refusal can turn
+	// another kind's prune off, so this runs until nothing more changes (the
+	// review of HO3, finding 1).
+	for {
+		waiting := map[string]map[string]bool{}
+		for _, k := range []struct {
+			kind string
+			ok   bool
+		}{{"job", jobsOK}, {"workflow", wfsOK}, {"schedule", schedsOK}} {
+			if k.ok || len(returns.going[k.kind]) == 0 {
+				continue
+			}
+			waiting[k.kind] = map[string]bool{}
+			for name := range returns.going[k.kind] {
+				waiting[k.kind][name] = true
+			}
+			returns.going[k.kind] = map[string]string{}
+		}
+		if len(waiting["job"])+len(waiting["workflow"]) == 0 {
+			break
+		}
+		saysItIsTheApps := func(file string, rs []ReactionEntry) bool {
+			norm, _ := NormalizeReactions(rs)
+			bad := false
+			for _, e := range norm {
+				if e.OnSource != "cronomicon" || !waiting[e.OnKind][e.OnName] {
+					continue
+				}
+				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onSource", Message: fmt.Sprintf(
+					"the %s %q is marked to be kept in the app and its file is removed, but this sync keeps no %s in the app "+
+						"(another file of that kind is refused: see its problem), so it is still a file of this repository and "+
+						"this reaction's onSource: cronomicon is not true yet: this file waits until it is", e.OnKind, e.OnName, e.OnKind)}
+				allErrs = append(allErrs, ve.Error())
+				res.Errors = append(res.Errors, ve)
+				bad = true
+			}
+			return bad
+		}
+		kept := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			if saysItIsTheApps(defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml"), j.Spec.Reactions) {
+				jobsOK = false
+				continue
+			}
+			kept = append(kept, j)
+		}
+		goodJobs = kept
+		keptWfs := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			if saysItIsTheApps(defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml"), wf.Spec.Reactions) {
+				wfsOK = false
+				continue
+			}
+			keptWfs = append(keptWfs, wf)
+		}
+		goodWfs = keptWfs
+	}
+
 	tx, txErr := s.db.BeginTx(ctx, nil)
 	if txErr != nil {
 		res.ErrorMessage = "failed to begin transaction: " + txErr.Error()
@@ -1310,14 +1407,19 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		}
 		for name, uid := range returns.going[k.kind] {
 			kept, kerr := s.returnDef(ctx, tx, k.kind, uid, name, nowStr)
+			if kerr == nil && kept == nil {
+				// Its mark was withdrawn between the plan and this transaction:
+				// files accepted above may name it as the app's. Nothing of this
+				// sync is kept; the next one judges it again (the review of HO3).
+				kerr = fmt.Errorf("the %s %s's mark to keep it in the app was withdrawn while this sync ran: the next sync judges it again", k.kind, name)
+			}
 			if kerr != nil {
 				allErrs = append(allErrs, kerr.Error())
 				dbErr = kerr
 				break
 			}
-			if kept != nil {
-				returned = append(returned, *kept)
-			}
+			kept.notes = returns.notes[k.kind][name]
+			returned = append(returned, *kept)
 		}
 	}
 	if dbErr == nil {
@@ -1327,6 +1429,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		}
 	}
 	if dbErr == nil {
+		s.warnReturnNotes(returned)
 		s.warnReturnState(returned, goodWfs)
 	}
 

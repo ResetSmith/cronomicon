@@ -5,8 +5,9 @@
 -- its file says it, saved unchanged (question 295). The definition stays its
 -- file's until the file is removed, so the file can change after the mark. The
 -- mark records a digest of what was judged (the editor's input built from the
--- row); the sync that finds the file gone keeps the definition in the app only
--- when the row still gives that digest. Otherwise the definition is held as it
--- is, neither returned nor deleted, until the mark is set again and judged on
--- what the file said last. A handover's mark has none.
+-- row, tags left out, and a job's script's run type). The sync that finds the
+-- file gone keeps the definition in the app either way, and when the row no
+-- longer gives that digest it says so, in the repository's problems and the
+-- change log, so that its people open it in the editor (the owner,
+-- 2026-12-13). A handover's mark has none.
 ALTER TABLE definition_moves ADD COLUMN judged_digest TEXT;

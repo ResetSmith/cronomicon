@@ -39,9 +39,9 @@ import (
 // accept as its file says it (question 295): the editor's own checks are run
 // on the definition's input built from its row (gitlab.ComposeInputOf), as a
 // save of it unchanged, and write nothing (withComposeDryRun). What was judged
-// is kept with the mark (judged_digest); the sync keeps the definition in the
-// app only while its row still gives it, so a file changed after the mark
-// needs the mark set again.
+// is kept with the mark (judged_digest, gitlab.ReturnDigest); a file changed
+// after the mark is kept in the app all the same, and the sync says that the
+// editor was not asked about what it says now (the owner, 2026-12-13).
 //
 // Who may mark and withdraw: whoever may delete the definition (question 291:
 // compose on its agency, as for its edit and its delete, through the same
@@ -224,7 +224,13 @@ func (s *Server) returnJudgement(r *http.Request, d *moveDef) (*moveRefusal, str
 	if why != "" {
 		return cannot(why), "", nil
 	}
-	digest, err := gitlab.ComposeInputDigest(in)
+	var runType string
+	if d.kind == "job" {
+		if runType, err = gitlab.ScriptRunTypeOf(r.Context(), s.db, d.uid); err != nil {
+			return nil, "", err
+		}
+	}
+	digest, err := gitlab.ReturnDigest(in, runType)
 	if err != nil {
 		return nil, "", err
 	}

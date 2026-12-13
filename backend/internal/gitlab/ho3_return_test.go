@@ -20,7 +20,13 @@ func (f *ho2Fixture) markReturn(kind, uid string) {
 	if err != nil || why != "" {
 		f.t.Fatalf("the compose input of the %s %s: %v %s", kind, uid, err, why)
 	}
-	digest, err := ComposeInputDigest(in)
+	var runType string
+	if kind == "job" {
+		if runType, err = ScriptRunTypeOf(context.Background(), f.svc.db, uid); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	digest, err := ReturnDigest(in, runType)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -241,37 +247,141 @@ func TestHO3_AReturnWaitsForItsKindsPrune(t *testing.T) {
 }
 
 // A file changed after the mark may say what the editor refuses: the mark was
-// judged on another state. Its definition is held as it is, neither kept in
-// the app nor deleted, until it is marked again.
-func TestHO3_AFileChangedAfterTheMarkIsHeld(t *testing.T) {
+// judged on another state. The definition is kept in the app all the same
+// (the owner, 2026-12-13), and the repository's problems and the change log
+// say what was not judged. Only one the app has no form for is held.
+func TestHO3_AFileChangedAfterTheMarkIsKeptWithAWarning(t *testing.T) {
 	f := newHO2Fixture(t)
-	f.commit(map[string]string{"jobs/load.yaml": ho3JobFile("load", "")})
+	f.commit(map[string]string{"jobs/load.yaml": ho3JobFile("load", ""), "jobs/inline.yaml": ho3JobFile("inline", "")})
 	f.syncOK()
 	uid := f.str(`SELECT uid FROM jobs WHERE name = 'load'`)
+	inline := f.str(`SELECT uid FROM jobs WHERE name = 'inline'`)
 	f.markReturn("job", uid)
-	f.commit(map[string]string{"jobs/load.yaml": ho3JobFile("load", "  timeout_seconds: 600\n")})
+	f.markReturn("job", inline)
+	f.commit(map[string]string{
+		"jobs/load.yaml": ho3JobFile("load", "  timeout_seconds: 600\n"),
+		// A body of its own and no script: no form in the app.
+		"jobs/inline.yaml": "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: inline\nspec:\n  scope: " + fixtureScope +
+			"\n  run_type: bash\n  command: echo hi\n",
+	})
 	f.syncOK()
-	f.remove("jobs/load.yaml")
-	grBackdate(t, f.svc.db)
-	f.syncOK()
-	if got := f.str(`SELECT source || '|' || (SELECT COUNT(*) FROM definition_moves WHERE uid = jobs.uid) FROM jobs WHERE uid = ?`, uid); got != "git|1" {
-		t.Errorf("a job whose file changed after its mark: %s, want held (Git, marked)", got)
-	}
-	if w := f.problems("warning"); !strings.Contains(w, "held as it is, neither kept in the app nor deleted: its file changed after it was marked") {
-		t.Errorf("the repository's problems do not say it is held:\n%s", w)
-	}
-	// Held across syncs, not deleted.
-	grBackdate(t, f.svc.db)
-	f.syncOK()
-	if got := f.str(`SELECT COUNT(*) FROM jobs WHERE uid = ?`, uid); got != "1" {
-		t.Fatalf("the held job was deleted")
-	}
-	// Marked again (judged on what its file said last): kept in the app.
-	f.markReturn("job", uid)
+	f.remove("jobs/load.yaml", "jobs/inline.yaml")
 	grBackdate(t, f.svc.db)
 	f.syncOK()
 	if got := f.str(`SELECT source || '|' || COALESCE(timeout_seconds, 0) FROM jobs WHERE uid = ?`, uid); got != "cronomicon|600" {
-		t.Errorf("after the mark is set again: %s", got)
+		t.Errorf("a job whose file changed after its mark: %s, want kept in the app as its file said last", got)
+	}
+	if w := f.problems("warning"); !strings.Contains(w, "kept in the app (its file is removed, and it was marked to be kept), with something to check: "+
+		"its file, or its script's run type, changed after it was marked") {
+		t.Errorf("the repository's problems do not say what was not judged:\n%s", w)
+	}
+	if got := f.str(`SELECT COUNT(*) FROM change_log WHERE action = 'Returned to the app' AND target = 'load' AND details LIKE '%To check: its file%'`); got != "1" {
+		t.Errorf("the change log's record does not say what was not judged: %s rows", got)
+	}
+	if got := f.str(`SELECT outcome FROM activity WHERE action = 'returned to the app' AND job_uid = ?`, uid); got != "warning" {
+		t.Errorf("the activity row's outcome = %s, want warning", got)
+	}
+	// The job with no form in the app is held: still Git, marked, not deleted.
+	if got := f.str(`SELECT source || '|' || (SELECT COUNT(*) FROM definition_moves WHERE uid = jobs.uid) FROM jobs WHERE uid = ?`, inline); got != "git|1" {
+		t.Errorf("a job whose file came to give its own body: %s, want held", got)
+	}
+	if w := f.problems("warning"); !strings.Contains(w, "held as it is, neither kept in the app nor deleted, because the app has no form for it") {
+		t.Errorf("the repository's problems do not say the job is held:\n%s", w)
+	}
+	grBackdate(t, f.svc.db)
+	f.syncOK()
+	if got := f.str(`SELECT COUNT(*) FROM jobs WHERE uid = ?`, inline); got != "1" {
+		t.Fatalf("the held job was deleted")
+	}
+}
+
+// Tags are not what the editor judges: one changed after the mark is not a
+// change of the definition (the review of HO3, finding 2). A script whose run
+// type changes in the commit that removes the job's file, and a schedule the
+// job names removed in the same commit, are things to check (findings 3, 4).
+func TestHO3_WhatTheMarkWasJudgedOn(t *testing.T) {
+	f := newHO2Fixture(t)
+	f.commit(map[string]string{
+		"schedules/night.yaml": "apiVersion: cronomicon.io/v1\nkind: Schedule\nmetadata:\n  name: night\nspec:\n  cron: \"0 2 * * *\"\n",
+		"jobs/tagged.yaml":     ho3JobFile("tagged", ""),
+		"scripts/other.yaml":   strings.Replace(rtPlay, "name: play", "name: other", 1),
+		"jobs/typed.yaml":      strings.Replace(ho3JobFile("typed", ""), "script_ref: play", "script_ref: other", 1),
+		"jobs/timed.yaml":      ho3JobFile("timed", "  scheduleRefs: [night]\n"),
+	})
+	f.syncOK()
+	uidOf := func(name string) string { return f.str(`SELECT uid FROM jobs WHERE name = ?`, name) }
+	for _, n := range []string{"tagged", "typed", "timed"} {
+		f.markReturn("job", uidOf(n))
+	}
+	f.exec(`UPDATE jobs SET tags = '["changed-after"]' WHERE name = 'tagged'`)
+	f.commit(map[string]string{"scripts/other.yaml": strings.Replace(strings.Replace(rtPlay, "name: play", "name: other", 1), "run_type: ansible", "run_type: bash", 1)})
+	f.remove("jobs/tagged.yaml", "jobs/typed.yaml", "jobs/timed.yaml", "schedules/night.yaml")
+	grBackdate(t, f.svc.db)
+	f.syncOK()
+	if got := f.str(`SELECT group_concat(name || '=' || source, ',') FROM (SELECT name, source FROM jobs WHERE name IN ('tagged', 'typed', 'timed') ORDER BY name)`); got != "tagged=cronomicon,timed=cronomicon,typed=cronomicon" {
+		t.Errorf("the three jobs: %s, want each kept in the app", got)
+	}
+	w := f.problems("warning")
+	notes := func(name string) string {
+		var out []string
+		for _, l := range strings.Split(w, "\n") {
+			if strings.Contains(l, "with something to check") && strings.Contains(l, "(job "+name+")") {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+	if n := notes("tagged"); n != "" {
+		t.Errorf("a tag changed after the mark was taken for a change of the job:\n%s", n)
+	}
+	if n := notes("typed"); !strings.Contains(n, "its script's run type, changed after it was marked") {
+		t.Errorf("a script whose run type changed in the same commit is not named:\n%s", w)
+	}
+	if n := notes("timed"); !strings.Contains(n, "the schedule it names (night) is removed from the repository by the same commit") {
+		t.Errorf("a schedule removed in the same commit is not named:\n%s", w)
+	}
+}
+
+// The review of HO3, finding 1: a return planned for a kind whose prune is
+// off this sync does not happen, so a file that says onSource: cronomicon of
+// the definition is refused with the reason and keeps what it said before,
+// rather than being written with a reaction that watches nothing.
+func TestHO3_AReturnThatWaitsLeavesNoReactionWatchingNothing(t *testing.T) {
+	f := newHO2Fixture(t)
+	reaction := func(source string) string {
+		r := "  reactions:\n    - name: after-load\n      onKind: job\n      onName: load\n      onOutcome: success\n"
+		if source != "" {
+			r += "      onSource: " + source + "\n"
+		}
+		return r
+	}
+	f.commit(map[string]string{"jobs/load.yaml": ho3JobFile("load", ""), "jobs/after.yaml": ho3JobFile("after", reaction(""))})
+	f.syncOK()
+	uid := f.str(`SELECT uid FROM jobs WHERE name = 'load'`)
+	f.markReturn("job", uid)
+	f.remove("jobs/load.yaml")
+	f.commit(map[string]string{
+		"jobs/after.yaml": ho3JobFile("after", reaction("cronomicon")),
+		"jobs/bad.yaml":   strings.Replace(ho3JobFile("bad", ""), "script_ref: play", "script_ref: nothing", 1),
+	})
+	grBackdate(t, f.svc.db)
+	if res := f.sync(); res.Status == "success" {
+		t.Fatalf("the sync with a refused file = %s", res.Status)
+	}
+	if got := f.str(`SELECT j.source || '|' || r.on_source || '|' || COALESCE(r.on_uid, '-') FROM jobs j, reactions r
+	                  WHERE j.uid = ? AND r.name = 'after-load'`, uid); got != "git|git|"+uid {
+		t.Errorf("the job and the reaction to it while another file is refused: %s, want both as they were", got)
+	}
+	if e := f.problems("error"); !strings.Contains(e, "this sync keeps no job in the app") {
+		t.Errorf("the repository's problems do not say why the reacting file waits:\n%s", e)
+	}
+	// The refused file mended: the job kept in the app, the reaction to it.
+	f.commit(map[string]string{"jobs/bad.yaml": ho3JobFile("bad", "")})
+	grBackdate(t, f.svc.db)
+	f.syncOK()
+	if got := f.str(`SELECT j.source || '|' || r.on_source || '|' || COALESCE(r.on_uid, '-') FROM jobs j, reactions r
+	                  WHERE j.uid = ? AND r.name = 'after-load'`, uid); got != "cronomicon|cronomicon|"+uid {
+		t.Errorf("once mended: %s", got)
 	}
 }
 
@@ -348,5 +458,50 @@ func TestHO3_ThereAndBackAgain(t *testing.T) {
 	}
 	if got := f.str(`SELECT group_concat(action, ',') FROM (SELECT action FROM definition_revisions WHERE uid = 'u-trip' ORDER BY revision_no)`); got != "created,handed_over,returned,handed_over" {
 		t.Errorf("its revisions: %s", got)
+	}
+}
+
+// The review of HO3, finding 6: a richly written file, synced, marked, synced
+// again unchanged, and removed is kept in the app with nothing to check: what
+// sync stores gives the same digest every time, and the revision carries what
+// the file said.
+func TestHO3_ARichFileIsKeptWithNothingToCheck(t *testing.T) {
+	f := newHO2Fixture(t)
+	f.commit(map[string]string{"jobs/rich.yaml": ho3JobFile("rich",
+		"  env:\n    A: \"1\"\n    B: two\n  timeout_seconds: 300\n  retries: 2\n  backoff_seconds: 30\n  continue_on_error: true\n"+
+			"  requestable: true\n  concurrency_policy: Forbid\n  concurrency_key: k1\n  prompt_enforcement: block\n"+
+			"  prompts:\n    - name: TARGET\n      label: Target\n      required: true\n      options: [a, b]\n"+
+			"  requires: [vault]\n  env_passthrough: [HOME_DIR]\n  ssh_user: deploy\n  warn_after_seconds: 60\n  must_finish_by: \"06:30\"\n"+
+			"  forbidCalendars: [holidays]\n"+
+			"  schedules:\n    - name: morning\n      cron: \"0 6 * * *\"\n      env:\n        C: \"3\"\n      skipCalendars: [month-end]\n")})
+	f.syncOK()
+	uid := f.str(`SELECT uid FROM jobs WHERE name = 'rich'`)
+	f.markReturn("job", uid)
+	grBackdate(t, f.svc.db)
+	f.syncOK() // unchanged: the digest it was judged on must still hold
+	f.remove("jobs/rich.yaml")
+	grBackdate(t, f.svc.db)
+	f.syncOK()
+	if got := f.str(`SELECT source FROM jobs WHERE uid = ?`, uid); got != "cronomicon" {
+		t.Fatalf("the rich job: %s, want kept in the app", got)
+	}
+	if w := f.problems("warning"); strings.Contains(w, "something to check") {
+		t.Errorf("an unchanged file is said to have something to check:\n%s", w)
+	}
+	var snap map[string]any
+	if err := json.Unmarshal([]byte(f.str(`SELECT snapshot_json FROM definition_revisions WHERE uid = ? AND action = 'returned'`, uid)), &snap); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{"timeoutSeconds": 300.0, "retries": 2.0, "concurrencyPolicy": "Forbid", "promptEnforcement": "block",
+		"sshUser": "deploy", "mustFinishBy": "06:30", "requestable": true, "continueOnError": true} {
+		if snap[k] != want {
+			t.Errorf("the returned revision's %s = %v, want %v", k, snap[k], want)
+		}
+	}
+	if env, _ := snap["env"].(map[string]any); env["B"] != "two" {
+		t.Errorf("the returned revision's env: %v", snap["env"])
+	}
+	if p, _ := snap["prompts"].([]any); len(p) != 1 {
+		t.Errorf("the returned revision's prompts: %v", snap["prompts"])
 	}
 }

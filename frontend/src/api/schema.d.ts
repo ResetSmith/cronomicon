@@ -1001,11 +1001,12 @@ export interface paths {
          *     nothing is written; 422 `cannot_keep_in_app` with the editor's reason
          *     when it would not (a job that holds its own body with no script, a
          *     value the editor refuses), and 403 when the editor's own permission
-         *     question refuses the caller. What was judged is kept with the mark:
-         *     the sync keeps the definition in the app only while its file still
-         *     says it, and otherwise holds it as it is, neither kept nor deleted,
-         *     until it is marked again. 409 `built_in_app` for a definition built in
-         *     the app; 422 `no_repository` for one of the built-in agency.
+         *     question refuses the caller. What was judged is kept with the mark: a
+         *     file changed after it is kept in the app all the same, and the sync
+         *     says, in the repository's problems and the change log, that the
+         *     editor was not asked about what it says now. 409 `built_in_app` for a
+         *     definition built in the app; 422 `no_repository` for one of the
+         *     built-in agency.
          *
          *     422 `validation_failed` for another direction.
          */

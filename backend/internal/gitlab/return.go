@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
@@ -27,12 +28,18 @@ import (
 // save does, records the definition as its editor's input as its revision
 // `returned`, and spends the mark. Nothing is deleted.
 //
-// The sync keeps it only while its row still gives the digest the mark was
-// judged on: a file changed after the mark may say what the editor refuses.
-// Otherwise the definition is HELD: neither kept in the app nor deleted (its
-// row is counted as seen by this sync, so the prune passes it), and the
-// repository's problems say why, until the mark is set again (judged anew) or
-// withdrawn (and the next sync deletes it, as for any file removed).
+// The file can change after the mark, and say what the editor would refuse.
+// The definition is kept in the app all the same (the owner, 2026-12-13:
+// "move anyways with a warning"), and what was not judged is said: when its
+// row no longer gives the digest the mark was judged on (its file or its
+// script's run type changed), or the commit that removes its file removes
+// the script or a schedule it names, the repository's problems carry a
+// warning and the change log's record of the return says it too, so that its
+// people open it in the editor. Only a definition the app has no form for at
+// all is HELD: a job whose file came to give its own body with no script, or
+// one that cannot be read. It is neither kept nor deleted (its row is counted
+// as seen by this sync, so the prune passes it), and the repository's
+// problems say why, until its file is put back or the mark withdrawn.
 //
 // The return happens where the prune would delete the row, and only where
 // that prune runs: when its kind of file parsed and resolved cleanly
@@ -78,6 +85,9 @@ func (s *Service) returnMarks(ctx context.Context, q RenderQuerier) (returnMarks
 type returnPlan struct {
 	going map[string]map[string]string // kind → name → uid
 	held  map[string]map[string]heldReturn
+	// notes: what was not judged of a definition kept in the app, said in
+	// the repository's problems and the change log (kind → name → sentences).
+	notes map[string]map[string][]string
 }
 
 type heldReturn struct{ uid, why string }
@@ -93,42 +103,88 @@ func (p returnPlan) isGoing(kind, name string) bool {
 // read is every name of each kind this sync read a file for (a refused file
 // included: a refused file is not a file removed); parsed is whether that
 // kind's files were all read, without which nothing of the kind is judged.
-func (s *Service) planReturns(ctx context.Context, marks returnMarks, read map[string]map[string]bool, parsed map[string]bool) returnPlan {
+//
+// What the mark was judged on is asked as it will be after this sync, from
+// this sync's files where it depends on them: the run type of a job's script
+// (scriptType: the script as this sync's files say it, or absent when the
+// commit removes it), and each schedule a job or a workflow names (schedule:
+// whether one of that name answers after this sync). What differs is a note
+// (the review of HO3, findings 3 and 4).
+func (s *Service) planReturns(ctx context.Context, marks returnMarks, read map[string]map[string]bool, parsed map[string]bool,
+	scriptType func(name string) (string, bool), schedule func(name string) bool) returnPlan {
 	p := returnPlan{
 		going: map[string]map[string]string{"job": {}, "workflow": {}, "schedule": {}},
 		held:  map[string]map[string]heldReturn{"job": {}, "workflow": {}, "schedule": {}},
+		notes: map[string]map[string][]string{"job": {}, "workflow": {}, "schedule": {}},
 	}
-	for kind, byName := range marks {
+	// Schedules first: a job or a workflow kept in the app may name one.
+	for _, kind := range []string{"schedule", "workflow", "job"} {
 		if !parsed[kind] {
 			continue
 		}
-		for name, m := range byName {
+		for name, m := range marks[kind] {
 			if read[kind][name] {
 				continue // its file is there: nothing changes while it is
 			}
-			in, why, err := ComposeInputOf(ctx, s.db, kind, m.uid)
-			var digest string
-			if err == nil && why == "" {
-				digest, err = ComposeInputDigest(in)
+			held, notes := s.judgeReturn(ctx, kind, m, scriptType, func(ref string) bool {
+				return schedule(ref) || p.isGoing("schedule", ref)
+			})
+			if held != "" {
+				p.held[kind][name] = heldReturn{m.uid, held}
+				continue
 			}
-			switch {
-			case err != nil:
-				p.held[kind][name] = heldReturn{m.uid, "it could not be read to compare with what its mark was judged on (" + err.Error() + ")"}
-			case why != "":
-				p.held[kind][name] = heldReturn{m.uid, why}
-			case m.digest == "" || digest != m.digest:
-				p.held[kind][name] = heldReturn{m.uid, "its file changed after it was marked, and the app's editor has not been asked about what it said last"}
-			default:
-				p.going[kind][name] = m.uid
+			p.going[kind][name] = m.uid
+			if len(notes) > 0 {
+				p.notes[kind][name] = notes
 			}
 		}
 	}
 	return p
 }
 
+// judgeReturn is why a marked definition whose file is gone cannot be kept in
+// the app at this sync (held), or what of it was not judged (notes).
+func (s *Service) judgeReturn(ctx context.Context, kind string, m returnMark,
+	scriptType func(string) (string, bool), schedule func(string) bool) (held string, notes []string) {
+	in, why, err := ComposeInputOf(ctx, s.db, kind, m.uid)
+	if err != nil {
+		return "it could not be read (" + err.Error() + ")", nil
+	}
+	if why != "" {
+		return why + " (its file changed after it was marked)", nil
+	}
+	var runType string
+	if kind == "job" {
+		ref, _ := in["scriptRef"].(string)
+		rt, ok := scriptType(ref)
+		if ok {
+			runType = rt
+		} else {
+			notes = append(notes, fmt.Sprintf("the script it names (%s) is removed from the repository by the same commit: "+
+				"it does not run until the script is back or it is given another in the editor", ref))
+		}
+	}
+	if refs, _ := in["scheduleRefs"].([]string); len(refs) > 0 {
+		for _, ref := range refs {
+			if !schedule(ref) {
+				notes = append(notes, fmt.Sprintf("the schedule it names (%s) is removed from the repository by the same commit, "+
+					"and the agency builds none of that name in the app: its entry keeps the last timing; choose a schedule in the editor", ref))
+			}
+		}
+	}
+	if digest, derr := ReturnDigest(in, runType); derr != nil || m.digest == "" || digest != m.digest {
+		notes = append(notes, "its file, or its script's run type, changed after it was marked, so the app's editor was not asked "+
+			"about what it says now: open it in the editor and save it to see whether the editor accepts it")
+	}
+	return "", notes
+}
+
 // returnedDef is one definition a sync kept in the app, for the record
 // written once the sync has committed.
-type returnedDef struct{ kind, name, uid, path string }
+type returnedDef struct {
+	kind, name, uid, path string
+	notes                 []string // what was not judged (returnPlan.notes)
+}
 
 // returnDef keeps a marked definition managed in Git in the app, in the
 // sync's transaction, before the prune. It returns nil when the row is no
@@ -270,11 +326,22 @@ func (s *Service) holdReturns(ctx context.Context, tx *sql.Tx, p returnPlan, now
 				return fmt.Errorf("hold the %s %s: %w", kind, name, err)
 			}
 			s.logWarn("git sync: its file is removed and it is marked to be kept in the app, but it is held as it is, neither kept "+
-				"in the app nor deleted: "+h.why+"; mark it again to have the app judge it as its file said last, or withdraw "+
-				"the mark to let the next sync delete it", kind, name)
+				"in the app nor deleted, because the app has no form for it: "+h.why+"; put its file back (and change what it "+
+				"says), or withdraw the mark to let the next sync delete it", kind, name)
 		}
 	}
 	return nil
+}
+
+// warnReturnNotes says, in the repository's problems, what was not judged of
+// each definition this sync kept in the app.
+func (s *Service) warnReturnNotes(returned []returnedDef) {
+	for _, r := range returned {
+		for _, n := range r.notes {
+			s.logWarn("git sync: kept in the app (its file is removed, and it was marked to be kept), with something to "+
+				"check: "+n, r.kind, r.name)
+		}
+	}
 }
 
 // warnReturnState says what the files of this repository still state of a
@@ -311,9 +378,14 @@ func (s *Service) recordReturns(ctx context.Context, returned []returnedDef, sha
 		detail := fmt.Sprintf("Kept in the app: its file %s was removed from the repository %s (commit %.12s), and it was marked to be kept. "+
 			"It is built in the app from now; its identity, history, tags, notes and bindings are kept, and its last file is its latest revision.",
 			r.path, repoPath, sha)
+		outcome := "success"
+		if len(r.notes) > 0 {
+			detail += " To check: " + strings.Join(r.notes, "; ") + "."
+			outcome = "warning"
+		}
 		_ = auditlog.WriteChangeLog(ctx, s.db, s.agency(), "git-sync", category[r.kind], "Returned to the app", r.name, detail)
 		p := auditlog.ActivityParams{
-			Kind: "config", Outcome: "success", Actor: "git-sync", Category: category[r.kind], Action: "returned to the app",
+			Kind: "config", Outcome: outcome, Actor: "git-sync", Category: category[r.kind], Action: "returned to the app",
 			Target: r.name, Summary: fmt.Sprintf("The %s %s is built in the app from now (its file %s was removed)", r.kind, r.name, r.path),
 			CommitSha: sha, Repository: repoPath, AgencyID: s.agency(),
 		}
