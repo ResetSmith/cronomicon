@@ -624,3 +624,32 @@ func TestHO4_AHandedOverJobStillWatchesAJobBuiltInTheApp(t *testing.T) {
 		t.Errorf("the handed-over job and its reaction: %s, want the job the repository's, watching the app's job", got)
 	}
 }
+
+// The review of HO4: a job's reaction that states no source of a workflow
+// new in the same sync (written after the jobs) is the repository's, pointed
+// at by the upstream pass; and a sync of the same files again leaves every
+// reaction row as it was (nothing flips between git and cronomicon).
+func TestHO4_AnOmittedSourceOfADefinitionNewInTheSameSyncAndAgain(t *testing.T) {
+	f := newHO2Fixture(t)
+	f.appJob("u-app", "app-job")
+	f.commit(map[string]string{
+		"jobs/a.yaml": ho3JobFile("a", "  reactions:\n    - name: after-flow\n      onKind: workflow\n      onName: flow\n      onOutcome: any\n"+
+			"    - name: after-app\n      onKind: job\n      onName: app-job\n      onOutcome: any\n"),
+		"workflows/flow.yaml": "apiVersion: cronomicon.io/v1\nkind: Workflow\nmetadata:\n  name: flow\nspec:\n  steps:\n    - type: job\n      name: a\n",
+	})
+	f.syncOK()
+	flow := f.str(`SELECT uid FROM workflows WHERE name = 'flow'`)
+	rows := func() string {
+		return f.str(`SELECT group_concat(name || '=' || on_source || '|' || on_source_stated || '|' || COALESCE(on_uid, '-'), ',')
+		                FROM (SELECT * FROM reactions ORDER BY name)`)
+	}
+	want := "after-app=cronomicon|0|u-app,after-flow=git|0|" + flow
+	if got := rows(); got != want {
+		t.Errorf("the reactions: %s, want %s", got, want)
+	}
+	grBackdate(t, f.svc.db)
+	f.syncOK()
+	if got := rows(); got != want {
+		t.Errorf("the reactions after an unchanged sync: %s, want %s", got, want)
+	}
+}

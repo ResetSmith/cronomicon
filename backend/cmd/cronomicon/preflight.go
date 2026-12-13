@@ -244,10 +244,16 @@ func logAcceptsReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
 		return
 	}
 	defer func() {
-		_, _ = pool.ExecContext(ctx, `
+		if _, err := pool.ExecContext(ctx, `
 			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
 			VALUES (?, 'logged', 'upgrade', datetime('now'))
-			ON CONFLICT(key) DO NOTHING`, acceptsReportMarker)
+			ON CONFLICT(key) DO NOTHING`, acceptsReportMarker); err != nil {
+			// The next start would read again, from what 2.6.1's own syncs
+			// stored, which the report's patterns do not describe: disregard
+			// what it logs then.
+			logger.Warn("upgrade report (2.6.1) was logged but not marked as logged: if it is logged again at a later start, "+
+				"disregard that one", "error", err)
+		}
 	}()
 	rep, err := preflight.Build261(ctx, pool)
 	if err != nil {
@@ -256,7 +262,7 @@ func logAcceptsReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
 		return
 	}
 	for _, f := range rep.Files {
-		state := "starts to sync"
+		state := "starts to sync, unless something its last sync did not reach refuses it"
 		if len(f.Refused) > 0 {
 			state = "still refused for: " + strings.Join(f.Refused, "; ")
 		}

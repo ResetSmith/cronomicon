@@ -58,6 +58,10 @@ func TestThe261SectionListsTheRefusedFilesItAccepts(t *testing.T) {
 		problem("jobs/nobody.yaml", "job", `spec.reactions[after].onName: no such job "ghost" (source git)`),
 		// A name the app holds: never turned pruning off, and still refused.
 		problem("workflows/held.yaml", "workflow", `the workflow name "app-flow" is held by a workflow built in the app, so this file was not synced. Change the name`),
+		// A reaction to a workflow in the recycle bin, which holds its name:
+		// accepted, as sync accepts it (the review of HO4, finding 2).
+		`INSERT INTO workflows (uid, name, source, steps, enabled, created_at, owner_agency, deleted_at) VALUES ('w-b', 'binned-flow', 'cronomicon', '[]', 1, 't', 'ag-fin', 't')`,
+		problem("workflows/reacts-binned.yaml", "workflow", `spec.reactions[after].onName: no such workflow "binned-flow" (source git)`),
 	} {
 		if _, err := pool.Exec(q); err != nil {
 			t.Fatalf("%v\n%s", err, q)
@@ -72,7 +76,7 @@ func TestThe261SectionListsTheRefusedFilesItAccepts(t *testing.T) {
 		got[f.Path] = f
 	}
 	for path, starts := range map[string]bool{
-		"jobs/uses-night.yaml": true, "workflows/flow.yaml": true, "jobs/two.yaml": false,
+		"jobs/uses-night.yaml": true, "workflows/flow.yaml": true, "jobs/two.yaml": false, "workflows/reacts-binned.yaml": true,
 		"schedules/weekly.yaml": true, "jobs/uses-weekly.yaml": true, "jobs/reacts.yaml": true,
 	} {
 		f, ok := got[path]
@@ -99,9 +103,50 @@ func TestThe261SectionListsTheRefusedFilesItAccepts(t *testing.T) {
 	}
 	b.Reset()
 	rep.Write(&b)
-	for _, want := range []string{"jobs/reacts.yaml", "→ starts to sync", "→ still refused, for:", `script_ref "gone"`, "Pruning comes back on"} {
+	for _, want := range []string{"jobs/reacts.yaml", "→ starts to sync, unless something its last sync did not reach refuses it",
+		"→ still refused, for:", `script_ref "gone"`, "Pruning comes back on"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the section does not say %q:\n%s", want, b.String())
+		}
+	}
+}
+
+// The review of HO4, finding 1: a job confined to another agency's scope is
+// refused without turning the jobs' pruning off, so beside it the jobs'
+// pruning still comes back on when the other refusals are accepted.
+func TestThe261SectionCountsOnlyWhatTurnedPruningOff(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "pf261b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.MigrateTo(pool, 1910); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('repo-fin', 'ag-fin', 'https://git.example/fin.git', 'main')`,
+		`INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency, created_at) VALUES ('s-n', 'night', 'cronomicon', '0 2 * * *', 'h', 'ag-fin', 't')`,
+		`INSERT INTO git_sync_problems (repo_id, path, kind, severity, message, first_seen, last_seen, pass) VALUES
+		 ('repo-fin', 'jobs/uses-night.yaml', 'job', 'error', 'spec.scheduleRefs: scheduleRef "night" does not resolve to any schedules/*.yaml', 't', 't', 'p'),
+		 ('repo-fin', 'jobs/confined.yaml', 'job', 'error', 'spec.scope: the scope "tax-hosts" is not one of this repository''s agency''s scopes: a job in an agency''s repository must name a scope its agency owns; this job was not synced', 't', 't', 'p'),
+		 ('repo-fin', 'jobs/twice.yaml', 'job', 'error', 'metadata.name: the job "x" is defined in more than one file of this repository (also in jobs/x.yaml): one of them is used and the others are ignored; give each its own name', 't', 't', 'p'),
+		 ('global', 'jobs/leftover.yaml', 'job', 'error', 'spec.scheduleRefs: scheduleRef "night" does not resolve to any schedules/*.yaml', 't', 't', 'p')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	rep, err := Build261(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rep.PruneBack, ",") != "FIN: https://git.example/fin.git: job" {
+		t.Errorf("pruning back on: %v, want the jobs'", rep.PruneBack)
+	}
+	for _, f := range rep.Files {
+		if f.Path == "jobs/leftover.yaml" {
+			t.Errorf("the built-in agency's leftover repository, which never syncs, is listed")
 		}
 	}
 }

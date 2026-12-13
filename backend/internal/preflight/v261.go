@@ -46,8 +46,16 @@ var (
 	msgScheduleRef = regexp.MustCompile(`scheduleRef ("(?:[^"\\]|\\.)*") (?:does not resolve to any schedules/\*\.yaml|names a schedule file that was not synced)`)
 	msgNoCron      = "a Schedule must define spec.cron"
 	msgNoSuch      = regexp.MustCompile(`spec\.reactions\[[^\]]*\]\.onName: no such (job|workflow) ("(?:[^"\\]|\\.)*") \(source git\)`)
-	// A held name never turned a repository's pruning off (2.6.0 DS-3).
-	msgHeldName = "built in the app, so this file was not synced"
+	// Refusals that never turned a repository's pruning off, on 2.6.0 or
+	// since: a name the app holds (2.6.0 DS-3), a job confined to another
+	// agency's scope or to none (GR-14, taken out after the prune's flag is
+	// settled), and a name two files define (present defect 19). The review of
+	// HO4, finding 1.
+	notPruneBlocking = []string{
+		"built in the app, so this file was not synced",
+		"this job was not synced",
+		"is defined in more than one file of this repository",
+	}
 )
 
 // FileStart261 is one file of a repository that 2.6.1 newly accepts in part
@@ -79,7 +87,7 @@ func Build261(ctx context.Context, pool *sql.DB) (Report261, error) {
 		  FROM git_sync_problems p
 		  JOIN git_repos g ON g.id = p.repo_id
 		  LEFT JOIN agencies a ON a.id = g.agency_id
-		 WHERE p.severity = 'error'
+		 WHERE p.severity = 'error' AND p.repo_id <> 'global'
 		 ORDER BY p.repo_id, p.path, p.message`)
 	if err != nil {
 		return rep, fmt.Errorf("read the repositories' problems: %w", err)
@@ -112,11 +120,19 @@ func Build261(ctx context.Context, pool *sql.DB) (Report261, error) {
 		}
 	}
 
+	// inApp: the agency builds one of that name in the app. A schedule in the
+	// recycle bin answers no scheduleRef (appSchedule); a job or workflow in it
+	// holds its name, and a reaction to it is accepted as sync accepts it (the
+	// review of HO4, finding 2).
 	inApp := func(table, agency, name string) (bool, error) {
+		binned := ""
+		if table == "schedules" {
+			binned = " AND deleted_at IS NULL"
+		}
 		var one int
 		//nolint:gosec // the table is one of three literals
 		err := pool.QueryRowContext(ctx, `SELECT 1 FROM `+table+`
-			 WHERE source = 'cronomicon' AND name = ? AND deleted_at IS NULL
+			 WHERE source = 'cronomicon' AND name = ?`+binned+`
 			   AND COALESCE(NULLIF(owner_agency, ''), 'global') = ? LIMIT 1`, name, agency).Scan(&one)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -177,7 +193,13 @@ func Build261(ctx context.Context, pool *sql.DB) (Report261, error) {
 		if err != nil {
 			return rep, err
 		}
-		if r.kind != "" && !strings.Contains(r.message, msgHeldName) {
+		blocks := true
+		for _, m := range notPruneBlocking {
+			if strings.Contains(r.message, m) {
+				blocks = false
+			}
+		}
+		if r.kind != "" && blocks {
 			if kindSeen[r.repo] == nil {
 				kindSeen[r.repo], kindBlocked[r.repo] = map[string]bool{}, map[string]bool{}
 			}
@@ -239,8 +261,9 @@ func (r Report261) Write(w io.Writer) {
 	p("app, a schedule that fires by interval or once (no cron), and a reaction that states no onSource of a")
 	p("definition only the app holds. Each file below starts to sync at the first sync after the upgrade when")
 	p("nothing else refuses it: its definition appears and its schedules begin to fire. This is read from what")
-	p("each repository's last sync stored, not from the files, so it may list a file that stays refused (a")
-	p("schedule with neither a cron nor an interval; a reaction that says onSource: git).")
+	p("each repository's last sync stored, not from the files, so it may list a file that stays refused: a")
+	p("schedule with neither a cron nor an interval, a reaction that says onSource: git, and a file with a")
+	p("fault its last sync did not reach (a sync stops at a file's first refusal).")
 	for _, f := range r.Files {
 		p("")
 		p("  %s: %s: %s", f.Agency, f.Repository, f.Path)
@@ -248,7 +271,7 @@ func (r Report261) Write(w io.Writer) {
 			p("    accepted: %s", a)
 		}
 		if len(f.Refused) == 0 {
-			p("    → starts to sync")
+			p("    → starts to sync, unless something its last sync did not reach refuses it")
 		} else {
 			p("    → still refused, for:")
 			for _, m := range f.Refused {
@@ -258,8 +281,9 @@ func (r Report261) Write(w io.Writer) {
 	}
 	if len(r.PruneBack) > 0 {
 		p("")
-		p("Pruning comes back on for these kinds of file (every file of the kind that a sync refused is accepted")
-		p("above): a definition whose file was removed while it was off is deleted at that first sync.")
+		p("Pruning comes back on for these kinds of file, once the files above start to sync (every refusal of")
+		p("the kind that turned it off is accepted above): a definition whose file was removed while it was off")
+		p("is deleted at that sync.")
 		for _, k := range r.PruneBack {
 			p("    %s", k)
 		}

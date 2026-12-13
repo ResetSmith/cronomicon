@@ -87,3 +87,29 @@ func TestHO4_AReactionThatStatesNoSourceIsNotListedAsStatingIt(t *testing.T) {
 		t.Errorf("the handover's read: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The review of HO4, finding 4: two agencies may each build a job of the
+// name in the app. A reaction that states no source is pointed at its owner
+// agency's, not left with no identity because the name is held twice.
+func TestHO4_AnOmittedOnSourceFindsItsOwnAgencysJobOfASharedName(t *testing.T) {
+	h, pool := gateServer(t)
+	agenciesGetTheirOwnRepository(t, pool)
+	mustExec(t, pool)(`INSERT INTO jobs (uid, name, source, run_type, command, scope, enabled, created_at, owner_agency)
+	      VALUES ('j-owner', 'fin-owner', 'cronomicon', 'bash', 'true', 'fin-hosts', 1, 't', 'ag:FIN'),
+	             ('j-fin-load', 'load', 'cronomicon', 'bash', 'true', 'fin-hosts', 1, 't', 'ag:FIN'),
+	             ('j-tax-load', 'load', 'cronomicon', 'bash', 'true', 'tax-hosts', 1, 't', 'ag:TAX')`)
+	for _, src := range []string{"", `, "onSource": "cronomicon"`} {
+		rec := gateReq(t, h, http.MethodPut, "/api/v1/reactions/job/fin-owner", gFinAdmin,
+			`{"reactions": [{"name": "after", "onKind": "job", "onName": "load", "onOutcome": "success"`+src+`}]}`)
+		if rec.Code/100 != 2 {
+			t.Fatalf("the reaction (%q) = %d %s", src, rec.Code, rec.Body)
+		}
+		var got string
+		if err := pool.QueryRow(`SELECT COALESCE(on_uid, '-') FROM reactions WHERE owner_uid = 'j-owner'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != "j-fin-load" {
+			t.Errorf("the reaction (%q) watches %s, want FIN's load", src, got)
+		}
+	}
+}
