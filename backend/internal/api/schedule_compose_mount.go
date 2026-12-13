@@ -209,6 +209,10 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", cerr)
 		return
 	}
+	if composeDryRun(r.Context()) {
+		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
+		return
+	}
 
 	if isCreate {
 		// A name is one schedule per agency, built in the app or a file of the

@@ -17,22 +17,24 @@ import (
 // one of the three lists with its reason (as TestEveryWriteRouteIsClassified
 // fails on an unclassified route).
 //
-// "Carried" says what carries it: the takeover (handover.go, takeOver), or the
-// upsert that follows it, which rewrites a definition's own rows by its uid.
-// TestHO2_AJobHandedOverStaysItself checks each of them on a real handover.
+// "Carried" says what carries it in each direction: the takeover
+// (handover.go, takeOver), or the upsert that follows it, which rewrites a
+// definition's own rows by its uid; and the return (return.go, returnDef).
+// TestHO2_AJobHandedOverStaysItself and TestHO3_AJobKeptInTheAppStaysItself
+// check each of them on a real move.
 
 var sourceCopiesCarried = map[string]string{
-	"jobs.source":                       "the row itself: the takeover sets it",
-	"workflows.source":                  "the row itself: the takeover sets it",
-	"schedules.source":                  "the row itself: the takeover sets it",
-	"reactions.on_source":               "the takeover rewrites the reactions that watch it (on_uid)",
-	"reactions.owner_source":            "its own reactions are the file's from the handover: the upsert replaces them by its uid",
-	"definition_schedules.owner_source": "its own entries are the file's from the handover: the upsert replaces them by its uid",
-	"paused_jobs.source":                "the takeover; sync's sweep deletes a 'git' pause whose uid is not a Git definition",
-	"reference_bindings.owner_source":   "the takeover (the usage count joins on it)",
-	"pending_runs.source":               "the takeover, with JobSource in params_json, which promotion stamps on the run",
-	"entity_codes.source":               "the takeover, with its repository",
-	"retired_runner_pins.job_source":    "written and cleared by sync for a Git job only: a job built in the app has none to carry",
+	"jobs.source":                       "the row itself: the takeover and the return set it",
+	"workflows.source":                  "the row itself: the takeover and the return set it",
+	"schedules.source":                  "the row itself: the takeover and the return set it",
+	"reactions.on_source":               "the takeover and the return rewrite the reactions that watch it (on_uid, and by name with none)",
+	"reactions.owner_source":            "its own reactions: the file's from a handover (the upsert replaces them by its uid); the app's from a return, which rewrites them",
+	"definition_schedules.owner_source": "its own entries: the file's from a handover (the upsert replaces them by its uid); the app's from a return, which rewrites them",
+	"paused_jobs.source":                "the takeover and the return; sync's sweep deletes a 'git' pause whose uid is not a Git definition",
+	"reference_bindings.owner_source":   "the takeover and the return (the usage count joins on it)",
+	"pending_runs.source":               "the takeover and the return, with JobSource in params_json, which promotion stamps on the run",
+	"entity_codes.source":               "the takeover and the return, with its repository",
+	"retired_runner_pins.job_source":    "written and cleared by sync for a Git job only: a job built in the app has none to carry, and the return deletes the job's",
 }
 
 var sourceCopiesHistory = map[string]string{

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/auth"
+	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -22,14 +24,24 @@ import (
 // A definition changes owner and stays itself (2.6.1, HO; gitlab/handover.go).
 //
 //	GET    /api/v1/moves/{kind}/{uid}   the definition's mark, and what a handover of it means
-//	PUT    /api/v1/moves/{kind}/{uid}   mark it ({"direction": "handover"})
+//	PUT    /api/v1/moves/{kind}/{uid}   mark it ({"direction": "handover"} or {"direction": "return"})
 //	DELETE /api/v1/moves/{kind}/{uid}   withdraw the mark
 //
 // A MARK is the app's half of a move (HO-2): a composer's statement that a
 // definition built in the app is to be handed over to its agency's
-// repository. The repository's half is its file; the sync that finds the file
-// takes the row over and the mark is spent. A mark lasts until it is taken up
-// or withdrawn (question 285).
+// repository, or that one managed in Git is to be kept in the app when its
+// file is removed (the return, HO-9, question 288). The repository's half is
+// its file, added or removed; the sync that finds it makes the move and the
+// mark is spent. A mark lasts until it is taken up or withdrawn (question
+// 285).
+//
+// The return's mark is refused for a definition the app's editor would not
+// accept as its file says it (question 295): the editor's own checks are run
+// on the definition's input built from its row (gitlab.ComposeInputOf), as a
+// save of it unchanged, and write nothing (withComposeDryRun). What was judged
+// is kept with the mark (judged_digest); the sync keeps the definition in the
+// app only while its row still gives it, so a file changed after the mark
+// needs the mark set again.
 //
 // Who may mark and withdraw: whoever may delete the definition (question 291:
 // compose on its agency, as for its edit and its delete, through the same
@@ -187,6 +199,100 @@ func (s *Server) handoverRefusal(ctx context.Context, d *moveDef) (*moveRefusal,
 	return nil, nil
 }
 
+// returnJudgement is whether a definition may be marked to be kept in the app
+// when its file is removed (HO-9, question 295), and on what: nil and the
+// digest of what was judged, or why not. The editor's checks are asked as the
+// caller, of the definition as its file says it, saved unchanged.
+func (s *Server) returnJudgement(r *http.Request, d *moveDef) (*moveRefusal, string, error) {
+	switch {
+	case d.source != "git":
+		return &moveRefusal{http.StatusConflict, "built_in_app",
+			fmt.Sprintf("the %s %s is built in the app already", d.kind, d.name)}, "", nil
+	case d.agency == agencyid.Global:
+		return &moveRefusal{http.StatusUnprocessableEntity, "no_repository",
+			"the built-in agency's repository does not sync, so the removal of a file there is never seen: it runs nothing"}, "", nil
+	}
+	in, why, err := gitlab.ComposeInputOf(r.Context(), s.db, d.kind, d.uid)
+	if err != nil {
+		return nil, "", err
+	}
+	cannot := func(msg string) *moveRefusal {
+		return &moveRefusal{http.StatusUnprocessableEntity, "cannot_keep_in_app", fmt.Sprintf(
+			"the %s %s cannot be kept in the app as its file says it: %s. Change the file, sync it, and mark it again",
+			d.kind, d.name, strings.TrimSuffix(msg, "."))}
+	}
+	if why != "" {
+		return cannot(why), "", nil
+	}
+	digest, err := gitlab.ComposeInputDigest(in)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, "", err
+	}
+	id, _ := auth.IdentityFrom(r.Context())
+	cw := &captureWriter{header: http.Header{}}
+	dr := withComposeDryRun(withComposeAgency(r, d.agency))
+	switch d.kind {
+	case "job":
+		var ji jobComposeInput
+		if err := json.Unmarshal(raw, &ji); err != nil {
+			return nil, "", err
+		}
+		s.writeComposedJob(cw, dr, ji, id.Email, false, d.uid, d.agency)
+	case "workflow":
+		var wi workflowComposeInput
+		if err := json.Unmarshal(raw, &wi); err != nil {
+			return nil, "", err
+		}
+		s.writeComposedWorkflow(cw, dr, wi, id.Email, false, d.uid, repairInput{})
+	default:
+		var si scheduleInput
+		if err := json.Unmarshal(raw, &si); err != nil {
+			return nil, "", err
+		}
+		si.OwnerAgency = d.agency
+		s.writeComposedSchedule(cw, dr, si, id.Email, false)
+	}
+	switch {
+	case cw.status == http.StatusNoContent:
+		return nil, digest, nil
+	case cw.status >= 500 || cw.status == 0:
+		return nil, "", fmt.Errorf("the editor's checks of the %s %s answered %d: %s", d.kind, d.name, cw.status, cw.body.String())
+	}
+	var e httpx.Error
+	_ = json.Unmarshal(cw.body.Bytes(), &e)
+	refusal := cannot(e.Message)
+	if cw.status == http.StatusForbidden {
+		// The editor's permission question, not the definition's: it is
+		// answered as the editor answers it.
+		refusal = &moveRefusal{http.StatusForbidden, "forbidden", e.Message}
+	}
+	return refusal, "", nil
+}
+
+// captureWriter takes a composer's answer to a dry run.
+type captureWriter struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (c *captureWriter) Header() http.Header { return c.header }
+func (c *captureWriter) Write(b []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	return c.body.Write(b)
+}
+func (c *captureWriter) WriteHeader(status int) {
+	if c.status == 0 {
+		c.status = status
+	}
+}
+
 // moveMark is a definition's mark on the wire.
 type moveMark struct {
 	Direction string `json:"direction"`
@@ -224,6 +330,14 @@ type moveView struct {
 	AgencyID string        `json:"agencyId"`
 	Mark     *moveMark     `json:"mark"`
 	Handover *moveHandover `json:"handover"`
+	// Return: for a definition managed in Git, whether it may be marked to be
+	// kept in the app when its file is removed (HO-9), and why not.
+	Return *moveReturn `json:"return"`
+}
+
+type moveReturn struct {
+	Allowed bool         `json:"allowed"`
+	Refusal *moveRefusal `json:"refusal,omitempty"`
 }
 
 type moveHandover struct {
@@ -253,7 +367,7 @@ func (s *Server) getMove(w http.ResponseWriter, r *http.Request) {
 	if d == nil {
 		return
 	}
-	v, err := s.moveViewOf(r.Context(), d)
+	v, err := s.moveViewOf(r, d)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -261,13 +375,26 @@ func (s *Server) getMove(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, v)
 }
 
-func (s *Server) moveViewOf(ctx context.Context, d *moveDef) (*moveView, error) {
+func (s *Server) moveViewOf(r *http.Request, d *moveDef) (*moveView, error) {
+	ctx := r.Context()
 	mark, err := s.markOf(ctx, d)
 	if err != nil {
 		return nil, err
 	}
 	v := &moveView{Kind: d.kind, UID: d.uid, Name: d.name, Source: d.source, AgencyID: d.agency, Mark: mark}
 	if d.source != "cronomicon" {
+		// The editor's checks are asked as the caller, so only of one who
+		// composes on the agency: anyone else is told so, and no refusal of
+		// theirs is written to the audit stream by a read.
+		ret := &moveReturn{}
+		if id, _ := auth.IdentityFrom(ctx); !id.CanAgency(auth.PermCompose, d.agency) {
+			ret.Refusal = &moveRefusal{http.StatusForbidden, "forbidden",
+				"marking it needs Create jobs & workflows on its agency"}
+		} else if ret.Refusal, _, err = s.returnJudgement(r, d); err != nil {
+			return nil, err
+		}
+		ret.Allowed = ret.Refusal == nil
+		v.Return = ret
 		return v, nil
 	}
 	refusal, err := s.handoverRefusal(ctx, d)
@@ -297,14 +424,23 @@ func (s *Server) putMove(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
-	if body.Direction != "handover" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", `direction must be "handover"`)
+	if body.Direction != "handover" && body.Direction != "return" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", `direction must be "handover" or "return"`)
 		return
 	}
 	if !s.moveGate(w, r, d) {
 		return
 	}
-	refusal, err := s.handoverRefusal(r.Context(), d)
+	var refusal *moveRefusal
+	var digest any // NULL for a handover: nothing is judged
+	var err error
+	if body.Direction == "handover" {
+		refusal, err = s.handoverRefusal(r.Context(), d)
+	} else {
+		var judged string
+		refusal, judged, err = s.returnJudgement(r, d)
+		digest = judged
+	}
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -315,20 +451,31 @@ func (s *Server) putMove(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := auth.IdentityFrom(r.Context())
 	now := time.Now().UTC().Format(time.RFC3339)
+	// Marking again is the same mark, and records nothing, unless a return's
+	// is judged on another state of the file than before: then it is judged
+	// anew, and that is recorded.
 	res, err := s.db.ExecContext(r.Context(), `
-		INSERT INTO definition_moves (kind, uid, direction, marked_by, marked_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (kind, uid) DO UPDATE SET direction = excluded.direction, marked_by = excluded.marked_by, marked_at = excluded.marked_at
-		 WHERE definition_moves.direction <> excluded.direction`,
-		d.kind, d.uid, body.Direction, id.Email, now)
+		INSERT INTO definition_moves (kind, uid, direction, marked_by, marked_at, judged_digest) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (kind, uid) DO UPDATE SET direction = excluded.direction, marked_by = excluded.marked_by,
+		       marked_at = excluded.marked_at, judged_digest = excluded.judged_digest
+		 WHERE definition_moves.direction <> excluded.direction
+		    OR COALESCE(definition_moves.judged_digest, '') <> COALESCE(excluded.judged_digest, '')`,
+		d.kind, d.uid, body.Direction, id.Email, now, digest)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		s.recordMove(r, d, "Marked for handover",
-			fmt.Sprintf("Marked to be handed over to its agency's repository: the sync that finds its file there takes it over, keeping its identity"))
+		if body.Direction == "handover" {
+			s.recordMove(r, d, "Marked for handover",
+				"Marked to be handed over to its agency's repository: the sync that finds its file there takes it over, keeping its identity")
+		} else {
+			s.recordMove(r, d, "Marked to keep in the app",
+				"Marked to be kept in the app when its file is removed from its agency's repository: the sync that finds the file gone "+
+					"keeps it, built in the app, with its identity, as its file said it when it was marked")
+		}
 	}
-	v, err := s.moveViewOf(r.Context(), d)
+	v, err := s.moveViewOf(r, d)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -344,16 +491,23 @@ func (s *Server) deleteMove(w http.ResponseWriter, r *http.Request) {
 	if !s.moveGate(w, r, d) {
 		return
 	}
-	res, err := s.db.ExecContext(r.Context(), `DELETE FROM definition_moves WHERE kind = ? AND uid = ?`, d.kind, d.uid)
+	var direction string
+	err := s.db.QueryRowContext(r.Context(), `DELETE FROM definition_moves WHERE kind = ? AND uid = ? RETURNING direction`, d.kind, d.uid).
+		Scan(&direction)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "not_marked", fmt.Sprintf("the %s %s is not marked", d.kind, d.name))
+		return
+	}
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "not_marked", fmt.Sprintf("the %s %s is not marked", d.kind, d.name))
-		return
+	if direction == "return" {
+		s.recordMove(r, d, "Keep in the app withdrawn",
+			"The mark to keep it in the app when its file is removed was withdrawn: it stays managed in Git, and is deleted if its file goes")
+	} else {
+		s.recordMove(r, d, "Handover withdrawn", "The mark to hand it over to its agency's repository was withdrawn: it stays built in the app")
 	}
-	s.recordMove(r, d, "Handover withdrawn", "The mark to hand it over to its agency's repository was withdrawn: it stays built in the app")
 	w.WriteHeader(http.StatusNoContent)
 }
 

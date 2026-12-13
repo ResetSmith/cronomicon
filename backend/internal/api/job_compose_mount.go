@@ -901,6 +901,10 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		continueOnErr = 1
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	if composeDryRun(r.Context()) {
+		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
+		return
+	}
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {

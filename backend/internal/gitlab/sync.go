@@ -690,6 +690,30 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		_ = s.recordSyncEvent(ctx, triggeredBy, res)
 		return res
 	}
+	// The definitions of this repository marked to be kept in the app when
+	// their file is removed (2.6.1 HO-9, return.go), and what this sync will
+	// do with those whose file it did not read: keep each in the app, or hold
+	// it as it is. Judged here, on the pool, before the checks of the files,
+	// which read a definition kept in the app as what this sync makes it.
+	rmarks, rerr := s.returnMarks(ctx, s.db)
+	if rerr != nil {
+		res.ErrorMessage = "read the definitions marked to be kept in the app: " + rerr.Error()
+		res.FinishedAt = time.Now().UTC()
+		_ = s.recordSyncEvent(ctx, triggeredBy, res)
+		return res
+	}
+	readNames := map[string]map[string]bool{"job": {}, "workflow": {}, "schedule": {}}
+	for _, j := range jobs {
+		readNames["job"][j.StoredName()] = true
+	}
+	for _, wf := range wfs {
+		readNames["workflow"][wf.Metadata.Name] = true
+	}
+	for _, sc := range scheds {
+		readNames["schedule"][sc.Metadata.Name] = true
+	}
+	returns := s.planReturns(ctx, rmarks, readNames, map[string]bool{"job": jobsOK, "workflow": wfsOK, "schedule": schedsOK})
+
 	for name, rs := range resolvedScheds {
 		if _, marked := marks.uid("schedule", name); marked {
 			continue // taken over below, if it is still there to take
@@ -726,6 +750,17 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	appSchedOf := func(name string) (resolvedSchedule, bool, error) {
 		if rs, ok := appScheds[name]; ok {
 			return rs, true, nil
+		}
+		// A schedule this sync keeps in the app (its file removed, and marked)
+		// is the agency's schedule built in the app from this sync, and a file
+		// that names it names it (HO-15's first case): read as the sync will
+		// make it, while its schedules' prune runs.
+		if uid, going := returns.going["schedule"][name]; going && schedsOK {
+			rs, ok, err := s.scheduleRow(ctx, `uid = ?`, uid)
+			if ok {
+				appScheds[name] = rs
+			}
+			return rs, ok, err
 		}
 		rs, ok, err := s.appSchedule(ctx, name)
 		if ok {
@@ -863,6 +898,9 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		incomingWfs[wf.Metadata.Name] = true
 	}
 	definitionExists := func(kind, source, name string) bool {
+		if source == "cronomicon" && returns.isGoing(kind, name) {
+			return true // kept in the app by this sync (HO-9)
+		}
 		if source == "git" {
 			// This repository's own, and no other's (§0a, IN-8).
 			if kind == "workflow" {
@@ -921,8 +959,12 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 				continue
 			}
 			if !definitionExists(e.OnKind, e.OnSourceOrDefault(), e.OnName) {
-				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onName",
-					Message: fmt.Sprintf("no such %s %q (source %s)", e.OnKind, e.OnName, e.OnSourceOrDefault())}
+				msg := fmt.Sprintf("no such %s %q (source %s)", e.OnKind, e.OnName, e.OnSourceOrDefault())
+				if e.OnSourceOrDefault() == "git" && returns.isGoing(e.OnKind, e.OnName) {
+					msg = fmt.Sprintf("the %s %q is kept in the app by this sync (its file is removed, and it is marked to be kept), "+
+						"so it is not a file of this repository: say onSource: cronomicon", e.OnKind, e.OnName)
+				}
+				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onName", Message: msg}
 				allErrs = append(allErrs, ve.Error())
 				res.Errors = append(res.Errors, ve)
 				bad = true
@@ -1252,6 +1294,42 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		}
 	}
 
+	// The return (2.6.1 HO-9, return.go): a marked definition whose file this
+	// sync did not read is kept in the app where the prune below would delete
+	// it, only where that prune runs, and after the upserts and the upstream
+	// pass, whose rows it carries. Workflows before jobs, so that a workflow
+	// and its job kept together are pinned to the job while it is still the
+	// repository's (the job's return then takes the step's jobSource off).
+	var returned []returnedDef
+	for _, k := range []struct {
+		kind string
+		ok   bool
+	}{{"schedule", schedsOK}, {"workflow", wfsOK}, {"job", jobsOK}} {
+		if dbErr != nil || !k.ok {
+			continue
+		}
+		for name, uid := range returns.going[k.kind] {
+			kept, kerr := s.returnDef(ctx, tx, k.kind, uid, name, nowStr)
+			if kerr != nil {
+				allErrs = append(allErrs, kerr.Error())
+				dbErr = kerr
+				break
+			}
+			if kept != nil {
+				returned = append(returned, *kept)
+			}
+		}
+	}
+	if dbErr == nil {
+		if herr := s.holdReturns(ctx, tx, returns, nowStr); herr != nil {
+			allErrs = append(allErrs, herr.Error())
+			dbErr = herr
+		}
+	}
+	if dbErr == nil {
+		s.warnReturnState(returned, goodWfs)
+	}
+
 	// What the files of the definitions taken over changed (question 286),
 	// read in this transaction now that the upserts have written them.
 	if dbErr == nil {
@@ -1551,6 +1629,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	_ = s.recordSyncEvent(ctx, triggeredBy, res)
 	if dbErr == nil {
 		s.recordTakeovers(ctx, taken, sha)
+		s.recordReturns(ctx, returned, sha)
 	}
 
 	// Notify the scheduler so freshly-synced schedules take effect at once. The
@@ -3059,14 +3138,20 @@ func (s *Service) upsertSchedules(ctx context.Context, tx *sql.Tx, resolved map[
 // recycle bin, as a scheduleRef of this repository's files resolves to it
 // (HO-15): its timing, its calendars and its uid.
 func (s *Service) appSchedule(ctx context.Context, name string) (resolvedSchedule, bool, error) {
+	return s.scheduleRow(ctx, `source = 'cronomicon' AND owner_agency = ? AND name = ? AND deleted_at IS NULL`, s.agency(), name)
+}
+
+// scheduleRow is the schedule a where clause finds, as a scheduleRef resolves
+// to it: its timing, its calendars and its uid.
+func (s *Service) scheduleRow(ctx context.Context, where string, args ...any) (resolvedSchedule, bool, error) {
 	var rs resolvedSchedule
-	var envJSON, skip, only string
+	var envJSON, skip, only, name string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT uid, COALESCE(cron, ''), COALESCE(env, ''), COALESCE(start_at, ''), COALESCE(end_at, ''),
+		SELECT uid, name, COALESCE(cron, ''), COALESCE(env, ''), COALESCE(start_at, ''), COALESCE(end_at, ''),
 		       COALESCE(interval, ''), COALESCE(skip_calendars, ''), COALESCE(only_calendars, ''), COALESCE(description, '')
 		  FROM schedules
-		 WHERE source = 'cronomicon' AND owner_agency = ? AND name = ? AND deleted_at IS NULL`, s.agency(), name).
-		Scan(&rs.uid, &rs.cron, &envJSON, &rs.startAt, &rs.endAt, &rs.interval, &skip, &only, &rs.description)
+		 WHERE `+where, args...).
+		Scan(&rs.uid, &name, &rs.cron, &envJSON, &rs.startAt, &rs.endAt, &rs.interval, &skip, &only, &rs.description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rs, false, nil
 	}

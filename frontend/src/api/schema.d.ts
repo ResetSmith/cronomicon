@@ -951,13 +951,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A definition's mark, and what a handover of it means
-         * @description v2.6.1 (HO-2, HO-5, HO-8). A definition changes owner and stays
+         * A definition's mark, and what a move of it means
+         * @description v2.6.1 (HO-2, HO-5, HO-8, HO-9). A definition changes owner and stays
          *     itself: a job, a workflow or a schedule built in the app is HANDED
          *     OVER to its agency's repository when a composer marks it (`PUT`) and
          *     a sync of that repository finds its file (Download files gives it).
          *     The sync takes the row over: its identity, runs, tags, notes,
          *     bindings and pause are kept, and from that sync the file is the truth.
+         *     One managed in Git is KEPT IN THE APP (the return) when a composer
+         *     marks it and a sync finds its file removed: where the sync would
+         *     delete it, it keeps it, built in the app, with the same identity.
          *     The mark is spent then; it lasts until it is taken up or withdrawn.
          *
          *     This read answers the dialog's questions: the mark, if any; whether a
@@ -968,31 +971,52 @@ export interface paths {
          *     a step's `jobSource: cronomicon`), which a handover makes false and
          *     which change in the commit that adds the file; and the callers it
          *     cannot see (`callers`). `handover` is null for a definition managed in
-         *     Git. Read by whoever reads the definition; 404 otherwise, as its
-         *     detail is.
+         *     Git, and `return` null for one built in the app: for one managed in
+         *     Git, `return` says whether it may be marked to be kept in the app and
+         *     why not, as the app's editor would answer a save of it as its file
+         *     says it (asked of a caller who composes on its agency). Read by whoever
+         *     reads the definition; 404 otherwise, as its detail is.
          */
         get: operations["getDefinitionMove"];
         /**
-         * Mark a definition built in the app to be handed over to its repository
-         * @description v2.6.1 (HO-2). Sets the mark (`direction: handover`); answers the
-         *     definition's move as `GET` does. Marking a marked definition again
-         *     changes nothing and records nothing. Gated as the definition's
-         *     delete is (question 291: compose on its agency, the job's scope, a
-         *     workflow's steps' scopes). Recorded in the change log and Activity
-         *     under the definition's agency.
+         * Mark a definition to be handed over to its repository, or kept in the app
+         * @description v2.6.1 (HO-2, HO-9). Sets the mark; answers the definition's move as
+         *     `GET` does. `direction: handover` marks a definition built in the app
+         *     to be handed over to its agency's repository; `direction: return`
+         *     marks one managed in Git to be kept in the app when its file is
+         *     removed. Marking a marked definition again changes nothing and
+         *     records nothing, unless a return's is judged on another state of its
+         *     file than before. Gated as the definition's delete is (question 291:
+         *     compose on its agency, the job's scope, a workflow's steps' scopes).
+         *     Recorded in the change log and Activity under the definition's
+         *     agency.
          *
-         *     409 `managed_in_git` for a definition managed in Git; 409
+         *     A handover: 409 `managed_in_git` for a definition managed in Git; 409
          *     `in_recycle_bin` for one in the recycle bin (restore it first); 422
          *     `no_repository` when its agency has no repository to hand it to (the
-         *     built-in agency has none); 422 `validation_failed` for another
-         *     direction (the return is 2.6.1's HO3).
+         *     built-in agency has none).
+         *
+         *     A return (question 295): the app's editor is asked whether it would
+         *     accept the definition as its file says it, saved unchanged, and
+         *     nothing is written; 422 `cannot_keep_in_app` with the editor's reason
+         *     when it would not (a job that holds its own body with no script, a
+         *     value the editor refuses), and 403 when the editor's own permission
+         *     question refuses the caller. What was judged is kept with the mark:
+         *     the sync keeps the definition in the app only while its file still
+         *     says it, and otherwise holds it as it is, neither kept nor deleted,
+         *     until it is marked again. 409 `built_in_app` for a definition built in
+         *     the app; 422 `no_repository` for one of the built-in agency.
+         *
+         *     422 `validation_failed` for another direction.
          */
         put: operations["markDefinitionMove"];
         post?: never;
         /**
          * Withdraw a definition's mark
-         * @description v2.6.1 (HO-2). The definition stays as it is. Gated as `PUT`;
-         *     recorded. 404 `not_marked` when it carries no mark.
+         * @description v2.6.1 (HO-2, HO-9). The definition stays as it is: built in the app
+         *     after a handover's mark is withdrawn, managed in Git (and deleted
+         *     when its file goes) after a return's. Gated as `PUT`; recorded. 404
+         *     `not_marked` when it carries no mark.
          */
         delete: operations["withdrawDefinitionMove"];
         options?: never;
@@ -7220,7 +7244,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description v2.6.1 (HO-2) — a definition's mark, and what a handover of it means. */
+        /** @description v2.6.1 (HO-2, HO-9) — a definition's mark, and what a move of it means. */
         DefinitionMove: {
             /** @enum {string} */
             kind: "job" | "workflow" | "schedule";
@@ -7250,6 +7274,15 @@ export interface components {
                 statedBy: components["schemas"]["DefinitionMoveRef"][];
                 /** @description The callers Cronomicon cannot see */
                 callers: string;
+            };
+            /** @description Null for a definition built in the app. */
+            return: null | {
+                allowed: boolean;
+                refusal?: {
+                    /** @enum {string} */
+                    code: "built_in_app" | "no_repository" | "cannot_keep_in_app" | "forbidden";
+                    message: string;
+                };
             };
         };
         DefinitionMoveRef: {
@@ -14802,7 +14835,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    direction: "handover";
+                    direction: "handover" | "return";
                 };
             };
         };

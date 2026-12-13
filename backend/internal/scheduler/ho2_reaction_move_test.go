@@ -78,3 +78,37 @@ func TestHO2_TheRateBrakeKeepsItsAnchorAcrossAMove(t *testing.T) {
 		t.Errorf("pending = %d, want 1: the brake lost its anchor when the owner's source changed", n)
 	}
 }
+
+// 2.6.1 HO-5, the other direction (HO3): a run made while its job was a file
+// of its repository and ended after the job was kept in the app fires the
+// reactions that watch the job, which the return rewrote to the app's source.
+func TestHO3_ARunThatStraddlesAReturnFiresWhatWatchesIt(t *testing.T) {
+	pool := mustPool(t)
+	s := New(pool, quietLog(), nil)
+	seedJobRow(t, pool, "up", 1)
+	seedJobRow(t, pool, "down", 1)
+	seedReaction(t, pool, "down", "on-up", "up", "success")
+	var upUID string
+	if err := pool.QueryRowContext(ctxb(), `SELECT uid FROM jobs WHERE name = 'up'`).Scan(&upUID); err != nil {
+		t.Fatal(err)
+	}
+	// `up` is the app's now, and so is the reaction's statement of it.
+	for _, q := range []string{
+		`UPDATE jobs SET source = 'cronomicon', repo_id = NULL, source_path = NULL WHERE name = 'up'`,
+		`UPDATE reactions SET on_uid = '` + upUID + `', on_source = 'cronomicon' WHERE name = 'on-up'`,
+	} {
+		if _, err := pool.ExecContext(ctxb(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The run was made while `up` was a file of its repository.
+	seedFinishedRun(t, pool, "r1", "up", "success", time.Minute)
+	if _, err := pool.ExecContext(ctxb(), `UPDATE runs SET job_source = 'git', job_uid = ? WHERE id = 'r1'`, upUID); err != nil {
+		t.Fatal(err)
+	}
+	primeCursor(t, s)
+	s.ScanReactions(ctxb())
+	if n := countPending(t, pool, "down"); n != 1 {
+		t.Errorf("pending runs for down = %d, want 1: the run of the job kept in the app fired nothing", n)
+	}
+}

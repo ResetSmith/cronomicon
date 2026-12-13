@@ -99,8 +99,11 @@ func TestHO2_AMarkIsSetAndWithdrawnAsADeleteIs(t *testing.T) {
 	}
 
 	// Refusals.
-	if rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"direction":"return"}`); rec.Code != http.StatusUnprocessableEntity {
-		t.Errorf("a return mark (HO3) = %d, want 422 until it is built", rec.Code)
+	if rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"direction":"return"}`); rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "built_in_app" {
+		t.Errorf("a return mark on a job built in the app = %d %s, want 409 built_in_app", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"direction":"sideways"}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("another direction = %d, want 422", rec.Code)
 	}
 	exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, enabled, synced_at, owner_agency, repo_id, source_path)
 	      VALUES ('j-git', 'fin-git', 'git', 'bash', 'true', 'fin-hosts', 1, 't', 'ag:FIN', 'repo-ag:FIN', 'jobs/fin-git.yaml')`)

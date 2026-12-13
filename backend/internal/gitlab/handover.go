@@ -199,7 +199,7 @@ func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sou
 		}
 	}
 	if kind == "job" {
-		if err := s.unstateStepSource(ctx, tx, uid, name); err != nil {
+		if err := s.unstateStepSource(ctx, tx, uid, name, "cronomicon"); err != nil {
 			return nil, fmt.Errorf("take over the job %s: the steps that state its source: %w", name, err)
 		}
 	}
@@ -299,14 +299,15 @@ func specFieldsDiffer(before, after []byte) ([]string, error) {
 	return out, nil
 }
 
-// unstateStepSource takes `jobSource: cronomicon` off the steps of the
-// agency's workflows built in the app that run the job: a step pinned to it,
-// or one that names it and states that source. A source a step states is a
-// statement that must hold (2.6.0, question 276), and a handover makes this
-// one false; with none, the step is one lookup in the agency, which finds the
-// same job. (A pinned step ignores the statement already; it is taken off so
-// that what is stored is true.)
-func (s *Service) unstateStepSource(ctx context.Context, tx *sql.Tx, uid, name string) error {
+// unstateStepSource takes the job's old source (`jobSource: cronomicon` at a
+// handover, `jobSource: git` at a return) off the steps of the agency's
+// workflows built in the app that run the job: a step pinned to it, or one
+// that names it and states that source. A source a step states is a statement
+// that must hold (2.6.0, question 276), and a move makes this one false; with
+// none, the step is one lookup in the agency, which finds the same job. (A
+// pinned step ignores the statement already; it is taken off so that what is
+// stored is true.)
+func (s *Service) unstateStepSource(ctx context.Context, tx *sql.Tx, uid, name, stated string) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT uid, steps FROM workflows
 		 WHERE source = 'cronomicon' AND owner_agency = ? AND steps LIKE '%jobSource%'`, s.agency())
@@ -338,7 +339,7 @@ func (s *Service) unstateStepSource(ctx context.Context, tx *sql.Tx, uid, name s
 			pinned, _ := m["jobUid"].(string)
 			stepName, _ := m["name"].(string)
 			source, _ := m["jobSource"].(string)
-			if source != "" && (pinned == uid || (pinned == "" && strings.TrimSpace(stepName) == name && source == "cronomicon")) {
+			if source != "" && (pinned == uid || (pinned == "" && strings.TrimSpace(stepName) == name && source == stated)) {
 				delete(m, "jobSource")
 				changed = true
 			}

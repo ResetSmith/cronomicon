@@ -302,3 +302,20 @@ func (s *Server) stepJobRow(ctx context.Context, ref workflow.StepRef) (scope sq
 	}
 	return sql.NullString{}, "", false
 }
+
+// composeDryRunKey marks a request whose composer is asked whether it would
+// accept an input, and writes nothing (2.6.1 HO3, question 295: the mark to
+// keep a definition in the app asks the editor about the definition as its
+// file says it). writeComposedJob, writeComposedWorkflow and
+// writeComposedSchedule answer 204 at the point where every check of the
+// input has passed and before their transaction begins.
+type composeDryRunKey struct{}
+
+func withComposeDryRun(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), composeDryRunKey{}, true))
+}
+
+func composeDryRun(ctx context.Context) bool {
+	v, _ := ctx.Value(composeDryRunKey{}).(bool)
+	return v
+}

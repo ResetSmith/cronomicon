@@ -1,0 +1,12 @@
+-- 2.6.1 HO-9 (HO3): what a mark to keep a definition in the app was judged on.
+--
+-- A definition managed in Git may be marked "keep in the app when its file is
+-- removed" (direction 'return') only when the app's editor would accept it as
+-- its file says it, saved unchanged (question 295). The definition stays its
+-- file's until the file is removed, so the file can change after the mark. The
+-- mark records a digest of what was judged (the editor's input built from the
+-- row); the sync that finds the file gone keeps the definition in the app only
+-- when the row still gives that digest. Otherwise the definition is held as it
+-- is, neither returned nor deleted, until the mark is set again and judged on
+-- what the file said last. A handover's mark has none.
+ALTER TABLE definition_moves ADD COLUMN judged_digest TEXT;
