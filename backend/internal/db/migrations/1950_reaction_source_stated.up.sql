@@ -1,0 +1,15 @@
+-- 2.6.1 HO4 (question 287): whether a reaction STATES its upstream's source.
+--
+-- Until 2.6.1 an omitted onSource meant 'git'. From 2.6.1 it means the
+-- agency's definition of that name, whichever owns it, and what is stored in
+-- on_source is what it resolved to. A stated source is a statement that must
+-- hold (2.6.0, question 276) and a move makes it false, so the handover's
+-- dialog lists the reactions of a repository's files that STATE the app's
+-- source (HO-5); one that stated nothing goes on resolving across the move
+-- and needs no change. That is told apart here: 1 stated, 0 resolved.
+--
+-- Every existing row is stated (1): before 2.6.1 an omitted source was stored
+-- as 'git', which a stated 'git' cannot be told from and means the same, and a
+-- file whose reaction named a definition only the app holds with no source
+-- was refused whole (HO0), so every 'cronomicon' row was stated.
+ALTER TABLE reactions ADD COLUMN on_source_stated INTEGER NOT NULL DEFAULT 1 CHECK (on_source_stated IN (0, 1));

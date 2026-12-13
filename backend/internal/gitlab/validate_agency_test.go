@@ -32,7 +32,7 @@ func TestValidateRepoIsToldWhatTheCheckoutIs(t *testing.T) {
 	mustWrite(t, filepath.Join(repo, "inventory", "fin.ini"), "[web]\nhost1\n")
 	mustWrite(t, filepath.Join(repo, "jobs", "borrows.yaml"), job("borrows",
 		"  script_ref: global-script\n  scope: fin\n  scheduleRefs: [global-nightly]\n"+
-			"  reactions:\n    - {name: after, onKind: job, onName: global-job, onOutcome: success}\n"))
+			"  reactions:\n    - {name: after, onKind: job, onName: global-job, onSource: git, onOutcome: success}\n"))
 	mustWrite(t, filepath.Join(repo, "jobs", "noscope.yaml"), job("noscope", "  run_type: bash\n  command: echo\n"))
 	mustWrite(t, filepath.Join(repo, "jobs", "other.yaml"), job("other", "  run_type: bash\n  command: echo\n  scope: built-in-app\n"))
 	mustWrite(t, filepath.Join(repo, "jobs", "dangling.yaml"), job("dangling", "  script_ref: nowhere\n  scope: fin\n"))

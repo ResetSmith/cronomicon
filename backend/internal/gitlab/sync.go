@@ -992,11 +992,22 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 				bad = true
 				continue
 			}
-			if !definitionExists(e.OnKind, e.OnSourceOrDefault(), e.OnName) {
+			// 2.6.1 HO4 (question 287): a reaction that states no source
+			// watches the agency's definition of the name, whichever owns it: a
+			// file of this repository, else one built in the app (one this sync
+			// keeps in the app included). The write resolves which.
+			exists := definitionExists(e.OnKind, e.OnSourceOrDefault(), e.OnName)
+			if !exists && !e.OnSourceStated() {
+				exists = definitionExists(e.OnKind, "cronomicon", e.OnName)
+			}
+			if !exists {
 				msg := fmt.Sprintf("no such %s %q (source %s)", e.OnKind, e.OnName, e.OnSourceOrDefault())
-				if e.OnSourceOrDefault() == "git" && returns.isGoing(e.OnKind, e.OnName) {
+				switch {
+				case !e.OnSourceStated():
+					msg = fmt.Sprintf("no such %s %q: neither this repository nor the agency's app holds one of that name", e.OnKind, e.OnName)
+				case returns.isGoing(e.OnKind, e.OnName):
 					msg = fmt.Sprintf("the %s %q is kept in the app by this sync (its file is removed, and it is marked to be kept), "+
-						"so it is not a file of this repository: say onSource: cronomicon", e.OnKind, e.OnName)
+						"so it is not a file of this repository: take the line onSource: git out, or say cronomicon", e.OnKind, e.OnName)
 				}
 				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onName", Message: msg}
 				allErrs = append(allErrs, ve.Error())
@@ -3849,6 +3860,22 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 	// violate its CHECK.
 	norm, _ := NormalizeReactions(entries)
 	for i, e := range norm {
+		// What an omitted onSource means (2.6.1 HO4, question 287): this
+		// repository's definition of the name, else the agency's built in the
+		// app, asked here, in the transaction, of what the sync has written:
+		// a definition taken over from the app is already this repository's,
+		// one whose file was refused is still the app's (the files the sync
+		// READ would say otherwise). A new definition of this sync not yet
+		// written (a workflow, while the jobs are) is neither, and is 'git', as
+		// it was: the upstream pass gives it its identity.
+		onSource, stated := e.OnSource, 1
+		if !e.OnSourceStated() {
+			stated = 0
+			var err error
+			if onSource, err = s.omittedOnSource(ctx, tx, e.OnKind, e.OnName); err != nil {
+				return err
+			}
+		}
 		enabled := 0
 		if e.EnabledOrDefault() {
 			enabled = 1
@@ -3862,11 +3889,11 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 		ofAgency, ofAgencyArgs := s.inAppOfThisAgency(e.OnKind)
 		args := []any{
 			ownerSource, ownerKind, ownerName, e.Name,
-			e.OnSourceOrDefault(), e.OnKind, e.OnName, e.OnOutcome,
+			onSource, e.OnKind, e.OnName, e.OnOutcome,
 			e.DelaySeconds, e.MinIntervalSeconds, children, enabled, i,
-			ownerUID,
-			e.OnSourceOrDefault(), s.repo(), e.OnName,
-			e.OnSourceOrDefault(), e.OnName, e.OnSourceOrDefault(),
+			stated, ownerUID,
+			onSource, s.repo(), e.OnName,
+			onSource, e.OnName, onSource,
 		}
 		args = append(args, ofAgencyArgs...)
 		if _, err := tx.ExecContext(ctx, `
@@ -3874,9 +3901,9 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 			                      on_source, on_kind, on_name, on_outcome,
 			                      delay_seconds, min_interval_seconds,
 			                      include_workflow_children, enabled, position,
-			                      owner_uid, on_uid)
+			                      on_source_stated, owner_uid, on_uid)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,
-				?,
+				?, ?,
 				COALESCE(
 					(SELECT uid FROM `+ownerTable(e.OnKind)+` WHERE ? = 'git' AND source = 'git' AND repo_id = ? AND name = ?),
 					(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM `+ownerTable(e.OnKind)+` WHERE ? <> 'git' AND name = ? AND source = ?`+ofAgency+`)))`,
@@ -3885,6 +3912,34 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 		}
 	}
 	return nil
+}
+
+// omittedOnSource is what a reaction that states no onSource watches: 'git'
+// when this repository holds a definition of the kind and name, else
+// 'cronomicon' when the agency builds one in the app (one in the recycle bin
+// holds its name), else 'git' (2.6.1 HO4, question 287).
+func (s *Service) omittedOnSource(ctx context.Context, tx *sql.Tx, kind, name string) (string, error) {
+	table := ownerTable(kind)
+	var one int
+	//nolint:gosec // the table is one of two literals
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE source = 'git' AND repo_id = ? AND name = ? LIMIT 1`, s.repo(), name).Scan(&one)
+	if err == nil {
+		return "git", nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("what the reaction to the %s %s watches: %w", kind, name, err)
+	}
+	ofAgency, ofAgencyArgs := s.inAppOfThisAgency(kind)
+	//nolint:gosec // the table is one of two literals
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE source = 'cronomicon' AND name = ?`+ofAgency+` LIMIT 1`,
+		append([]any{name}, ofAgencyArgs...)...).Scan(&one)
+	if err == nil {
+		return "cronomicon", nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("what the reaction to the %s %s watches: %w", kind, name, err)
+	}
+	return "git", nil
 }
 
 func (s *Service) writeDefinitionSchedules(ctx context.Context, tx *sql.Tx, ownerKind, ownerName, ownerUID string, entries []ScheduleEntry) error {

@@ -597,3 +597,30 @@ func TestHO2_AWatcherByNameIsCarried(t *testing.T) {
 		t.Errorf("another agency's reaction of the name was carried: %s", got)
 	}
 }
+
+// 2.6.1 HO4 (question 287): a job handed over whose reaction watches a job
+// that stays built in the app. Its rendered file states no source, which
+// means the agency's definition of the name, whichever owns it: the sync
+// takes the job over and its reaction watches the app's job, as before. Until
+// HO4 the omitted source meant git and the file was refused.
+func TestHO4_AHandedOverJobStillWatchesAJobBuiltInTheApp(t *testing.T) {
+	f := newHO2Fixture(t)
+	f.appJob("u-load", "load")
+	f.appJob("u-watcher", "watcher")
+	f.exec(`INSERT INTO reactions (owner_source, owner_kind, owner_name, name, on_source, on_kind, on_name, on_outcome, owner_uid, on_uid)
+	        VALUES ('cronomicon', 'job', 'load', 'after-watcher', 'cronomicon', 'job', 'watcher', 'success', 'u-load', 'u-watcher')`)
+	f.mark("job", "u-load")
+	r, err := RenderJob(context.Background(), f.svc.db, "u-load")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(r.Content), "onSource") {
+		t.Fatalf("the rendered file states a source:\n%s", r.Content)
+	}
+	f.commit(map[string]string{"jobs/load.yaml": string(r.Content)})
+	f.syncOK()
+	if got := f.str(`SELECT j.source || '|' || r.owner_source || '|' || r.on_source || '|' || r.on_source_stated || '|' || COALESCE(r.on_uid, '-')
+	                   FROM jobs j JOIN reactions r ON r.owner_uid = j.uid WHERE j.uid = 'u-load'`); got != "git|git|cronomicon|0|u-watcher" {
+		t.Errorf("the handed-over job and its reaction: %s, want the job the repository's, watching the app's job", got)
+	}
+}

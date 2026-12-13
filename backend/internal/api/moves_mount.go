@@ -679,7 +679,7 @@ func (s *Server) moveStatedBy(ctx context.Context, d *moveDef) ([]moveDefRef, er
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT owner_kind, owner_name, name FROM reactions
-		 WHERE owner_source = 'git' AND on_source = 'cronomicon' AND on_kind = ? AND on_uid = ?
+		 WHERE owner_source = 'git' AND on_source = 'cronomicon' AND on_source_stated = 1 AND on_kind = ? AND on_uid = ?
 		 ORDER BY owner_kind, owner_name, name`, d.kind, d.uid)
 	if err != nil {
 		return nil, err

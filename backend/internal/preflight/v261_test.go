@@ -1,0 +1,107 @@
+package preflight
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ResetSmith/cronomicon/internal/db"
+)
+
+// HO-14: the 2.6.1 section, read from a 2.6.0 database (schema 1910), lists
+// the files each repository's last sync refused that 2.6.1 accepts, from the
+// problems it stored in 2.6.0's words: whether each starts to sync or stays
+// refused for something else, and the kinds whose pruning comes back on.
+func TestThe261SectionListsTheRefusedFilesItAccepts(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "pf261.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.MigrateTo(pool, 1910); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	empty, err := Build261(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	empty.Write(&b)
+	if !strings.Contains(b.String(), "nothing starts to sync") {
+		t.Errorf("an installation with no stored problem:\n%s", b.String())
+	}
+
+	problem := func(path, kind, message string) string {
+		return `INSERT INTO git_sync_problems (repo_id, path, kind, severity, message, first_seen, last_seen, pass)
+		        VALUES ('repo-fin', '` + path + `', '` + kind + `', 'error', '` + strings.ReplaceAll(message, "'", "''") + `', 't', 't', 'p')`
+	}
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('repo-fin', 'ag-fin', 'https://git.example/fin.git', 'main')`,
+		`INSERT INTO schedules (uid, name, source, cron, content_hash, owner_agency, created_at) VALUES ('s-n', 'night', 'cronomicon', '0 2 * * *', 'h', 'ag-fin', 't')`,
+		`INSERT INTO jobs (uid, name, source, run_type, command, scope, enabled, created_at, owner_agency) VALUES ('j-a', 'app-job', 'cronomicon', 'bash', 'true', 'fin-hosts', 1, 't', 'ag-fin')`,
+		// 296: a scheduleRef to the agency's schedule built in the app, in
+		// both of 2.6.0's words.
+		problem("jobs/uses-night.yaml", "job", `spec.scheduleRefs: scheduleRef "night" does not resolve to any schedules/*.yaml`),
+		problem("workflows/flow.yaml", "workflow", `spec.scheduleRefs: scheduleRef "night" names a schedule file that was not synced: a schedule built in the app holds the name (2.6.0: a name is one schedule per agency). Rename the schedule file and this reference`),
+		// The same, with something else that still refuses the file.
+		problem("jobs/two.yaml", "job", `spec.scheduleRefs: scheduleRef "night" does not resolve to any schedules/*.yaml`),
+		problem("jobs/two.yaml", "job", `spec.script_ref: script_ref "gone" does not resolve to any script in scripts/`),
+		// 297: a schedule with no cron, and a file that names it.
+		problem("schedules/weekly.yaml", "schedule", `a Schedule must define spec.cron`),
+		problem("jobs/uses-weekly.yaml", "job", `spec.scheduleRefs: scheduleRef "weekly" does not resolve to any schedules/*.yaml`),
+		// 287: a reaction to a job only the app holds; and one to nothing.
+		problem("jobs/reacts.yaml", "job", `spec.reactions[after].onName: no such job "app-job" (source git)`),
+		problem("jobs/nobody.yaml", "job", `spec.reactions[after].onName: no such job "ghost" (source git)`),
+		// A name the app holds: never turned pruning off, and still refused.
+		problem("workflows/held.yaml", "workflow", `the workflow name "app-flow" is held by a workflow built in the app, so this file was not synced. Change the name`),
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	rep, err := Build261(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]FileStart261{}
+	for _, f := range rep.Files {
+		got[f.Path] = f
+	}
+	for path, starts := range map[string]bool{
+		"jobs/uses-night.yaml": true, "workflows/flow.yaml": true, "jobs/two.yaml": false,
+		"schedules/weekly.yaml": true, "jobs/uses-weekly.yaml": true, "jobs/reacts.yaml": true,
+	} {
+		f, ok := got[path]
+		if !ok {
+			t.Errorf("%s is not listed", path)
+			continue
+		}
+		if f.Agency != "FIN" || f.Repository != "https://git.example/fin.git" {
+			t.Errorf("%s is listed under %s, %s", path, f.Agency, f.Repository)
+		}
+		if (len(f.Refused) == 0) != starts {
+			t.Errorf("%s: starts to sync = %v, want %v (refused for %v)", path, len(f.Refused) == 0, starts, f.Refused)
+		}
+	}
+	for _, path := range []string{"jobs/nobody.yaml", "workflows/held.yaml"} {
+		if _, ok := got[path]; ok {
+			t.Errorf("%s is listed, and 2.6.1 accepts nothing of it", path)
+		}
+	}
+	// jobs/two.yaml still refuses a job file, so the jobs' pruning stays off;
+	// every refused schedule file and workflow file is accepted.
+	if strings.Join(rep.PruneBack, ",") != "FIN: https://git.example/fin.git: schedule,FIN: https://git.example/fin.git: workflow" {
+		t.Errorf("pruning back on: %v", rep.PruneBack)
+	}
+	b.Reset()
+	rep.Write(&b)
+	for _, want := range []string{"jobs/reacts.yaml", "→ starts to sync", "→ still refused, for:", `script_ref "gone"`, "Pruning comes back on"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the section does not say %q:\n%s", want, b.String())
+		}
+	}
+}

@@ -385,43 +385,58 @@ func TestHO3_AReturnThatWaitsLeavesNoReactionWatchingNothing(t *testing.T) {
 	}
 }
 
-// What other files say of a definition kept in the app. A reaction that says
-// onSource: cronomicon of it, in the commit that removes its file, holds and
-// is given its identity. One that states no source still means a file of
-// this repository until HO4 (question 287) and is refused, with the fix; the
-// refusal turns the jobs' prune off, so the return waits for it.
+// What other files say of a definition kept in the app. A reaction that
+// states no source of it (2.6.1 HO4, question 287: the agency's definition of
+// the name, whichever owns it) goes on resolving across the return, with no
+// edit; one that says onSource: git of it states something the return makes
+// false and is refused, with the fix; one that says cronomicon holds.
 func TestHO3_ReactionsToADefinitionKeptInTheApp(t *testing.T) {
 	f := newHO2Fixture(t)
-	reaction := func(source string) string {
-		r := "  reactions:\n    - name: after-load\n      onKind: job\n      onName: load\n      onOutcome: success\n"
+	reaction := func(name, source string) string {
+		r := "  reactions:\n    - name: " + name + "\n      onKind: job\n      onName: load\n      onOutcome: success\n"
 		if source != "" {
 			r += "      onSource: " + source + "\n"
 		}
 		return r
 	}
-	f.commit(map[string]string{"jobs/load.yaml": ho3JobFile("load", ""), "jobs/after.yaml": ho3JobFile("after", reaction(""))})
+	f.commit(map[string]string{"jobs/load.yaml": ho3JobFile("load", ""), "jobs/after.yaml": ho3JobFile("after", reaction("after-load", ""))})
 	f.syncOK()
 	uid := f.str(`SELECT uid FROM jobs WHERE name = 'load'`)
+	if got := f.str(`SELECT on_source || '|' || on_source_stated || '|' || COALESCE(on_uid, '-') FROM reactions WHERE name = 'after-load'`); got != "git|0|"+uid {
+		t.Errorf("the reaction that states no source, while the job is the repository's: %s", got)
+	}
 	f.markReturn("job", uid)
+
+	// A file that says git of it, in the commit that removes its file: refused,
+	// and the return waits for it (the jobs' prune is off).
 	f.remove("jobs/load.yaml")
+	f.commit(map[string]string{"jobs/stated.yaml": ho3JobFile("stated", reaction("says-git", "git"))})
 	grBackdate(t, f.svc.db)
-	res := f.sync()
-	// HO4 (question 287) makes an omitted onSource the agency's definition of
-	// the name, whichever owns it: then this file is accepted and the job is
-	// kept in the app at this sync. Flip these two expectations with it.
-	if res.Status == "success" || !strings.Contains(f.problems("error"), "is kept in the app by this sync") ||
-		!strings.Contains(f.problems("error"), "say onSource: cronomicon") {
-		t.Errorf("a reaction that states no source of a definition kept in the app: %s\n%s", res.Status, f.problems("error"))
+	if res := f.sync(); res.Status == "success" || !strings.Contains(f.problems("error"), "take the line onSource: git out, or say cronomicon") {
+		t.Errorf("a reaction that says onSource: git of a definition kept in the app: %s\n%s", res.Status, f.problems("error"))
 	}
 	if got := f.str(`SELECT source FROM jobs WHERE uid = ?`, uid); got != "git" {
-		t.Errorf("the job while a file that reacts to it is refused: %s, want still Git (the prune is off)", got)
+		t.Errorf("the job while a file that says git of it is refused: %s, want still Git (the prune is off)", got)
 	}
-	f.commit(map[string]string{"jobs/after.yaml": ho3JobFile("after", reaction("cronomicon"))})
+
+	// That file mended by taking the line out: the job is kept in the app, and
+	// both reactions that state no source now watch the app's.
+	f.commit(map[string]string{"jobs/stated.yaml": ho3JobFile("stated", reaction("says-git", ""))})
 	grBackdate(t, f.svc.db)
 	f.syncOK()
-	if got := f.str(`SELECT j.source || '|' || r.on_source || '|' || COALESCE(r.on_uid, '-') FROM jobs j, reactions r
-	                  WHERE j.uid = ? AND r.name = 'after-load'`, uid); got != "cronomicon|cronomicon|"+uid {
-		t.Errorf("the job and the reaction to it: %s", got)
+	if got := f.str(`SELECT source FROM jobs WHERE uid = ?`, uid); got != "cronomicon" {
+		t.Errorf("the job: %s, want kept in the app", got)
+	}
+	for _, name := range []string{"after-load", "says-git"} {
+		if got := f.str(`SELECT on_source || '|' || on_source_stated || '|' || COALESCE(on_uid, '-') FROM reactions WHERE name = ?`, name); got != "cronomicon|0|"+uid {
+			t.Errorf("the reaction %s, after the return: %s", name, got)
+		}
+	}
+	// And at the next sync, as it resolves it again.
+	grBackdate(t, f.svc.db)
+	f.syncOK()
+	if got := f.str(`SELECT on_source || '|' || COALESCE(on_uid, '-') FROM reactions WHERE name = 'after-load'`); got != "cronomicon|"+uid {
+		t.Errorf("the reaction at the next sync: %s", got)
 	}
 }
 

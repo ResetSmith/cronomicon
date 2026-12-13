@@ -36,8 +36,11 @@ import (
 //   - It states no source: no `onSource` on a reaction and no `jobSource` on a
 //     step. A source in a file is a statement that must hold (2.6.0, question
 //     276), and it stops holding the moment the definition, or the one it
-//     names, changes owner. A step is written by name with no identity, as
-//     every Git workflow's is (2.6.0 DS-10).
+//     names, changes owner. With none, a reaction is the agency's definition
+//     of the name whichever owns it (2.6.1 HO4, question 287), and a step one
+//     lookup in the agency: both go on resolving across a move. A step is
+//     written by name with no identity, as every Git workflow's is (2.6.0
+//     DS-10).
 //   - It writes a reference, never a copy: `script_ref`, not the script's body
 //     that the row carries for the engine; `scheduleRefs`, not the entries
 //     expanded from them.

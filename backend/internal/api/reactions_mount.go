@@ -312,6 +312,25 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 	}
 
 	ownerRef := reactionRef{Source: source, Kind: kind, Name: name, UID: owner.uid}
+	// 2.6.1 HO4 (question 287): an omitted onSource is the owner agency's
+	// definition of the name, whichever owns it: its repository's, else one
+	// built in the app. Resolved once, here, so that the self-reference, the
+	// upstream check, the cycle check and the row all read the same source;
+	// whether it was stated is kept (reactions.on_source_stated).
+	stated := make([]int, len(body.Reactions))
+	for i := range body.Reactions {
+		stated[i] = 1
+		if body.Reactions[i].OnSource != "" {
+			continue
+		}
+		stated[i] = 0
+		src, err := s.omittedOnSource(r, ownerRef, body.Reactions[i].OnKind, body.Reactions[i].OnName)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		body.Reactions[i].OnSource = src
+	}
 	if err := s.validateReactions(r, ownerRef, body.Reactions); err != nil {
 		if ve, ok := errors.AsType[*reactionValidationError](err); ok {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", ve.Error())
@@ -347,9 +366,9 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 			INSERT INTO reactions (owner_source, owner_kind, owner_name, name,
 			                       on_source, on_kind, on_name, on_outcome,
 			                       delay_seconds, min_interval_seconds,
-			                       include_workflow_children, enabled, position,
+			                       include_workflow_children, enabled, position, on_source_stated,
 			                       owner_uid, on_uid)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 				-- The owner is the definition the route addressed, by its
 				-- identity. (It was "the one definition of the name", and NULL
 				-- when two held it.)
@@ -361,7 +380,7 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 			source, kind, name, in.Name,
 			onSource, in.OnKind, in.OnName, in.OnOutcome,
 			in.DelaySeconds, in.MinIntervalSeconds,
-			boolToInt(in.IncludeWorkflowChildren), enabled, i,
+			boolToInt(in.IncludeWorkflowChildren), enabled, i, stated[i],
 			owner.uid,
 			in.OnKind, in.OnName, onSource, in.OnName, onSource); err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
@@ -762,6 +781,23 @@ func (s *Server) upstreamExistsFor(r *http.Request, owner, upstream reactionRef)
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// omittedOnSource is what a reaction that states no onSource watches, as its
+// owner's agency finds it (2.6.1 HO4, question 287): 'git' when the agency's
+// repository holds the definition, else 'cronomicon' when the agency builds it
+// in the app, else 'git' (the upstream check then answers that there is none).
+func (s *Server) omittedOnSource(r *http.Request, owner reactionRef, kind, name string) (string, error) {
+	for _, src := range []string{"git", "cronomicon"} {
+		ok, err := s.upstreamExistsFor(r, owner, reactionRef{Source: src, Kind: kind, Name: name})
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return src, nil
+		}
+	}
+	return "git", nil
 }
 
 // inAppJobAgencySQL is the agency of the row `jobs` (agencyid.JobSQL; an

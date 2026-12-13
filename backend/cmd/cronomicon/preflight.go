@@ -43,7 +43,9 @@ file. For 2.5.8: agency secret store connections that would refuse the start,
 and bastions. For 2.5.9: the grants that lose what they could do with freezes
 (Manage freezes). For 2.6.0: the names an agency holds both in the app and in a
 repository, which refuse the start, and the bastions and the host records that
-name one, which 2.6.0 removes. Read-only; safe to run against a live database.`)
+name one, which 2.6.0 removes. For 2.6.1: the files the repositories' last syncs
+refused that 2.6.1 accepts, which start to sync. Read-only; safe to run against a
+live database.`)
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -186,6 +188,20 @@ name one, which 2.6.0 removes. Read-only; safe to run against a live database.`)
 		rep260.Write(os.Stdout)
 		refused = refused || len(rep260.Collisions) > 0
 	}
+	fmt.Println()
+	switch {
+	case schema >= firstSchema261:
+		fmt.Println("Cronomicon 2.6.1 — this database is already on the 2.6.1 schema; a sync since then has said what it accepts.")
+	case schema < preflight.MinSchema261:
+		fmt.Println("Cronomicon 2.6.1 — not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
+	default:
+		rep261, err := preflight.Build261(ctx, pool)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "preflight:", err)
+			return 1
+		}
+		rep261.Write(os.Stdout)
+	}
 	if refused {
 		return 4
 	}
@@ -206,6 +222,52 @@ const firstSchema257 = 1740
 // firstSchema259 is the first migration of 2.5.9 (1870_fo_freezes): a
 // database at or past it already has Manage freezes.
 const firstSchema259 = 1870
+
+// firstSchema261 is the first migration of 2.6.1 (1920_definition_moves): a
+// database at or past it is read by 2.6.1's own syncs.
+const firstSchema261 = 1920
+
+// acceptsReportMarker records that the 2.6.1 findings have been logged, once,
+// at the first start of 2.6.1 (HO-14).
+const acceptsReportMarker = "upgradeReport.2.6.1"
+
+// logAcceptsReport says, once, at the first start of 2.6.1, which files the
+// repositories' last syncs refused that 2.6.1 accepts (HO-14), as `cronomicon
+// preflight` lists them before the upgrade. It reads the problems those syncs
+// stored, so it must run before the first 2.6.1 sync replaces them: at start,
+// before the server (and with it the repositories' syncs) starts. A failed
+// read is said, and the list is lost: the marker is set either way, since the
+// next start would read 2.6.1's own problems, which hold none of these.
+func logAcceptsReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
+	var seen string
+	if err := pool.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, acceptsReportMarker).Scan(&seen); err == nil {
+		return
+	}
+	defer func() {
+		_, _ = pool.ExecContext(ctx, `
+			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
+			VALUES (?, 'logged', 'upgrade', datetime('now'))
+			ON CONFLICT(key) DO NOTHING`, acceptsReportMarker)
+	}()
+	rep, err := preflight.Build261(ctx, pool)
+	if err != nil {
+		logger.Warn("upgrade report (2.6.1) could not be built, and the first sync replaces what it reads: which refused files "+
+			"start to sync is not known; read each repository's problems after its first sync", "error", err)
+		return
+	}
+	for _, f := range rep.Files {
+		state := "starts to sync"
+		if len(f.Refused) > 0 {
+			state = "still refused for: " + strings.Join(f.Refused, "; ")
+		}
+		logger.Warn("upgrade 2.6.1: a file a sync refused is accepted from 2.6.1, and its definition and schedules start at the next sync",
+			"agency", f.Agency, "repository", f.Repository, "file", f.Path, "accepted", strings.Join(f.Accepted, "; "), "now", state)
+	}
+	for _, k := range rep.PruneBack {
+		logger.Warn("upgrade 2.6.1: pruning comes back on for this repository's files of this kind: a definition whose file was "+
+			"removed while it was off is deleted at the next sync", "where", k)
+	}
+}
 
 // freezeReportMarker records that the 2.5.9 freeze findings have been logged,
 // once, at the first start of 2.5.9 (FO-12).

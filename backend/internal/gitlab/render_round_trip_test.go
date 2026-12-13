@@ -72,7 +72,11 @@ func rtFiles() map[string]string {
 			"  scheduleRefs:\n    - nightly\n    - weekly\n    - cutover\n" +
 			"  reactions:\n    - name: after-up\n      onKind: job\n      onName: up\n      onOutcome: success\n      delaySeconds: 5\n" +
 			"      minIntervalSeconds: 60\n      enabled: false\n" +
-			"    - name: after-sub\n      onKind: workflow\n      onName: sub\n      onOutcome: any\n      includeWorkflowChildren: true\n",
+			"    - name: after-sub\n      onKind: workflow\n      onName: sub\n      onOutcome: any\n      includeWorkflowChildren: true\n" +
+			// A definition the app builds and no file holds (rtInApp): a
+			// rendered file states no source, and the sync resolves it to the
+			// app's (2.6.1 HO4, question 287).
+			"    - name: after-app\n      onKind: job\n      onName: " + rtInApp + "\n      onSource: cronomicon\n      onOutcome: success\n",
 		// A job from before a job was built on a script: its own body, and
 		// the one-entry form of the Vault password.
 		"jobs/inline.yaml": head("Job", "inline") +
@@ -101,6 +105,11 @@ func rtFiles() map[string]string {
 	}
 }
 
+// rtInApp is a job the agency builds in the app in every database rtSync
+// makes, which no file holds and nothing renders: what a file's reaction
+// watches when it watches a definition built in the app.
+const rtInApp = "in-app"
+
 // rtSecondScope is a second scope of the fixture's agency, so that a job's
 // scope is a column the fixture says two things in.
 const rtSecondScope = "second-scope"
@@ -115,6 +124,10 @@ func rtSync(t *testing.T, files map[string]string) *Service {
 		                          VALUES ('cronomicon', ?, 0, 0, 't', ?)`, cal, fixtureAgency); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := svc.db.Exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, enabled, created_at, owner_agency)
+	                          VALUES ('u-in-app', ?, 'cronomicon', 'bash', 'true', ?, 1, 't', ?)`, rtInApp, fixtureScope, fixtureAgency); err != nil {
+		t.Fatal(err)
 	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
@@ -172,6 +185,9 @@ var notAFilesToDecide = map[string]map[string]string{
 	"reactions": {
 		"owner_uid": "identity", "on_uid": "the upstream's identity in this database",
 		"owner_source": "whose the owner is",
+		// What on_source resolved to is compared; whether the file wrote it
+		// is the file's wording, and a rendered file writes no source.
+		"on_source_stated": "whether the file states the source: a rendered file states none (2.6.1 HO4)",
 	},
 }
 
@@ -230,14 +246,11 @@ func rtRows(t *testing.T, pool *sql.DB, table, key string) (cols []string, rows 
 func exercisedBy(values map[string]bool) bool { return len(values) > 1 }
 
 // constantForFiles are compared columns that every row synced from a file
-// holds the same value in, whatever the file says.
-var constantForFiles = map[string]string{
-	// Until HO4 (question 287): a rendered reaction states no source, and a
-	// file whose reaction watches a definition built in the app is refused
-	// until an omitted onSource means whichever owns the name. HO4 adds a
-	// fixture reaction on a definition built in the app and removes this line.
-	"reactions.on_source": "every fixture reaction watches a Git definition until HO4",
-}
+// holds the same value in, whatever the file says. None since 2.6.1's HO4:
+// reactions.on_source was the one, until an omitted onSource came to mean the
+// agency's definition of the name whichever owns it (question 287), and the
+// fixture's reaction to a job built in the app (rtInApp) exercises it.
+var constantForFiles = map[string]string{}
 
 func TestHO6_ARenderedFileSyncsToTheRowItWasRenderedFrom(t *testing.T) {
 	ctx := context.Background()
@@ -285,7 +298,7 @@ func TestHO6_ARenderedFileSyncsToTheRowItWasRenderedFrom(t *testing.T) {
 	}{
 		{"jobs", "jobs/", RenderJob}, {"workflows", "workflows/", RenderWorkflow}, {"schedules", "schedules/", RenderSchedule},
 	} {
-		rows, err := first.db.Query(`SELECT uid, name FROM ` + kind.table + ` WHERE source = 'cronomicon'`)
+		rows, err := first.db.Query(`SELECT uid, name FROM ` + kind.table + ` WHERE source = 'cronomicon' AND uid <> 'u-in-app'`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -321,7 +334,7 @@ func TestHO6_ARenderedFileSyncsToTheRowItWasRenderedFrom(t *testing.T) {
 		}
 		seen[tb.name] = map[string]map[string]bool{}
 		for key, w := range want[tb.name] {
-			if key == "keep" || strings.HasPrefix(key, "job/keep/") { // the fixture's own job
+			if key == "keep" || strings.HasPrefix(key, "job/keep/") || key == rtInApp { // the fixture's own jobs
 				continue
 			}
 			g, ok := got[key]

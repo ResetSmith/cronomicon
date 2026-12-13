@@ -8611,12 +8611,15 @@ export interface components {
             onKind: "job" | "workflow";
             onName: string;
             /**
-             * @description The watched definition's source. Settable rather than assumed, so a
-             *     reaction can cross the Git/in-app boundary in either direction.
-             * @default git
+             * @description The watched definition's source, as a statement that must hold
+             *     (2.6.0, question 276). Omitted (v2.6.1, HO4, question 287), it is
+             *     the owner's agency's definition of that name, whichever owns it:
+             *     its repository's, else the one built in the app. The source it
+             *     resolved to is what is stored and served; until 2.6.1 an omitted
+             *     source meant `git`.
              * @enum {string}
              */
-            onSource: "git" | "cronomicon";
+            onSource?: "git" | "cronomicon";
             onOutcome: components["schemas"]["ReactionOutcome"];
             /**
              * @description Defer the resulting run by this many seconds after the upstream finishes.

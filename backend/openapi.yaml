@@ -13063,10 +13063,13 @@ components:
         onSource:
           type: string
           enum: [git, cronomicon]
-          default: git
           description: |
-            The watched definition's source. Settable rather than assumed, so a
-            reaction can cross the Git/in-app boundary in either direction.
+            The watched definition's source, as a statement that must hold
+            (2.6.0, question 276). Omitted (v2.6.1, HO4, question 287), it is
+            the owner's agency's definition of that name, whichever owns it:
+            its repository's, else the one built in the app. The source it
+            resolved to is what is stored and served; until 2.6.1 an omitted
+            source meant `git`.
         onOutcome: { $ref: '#/components/schemas/ReactionOutcome' }
         delaySeconds:
           type: integer
