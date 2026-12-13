@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 // 2.6.1 HO5: the mark's state, its button and its dialogs, read from
 // GET /moves/{kind}/{uid} in the server's shape; each definition ticked in
 // the handover dialog is its own PUT, and a partial success reads as partial.
-type Call = { method: string; path: string; uid: unknown; body?: unknown };
+type Call = { method: string; path: string; uid: unknown; body?: unknown; query?: unknown };
 const calls: Call[] = [];
 let view: Record<string, unknown> = {};
 let putAnswers: Record<string, { data?: unknown; error?: { code: string; message: string } }> = {};
@@ -15,8 +15,9 @@ let deleteError: { code: string; message: string } | null = null;
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
   const rec = (method: string) =>
-    vi.fn(async (path: string, init: { params: { path: { kind: string; uid: string } }; body?: unknown }) => {
-      calls.push({ method, path, uid: init.params.path.uid, ...(init.body ? { body: init.body } : {}) });
+    vi.fn(async (path: string, init: { params: { path: { kind: string; uid: string }; query?: unknown }; body?: unknown }) => {
+      calls.push({ method, path, uid: init.params.path.uid, ...(init.body ? { body: init.body } : {}), ...(init.params.query ? { query: init.params.query } : {}) });
+      if (method === "GET" && path.endsWith("/download")) return { data: new Blob(["zip"]) };
       if (method === "GET") return getError ? { error: getError } : { data: view };
       if (method === "DELETE") return deleteError ? { error: deleteError } : { data: undefined };
       const a = putAnswers[init.params.path.uid];
@@ -101,6 +102,21 @@ describe("the handover", () => {
     fireEvent.click(closes[closes.length - 1]); // the footer's (the dialog has its own close too)
     expect(screen.getByText("Marked to be handed over")).toBeTruthy();
     expect(screen.getByText(/download it again after any edit here/)).toBeTruthy();
+  });
+
+  it("downloads the handover's files alone: what is marked to go (handover=1)", async () => {
+    view = appJob();
+    const created = vi.fn(() => "blob:x");
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
+    render(<MovePanel kind="job" uid="u-load" name="load" download={{ kind: "job", id: 7, name: "load" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Hand over to its repository…" }));
+    expect(screen.getByText(/The download holds the files of the definitions marked to go, and nothing else/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mark to hand over" }));
+    await screen.findByText(/Marked\. Download the files/);
+    fireEvent.click(screen.getByRole("button", { name: "Download files" }));
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    const dl = calls.find((c) => c.path === "/jobs/{jobId}/download");
+    expect(dl?.query).toEqual({ handover: "1" });
   });
 
   it("says a partial success is partial, naming what was refused", async () => {

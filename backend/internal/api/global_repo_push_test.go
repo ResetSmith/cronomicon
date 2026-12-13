@@ -19,7 +19,7 @@ import (
 func TestI3_GlobalsConnectionIsRefusedAndAnEditOfTheTokenAloneIsTestedAgain(t *testing.T) {
 	h, pool := repoGateServer(t)
 	exec := mustExec(t, pool)
-	exec(`UPDATE git_repos SET url = '', bot_name = 'cronomicon-bot' WHERE id = 'global'`)
+	exec(`UPDATE git_repos SET url = '' WHERE id = 'global'`)
 	put := func(path, body string) (int, string) {
 		rec := gateReq(t, h, http.MethodPut, path, gRoot, body)
 		return rec.Code, rec.Body.String()
@@ -34,7 +34,7 @@ func TestI3_GlobalsConnectionIsRefusedAndAnEditOfTheTokenAloneIsTestedAgain(t *t
 			t.Errorf("saving Global's connection %s = %d %s, want 422 central_runs_nothing", body, code, got)
 		}
 	}
-	if n := count(t, pool, `SELECT COUNT(*) FROM git_repos WHERE id = 'global' AND (url <> '' OR bot_name <> 'cronomicon-bot' OR token_enc IS NOT NULL)`); n != 0 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM git_repos WHERE id = 'global' AND (url <> '' OR token_enc IS NOT NULL)`); n != 0 {
 		t.Fatalf("a refused save of Global's connection stored something")
 	}
 

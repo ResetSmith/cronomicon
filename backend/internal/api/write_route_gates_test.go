@@ -133,6 +133,7 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/workflow-runs/{traceId}/notes":                          {clsVisible, "any signed-in user who can read the workflow run, by its own read check (2.5.2 OP-13)"},
 	"POST /api/v1/webhooks/gitlab":                                        {clsWebhook, "X-Gitlab-Token shared secret; triggers a sync, takes no input"},
 	"POST /api/v1/webhooks/gitlab/{repoId}":                               {clsWebhook, "the named repository's X-Gitlab-Token secret; triggers that repository's sync, takes no input (GR-20)"},
+	"POST /api/v1/webhooks/github/{repoId}":                               {clsWebhook, "the named repository's X-Hub-Signature-256 over the raw body; triggers that repository's sync, reads no input (2.6.1 HO-12)"},
 	"POST /api/v1/git/sync":                                               {clsObject, "configurableRepo — configureApp on the agency of the repository ?repo= names; Global's without it, a global administrator's (GR-9)"},
 	"POST /api/v1/scopes/resync":                                          {clsObject, "configurableRepo, as POST /git/sync (question 53)"},
 	"PUT /api/v1/agencies/{agencyId}/git-repo":                            {clsObject, "requireRepoAgency — configureApp on the repository's agency; Global's is a global administrator's (GR-9)"},

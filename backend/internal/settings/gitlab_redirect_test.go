@@ -54,8 +54,6 @@ func TestRotateWebhookDoesNotFollowRedirectWithPAT(t *testing.T) {
 
 	if _, err := UpdateGitlabConfig(ctx, pool, cfg, repoid.Global, GitlabConfig{
 		Pat:         "super-secret-pat",
-		BotName:     "cronomicon-bot",
-		BotEmail:    "bot@example.com",
 		WriteBranch: "main",
 		RepoUrl:     gitlab.URL + "/org/repo.git",
 	}, "tester"); err != nil {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/metrics"
 )
@@ -26,7 +27,14 @@ func (s *Server) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
-			if r.Body != nil && !isStreamingIngest(r) {
+			switch {
+			case r.Body == nil || isStreamingIngest(r):
+			case isGitHubDelivery(r):
+				// GitHub signs the whole body and caps a payload at 25 MB: a
+				// push of many commits is past 2 MiB (2.6.1 HO-12). The
+				// handler reads it once, through the signature's HMAC.
+				r.Body = http.MaxBytesReader(w, r.Body, gitlab.MaxGitHubDelivery+1)
+			default:
 				r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 			}
 		}
@@ -40,6 +48,12 @@ func isStreamingIngest(r *http.Request) bool {
 	return r.Method == http.MethodPost &&
 		strings.HasPrefix(r.URL.Path, "/api/v1/runs/") &&
 		strings.HasSuffix(r.URL.Path, "/log")
+}
+
+// isGitHubDelivery reports whether r is a GitHub webhook delivery
+// (POST /api/v1/webhooks/github/{repoId}), the one route with a larger cap.
+func isGitHubDelivery(r *http.Request) bool {
+	return r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/webhooks/github/")
 }
 
 // statusRecorder captures the response status code for access logging.

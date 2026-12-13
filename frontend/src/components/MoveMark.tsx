@@ -307,7 +307,7 @@ function HandoverDialog({
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {results ? (
             <>
-              {download && selfMarked && <DownloadFilesButton {...download} />}
+              {download && selfMarked && <DownloadFilesButton {...download} handover />}
               <Btn small onClick={onClose}>Close</Btn>
             </>
           ) : (
@@ -359,8 +359,8 @@ function HandoverDialog({
           </div>
         )}
         <div style={{ color: c.textSec }}>
-          The download holds the files of everything it uses: commit the files of the ticked definitions only. A file
-          committed for one that stays built in the app is refused by the sync, as a name the app holds.
+          The download holds the files of the definitions marked to go, and nothing else: commit them all. What stays
+          built in the app is named in its README, not included.
         </div>
         <StatedByList
           items={view.handover?.statedBy ?? []}

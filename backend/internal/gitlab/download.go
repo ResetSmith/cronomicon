@@ -1,15 +1,19 @@
 package gitlab
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -63,6 +67,15 @@ type DownloadRequest struct {
 	// agency on the scope: asked for every job a workflow's download would
 	// add. nil reads every job.
 	MayReadJob func(ownerAgency, scope string) bool
+	// Handover asks for the files a handover commits (2.6.1, after HO5): the
+	// definition, built in the app and marked to be handed over, and every
+	// definition built in the app it uses that is marked too, each rendered.
+	// Nothing of the repository's is in it (its scripts and the Git
+	// definitions it uses are there already), and a definition it uses that
+	// is not marked stays built in the app: it is left out and named in the
+	// README. So the zip is what the next sync takes over, as the marks say
+	// it, whatever a dialog showed.
+	Handover bool
 }
 
 // DownloadedFile is one file of a download and what it is.
@@ -170,6 +183,7 @@ type downloadState struct {
 	unreadable    []string // jobs left out: the caller may not read them
 	links         []string // symbolic links and submodules left out
 	unsafe        []string // files left out: their path is not a clean one inside the repository
+	leftInApp     []string // a handover's: definitions built in the app it uses that are not marked
 }
 
 // Download gathers the files of a job, a workflow or a schedule.
@@ -204,9 +218,28 @@ func (r *Registry) Download(ctx context.Context, req DownloadRequest) (*Download
 	if err != nil {
 		return nil, err
 	}
+	if r.afterDownloadBegins != nil {
+		r.afterDownloadBegins()
+	}
 	st := &downloadState{ctx: ctx, r: r, q: tx, req: req, agency: top.owner,
 		files: map[string]DownloadedFile{}, jobsSeen: map[string]bool{}, wfsSeen: map[string]bool{},
 		scriptsSeen: map[string]bool{}, schedulesSeen: map[string]bool{}, calendars: map[string]bool{}}
+	if req.Handover {
+		// A handover's files are those of a definition built in the app that is
+		// marked to go: anything else has nothing to commit.
+		if top.source != "cronomicon" {
+			return nil, noDownload(http.StatusUnprocessableEntity, "not_built_in_app",
+				"the %s %s is managed in Git already: its file is in its repository", req.Kind, top.name)
+		}
+		marked, err := markedForHandover(ctx, tx, req.Kind, top.uid)
+		if err != nil {
+			return nil, err
+		}
+		if !marked {
+			return nil, noDownload(http.StatusConflict, "not_marked",
+				"the %s %s is not marked to be handed over: mark it first, then download its files", req.Kind, top.name)
+		}
+	}
 	if top.source == "git" {
 		if top.repo == "" || top.path == "" {
 			return nil, noDownload(http.StatusUnprocessableEntity, "unreadable",
@@ -260,10 +293,24 @@ func (r *Registry) Download(ctx context.Context, req DownloadRequest) (*Download
 	}
 	var agency string
 	_ = tx.QueryRowContext(ctx, `SELECT name FROM agencies WHERE id = ?`, top.owner).Scan(&agency)
+	if req.Handover {
+		res.Readme = st.handoverReadme(res, agency)
+		return res, nil
+	}
 	if res.Readme, err = st.readme(res, agency, top.source); err != nil {
 		return nil, err
 	}
 	return res, nil
+}
+
+// markedForHandover reports whether a definition is marked to be handed over.
+func markedForHandover(ctx context.Context, q RenderQuerier, kind, uid string) (bool, error) {
+	var one int
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM definition_moves WHERE kind = ? AND uid = ? AND direction = 'handover'`, kind, uid).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // tooLarge is the refusal of a download over the bound.
@@ -373,7 +420,21 @@ func (st *downloadState) definitionFile(row defRow, kind, table string, top bool
 		if len(files) != 1 {
 			return f, false, noDownload(http.StatusUnprocessableEntity, "unreadable", "%s is not a file", row.path)
 		}
+		if st.req.Handover {
+			// In the repository already: read for what it names, not taken.
+			return files[0], true, nil
+		}
 		return files[0], true, st.add(files[0], kind)
+	}
+	if st.req.Handover && !top {
+		marked, err := markedForHandover(st.ctx, st.q, kind, row.uid)
+		if err != nil {
+			return f, false, err
+		}
+		if !marked {
+			st.leftInApp = append(st.leftInApp, kind+" "+row.name)
+			return f, false, nil
+		}
 	}
 	render := map[string]func(context.Context, RenderQuerier, string) (*Rendered, error){
 		"job": RenderJob, "workflow": RenderWorkflow, "schedule": RenderSchedule}[kind]
@@ -428,7 +489,7 @@ func (st *downloadState) addJob(row defRow, top bool) error {
 		if err := st.addScript(ref, row.name); err != nil {
 			return err
 		}
-	} else if p := strings.TrimSpace(spec.Spec.ScriptPath); p != "" {
+	} else if p := strings.TrimSpace(spec.Spec.ScriptPath); p != "" && !st.req.Handover {
 		if st.repo == "" {
 			st.notInRepo = append(st.notInRepo, fmt.Sprintf("the file %s, which the job %s runs (its agency has no repository)", p, row.name))
 		} else {
@@ -450,8 +511,8 @@ func (st *downloadState) addJob(row defRow, top bool) error {
 // and its body file or project directory. A script is code and is always the
 // repository's, whoever owns the job that names it.
 func (st *downloadState) addScript(ref, job string) error {
-	if st.scriptsSeen[ref] {
-		return nil
+	if st.scriptsSeen[ref] || st.req.Handover {
+		return nil // a handover's scripts are its repository's already
 	}
 	st.scriptsSeen[ref] = true
 	var uid, src, body, project string
@@ -680,6 +741,56 @@ func walkStepRefs(steps []any, job func(stepRef), wf func(string)) {
 	}
 }
 
+// handoverReadme is a handover's README: the files to commit, where, and what
+// is left built in the app.
+func (st *downloadState) handoverReadme(res *DownloadResult, agency string) string {
+	var b strings.Builder
+	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
+	repo := "its agency's repository"
+	if agency != "" {
+		repo = agency + "'s repository"
+	}
+	line("Cronomicon: the files that hand the %s %s over to %s", res.Kind, res.Name, repo)
+	line("")
+	line("FILES")
+	for _, f := range res.Files {
+		line("  %-10s %s", f.Role, f.Path)
+	}
+	line("")
+	line("  Each is a definition built in the app and marked to be handed over,")
+	line("  written as the file a repository would hold for it. Its name in")
+	line("  Cronomicon is its metadata.name, not the file's.")
+	line("")
+	line("TO HAND THEM OVER")
+	line("  1. Copy the files into %s, at these paths.", repo)
+	line("  2. Commit, and sync the repository in Cronomicon.")
+	line("  At that sync each becomes managed in Git and keeps its identity: its")
+	line("  runs, tags, notes, bindings and pause. From then the file is the truth:")
+	line("  an edit made in the app after this download is replaced by the file,")
+	line("  so download again after any edit, and commit that one.")
+	sec := func(title string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		out := append([]string{}, items...)
+		sort.Strings(out)
+		out = slices.Compact(out)
+		line("")
+		line("%s", title)
+		for _, it := range out {
+			line("  %s", it)
+		}
+	}
+	sec("NOT HERE: USED, BUILT IN THE APP, AND NOT MARKED (it stays in the app; the files refer to it by name)", st.leftInApp)
+	sec("NOT HERE: MARKED, AND WITH NO FILE FORM", st.unrendered)
+	sec("NOT HERE: YOU MAY NOT READ THEM", st.unreadable)
+	sec("REFERRED TO, AND NOT AMONG THE AGENCY'S DEFINITIONS AND SCRIPTS", st.notInRepo)
+	line("")
+	line("The repository's own files (the scripts, and the definitions already managed")
+	line("in Git) are not here: they are in the repository already.")
+	return b.String()
+}
+
 // readme is the download's README: the files, how another agency uses them,
 // and what they do not carry.
 func (st *downloadState) readme(res *DownloadResult, agency, topSource string) (string, error) {
@@ -820,4 +931,56 @@ func (st *downloadState) readme(res *DownloadResult, agency, topSource string) (
 	line("not files either. Nothing records this download, and nobody is told when")
 	line("the original changes.")
 	return b.String(), nil
+}
+
+// Zip is the files at their repository paths and the README beside them. The
+// entries carry the commit's files' bytes and executable bit and a fixed time,
+// so one commit's download is the same bytes every time. Every entry is a
+// regular file at a clean path inside the repository (add holds the files to
+// that; Zip holds itself to it again, since the zip is unpacked by people who
+// did not make it): no directory entry, link, absolute path or "..".
+func (res *DownloadResult) Zip() ([]byte, error) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	stamp := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	add := func(name string, content []byte, executable bool) error {
+		if err := validateCommitPath(name); err != nil {
+			return fmt.Errorf("a download's entry %q: %w", name, err)
+		}
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: stamp}
+		mode := fs.FileMode(0o644)
+		if executable {
+			mode = 0o755
+		}
+		h.SetMode(mode)
+		f, err := zw.CreateHeader(h)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(content)
+		return err
+	}
+	readme := "README.txt"
+	taken := map[string]bool{}
+	for _, f := range res.Files {
+		taken[f.Path] = true
+	}
+	for n := 1; taken[readme]; n++ {
+		readme = fmt.Sprintf("README-cronomicon-%d.txt", n)
+		if n == 1 {
+			readme = "README-cronomicon.txt"
+		}
+	}
+	if err := add(readme, []byte(res.Readme), false); err != nil {
+		return nil, err
+	}
+	for _, f := range res.Files {
+		if err := add(f.Path, f.Content, f.Executable); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

@@ -598,15 +598,13 @@ func TestGitlabConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if initial.BotName != "cronomicon-bot" || initial.WriteBranch != "main" {
+	if initial.Kind != RepoKindGitLab || initial.WriteBranch != "main" {
 		t.Fatalf("unexpected defaults: %+v", initial)
 	}
 
 	// Update gitlab config
 	_, err = UpdateGitlabConfig(ctx, pool, cfg, repoid.Global, GitlabConfig{
 		Pat:         "my-secret-pat",
-		BotName:     "custom-bot",
-		BotEmail:    "custom@example.com",
 		WriteBranch: "develop",
 		RepoUrl:     "https://gitlab.example.com/org/repo.git",
 	}, "tester")
@@ -618,7 +616,7 @@ func TestGitlabConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.BotName != "custom-bot" || got.WriteBranch != "develop" || got.RepoUrl != "https://gitlab.example.com/org/repo.git" {
+	if got.Kind != RepoKindGitLab || got.WriteBranch != "develop" || got.RepoUrl != "https://gitlab.example.com/org/repo.git" {
 		t.Fatalf("unexpected values: %+v", got)
 	}
 	if !got.PatSet || got.Pat != "••••-pat" {

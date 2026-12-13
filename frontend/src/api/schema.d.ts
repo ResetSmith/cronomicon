@@ -254,6 +254,18 @@ export interface paths {
          *     a file its agency's repository holds (`jobs/<name>-2.yaml`); its
          *     name in Cronomicon is its `metadata.name`.
          *
+         *     **The handover's download (v2.6.1, `handover=1`).** The files a
+         *     handover commits, and only those: the definition (built in the app
+         *     and marked to be handed over, `PUT /moves/{kind}/{uid}`) and each
+         *     definition built in the app it uses that is marked as well, each
+         *     written by Cronomicon. Nothing of the repository's is in it (its
+         *     scripts, and the definitions it uses that are managed in Git, are
+         *     there already), and a definition it uses that is not marked stays
+         *     built in the app: it is left out and named in the README. 409
+         *     `not_marked` when the definition is not marked to be handed over;
+         *     422 `not_built_in_app` when it is managed in Git. The workflow and
+         *     schedule downloads take the parameter too.
+         *
          *     409 `unsynced` when the repository the files are read from has no
          *     synced commit, 422 `unreadable` when a file is not in that commit or
          *     is a directory where a file is meant, 422 `too_large` over 64 MiB
@@ -5551,8 +5563,8 @@ export interface paths {
          *     and an edit that names another URL, token or branch, is tested first
          *     (as `POST …/git-repo/test` tests): 422 `connection_failed` when the
          *     remote does not answer, and nothing is stored. An edit that changes
-         *     neither (the bot's name, the webhook, the expiry warning) is not
-         *     tested again.
+         *     neither (the kind, the webhook, the expiry warning) is not tested
+         *     again.
          *
          *     **A token that can read is enough (v2.6.0).** Cronomicon reads an
          *     agency's repository and never pushes to one. From v2.4.0 to v2.5.9 a
@@ -5560,11 +5572,11 @@ export interface paths {
          *     because a publish and an assignment pushed; both are removed.
          *
          *     Omit `pat` to keep the stored token; the masked value a read returns is
-         *     taken the same way when it is sent back. `writeBranch`, `botName`,
-         *     `botEmail` and `tokenExpiryNotifyDays` take their defaults when left
-         *     out of a first write. (`botName` and `botEmail` were who a publish
-         *     committed as; since v2.6.0 nothing commits, and they are stored and
-         *     read by nothing.) The connection is applied when it is saved: the
+         *     taken the same way when it is sent back. `writeBranch` and
+         *     `tokenExpiryNotifyDays` take their defaults when left out of a first
+         *     write, and `kind` the one the address names. (`botName` and `botEmail`,
+         *     who a publish committed as, were removed in v2.6.1; a write that
+         *     sends them has the keys ignored.) The connection is applied when it is saved: the
          *     repository's sync service is started (or rebuilt) from it and syncs at
          *     once.
          *
@@ -5648,7 +5660,8 @@ export interface paths {
         /**
          * Rotate an agency's repository's webhook secret (v2.4.0)
          * @description Each repository has its own webhook route,
-         *     `/webhooks/gitlab/{repoId}`, and its own secret (GR-20). This rotates
+         *     `/webhooks/gitlab/{repoId}` (`/webhooks/github/{repoId}` for one
+         *     whose `kind` is `github`, v2.6.1), and its own secret (GR-20). This rotates
          *     the secret of the agency's repository, exactly as
          *     `POST /settings/gitlab/webhook-secret/rotate` rotates Global's: the
          *     answer carries the new secret, once; the previous one goes on being
@@ -5660,7 +5673,9 @@ export interface paths {
          *     an agency's repository that host is held to GR-10 (422
          *     `repo_url_not_allowed`), and it is GitLab's hooks API that is called.
          *     With `updateGitlab: false` only the stored secret changes, and the hook
-         *     is set by hand from the answer.
+         *     is set by hand from the answer. A GitHub repository's hook is never
+         *     updated from here, whatever `updateGitlab` says (`gitlabUpdated` is
+         *     false): the secret is typed into GitHub's form.
          */
         post: operations["rotateAgencyGitRepoWebhookSecret"];
         delete?: never;
@@ -7230,11 +7245,48 @@ export interface paths {
          *
          *     A repository that does not exist answers 401, exactly as a wrong token
          *     does: the route is unauthenticated, and would otherwise tell a caller
-         *     which ids exist. The environment's webhook secret
+         *     which ids exist. So does a repository whose `kind` is `github` (v2.6.1):
+         *     its deliveries come to `/webhooks/github/{repoId}`. The environment's webhook secret
          *     (`CRONOMICON_GITLAB_WEBHOOK_SECRET`) is the installation's own
          *     repository's and opens no other.
          */
         post: operations["receiveRepositoryWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/github/{repoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * GitHub webhook receiver of one repository (v2.6.1)
+         * @description A GitHub repository's deliveries (question 292). Verified by
+         *     `X-Hub-Signature-256`: `sha256=` and the hex HMAC-SHA256 of the raw
+         *     body under the repository's webhook secret (and the previous one,
+         *     during a rotation's overlap), the secret `POST
+         *     /agencies/{agencyId}/git-repo/webhook-secret/rotate` answers once, typed
+         *     into GitHub's form. The body is read under 25 MiB (GitHub's payload
+         *     cap) and not parsed, so a hook of either content type verifies; the
+         *     sync fetches the repository's configured branch whatever a delivery
+         *     says.
+         *
+         *     A wrong or absent signature, a repository that does not exist and a
+         *     repository whose `kind` is not `github` all answer 401, alike: the
+         *     route is unauthenticated. Then the repository's Webhook Enabled
+         *     setting (403 when off). `ping` (sent when a hook is made) answers
+         *     200; `push` starts a sync when the Push event is on (202 either way);
+         *     any other event is 202 and nothing is done. The answer is given
+         *     before the sync runs.
+         */
+        post: operations["receiveGitHubWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12275,14 +12327,19 @@ export interface components {
         GitlabConfig: {
             /** @description Bot PAT. Masked on read; omit on write to keep stored value. */
             pat?: string;
-            botName?: string;
-            botEmail?: string;
             writeBranch?: string;
             repoUrl?: string;
+            /**
+             * @description v2.6.1 (question 298): whose the repository is. It decides the webhook route that takes its deliveries (`/webhooks/gitlab/{repoId}` or `/webhooks/github/{repoId}`; a delivery to the other is answered 401, as a wrong secret is), whether rotating the webhook secret updates the hook at GitLab (never at GitHub), and the shape of a link to one of its files. Always present when read. On a write, omitting it keeps the stored kind, and a repository's first write takes the one its address names (`github.com` is GitHub, any other host GitLab). (`botName` and `botEmail` were removed in v2.6.1: a write that still sends them has the keys ignored.)
+             * @enum {string}
+             */
+            kind?: "gitlab" | "github";
             tokenExpiryNotifyDays?: number;
             webhookEnabled?: boolean;
             /** @description Read-only. True when the webhook secret is pinned by the CRONOMICON_GITLAB_WEBHOOK_SECRET env var; rotation via the API is rejected (409) while pinned. */
             readonly webhookSecretEnvPinned?: boolean;
+            /** @description Read-only (v2.6.1). Whether the repository has a webhook secret. Connecting a repository makes none: until one is made (`POST …/git-repo/webhook-secret/rotate`) every delivery to its webhook is answered 401. */
+            readonly webhookSecretSet?: boolean;
             webhookEvents?: {
                 push?: boolean;
                 mr?: boolean;
@@ -13240,6 +13297,8 @@ export interface components {
          *     name.
          */
         reactionOwnerUid: string;
+        /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+        downloadHandover: "1";
         /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
         csrf: string;
         page: number;
@@ -13590,7 +13649,10 @@ export interface operations {
     };
     downloadJobFiles: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
             header?: never;
             path: {
                 jobId: components["parameters"]["jobId"];
@@ -14918,6 +14980,8 @@ export interface operations {
                 source?: "git" | "cronomicon";
                 /** @description Whose schedule of the name (v2.4.0): required when more than one agency has one of the source (409 ambiguous_schedule otherwise); a live one is meant before one in the recycle bin. */
                 agencyId?: components["parameters"]["scheduleAgencyId"];
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
             };
             header?: never;
             path: {
@@ -15257,7 +15321,10 @@ export interface operations {
     };
     downloadWorkflowFiles: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
             header?: never;
             path: {
                 workflowId: components["parameters"]["workflowId"];
@@ -24401,6 +24468,69 @@ export interface operations {
             };
             /** @description Webhook delivery is disabled for this repository. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    receiveGitHubWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Hub-Signature-256": string;
+                /** @description GitHub's event name: `ping` or `push` are acted on; any other is accepted and ignored. */
+                "X-GitHub-Event"?: string;
+            };
+            path: {
+                repoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+                "application/x-www-form-urlencoded": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description A `ping`: the hook reaches this repository and its secret is right. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Delivery accepted. A `push` started a sync unless the Push event is off; any other event is ignored. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid X-Hub-Signature-256, no such repository, or a repository that is not GitHub's. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Webhook delivery is disabled for this repository in Settings → Repositories (Webhook Enabled). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body is larger than a GitHub payload may be (25 MiB). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

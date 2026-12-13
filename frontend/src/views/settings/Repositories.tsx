@@ -114,19 +114,34 @@ function hostsHint(h: HostsInForce | null): string {
   return `Allowed hosts: ${h.hosts.join(", ")}.`;
 }
 
+type RepoKind = "gitlab" | "github";
+
+// kindFromUrl is the host a repository's address names, as the server fills
+// it in (settings.RepoKindFromURL, 2.6.1 question 298): github.com is GitHub's,
+// any other host GitLab's. A GitHub Enterprise host is changed on the form.
+export function kindFromUrl(url: string): RepoKind {
+  try {
+    return new URL(url.trim()).hostname.toLowerCase() === "github.com" ? "github" : "gitlab";
+  } catch {
+    return "gitlab";
+  }
+}
+
 function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo; onSaved: () => void; unconnected?: boolean; hosts?: HostsInForce | null }) {
   const [open, setOpen] = useState(!!unconnected);
   const [form, setForm] = useState<GitlabConfig>(() => ({
     repoUrl: repo.repoUrl ?? "",
     writeBranch: repo.writeBranch ?? "main",
-    botName: repo.botName ?? "",
-    botEmail: repo.botEmail ?? "",
+    kind: (repo.kind as RepoKind | undefined) ?? kindFromUrl(repo.repoUrl ?? ""),
     webhookEnabled: repo.webhookEnabled ?? true,
     webhookEvents: repo.webhookEvents ?? { push: true, mr: true, tag: true },
     // A write replaces every field: one left out would be reset (from R8's review).
     ...(repo.tokenExpiryNotifyDays != null ? { tokenExpiryNotifyDays: repo.tokenExpiryNotifyDays } : {}),
   }));
   const [newPat, setNewPat] = useState("");
+  // The host follows the address until someone picks it (an unconnected
+  // repository's form only: a connected one keeps what it recorded).
+  const [kindPicked, setKindPicked] = useState(!unconnected);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [test, setTest] = useState<components["schemas"]["GitlabConfig"] & Record<string, unknown> | null>(null);
@@ -182,7 +197,9 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
     setSecret(null);
     const { data, error } = await api.POST("/agencies/{agencyId}/git-repo/webhook-secret/rotate", {
       params: { path: { agencyId }, header: csrfHeader },
-      body: { updateGitlab: true },
+      // A GitHub repository's hook is never updated from here: its secret is
+      // typed into GitHub's form (2.6.1 HO-17).
+      body: { updateGitlab: savedKind === "gitlab" },
     });
     if (error) {
       setMsg({ ok: false, text: `Rotate failed: ${errMsg(error)}` });
@@ -191,7 +208,15 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
     setSecret((data as { secret?: string })?.secret ?? null);
   }
 
-  const webhookUrl = repo.id ? `${window.location.origin}/api/v1/webhooks/gitlab/${repo.id}` : "";
+  // The webhook is the SAVED kind's: the server takes a delivery on the route
+  // of the kind the repository recorded, and answers the other as a wrong
+  // secret (question 292).
+  const savedKind: RepoKind = (repo.kind as RepoKind | undefined) ?? "gitlab";
+  const webhookUrl = repo.id && !unconnected ? `${window.location.origin}/api/v1/webhooks/${savedKind}/${repo.id}` : "";
+  const hostName = savedKind === "github" ? "GitHub" : "GitLab";
+  // A repository is connected with no webhook secret, and its webhook refuses
+  // every delivery until one is made (2.6.1): said until a rotation here.
+  const noSecret = !unconnected && !repo.webhookSecretSet && !secret && (repo.webhookEnabled ?? true);
   const t = test as { ok?: boolean; branchFound?: boolean; error?: string; branches?: string[] } | null;
   const errors = problems?.filter((p) => p.severity === "error").length ?? 0;
 
@@ -216,6 +241,12 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
               {repo.supplies.jobs} jobs, {repo.supplies.workflows} workflows, {repo.supplies.scripts} scripts, {repo.supplies.schedules} schedules,{" "}
               {repo.supplies.scopes} scopes
             </div>
+            {noSecret && (
+              <div role="note" style={{ color: c.warning }}>
+                No webhook secret yet: every delivery to its webhook is refused, so it syncs on its timetable alone. Open
+                Edit, press Rotate secret, and give the secret to the hook at {hostName}.
+              </div>
+            )}
             {problems && problems.length > 0 && (
               <details>
                 <summary style={{ cursor: "pointer", color: errors > 0 ? c.danger : c.warning }}>
@@ -237,7 +268,26 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
       {open && (
         <div style={{ fontSize: c.fontSm, marginTop: 10 }}>
           <SettingRow label="Repository URL" hint={repo.agencyId === "global" ? undefined : hostsHint(hosts)}>
-            <input aria-label="Repository URL" value={form.repoUrl ?? ""} onChange={(e) => patch({ repoUrl: e.target.value })} style={wide()} />
+            <input
+              aria-label="Repository URL"
+              value={form.repoUrl ?? ""}
+              onChange={(e) => patch({ repoUrl: e.target.value, ...(kindPicked ? {} : { kind: kindFromUrl(e.target.value) }) })}
+              style={wide()}
+            />
+          </SettingRow>
+          <SettingRow label="Host" hint="Whose the repository is: it decides the webhook's address and how its secret is set.">
+            <select
+              aria-label="Host"
+              value={form.kind ?? "gitlab"}
+              onChange={(e) => {
+                setKindPicked(true);
+                patch({ kind: e.target.value as RepoKind });
+              }}
+              style={{ ...inputStyle(), width: 160 }}
+            >
+              <option value="gitlab">GitLab</option>
+              <option value="github">GitHub</option>
+            </select>
           </SettingRow>
           <SettingRow label="Token" hint="Read access is enough: Cronomicon reads the repository and never pushes to it. Stored masked; leave blank to keep the current token.">
             <input aria-label="Token" type="password" value={newPat} onChange={(e) => setNewPat(e.target.value)} placeholder={unconnected ? "" : "•••• (set)"} style={wide()} />
@@ -245,12 +295,23 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
           <SettingRow label="Working Branch" hint="The branch Cronomicon syncs definitions from.">
             <input aria-label="Working Branch" value={form.writeBranch ?? ""} onChange={(e) => patch({ writeBranch: e.target.value })} style={{ ...inputStyle(), width: 160 }} />
           </SettingRow>
-          {/* (The bot's name and email were who a publish committed as. Nothing
-              commits since 2.6.0; the stored values are sent back as they are.) */}
           {webhookUrl && (
-            <SettingRow label="Webhook URL" hint="This repository's own; set it in GitLab → Settings → Webhooks.">
-              <input readOnly value={webhookUrl} onFocus={(e) => e.target.select()} style={wide()} />
+            <SettingRow
+              label="Webhook URL"
+              hint={
+                savedKind === "github"
+                  ? "This repository's own; add it in GitHub → Settings → Webhooks, with the secret below and the push event."
+                  : "This repository's own; set it in GitLab → Settings → Webhooks."
+              }
+            >
+              <input readOnly aria-label="Webhook URL" value={webhookUrl} onFocus={(e) => e.target.select()} style={wide()} />
             </SettingRow>
+          )}
+          {!unconnected && form.kind !== savedKind && (
+            <div role="note" style={{ color: c.warning, margin: "4px 0 8px" }}>
+              Saved as {form.kind === "github" ? "GitHub" : "GitLab"}&apos;s, its deliveries come to another address: change the hook at{" "}
+              {form.kind === "github" ? "GitHub" : "GitLab"} to the one shown here after saving, and set its secret again.
+            </div>
           )}
           <SettingRow label="Webhook Enabled">
             <Toggle on={form.webhookEnabled ?? false} onChange={() => patch({ webhookEnabled: !form.webhookEnabled })} />
@@ -261,11 +322,14 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
             <SettingRow label="Webhook Events" hint="The events that start a sync of this repository.">
               <div style={{ display: "flex", gap: 14 }}>
                 {(
-                  [
-                    ["push", "Push"],
-                    ["mr", "Merge request"],
-                    ["tag", "Tag"],
-                  ] as const
+                  savedKind === "github"
+                    ? // GitHub's deliveries start a sync on a push alone (HO-12).
+                      ([["push", "Push"]] as const)
+                    : ([
+                        ["push", "Push"],
+                        ["mr", "Merge request"],
+                        ["tag", "Tag"],
+                      ] as const)
                 ).map(([key, text]) => (
                   <label key={key} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                     <input
@@ -280,9 +344,17 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
             </SettingRow>
           )}
           {!unconnected && (
-            <SettingRow label="Webhook Secret" hint="Rotating it updates the hook in GitLab; the new secret is shown once.">
+            <SettingRow
+              label="Webhook Secret"
+              hint={
+                savedKind === "github"
+                  ? "The new secret is shown once: type it into the hook's Secret at GitHub before the old one stops being taken (five minutes after rotating)."
+                  : `Rotating it updates the hook in ${hostName}; the new secret is shown once.`
+              }
+            >
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {secret && <code style={{ fontFamily: c.mono }}>{secret}</code>}
+                {noSecret && <span style={{ color: c.warning }}>None yet: deliveries are refused until one is made.</span>}
                 <Btn small onClick={rotate}>Rotate secret</Btn>
               </div>
             </SettingRow>

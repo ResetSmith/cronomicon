@@ -1,14 +1,10 @@
 package api
 
 import (
-	"archive/zip"
-	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"regexp"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
@@ -40,6 +36,13 @@ import (
 // job a workflow's step runs is added only when the caller may read THAT job
 // (a scope they do not read is left out, and the README says so). Nothing is
 // written, and nothing is recorded.
+//
+// With ?handover=1 it is the handover dialog's download (2.6.1): the files of
+// the definition, built in the app and marked to be handed over, and of each
+// definition built in the app it uses that is marked as well, and nothing of
+// the repository's. A definition it uses that is not marked is left out and
+// named in the README. One that is not marked is 409 not_marked; one managed
+// in Git is 422 not_built_in_app.
 func (s *Server) mountDownload(mux *http.ServeMux) {
 	requireSession := s.auth.RequireSession
 	mux.Handle("GET /api/v1/jobs/{jobId}/download", requireSession(http.HandlerFunc(s.downloadJob)))
@@ -106,7 +109,11 @@ func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request, kind, uid
 		httpx.Fail(w, http.StatusServiceUnavailable, "unavailable", "the repositories are not available")
 		return
 	}
-	res, err := s.git.Download(r.Context(), gitlab.DownloadRequest{Kind: kind, UID: uid, MayReadJob: mayReadJobOf(r)})
+	// ?handover=1: the files a handover commits, and only those (2.6.1; the
+	// handover dialog's download): the definition and what it uses that is
+	// marked to go with it, as the server's marks say.
+	handover := r.URL.Query().Get("handover") == "1"
+	res, err := s.git.Download(r.Context(), gitlab.DownloadRequest{Kind: kind, UID: uid, MayReadJob: mayReadJobOf(r), Handover: handover})
 	var refused *gitlab.DownloadError
 	switch {
 	case errors.As(err, &refused):
@@ -116,57 +123,19 @@ func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request, kind, uid
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	body, err := downloadZip(res)
+	body, err := res.Zip()
 	if err != nil {
 		httpx.Fail500(w, s.log, "zip_error", err)
 		return
 	}
 	name := downloadNameRe.ReplaceAllString(kind+"-"+res.Name, "_") + ".zip"
+	if handover {
+		name = downloadNameRe.ReplaceAllString(kind+"-"+res.Name+"-handover", "_") + ".zip"
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
-}
-
-// downloadZip is the files at their repository paths and the README beside
-// them. The entries carry the commit's files' bytes and executable bit and a
-// fixed time, so one commit's download is the same bytes every time.
-func downloadZip(res *gitlab.DownloadResult) ([]byte, error) {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	stamp := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	add := func(name string, content []byte, executable bool) error {
-		h := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: stamp}
-		mode := fs.FileMode(0o644)
-		if executable {
-			mode = 0o755
-		}
-		h.SetMode(mode)
-		f, err := zw.CreateHeader(h)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(content)
-		return err
-	}
-	readme := "README.txt"
-	for _, f := range res.Files {
-		if f.Path == readme {
-			readme = "README-cronomicon.txt"
-		}
-	}
-	if err := add(readme, []byte(res.Readme), false); err != nil {
-		return nil, err
-	}
-	for _, f := range res.Files {
-		if err := add(f.Path, f.Content, f.Executable); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

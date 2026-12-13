@@ -49,7 +49,7 @@ func TestConnection(ctx context.Context, cfg *config.Config, url, token, branch 
 	defer cancel()
 	refs, err := remote.ListContext(tctx, opts)
 	if err != nil {
-		res.Error = err.Error()
+		res.Error = withRedirectHint(err).Error()
 		if token != "" {
 			res.Error = strings.ReplaceAll(res.Error, token, "••••")
 		}

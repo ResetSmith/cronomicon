@@ -45,6 +45,11 @@ type Registry struct {
 	// cloneDir gives a repository's clone directory. CloneDirFor, unless a test
 	// replaces it.
 	cloneDir func(repoID string) string
+	// afterDownloadBegins, when set, is called once a download has read its
+	// definition's row in its read transaction and before it reads anything
+	// else: the seam a test uses to make a sync commit, or a re-clone begin,
+	// in the middle of a download. Tests only.
+	afterDownloadBegins func()
 
 	gate chan struct{}
 

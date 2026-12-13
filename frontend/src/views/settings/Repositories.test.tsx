@@ -204,3 +204,86 @@ describe("Settings → Repositories → the allowed hosts switch", () => {
     expect(await screen.findByText(/Any host: the allowed hosts list is off/)).toBeTruthy();
   });
 });
+
+// 2.6.1 HO-17 (question 298): a repository records whose it is, GitHub's or
+// GitLab's, which decides its webhook's address and how its secret is set.
+describe("Settings → Repositories: the repository's host (2.6.1)", () => {
+  it("pre-fills the host from the address while connecting, until someone picks it", async () => {
+    repos = [];
+    render(<RepositoriesSection isGlobal={true} />);
+    await waitFor(() => expect(screen.getByText("Connect")).toBeTruthy());
+    const host = screen.getByLabelText("Host") as HTMLSelectElement;
+    expect(host.value).toBe("gitlab");
+    fireEvent.change(screen.getByLabelText("Repository URL"), { target: { value: "https://github.com/fin/defs.git" } });
+    expect(host.value).toBe("github");
+    fireEvent.change(screen.getByLabelText("Repository URL"), { target: { value: "https://git.example.org/fin/defs.git" } });
+    expect(host.value).toBe("gitlab");
+    // A GitHub Enterprise host is picked by hand, and the address no longer moves it.
+    fireEvent.change(host, { target: { value: "github" } });
+    fireEvent.change(screen.getByLabelText("Repository URL"), { target: { value: "https://ghe.example.org/fin/defs.git" } });
+    expect(host.value).toBe("github");
+    fireEvent.click(screen.getByText("Connect"));
+    await waitFor(() => expect(puts.length).toBe(1));
+    expect((puts[0].body as { kind?: string }).kind).toBe("github");
+  });
+
+  it("shows a GitHub repository its GitHub webhook address, the push event alone, and rotates without asking GitLab", async () => {
+    const { api } = await import("../../api/client");
+    repos = [{ ...finRepo, repoUrl: "https://github.com/fin/defs.git", kind: "github" }];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
+    fireEvent.click(screen.getByText("Edit"));
+    expect((screen.getByLabelText("Webhook URL") as HTMLInputElement).value).toMatch(/\/api\/v1\/webhooks\/github\/repo-fin$/);
+    expect(screen.getByText(/add it in GitHub → Settings → Webhooks/)).toBeTruthy();
+    expect(screen.getByText("Push")).toBeTruthy();
+    expect(screen.queryByText("Merge request")).toBeNull();
+    expect(screen.getByText(/type it into the hook's Secret at GitHub/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Rotate secret"));
+    await waitFor(() =>
+      expect(vi.mocked(api.POST)).toHaveBeenCalledWith(
+        "/agencies/{agencyId}/git-repo/webhook-secret/rotate",
+        expect.objectContaining({ body: { updateGitlab: false } }),
+      ),
+    );
+  });
+
+  it("keeps a GitLab repository's GitLab address, and says the hook moves when the host is changed", async () => {
+    repos = [{ ...finRepo, kind: "gitlab" }];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
+    fireEvent.click(screen.getByText("Edit"));
+    expect((screen.getByLabelText("Webhook URL") as HTMLInputElement).value).toMatch(/\/api\/v1\/webhooks\/gitlab\/repo-fin$/);
+    expect(screen.getByText("Merge request")).toBeTruthy();
+    expect(screen.queryByText(/its deliveries come to another address/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "github" } });
+    expect(screen.getByText(/its deliveries come to another address/)).toBeTruthy();
+  });
+});
+
+// A repository is connected with no webhook secret (2.6.1): its webhook
+// refuses every delivery until Rotate secret makes one, and the card says so.
+describe("Settings → Repositories: a repository with no webhook secret", () => {
+  it("says the webhook refuses every delivery until a secret is made, and stops saying it once one is", async () => {
+    repos = [{ ...finRepo, kind: "github", repoUrl: "https://github.com/fin/defs.git", webhookEnabled: true, webhookSecretSet: false }];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText(/No webhook secret yet: every delivery to its webhook is refused/)).toBeTruthy());
+    expect(screen.getByText(/give the secret to the hook at GitHub/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Edit"));
+    expect(screen.getByText(/None yet: deliveries are refused/)).toBeTruthy();
+    const { api } = await import("../../api/client");
+    vi.mocked(api.POST).mockResolvedValueOnce({ data: { secret: "s3cret-value" } } as never);
+    fireEvent.click(screen.getByText("Rotate secret"));
+    await waitFor(() => expect(screen.getByText("s3cret-value")).toBeTruthy());
+    expect(screen.queryByText(/No webhook secret yet/)).toBeNull();
+  });
+
+  it("says nothing of it when the repository has a secret, or its webhook is off", async () => {
+    repos = [
+      { ...finRepo, webhookEnabled: true, webhookSecretSet: true },
+      { ...finRepo, id: "repo-tax", agencyId: "ag-tax", agencyName: "Tax", webhookEnabled: false, webhookSecretSet: false },
+    ];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Finance's repository")).toBeTruthy());
+    expect(screen.queryByText(/No webhook secret yet/)).toBeNull();
+  });
+});

@@ -2,7 +2,6 @@ package gitlab
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -32,7 +31,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
-	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
@@ -159,66 +157,6 @@ func NewService(db *sql.DB, log *slog.Logger, repoURL, token, cloneDir, webhookS
 		token:         token,
 		webhookSecret: webhookSecret,
 	}
-}
-
-// ValidateWebhookToken validates a webhook token against THIS repository's
-// secret set (its row of git_repos).
-// If CRONOMICON_GITLAB_WEBHOOK_SECRET is set, only that secret is accepted.
-// Otherwise, it checks the active secret and, if the overlap window has not expired,
-// the previous secret stored in the database (encrypted using KEK).
-//
-// The environment's secret and the secret read at start-up are Global's
-// repository's alone (GR-21): they are scalar, and a second repository that
-// honoured them would open its webhook to whoever holds Global's secret.
-func (s *Service) ValidateWebhookToken(ctx context.Context, token string) bool {
-	// ctEq is a local alias for constant-time string comparison to prevent
-	// timing-based webhook secret enumeration (PP-L10).
-	ctEq := func(a, b string) bool {
-		return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-	}
-
-	// 1. Env var override check
-	if envSecret := settings.EnvWebhookSecret(s.repo()); envSecret != "" {
-		return ctEq(token, envSecret)
-	}
-	bootSecret := ""
-	if s.repo() == repoid.Global {
-		bootSecret = s.webhookSecret
-	}
-
-	// 2. Read secrets from database
-	row := s.db.QueryRowContext(ctx, `
-		SELECT webhook_secret_enc, webhook_secret_prev_enc, webhook_overlap_until
-		FROM git_repos WHERE id=?`, s.repo())
-	var secretEnc, prevEnc, overlapUntil sql.NullString
-	if err := row.Scan(&secretEnc, &prevEnc, &overlapUntil); err != nil {
-		// Fallback to static webhookSecret loaded at boot if DB query fails or has no rows
-		return bootSecret != "" && ctEq(token, bootSecret)
-	}
-
-	// 3. Decrypt and check active secret
-	if secretEnc.Valid && secretEnc.String != "" && s.Cfg != nil {
-		decrypted, err := secrets.DecryptSetting(s.Cfg, secrets.SettingsBinding(secrets.LabelGitWebhookSecret, s.repo()), secretEnc.String)
-		if err == nil && ctEq(token, decrypted) {
-			return true
-		}
-	} else if bootSecret != "" && ctEq(token, bootSecret) {
-		// If DB has no active secret but boot secret matches, accept it
-		return true
-	}
-
-	// 4. Decrypt and check previous secret if within overlap window
-	if prevEnc.Valid && prevEnc.String != "" && overlapUntil.Valid && overlapUntil.String != "" && s.Cfg != nil {
-		expiry, err := time.Parse(time.RFC3339, overlapUntil.String)
-		if err == nil && time.Now().UTC().Before(expiry) {
-			decryptedPrev, err := secrets.DecryptSetting(s.Cfg, secrets.SettingsBinding(secrets.LabelGitWebhookSecretPrev, s.repo()), prevEnc.String)
-			if err == nil && ctEq(token, decryptedPrev) {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 // repo is the id of the repository this Service syncs: Global's, unless the
@@ -1923,7 +1861,7 @@ func (s *Service) transfer(ctx context.Context, do func(context.Context) error) 
 	limit := s.fetchTimeout()
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	err := do(tctx)
+	err := withRedirectHint(do(tctx))
 	if err != nil && ctx.Err() == nil && errors.Is(tctx.Err(), context.DeadlineExceeded) {
 		// Not go-git's own words for it, which differ by transport and by how
 		// far the transfer had got. And not when it is ctx that ended (a caller

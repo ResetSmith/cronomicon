@@ -24,6 +24,7 @@ import (
 //	GET  /api/v1/git/history             (operator; paginated sync events)
 //	POST /api/v1/webhooks/gitlab         (unauthenticated; X-Gitlab-Token; Global's repository)
 //	POST /api/v1/webhooks/gitlab/{repoId} (the same, for the repository named)
+//	POST /api/v1/webhooks/github/{repoId} (unauthenticated; X-Hub-Signature-256; 2.6.1)
 func (s *Server) mountGit(mux *http.ServeMux) {
 	// One sync service per repository, owned by a registry (GR-11). Each
 	// resolves its repository's URL and token from its row when it is built,
@@ -65,6 +66,11 @@ func (s *Server) mountGit(mux *http.ServeMux) {
 	// installation's hook points at already, and means Global's.
 	mux.Handle("POST /api/v1/webhooks/gitlab/{repoId}",
 		http.HandlerFunc(h.WebhookGitLab))
+	// A GitHub repository's deliveries (2.6.1 HO-12, question 292): their own
+	// route, verified by X-Hub-Signature-256 over the raw body. Its body is
+	// bounded at GitHub's payload cap, not the API's (limitBody).
+	mux.Handle("POST /api/v1/webhooks/github/{repoId}",
+		http.HandlerFunc(h.WebhookGitHub))
 
 	// ── Schedule push audit (operator; GET — no CSRF) ──────────────────────
 	mux.Handle("GET /api/v1/schedule-pushes",

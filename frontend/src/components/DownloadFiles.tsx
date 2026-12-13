@@ -23,13 +23,19 @@ import { Btn } from "./ui";
 export const DOWNLOAD_FILES_HINT =
   "A zip of this definition's files with what it needs, and a README. A definition built in the app is written as the file a repository would hold. To give it to another agency, hand them the files: they commit them to their own repository and sync it. Nothing is recorded.";
 
+const HANDOVER_FILES_HINT =
+  "A zip of the files to commit for the handover: this definition and what it uses that is marked to go, written as a repository holds them, and a README.";
+
 export type DownloadTarget =
   | { kind: "job"; id: number | string; name: string }
   | { kind: "workflow"; id: number | string; name: string }
   | { kind: "schedule"; name: string; source: "git" | "cronomicon"; agencyId?: string };
 
-export function DownloadFilesButton(props: DownloadTarget) {
+// handover: the handover dialog's download (2.6.1): the files of what is
+// marked to be handed over, and nothing of the repository's (`?handover=1`).
+export function DownloadFilesButton(props: DownloadTarget & { handover?: boolean }) {
   const { kind, name } = props;
+  const handover = props.handover ? ({ handover: "1" } as const) : undefined;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const download = async () => {
@@ -37,11 +43,11 @@ export function DownloadFilesButton(props: DownloadTarget) {
     setErr(null);
     const { data, error } =
       props.kind === "job"
-        ? await api.GET("/jobs/{jobId}/download", { params: { path: { jobId: Number(props.id) } }, parseAs: "blob" })
+        ? await api.GET("/jobs/{jobId}/download", { params: { path: { jobId: Number(props.id) }, ...(handover ? { query: handover } : {}) }, parseAs: "blob" })
         : props.kind === "workflow"
-          ? await api.GET("/workflows/{workflowId}/download", { params: { path: { workflowId: Number(props.id) } }, parseAs: "blob" })
+          ? await api.GET("/workflows/{workflowId}/download", { params: { path: { workflowId: Number(props.id) }, ...(handover ? { query: handover } : {}) }, parseAs: "blob" })
           : await api.GET("/schedule-defs/{name}/download", {
-              params: { path: { name: props.name }, query: { source: props.source, ...(props.agencyId ? { agencyId: props.agencyId } : {}) } },
+              params: { path: { name: props.name }, query: { source: props.source, ...(props.agencyId ? { agencyId: props.agencyId } : {}), ...handover } },
               parseAs: "blob",
             });
     setBusy(false);
@@ -52,7 +58,7 @@ export function DownloadFilesButton(props: DownloadTarget) {
     const url = URL.createObjectURL(data as unknown as Blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${kind}-${name.replace(/[^A-Za-z0-9._-]+/g, "_")}.zip`;
+    a.download = `${kind}-${name.replace(/[^A-Za-z0-9._-]+/g, "_")}${props.handover ? "-handover" : ""}.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -60,7 +66,7 @@ export function DownloadFilesButton(props: DownloadTarget) {
   };
   return (
     <>
-      <Btn small onClick={() => void download()} disabled={busy} title={DOWNLOAD_FILES_HINT}>
+      <Btn small onClick={() => void download()} disabled={busy} title={props.handover ? HANDOVER_FILES_HINT : DOWNLOAD_FILES_HINT}>
         {busy ? "Working…" : "Download files"}
       </Btn>
       {err && (
