@@ -69,7 +69,7 @@ export function ManagedInGit({
         <>
           It is {fileWord} of {name}'s leftover repository, which no longer syncs: {name} runs nothing. To keep it, the
           agency whose work it is adds the file to its own repository
-          {kind === "schedule" ? "" : " (Download files gives it with what it needs)"}.
+          {kind === "schedule" ? " (Download files gives it)" : " (Download files gives it with what it needs)"}.
         </>
       ) : (
         <>

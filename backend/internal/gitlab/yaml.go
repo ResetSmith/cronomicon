@@ -118,6 +118,42 @@ type ScheduleEntry struct {
 // scheduleNameRe constrains schedule entry names to a slug form.
 var scheduleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// ScheduleSpecError judges how a first-class schedule fires, as the schedule
+// editor does (api.scheduleInput.specOf, then cronutil.Spec.Validate): a cron
+// expression, or an interval with a start to anchor it, or a start alone for a
+// schedule that fires once. It returns the field at fault with the error. A
+// file and the editor are held to one rule (2.6.0 DS-8, completed by HO-16):
+// what the editor accepts as a schedule, a file accepts, and the reverse.
+//
+// The window is read as written here (a bound that does not parse is the
+// error), where resolveSchedules, at sync, drops a malformed window with a
+// warning and goes on: this is the check that decides whether the file is
+// read at all.
+func ScheduleSpecError(cron, interval, startAt, endAt string) (field string, err error) {
+	start, end, werr := NormalizeWindow(startAt, endAt)
+	if werr != nil {
+		return "spec.startAt", werr
+	}
+	spec := cronutil.Spec{
+		Cron: strings.TrimSpace(cron), Interval: strings.TrimSpace(interval),
+		Window: cronutil.NewWindow(parseRFC3339Ptr(start), parseRFC3339Ptr(end)),
+	}
+	if serr := spec.Validate(); serr != nil {
+		switch spec.Mode() {
+		case cronutil.ModeCron:
+			if spec.Interval != "" {
+				return "spec.interval", serr
+			}
+			return "spec.cron", serr
+		case cronutil.ModeInterval:
+			return "spec.interval", serr
+		default:
+			return "spec.cron", fmt.Errorf("a Schedule must say how it fires: spec.cron, or spec.interval with spec.startAt, or spec.startAt alone for one that fires once (%w)", serr)
+		}
+	}
+	return "", nil
+}
+
 // ReactionEntry is one named entry in a Job/Workflow spec's `reactions:` list
 // (RX-13): "when the named upstream finishes with onOutcome, run me".
 //
@@ -988,7 +1024,13 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 		}
 	}
 
-	// A10a — first-class Schedule validation: a name slug, exactly one valid cron.
+	// A10a — first-class Schedule validation: a name slug, and a spec the
+	// schedule editor would take. Until 2.6.1 this asked for spec.cron, so a
+	// schedule that fires by interval or once, which the editor has always
+	// made, had no file form (HO-16, question 297; found by the survey for
+	// 2.6.1). The rule is the composer's own, cronutil.Spec.Validate, which
+	// resolveSchedules already asked at sync, after this check had refused the
+	// file.
 	if kindVal == "Schedule" {
 		var sd ScheduleYAML
 		if err := yaml.Unmarshal(data, &sd); err == nil {
@@ -999,13 +1041,8 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				errs = append(errs, ValidationError{File: file, Field: "metadata.name",
 					Message: fmt.Sprintf("invalid schedule name %q (want %s)", name, scheduleNameRe.String())})
 			}
-			cron := strings.TrimSpace(sd.Spec.Cron)
-			if cron == "" {
-				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
-					Message: "a Schedule must define spec.cron"})
-			} else if !cronutil.Valid(cron) {
-				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
-					Message: fmt.Sprintf("invalid cron expression %q", cron)})
+			if field, serr := ScheduleSpecError(sd.Spec.Cron, sd.Spec.Interval, sd.Spec.StartAt, sd.Spec.EndAt); serr != nil {
+				errs = append(errs, ValidationError{File: file, Field: field, Message: serr.Error()})
 			}
 		} else {
 			// A value of the wrong shape (retries: many). Sync refuses the

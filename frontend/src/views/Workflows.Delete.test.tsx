@@ -130,10 +130,10 @@ describe("Workflows — expanded-row Delete", () => {
     expect(within(q.getByText("git-wf").closest("tr")!).queryByRole("link", { name: "Edit" })).toBeNull();
   });
 
-  // 2.6.0 (question 278): Download files is a read, offered on a Git-owned
-  // workflow to whoever sees the row, compose or not; a workflow built in the
-  // app has no files. "Give to an agency…" is gone.
-  it("offers Download files on a git row to someone who may not compose, and not on one built in the app", async () => {
+  // 2.6.0 (question 278): Download files is a read, offered to whoever sees
+  // the row, compose or not. "Give to an agency…" is gone. Since 2.6.1 (HO-7)
+  // a workflow built in the app has files too, so the button is on every row.
+  it("offers Download files on a git row and on one built in the app, to someone who may not compose", async () => {
     composeOn = false;
     const q = await renderWorkflows();
     expandRow(q, "git-wf");
@@ -142,7 +142,7 @@ describe("Workflows — expanded-row Delete", () => {
     expandRow(q, "git-wf");
     expandRow(q, "cronomicon-wf");
     await waitFor(() => expect(panelOpen(q)).toBeTruthy());
-    expect(q.queryByRole("button", { name: "Download files" })).toBeNull();
+    expect(q.getByRole("button", { name: "Download files" })).toBeTruthy();
   });
 
   // 2.6.0 DS5: the panel says where a Git-owned workflow is changed (the

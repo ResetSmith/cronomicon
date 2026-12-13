@@ -113,9 +113,27 @@ func TestDownloadFilesIsARead(t *testing.T) {
 			}
 		}
 	}
-	// A definition built in the app has no files.
-	if rec := gateReq(t, h, http.MethodGet, app, gFinAdmin, ""); rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "not_in_git" {
-		t.Errorf("downloading a job built in the app = %d %s, want 422 not_in_git", rec.Code, rec.Body)
+	// A definition built in the app has files too since 2.6.1 (HO-7; it was
+	// 422 not_in_git): its row written as the file a repository would hold.
+	// Read by the same people, and absent to another agency's.
+	rec = gateReq(t, h, http.MethodGet, app, gFinViewer, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("FIN's viewer downloading a job built in the app = %d (%s)", rec.Code, rec.Body)
+	}
+	appFiles := unzip(rec.Body.Bytes())
+	if got := names(appFiles); got != "README.txt jobs/built-here.yaml" {
+		t.Errorf("the app job's zip holds %s", got)
+	}
+	if got := appFiles["jobs/built-here.yaml"]; !strings.Contains(got, "name: built-here\n") || !strings.Contains(got, "scope: fin-hosts\n") ||
+		!strings.Contains(got, `command: "true"`) {
+		t.Errorf("the rendered job:\n%s", got)
+	}
+	if !strings.Contains(appFiles["README.txt"], "written by Cronomicon") {
+		t.Errorf("the README does not say the file was written by Cronomicon:\n%s", appFiles["README.txt"])
+	}
+	gone := gateReq(t, h, http.MethodGet, strings.Replace(app, "/download", "999/download", 1), gTaxAdmin, "")
+	if rec := gateReq(t, h, http.MethodGet, app, gTaxAdmin, ""); rec.Code != http.StatusNotFound || rec.Body.String() != gone.Body.String() {
+		t.Errorf("TAX downloading FIN's app job = %d %s, want 404 as for one that is not there", rec.Code, rec.Body)
 	}
 	// Nothing was written or recorded by any of it.
 	if after := logs(); after != before {

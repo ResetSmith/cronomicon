@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 // Download files (2.6.0, question 278): the button asks the definition's own
 // download route, saves what comes back, and says why when nothing does.
-const gets: { path: string; id: unknown }[] = [];
+const gets: { path: string; id: unknown; query?: unknown }[] = [];
 let answer: { data?: Blob; error?: { code: string; message: string } } = {};
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -12,8 +12,8 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     api: {
-      GET: vi.fn(async (path: string, init: { params: { path: Record<string, unknown> } }) => {
-        gets.push({ path, id: Object.values(init.params.path)[0] });
+      GET: vi.fn(async (path: string, init: { params: { path: Record<string, unknown>; query?: unknown } }) => {
+        gets.push({ path, id: Object.values(init.params.path)[0], ...(init.params.query ? { query: init.params.query } : {}) });
         return answer;
       }),
     } as unknown as typeof actual.api,
@@ -47,6 +47,20 @@ describe("Download files", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download files" }));
     await waitFor(() => expect(created).toEqual(["job-nightly_backup_eu.zip", "workflow-chain.zip"]));
     expect(gets[1]).toEqual({ path: "/workflows/{workflowId}/download", id: 3 });
+    cleanup();
+
+    // 2.6.1 (HO-7): a schedule is addressed as its detail is: its name, its
+    // source, and its agency when the row carries one.
+    render(<DownloadFilesButton kind="schedule" name="nightly" source="cronomicon" agencyId="ag-ops" />);
+    fireEvent.click(screen.getByRole("button", { name: "Download files" }));
+    await waitFor(() => expect(created).toHaveLength(3));
+    expect(created[2]).toBe("schedule-nightly.zip");
+    expect(gets[2]).toEqual({ path: "/schedule-defs/{name}/download", id: "nightly", query: { source: "cronomicon", agencyId: "ag-ops" } });
+    cleanup();
+    render(<DownloadFilesButton kind="schedule" name="weekly" source="git" />);
+    fireEvent.click(screen.getByRole("button", { name: "Download files" }));
+    await waitFor(() => expect(created).toHaveLength(4));
+    expect(gets[3]).toEqual({ path: "/schedule-defs/{name}/download", id: "weekly", query: { source: "git" } });
     click.mockRestore();
   });
 

@@ -20,6 +20,7 @@ import { RefreshScope } from "../components/RefreshScope";
 import { globalAgencyName } from "../globalName";
 import { CentralGate, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { DownloadFilesButton } from "../components/DownloadFiles";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -576,6 +577,17 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${c.border}`, paddingTop: 12 }}>
+        {/* 2.6.1 (HO-7) — a schedule is a definition and has its file, like a
+            job's: the repository's for one managed in Git, written by the
+            server for one built in the app. A read: anyone who sees the row. */}
+        {s.name && (
+          <DownloadFilesButton
+            kind="schedule"
+            name={s.name}
+            source={isCronomicon ? "cronomicon" : "git"}
+            agencyId={s.ownerAgency || undefined}
+          />
+        )}
         {isCronomicon ? (
           canCompose && authorWhy ? (
             <>

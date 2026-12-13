@@ -304,13 +304,14 @@ describe("Jobs — row History for a composer (SO-2)", () => {
   });
 });
 
-// 2.6.0 (question 278): "Download files" on a Git-owned job, for anyone who
-// sees the row: a download is a read. It replaced "Give to an agency…", which
-// was a global administrator's. A job built in the app has no files.
-describe("Jobs — download a Git-owned job's files", () => {
+// 2.6.0 (question 278): "Download files" on a job, for anyone who sees the
+// row: a download is a read. It replaced "Give to an agency…", which was a
+// global administrator's. Since 2.6.1 (HO-7) a job built in the app has files
+// too (the server writes them), so the button is on every job.
+describe("Jobs — download a job's files", () => {
   const download = (q: ReturnType<typeof within>) => q.queryByRole("button", { name: "Download files" });
 
-  it("offers it on a Git job to someone who may do nothing else, and not on a job built in the app", async () => {
+  it("offers it on a Git job and on a job built in the app, to someone who may do nothing else", async () => {
     composeOn = false;
     const q = await renderJobs();
     await capsLanded();
@@ -320,7 +321,7 @@ describe("Jobs — download a Git-owned job's files", () => {
     expandRow(q, "git-job");
     expandRow(q, "cronomicon-job");
     await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
-    expect(download(q)).toBeNull();
+    expect(download(q)).toBeTruthy();
   });
 
   // 2.6.0 DS5: the panel says where a Git-owned job is changed, once the

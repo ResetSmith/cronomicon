@@ -215,7 +215,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download the files of a Git-owned job
+         * Download the files of a job
          * @description v2.6.0 (question 278). A zip of the job's files WITH what it needs,
          *     laid out as its repository holds them, and a `README.txt` beside
          *     them: the job's file, its script (a script document's body file or project
@@ -243,10 +243,21 @@ export interface paths {
          *     backslash, a `.git` directory). One file is read where one is meant:
          *     only a script's project directory is copied whole.
          *
-         *     422 `not_in_git` for a job built in the app (it has no files), 409
-         *     `unsynced` when its repository has no synced commit, 422 `unreadable`
-         *     when a file is not in that commit or is a directory where a file is
-         *     meant, 422 `too_large` over 64 MiB (judged before anything is read).
+         *     **A job built in the app (v2.6.1).** It has files too: Cronomicon
+         *     writes it as the file a repository would hold (`jobs/<name>.yaml`:
+         *     by reference, `script_ref` and `scheduleRefs`, stating no source and
+         *     carrying no identity), beside its script from its agency's
+         *     repository, the files of the Git schedules it names and a rendering
+         *     of each schedule built in the app. The README marks each file
+         *     written by Cronomicon: it is in no repository. Until 2.6.1 this
+         *     answered 422 `not_in_git`. A rendered file never takes the path of
+         *     a file its agency's repository holds (`jobs/<name>-2.yaml`); its
+         *     name in Cronomicon is its `metadata.name`.
+         *
+         *     409 `unsynced` when the repository the files are read from has no
+         *     synced commit, 422 `unreadable` when a file is not in that commit or
+         *     is a directory where a file is meant, 422 `too_large` over 64 MiB
+         *     (judged before anything is read).
          */
         get: operations["downloadJobFiles"];
         put?: never;
@@ -928,6 +939,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/schedule-defs/{name}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the file of a schedule
+         * @description v2.6.1 (HO-7). A zip of the schedule's file and a `README.txt`: the
+         *     repository's file at its synced commit for a schedule managed in
+         *     Git, and the file a repository would hold, written by Cronomicon,
+         *     for one built in the app (`schedules/<name>.yaml`). A schedule is a
+         *     definition like a job or a workflow and is handed to another agency,
+         *     or to its own repository, the same way; `GET /jobs/{jobId}/download`
+         *     describes the README and what a download does not do (nothing is
+         *     written, stamped or recorded).
+         *
+         *     **A read.** The schedule is the one `GET /schedule-defs/{name}`
+         *     means (`source`, default git, and `agencyId` when more than one
+         *     agency the caller reads holds the name), and is downloaded by
+         *     whoever reads that detail; one the caller may not read answers 404.
+         *
+         *     409 `unsynced` when its repository has no synced commit, 422
+         *     `unreadable` when its file is not in that commit.
+         */
+        get: operations["downloadScheduleFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/schedule-defs/{name}": {
         parameters: {
             query?: never;
@@ -1107,7 +1153,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download the files of a Git-owned workflow
+         * Download the files of a workflow
          * @description v2.6.0 (question 278). A zip of the workflow's files WITH what it needs,
          *     laid out as its repository holds them, and a `README.txt` beside
          *     them: the workflow's file, its schedules, and every job and sub-workflow
@@ -1135,10 +1181,23 @@ export interface paths {
          *     backslash, a `.git` directory). One file is read where one is meant:
          *     only a script's project directory is copied whole. A job a step runs on a scope the caller does not read is left out and named too.
          *
-         *     422 `not_in_git` for a workflow built in the app (it has no files), 409
-         *     `unsynced` when its repository has no synced commit, 422 `unreadable`
-         *     when a file is not in that commit or is a directory where a file is
-         *     meant, 422 `too_large` over 64 MiB (judged before anything is read).
+         *     **Whoever owns what (v2.6.1).** Each job, sub-workflow and schedule
+         *     is found by its name in the workflow's agency, and comes as the
+         *     repository's file when it is managed in Git and as a file written by
+         *     Cronomicon when it was built in the app (as `GET /jobs/{jobId}/download`
+         *     describes): a workflow built in the app is itself rendered, its steps
+         *     written by name with no identity and no `jobSource`. Until 2.6.1 a
+         *     workflow built in the app answered 422 `not_in_git`, and a job built
+         *     in the app that a Git workflow's step runs was only named in the
+         *     README. 422 `no_file_form` when the workflow was built in the app and
+         *     cannot be written as a file (a step pinned to a job that is gone, or
+         *     to another agency's); one that a step reaches and that has no file
+         *     form is left out and named in the README.
+         *
+         *     409 `unsynced` when the repository the files are read from has no
+         *     synced commit, 422 `unreadable` when a file is not in that commit or
+         *     is a directory where a file is meant, 422 `too_large` over 64 MiB
+         *     (judged before anything is read).
          */
         get: operations["downloadWorkflowFiles"];
         put?: never;
@@ -14589,6 +14648,37 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    downloadScheduleFiles: {
+        parameters: {
+            query?: {
+                source?: "git" | "cronomicon";
+                /** @description Whose schedule of the name (v2.4.0): required when more than one agency has one of the source (409 ambiguous_schedule otherwise); a live one is meant before one in the recycle bin. */
+                agencyId?: components["parameters"]["scheduleAgencyId"];
+            };
+            header?: never;
+            path: {
+                /** @description First-class schedule name (metadata.name); disambiguated by ?source when both origins exist, and by ?agencyId when more than one agency has one of the name (v2.4.0). */
+                name: components["parameters"]["scheduleDefName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`schedule-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
         };

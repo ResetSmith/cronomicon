@@ -762,10 +762,11 @@ export function Jobs() {
                         <Btn small style={{ minWidth: 72 }} disabled={busy} onClick={() => act(j, "pause")}>Pause</Btn>
                       )
                     ))}
-                  {/* 2.6.0 (question 278) — a Git-owned job's files with what it
-                      needs, to hand to another agency. A read: anyone who sees
-                      the row. It replaced "Give to an agency…". */}
-                  {j.source === "git" && j.id != null && (
+                  {/* 2.6.0 (question 278) — a job's files with what it needs, to
+                      hand to another agency. A read: anyone who sees the row. It
+                      replaced "Give to an agency…". Since 2.6.1 (HO-7) a job
+                      built in the app has them too, written by the server. */}
+                  {j.id != null && (
                     <DownloadFilesButton kind="job" id={j.id} name={j.name ?? "job"} />
                   )}
                   {/* Edit + Delete only for cronomicon rows the caller may compose (D6

@@ -710,10 +710,11 @@ export function Workflows() {
                       {w.disabled ? "Resume" : "Pause"}
                     </Btn>
                   )}
-                  {/* 2.6.0 (question 278) — a Git-owned workflow's files with what
-                      it runs, to hand to another agency. A read: anyone who sees
-                      the row. It replaced "Give to an agency…". */}
-                  {w.source === "git" && w.id != null && (
+                  {/* 2.6.0 (question 278) — a workflow's files with what it runs,
+                      to hand to another agency. A read: anyone who sees the row.
+                      It replaced "Give to an agency…". Since 2.6.1 (HO-7) a
+                      workflow built in the app has them too. */}
+                  {w.id != null && (
                     <DownloadFilesButton kind="workflow" id={w.id} name={w.name ?? "workflow"} />
                   )}
                   {/* Delete was previously editor-only; it is now also a row action
