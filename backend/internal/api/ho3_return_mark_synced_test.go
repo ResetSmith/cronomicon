@@ -26,10 +26,25 @@ import (
 //
 // The repository is a real one, served over HTTP by git's own http-backend on
 // the test's loopback, and synced by the registry as the server syncs it.
+//
+// It runs in a process of its own (the test binary run again for this test
+// alone): sync installs its guarded HTTP transport for git once per process
+// (gitlab.installGuardedGitTransport), with the policy of the first sync to
+// run, and another test of this package may have synced first with loopback
+// refused.
 func TestHO3_AReturnMarkIsJudgedOnWhatARealSyncStored(t *testing.T) {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git is not installed: the repository is served by git http-backend")
+	}
+	if os.Getenv("CRONOMICON_TEST_HO3_OWN_PROCESS") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHO3_AReturnMarkIsJudgedOnWhatARealSyncStored$", "-test.v")
+		cmd.Env = append(os.Environ(), "CRONOMICON_TEST_HO3_OWN_PROCESS=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestHO3_AReturnMarkIsJudgedOnWhatARealSyncStored") {
+			t.Fatalf("in its own process: %v\n%s", err, out)
+		}
+		return
 	}
 	h, pool := gateServer(t)
 	agenciesGetTheirOwnRepository(t, pool)
