@@ -5,6 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MovePanel } from "../components/MoveMark";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -752,6 +753,11 @@ export function Workflows() {
                   {/* 2.6.0 DS5 — a Git-owned workflow says where it is changed,
                       which is why the strip above offers no Edit (DS-2). */}
                   {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
+                  {/* 2.6.1 HO5 — handed over to its repository, or kept in
+                      the app when its file is removed, staying itself. */}
+                  {w.uid && w.id != null && (
+                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
+                  )}
 
                   <Section title={`Steps (${(w.steps ?? []).length})`}>
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;

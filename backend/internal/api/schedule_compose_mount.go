@@ -359,6 +359,10 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
+	if err := clearReturnCheck(r.Context(), tx, "schedule", schedUID); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 
 	if err := tx.Commit(); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)

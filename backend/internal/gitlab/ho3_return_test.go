@@ -281,6 +281,11 @@ func TestHO3_AFileChangedAfterTheMarkIsKeptWithAWarning(t *testing.T) {
 	if got := f.str(`SELECT outcome FROM activity WHERE action = 'returned to the app' AND job_uid = ?`, uid); got != "warning" {
 		t.Errorf("the activity row's outcome = %s, want warning", got)
 	}
+	// Kept until it is saved in the editor, for the notice, the panel and the
+	// editor (HO5).
+	if got := f.str(`SELECT notes FROM definition_return_checks WHERE kind = 'job' AND uid = ?`, uid); !strings.Contains(got, "changed after it was marked") {
+		t.Errorf("what the job has to check: %q", got)
+	}
 	// The job with no form in the app is held: still Git, marked, not deleted.
 	if got := f.str(`SELECT source || '|' || (SELECT COUNT(*) FROM definition_moves WHERE uid = jobs.uid) FROM jobs WHERE uid = ?`, inline); got != "git|1" {
 		t.Errorf("a job whose file came to give its own body: %s, want held", got)

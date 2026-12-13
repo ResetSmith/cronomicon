@@ -11328,7 +11328,7 @@ components:
     DefinitionMove:
       type: object
       description: v2.6.1 (HO-2, HO-9) — a definition's mark, and what a move of it means.
-      required: [kind, uid, name, source, agencyId, mark, handover, return]
+      required: [kind, uid, name, source, agencyId, mark, canMark, toCheck, handover, return]
       properties:
         kind: { type: string, enum: [job, workflow, schedule] }
         uid: { type: string }
@@ -11344,6 +11344,16 @@ components:
                 direction: { type: string, enum: [handover, return] }
                 markedBy: { type: string }
                 markedAt: { type: string, format: date-time }
+        canMark:
+          type: boolean
+          description: The caller may set and withdraw this definition's mark (its delete gate), asked without auditing a refusal.
+        toCheck:
+          type: array
+          items: { type: string }
+          description: |
+            For a definition a sync kept in the app (a return) with something
+            the app's editor was not asked about: what to check. Empty
+            otherwise, and once it is saved in its editor.
         handover:
           description: Null for a definition managed in Git.
           oneOf:
@@ -11372,7 +11382,7 @@ components:
           oneOf:
             - { type: 'null' }
             - type: object
-              required: [allowed]
+              required: [allowed, statedBy, callers]
               properties:
                 allowed: { type: boolean }
                 refusal:
@@ -11381,6 +11391,14 @@ components:
                   properties:
                     code: { type: string, enum: [built_in_app, no_repository, cannot_keep_in_app, forbidden] }
                     message: { type: string }
+                statedBy:
+                  type: array
+                  description: |
+                    What in the agency's repository states this definition's
+                    source as the repository's (a reaction's `onSource: git`,
+                    a step's `jobSource: git`), which a return makes false.
+                  items: { $ref: '#/components/schemas/DefinitionMoveRef' }
+                callers: { type: string, description: The callers Cronomicon cannot see, in words. }
     DefinitionMoveRef:
       type: object
       required: [kind, name]
@@ -11389,6 +11407,7 @@ components:
         name: { type: string }
         uid: { type: string }
         what: { type: string, description: What in it states the source (statedBy only). }
+        marked: { type: boolean, description: "For `uses`: it is marked to be handed over already." }
     FreezeOverrideRequest:
       type: object
       description: v2.5.9 (FO-4) — start this run now through the freezes in force, with why.
@@ -14706,6 +14725,14 @@ components:
               while it waits. The detail names them (the first ten, and how
               many more). Subject: the agency's id. Filed under that agency. It
               clears when none has waited that long.
+            - `returned_to_check` — v2.6.1: an agency's definitions a sync kept
+              in the app when their files were removed (a return) with
+              something the app's editor was not asked about: the file
+              changed after the mark to keep it, its script's run type
+              changed, or a script or schedule it names went in the same
+              commit. Saving each in its editor runs every check and clears
+              it. The detail names them and what to check (the first ten).
+              Subject: the agency's id. Filed under that agency.
             - `runner_vault_file_ignored` — v2.5.7: an agent is still
               configured with an Ansible Vault password file of its own, which
               it ignores (it says so at every start). The file is unused and

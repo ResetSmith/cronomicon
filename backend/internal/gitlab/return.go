@@ -313,6 +313,27 @@ func (s *Service) returnDef(ctx context.Context, tx *sql.Tx, kind, uid, name, no
 	return &returnedDef{kind: kind, name: name, uid: uid, path: path}, nil
 }
 
+// noteReturnCheck keeps what was not judged of a definition kept in the app
+// (definition_return_checks, 2.6.1 HO5) until someone saves it in the editor,
+// for the notice and for its panel and editor; a definition kept with nothing
+// to check has none (and any from an earlier return is cleared).
+func (s *Service) noteReturnCheck(ctx context.Context, tx *sql.Tx, kind, uid string, notes []string, now string) error {
+	if len(notes) == 0 {
+		_, err := tx.ExecContext(ctx, `DELETE FROM definition_return_checks WHERE kind = ? AND uid = ?`, kind, uid)
+		return err
+	}
+	b, err := json.Marshal(notes)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO definition_return_checks (kind, uid, notes, returned_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (kind, uid) DO UPDATE SET notes = excluded.notes, returned_at = excluded.returned_at`, kind, uid, string(b), now)
+	if err != nil {
+		return fmt.Errorf("keep what the %s kept in the app has to check: %w", kind, err)
+	}
+	return nil
+}
+
 // holdReturns keeps each held definition as it is, by counting it as seen by
 // this sync (the prune deletes only what this sync did not stamp), and says
 // why in the repository's problems.

@@ -1014,6 +1014,10 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
+	if err := clearReturnCheck(r.Context(), tx, "job", uid); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	for i, e := range entries {
 		var envJSON any
 		if len(e.Env) > 0 {

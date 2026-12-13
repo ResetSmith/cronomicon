@@ -23,6 +23,7 @@ import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { VAULT_PASSWORD_DELIVERED, VaultPasswordsField, vaultPasswordsToWire, type VaultPassword } from "./jobs/VaultPasswords";
 import type { components } from "../api/schema";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MoveEditorNote } from "../components/MoveMark";
 
 type Script = components["schemas"]["Script"];
 type Schedule = components["schemas"]["Schedule"];
@@ -196,6 +197,8 @@ export function JobComposer() {
   // are present — a clone of an open editor is not a state this UI produces.
   const cloneId = editId ? null : search.get("cloneFrom");
   const isEdit = !!editId;
+  // The uid of the job being edited, for what its move says (2.6.1 HO5).
+  const [editUid, setEditUid] = useState<string | null>(null);
   // The job to prefill the form from, in either mode.
   const loadId = editId ?? cloneId;
   // 2.4.4 (SW-8) — a link to another agency's job switches to its agency.
@@ -363,6 +366,7 @@ export function JobComposer() {
       }
       const j = data as Job;
       if (editId) setJobOwner((j as { ownerAgency?: string }).ownerAgency || undefined);
+      if (editId) setEditUid(j.uid || null);
       if (j.source !== "cronomicon") {
         setGitSource({ path: j.sourcePath, agency: (j as { ownerAgency?: string }).ownerAgency || undefined });
         return;
@@ -883,6 +887,9 @@ export function JobComposer() {
         padding: 24,
       }}
     >
+      {/* 2.6.1 HO5 — marked to be handed over (an edit after the download is
+          replaced by the file), or kept in the app with something to check. */}
+      {editUid && <MoveEditorNote kind="job" uid={editUid} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>

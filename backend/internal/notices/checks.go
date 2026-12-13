@@ -62,6 +62,7 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindJobScriptGone, checkJobScriptGone},
 		{KindJobWithoutScope, checkJobWithoutScope},
 		{KindHandoverWaiting, checkHandoverWaiting}, // 2.6.1 HO-10
+		{KindReturnedToCheck, checkReturnedToCheck}, // 2.6.1 HO5
 		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
 		{KindKeyBindingUnused, checkKeyBindingUnused}, // 2.5.8 SC-23
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},

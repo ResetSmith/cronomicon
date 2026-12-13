@@ -1430,6 +1430,11 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 				break
 			}
 			kept.notes = returns.notes[k.kind][name]
+			if kerr = s.noteReturnCheck(ctx, tx, k.kind, uid, kept.notes, nowStr); kerr != nil {
+				allErrs = append(allErrs, kerr.Error())
+				dbErr = kerr
+				break
+			}
 			returned = append(returned, *kept)
 		}
 	}

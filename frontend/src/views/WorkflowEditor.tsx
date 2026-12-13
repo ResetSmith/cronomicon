@@ -23,6 +23,7 @@ import { deleteBlockedNote, reactionsWatchingRefusal } from "./scheduling/reacti
 import type { components } from "../api/schema";
 import { useAgencyOptional } from "../agency";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MoveEditorNote } from "../components/MoveMark";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -259,6 +260,8 @@ export function WorkflowEditor() {
   const navigate = useNavigate();
   const editId = useSearchParams()[0].get("id");
   const isEdit = !!editId;
+  // The uid of the workflow being edited, for what its move says (2.6.1 HO5).
+  const [editUid, setEditUid] = useState<string | null>(null);
   // RX-15 — reactions are their own resource with their own endpoint, so they
   // load and save alongside the workflow rather than inside its body.
   const [reactionErr, setReactionErr] = useState<string | null>(null);
@@ -348,6 +351,7 @@ export function WorkflowEditor() {
       }
       const loaded = (wf.steps ?? []) as WorkflowStep[];
       setWfAgency(wf.ownerAgency || undefined);
+      setEditUid(wf.uid || null);
       setName(wf.name ?? "");
       setDescription(wf.description ?? "");
       setEnabled(!wf.disabled);
@@ -781,6 +785,7 @@ export function WorkflowEditor() {
         padding: 24,
       }}
     >
+      {editUid && <MoveEditorNote kind="workflow" uid={editUid} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>

@@ -582,6 +582,10 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
+	if err := clearReturnCheck(r.Context(), tx, "workflow", uid); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	for i, e := range entries {
 		var envJSON any
 		if len(e.Env) > 0 {

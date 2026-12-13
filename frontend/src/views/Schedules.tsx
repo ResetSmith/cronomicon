@@ -21,6 +21,7 @@ import { globalAgencyName } from "../globalName";
 import { CentralGate, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { DownloadFilesButton } from "../components/DownloadFiles";
+import { MovePanel } from "../components/MoveMark";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -623,6 +624,16 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         )}
         {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
       </div>
+      {/* 2.6.1 HO5 — a schedule moves too: handed over to its repository, or
+          kept in the app when its file is removed, staying itself. */}
+      {s.uid && s.name && (
+        <MovePanel
+          kind="schedule"
+          uid={s.uid}
+          name={s.name}
+          download={{ kind: "schedule", name: s.name, source: isCronomicon ? "cronomicon" : "git", agencyId: s.ownerAgency || undefined }}
+        />
+      )}
     </DetailPanel>
   );
 }

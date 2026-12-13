@@ -192,6 +192,9 @@ func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sou
 		             OR (s.action = 'restored' AND json_valid(s.snapshot_json) AND json_extract(s.snapshot_json, '$.restoredFrom') IS NULL))
 		      ORDER BY s.revision_no DESC LIMIT 1`, []any{db.NewID(), "git-sync", now, kind, uid}},
 		{"its mark", `DELETE FROM definition_moves WHERE kind = ? AND uid = ?`, []any{kind, uid}},
+		// What it had to check from an earlier return (HO5) is its file's
+		// business now.
+		{"what it had to check", `DELETE FROM definition_return_checks WHERE kind = ? AND uid = ?`, []any{kind, uid}},
 	}
 	for _, st := range steps {
 		if _, err := tx.ExecContext(ctx, st.query, st.args...); err != nil {

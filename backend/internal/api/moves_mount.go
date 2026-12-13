@@ -326,6 +326,9 @@ type moveDefRef struct {
 	UID  string `json:"uid,omitempty"`
 	// What is a sentence about it: what in it states the source, for statedBy.
 	What string `json:"what,omitempty"`
+	// Marked: for a definition it uses (uses), whether that one is marked to
+	// be handed over already.
+	Marked bool `json:"marked,omitempty"`
 }
 
 type moveView struct {
@@ -335,6 +338,13 @@ type moveView struct {
 	Source   string        `json:"source"`
 	AgencyID string        `json:"agencyId"`
 	Mark     *moveMark     `json:"mark"`
+	// CanMark: the caller may set and withdraw this definition's mark (the
+	// mark's own gate, asked without writing a denial to the audit stream).
+	CanMark bool `json:"canMark"`
+	// ToCheck: for a definition kept in the app by a return with something
+	// the editor was not asked about (HO5), what to check, until it is saved
+	// in the editor.
+	ToCheck  []string      `json:"toCheck"`
 	Handover *moveHandover `json:"handover"`
 	// Return: for a definition managed in Git, whether it may be marked to be
 	// kept in the app when its file is removed (HO-9), and why not.
@@ -344,7 +354,20 @@ type moveView struct {
 type moveReturn struct {
 	Allowed bool         `json:"allowed"`
 	Refusal *moveRefusal `json:"refusal,omitempty"`
+	// StatedBy: what in the agency's repository states this definition's
+	// source as the repository's (a reaction's onSource: git, a step's
+	// jobSource: git). A return makes each false: a file whose reaction says
+	// it is refused at the sync that removes this one's file, which then
+	// waits; a step fails when its workflow runs. Change them in the same
+	// commit. Read from what the last syncs stored, so a file not synced since
+	// 2.6.1 may be listed for a reaction that states nothing.
+	StatedBy []moveDefRef `json:"statedBy"`
+	Callers  string       `json:"callers"`
 }
+
+const moveReturnCallersNote = "A caller of the trigger route that names this definition's source " +
+	"(?source=git: a service account's script, an agency's CI) must change with the move: " +
+	"Cronomicon cannot see those callers."
 
 type moveHandover struct {
 	Allowed bool         `json:"allowed"`
@@ -387,21 +410,33 @@ func (s *Server) moveViewOf(r *http.Request, d *moveDef) (*moveView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &moveView{Kind: d.kind, UID: d.uid, Name: d.name, Source: d.source, AgencyID: d.agency, Mark: mark}
+	v := &moveView{Kind: d.kind, UID: d.uid, Name: d.name, Source: d.source, AgencyID: d.agency, Mark: mark,
+		CanMark: s.mayMark(r, d), ToCheck: []string{}}
 	if d.source != "cronomicon" {
 		// The editor's checks are asked as the caller, so only of one who
-		// composes on the agency: anyone else is told so, and no refusal of
-		// theirs is written to the audit stream by a read.
-		ret := &moveReturn{}
-		if id, _ := auth.IdentityFrom(ctx); !id.CanAgency(auth.PermCompose, d.agency) {
+		// may mark it: anyone else is told so, and no refusal of theirs is
+		// written to the audit stream by a read.
+		ret := &moveReturn{Callers: moveReturnCallersNote}
+		if !v.CanMark {
 			ret.Refusal = &moveRefusal{http.StatusForbidden, "forbidden",
-				"marking it needs Create jobs & workflows on its agency"}
+				"marking it needs Create jobs & workflows on its agency, as deleting it would"}
 		} else if ret.Refusal, _, err = s.returnJudgement(r, d); err != nil {
 			return nil, err
 		}
 		ret.Allowed = ret.Refusal == nil
+		if ret.StatedBy, err = s.moveStatedByGit(ctx, d); err != nil {
+			return nil, err
+		}
 		v.Return = ret
 		return v, nil
+	}
+	var notes string
+	switch err := s.db.QueryRowContext(ctx, `SELECT notes FROM definition_return_checks WHERE kind = ? AND uid = ?`, d.kind, d.uid).Scan(&notes); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, err
+	default:
+		_ = json.Unmarshal([]byte(notes), &v.ToCheck)
 	}
 	refusal, err := s.handoverRefusal(ctx, d)
 	if err != nil {
@@ -410,6 +445,15 @@ func (s *Server) moveViewOf(r *http.Request, d *moveDef) (*moveView, error) {
 	h := &moveHandover{Allowed: refusal == nil, Refusal: refusal, Callers: moveCallersNote}
 	if h.Uses, err = s.moveUses(ctx, d); err != nil {
 		return nil, err
+	}
+	for i := range h.Uses {
+		var one int
+		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM definition_moves WHERE kind = ? AND uid = ? AND direction = 'handover'`,
+			h.Uses[i].Kind, h.Uses[i].UID).Scan(&one); err == nil {
+			h.Uses[i].Marked = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 	if h.StatedBy, err = s.moveStatedBy(ctx, d); err != nil {
 		return nil, err
@@ -668,6 +712,91 @@ func (s *Server) moveUses(ctx context.Context, d *moveDef) ([]moveDefRef, error)
 	return out, nil
 }
 
+// mayMark is whether the caller may set and withdraw the definition's mark:
+// the mark's own gate (moveGate), asked without writing a denial to the audit
+// stream (a read asks; it does not try).
+func (s *Server) mayMark(r *http.Request, d *moveDef) bool {
+	cw := &captureWriter{header: http.Header{}}
+	return s.moveGate(cw, r.WithContext(auth.WithQuietDenials(r.Context())), d)
+}
+
+// moveStatedByGit is what in the agency's repository's other files states a
+// Git definition's source as the repository's (HO-9's return): a Git
+// definition's reaction that says onSource: git of it, and a step of a Git
+// workflow that names the job with jobSource: git. The return makes each
+// false.
+func (s *Server) moveStatedByGit(ctx context.Context, d *moveDef) ([]moveDefRef, error) {
+	out := []moveDefRef{}
+	if d.kind == "schedule" {
+		return out, nil // nothing states a schedule's source
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT owner_kind, owner_name, name FROM reactions
+		 WHERE owner_source = 'git' AND on_source = 'git' AND on_source_stated = 1 AND on_kind = ? AND on_uid = ?
+		   AND NOT (owner_kind = ? AND COALESCE(owner_uid, '') = ?)
+		 ORDER BY owner_kind, owner_name, name`, d.kind, d.uid, d.kind, d.uid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var kind, name, reaction string
+		if err := rows.Scan(&kind, &name, &reaction); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, moveDefRef{Kind: kind, Name: name,
+			What: fmt.Sprintf("its reaction %s says onSource: git", reaction)})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if d.kind != "job" {
+		return out, nil
+	}
+	rows, err = s.db.QueryContext(ctx, `
+		SELECT w.name, COALESCE(w.steps, '[]') FROM workflows w JOIN git_repos g ON g.id = w.repo_id
+		 WHERE w.source = 'git' AND g.agency_id = ? AND w.deleted_at IS NULL AND w.steps LIKE '%jobSource%'
+		 ORDER BY w.name`, d.agency)
+	if err != nil {
+		return nil, err
+	}
+	type wf struct{ name, steps string }
+	var wfs []wf
+	for rows.Next() {
+		var x wf
+		if err := rows.Scan(&x.name, &x.steps); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		wfs = append(wfs, x)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, x := range wfs {
+		var steps []workflow.Step
+		if json.Unmarshal([]byte(x.steps), &steps) != nil {
+			continue
+		}
+		n := 0
+		for _, ref := range workflow.CollectStepRefs(steps) {
+			if ref.Name == d.name && ref.Source == "git" {
+				n++
+			}
+		}
+		if n > 0 {
+			what := "a step says jobSource: git"
+			if n > 1 {
+				what = fmt.Sprintf("%d steps say jobSource: git", n)
+			}
+			out = append(out, moveDefRef{Kind: "workflow", Name: x.name, What: what})
+		}
+	}
+	return out, nil
+}
+
 // moveStatedBy is what in the agency's repository's files states this
 // definition's source as the app's (HO-5): a Git definition's reaction that
 // watches it with onSource: cronomicon, and a step of a Git workflow that names
@@ -742,4 +871,18 @@ func (s *Server) moveStatedBy(ctx context.Context, d *moveDef) ([]moveDefRef, er
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Kind+out[i].Name < out[j].Kind+out[j].Name })
 	return out, nil
+}
+
+// clearReturnCheck forgets what a definition kept in the app had to check
+// (definition_return_checks, 2.6.1 HO5) when it is saved in the editor, in the
+// save's transaction: the save ran every check the editor has, which is what
+// the return could not. A revision restored is a save and clears it too; the
+// editor's dry run (the return's mark) stops before the transaction and does
+// not.
+func clearReturnCheck(ctx context.Context, tx *sql.Tx, kind, uid string) error {
+	if uid == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM definition_return_checks WHERE kind = ? AND uid = ?`, kind, uid)
+	return err
 }

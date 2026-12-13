@@ -653,3 +653,21 @@ func TestHO4_AnOmittedSourceOfADefinitionNewInTheSameSyncAndAgain(t *testing.T) 
 		t.Errorf("the reactions after an unchanged sync: %s, want %s", got, want)
 	}
 }
+
+// HO5: what a definition kept in the app had to check is its file's business
+// once it is handed over again.
+func TestHO5_AHandoverClearsWhatAReturnLeftToCheck(t *testing.T) {
+	f := newHO2Fixture(t)
+	f.appJob("u-load", "load")
+	f.exec(`INSERT INTO definition_return_checks (kind, uid, notes, returned_at) VALUES ('job', 'u-load', '["x"]', 't')`)
+	f.mark("job", "u-load")
+	r, err := RenderJob(context.Background(), f.svc.db, "u-load")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.commit(map[string]string{"jobs/load.yaml": string(r.Content)})
+	f.syncOK()
+	if got := f.str(`SELECT source || '|' || (SELECT COUNT(*) FROM definition_return_checks WHERE uid = 'u-load') FROM jobs WHERE uid = 'u-load'`); got != "git|0" {
+		t.Errorf("after the handover: %s, want the repository's and nothing to check", got)
+	}
+}

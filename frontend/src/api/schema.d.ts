@@ -7261,6 +7261,14 @@ export interface components {
                 /** Format: date-time */
                 markedAt: string;
             };
+            /** @description The caller may set and withdraw this definition's mark (its delete gate), asked without auditing a refusal. */
+            canMark: boolean;
+            /**
+             * @description For a definition a sync kept in the app (a return) with something
+             *     the app's editor was not asked about: what to check. Empty
+             *     otherwise, and once it is saved in its editor.
+             */
+            toCheck: string[];
             /** @description Null for a definition managed in Git. */
             handover: null | {
                 allowed: boolean;
@@ -7284,6 +7292,14 @@ export interface components {
                     code: "built_in_app" | "no_repository" | "cannot_keep_in_app" | "forbidden";
                     message: string;
                 };
+                /**
+                 * @description What in the agency's repository states this definition's
+                 *     source as the repository's (a reaction's `onSource: git`,
+                 *     a step's `jobSource: git`), which a return makes false.
+                 */
+                statedBy: components["schemas"]["DefinitionMoveRef"][];
+                /** @description The callers Cronomicon cannot see */
+                callers: string;
             };
         };
         DefinitionMoveRef: {
@@ -7293,6 +7309,8 @@ export interface components {
             uid?: string;
             /** @description What in it states the source (statedBy only). */
             what?: string;
+            /** @description For `uses`: it is marked to be handed over already. */
+            marked?: boolean;
         };
         /** @description v2.5.9 (FO-4) — start this run now through the freezes in force, with why. */
         FreezeOverrideRequest: {
@@ -10084,6 +10102,14 @@ export interface components {
              *       while it waits. The detail names them (the first ten, and how
              *       many more). Subject: the agency's id. Filed under that agency. It
              *       clears when none has waited that long.
+             *     - `returned_to_check` — v2.6.1: an agency's definitions a sync kept
+             *       in the app when their files were removed (a return) with
+             *       something the app's editor was not asked about: the file
+             *       changed after the mark to keep it, its script's run type
+             *       changed, or a script or schedule it names went in the same
+             *       commit. Saving each in its editor runs every check and clears
+             *       it. The detail names them and what to check (the first ten).
+             *       Subject: the agency's id. Filed under that agency.
              *     - `runner_vault_file_ignored` — v2.5.7: an agent is still
              *       configured with an Ansible Vault password file of its own, which
              *       it ignores (it says so at every start). The file is unused and

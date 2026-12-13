@@ -23,7 +23,7 @@ import { Btn } from "./ui";
 export const DOWNLOAD_FILES_HINT =
   "A zip of this definition's files with what it needs, and a README. A definition built in the app is written as the file a repository would hold. To give it to another agency, hand them the files: they commit them to their own repository and sync it. Nothing is recorded.";
 
-type DownloadTarget =
+export type DownloadTarget =
   | { kind: "job"; id: number | string; name: string }
   | { kind: "workflow"; id: number | string; name: string }
   | { kind: "schedule"; name: string; source: "git" | "cronomicon"; agencyId?: string };
