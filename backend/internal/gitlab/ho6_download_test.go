@@ -93,11 +93,24 @@ func TestHO6_AHandoverDownloadHoldsWhatIsMarkedAndNothingElse(t *testing.T) {
 	if got, want := dlPaths(res), "job jobs/full.yaml\nworkflow workflows/chain.yaml\nworkflow workflows/sub.yaml"; got != want {
 		t.Errorf("with the sub-workflow marked:\n%s\nwant:\n%s", got, want)
 	}
+	// A script the repository no longer holds is not taken, and is named: the
+	// next sync would refuse the job's file for it (the review of HO6,
+	// finding 7).
+	if _, err := svc.db.Exec(`DELETE FROM scripts WHERE name = 'play'`); err != nil {
+		t.Fatal(err)
+	}
+	res, err = reg.Download(ctx, DownloadRequest{Kind: "workflow", UID: chain, Handover: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Readme, "REFERRED TO, AND NOT AMONG") || !strings.Contains(res.Readme, "the script play, which the job ") {
+		t.Errorf("a missing script is not named in the handover's README:\n%s", res.Readme)
+	}
 	plain, err := reg.Download(ctx, DownloadRequest{Kind: "workflow", UID: chain})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(dlPaths(plain), "script scripts/play.yaml") || !strings.Contains(dlPaths(plain), "job jobs/up.yaml") {
+	if !strings.Contains(dlPaths(plain), "script scripts/body.sh") || !strings.Contains(dlPaths(plain), "job jobs/up.yaml") {
 		t.Errorf("the plain download lost the repository's files:\n%s", dlPaths(plain))
 	}
 }
@@ -427,5 +440,40 @@ func TestHO6_ADownloadDuringASyncIsOfOneCommit(t *testing.T) {
 	var de *DownloadError
 	if !errors.As(err, &de) || de.Code != "unreadable" {
 		t.Errorf("a download whose clone went in the middle: %v, want unreadable", err)
+	}
+}
+
+// DownloadResult.Zip holds every entry to a clean path inside the repository
+// itself, whatever a caller handed it (the review of HO6, finding 5: the
+// download filters first, so only a direct call reaches this hold), and never
+// lets the README take a file's name.
+func TestHO6_TheZipHoldsItsOwnEntries(t *testing.T) {
+	for _, bad := range []string{"../x", "/etc/passwd", ".git/hooks/post-checkout", `a\b`, "a//b"} {
+		res := &DownloadResult{Files: []DownloadedFile{{CommitFile: CommitFile{Path: bad, Content: []byte("x")}}}}
+		if _, err := res.Zip(); err == nil {
+			t.Errorf("an entry %q was zipped", bad)
+		}
+	}
+	res := &DownloadResult{Readme: "readme", Files: []DownloadedFile{
+		{CommitFile: CommitFile{Path: "README.txt", Content: []byte("theirs")}},
+		{CommitFile: CommitFile{Path: "README-cronomicon.txt", Content: []byte("theirs too")}},
+	}}
+	body, err := res.Zip()
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, f := range zr.File {
+		rc, _ := f.Open()
+		data, _ := io.ReadAll(rc)
+		rc.Close()
+		names[f.Name] = string(data)
+	}
+	if names["README.txt"] != "theirs" || names["README-cronomicon.txt"] != "theirs too" || names["README-cronomicon-2.txt"] != "readme" || len(names) != 3 {
+		t.Errorf("the zip's entries: %v", names)
 	}
 }

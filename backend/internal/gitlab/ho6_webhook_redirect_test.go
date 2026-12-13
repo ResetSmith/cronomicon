@@ -91,6 +91,28 @@ func TestHO6_ARedirectSaysWhatToDo(t *testing.T) {
 			t.Errorf("the message %q does not say %q", got, want)
 		}
 	}
+	// A redirect to another host (a proxy's sign-in page) is not offered as
+	// the repository's address (the review of HO6, finding 3).
+	sso := plumbing.NewUnexpectedError(&gogithttp.Err{Response: &http.Response{
+		StatusCode: http.StatusFound,
+		Header:     http.Header{"Location": {"https://sso.example/login?next=/fin/defs/info/refs"}},
+		Request:    httptest.NewRequest(http.MethodGet, "https://git.example.org/fin/defs/info/refs?service=git-upload-pack", nil),
+	}})
+	if got := redirectHint(sso); !strings.Contains(got, "it points to another host, https://sso.example/login, which is not followed") ||
+		strings.Contains(got, "give that address instead") || strings.Contains(got, ".git") {
+		t.Errorf("a redirect to another host says %q", got)
+	}
+	// A redirect answered on the upload-pack POST names the repository, not the
+	// path git asked for.
+	post := plumbing.NewUnexpectedError(&gogithttp.Err{Response: &http.Response{
+		StatusCode: http.StatusMovedPermanently,
+		Header:     http.Header{"Location": {"/fin/defs.git/git-upload-pack"}},
+		Request:    httptest.NewRequest(http.MethodPost, "https://git.example.org/fin/defs/git-upload-pack", nil),
+	}})
+	if got := redirectHint(post); !strings.Contains(got, "it points to https://git.example.org/fin/defs.git, so give that address instead") {
+		t.Errorf("a redirect of the POST says %q", got)
+	}
+
 	// Any other failure is as it was.
 	other := errors.New("dial tcp: connection refused")
 	if withRedirectHint(other) != other {

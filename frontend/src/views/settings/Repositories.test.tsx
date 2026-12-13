@@ -287,3 +287,35 @@ describe("Settings → Repositories: a repository with no webhook secret", () =>
     expect(screen.queryByText(/No webhook secret yet/)).toBeNull();
   });
 });
+
+// The review of HO6, finding 1: a GitLab repository connected with a token
+// that may only read cannot have its hook updated, and the rotation that asks
+// for it fails before any secret is made. The form offers the rotation that
+// leaves the hook to be set by hand, and says where to set it.
+describe("Settings → Repositories: rotating with a token that may only read", () => {
+  it("offers to rotate and set the hook by hand when GitLab's hook cannot be updated", async () => {
+    const { api } = await import("../../api/client");
+    repos = [{ ...finRepo, kind: "gitlab", webhookEnabled: true, webhookSecretSet: false }];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
+    fireEvent.click(screen.getByText("Edit"));
+    vi.mocked(api.POST).mockResolvedValueOnce({ error: { code: "service_unavailable", message: "gitlab unreachable: api returned status 403" } } as never);
+    fireEvent.click(screen.getByText("Rotate secret"));
+    await waitFor(() => expect(screen.getByText("Rotate, and set it in GitLab by hand")).toBeTruthy());
+    expect(screen.getByRole("alert").textContent).toMatch(/status 403/);
+    expect(vi.mocked(api.POST)).toHaveBeenLastCalledWith(
+      "/agencies/{agencyId}/git-repo/webhook-secret/rotate",
+      expect.objectContaining({ body: { updateGitlab: true } }),
+    );
+    vi.mocked(api.POST).mockResolvedValueOnce({ data: { secret: "by-hand-secret", gitlabUpdated: false } } as never);
+    fireEvent.click(screen.getByText("Rotate, and set it in GitLab by hand"));
+    await waitFor(() => expect(screen.getByText("by-hand-secret")).toBeTruthy());
+    expect(vi.mocked(api.POST)).toHaveBeenLastCalledWith(
+      "/agencies/{agencyId}/git-repo/webhook-secret/rotate",
+      expect.objectContaining({ body: { updateGitlab: false } }),
+    );
+    expect(screen.getByText(/put it in the hook's Secret token in GitLab → Settings → Webhooks/)).toBeTruthy();
+    expect(screen.queryByText("Rotate, and set it in GitLab by hand")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

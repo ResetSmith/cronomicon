@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ResetSmith/cronomicon/internal/settings"
 )
 
 // The 2.6.1 section (HO-14): what 2.6.1 newly accepts of the files the
@@ -73,7 +75,16 @@ type Report261 struct {
 	// PruneBack: per repository, the kinds of file whose every refusal 2.6.1
 	// accepts, so that its pruning of that kind comes back on.
 	PruneBack []string
+	// GitHub: the repositories migration 1970 records as GitHub's (2.6.1
+	// HO-17), as "agency: address" and the id. From 2.6.1 their deliveries are
+	// taken only at /webhooks/github/{id}, signed; a hook or relay that posts
+	// X-Gitlab-Token to /webhooks/gitlab/{id} for one of them is refused (the
+	// review of HO6, finding 2).
+	GitHub []GitHubRepo261
 }
+
+// GitHubRepo261 is one repository whose webhook moves route at the upgrade.
+type GitHubRepo261 struct{ Agency, Address, ID string }
 
 type problemRow struct {
 	repo, agency, agencyName, url, path, kind, message string
@@ -238,7 +249,27 @@ func Build261(ctx context.Context, pool *sql.DB) (Report261, error) {
 		}
 	}
 	sort.Strings(rep.PruneBack)
-	return rep, nil
+
+	// The repositories 1970 will record as GitHub's, by the rule it fills
+	// them with (settings.RepoKindFromURL, held to 1970 by one table).
+	grows, err := pool.QueryContext(ctx, `
+		SELECT g.id, COALESCE(a.name, g.agency_id), COALESCE(g.url, '')
+		  FROM git_repos g LEFT JOIN agencies a ON a.id = g.agency_id
+		 WHERE g.id <> 'global' ORDER BY 2, 3`)
+	if err != nil {
+		return rep, fmt.Errorf("read the repositories: %w", err)
+	}
+	defer grows.Close()
+	for grows.Next() {
+		var g GitHubRepo261
+		if err := grows.Scan(&g.ID, &g.Agency, &g.Address); err != nil {
+			return rep, err
+		}
+		if settings.RepoKindFromURL(g.Address) == settings.RepoKindGitHub {
+			rep.GitHub = append(rep.GitHub, g)
+		}
+	}
+	return rep, grows.Err()
 }
 
 func repoLabel(r problemRow) string {
@@ -253,6 +284,7 @@ func (r Report261) Write(w io.Writer) {
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }
 	p("Cronomicon 2.6.1 — files a sync refuses today and 2.6.1 accepts")
 	p("")
+	defer r.writeGitHub(p)
 	if len(r.Files) == 0 {
 		p("No repository's last sync refused a file for a reason 2.6.1 accepts: nothing starts to sync.")
 		return
@@ -287,5 +319,25 @@ func (r Report261) Write(w io.Writer) {
 		for _, k := range r.PruneBack {
 			p("    %s", k)
 		}
+	}
+}
+
+// writeGitHub is the section's second part: the repositories whose webhook
+// moves route at the upgrade.
+func (r Report261) writeGitHub(p func(format string, a ...any)) {
+	p("")
+	p("Cronomicon 2.6.1 — GitHub repositories' webhooks")
+	p("")
+	if len(r.GitHub) == 0 {
+		p("No repository's address is on github.com: every webhook stays where it is.")
+		return
+	}
+	p("2.6.1 records whose each repository is, and these addresses are on github.com, so they are recorded as GitHub's")
+	p("(changed on Settings → Repositories, Host). From 2.6.1 a GitHub repository's deliveries are taken only at")
+	p("/api/v1/webhooks/github/<id>, signed with its webhook secret (X-Hub-Signature-256): a hook or relay that posts")
+	p("X-Gitlab-Token to /api/v1/webhooks/gitlab/<id> for one of these is refused (401), and it syncs on its timetable")
+	p("alone until its hook is moved. Before 2.6.1 GitHub's own hooks were never taken.")
+	for _, g := range r.GitHub {
+		p("    %s: %s (%s)", g.Agency, g.Address, g.ID)
 	}
 }

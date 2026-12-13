@@ -150,3 +150,54 @@ func TestThe261SectionCountsOnlyWhatTurnedPruningOff(t *testing.T) {
 		}
 	}
 }
+
+// The review of HO6, finding 2: migration 1970 records a repository on
+// github.com as GitHub's, and its deliveries move to the GitHub route; the
+// section names each, so a hook or relay posting X-Gitlab-Token to the GitLab
+// route is not refused unannounced after the upgrade.
+func TestThe261SectionNamesTheRepositoriesWhoseWebhookMoves(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "pf261gh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.MigrateTo(pool, 1910); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rep, err := Build261(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	rep.Write(&b)
+	if len(rep.GitHub) != 0 || !strings.Contains(b.String(), "No repository's address is on github.com") {
+		t.Errorf("an installation with no repository:\n%s", b.String())
+	}
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-fin', 'FIN', 't'), ('ag-tax', 'TAX', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('repo-fin', 'ag-fin', 'https://github.com/fin/defs.git', 'main')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('repo-tax', 'ag-tax', 'https://gitlab.example/tax.git', 'main')`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err = Build261(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.GitHub) != 1 || rep.GitHub[0] != (GitHubRepo261{Agency: "FIN", Address: "https://github.com/fin/defs.git", ID: "repo-fin"}) {
+		t.Errorf("the GitHub repositories: %+v", rep.GitHub)
+	}
+	b.Reset()
+	rep.Write(&b)
+	for _, want := range []string{"nothing starts to sync", "/api/v1/webhooks/github/<id>", "is refused (401)", "FIN: https://github.com/fin/defs.git (repo-fin)"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the section does not say %q:\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "tax.git") {
+		t.Errorf("a GitLab repository is named:\n%s", b.String())
+	}
+}

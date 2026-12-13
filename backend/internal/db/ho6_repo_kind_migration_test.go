@@ -20,6 +20,7 @@ var repoKindCases = []struct{ url, kind string }{
 	{"https://ghe.example.org/fin/defs.git", "gitlab"},
 	{"https://gitlab.com/github.com/defs.git", "gitlab"},
 	{"", "gitlab"},
+	{"https://github.com:x@evil.example/fin/defs.git", "gitlab"},
 }
 
 // 2.6.1 HO-17 (question 298): 1970 gives every repository a kind, filled from

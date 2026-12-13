@@ -13,9 +13,12 @@
 -- host is GitLab's here, and its administrator changes it on the form.
 ALTER TABLE git_repos ADD COLUMN kind TEXT NOT NULL DEFAULT 'gitlab' CHECK (kind IN ('gitlab', 'github'));
 
+-- An address with a user in it ("https://github.com:x@host/...") names the
+-- host after the '@', as Go's URL parser reads it: none is GitHub's here.
 UPDATE git_repos SET kind = 'github'
- WHERE lower(trim(url)) IN ('https://github.com', 'http://github.com')
+ WHERE instr(url, '@') = 0
+   AND (lower(trim(url)) IN ('https://github.com', 'http://github.com')
     OR lower(trim(url)) LIKE 'https://github.com/%'
     OR lower(trim(url)) LIKE 'http://github.com/%'
     OR lower(trim(url)) LIKE 'https://github.com:%'
-    OR lower(trim(url)) LIKE 'http://github.com:%';
+    OR lower(trim(url)) LIKE 'http://github.com:%');

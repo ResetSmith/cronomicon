@@ -147,6 +147,8 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
   const [test, setTest] = useState<components["schemas"]["GitlabConfig"] & Record<string, unknown> | null>(null);
   const [testing, setTesting] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
+  const [byHandOffer, setByHandOffer] = useState(false);
+  const [secretBy, setSecretBy] = useState<"updated" | "byHand" | null>(null);
   const [problems, setProblems] = useState<{ path: string; kind: string; severity: string; message: string; firstSeen?: string }[] | null>(null);
   const patch = (p: Partial<GitlabConfig>) => setForm((f) => ({ ...f, ...p }));
   const agencyId = repo.agencyId;
@@ -193,19 +195,31 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
     setTest(data as never);
   }
 
-  async function rotate() {
+  // byHand: rotate without asking GitLab to update the hook. Offered when the
+  // update failed: a read-only or deploy token (enough to sync, 2.6.0) may not
+  // change hooks, and without this a repository with no secret could never get
+  // one (the review of HO6, finding 1).
+  async function rotate(byHand = false) {
     setSecret(null);
+    setByHandOffer(false);
+    setSecretBy(null);
+    // A GitHub repository's hook is never updated from here: its secret is
+    // typed into GitHub's form (2.6.1 HO-17).
+    const updateGitlab = savedKind === "gitlab" && !byHand;
     const { data, error } = await api.POST("/agencies/{agencyId}/git-repo/webhook-secret/rotate", {
       params: { path: { agencyId }, header: csrfHeader },
-      // A GitHub repository's hook is never updated from here: its secret is
-      // typed into GitHub's form (2.6.1 HO-17).
-      body: { updateGitlab: savedKind === "gitlab" },
+      body: { updateGitlab },
     });
     if (error) {
+      const code = (error as { code?: string }).code;
       setMsg({ ok: false, text: `Rotate failed: ${errMsg(error)}` });
+      if (updateGitlab && (code === "service_unavailable" || code === "validation_failed")) setByHandOffer(true);
       return;
     }
-    setSecret((data as { secret?: string })?.secret ?? null);
+    const answer = data as { secret?: string; gitlabUpdated?: boolean } | undefined;
+    setMsg(null);
+    setSecret(answer?.secret ?? null);
+    setSecretBy(answer?.gitlabUpdated ? "updated" : "byHand");
   }
 
   // The webhook is the SAVED kind's: the server takes a delivery on the route
@@ -349,14 +363,26 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
               hint={
                 savedKind === "github"
                   ? "The new secret is shown once: type it into the hook's Secret at GitHub before the old one stops being taken (five minutes after rotating)."
-                  : `Rotating it updates the hook in ${hostName}; the new secret is shown once.`
+                  : "Rotating it updates the hook in GitLab when the token may change hooks; the new secret is shown once."
               }
             >
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {secret && <code style={{ fontFamily: c.mono }}>{secret}</code>}
                 {noSecret && <span style={{ color: c.warning }}>None yet: deliveries are refused until one is made.</span>}
-                <Btn small onClick={rotate}>Rotate secret</Btn>
+                <Btn small onClick={() => void rotate()}>Rotate secret</Btn>
+                {byHandOffer && (
+                  <Btn small onClick={() => void rotate(true)}>
+                    Rotate, and set it in GitLab by hand
+                  </Btn>
+                )}
               </div>
+              {secret && savedKind === "gitlab" && (
+                <div role="status" style={{ marginTop: 4, color: secretBy === "updated" ? c.success : c.warning }}>
+                  {secretBy === "updated"
+                    ? "The hook in GitLab was updated to it."
+                    : "Shown once: put it in the hook's Secret token in GitLab → Settings → Webhooks. The old one is taken for five more minutes."}
+                </div>
+              )}
             </SettingRow>
           )}
           <SettingRow label="Connection" last>

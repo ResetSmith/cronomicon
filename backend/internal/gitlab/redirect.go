@@ -39,31 +39,44 @@ func redirectHint(err error) string {
 		return ""
 	}
 	msg := fmt.Sprintf("the repository's address answered with a redirect (status %d), which Cronomicon does not follow", code)
-	if to := redirectTarget(he); to != "" {
+	to, sameHost := redirectTarget(he)
+	switch {
+	case to != "" && sameHost:
 		msg += ": it points to " + to + ", so give that address instead"
+	case to != "":
+		// Another host (a proxy's or a single sign-on's page, as often as a
+		// moved repository): not an address to offer as the repository's (the
+		// review of HO6, finding 3).
+		return msg + ": it points to another host, " + to + ", which is not followed: check the address, " +
+			"and whether something in front of the repository answers for it"
 	}
 	return msg + ". For GitLab, end the address with .git"
 }
 
 // redirectTarget is the repository address a redirect points at: its
 // Location, resolved against the request, without the smart-HTTP path git
-// asked for (/info/refs) and its query. "" when there is none.
-func redirectTarget(he *gogithttp.Err) string {
+// asked for (/info/refs, /git-upload-pack) and its query; and whether it is on
+// the host the request went to. "" when there is none.
+func redirectTarget(he *gogithttp.Err) (string, bool) {
 	loc := strings.TrimSpace(he.Response.Header.Get("Location"))
 	if loc == "" {
-		return ""
+		return "", false
 	}
 	u, err := url.Parse(loc)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	if he.Response.Request != nil && he.Response.Request.URL != nil {
-		u = he.Response.Request.URL.ResolveReference(u)
+	sameHost := u.Host == ""
+	if req := he.Response.Request; req != nil && req.URL != nil {
+		sameHost = strings.EqualFold(req.URL.ResolveReference(u).Host, req.URL.Host)
+		u = req.URL.ResolveReference(u)
 	}
 	u.RawQuery, u.Fragment, u.User = "", "", nil
-	u.Path = strings.TrimSuffix(u.Path, "/info/refs")
+	for _, suffix := range []string{"/info/refs", "/git-upload-pack", "/git-receive-pack"} {
+		u.Path = strings.TrimSuffix(u.Path, suffix)
+	}
 	u.RawPath = ""
-	return u.String()
+	return u.String(), sameHost
 }
 
 // withRedirectHint puts the hint in front of a transfer's error that is a

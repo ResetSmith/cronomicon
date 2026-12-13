@@ -303,6 +303,19 @@ func (r *Registry) Download(ctx context.Context, req DownloadRequest) (*Download
 	return res, nil
 }
 
+// repoHas reports whether the repository holds a path at the synced commit
+// (false when the agency has no repository or it has not been synced).
+func (st *downloadState) repoHas(p string) (bool, error) {
+	if st.repo == "" || st.sha == "" || validateCommitPath(p) != nil {
+		return false, nil
+	}
+	held, err := CommitHasPath(st.cloneDir, st.sha, p)
+	if err != nil {
+		return false, noDownload(http.StatusUnprocessableEntity, "unreadable", "%v", err)
+	}
+	return held, nil
+}
+
 // markedForHandover reports whether a definition is marked to be handed over.
 func markedForHandover(ctx context.Context, q RenderQuerier, kind, uid string) (bool, error) {
 	var one int
@@ -489,7 +502,15 @@ func (st *downloadState) addJob(row defRow, top bool) error {
 		if err := st.addScript(ref, row.name); err != nil {
 			return err
 		}
-	} else if p := strings.TrimSpace(spec.Spec.ScriptPath); p != "" && !st.req.Handover {
+	} else if p := strings.TrimSpace(spec.Spec.ScriptPath); p != "" && st.req.Handover {
+		// A handover takes nothing of the repository's; a body file it lacks
+		// is named, as a missing script is.
+		if has, err := st.repoHas(p); err != nil {
+			return err
+		} else if !has {
+			st.notInRepo = append(st.notInRepo, fmt.Sprintf("the file %s, which the job %s runs", p, row.name))
+		}
+	} else if p != "" {
 		if st.repo == "" {
 			st.notInRepo = append(st.notInRepo, fmt.Sprintf("the file %s, which the job %s runs (its agency has no repository)", p, row.name))
 		} else {
@@ -511,8 +532,8 @@ func (st *downloadState) addJob(row defRow, top bool) error {
 // and its body file or project directory. A script is code and is always the
 // repository's, whoever owns the job that names it.
 func (st *downloadState) addScript(ref, job string) error {
-	if st.scriptsSeen[ref] || st.req.Handover {
-		return nil // a handover's scripts are its repository's already
+	if st.scriptsSeen[ref] {
+		return nil
 	}
 	st.scriptsSeen[ref] = true
 	var uid, src, body, project string
@@ -524,6 +545,12 @@ func (st *downloadState) addScript(ref, job string) error {
 			return nil
 		}
 		return err
+	}
+	if st.req.Handover {
+		// A handover's scripts are its repository's already: none is taken.
+		// One it lacks is named above (the review of HO6, finding 7): the next
+		// sync would refuse the job's file for it.
+		return nil
 	}
 	st.bindingOwners = append(st.bindingOwners, uid)
 	// The script's document or file, then its project directory (the one

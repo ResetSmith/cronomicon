@@ -273,6 +273,12 @@ func logAcceptsReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
 		logger.Warn("upgrade 2.6.1: pruning comes back on for this repository's files of this kind: a definition whose file was "+
 			"removed while it was off is deleted at the next sync", "where", k)
 	}
+	for _, g := range rep.GitHub {
+		logger.Warn("upgrade 2.6.1: this repository is recorded as GitHub's (its address is on github.com): its webhook deliveries "+
+			"are taken only at /api/v1/webhooks/github/<id>, signed (X-Hub-Signature-256), and a delivery with X-Gitlab-Token to "+
+			"/api/v1/webhooks/gitlab/<id> is refused; change its Host on Settings → Repositories if it is not GitHub's",
+			"agency", g.Agency, "repository", g.Address, "id", g.ID)
+	}
 }
 
 // freezeReportMarker records that the 2.5.9 freeze findings have been logged,
