@@ -280,6 +280,12 @@ type jobRow struct {
 	// displayed defaults (CA-11).
 	SSHUser       *string `json:"sshUser,omitempty"`
 	SSHCredential *string `json:"sshCredential,omitempty"`
+	// RA-12 — the NAME of the secret holding the job's Ansible become password,
+	// never its value. Detail-only, mirrors JobComposeInput.becomePasswordSecret.
+	// The spec has declared it on a detail response since RA-12 and it was never
+	// read here, so the editor, which resends what the detail gave it, cleared
+	// the job's become password at every edit (found by the survey for 2.6.1).
+	BecomePasswordSecret *string `json:"becomePasswordSecret,omitempty"`
 	// RP-14 — env-var NAMES the runner resolves from its own environment into a
 	// local-toolchain child process (RX.9). Detail-only, mirrors
 	// JobComposeInput.envPassthrough so the composer round-trips it.
@@ -717,6 +723,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		watchJSON                             sql.NullString
 		envPassthroughJSON                    sql.NullString
 		sshUser, sshCredential                sql.NullString
+		becomeSecret                          sql.NullString
 		uid                                   sql.NullString
 		ownerAgency                           string
 		forbidCals, allowCals                 sql.NullString
@@ -732,7 +739,8 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		       COALESCE(prompt_enforcement,'warn'), ssh_user, ssh_credential, env_passthrough,
 		       COALESCE(requestable,0), deleted_at, warn_after_seconds, must_finish_by, watch_json,
 		       uid, COALESCE(`+agencyid.JobSQL("jobs")+`, '`+agencyid.Global+`'), repo_id,
-		       forbid_calendars, allow_calendars, COALESCE(vault_passwords_json, '[]')
+		       forbid_calendars, allow_calendars, COALESCE(vault_passwords_json, '[]'),
+		       become_password_secret
 		FROM jobs WHERE `+whereCol+` = ?
 	`, arg).Scan(&j.rowid, &j.name, &j.source, &j.runType, &j.description, &j.targetHost, &j.scope, &j.schedule,
 		&j.enabled, &j.concPolicy, &j.concKey, &j.tags,
@@ -742,7 +750,8 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		&j.createdAt, &j.lastModifiedAt, &j.envJSON, &j.sourcePath, &j.promptsJSON, &j.requiresJSON,
 		&j.promptEnforcement, &j.sshUser, &j.sshCredential, &j.envPassthroughJSON,
 		&j.requestable, &j.deletedAt, &j.warnAfterSeconds, &j.mustFinishBy, &j.watchJSON,
-		&j.uid, &j.ownerAgency, &j.repoID, &j.forbidCals, &j.allowCals, &j.vaultPasswordsJSON)
+		&j.uid, &j.ownerAgency, &j.repoID, &j.forbidCals, &j.allowCals, &j.vaultPasswordsJSON,
+		&j.becomeSecret)
 	if err != nil {
 		return nil
 	}
@@ -838,6 +847,9 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	}
 	if j.sshCredential.Valid && j.sshCredential.String != "" {
 		jr.SSHCredential = &j.sshCredential.String
+	}
+	if j.becomeSecret.Valid && j.becomeSecret.String != "" {
+		jr.BecomePasswordSecret = &j.becomeSecret.String
 	}
 	jr.VaultPasswords = gitlab.UnmarshalVaultPasswords(j.vaultPasswordsJSON)
 	if j.createdAt.Valid {

@@ -237,6 +237,15 @@ service accounts moved to `operator` stay there).
   whose name is fixed when it is made: the held-name sync problem, the start
   guard's refusal, `preflight` and the trigger route's 409 now say to change
   the file's name, or to delete the app's definition and purge it.
+- An edit of a job in the app no longer clears its become password, and an
+  edit of a job or a workflow no longer clears the calendars of its inline
+  schedule entries. The detail did not return either, and the editors save
+  back what they read, so changing anything (a description) dropped them
+  with no error. A job or workflow edited in the app on an earlier release
+  may have lost them: check a job's become password and its entries'
+  **Forbid** and **Allow** calendars. The Run dialog's note that an entry's
+  calendar would suppress today's run was fed by the same detail and shows
+  now, as it was built to.
 - Dependencies: `github.com/klauspost/compress` 1.20.2 (govulncheck).
 
 ## [2.5.9] - 2026-12-10
