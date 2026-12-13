@@ -142,6 +142,8 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/jobs":                                                   {clsCompose, "requireComposeScope on the job's scope"},
 	"PUT /api/v1/jobs/{jobId}":                                            {clsCompose, "requireComposeScope on the existing scope and the new one"},
 	"DELETE /api/v1/jobs/{jobId}":                                         {clsCompose, "requireComposeScope on the job's scope"},
+	"PUT /api/v1/moves/{kind}/{uid}":                                      {clsCompose, "2.6.1 HO-2: the definition's own delete gate (question 291)"},
+	"DELETE /api/v1/moves/{kind}/{uid}":                                   {clsCompose, "2.6.1 HO-2: the definition's own delete gate (question 291)"},
 	"DELETE /api/v1/pending-runs/{id}":                                    {clsVerb, "the owner's agency and scope (404, C11), then a run verb on every scope the pending run would touch (GC-11)"},
 	"PUT /api/v1/reactions/{ownerKind}/{ownerName}":                       {clsObject, "compose on the owner definition's agency (question 61; its upstream is its own agency's)"},
 	"DELETE /api/v1/reactions/{ownerKind}/{ownerName}/{name}":             {clsObject, "compose on the owner definition's agency (question 61)"},

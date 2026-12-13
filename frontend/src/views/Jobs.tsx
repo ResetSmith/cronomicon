@@ -1337,7 +1337,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           {/* SL-E — the windowed view. DurationTrend answers "what did the last
               twenty runs do"; this answers "is this getting worse". */}
           <Section title="Analytics">
-            <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} />
+            <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
           <Section title="Recent runs">
             <RecentRuns

@@ -939,6 +939,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moves/{kind}/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A definition's mark, and what a handover of it means
+         * @description v2.6.1 (HO-2, HO-5, HO-8). A definition changes owner and stays
+         *     itself: a job, a workflow or a schedule built in the app is HANDED
+         *     OVER to its agency's repository when a composer marks it (`PUT`) and
+         *     a sync of that repository finds its file (Download files gives it).
+         *     The sync takes the row over: its identity, runs, tags, notes,
+         *     bindings and pause are kept, and from that sync the file is the truth.
+         *     The mark is spent then; it lasts until it is taken up or withdrawn.
+         *
+         *     This read answers the dialog's questions: the mark, if any; whether a
+         *     handover is allowed and why not (`handover.refusal`); what the
+         *     definition uses that is built in the app (`uses`: each is marked and
+         *     taken over on its own); what in the agency's repository states its
+         *     source as the app's (`statedBy`: a reaction's `onSource: cronomicon`,
+         *     a step's `jobSource: cronomicon`), which a handover makes false and
+         *     which change in the commit that adds the file; and the callers it
+         *     cannot see (`callers`). `handover` is null for a definition managed in
+         *     Git. Read by whoever reads the definition; 404 otherwise, as its
+         *     detail is.
+         */
+        get: operations["getDefinitionMove"];
+        /**
+         * Mark a definition built in the app to be handed over to its repository
+         * @description v2.6.1 (HO-2). Sets the mark (`direction: handover`); answers the
+         *     definition's move as `GET` does. Marking a marked definition again
+         *     changes nothing and records nothing. Gated as the definition's
+         *     delete is (question 291: compose on its agency, the job's scope, a
+         *     workflow's steps' scopes). Recorded in the change log and Activity
+         *     under the definition's agency.
+         *
+         *     409 `managed_in_git` for a definition managed in Git; 409
+         *     `in_recycle_bin` for one in the recycle bin (restore it first); 422
+         *     `no_repository` when its agency has no repository to hand it to (the
+         *     built-in agency has none); 422 `validation_failed` for another
+         *     direction (the return is 2.6.1's HO3).
+         */
+        put: operations["markDefinitionMove"];
+        post?: never;
+        /**
+         * Withdraw a definition's mark
+         * @description v2.6.1 (HO-2). The definition stays as it is. Gated as `PUT`;
+         *     recorded. 404 `not_marked` when it carries no mark.
+         */
+        delete: operations["withdrawDefinitionMove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/schedule-defs/{name}/download": {
         parameters: {
             query?: never;
@@ -7159,6 +7220,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description v2.6.1 (HO-2) — a definition's mark, and what a handover of it means. */
+        DefinitionMove: {
+            /** @enum {string} */
+            kind: "job" | "workflow" | "schedule";
+            uid: string;
+            name: string;
+            /** @enum {string} */
+            source: "git" | "cronomicon";
+            agencyId: string;
+            mark: null | {
+                /** @enum {string} */
+                direction: "handover" | "return";
+                markedBy: string;
+                /** Format: date-time */
+                markedAt: string;
+            };
+            /** @description Null for a definition managed in Git. */
+            handover: null | {
+                allowed: boolean;
+                refusal?: {
+                    /** @enum {string} */
+                    code: "managed_in_git" | "in_recycle_bin" | "no_repository";
+                    message: string;
+                };
+                /** @description The definitions built in the app this one uses (HO-8). */
+                uses: components["schemas"]["DefinitionMoveRef"][];
+                /** @description What in the agency's repository states this definition's source as the app's (HO-5). */
+                statedBy: components["schemas"]["DefinitionMoveRef"][];
+                /** @description The callers Cronomicon cannot see */
+                callers: string;
+            };
+        };
+        DefinitionMoveRef: {
+            /** @enum {string} */
+            kind: "job" | "workflow" | "schedule";
+            name: string;
+            uid?: string;
+            /** @description What in it states the source (statedBy only). */
+            what?: string;
+        };
         /** @description v2.5.9 (FO-4) — start this run now through the freezes in force, with why. */
         FreezeOverrideRequest: {
             reason: string;
@@ -9939,6 +10040,13 @@ export interface components {
              *       detail names the jobs (the first ten, and how many more). Subject:
              *       the agency's id. Filed under that agency. It clears when the
              *       agency has none.
+             *     - `handover_waiting` — v2.6.1: an agency's definitions built in the
+             *       app that were marked to be handed over to its repository 14 days
+             *       ago or more and whose files no sync has taken up. A reminder: a
+             *       mark lasts until it is taken up or withdrawn, and nothing changes
+             *       while it waits. The detail names them (the first ten, and how
+             *       many more). Subject: the agency's id. Filed under that agency. It
+             *       clears when none has waited that long.
              *     - `runner_vault_file_ignored` — v2.5.7: an agent is still
              *       configured with an Ansible Vault password file of its own, which
              *       it ignores (it says so at every start). The file is unused and
@@ -14652,6 +14760,95 @@ export interface operations {
             422: components["responses"]["Validation"];
         };
     };
+    getDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark and the handover. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionMove"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    markDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    direction: "handover";
+                };
+            };
+        };
+        responses: {
+            /** @description Marked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionMove"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    withdrawDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     downloadScheduleFiles: {
         parameters: {
             query?: {
@@ -16892,6 +17089,13 @@ export interface operations {
             query?: {
                 job?: string;
                 source?: "git" | "cronomicon";
+                /**
+                 * @description v2.6.1: the job's identity. Outranks `job` and `source`: a job that
+                 *     changes owner (handed over to its repository, or returned to the
+                 *     app) keeps its identity and its runs, which carry the source it had
+                 *     when each was made.
+                 */
+                jobUid?: string;
                 /** @description Window as a day count ("7d", "30"). Default 30, capped at 365. */
                 window?: string;
             };

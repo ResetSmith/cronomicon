@@ -327,7 +327,7 @@ func RenderWorkflow(ctx context.Context, q RenderQuerier, uid string) (*Rendered
 	if err := renderJSON(stepsJSON, &steps); err != nil {
 		return nil, fmt.Errorf("the workflow %s's steps: %w", name, err)
 	}
-	if owner == "" {
+	if owner == "" || owner == "global" {
 		owner = agencyid.Global // a row with no owner is the built-in agency's
 	}
 	if err := stepsByName(ctx, q, name, owner, steps); err != nil {
@@ -521,7 +521,7 @@ func stepsByName(ctx context.Context, q RenderQuerier, workflow, agency string, 
 		if uid := str("jobUid"); uid != "" {
 			var name, owner string
 			err := q.QueryRowContext(ctx, `
-				SELECT j.name, COALESCE(`+agencyid.JobSQL("j")+`, '`+agencyid.Global+`')
+				SELECT j.name, `+agencyid.Owner(agencyid.JobSQL("j"))+`
 				  FROM jobs j WHERE j.uid = ? AND j.deleted_at IS NULL`, uid).Scan(&name, &owner)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
@@ -530,15 +530,18 @@ func stepsByName(ctx context.Context, q RenderQuerier, workflow, agency string, 
 			case err != nil:
 				return err
 			case owner != agency:
+				// The step's own copy of the name, not the other agency's
+				// row's: what is printed of another agency's definition is
+				// what the caller already has (question 283).
 				return noRender("the step %s of the workflow %s runs a job of another agency: a file's step runs its own agency's job of that name, so this step has no file form",
-					name, workflow)
+					str("name"), workflow)
 			}
 			m["name"] = name
 		}
 		if uid := str("workflowUid"); uid != "" {
 			var name, owner string
 			err := q.QueryRowContext(ctx, `
-				SELECT w.name, COALESCE(`+agencyid.WorkflowSQL+`, '`+agencyid.Global+`')
+				SELECT w.name, `+agencyid.Owner(agencyid.WorkflowSQL)+`
 				  FROM workflows w WHERE w.uid = ? AND w.deleted_at IS NULL`, uid).Scan(&name, &owner)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
@@ -548,7 +551,7 @@ func stepsByName(ctx context.Context, q RenderQuerier, workflow, agency string, 
 				return err
 			case owner != agency:
 				return noRender("the step of the workflow %s that runs the workflow %s runs another agency's: a file's step runs its own agency's workflow of that name, so this step has no file form",
-					workflow, name)
+					workflow, str("workflow"))
 			}
 			m["workflow"] = name
 		}

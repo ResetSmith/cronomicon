@@ -108,12 +108,12 @@ type defRow struct{ uid, name, source, owner, repo, path, scope string }
 func defAgencySQL(table string) string {
 	switch table {
 	case "jobs":
-		return `COALESCE(` + agencyid.JobSQL("d") + `, '` + agencyid.Global + `')`
+		return agencyid.Owner(agencyid.JobSQL("d"))
 	default:
 		// A workflow's and a schedule's: the repository's agency for a Git
 		// one, the owner for one built in the app.
-		return `COALESCE(CASE WHEN d.source = 'git' THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(d.repo_id, '` +
-			agencyid.Global + `')) ELSE d.owner_agency END, '` + agencyid.Global + `')`
+		return agencyid.Owner(`CASE WHEN d.source = 'git' THEN (SELECT g.agency_id FROM git_repos g WHERE g.id = COALESCE(d.repo_id, '` +
+			agencyid.Global + `')) ELSE d.owner_agency END`)
 	}
 }
 
@@ -179,12 +179,23 @@ func (r *Registry) Download(ctx context.Context, req DownloadRequest) (*Download
 		return nil, noDownload(http.StatusUnprocessableEntity, "validation_failed", `kind must be "job", "workflow" or "schedule"`)
 	}
 	// One read transaction for every row the download reads (see the note at
-	// the top of this file). It writes nothing and is rolled back.
-	tx, err := r.db.BeginTx(ctx, nil)
+	// the top of this file), on a connection of its own. NOT BeginTx: the pool
+	// opens every transaction with BEGIN IMMEDIATE (db.Open's _txlock), which
+	// takes the write lock, and this one is held across git object reads of
+	// up to 64 MiB; every writer (a claim, a log upload, a sync) would wait
+	// on it, and fail after the busy timeout (the review of HO1, finding 1).
+	// A DEFERRED transaction under WAL is a snapshot that takes no write lock
+	// and blocks no writer. It writes nothing and is rolled back.
+	conn, err := r.db.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN DEFERRED`); err != nil {
+		return nil, err
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`) }()
+	tx := conn
 
 	top, err := defRowWhere(ctx, tx, table, `d.uid = ?`, req.UID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -330,15 +341,17 @@ func (st *downloadState) renderedPath(dir, table, name string) (string, error) {
 		if _, have := st.files[p]; have {
 			continue
 		}
-		if st.repo != "" {
-			var one int
-			err := st.q.QueryRowContext(st.ctx,
-				`SELECT 1 FROM `+table+` WHERE source = 'git' AND repo_id = ? AND source_path = ? LIMIT 1`, st.repo, p).Scan(&one)
-			if err == nil {
-				continue
+		if st.repo != "" && st.sha != "" {
+			// The repository's tree at the commit, not its synced rows: a
+			// file sync skipped (held by the app, refused) or that is not a
+			// definition is still a file the unpacked zip would overwrite
+			// (the review of HO1, finding 4).
+			held, err := CommitHasPath(st.cloneDir, st.sha, p)
+			if err != nil {
+				return "", noDownload(http.StatusUnprocessableEntity, "unreadable", "%v", err)
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return "", err
+			if held {
+				continue
 			}
 		}
 		return p, nil

@@ -84,6 +84,8 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   job_without_scope: { title: "Jobs built in the app have no scope", to: "/jobs", toLabel: "Jobs" },
   // 2.5.6 VP-4: Ansible Vault jobs that name no password, before 2.5.7 needs one.
   vault_password_unnamed: { title: "Ansible Vault jobs name no password", to: "/jobs", toLabel: "Jobs" },
+  // 2.6.1 HO-10: a mark to hand a definition over to the repository has waited.
+  handover_waiting: { title: "Definitions marked to be handed over are waiting for their files", to: "/jobs", toLabel: "Jobs" },
   // 2.5.7 RK3: keys by runner.
   key_unrestricted: { title: "SSH keys can be handed to any of the agency's runners", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
   key_unassigned_in_use: { title: "An SSH key in use is assigned to no runner", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },

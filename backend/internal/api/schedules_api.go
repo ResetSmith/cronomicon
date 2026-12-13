@@ -708,8 +708,13 @@ func (s *Server) scheduleLastRuns(ctx context.Context, srows []scheduleRow) map[
 			}
 		}
 	}
-	load("runs", "job_source", "job_name", "job", jobNames)
-	load("workflow_runs", "workflow_source", "workflow_name", "workflow", wfNames)
+	// The run's definition's source NOW when the run records its identity:
+	// a run keeps the source its definition had when it was made, and a
+	// definition handed over to its repository (or returned, 2.6.1) changes
+	// source and keeps its runs (the review of HO2, finding 5).
+	load("runs", "COALESCE((SELECT d.source FROM jobs d WHERE d.uid = runs.job_uid), runs.job_source)", "job_name", "job", jobNames)
+	load("workflow_runs", "COALESCE((SELECT d.source FROM workflows d WHERE d.uid = workflow_runs.workflow_uid), workflow_runs.workflow_source)",
+		"workflow_name", "workflow", wfNames)
 	return out
 }
 

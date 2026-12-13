@@ -1654,6 +1654,93 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
 
+  /moves/{kind}/{uid}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [job, workflow, schedule] } }
+      - { name: uid, in: path, required: true, schema: { type: string }, description: The definition's identity. }
+    get:
+      tags: [Jobs]
+      operationId: getDefinitionMove
+      summary: A definition's mark, and what a handover of it means
+      description: |
+        v2.6.1 (HO-2, HO-5, HO-8). A definition changes owner and stays
+        itself: a job, a workflow or a schedule built in the app is HANDED
+        OVER to its agency's repository when a composer marks it (`PUT`) and
+        a sync of that repository finds its file (Download files gives it).
+        The sync takes the row over: its identity, runs, tags, notes,
+        bindings and pause are kept, and from that sync the file is the truth.
+        The mark is spent then; it lasts until it is taken up or withdrawn.
+
+        This read answers the dialog's questions: the mark, if any; whether a
+        handover is allowed and why not (`handover.refusal`); what the
+        definition uses that is built in the app (`uses`: each is marked and
+        taken over on its own); what in the agency's repository states its
+        source as the app's (`statedBy`: a reaction's `onSource: cronomicon`,
+        a step's `jobSource: cronomicon`), which a handover makes false and
+        which change in the commit that adds the file; and the callers it
+        cannot see (`callers`). `handover` is null for a definition managed in
+        Git. Read by whoever reads the definition; 404 otherwise, as its
+        detail is.
+      responses:
+        '200':
+          description: The mark and the handover.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DefinitionMove' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Jobs]
+      operationId: markDefinitionMove
+      summary: Mark a definition built in the app to be handed over to its repository
+      description: |
+        v2.6.1 (HO-2). Sets the mark (`direction: handover`); answers the
+        definition's move as `GET` does. Marking a marked definition again
+        changes nothing and records nothing. Gated as the definition's
+        delete is (question 291: compose on its agency, the job's scope, a
+        workflow's steps' scopes). Recorded in the change log and Activity
+        under the definition's agency.
+
+        409 `managed_in_git` for a definition managed in Git; 409
+        `in_recycle_bin` for one in the recycle bin (restore it first); 422
+        `no_repository` when its agency has no repository to hand it to (the
+        built-in agency has none); 422 `validation_failed` for another
+        direction (the return is 2.6.1's HO3).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [direction]
+              properties:
+                direction: { type: string, enum: [handover] }
+      responses:
+        '200':
+          description: Marked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DefinitionMove' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+    delete:
+      tags: [Jobs]
+      operationId: withdrawDefinitionMove
+      summary: Withdraw a definition's mark
+      description: |
+        v2.6.1 (HO-2). The definition stays as it is. Gated as `PUT`;
+        recorded. 404 `not_marked` when it carries no mark.
+      responses:
+        '204': { description: Withdrawn. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /schedule-defs/{name}/download:
     get:
       tags: [Schedules]
@@ -3814,6 +3901,15 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [git, cronomicon] }
+        - name: jobUid
+          in: query
+          required: false
+          description: |
+            v2.6.1: the job's identity. Outranks `job` and `source`: a job that
+            changes owner (handed over to its repository, or returned to the
+            app) keeps its identity and its runs, which carry the source it had
+            when each was made.
+          schema: { type: string }
         - name: window
           in: query
           required: false
@@ -11204,6 +11300,56 @@ components:
 
   schemas:
     # ── Shared ────────────────────────────────────────────────────────────────
+    DefinitionMove:
+      type: object
+      description: v2.6.1 (HO-2) — a definition's mark, and what a handover of it means.
+      required: [kind, uid, name, source, agencyId, mark, handover]
+      properties:
+        kind: { type: string, enum: [job, workflow, schedule] }
+        uid: { type: string }
+        name: { type: string }
+        source: { type: string, enum: [git, cronomicon] }
+        agencyId: { type: string }
+        mark:
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              required: [direction, markedBy, markedAt]
+              properties:
+                direction: { type: string, enum: [handover, return] }
+                markedBy: { type: string }
+                markedAt: { type: string, format: date-time }
+        handover:
+          description: Null for a definition managed in Git.
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              required: [allowed, uses, statedBy, callers]
+              properties:
+                allowed: { type: boolean }
+                refusal:
+                  type: object
+                  required: [code, message]
+                  properties:
+                    code: { type: string, enum: [managed_in_git, in_recycle_bin, no_repository] }
+                    message: { type: string }
+                uses:
+                  type: array
+                  description: The definitions built in the app this one uses (HO-8).
+                  items: { $ref: '#/components/schemas/DefinitionMoveRef' }
+                statedBy:
+                  type: array
+                  description: What in the agency's repository states this definition's source as the app's (HO-5).
+                  items: { $ref: '#/components/schemas/DefinitionMoveRef' }
+                callers: { type: string, description: The callers Cronomicon cannot see, in words. }
+    DefinitionMoveRef:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [job, workflow, schedule] }
+        name: { type: string }
+        uid: { type: string }
+        what: { type: string, description: What in it states the source (statedBy only). }
     FreezeOverrideRequest:
       type: object
       description: v2.5.9 (FO-4) — start this run now through the freezes in force, with why.
@@ -14511,6 +14657,13 @@ components:
               detail names the jobs (the first ten, and how many more). Subject:
               the agency's id. Filed under that agency. It clears when the
               agency has none.
+            - `handover_waiting` — v2.6.1: an agency's definitions built in the
+              app that were marked to be handed over to its repository 14 days
+              ago or more and whose files no sync has taken up. A reminder: a
+              mark lasts until it is taken up or withdrawn, and nothing changes
+              while it waits. The detail names them (the first ten, and how
+              many more). Subject: the agency's id. Filed under that agency. It
+              clears when none has waited that long.
             - `runner_vault_file_ignored` — v2.5.7: an agent is still
               configured with an Ansible Vault password file of its own, which
               it ignores (it says so at every start). The file is unused and

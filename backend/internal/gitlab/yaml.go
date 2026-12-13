@@ -118,6 +118,26 @@ type ScheduleEntry struct {
 // scheduleNameRe constrains schedule entry names to a slug form.
 var scheduleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// ScheduleFileError is what refuses a schedule FILE for how it fires.
+//
+// A file with a cron is judged as 2.6.0 judged it: by its cron. A window that
+// does not read, or an interval beside the cron, is sync's warning
+// (resolveSchedules, AW-8: advisory; the schedule is stored and fires
+// unbounded), never a refusal of a file that synced before (the review of
+// HO1, finding 2). A file with no cron is an interval or a once schedule,
+// which no file could be before 2.6.1, and is held to the editor's whole rule
+// (ScheduleSpecError). So whatever the editor accepts a file accepts, and a
+// file accepts more than the editor only where 2.6.0 already did.
+func ScheduleFileError(cron, interval, startAt, endAt string) (field string, err error) {
+	if c := strings.TrimSpace(cron); c != "" {
+		if !cronutil.Valid(c) {
+			return "spec.cron", fmt.Errorf("invalid cron expression %q", c)
+		}
+		return "", nil
+	}
+	return ScheduleSpecError(cron, interval, startAt, endAt)
+}
+
 // ScheduleSpecError judges how a first-class schedule fires, as the schedule
 // editor does (api.scheduleInput.specOf, then cronutil.Spec.Validate): a cron
 // expression, or an interval with a start to anchor it, or a start alone for a
@@ -132,7 +152,11 @@ var scheduleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 func ScheduleSpecError(cron, interval, startAt, endAt string) (field string, err error) {
 	start, end, werr := NormalizeWindow(startAt, endAt)
 	if werr != nil {
-		return "spec.startAt", werr
+		field := "spec.startAt"
+		if strings.Contains(werr.Error(), "invalid endAt") {
+			field = "spec.endAt"
+		}
+		return field, werr
 	}
 	spec := cronutil.Spec{
 		Cron: strings.TrimSpace(cron), Interval: strings.TrimSpace(interval),
@@ -1041,7 +1065,7 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				errs = append(errs, ValidationError{File: file, Field: "metadata.name",
 					Message: fmt.Sprintf("invalid schedule name %q (want %s)", name, scheduleNameRe.String())})
 			}
-			if field, serr := ScheduleSpecError(sd.Spec.Cron, sd.Spec.Interval, sd.Spec.StartAt, sd.Spec.EndAt); serr != nil {
+			if field, serr := ScheduleFileError(sd.Spec.Cron, sd.Spec.Interval, sd.Spec.StartAt, sd.Spec.EndAt); serr != nil {
 				errs = append(errs, ValidationError{File: file, Field: field, Message: serr.Error()})
 			}
 		} else {
@@ -1315,13 +1339,19 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 		}
 	}
 
-	// resolveScheduleRefs validates each scheduleRef of an owner against the
-	// collected schedule set (dangling = hard error), marking each referenced.
+	// resolveScheduleRefs checks each scheduleRef of an owner against the
+	// collected schedule set, marking each referenced. One the checkout does
+	// not hold is a WARNING since 2.6.1 (HO-15, question 296): sync resolves it
+	// to the agency's schedule of that name built in the app, and refuses the
+	// file only when there is none, which needs the database this check does
+	// not have (a step's job is judged the same way, above).
 	resolveScheduleRefs := func(path string, refs []string) {
 		for _, ref := range refs {
 			referencedSchedules[ref] = true
 			if !scheduleNames[ref] {
-				unresolved(path, "spec.scheduleRefs", fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref))
+				warnings = append(warnings, ValidationError{File: path, Field: "spec.scheduleRefs", Message: fmt.Sprintf(
+					"scheduleRef %q is not a schedule of this repository: it is the agency's schedule of that name built in the app "+
+						"(managed in the app, not here), and the file is refused if there is none", ref)})
 			}
 		}
 	}

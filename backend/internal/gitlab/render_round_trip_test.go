@@ -79,7 +79,7 @@ func rtFiles() map[string]string {
 			"  scope: " + fixtureScope + "\n  run_type: ansible\n  script: |\n    - hosts: all\n      tasks: []\n  vault_password_secret: VP_ONE\n",
 		"jobs/byfile.yaml": head("Job", "byfile") +
 			"  scope: " + fixtureScope + "\n  run_type: bash\n  scriptPath: scripts/body.sh\n",
-		"jobs/oneline.yaml": head("Job", "oneline") + "  scope: " + fixtureScope + "\n  run_type: bash\n  command: echo hi\n",
+		"jobs/oneline.yaml": head("Job", "oneline") + "  scope: " + rtSecondScope + "\n  run_type: bash\n  command: echo hi\n",
 		"scripts/body.sh":   "#!/bin/sh\necho body\n",
 		// A script that is a project directory: its job's row carries the
 		// directory, copied from the script.
@@ -101,10 +101,15 @@ func rtFiles() map[string]string {
 	}
 }
 
+// rtSecondScope is a second scope of the fixture's agency, so that a job's
+// scope is a column the fixture says two things in.
+const rtSecondScope = "second-scope"
+
 // rtSync makes a repository of the files and syncs it into its own database.
 func rtSync(t *testing.T, files map[string]string) *Service {
 	t.Helper()
 	svc, repo, remote := newSyncFixture(t)
+	grAgencyScope(t, svc.db, fixtureAgency, rtSecondScope)
 	for _, cal := range []string{"holidays", "month-end"} {
 		if _, err := svc.db.Exec(`INSERT INTO calendars (source, name, global, record_suppressed, created_at, owner_agency)
 		                          VALUES ('cronomicon', ?, 0, 0, 't', ?)`, cal, fixtureAgency); err != nil {
@@ -216,20 +221,22 @@ func rtRows(t *testing.T, pool *sql.DB, table, key string) (cols []string, rows 
 }
 
 // exercisedBy reports whether the fixture rows say anything in a column: they
-// hold two different values in it (a flag both ways, an enum's two words), or
-// one value that is not an empty one. It is the test's guard against a
-// compared column no fixture fills.
-func exercisedBy(values map[string]bool) bool {
-	if len(values) > 1 {
-		return true
-	}
-	for v := range values {
-		switch strings.TrimSpace(v) {
-		case "", "0", "[]", "{}", "null":
-			return false
-		}
-	}
-	return len(values) == 1
+// hold at least two different values in it. One value everywhere, even a
+// non-empty one, proves only that the column is constant in the fixture: the
+// review of HO1 found reactions.on_source passing that way while no fixture
+// reaction watched a definition built in the app. A column that is the same
+// for every definition a file can make is excused in constantForFiles, with
+// the reason.
+func exercisedBy(values map[string]bool) bool { return len(values) > 1 }
+
+// constantForFiles are compared columns that every row synced from a file
+// holds the same value in, whatever the file says.
+var constantForFiles = map[string]string{
+	// Until HO4 (question 287): a rendered reaction states no source, and a
+	// file whose reaction watches a definition built in the app is refused
+	// until an omitted onSource means whichever owns the name. HO4 adds a
+	// fixture reaction on a definition built in the app and removes this line.
+	"reactions.on_source": "every fixture reaction watches a Git definition until HO4",
 }
 
 func TestHO6_ARenderedFileSyncsToTheRowItWasRenderedFrom(t *testing.T) {
@@ -351,7 +358,7 @@ func TestHO6_ARenderedFileSyncsToTheRowItWasRenderedFrom(t *testing.T) {
 			if _, skip := notAFilesToDecide[tb.name][c]; skip {
 				continue
 			}
-			if !exercisedBy(seen[tb.name][c]) {
+			if _, constant := constantForFiles[tb.name+"."+c]; !constant && !exercisedBy(seen[tb.name][c]) {
 				t.Errorf("%s.%s is compared and no fixture row fills it: say it in rtFiles (and in the renderer), "+
 					"or put it in notAFilesToDecide with the reason a file does not decide it", tb.name, c)
 			}

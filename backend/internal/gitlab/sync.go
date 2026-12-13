@@ -677,8 +677,23 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 				"or delete the app's %s and purge it from the recycle bin (a deleted one holds its name until it is purged, and a %s built in the app cannot be renamed)",
 			kind, name, kind, kind, kind)})
 	}
-	heldScheds := map[string]bool{}
+	// The definitions of this agency marked to be handed over to this
+	// repository (2.6.1 HO-2, handover.go). A file whose name one of them holds
+	// is not "held by the app": the sync takes the row over, in its
+	// transaction, once every check of the file has passed. Read on the pool,
+	// as the held names are; takeOver asks the mark again inside the
+	// transaction.
+	marks, merr := s.handoverMarks(ctx, s.db)
+	if merr != nil {
+		res.ErrorMessage = "read the definitions marked to be handed over: " + merr.Error()
+		res.FinishedAt = time.Now().UTC()
+		_ = s.recordSyncEvent(ctx, triggeredBy, res)
+		return res
+	}
 	for name, rs := range resolvedScheds {
+		if _, marked := marks.uid("schedule", name); marked {
+			continue // taken over below, if it is still there to take
+		}
 		held, herr := execspec.ScheduleNameConflict(ctx, s.db, "git", name, s.agency(), "")
 		if herr != nil {
 			allErrs = append(allErrs, "check the schedules' names: "+herr.Error())
@@ -686,7 +701,6 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			continue
 		}
 		if held {
-			heldScheds[name] = true
 			delete(resolvedScheds, name)
 			heldByApp("schedule", rs.sourcePath, name)
 		}
@@ -698,20 +712,47 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 
 	// dangleScheduleRefs reports any scheduleRef that resolves to no schedule, as a
 	// hard sync error (caught at sync/MR time, not run time — same as script_ref).
+	//
+	// 2.6.1 HO-15 (question 296): a reference this repository does not hold is
+	// the agency's schedule of that name built in the app, as a step's job is
+	// (2.6.0, question 275), with a warning that the repository refers to
+	// something it does not hold. So a schedule and the definitions that use it
+	// are handed over and returned independently (HO-8). Only a name nobody in
+	// the agency holds is the error it was. The app's schedule's timing is
+	// copied into the definition's entries as a Git schedule's is (appScheds,
+	// merged with resolvedScheds for the upserts below), and an edit of it in
+	// the app reaches them by schedule_uid as it reaches the app's own users.
+	appScheds := map[string]resolvedSchedule{}
+	appSchedOf := func(name string) (resolvedSchedule, bool, error) {
+		if rs, ok := appScheds[name]; ok {
+			return rs, true, nil
+		}
+		rs, ok, err := s.appSchedule(ctx, name)
+		if ok {
+			appScheds[name] = rs
+		}
+		return rs, ok, err
+	}
 	dangleScheduleRefs := func(file string, refs []string) bool {
 		bad := false
 		for _, ref := range refs {
-			if _, ok := resolvedScheds[ref]; !ok {
-				msg := fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref)
-				if heldScheds[ref] {
-					msg = fmt.Sprintf("scheduleRef %q names a schedule file that was not synced: a schedule built in the app "+
-						"holds the name (2.6.0: a name is one schedule per agency). Rename the schedule file and this reference", ref)
-				}
-				ve := ValidationError{File: file, Field: "spec.scheduleRefs", Message: msg}
-				allErrs = append(allErrs, ve.Error())
-				res.Errors = append(res.Errors, ve)
-				bad = true
+			if _, ok := resolvedScheds[ref]; ok {
+				continue
 			}
+			if _, ok, aerr := appSchedOf(ref); aerr != nil {
+				allErrs = append(allErrs, "look for the schedule built in the app "+ref+": "+aerr.Error())
+				bad = true
+				continue
+			} else if ok {
+				s.logWarn(fmt.Sprintf("git sync: scheduleRef %q is the agency's schedule of that name built in the app: "+
+					"this repository refers to a schedule it does not hold", ref), "file", file)
+				continue
+			}
+			msg := fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml, nor to a schedule of the agency built in the app", ref)
+			ve := ValidationError{File: file, Field: "spec.scheduleRefs", Message: msg}
+			allErrs = append(allErrs, ve.Error())
+			res.Errors = append(res.Errors, ve)
+			bad = true
 		}
 		return bad
 	}
@@ -985,6 +1026,61 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		wfsOK = false
 	}
 
+	// 2.6.1 HO-5: a definition marked to be handed over whose file this sync
+	// has accepted is managed in Git from this sync, so a reaction of another
+	// file that says it is built in the app (onSource: cronomicon) states
+	// something this sync makes false: that file is refused, with the fix.
+	// Asked once every file has been judged, of the files that were accepted:
+	// while the marked definition's own file is refused, it stays built in the
+	// app and the statement is true (the review of HO2, finding 3).
+	accepted := map[string]bool{}
+	for _, j := range goodJobs {
+		if _, marked := marks.uid("job", j.StoredName()); marked {
+			accepted["job/"+j.StoredName()] = true
+		}
+	}
+	for _, wf := range goodWfs {
+		if _, marked := marks.uid("workflow", wf.Metadata.Name); marked {
+			accepted["workflow/"+wf.Metadata.Name] = true
+		}
+	}
+	statesTheAppSource := func(file string, rs []ReactionEntry) bool {
+		norm, _ := NormalizeReactions(rs)
+		bad := false
+		for _, e := range norm {
+			if e.OnSource != "cronomicon" || !accepted[e.OnKind+"/"+e.OnName] {
+				continue
+			}
+			ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onSource", Message: fmt.Sprintf(
+				"the %s %q is handed over from the app to this repository by this sync, and is managed in Git from now: "+
+					"this reaction says onSource: cronomicon; take the line out, or say git", e.OnKind, e.OnName)}
+			allErrs = append(allErrs, ve.Error())
+			res.Errors = append(res.Errors, ve)
+			bad = true
+		}
+		return bad
+	}
+	if len(accepted) > 0 {
+		kept := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			if statesTheAppSource(defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml"), j.Spec.Reactions) {
+				jobsOK = false
+				continue
+			}
+			kept = append(kept, j)
+		}
+		goodJobs = kept
+		keptWfs := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			if statesTheAppSource(defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml"), wf.Spec.Reactions) {
+				wfsOK = false
+				continue
+			}
+			keptWfs = append(keptWfs, wf)
+		}
+		goodWfs = keptWfs
+	}
+
 	tx, txErr := s.db.BeginTx(ctx, nil)
 	if txErr != nil {
 		res.ErrorMessage = "failed to begin transaction: " + txErr.Error()
@@ -1002,6 +1098,38 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		dbErr = uErr
 	} else {
 		res.ScriptsSynced = len(resolved)
+	}
+
+	// The schedules marked to be handed over whose files are still to be
+	// written (a schedule refused after the held-name check, for its
+	// calendars, stays built in the app and marked: HO-3).
+	var taken []takenOver
+	for name, uid := range marks["schedule"] {
+		rs, ok := resolvedScheds[name]
+		if !ok || dbErr != nil {
+			continue
+		}
+		did, terr := s.takeOver(ctx, tx, "schedule", uid, name, rs.sourcePath, nowStr)
+		if terr != nil {
+			allErrs = append(allErrs, terr.Error())
+			dbErr = terr
+			break
+		}
+		if !did {
+			// Binned or unmarked since the marks were read: the app holds the
+			// name, and a file that names the schedule (judged above, against
+			// this file) names the app's (HO-15), or nobody's if it was binned.
+			delete(resolvedScheds, name)
+			heldByApp("schedule", rs.sourcePath, name)
+			if _, ok, aerr := appSchedOf(name); aerr != nil {
+				allErrs = append(allErrs, "look for the schedule built in the app "+name+": "+aerr.Error())
+			} else if !ok {
+				s.logWarn(fmt.Sprintf("git sync: the schedule %q was binned while this sync ran: the files that name it have no entry "+
+					"for it until the next sync", name), "schedule", name)
+			}
+			continue
+		}
+		taken = append(taken, takenOver{kind: "schedule", name: name, uid: uid, path: rs.sourcePath})
 	}
 
 	if dbErr == nil {
@@ -1022,6 +1150,20 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	if dbErr == nil {
 		free := goodJobs[:0:0]
 		for _, j := range goodJobs {
+			if uid, marked := marks.uid("job", j.StoredName()); marked {
+				path := defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml")
+				did, terr := s.takeOver(ctx, tx, "job", uid, j.StoredName(), path, nowStr)
+				if terr != nil {
+					allErrs = append(allErrs, terr.Error())
+					dbErr = terr
+					break
+				}
+				if did {
+					taken = append(taken, takenOver{kind: "job", name: j.StoredName(), uid: uid, path: path})
+					free = append(free, j)
+					continue
+				}
+			}
 			held, herr := execspec.NamePoolConflict(ctx, tx, "jobs", "git", j.StoredName(), s.agency(), "")
 			if herr != nil {
 				allErrs = append(allErrs, "check the jobs' names: "+herr.Error())
@@ -1040,6 +1182,20 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	if dbErr == nil {
 		free := goodWfs[:0:0]
 		for _, wf := range goodWfs {
+			if uid, marked := marks.uid("workflow", wf.Metadata.Name); marked {
+				path := defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml")
+				did, terr := s.takeOver(ctx, tx, "workflow", uid, wf.Metadata.Name, path, nowStr)
+				if terr != nil {
+					allErrs = append(allErrs, terr.Error())
+					dbErr = terr
+					break
+				}
+				if did {
+					taken = append(taken, takenOver{kind: "workflow", name: wf.Metadata.Name, uid: uid, path: path})
+					free = append(free, wf)
+					continue
+				}
+			}
 			held, herr := execspec.WorkflowNamePoolConflict(ctx, tx, "git", wf.Metadata.Name, s.agency(), "")
 			if herr != nil {
 				allErrs = append(allErrs, "check the workflows' names: "+herr.Error())
@@ -1057,10 +1213,22 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 	if dbErr == nil {
 		s.warnStepsNotHeld(jobs, wfs, appHeldJobs, appHeldWfs, goodWfs)
+		s.warnHandoverState(marks, taken, goodWfs)
+	}
+
+	// What a scheduleRef resolves to: this sync's schedule files, then the
+	// agency's schedules built in the app that a file names (HO-15). Built
+	// after upsertSchedules, which gives each file's schedule its uid.
+	refScheds := make(map[string]resolvedSchedule, len(resolvedScheds)+len(appScheds))
+	for name, rs := range appScheds {
+		refScheds[name] = rs
+	}
+	for name, rs := range resolvedScheds {
+		refScheds[name] = rs
 	}
 
 	if dbErr == nil {
-		if uErr := s.upsertJobs(ctx, tx, goodJobs, resolved, resolvedScheds, nowStr, sha); uErr != nil {
+		if uErr := s.upsertJobs(ctx, tx, goodJobs, resolved, refScheds, nowStr, sha); uErr != nil {
 			allErrs = append(allErrs, "upsert jobs: "+uErr.Error())
 			dbErr = uErr
 		} else {
@@ -1069,7 +1237,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 
 	if dbErr == nil {
-		if uErr := s.upsertWorkflows(ctx, tx, goodWfs, resolvedScheds, nowStr, sha); uErr != nil {
+		if uErr := s.upsertWorkflows(ctx, tx, goodWfs, refScheds, nowStr, sha); uErr != nil {
 			allErrs = append(allErrs, "upsert workflows: "+uErr.Error())
 			dbErr = uErr
 		} else {
@@ -1375,6 +1543,9 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 
 	_ = s.recordSyncEvent(ctx, triggeredBy, res)
+	if dbErr == nil {
+		s.recordTakeovers(ctx, taken, sha)
+	}
 
 	// Notify the scheduler so freshly-synced schedules take effect at once. The
 	// callback compares the generation with the one it loaded at.
@@ -2878,6 +3049,33 @@ func (s *Service) upsertSchedules(ctx context.Context, tx *sql.Tx, resolved map[
 // inline schedule entries (A10a). Names already present (inline) win; a ref whose
 // name collides with an inline entry is skipped (the inline entry is canonical).
 // Danglers were filtered upstream, so an unresolved ref is silently ignored here.
+// appSchedule is the agency's schedule of a name built in the app, not in the
+// recycle bin, as a scheduleRef of this repository's files resolves to it
+// (HO-15): its timing, its calendars and its uid.
+func (s *Service) appSchedule(ctx context.Context, name string) (resolvedSchedule, bool, error) {
+	var rs resolvedSchedule
+	var envJSON, skip, only string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT uid, COALESCE(cron, ''), COALESCE(env, ''), COALESCE(start_at, ''), COALESCE(end_at, ''),
+		       COALESCE(interval, ''), COALESCE(skip_calendars, ''), COALESCE(only_calendars, ''), COALESCE(description, '')
+		  FROM schedules
+		 WHERE source = 'cronomicon' AND owner_agency = ? AND name = ? AND deleted_at IS NULL`, s.agency(), name).
+		Scan(&rs.uid, &rs.cron, &envJSON, &rs.startAt, &rs.endAt, &rs.interval, &skip, &only, &rs.description)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rs, false, nil
+	}
+	if err != nil {
+		return rs, false, err
+	}
+	if strings.TrimSpace(envJSON) != "" && envJSON != "null" {
+		if err := json.Unmarshal([]byte(envJSON), &rs.env); err != nil {
+			return rs, false, fmt.Errorf("the schedule %s's env: %w", name, err)
+		}
+	}
+	rs.skipCals, rs.onlyCals = calendar.ParseNames(skip), calendar.ParseNames(only)
+	return rs, true, nil
+}
+
 func mergeScheduleRefs(entries []ScheduleEntry, refs []string, resolved map[string]resolvedSchedule) []ScheduleEntry {
 	seen := map[string]bool{}
 	for _, e := range entries {

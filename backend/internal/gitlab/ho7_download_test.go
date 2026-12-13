@@ -7,6 +7,10 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
+
+	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/ResetSmith/cronomicon/internal/config"
 )
@@ -29,6 +33,40 @@ func ho7Fixture(t *testing.T) (*Registry, *Service) {
 
 func ho7MakeApp(t *testing.T, svc *Service, table string, names ...string) {
 	t.Helper()
+	// Its file leaves the repository, as a definition built in the app has
+	// none (one whose file is still there is held by the app, DS-3, and its
+	// rendering takes another path: TestHO7_ARenderedFileDoesNotTakeAPathTheRepositoryHolds).
+	var paths []string
+	for _, name := range names {
+		p := grString(t, svc.db, `SELECT COALESCE(source_path, '') FROM `+table+` WHERE name = ? AND source = 'git'`, name)
+		if p == "" {
+			t.Fatalf("%s %s is not a Git definition of the fixture", table, name)
+		}
+		paths = append(paths, p)
+	}
+	repo, err := gogit.PlainOpen(svc.repoURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if _, err := wt.Remove(p); err != nil {
+			t.Fatalf("remove %s: %v", p, err)
+		}
+	}
+	if _, err := wt.Commit("made in the app", &gogit.CommitOptions{
+		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if r := svc.SyncBlocking(context.Background(), "manual"); r.Status == "failed" {
+			t.Fatalf("the sync after the files left: %s", r.ErrorMessage)
+		}
+	}()
 	for _, name := range names {
 		res, err := svc.db.Exec(`UPDATE `+table+` SET source = 'cronomicon', repo_id = NULL, source_path = NULL, synced_at = NULL
 		                          WHERE name = ? AND source = 'git'`, name)
@@ -306,5 +344,34 @@ func TestHO7_AnUnsyncedRepositoryStopsOnlyWhatReadsIt(t *testing.T) {
 	}
 	if got := dlPaths(res); got != "schedule schedules/weekly.yaml" {
 		t.Errorf("the files: %s", got)
+	}
+}
+
+// The review of HO1, finding 4: a path is the repository's when its tree holds
+// it, not only when a synced row names it. A file sync skipped because the app
+// holds its name is still there, and unpacking the zip over it would replace it.
+func TestHO7_ARenderedFileDoesNotTakeAPathSyncSkipped(t *testing.T) {
+	reg, svc := ho7Fixture(t)
+	if _, err := svc.db.Exec(`INSERT INTO jobs (uid, name, source, run_type, command, enabled, scope, created_at, owner_agency)
+	                          VALUES ('u-held', 'held', 'cronomicon', 'bash', 'echo hi', 1, ?, 't', ?)`, fixtureScope, fixtureAgency); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := gogit.PlainOpen(svc.repoURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grCommitFiles(t, repo, svc.repoURL, map[string]string{
+		"jobs/held.yaml": "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: held\nspec:\n  scope: " + fixtureScope + "\n  script_ref: play\n",
+	}, "a file whose name the app holds")
+	svc.SyncBlocking(context.Background(), "manual")
+	if n := grString(t, svc.db, `SELECT COUNT(*) FROM jobs WHERE name = 'held'`); n != "1" {
+		t.Fatalf("the file was not held: %s rows", n)
+	}
+	res, err := reg.Download(context.Background(), DownloadRequest{Kind: "job", UID: "u-held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dlPaths(res); got != "job jobs/held-2.yaml" {
+		t.Errorf("the files: %s, want job jobs/held-2.yaml (jobs/held.yaml is in the repository, though no row names it)", got)
 	}
 }

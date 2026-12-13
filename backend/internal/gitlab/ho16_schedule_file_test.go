@@ -30,7 +30,12 @@ func TestHO16_ValidateTakesEveryModeTheEditorTakes(t *testing.T) {
 		{"a bad cron", "  cron: \"every day\"\n", "spec.cron"},
 		{"an interval with no start", "  interval: 7d\n", "spec.interval"},
 		{"an interval that is not one", "  interval: soon\n  startAt: \"2027-01-01T00:00:00Z\"\n", "spec.interval"},
-		{"cron and interval", "  cron: \"0 2 * * *\"\n  interval: 7d\n  startAt: \"2027-01-01T00:00:00Z\"\n", "spec.interval"},
+		// A file with a cron is judged by its cron, as in 2.6.0: a window that
+		// does not read, or an interval beside the cron, is sync's warning.
+		{"cron and interval", "  cron: \"0 2 * * *\"\n  interval: 7d\n  startAt: \"2027-01-01T00:00:00Z\"\n", ""},
+		{"cron in an inverted window", "  cron: \"0 2 * * *\"\n  startAt: \"2027-06-01T00:00:00Z\"\n  endAt: \"2027-01-01T00:00:00Z\"\n", ""},
+		{"cron with an end that is not an instant", "  cron: \"0 2 * * *\"\n  endAt: soon\n", ""},
+		{"once, with an end that is not an instant", "  startAt: \"2027-01-01T06:00:00Z\"\n  endAt: soon\n", "spec.endAt"},
 		{"a start that is not an instant", "  startAt: tomorrow\n", "spec.startAt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

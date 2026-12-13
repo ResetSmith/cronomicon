@@ -91,6 +91,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/schedule-defs":                                   {"one-agency", ""},
 	"/api/v1/schedule-defs/{name}":                            {"one-agency", ""},
 	"/api/v1/schedule-defs/{name}/download":                   {"one-agency", ""}, // 2.6.1: a read, as the schedule's detail
+	"/api/v1/moves/{kind}/{uid}":                              {"one-agency", ""}, // 2.6.1 HO-2: one definition's mark, read as its detail
 	"/api/v1/schedule-pushes":                                 {"one-agency", ""},
 	"/api/v1/schedules":                                       {"one-agency", ""},
 	"/api/v1/schedules/upcoming":                              {"one-agency", ""},

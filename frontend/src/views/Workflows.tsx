@@ -809,7 +809,7 @@ export function Workflows() {
                     <WorkflowRunsTable
                       compact
                       refresh={refresh}
-                      filterWorkflow={{ id: w.id, name: w.name, source: w.source }}
+                      filterWorkflow={{ id: w.id, name: w.name, source: w.source, uid: w.uid || undefined }}
                       storageKey="workflow-detail-runs"
                     />
                   </Section>
