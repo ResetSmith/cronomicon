@@ -33,7 +33,7 @@ export type DownloadTarget =
 
 // handover: the handover dialog's download (2.6.1): the files of what is
 // marked to be handed over, and nothing of the repository's (`?handover=1`).
-export function DownloadFilesButton(props: DownloadTarget & { handover?: boolean }) {
+export function DownloadFilesButton(props: DownloadTarget & { handover?: boolean; label?: string }) {
   const { kind, name } = props;
   const handover = props.handover ? ({ handover: "1" } as const) : undefined;
   const [busy, setBusy] = useState(false);
@@ -67,7 +67,7 @@ export function DownloadFilesButton(props: DownloadTarget & { handover?: boolean
   return (
     <>
       <Btn small onClick={() => void download()} disabled={busy} title={props.handover ? HANDOVER_FILES_HINT : DOWNLOAD_FILES_HINT}>
-        {busy ? "Working…" : "Download files"}
+        {busy ? "Working…" : (props.label ?? "Download files")}
       </Btn>
       {err && (
         <span role="alert" style={{ fontSize: "inherit" }}>

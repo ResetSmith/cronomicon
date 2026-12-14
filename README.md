@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.6.0-blue" alt="Version 2.6.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.6.1-blue" alt="Version 2.6.1"></a>
   <a href="https://cronomicon.io/docs/"><img src="https://img.shields.io/badge/docs-cronomicon.io-blue" alt="Documentation"></a>
   <a href="https://github.com/ResetSmith/cronomicon/pkgs/container/cronomicon"><img src="https://img.shields.io/badge/image-ghcr.io-blue" alt="Container image"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
@@ -23,7 +23,7 @@ Cronomicon runs as **one Go binary with one SQLite database**. There is no messa
 
 - **Six ways to start a run.** A schedule, a click, a Git push, an API call, another run finishing, or a file arriving.
 - **Workflows.** Chain jobs in sequence or in parallel, branch on results, pass values between steps and reuse common sequences.
-- **Definitions in Git or in the app.** Keep jobs as reviewed YAML in a Git repository, or build them in the browser. Each definition has one owner, and both kinds run the same way. Cronomicon only reads the repository.
+- **Definitions in Git or in the app.** Keep jobs as reviewed YAML in a Git repository (GitLab or GitHub), or build them in the browser. Each definition has one owner, both kinds run the same way, and a definition can move from one to the other and keep its history. Cronomicon only reads the repository.
 - **Departmental access control.** Access comes from your directory groups, scoped per department, with roles you can edit.
 - **Secrets by reference.** Jobs name the secrets they need; values are injected at run time from an encrypted store, HashiCorp Vault / OpenBao or AWS Secrets Manager, and masked in every log.
 - **Distributed runners.** Agents inside isolated networks pick up only their own department's work, and install with one command.
@@ -57,7 +57,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e CRONOMICON_DEV_AUTH=true \
   -e CRONOMICON_DEV_SEED=true \
   -e CRONOMICON_COOKIE_SECURE=false \
-  ghcr.io/resetsmith/cronomicon:2.6.0
+  ghcr.io/resetsmith/cronomicon:2.6.1
 ```
 
 Open <http://localhost:8080> and choose **Developer login**. The data disappears when the container stops.
@@ -98,15 +98,15 @@ Every release publishes four images to the GitHub Container Registry. They are p
 | `ghcr.io/resetsmith/cronomicon-runner-fat` | Runner agent with Ansible and Git installed |
 | `ghcr.io/resetsmith/cronomicon-validate` | `cronomicon validate` for a CI pipeline that checks a definitions repository ([`backend/deploy/ci-validate-template.yml`](backend/deploy/ci-validate-template.yml)) |
 
-Each image is tagged with its full version (`2.6.0`), its minor version (`2.6`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
+Each image is tagged with its full version (`2.6.1`), its minor version (`2.6`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
 
 **Verifying a release.** Since 2.5.3 every image carries a build-provenance attestation and a signed SBOM, made by this repository's release workflow from the tag's commit, and the GitHub Release carries each image's SBOM and Trivy report and the source's `govulncheck` and `npm audit` reports. With the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.0 --repo ResetSmith/cronomicon
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.0 --repo ResetSmith/cronomicon \
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.1 --repo ResetSmith/cronomicon
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.1 --repo ResetSmith/cronomicon \
   --predicate-type https://spdx.dev/Document/v2.3          # the SBOM
-gh attestation verify cronomicon-docs-2.6.0.zip --repo ResetSmith/cronomicon
+gh attestation verify cronomicon-docs-2.6.1.zip --repo ResetSmith/cronomicon
 ```
 
 Each release's notes, SBOMs, scan reports and docs zip are on the [Releases page](https://github.com/ResetSmith/cronomicon/releases), and every attestation the release workflow has made is listed on the repository's [attestations page](https://github.com/ResetSmith/cronomicon/attestations). The scan reports are as of the release; scan the image again for what has been found since.
@@ -169,14 +169,14 @@ docker run -d --name cronomicon --restart unless-stopped \
   -v cronomicon-data:/var/lib/cronomicon \
   -v /etc/cronomicon/kek:/run/secrets/cronomicon_kek:ro \
   --env-file /etc/cronomicon/cronomicon.env \
-  ghcr.io/resetsmith/cronomicon:2.6.0
+  ghcr.io/resetsmith/cronomicon:2.6.1
 ```
 
 Database migrations run automatically at startup. Confirm the server is ready:
 
 ```bash
 curl -s http://localhost:8080/readyz     # 200 once the database is ready
-curl -s http://localhost:8080/version    # {"version":"2.6.0", ...}
+curl -s http://localhost:8080/version    # {"version":"2.6.1", ...}
 ```
 
 <details>
@@ -185,7 +185,7 @@ curl -s http://localhost:8080/version    # {"version":"2.6.0", ...}
 ```yaml
 services:
   cronomicon:
-    image: ghcr.io/resetsmith/cronomicon:2.6.0
+    image: ghcr.io/resetsmith/cronomicon:2.6.1
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -221,7 +221,7 @@ Cronomicon grants nothing by default, so the first step is to make someone an ad
 
 ```bash
 docker stop cronomicon
-docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.0 \
+docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.1 \
   grant-admin -db /var/lib/cronomicon/cronomicon.db cronomicon-admins
 docker start cronomicon
 ```
@@ -265,7 +265,7 @@ docker build -f backend/Dockerfile \
   --build-arg VERSION=2.5.2 \
   --build-arg COMMIT=$(git rev-parse --short HEAD) \
   --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-  -t cronomicon:2.6.0 .
+  -t cronomicon:2.6.1 .
 ```
 
 The version arguments are optional. They appear in the interface and at `/version`.
@@ -283,7 +283,7 @@ The fat image's Ansible version is a build argument (`ANSIBLE_VERSION`). To add 
 
 #### Step 4: Deploy
 
-Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.6.0` with `cronomicon:2.6.0`. To run the image on another host, push it to your own registry first.
+Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.6.1` with `cronomicon:2.6.1`. To run the image on another host, push it to your own registry first.
 
 ### Adding runners
 
@@ -323,7 +323,7 @@ Migrations run automatically when a new version starts, and they cannot be rolle
 To roll back, restore the volume from the archive and start the previous version. The [CHANGELOG](CHANGELOG.md) lists what changes in each release.
 
 > [!NOTE]
-> **Upgrading from 2.2.3.** Before you stop the old server, run the report with the new image against the existing database: `docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.0 preflight -db /var/lib/cronomicon/cronomicon.db` (read-only). It lists, for this installation, what stops or moves at the first start: Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Lines marked `!!` need action first. After the upgrade, a global administrator reads the **Notices** page, which lists each item by agency.
+> **Upgrading from 2.2.3.** Before you stop the old server, run the report with the new image against the existing database: `docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.1 preflight -db /var/lib/cronomicon/cronomicon.db` (read-only). It lists, for this installation, what stops or moves at the first start: Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Lines marked `!!` need action first. After the upgrade, a global administrator reads the **Notices** page, which lists each item by agency.
 
 > [!IMPORTANT]
 > **Upgrading to 2.5.7: run `preflight` first, and upgrade every runner with the server.** A job that uses Ansible Vault now decrypts only with the password it names (`spec.vault_password_secret`, or the composer's *Ansible Vault password*), delivered to each run; the runner's own password file is no longer read, and a job that names none fails. With `CRONOMICON_SECRETS_INJECTION_ENABLED` off, a job that names a Vault or a become password is refused instead of running without it. The runner protocol is 15, so a 2.5.6 runner is refused until it is upgraded. `preflight` lists, for this installation, the jobs that will fail and why. The administrator manual's *From 2.5.6 to 2.5.7* has the steps.
@@ -336,6 +336,9 @@ To roll back, restore the volume from the archive and start the previous version
 
 > [!IMPORTANT]
 > **Upgrading to 2.6.0: run `preflight` first and keep its output. 2.6.0 does not start while an agency holds a name twice.** From 2.6.0 a job, a workflow or a schedule is managed in Git or built in the app, never both, and a name is one definition per agency. A database where an agency holds a name both in the app and in a file of its repository is refused at start and left as it was; `preflight` exits with status 4 and lists each pair, which you resolve on 2.5.9. Bastions are removed, and nothing is refused for them: a host that was reached through one is dialled directly afterwards, so put a runner inside each such network and bind the scope to it before you upgrade. Lines marked `!!` need action first. There are seven permissions: the permission to publish is gone, and `preflight` says what becomes of the built-in role `approver` (its output is the only record of that). Cronomicon no longer pushes to a repository, so a repository's token needs read access only. The runner protocol stays 15. The [CHANGELOG](CHANGELOG.md) and the administrator manual's [*From 2.5.9 to 2.6.0*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-0) have the steps.
+
+> [!IMPORTANT]
+> **Upgrading to 2.6.1: run `preflight` first.** Three kinds of file a 2.6.0 sync refused are accepted from 2.6.1 (a `scheduleRef` to a schedule built in the app, a schedule with an interval or a start and no cron, and a reaction with no `onSource` to a definition only the app holds, since an omitted `onSource` now means the agency's definition of that name, whichever owns it). Each such file starts to sync at the first sync after the upgrade: its definition appears and its schedules begin to fire, and its repository's pruning of that kind comes back on. `preflight` lists them. Every repository on github.com is recorded as GitHub's, and its webhook deliveries are taken only at the new GitHub route, signed with its webhook secret; `preflight` names each. The runner protocol stays 15. The [CHANGELOG](CHANGELOG.md) and the administrator manual's [*Upgrading to 2.6.1*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-1) have the steps.
 
 ## How Cronomicon works
 
@@ -491,12 +494,12 @@ The other step types are `branch` (choose a path from an earlier step's result),
 **4. Validate before you push.** The `cronomicon` binary checks syntax and cross-references with the same parser the server uses. You can run it from the image without installing anything:
 
 ```bash
-docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.6.0 validate /repo
+docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.6.1 validate /repo
 ```
 
-**5. Push.** A GitLab webhook triggers a sync automatically, or choose **Resync** on the repository under **Settings → Repositories**. A definition managed in Git is read-only in the app, and every screen that shows one says so and names its file: change the file. A file whose name a definition built in the app already holds is not synced, and is listed with the repository's problems.
+**5. Push.** A GitLab or GitHub webhook triggers a sync automatically (the repository's form under **Settings → Repositories** shows its address and makes its secret), or choose **Resync** on the repository under **Settings → Repositories**. A definition managed in Git is read-only in the app, and every screen that shows one says so and names its file: change the file. A file whose name a definition built in the app already holds is not synced, and is listed with the repository's problems.
 
-**Prefer the browser?** Users holding the *compose* permission can build jobs in **Compose**, workflows in the **Workflow Editor** and schedules in the **Schedule Builder**. These definitions take effect immediately, keep a revision history and can be restored from the recycle bin. To move a definition built in the app to Git, delete it in the app (and purge it from the recycle bin, where it still holds its name), then sync the file: its run history link, tags and bindings do not carry over. A handover that keeps them is planned for the next release. The [user manual](https://cronomicon.io/docs/user-manual.html) covers both approaches in full.
+**Prefer the browser?** Users holding the *compose* permission can build jobs in **Compose**, workflows in the **Workflow Editor** and schedules in the **Schedule Builder**. These definitions take effect immediately, keep a revision history and can be restored from the recycle bin. A definition moves between the two and stays itself: mark one built in the app with **Hand over to its repository…** on its panel, download its files, commit them and sync, and it is managed in Git with its runs, tags, notes and bindings. The other way, mark a definition managed in Git with **Keep in the app when its file is removed…**, then remove its file. The [user manual](https://cronomicon.io/docs/user-manual.html) covers both approaches in full.
 
 ## Documentation
 

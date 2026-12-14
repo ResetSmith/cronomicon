@@ -13,6 +13,127 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.6.1] - 2026-12-13
+
+A definition changes owner and stays itself. A job, a workflow or a schedule
+built in the app can be **handed over** to its agency's repository, and one
+managed in Git **kept in the app** when its file is removed, without losing
+its identity: its runs, tags, notes, bindings, pause state and reactions stay
+with it. Until now the only move was to delete and recreate. GitHub
+repositories sync on a push. And three kinds of file a 2.6.0 sync refused
+are accepted.
+
+### Upgrading
+
+**Run `cronomicon preflight` with the new image first.** Its 2.6.1 section
+has two parts. The first lists the files a 2.6.0 sync refused that 2.6.1
+accepts, read from what each repository's last sync stored (so it can list a
+file that stays refused for something else): a job's or workflow's
+`scheduleRefs` naming a schedule its agency built in the app; a schedule file
+with no cron that states an interval, or a start alone; and a reaction that
+states no `onSource` and names a definition only the app holds. **Each such
+file starts to sync at the first sync after the upgrade**: its definition
+appears and its schedules begin to fire. Where every refusal of a kind of
+file in a repository is accepted, that repository's pruning of the kind comes
+back on, and a definition whose file was removed while it was off is deleted
+at that sync. The second part names the repositories on github.com, whose
+webhook moves route (below). The first start logs both once. Migrations
+**1920** to **1980** (schema v1980). The runner protocol stays **15**.
+
+**An omitted `onSource` changes meaning.** A reaction that states no
+`onSource` now names the agency's definition of that name, whichever owns
+it. Until 2.6.1 it meant `git`. A stated `onSource` is still a statement
+that must hold. `cronomicon validate` warns where it failed.
+
+**Repositories on github.com are recorded as GitHub's.** Each repository now
+records whose it is, GitLab's or GitHub's, filled at the upgrade from its
+address (github.com is GitHub's, any other host GitLab's; change it under
+Settings → Repositories, **Host**). A GitHub repository's deliveries are
+taken only at `POST /api/v1/webhooks/github/{repoId}`, signed with its
+webhook secret: a hook or relay that posted `X-Gitlab-Token` to
+`/webhooks/gitlab/{repoId}` for one is refused afterwards (401), and the
+repository syncs on its timetable until the hook is moved. GitHub's own
+hooks were never taken before.
+
+**Going back to 2.6.0** is lossy: the marks, the record of what a return left
+to check and each repository's kind are dropped, a definition already moved
+stays where it went, and the bot name and email come back as their defaults.
+
+### Added
+
+- **The handover.** On the panel of a job, workflow or schedule built in the
+  app, **Hand over to its repository…** (Create jobs & workflows on its
+  agency, as deleting it). The dialog lists what it uses that is built in the
+  app, each ticked and marked on its own; the files of the repository that
+  state its source as the app's (they change in the same commit); and callers
+  that name `?source=cronomicon`. Then **Download files**, commit the files to
+  the agency's repository and sync: the sync that finds a marked definition's
+  file takes it over, on the same row. The app's last state is kept as a final
+  revision, readable and not restorable while it is managed in Git. A file
+  that differs from the app's last state still takes it over, and the
+  repository's problems and the change log name each `spec.` key it changed.
+  A mark lasts until it is taken up or withdrawn; one waiting 14 days is the
+  notice `handover_waiting`. The panel and the editor of a marked definition
+  say to download again after any edit.
+- **The return.** On the panel of a definition managed in Git, **Keep in the
+  app when its file is removed…**, then remove the file: the sync that finds
+  it gone keeps the definition, built in the app, instead of deleting it. The
+  mark is judged when it is set by the editor's own checks, and refused, with
+  what the file must stop saying, for a definition the app cannot hold. A file
+  changed after its mark is still kept, with a warning, and listed as having
+  **something to check** (the notice `returned_to_check`, and a note on its
+  panel and in its editor) until it is saved in its editor. This is how a
+  handover is undone: a revert of the commit removes the file without a mark,
+  and the sync deletes the definition.
+- **Reactions and references follow a move**, in both directions: a reaction
+  matches its upstream by identity, workflow steps, schedules and bindings
+  stay attached, and a run under way when a definition moves still fires what
+  watches it.
+- **Download files for a definition built in the app, and for a schedule.**
+  Cronomicon writes it as the file a repository would hold, and the README
+  marks each such file. The handover dialog's download (`?handover=1`) holds
+  only the definitions marked to go, and names in its README what stays in the
+  app and any script the repository lacks.
+- **Files can say more.** A job's or workflow's `scheduleRefs` may name a
+  schedule its agency built in the app (with a warning that the repository
+  refers to something it does not hold), and a schedule file may state an
+  `interval`, or a start alone, as the editor can.
+- **GitHub webhooks.** `POST /api/v1/webhooks/github/{repoId}` verifies
+  `X-Hub-Signature-256` (HMAC-SHA256 of the raw body) with the repository's
+  webhook secret, or the previous one inside a rotation's overlap; `ping` is
+  200 and `push` starts a sync when the Push event is on. Before the body is
+  read, a declared body over 25 MiB is 413, a missing or malformed signature
+  401, and a body that takes more than 30 seconds 408. Rotating a GitHub
+  repository's secret never touches GitHub: the new secret is shown once, to
+  be typed into the hook's form.
+- **The repository's kind** (`kind`, `gitlab` or `github`), chosen as
+  **Host** on the repository's form and pre-filled from its address. It
+  decides the webhook route and address shown, whether a rotation updates a
+  hook at GitLab, and the shape of a link to one of its files.
+- **A repository with no webhook secret says so.** A repository is connected
+  without one, and every delivery is refused until **Rotate secret** makes
+  one; its card says so (`webhookSecretSet` on the API). For a GitLab
+  repository whose token may only read (enough to sync), a rotation that
+  cannot update the hook offers **Rotate, and set it in GitLab by hand**.
+- `GET`/`PUT`/`DELETE /api/v1/moves/{kind}/{uid}`: a definition's move, its
+  mark, and what the screens need to show it.
+
+### Changed
+
+- **A repository address that redirects** is named: the connection's Test
+  and every sync say that Cronomicon does not follow a redirect and where it
+  pointed (for GitLab, end the address with `.git`), instead of
+  "status code: 301". A redirect to another host is not offered as the
+  address.
+
+### Removed
+
+- **Bot Name and Bot Email** (`botName`, `botEmail`), who a publish committed
+  as. Nothing has committed since 2.6.0; a write that still sends them has
+  the keys ignored.
+
+---
+
 ## [2.6.0] - 2026-12-12
 
 One owner per definition. A job, a workflow or a schedule is **managed in

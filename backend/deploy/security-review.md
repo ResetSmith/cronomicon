@@ -1,6 +1,6 @@
 # Security review
 
-As of 2.6.0. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
+As of 2.6.1. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
 that fails `make test` if the control regresses. "Operator" = a check you run
 against your live deployment from outside the trust boundary; the probes are in
 the administrator manual, section 8.4 ("Health, persistence & verification").
@@ -12,7 +12,7 @@ the administrator manual, section 8.4 ("Health, persistence & verification").
 | D.1.3 | **Cookies** — CSRF cookie attrs; `CRONOMICON_COOKIE_SECURE=true` behind TLS; (OIDC mode) session cookie HttpOnly/Secure/SameSite | `auth.issueCSRF`, `session.go` codec; `CRONOMICON_COOKIE_SECURE` | **Automated:** session round-trip tests. **Operator:** inspect `Set-Cookie` on a live response. |
 | D.1.4 | **Secrets at rest** — stored-secret values, SSH keys, every sealed setting (`secrets.EncryptedSettingsColumns`) and, since 2.5.8, the private keys of Cronomicon-managed SSH CAs (`agency_ssh_cas`) envelope-encrypted (AES-256-GCM) under a KEK; KEK mounted, backed up separately from the DB. **2.5.1:** each value is bound to its row (SG-a below) | `secrets` envelope scheme; `CRONOMICON_KEK_FILE` | **Automated:** `secrets` round-trip + `TestEncryptDecryptStringRoundTrip`, `TestProductionSealsAreBound`. **Operator:** confirm KEK not in image/repo/S3 backup bucket. |
 | D.1.5 | **Dev bypass off** — `/api/v1/auth/dev-login` not mounted unless `CRONOMICON_DEV_AUTH` | route mounted conditionally in `auth_mount.go` | **Automated:** `TestDevLoginMountedOnlyWhenEnabled`. **Operator:** `curl -s -o /dev/null -w '%{http_code}' https://<public-host>/api/v1/auth/dev-login` returns 404. |
-| D.1.6 | **Surface check** — only `/healthz`, `/readyz`, `/version`, `/metrics`, `/auth/providers` (+ OIDC `/login`,`/callback` in oidc mode; token-gated `/webhooks/gitlab/{repoId}` (from 2.4.0), checked against its own repository's secret; the id-less `/webhooks/gitlab`, which addressed the built-in agency's repository, answers 401 as an unknown repository from 2.5.3) are unauthenticated | per-route middleware in the mount files | **Automated:** `TestUnauthenticatedSurface`. |
+| D.1.6 | **Surface check** — only `/healthz`, `/readyz`, `/version`, `/metrics`, `/auth/providers` (+ OIDC `/login`,`/callback` in oidc mode; token-gated `/webhooks/gitlab/{repoId}` (from 2.4.0), checked against its own repository's secret; signature-gated `/webhooks/github/{repoId}` (from 2.6.1), its body checked against the same secret, HO-e below; the id-less `/webhooks/gitlab`, which addressed the built-in agency's repository, answers 401 as an unknown repository from 2.5.3) are unauthenticated | per-route middleware in the mount files | **Automated:** `TestUnauthenticatedSurface`. |
 | D.1.7 | **`/metrics` not public** | your reverse proxy does not route `/metrics`; scrape it on the internal network only | **Operator:** manual §8.4 check 3 — `/metrics` through the public hostname returns 404. |
 | D.1.8 | **Bootstrap admin removed** — `CRONOMICON_BOOTSTRAP_ADMIN_GROUP` unset after seeding access grants | env; loud warning logged while active | **Operator:** confirm the var is unset and the warning no longer logs (the lockout recovery, `cronomicon grant-admin` or a temporary re-enable, is in the administrator manual, §8.7). |
 
@@ -21,7 +21,8 @@ the administrator manual, section 8.4 ("Health, persistence & verification").
 ```sh
 cd backend
 go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
-  'Spoofed|Surface|DevLogin|CSRF|Runner|Trusted|EncryptDecrypt|Session|CA1|CA2|CA3|DS3a|Q283|Download' -v
+  'Spoofed|Surface|DevLogin|CSRF|Runner|Trusted|EncryptDecrypt|Session|CA1|CA2|CA3|DS3a|Q283|Download|HO' -v
+go test ./internal/gitlab/ -run 'HO2|HO3|HO6' -v
 ```
 
 ## Residual risks / notes
@@ -1428,7 +1429,7 @@ the peer address and not the person, and in your reverse proxy's access log.
 | DS-h | **Cronomicon never pushes to a repository** — it makes no commit and no push: `POST /schedules/publish` and `POST /agencies/{agencyId}/assign` are not registered, and the code that committed and pushed (`gitlab/publish.go`, `assign.go`, `commitfiles.go`) is deleted. The connection test asks the remote for its refs and nothing more, and a save accepts a token that can only read (`token_cannot_push` is gone). With the route went the check of the base commit that refused a publish over a branch that had moved: there is no write for it to guard. **Recommended:** give each repository a token with read access only, and replace one that can write; a compromised server, or a copy of its database with the KEK, then cannot change what an agency's repository says | `api/git_mount.go`, `gitlab.TestConnection`, `api` `requireAnsweringConnection` | **Automated:** `api.TestDownloadFilesIsARead` (both routes answer as routes that are not there), `TestEveryWriteRouteIsClassified` (neither is in its table, and a route with no class fails it), `gitlab.TestTestingAConnectionListsTheRemotesBranches`, `api.TestI3_GlobalsConnectionIsRefusedAndAnEditOfTheTokenAloneIsTestedAgain` (a read-only token is saved). No test scans the code for a push: that part is by inspection. **Operator:** on the Git host, confirm each repository's token cannot write |
 | DS-i | **Seven permissions, and nobody's access changes** — the permission to publish (`publishSchedule`) is gone with its one route; `/capabilities` carries neither it nor `publishScheduleGlobal`, and a role `PUT` that still sends the key has it ignored. Migration `1900` settles the built-in role `approver`, which differed from `operator` by that permission alone, judged against `operator` as it is now: removed where nothing names it; its grants and service accounts moved to `operator` where the two grant the same; kept as an ordinary role where an administrator changed one of them. A role is matched as sign-in matches it, white space included | migration `1900_publish_removed`; `auth.PermissionNames`; `preflight/v260_readonly.go` | **Automated:** `preflight.TestThe260SectionSaysWhatTheMigrationDoesWithApprover` (nine cases, on schema `1870` and on `1410`: what `preflight` says against what the migration does, and what every grant and service account may do before and after), `auth.TestPermissionsOrIsCompleteOverEveryField` (seven), `api.TestRolesAreDataAndSeeded` (three built-in roles), `TestRoleLockoutFloors` (the ignored key) |
 | DS-j | **Download files is a read, gated as the definition's detail** — `GET /jobs/{jobId}/download` and `GET /workflows/{workflowId}/download` answer whoever may read the definition; anyone else gets 404 with the body a definition that is not there gets. A job that a workflow's step runs is included only when the caller may read that job, by the detail's own rule; one left out is named in the zip's `README.txt`. Every file comes from the definition's own repository. The README names the secrets, variables and SSH keys the files refer to or are bound to in the app; no stored value is read for it | `api/download_mount.go` (`requireReadableJob`, `workflowReadable`, `mayReadJobOf`), `gitlab.Registry.Download` | **Automated:** `api.TestDownloadFilesIsARead`, `TestDownloadLeavesOutAJobTheCallerMayNotRead`, `gitlab.TestADownloadCarriesAJobWithWhatItNeeds`, `TestADownloadOfAWorkflowFollowsItsSteps` |
-| DS-k | **A download reads the repository's objects, never the working tree** — each file is read from the clone's objects at the repository's synced commit. A symbolic link or a submodule is never followed: one inside a script's project directory is left out and named, and a path that is one is refused. A path that is not a clean path inside the repository (a tree entry named `..`, a backslash, a control character, a `.git` component in any letter case) is left out and named, because another agency's people unpack the zip. One file is read where one is meant; only a script's project directory is copied whole. One download is bounded at 64 MiB, held against the files' recorded sizes before any content is read | `gitlab.ReadCommitTree` (`TreeRead.Budget`, `FileOnly`), `validateCommitPath`, `MaxDownloadBytes` | **Automated:** `gitlab.TestReadCommitTreeReadsFilesAndNeverFollowsALink`, `TestADownloadLeavesOutAnUnsafePath`, `TestADownloadReadsOneFileWhereOneIsMeant`, `TestADownloadIsRefusedWhereThereAreNoFiles` |
+| DS-k | **A download reads the repository's objects, never the working tree** — each file is read from the clone's objects at the repository's synced commit. A symbolic link or a submodule is never followed: one inside a script's project directory is left out and named, and a path that is one is refused. A path that is not a clean path inside the repository (a backslash, a control character) is left out and named, because another agency's people unpack the zip; a tree with an entry named `..` or `.git` (in any letter case) is refused by the Git library's own walk (go-git 5.19), and the download with it. The zip's writer holds every entry to a clean path again itself (2.6.1). A handover's download (`?handover=1`, 2.6.1) holds only what is marked to be handed over and nothing of the repository's (HO-f below) One file is read where one is meant; only a script's project directory is copied whole. One download is bounded at 64 MiB, held against the files' recorded sizes before any content is read | `gitlab.ReadCommitTree` (`TreeRead.Budget`, `FileOnly`), `validateCommitPath`, `MaxDownloadBytes` | **Automated:** `gitlab.TestReadCommitTreeReadsFilesAndNeverFollowsALink`, `TestADownloadLeavesOutAnUnsafePath`, `TestADownloadReadsOneFileWhereOneIsMeant`, `TestADownloadIsRefusedWhereThereAreNoFiles`, `TestHO6_ACraftedTreeReachesNoFurtherThanTheZip` (a crafted tree through to the zip unpacked as `unzip` would), `TestHO6_ADownloadDuringASyncIsOfOneCommit` (a sync, and a re-clone, in the middle of a download), `TestHO6_TheZipHoldsItsOwnEntries` |
 | DS-l | **A Git-owned job's environment names no reserved variable** — a job file's new `spec.env` is held to the composer's rule: no name in the `CRONOMICON_` namespace, which is where injected references and the run's own variables live. A refused or malformed value is an error in `cronomicon validate` and a warning at sync, where it is stored as none and the job still syncs | `gitlab` `JobYAML.StepDefaults` (`envref.ValidateOperatorEnv`) | **Automated:** `gitlab.TestDS8_SyncStoresAJobsEnvAndStepDefaults`, `TestDS8_ValidateHoldsAJobsNewKeys`, `api.TestDS8_AFileCanSayWhatTheEditorCan` |
 | DS-m | **Bastions are removed** — migration `1880` deletes the bastion records and each host record's bastion, and resets the *verified* state of a host that was last tested through one. The local runner builds no hop, a bastion is neither scanned nor trusted, `/ssh/bastions*` are gone, and a host record written with `via` is refused (422). The server names no hop in any run's manifest. History stays readable: a secret use `bastion_auth`, the change log's Bastions rows. The pass that carries pre-2.3.0 host keys no longer carries a bastion's | migration `1880_bastions_removed`; `sshexec` (`dial`, `hostTrust`); `runner.CarryServerHostKeys` | **Automated:** `db.TestMigrate1880RemovesBastions`, `api.TestBastionsAreGone`, `sshexec.TestSSHExecutorDoesNotConnectToAnUnapprovedHost`, `preflight.TestThe260SectionListsWhatUsesABastion`, `TestThe260SectionReadsItsOldestSchema` |
 
@@ -1517,9 +1518,10 @@ change the record's address, before the upgrade.
   synced, by whoever may read that definition.
 - **Downloads are not rate-limited.** Each is built in the server's memory,
   up to the 64 MiB bound, for any reader of the definition.
-- **Not checked by the reviews:** a download while a sync or a re-clone of the
-  repository is under way, and a crafted tree followed through to an unpacked
-  zip on a real machine. The path rules above are the control for the second.
+- **Checked since 2.6.1:** a download while a sync or a re-clone of the
+  repository is under way (one commit's rows and files, or a refusal), and a
+  crafted tree followed through to the unpacked zip (DS-k). Not checked: the
+  zip unpacked by every archive tool on a real machine.
 - **A pinned step does not follow a recreated job.** A job or workflow deleted
   and made again under its name (in the app: purged and made again; in Git:
   its file removed, synced, and added again) has a new identity. The step
@@ -1538,8 +1540,8 @@ change the record's address, before the upgrade.
   workflow's own agency can be counted wrongly. Older than 2.6.0, not changed.
 - **A stored token that can write keeps working.** Cronomicon does not tell a
   read-only token from one that can push, and does not ask for the change.
-  The bot name and email of a repository are still stored, and read by
-  nothing.
+  (The bot name and email of a repository were stored and read by nothing
+  until 2.6.1, which dropped them: migration `1980`.)
 - **Cronomicon has no bastion feature.** A host a runner cannot reach directly
   needs a runner inside its network. The agent's code still follows a hop that
   its own local inventory file names (unsupported and not documented); a
@@ -1551,3 +1553,63 @@ change the record's address, before the upgrade.
 - **Going back to 2.5.9 is lossy.** The bastion table comes back empty, the
   assignment records are gone, the permission to publish comes back held by
   `admin` alone, and grants moved from `approver` to `operator` stay there.
+
+## A definition changes owner and stays itself, and GitHub webhooks (2.6.1)
+
+A definition built in the app can be **handed over** to its agency's
+repository, and one managed in Git **returned** to the app, keeping its
+identity (its uid, and with it its runs, tags, notes, bindings, pause state
+and reactions). Before 2.6.1 the only move was to delete and recreate. A
+move is two acts by two parties: a composer's **mark** in the app, then the
+repository's change (a file added, or removed), found by a sync. An omitted
+`onSource` on a reaction now means the agency's definition of that name,
+whichever owns it. A GitHub repository's push starts its sync.
+
+**Before the upgrade.** Run `cronomicon preflight` with the new image and keep
+its output. Its 2.6.1 section lists the files a 2.6.0 sync refused that 2.6.1
+accepts (they start to sync, and their definitions to run, at the first sync;
+read from each repository's stored problems, so it can over-report), the
+kinds of file whose pruning comes back on, and the repositories on github.com
+whose webhook moves to the GitHub route. The first start logs the same once.
+
+**Watch for it.** A takeover ("Handed over") and a return ("Returned to the
+app") are each a change-log row of the definition's agency (actor `git-sync`)
+and an Activity row; a file that
+changed what the app held is a warning in the repository's problems, naming
+each `spec.` key. The notices `handover_waiting` (a mark waiting 14 days) and
+`returned_to_check` (a definition kept in the app with something to check)
+list what is pending.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| HO-a | **A move is marked by whoever may delete the definition** — setting and withdrawing a mark, in either direction, takes Create jobs & workflows on the definition's agency, as its delete does; a mark records who set it and when. The read that tells the screens whether the caller may mark asks the same gate without writing a denial to the audit stream (it asks, it does not try) | `api` `moveGate`, `mayMark` (`moves_mount.go`); `auth.WithQuietDenials` | **Automated:** `api.TestHO2_AMarkIsSetAndWithdrawnAsADeleteIs`, `TestHO5_TheMoveReadSaysWhatTheScreensNeed`, `TestHO5_WhatIsClearedAndWhoMayMarkEachKind` |
+| HO-b | **Only a marked definition is taken over, and only by its own agency's repository** — a file takes over a definition built in the app only when that definition is marked for a handover and the file is in the repository of the definition's own agency, under its name. A file carries no database identity: a copy committed to another agency's repository makes a new definition there, and claims nothing (question 284). With no mark, a file whose name the app holds is still refused (DS-c). The takeover keeps the app's last state as a final revision (read-only while the definition is managed in Git) and names each `spec.` key the file changes | `gitlab` `takeOver`, `compareTakeovers` (`handover.go`), `definition_moves` (migration `1920`) | **Automated:** `gitlab.TestHO2_NoMarkNoHandover`, `TestHO2_AnotherAgencysMarkIsNotThisRepositorys`, `TestHO2_AJobHandedOverStaysItself`, `TestHO2_AWorkflowAndAScheduleAreHandedOver`, `TestHO2_AFileThatReplacesAnAppEditSaysSo`, `TestHO2_TheFinalRevisionIsAState`, `api.TestHO2_AHandedOverDefinitionsRevisionsAreReadNotRestored` |
+| HO-c | **A return keeps only what the app can hold, judged by the editor** — the mark is judged when it is set by the editors' own checks (a dry run that writes nothing), on what the definition's row holds; one the app cannot hold is refused its mark, saying what the file must stop saying. A file changed after its mark is still kept in the app, with a warning and the notice `returned_to_check` until it is saved in its editor (which runs every check); a definition with no app form at all is held back. A mark withdrawn while a sync runs fails that sync rather than delete the definition | `api` `returnJudgement`, `withComposeDryRun`; `gitlab` `planReturns`, `judgeReturn`, `returnDef` (`return.go`); `definition_moves.judged_digest` (`1940`), `definition_return_checks` (`1960`) | **Automated:** `api.TestHO3_AReturnMarkIsJudgedByTheEditor`, `TestHO3_AReturnMarkIsJudgedOnWhatARealSyncStored`, `gitlab.TestHO3_AJobKeptInTheAppStaysItself`, `TestHO3_AFileChangedAfterTheMarkIsKeptWithAWarning`, `TestHO3_AMarkedDefinitionWhoseFileIsRefusedStaysInTheApp`, `TestHO3_ThereAndBackAgain` |
+| HO-d | **An omitted `onSource` resolves within the reaction's own agency** — a reaction that states no source names its own agency's definition of that name, whichever owns it, and never another agency's; a stated source is still a statement that must hold. Whether it was stated is kept (`reactions.on_source_stated`, `1950`) | `gitlab` `omittedOnSource`; `api` `omittedOnSource` (`reactions_mount.go`) | **Automated:** `api.TestHO4_AnOmittedOnSourceIsTheAgencysDefinitionOfTheName`, `TestHO4_AnOmittedOnSourceFindsItsOwnAgencysJobOfASharedName`, `gitlab.TestHO4_AnOmittedSourceOfADefinitionNewInTheSameSyncAndAgain` |
+| HO-e | **A GitHub delivery is signed, and checked before its body is read** — `POST /api/v1/webhooks/github/{repoId}` takes a delivery whose `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the repository's webhook secret (or the previous one, inside a rotation's overlap), compared in constant time. Before the body is read, a declared length over 25 MiB is 413 and a signature header absent or not of GitHub's shape is 401; the body must arrive within 30 seconds (408) and is read under 25 MiB. A wrong signature, an unknown repository and a repository not recorded as GitHub's are one 401, with the same read made; the GitLab route likewise refuses a GitHub repository (the repository's kind, `git_repos.kind`, migration `1970`, decides). Then the repository's Webhook Enabled setting (403). The body is never parsed: a sync fetches the configured branch whatever a delivery says. A repository is connected with no webhook secret, so it takes no delivery until one is made; Cronomicon never changes a hook at GitHub | `gitlab.Handlers.WebhookGitHub`, `Service.webhookSecrets`, `ValidateWebhookSignature`, `ValidateWebhookToken` (`gitlab/webhook.go`, `handlers.go`); `api` `limitBody` (`isGitHubDelivery`) | **Automated:** `gitlab.TestHO6_AGitHubSignatureIsVerifiedAsGitHubPublishesIt` (GitHub's published example), `TestHO6_AGitHubDeliveryIsCheckedBeforeItsBodyIsRead`, `api.TestHO6_AGitHubRepositorysPushStartsItsSync`, `settings.TestHO6_AWriteKeepsTheKindAndAGitHubRotationAsksNoGitLab` |
+| HO-f | **The handover's download is what the marks say** — `?handover=1` holds the definition, which must be built in the app and marked (409 `not_marked`; 422 for one managed in Git), and each definition built in the app it uses that is marked as well, read in the download's one read transaction; nothing of the repository's. It is gated as every download is (DS-j) | `gitlab.Registry.Download` (`DownloadRequest.Handover`, `markedForHandover`) | **Automated:** `gitlab.TestHO6_AHandoverDownloadHoldsWhatIsMarkedAndNothingElse`, `api.TestHO6_TheHandoverDownloadThroughTheRouter` |
+| HO-g | **A redirect is still not followed, and is named** — the guarded Git client refuses a redirect (SU-8); since 2.6.1 the Test's and the sync's message says so and names where it pointed (without its user part, query or the path git asked for), offering it as the repository's address only when it is on the same host | `gitlab` `redirectHint`, `withRedirectHint` (`redirect.go`), applied in `transfer` and `TestConnection` | **Automated:** `gitlab.TestHO6_ARedirectSaysWhatToDo` |
+
+**Not promised, and why:**
+
+- **A move is not atomic across the two sides.** Between the mark and the
+  sync that finds the file (or its absence), the definition is what it was.
+  An edit made in the app after its files were downloaded is replaced by the
+  file at the takeover (the panel and the editor say so; the takeover names
+  the keys that changed). A revert of a handover's commit removes the file
+  without a return mark, and the sync deletes the definition, as it deletes
+  any whose file is removed: undo a handover with a return.
+- **The unauthenticated GitHub route does work before it can refuse.** A
+  well-shaped forged signature header with a real body makes the server hash
+  up to 25 MiB (twice inside a rotation's overlap) before its 401; the sender
+  pays for the upload. There is no rate limit on either webhook route; put one
+  in the reverse proxy if it matters.
+- **At the upgrade a github.com repository's deliveries move route.** A hook
+  or relay that posted `X-Gitlab-Token` to `/webhooks/gitlab/{id}` for one is
+  refused afterwards; `preflight` names each such repository.
+- **A repository whose token may only read cannot have its GitLab hook
+  updated by a rotation.** The form offers a rotation that leaves the hook to
+  be set by hand.
+- **Going back to 2.6.0 is lossy.** The marks, the record of what a return
+  left to check and each repository's kind are dropped; a definition moved
+  stays where it went; the bot columns come back with their defaults.

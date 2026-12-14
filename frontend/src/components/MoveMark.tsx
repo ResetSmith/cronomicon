@@ -172,7 +172,8 @@ export function MovePanel({
           <strong>Marked to be handed over</strong> to {repoWord}
           <MarkedBy mark={mark} />: the sync that finds its file there takes it over and it keeps its identity (its runs,
           tags, notes, bindings and pause). Until then it stays built in the app. If its file was downloaded already,
-          download it again after any edit here, or the file in the repository will replace the edit. Withdrawing this
+          download it again after any edit here (Download the handover's files, below) and commit that one, or the file in
+          the repository will replace the edit. Withdrawing this
           mark leaves the marks of what it uses: withdraw those on their own panels.
         </div>
       )}
@@ -185,6 +186,12 @@ export function MovePanel({
         </div>
       )}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        {/* A marked definition's handover files stay one click away: an edit
+            after the first download needs a fresh one (found writing the
+            manuals for 2.6.1; the dialog was the only place to take them). */}
+        {builtInApp && mark?.direction === "handover" && download && (
+          <DownloadFilesButton {...download} handover label="Download the handover's files" />
+        )}
         {mark ? (
           data.canMark ? (
             <Btn small disabled={busy} onClick={() => void withdraw()}>

@@ -119,6 +119,22 @@ describe("the handover", () => {
     expect(dl?.query).toEqual({ handover: "1" });
   });
 
+  it("offers a marked definition's handover files on its panel, for a download after an edit", async () => {
+    view = appJob({ mark: { direction: "handover", markedBy: "me@example.com", markedAt: "2026-12-13T10:00:00Z" } });
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() });
+    render(<MovePanel kind="job" uid="u-load" name="load" download={{ kind: "job", id: 7, name: "load" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download the handover's files" }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/jobs/{jobId}/download")).toBe(true));
+    expect(calls.find((c) => c.path === "/jobs/{jobId}/download")?.query).toEqual({ handover: "1" });
+    expect(screen.getByText(/Download the handover's files, below\) and commit that one/)).toBeTruthy();
+    cleanup();
+    // Not marked, or with no download to offer: no such button.
+    view = appJob();
+    render(<MovePanel kind="job" uid="u-load" name="load" download={{ kind: "job", id: 7, name: "load" }} />);
+    await screen.findByRole("button", { name: "Hand over to its repository…" });
+    expect(screen.queryByRole("button", { name: "Download the handover's files" })).toBeNull();
+  });
+
   it("says a partial success is partial, naming what was refused", async () => {
     view = appJob();
     putAnswers = { "s-n": { error: { code: "forbidden", message: "insufficient permissions" } } };
