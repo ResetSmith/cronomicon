@@ -147,6 +147,13 @@ email come back as their defaults.
   changes it starts again. Reactions that exist at the upgrade are as they
   were.
 
+### Security
+
+- **Vite 7.3.8** (CVE-2026-140097, GHSA-p4f5-76q4-ffq7, critical). The flaw
+  is in Vite's dev server when it is opened to the network (`--host` or
+  `server.host`). Cronomicon's dev server is not opened, and the published
+  images only run `vite build`, so no released image was affected.
+
 ---
 
 ## [2.6.0] - 2026-12-12
