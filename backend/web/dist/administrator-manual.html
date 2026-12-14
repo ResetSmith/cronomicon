@@ -7435,7 +7435,15 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         lifetime 30 seconds shorter than it needs, and discards a certificate that ends later than
                         asked, so <strong>a store whose clock runs more than 30 seconds ahead of Cronomicon's fails
                             every signature</strong>; Test signing then says <em>the store's clock is ahead of
-                            Cronomicon's</em>. Keep both on NTP.</p>
+                            Cronomicon's</em>. The certificate's start is the store's clock less the role's
+                        <code>not_before_duration</code> (30 seconds unless the role changes it), and a host on the
+                        right time refuses a certificate whose start is still to come, so Cronomicon discards one
+                        too: a role whose <code>not_before_duration</code> is shorter than the store's lead fails
+                        every signature, and Test signing says <em>the certificate starts in the future</em>. A start
+                        more than 5 minutes back is discarded as well, and that is either a long
+                        <code>not_before_duration</code> or a store whose clock is <em>behind</em> Cronomicon's; Test
+                        signing names both. Keep both clocks on NTP, and leave <code>not_before_duration</code> at its
+                        default.</p>
                 </div>
                 <p class="muted"><code>agency_ssh_issuer_failing</code> is held in the server's memory: after a
                     restart it is raised again by the next signature that fails, not carried over. A cancelled
@@ -7485,7 +7493,11 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     the runner carries them as <code>source-address</code>, and a host refuses the certificate from any
                     other address. Empty (the default) means none: a certificate good from anywhere. No host names,
                     at most 32 entries, host bits refused. The address the server sees is not always the one the
-                    targets see, so enter what the targets see. The notice <code>cert_source_address_unset</code>
+                    targets see, so enter what the targets see. A host that refuses a certificate for its source
+                    address tells the runner only that the login failed: since 2.6.1 the run's log names the
+                    addresses the certificate is held to, at the start and beside each refused login, and the host's
+                    own <code>sshd</code> log names the address it saw (<em>not from a permitted source
+                    address</em>). The notice <code>cert_source_address_unset</code>
                     names the agency's runners that hold grants and have none. Restore placement carries a runner's
                     grants, its addresses and its <em>Allow keys kept on this runner</em> value to the new runner,
                     and asks you to confirm the addresses: a different machine would have every certificate

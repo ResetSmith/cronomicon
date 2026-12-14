@@ -158,6 +158,27 @@ email come back as their defaults.
   for one) was told to use ed25519, `ec` with `key_bits` 256, or RSA 3072 or
   more, leaving out the P-384 and P-521 CAs that are accepted too. It now
   says `key_bits` 256, 384 or 521.
+- **A store certificate whose start is still to come is discarded.** A
+  Vault / OpenBao issuer stamps a certificate's start from its own clock,
+  less its role's `not_before_duration`. A store a few seconds ahead of
+  Cronomicon with that duration shortened (to 0, say) issued certificates
+  that passed Test signing but were not yet valid on a host on the right
+  time, so the login was refused. Cronomicon now refuses a start more than a
+  second ahead of its own clock, and Test signing says *the certificate
+  starts in the future*, naming the clocks and `not_before_duration`.
+- **A store whose clock is behind is told so.** A certificate that starts
+  more than 5 minutes back was put down to the role's `not_before_duration`
+  alone; a store whose clock is behind Cronomicon's gives the same start.
+  Test signing now names both causes (found with OpenBao 6 minutes behind on
+  a RHEL 8 host).
+- **A certificate refused for its source address is named in the run's
+  log.** A host that sees the runner from another address than the
+  runner's source addresses (through NAT or a proxy) refuses its
+  certificate, and the runner hears only "unable to authenticate". A
+  certificate run's log now names the addresses the certificate is held
+  to, at the start and beside each refused login, and points at the host's
+  `sshd` log, which names the address it saw (found behind NAT on a RHEL 8
+  host).
 
 ### Security
 

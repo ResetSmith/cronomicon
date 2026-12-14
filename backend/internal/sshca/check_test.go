@@ -179,6 +179,28 @@ func TestCheckRefusesWhatIsWider(t *testing.T) {
 	}
 }
 
+// A store whose clock is ahead by more than its role's not_before_duration
+// stamps a start still to come: Test signing passed it and a host on the
+// right time refused the login until then (found on review, 2026-12-14).
+func TestCheckRefusesAStartStillToCome(t *testing.T) {
+	now := time.Now()
+	ca := edSigner(t)
+	r := baseRequest(t, now)
+	for name, ahead := range map[string]time.Duration{"now": 0, "under a second ahead": 900 * time.Millisecond} {
+		c := certFor(t, r, ca, now, func(c *ssh.Certificate) { c.ValidAfter = uint64(now.Add(ahead).Unix()) })
+		if err := sshca.Check(r, ca.PublicKey(), c, now); err != nil {
+			t.Errorf("a start %s: %v", name, err)
+		}
+	}
+	for _, ahead := range []time.Duration{3 * time.Second, 20 * time.Second, 5 * time.Minute} {
+		c := certFor(t, r, ca, now, func(c *ssh.Certificate) { c.ValidAfter = uint64(now.Add(ahead).Unix()) })
+		err := sshca.Check(r, ca.PublicKey(), c, now)
+		if !errors.Is(err, sshca.ErrIssued) || !strings.Contains(err.Error(), "not valid until") {
+			t.Errorf("a start %s ahead: %v, want ErrIssued naming when it starts", ahead, err)
+		}
+	}
+}
+
 // An RSA CA's signature is SHA-2; one signed with ssh-rsa (SHA-1), as a store
 // signs when its role says so, is discarded (SC-6).
 func TestCheckRefusesSHA1(t *testing.T) {

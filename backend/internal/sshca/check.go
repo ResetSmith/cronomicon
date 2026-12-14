@@ -88,7 +88,9 @@ var rsaSHA2 = []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512}
 //   - its principals are not empty, and each was asked (an empty list is the
 //     widest there is: OpenBao signs one when asked for none);
 //   - it ends no later than asked, and starts no further back than
-//     StartTolerance (a later start is narrower and allowed);
+//     StartTolerance and no later than StartAheadTolerance from now (a
+//     store whose clock is ahead by more than its role's not_before_duration
+//     stamps a start still to come, which a host on the right time refuses);
 //   - its extensions are exactly among those asked, its critical options
 //     exactly those asked (a missing source-address is wider, an added one
 //     is a role's default Cronomicon did not ask for);
@@ -121,6 +123,9 @@ func Check(r Request, ca ssh.PublicKey, c *ssh.Certificate, now time.Time) error
 	earliest := now.Add(-StartTolerance).Unix()
 	if earliest < 0 || c.ValidAfter < uint64(earliest) {
 		return fmt.Errorf("%w: it is valid from more than %s ago", ErrIssued, StartTolerance)
+	}
+	if c.ValidAfter > uint64(now.Add(StartAheadTolerance).Unix()) {
+		return fmt.Errorf("%w: it is not valid until %ds from now", ErrIssued, int64(c.ValidAfter)-now.Unix())
 	}
 	if c.ValidAfter >= c.ValidBefore {
 		return fmt.Errorf("%w: its validity is empty", ErrIssued)

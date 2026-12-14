@@ -371,7 +371,14 @@ func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.
 	case has("critical options are not those asked"):
 		return "the role's default_critical_options added options Cronomicon did not ask for. Clear them."
 	case has("valid from more than"):
-		return fmt.Sprintf("the certificate starts more than %s back. Set the role's not_before_duration to %s or less.", sshca.StartTolerance, sshca.StartTolerance)
+		// Either cause gives the same start: a long not_before_duration, or the
+		// store's clock BEHIND Cronomicon's (6 minutes behind was told only of
+		// the former on the RHEL 8 VM, 2026-12-14).
+		return fmt.Sprintf("the certificate starts more than %s back: the role's not_before_duration is longer than %s, or the store's clock is behind Cronomicon's. Set not_before_duration to %s or less (the default is 30s), and correct the clocks.", sshca.StartTolerance, sshca.StartTolerance, sshca.StartTolerance)
+	case has("not valid until") && has("from now"):
+		return "the certificate starts in the future: the store's clock is ahead of Cronomicon's by more than the " +
+			"role's not_before_duration, and a host on the right time refuses the certificate until then. Correct the " +
+			"clocks, and leave not_before_duration at its default (30s)."
 	case has("valid until after the end asked"):
 		return "the certificate ends later than asked: the store's clock is ahead of Cronomicon's. Correct the clocks."
 	case has("an RSA CA must sign with"):

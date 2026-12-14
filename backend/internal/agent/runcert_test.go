@@ -51,6 +51,7 @@ type certAsker struct {
 	life       time.Duration
 	wantType   string // when set, any other key type is refused wrong_key_type
 	refuse     error  // when set, every ask is refused with it
+	sourceAddr string // when set, the certificate's source-address
 	serial     atomic.Uint64
 	asked      []string // the key type of each ask
 	mu         sync.Mutex
@@ -72,6 +73,9 @@ func (a *certAsker) ask(_ context.Context, pub ssh.PublicKey) (*signedCertificat
 		ValidPrincipals: a.principals,
 		ValidAfter:      uint64(now.Add(-time.Minute).Unix()),
 		ValidBefore:     uint64(now.Add(a.life).Unix()),
+	}
+	if a.sourceAddr != "" {
+		c.CriticalOptions = map[string]string{"source-address": a.sourceAddr}
 	}
 	if err := c.SignCert(rand.Reader, a.ca); err != nil {
 		return nil, err
@@ -754,4 +758,33 @@ func TestStalledHostsDoNotStarveACertificateTest(t *testing.T) {
 		}
 	}
 	t.Errorf("web01 not reached: %+v", res.Hosts)
+}
+
+// A host refuses a certificate held to another source address with nothing
+// but "unable to authenticate", so the run's log names the addresses the
+// certificate is held to, at the start and again at the refusal (found behind
+// NAT on the RHEL 8 VM, 2026-12-14). A certificate with none says nothing.
+func TestARefusedCertificateNamesItsSourceAddresses(t *testing.T) {
+	ca := testCA(t, sshca.KeyEd25519)
+	h := newCertHost(t, ca.PublicKey(), nil, "")
+	a := &certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour, sourceAddr: "192.0.2.7/32"}
+	e := &executor{ssh: &sshRunner{knownHostsFile: knownHosts(t, h)}, settings: &settingsStore{},
+		askCert: func(ctx context.Context, trace string, pub ssh.PublicKey) (*signedCertificate, error) {
+			return a.ask(ctx, pub)
+		}}
+	run := &runnerproto.ManifestResponse{TraceID: "t1", RunType: "bash", Body: "true", SSHAuth: "certificate",
+		SSHKeyType: sshca.KeyEd25519, Targets: []runnerproto.ManifestTarget{h.target("web01", "deploy")}}
+	buf := &logBuffer{}
+	code := e.run(context.Background(), run, buf)
+	log := buf.buf.String()
+	if code == 0 || strings.Count(log, "held to the source address(es) 192.0.2.7/32") != 2 ||
+		!strings.Contains(log, "cronomicon: connect: refused; the certificate is held") {
+		t.Errorf("a refused certificate held to 192.0.2.7/32: exit %d, log:\n%s", code, log)
+	}
+
+	a.sourceAddr = ""
+	buf = &logBuffer{}
+	if code := e.run(context.Background(), run, buf); code != 0 || strings.Contains(buf.buf.String(), "source address") {
+		t.Errorf("a certificate with no source address: exit %d, log:\n%s", code, buf.buf.String())
+	}
 }

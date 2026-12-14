@@ -128,6 +128,11 @@ func TestSC2_TestSigningSaysWhichLimitRefused(t *testing.T) {
 		"default critical options added":     {func(r *fakessh.Role) { r.DefaultCriticalOpts = map[string]string{"force-command": "/bin/true"} }, "default_critical_options"},
 		"a start too far back":               {func(r *fakessh.Role) { r.NotBeforeDuration = 10 * time.Minute }, "not_before_duration"},
 		"the store's clock ahead":            {func(r *fakessh.Role) { r.ClockAhead = 5 * time.Minute }, "clock is ahead"},
+		// 6 minutes behind was told only to shorten not_before_duration (the RHEL 8 VM, 2026-12-14).
+		"the store's clock behind": {func(r *fakessh.Role) { r.ClockAhead = -6 * time.Minute }, "the store's clock is behind Cronomicon's"},
+		// Within the 30-second margin, so the end is as asked, but past the
+		// role's not_before_duration: the start is still to come (2026-12-14).
+		"ahead of a short not_before_duration": {func(r *fakessh.Role) { r.ClockAhead = 20 * time.Second; r.NotBeforeDuration = 0 }, "the certificate starts in the future"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newStoreFix(t)

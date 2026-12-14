@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,25 @@ type certSigner struct {
 	cert    *ssh.Certificate
 	signer  ssh.Signer // the certificate signer the Go client logs in with
 	resp    runnerproto.RunCertificateResponse
+}
+
+// certSourceAddresses is the certificate's source-address critical option
+// (the runner's source addresses, 2.5.8 SC), "" when it has none.
+func certSourceAddresses(c *ssh.Certificate) string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.CriticalOptions["source-address"])
+}
+
+// sourceAddressNote says what a certificate held to source addresses means
+// for a host that sees the runner from elsewhere. A host's refusal of one
+// reaches the client only as "unable to authenticate": the address the host
+// saw is in its own sshd log and nowhere else (found behind NAT, 2026-12-14).
+func sourceAddressNote(from string) string {
+	return "the certificate is held to the source address(es) " + from +
+		": a host that sees this runner from another address (through NAT or a proxy) refuses it, and its sshd log names the address it saw." +
+		" Set the runner's source addresses to the addresses the hosts see"
 }
 
 // runCert holds a run's (or a test's) certificate and renews it.

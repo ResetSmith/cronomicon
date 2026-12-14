@@ -63,6 +63,13 @@ const (
 	DefaultMaxValidity = time.Hour       // question 238
 )
 
+// StartAheadTolerance is how far after the server's clock a certificate's
+// start may be: the store's whole seconds against the server's (found on
+// review, 2026-12-14). A store whose clock is ahead by more than its role's
+// not_before_duration stamps a start still to come, which a host on the right
+// time refuses, so such a certificate is of no use to the run that asked.
+const StartAheadTolerance = time.Second
+
 var askableExtensions = []string{ExtPermitPTY}
 var askableCriticalOptions = []string{OptSourceAddress}
 
