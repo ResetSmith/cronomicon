@@ -2259,7 +2259,7 @@
                 </div>
 
                 <p>This manual describes the service as it stands: the current database schema is
-                    <strong>1980</strong>, and the runner wire protocol is <strong>v15</strong>. Cronomicon follows
+                    <strong>1990</strong>, and the runner wire protocol is <strong>v15</strong>. Cronomicon follows
                     Semantic Versioning. The project's <a
                         href="https://gitlab.example.com/ops/cronomicon/-/blob/main/CHANGELOG.md"><code>CHANGELOG.md</code></a>
                     in the Cronomicon repository records the reasoning behind each behavior in this book.</p>
@@ -3926,7 +3926,12 @@
                     several uncoordinated writers and is not monotonic across concurrent runs, so a strict watermark
                     would silently drop an event that landed with an earlier stamp. The reactor scans a 15-minute
                     lookback behind its cursor and de-duplicates on a delivery key, which is correct under overlap,
-                    restart and clock skew alike.</p>
+                    restart and clock skew alike. Each reaction also records when it began watching, and a run that
+                    finished before that moment is not its event, so a reaction made just after a burst of upstream
+                    runs fires on none of them (until 2.6.1 it fired once for each in the window). A save or a sync
+                    that changes what a reaction watches (its upstream, its outcome, or whether a workflow's steps
+                    count) starts it watching again; one that changes only its delay, interval or switch does
+                    not.</p>
 
                 <p><strong>A reaction watches a definition, not a name.</strong> The server records the identity of
                     the upstream job or workflow when you save the reaction, and a run fires the reaction only if
@@ -9594,7 +9599,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     the app to the repository, and the return (<a href="#move-to-git">&sect;5</a>). It gives Download
                     files to definitions built in the app and to schedules (&sect;5.7), takes three kinds of file
                     that 2.6.0 refused, and takes GitHub's webhooks (<a href="#github-webhook">&sect;5.6</a>). It
-                    adds seven migrations, <strong>1920</strong> to <strong>1980</strong> (schema v1980). The runner
+                    adds eight migrations, <strong>1920</strong> to <strong>1990</strong> (schema v1990). The runner
                     protocol stays at <strong>15</strong>, so a 2.6.0 agent serves a 2.6.1 server; upgrade the
                     agents with the server as for every release. Nothing refuses the start. Read items 2 and 3
                     before you start: they change what syncs and where a GitHub repository's push is taken.</p>
@@ -9663,7 +9668,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                 </ol>
                 <p><strong>Going back to 2.6.0</strong> is lossy: the marks, what returned definitions had to
                     check and the revisions written by a handover or a return are dropped, reactions forget whether
-                    their file stated <code>onSource</code>, repositories forget their kind (a GitHub repository's
+                    their file stated <code>onSource</code> and when they began watching (so one made or changed in the
+                    last 15 minutes may fire for a run that finished before it), repositories forget their kind (a GitHub repository's
                     webhook is then GitLab's route again), and the bot name and email come back with their defaults.
                     A definition handed over or returned stays as it is, with its identity. 2.6.0's syncs refuse
                     again the files that only 2.6.1 accepts (item 2), and pruning of that kind goes off with them.

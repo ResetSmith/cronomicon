@@ -38,7 +38,7 @@ file in a repository is accepted, that repository's pruning of the kind comes
 back on, and a definition whose file was removed while it was off is deleted
 at that sync. The second part names the repositories on github.com, whose
 webhook moves route (below). The first start logs both once. Migrations
-**1920** to **1980** (schema v1980). The runner protocol stays **15**.
+**1920** to **1990** (schema v1990). The runner protocol stays **15**.
 
 **An omitted `onSource` changes meaning.** A reaction that states no
 `onSource` now names the agency's definition of that name, whichever owns
@@ -56,8 +56,9 @@ repository syncs on its timetable until the hook is moved. GitHub's own
 hooks were never taken before.
 
 **Going back to 2.6.0** is lossy: the marks, the record of what a return left
-to check and each repository's kind are dropped, a definition already moved
-stays where it went, and the bot name and email come back as their defaults.
+to check, each repository's kind and when each reaction began watching are
+dropped, a definition already moved stays where it went, and the bot name and
+email come back as their defaults.
 
 ### Added
 
@@ -131,6 +132,20 @@ stays where it went, and the bot name and email come back as their defaults.
 - **Bot Name and Bot Email** (`botName`, `botEmail`), who a publish committed
   as. Nothing has committed since 2.6.0; a write that still sends them has
   the keys ignored.
+
+### Fixed
+
+- **A new reaction no longer fires for runs that finished before it.** A
+  reaction fires on the next matching completion, as the manuals say, but
+  the reactor re-reads every completion of the last 15 minutes on each pass,
+  and a reaction made or changed within that time fired once for each match
+  it found there. A reaction made just after four runs of its upstream
+  started its job four times. Each reaction now records when it began
+  watching (migration 1990) and fires on nothing that finished before. A
+  save or a sync that leaves what it watches as it was (the upstream, the
+  outcome, whether a workflow's steps count) keeps that moment; one that
+  changes it starts again. Reactions that exist at the upgrade are as they
+  were.
 
 ---
 

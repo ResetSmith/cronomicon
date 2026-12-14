@@ -30,6 +30,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
+	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
@@ -3795,6 +3796,13 @@ func (s *Service) clearOwnedRows(ctx context.Context, tx *sql.Tx, table, ownerKi
 // when one such definition of this agency holds the name (Phase R4's rule).
 func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, ownerKind, ownerName, ownerUID string, entries []ReactionEntry) error {
 	const ownerSource = "git"
+	// Read before the rows go: when each entry began watching is carried
+	// across this rewrite, which every sync makes (reactions.watch_from).
+	prior, err := PriorReactionWatches(ctx, tx, `owner_kind = ? AND owner_uid = ?`, ownerKind, ownerUID)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
 	if err := s.clearOwnedRows(ctx, tx, "reactions", ownerKind, ownerName, ownerUID); err != nil {
 		return err
 	}
@@ -3830,11 +3838,15 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 		// An in-app upstream, for a repository of an agency: that agency's only
 		// (see the validation in syncNow).
 		ofAgency, ofAgencyArgs := s.inAppOfThisAgency(e.OnKind)
+		watchFrom := reaction.WatchFrom(prior, e.Name, reaction.Watch{
+			OnKind: e.OnKind, OnName: e.OnName, OnOutcome: e.OnOutcome,
+			IncludeWorkflowChildren: e.IncludeWorkflowChildren,
+		}, now)
 		args := []any{
 			ownerSource, ownerKind, ownerName, e.Name,
 			onSource, e.OnKind, e.OnName, e.OnOutcome,
 			e.DelaySeconds, e.MinIntervalSeconds, children, enabled, i,
-			stated, ownerUID,
+			stated, watchFrom, ownerUID,
 			onSource, s.repo(), e.OnName,
 			onSource, e.OnName, onSource,
 		}
@@ -3844,9 +3856,9 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 			                      on_source, on_kind, on_name, on_outcome,
 			                      delay_seconds, min_interval_seconds,
 			                      include_workflow_children, enabled, position,
-			                      on_source_stated, owner_uid, on_uid)
+			                      on_source_stated, watch_from, owner_uid, on_uid)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,
-				?, ?,
+				?, ?, ?,
 				COALESCE(
 					(SELECT uid FROM `+ownerTable(e.OnKind)+` WHERE ? = 'git' AND source = 'git' AND repo_id = ? AND name = ?),
 					(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM `+ownerTable(e.OnKind)+` WHERE ? <> 'git' AND name = ? AND source = ?`+ofAgency+`)))`,

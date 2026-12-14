@@ -121,6 +121,9 @@ type reactionRow struct {
 	minIntervalSeconds      int
 	includeWorkflowChildren bool
 	enabled                 bool
+	// watchFrom is when the reaction began watching ("" for always: a row
+	// from before 2.6.1). A completion before it is not this reaction's.
+	watchFrom string
 }
 
 // ScanReactions runs one reactor pass. Exported for tests, which drive it
@@ -304,7 +307,7 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT owner_source, owner_kind, owner_name, name, on_outcome,
 		       delay_seconds, min_interval_seconds, include_workflow_children, enabled,
-		       COALESCE(owner_uid,'')
+		       COALESCE(owner_uid,''), COALESCE(watch_from,'')
 		  FROM reactions
 		 WHERE on_kind = ?
 		   -- 2.6.1 HO-5: the identity arm asks the identity alone. A run carries
@@ -378,7 +381,7 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 		var r reactionRow
 		var includeChildren, enabled int
 		if err := rows.Scan(&r.ownerSource, &r.ownerKind, &r.ownerName, &r.name, &r.onOutcome,
-			&r.delaySeconds, &r.minIntervalSeconds, &includeChildren, &enabled, &r.ownerUID); err != nil {
+			&r.delaySeconds, &r.minIntervalSeconds, &includeChildren, &enabled, &r.ownerUID, &r.watchFrom); err != nil {
 			continue
 		}
 		r.includeWorkflowChildren = includeChildren == 1
@@ -389,6 +392,16 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 		// §2.5 — a workflow's child run does not emit a job reaction unless this
 		// reaction explicitly opted in.
 		if ev.inWorkflow && !r.includeWorkflowChildren {
+			continue
+		}
+		// §2.1: a reaction fires on the NEXT matching completion, never on one
+		// that happened before it began watching. The overlap window re-reads
+		// the last reactionLookback of completions on every pass, and a
+		// reaction that has never claimed one of them would otherwise fire for
+		// each (2.6.1, found on the dev stack: a reaction made after four
+		// upstream runs started its job four times). Dropped before the claim,
+		// as the first scan drops history: nothing was decided about it.
+		if reaction.Predates(ev.completedAt, r.watchFrom) {
 			continue
 		}
 		matched = append(matched, r)

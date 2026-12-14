@@ -11,9 +11,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
+	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
@@ -357,6 +359,16 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 
 	// THIS definition's rows, and no other definition's of the name.
 	mine, mineArgs := owner.rowsSQL(kind, name)
+	// When each entry began watching is carried across this rewrite where it
+	// watches what it did; a new entry, or one that watches something else
+	// now, begins at this save and fires on no completion before it
+	// (reactions.watch_from, 2.6.1).
+	prior, err := gitlab.PriorReactionWatches(r.Context(), tx, mine, mineArgs...)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	now := time.Now()
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM reactions WHERE `+mine, mineArgs...); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -373,13 +385,17 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 			enabled = 0
 		}
 		onSource := in.OnSource // resolved above when it was omitted
+		watchFrom := reaction.WatchFrom(prior, in.Name, reaction.Watch{
+			OnKind: in.OnKind, OnName: in.OnName, OnOutcome: in.OnOutcome,
+			IncludeWorkflowChildren: in.IncludeWorkflowChildren,
+		}, now)
 		if _, err := tx.ExecContext(r.Context(), `
 			INSERT INTO reactions (owner_source, owner_kind, owner_name, name,
 			                       on_source, on_kind, on_name, on_outcome,
 			                       delay_seconds, min_interval_seconds,
 			                       include_workflow_children, enabled, position, on_source_stated,
-			                       owner_uid, on_uid)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+			                       watch_from, owner_uid, on_uid)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 				-- The owner is the definition the route addressed, by its
 				-- identity. (It was "the one definition of the name", and NULL
 				-- when two held it.)
@@ -394,7 +410,7 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 			onSource, in.OnKind, in.OnName, in.OnOutcome,
 			in.DelaySeconds, in.MinIntervalSeconds,
 			boolToInt(in.IncludeWorkflowChildren), enabled, i, stated[i],
-			owner.uid,
+			watchFrom, owner.uid,
 			in.OnKind, in.OnName, onSource, upAgency, in.OnName, onSource, upAgency); err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return

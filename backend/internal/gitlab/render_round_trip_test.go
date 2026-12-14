@@ -188,6 +188,7 @@ var notAFilesToDecide = map[string]map[string]string{
 		// What on_source resolved to is compared; whether the file wrote it
 		// is the file's wording, and a rendered file writes no source.
 		"on_source_stated": "whether the file states the source: a rendered file states none (2.6.1 HO4)",
+		"watch_from":       "when the reaction began watching: the database's record, never the file's (2.6.1)",
 	},
 }
 
