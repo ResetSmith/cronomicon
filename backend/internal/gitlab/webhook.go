@@ -98,6 +98,22 @@ func (s *Service) ValidateWebhookToken(ctx context.Context, token string) bool {
 // payload at 25 MB, and the signature is over the whole body.
 const MaxGitHubDelivery = 25 << 20
 
+// githubBodyDeadline is how long a GitHub delivery's body may take to arrive,
+// from when its headers have been read. A variable for this package's tests.
+var githubBodyDeadline = 30 * time.Second
+
+// githubSignatureShaped reports whether an X-Hub-Signature-256 is of the shape
+// GitHub sends: "sha256=" and the 64 hex digits of an HMAC-SHA256. Whether it
+// is the right one is known only once the body is read.
+func githubSignatureShaped(signature string) bool {
+	hexPart, ok := strings.CutPrefix(strings.TrimSpace(signature), "sha256=")
+	if !ok || len(hexPart) != 2*sha256.Size {
+		return false
+	}
+	_, err := hex.DecodeString(hexPart)
+	return err == nil
+}
+
 // errDeliveryTooLarge is a GitHub delivery's body over MaxGitHubDelivery.
 var errDeliveryTooLarge = errors.New("the delivery's body is larger than a GitHub payload may be")
 

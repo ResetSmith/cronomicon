@@ -261,10 +261,31 @@ func (h *Handlers) WebhookGitLab(w http.ResponseWriter, r *http.Request) {
 // when the policy takes pushes (202), and any other event is 202 and nothing
 // is done. The answer is given before the sync runs: GitHub wants one within
 // ten seconds.
+//
+// Three checks come before the body is read (the owner, 2026-12-13, after the
+// review of HO6 noted that any caller could make the server hash 25 MiB):
+// a declared length over the cap is 413; a signature header that is absent or
+// not of GitHub's shape ("sha256=" and 64 hex digits, as GitHub documents it)
+// is the one 401, with nothing read; and the body must arrive within
+// githubBodyDeadline, or the request is 408. The server's own timeout covers
+// the headers only, so without it a sender trickling a body could hold a
+// handler for as long as it liked; GitHub sends at once and wants an answer
+// within ten seconds.
 func (h *Handlers) WebhookGitHub(w http.ResponseWriter, r *http.Request) {
 	repoID := r.PathValue("repoId")
-	svc := h.serviceOf(repoID)
 	signature := r.Header.Get("X-Hub-Signature-256")
+	if r.ContentLength > MaxGitHubDelivery {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery's body is larger than a GitHub payload may be")
+		return
+	}
+	if !githubSignatureShaped(signature) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid X-Hub-Signature-256")
+		return
+	}
+	// Not every writer can take a deadline (a test's recorder cannot); where
+	// one cannot, the body is read without it.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(githubBodyDeadline))
+	svc := h.serviceOf(repoID)
 	var ok bool
 	var err error
 	if svc != nil {
@@ -282,6 +303,10 @@ func (h *Handlers) WebhookGitHub(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, errDeliveryTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery's body is larger than a GitHub payload may be")
+		return
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		writeError(w, http.StatusRequestTimeout, "request_timeout", "the delivery's body did not arrive in time")
 		return
 	}
 	if !ok {

@@ -7285,6 +7285,12 @@ export interface paths {
          *     200; `push` starts a sync when the Push event is on (202 either way);
          *     any other event is 202 and nothing is done. The answer is given
          *     before the sync runs.
+         *
+         *     Before the body is read: a declared `Content-Length` over 25 MiB is
+         *     413, and a signature header that is absent or not of GitHub's shape
+         *     (`sha256=` and 64 hex digits) is the same 401, with nothing read. The
+         *     body must arrive within 30 seconds of the headers, or the answer is
+         *     408.
          */
         post: operations["receiveGitHubWebhook"];
         delete?: never;
@@ -24522,6 +24528,15 @@ export interface operations {
             };
             /** @description Webhook delivery is disabled for this repository in Settings → Repositories (Webhook Enabled). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body did not arrive within 30 seconds of the headers. */
+            408: {
                 headers: {
                     [name: string]: unknown;
                 };
