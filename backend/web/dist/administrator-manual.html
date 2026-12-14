@@ -7045,7 +7045,11 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                         and the local runner while it is the agency's. The first assignment of an unrestricted key
                         asks first, and names the runners that lose it: <strong>restriction cannot be
                             undone</strong>. A key meant for every runner is assigned to every runner, and a new
-                        runner is then a decision. Unticking every runner leaves the key reaching none.</li>
+                        runner is then a decision. Unticking every runner leaves the key reaching none. Each
+                        runner says whether it is online and, when it is not, when it was last seen; live runners come
+                        first, and a name two runners share carries the end of each one's id (an agent enrolled again
+                        leaves its old row, offline, under the same name until it is deregistered). The new key
+                        form's runners are listed the same way.</li>
                     <li><strong>Who assigns:</strong> <strong>Configure app</strong> on the key's agency (on every
                         agency a key from before 2.3.0 is still shared with). A runner must be the key's agency's
                         (<code>422 runner_other_agency</code>). A key the administration holds is assigned by

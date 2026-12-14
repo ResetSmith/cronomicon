@@ -160,7 +160,9 @@ func TestSC2_TestSigningJudgesTheCA(t *testing.T) {
 	small, _ := rsa.GenerateKey(rand.Reader, 2048)
 	f.store.SetMount("ssh-small", &fakessh.Mount{CA: sshSignerOf(t, small), Roles: map[string]fakessh.Role{"cronomicon": fakessh.GoodRole("deploy")}})
 	res = f.test(t, storeIn(sshca.SlotActive, "ssh-small"))
-	if res.OK || !strings.Contains(strings.Join(res.Findings, "\n"), "3072 or more") {
+	// The advice names every CA Cronomicon signs with, P-384 and P-521 too
+	// (found on the dev stack's Vault, 2026-12-13, where it named P-256 only).
+	if res.OK || !strings.Contains(strings.Join(res.Findings, "\n"), "ec with key_bits 256, 384 or 521, or rsa with key_bits 3072 or more") {
 		t.Errorf("RSA 2048: %+v", res)
 	}
 

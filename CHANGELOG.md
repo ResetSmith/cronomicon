@@ -146,6 +146,18 @@ email come back as their defaults.
   outcome, whether a workflow's steps count) keeps that moment; one that
   changes it starts again. Reactions that exist at the upgrade are as they
   were.
+- **A key's runner pickers tell runners apart.** *Assign runners…* and the
+  new key form listed runners by name only, offline ones included, so an
+  agent enrolled again (which leaves its old row under the same name) showed
+  as several identical rows, one of them live. Each runner now says whether
+  it is online and, when not, when it was last seen; live runners come
+  first; and a name more than one runner holds carries the end of each one's
+  id.
+- **Test signing's advice on a CA of the wrong type names every one it
+  accepts.** A store CA Cronomicon does not sign with (RSA below 3072 bits,
+  for one) was told to use ed25519, `ec` with `key_bits` 256, or RSA 3072 or
+  more, leaving out the P-384 and P-521 CAs that are accepted too. It now
+  says `key_bits` 256, 384 or 521.
 
 ### Security
 

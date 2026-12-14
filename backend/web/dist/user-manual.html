@@ -6977,7 +6977,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         add picks its runners in the same form, and reaches only those. Expand a key to see each
                         runner's last run with the key and its last connection test, and, with <strong>Configure
                             app</strong>: <strong>Assign runners…</strong> (the first assignment of an <em>Any
-                            runner</em> key cannot be undone, and the dialog names the runners that lose it),
+                            runner</em> key cannot be undone, and the dialog names the runners that lose it; each
+                            runner shows whether it is online or when it was last seen, and two runners of one name
+                            are told apart by the end of their ids),
                         <strong>Test…</strong> (an agent logs in to one host with the key and runs nothing, then says
                         <em>connected</em>, <em>host key not trusted</em>, <em>authentication refused</em>,
                         <em>unreachable</em> or <em>timed out</em>), and <strong>Revoke…</strong> (no runner is handed

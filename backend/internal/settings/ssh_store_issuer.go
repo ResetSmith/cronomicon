@@ -245,7 +245,7 @@ func testStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	t.ca, t.PublicKey, t.Fingerprint = ca, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(ca))), ssh.FingerprintSHA256(ca)
 	if t.Algorithm, err = sshca.AlgorithmOf(ca); err != nil {
 		t.find("The CA at %s is of a type Cronomicon does not sign with (%v). Make the CA with key_type ed25519, "+
-			"ec with key_bits 256, or rsa with key_bits 3072 or more.", in.Mount, err)
+			"ec with key_bits 256, 384 or 521, or rsa with key_bits 3072 or more.", in.Mount, err)
 		return t, nil
 	}
 	if t.PerRunKey, err = sshca.PerRunKeyType(t.Algorithm); err != nil {
