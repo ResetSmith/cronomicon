@@ -14,7 +14,7 @@ const PANELS = [ExecutionsTab, WorkflowRunsTab, AnalyticsTab, ChangeLogTab, Sche
 
 export function History() {
   // Tab index is driven by ?tab= so other views can deep-link a specific tab
-  // (e.g. the Jobs publish builder → Schedule Pushes); defaults to Executions.
+  // (e.g. a notice → Git sync); defaults to Executions.
   const [params, setParams] = useSearchParams();
   const initial = Math.max(0, SLUGS.indexOf(params.get("tab") ?? "executions"));
   const [tab, setTab] = useState(initial);

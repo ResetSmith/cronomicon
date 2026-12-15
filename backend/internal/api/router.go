@@ -153,8 +153,8 @@ type Options struct {
 	// LogArchiveChanged is called after the archive store is rebuilt from a
 	// settings save, so the sweep re-reads its schedule (SL-2). Optional.
 	LogArchiveChanged func()
-	// RepoTest tests a repository's connection: it lists the remote's refs and
-	// asks whether the token may push (2.4.0 Phase I3). gitlab.TestConnection
+	// RepoTest tests a repository's connection: it lists the remote's refs
+	// (2.4.0 Phase I3; no push handshake since 2.6.0). gitlab.TestConnection
 	// when nil; a test replaces it rather than reach a remote.
 	RepoTest func(ctx context.Context, cfg *config.Config, url, token, branch string) gitlab.ConnectionTest
 }
@@ -355,6 +355,8 @@ func (s *Server) buildMux() *http.ServeMux {
 	s.mountMeContext(mux)            // 2.4.4 S4: /me/context, /me/preferences (the agency switcher)
 	s.mountOverview(mux)             // 2.4.4 S5: /overview, /overview/search, /me/agency-badges
 	s.mountGit(mux)                  // B3: /schedules/*, /git/*, /webhooks/gitlab, scopes-from-git
+	s.mountDownload(mux)             // 2.6.0: Download files (question 278), a read of a repository
+	s.mountMoves(mux)                // 2.6.1: the marks of a definition that changes owner (HO-2)
 	s.mountRunners(mux)              // B4: /runners/*, /runs/{traceId}/log (ingest + stream)
 	execEng := s.mountExecution(mux) // B5: /jobs/*, /workflows/*, /runs, /history, /activity, /change-log
 	s.mountScripts(mux)              // B-Git: /scripts, /scripts/{name} (read-only catalog)

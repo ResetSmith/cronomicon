@@ -25,11 +25,13 @@ func TestUpdateScheduleTags(t *testing.T) {
 			t.Fatalf("seed: %v\n%s", err, q)
 		}
 	}
-	// A git and an cronomicon schedule sharing the name "nightly".
+	// A git and an cronomicon schedule sharing the name "nightly": two
+	// agencies' since 2.6.0, when an agency holds a name once (DS-3).
+	seed(`INSERT INTO agencies(id, name, created_at) VALUES('ag-tags','Tags','t')`)
 	seed(`INSERT INTO schedules(name, source, cron, content_hash, source_path, synced_at)
 	      VALUES('nightly','git','0 0 * * *','sha256:g','schedules/nightly.yaml','t')`)
-	seed(`INSERT INTO schedules(name, source, cron, content_hash, synced_at)
-	      VALUES('nightly','cronomicon','0 1 * * *','sha256:a','t')`)
+	seed(`INSERT INTO schedules(name, source, cron, content_hash, synced_at, owner_agency)
+	      VALUES('nightly','cronomicon','0 1 * * *','sha256:a','t','ag-tags')`)
 
 	client, csrf := devLoginWithCSRF(t, ts)
 	put := func(name, source string, body any, hdrCSRF bool) *http.Response {

@@ -61,8 +61,8 @@ func (s *Server) handleScopeReadiness(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "slot is active or next")
 		return
 	}
-	var owner, sshAuth string
-	if err := s.db.QueryRowContext(ctx, `SELECT owner_agency, ssh_auth FROM scopes WHERE id = ?`, scopeID).Scan(&owner, &sshAuth); err != nil {
+	var owner, sshAuth, scopeName string
+	if err := s.db.QueryRowContext(ctx, `SELECT owner_agency, ssh_auth, name FROM scopes WHERE id = ?`, scopeID).Scan(&owner, &sshAuth, &scopeName); err != nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
 		return
 	}
@@ -117,6 +117,16 @@ func (s *Server) handleScopeReadiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["retiredKeys"] = retired
+	// The setup run holding the scope's one slot, which the panel offers to
+	// stop (2.5.9 FOa).
+	active, err := settings.ScopeActiveSetupRun(ctx, s.db, scopeID, scopeName, owner)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if active != nil {
+		out["activeSetupRun"] = active
+	}
 	httpx.JSON(w, http.StatusOK, out)
 }
 
@@ -130,7 +140,6 @@ func (s *Server) handleSetScopeSSHAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc, err := settings.SetScopeSSHAuth(r.Context(), s.db, r.PathValue("scopeId"), in.SSHAuth, id.Email)
-	var bastion *settings.ErrBastionHostNeedsKey
 	var ungranted *settings.ErrBoundRunnerWithoutGrant
 	var notReady *settings.ErrHostsNotReady
 	switch {
@@ -138,8 +147,6 @@ func (s *Server) handleSetScopeSSHAuth(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
 	case err == nil:
 		httpx.JSON(w, http.StatusOK, sc)
-	case errors.As(err, &bastion):
-		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "bastion_host_needs_key", "message": err.Error(), "hosts": bastion.Hosts})
 	case errors.As(err, &notReady):
 		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "hosts_not_ready", "message": err.Error(), "hosts": notReady.Hosts})
 	case errors.As(err, &ungranted):

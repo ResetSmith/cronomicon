@@ -61,6 +61,11 @@ export interface ScopeRow {
   canEdit?: boolean;
   canDelete?: boolean;
   canRepair?: boolean;
+  // 2.5.9 FOa (the review of 2.5.8, item 16): the operator overlays on this
+  // row (its SSH certificates and setup runs) would pass their agency gate.
+  canConfigure?: boolean;
+  // 2.5.8 SC6d: the logins a runner's grant covers on a certificate scope.
+  certLogins?: string[];
 }
 
 // InventoryDoc mirrors the GET /scopes/{id}/inventory response (advisory parsed
@@ -365,13 +370,15 @@ export function ScopesTab({
         <span onClick={(e) => e.stopPropagation()}>
           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
             {row.source === "cronomicon" ? (
-              canEdit ? <Btn onClick={() => setEditing(row)}>Edit</Btn> : null
+              // The row's own flag (2.5.9 FOa): configureApp somewhere is not
+              // configureApp on this scope's agency. An older server sends none.
+              (row.canEdit ?? canEdit) ? <Btn onClick={() => setEditing(row)}>Edit</Btn> : null
             ) : row.gitlabUrl ? (
               <a
                 href={row.gitlabUrl}
                 target="_blank"
                 rel="noreferrer"
-                title="Git-source scopes are version-controlled — edit the inventory file in GitLab."
+                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -459,7 +466,7 @@ export function ScopesTab({
         <div style={{ color: c.textSec }}>
           {scopes.length === 0 ? (
             <>
-              <div>No scopes yet. Git-source scopes appear after the first sync of an inventories/ directory.</div>
+              <div>No scopes yet. Scopes managed in Git appear after the first sync of an inventories/ directory.</div>
               {canEdit && (
                 <div style={{ marginTop: 12 }}>
                   <Btn small onClick={() => setAdding(true)}>
@@ -637,7 +644,7 @@ export function ScopesTab({
                           {s.id != null && (
                             <ScopeRunnersField
                               scope={s}
-                              canEdit={canEdit}
+                              canEdit={s.canConfigure ?? canEdit}
                               onSaved={(text) => {
                                 setNotice({ kind: "info", text });
                                 refetch();
@@ -648,10 +655,13 @@ export function ScopesTab({
                               host it has never been told to trust is a run that
                               fails at the first connection. Shown only where the
                               server will answer: the route needs ConfigureApp. */}
+                          {/* The coverage is read by whoever reads the scope with
+                              ConfigureApp somewhere; acting on it is the scope's
+                              agency's (2.5.9 FOa: the row's flag). */}
                           {s.id != null && canEdit && (s.boundRunners ?? []).length > 0 && (
                             <div style={{ marginTop: 12 }}>
                               <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys on the bound runners</div>
-                              <ScopeKeyCoverage scopeId={String(s.id)} bound={(s.boundRunners ?? []).length} canConfig={canEdit} />
+                              <ScopeKeyCoverage scopeId={String(s.id)} bound={(s.boundRunners ?? []).length} canConfig={s.canConfigure ?? canEdit} />
                             </div>
                           )}
                           {/* An unbound scope has no fixed set of runners to show
@@ -670,7 +680,10 @@ export function ScopesTab({
                               row's canEdit is false for the definition only),
                               gated as its tags and runners are. */}
                           {s.id != null && (
-                            <ScopeCertificatesField scope={s} canEdit={canEdit} onChanged={refetch} />
+                            // The row's own flag (the review of 2.5.8, item 16):
+                            // configureApp somewhere is not configureApp on this
+                            // scope's agency. An older server sends none.
+                            <ScopeCertificatesField scope={s} canEdit={s.canConfigure ?? canEdit} onChanged={refetch} />
                           )}
                           {/* Tags are shown to everyone who can see the scope and
                               edited only with ConfigureApp, like every other scope
@@ -682,8 +695,8 @@ export function ScopesTab({
                               <div style={{ ...labelStyle(), marginBottom: 6 }}>
                                 Tags{tagState.tagsFor(s).length ? ` (${tagState.tagsFor(s).length})` : ""}
                               </div>
-                              {canEdit || tagState.tagsFor(s).length > 0 ? (
-                                <TagEditor tags={tagState.tagsFor(s)} onChange={(next) => tagState.save(s, next)} disabled={!canEdit} />
+                              {(s.canConfigure ?? canEdit) || tagState.tagsFor(s).length > 0 ? (
+                                <TagEditor tags={tagState.tagsFor(s)} onChange={(next) => tagState.save(s, next)} disabled={!(s.canConfigure ?? canEdit)} />
                               ) : (
                                 <span style={{ color: c.textSec, fontSize: c.fontSm, fontStyle: "italic" }}>No tags</span>
                               )}
@@ -692,7 +705,7 @@ export function ScopesTab({
                               )}
                             </div>
                           )}
-                          {canEdit && s.id != null && <InventoryPanel scopeId={s.id} />}
+                          {(s.canConfigure ?? canEdit) && s.id != null && <InventoryPanel scopeId={s.id} />}
                           {isLocal && (s.hosts?.length ?? 0) > 0 && (
                             <div style={{ marginTop: 12 }}>
                               <div style={{ ...labelStyle(), marginBottom: 6 }}>Hosts ({s.hosts!.length})</div>

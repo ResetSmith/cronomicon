@@ -67,8 +67,8 @@ func (s *Server) mountAgencies(mux *http.ServeMux) {
 	// (question 82), whose grant form offers them (GA-3).
 	mux.Handle("GET /api/v1/agencies/{agencyId}/groups", s.auth.RequireSession(http.HandlerFunc(s.handleListAgencyGroups)))
 	mux.Handle("PUT /api/v1/agencies/{agencyId}/groups", s.requireGlobal(auth.PermManageRoles)(http.HandlerFunc(s.handleSetAgencyGroups)))
-	// 2.5.0 C10.1 (IN-12): a job given to the agency by one commit into its repository.
-	mux.Handle("POST /api/v1/agencies/{agencyId}/assign", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleAssign)))
+	// (2.5.0 C10's POST /agencies/{agencyId}/assign is gone: 2.6.0, question
+	// 278, a job or workflow is handed over as downloaded files, download_mount.go.)
 	// QT-1 (2.5.0 C6): an agency's own concurrency cap, a global administrator's,
 	// as the agency catalog is. Read on the agency's row (maxConcurrent).
 	mux.Handle("PUT /api/v1/agencies/{agencyId}/concurrency", s.requireGlobal(auth.PermConfigureApp)(http.HandlerFunc(s.handleSetAgencyConcurrency)))
@@ -748,15 +748,15 @@ func (s *Server) handleCreateAgency(w http.ResponseWriter, r *http.Request) {
 	// An agency connects its repository at creation or later (SG-40, 2.5.1;
 	// IN-2 as reworded): without one it cannot receive an assignment or
 	// publish, and its administrator connects it in Settings → Repositories.
-	// Given, the connection is tested — it answers, and its token may push —
-	// before anything is written, and written with the agency (§0a, Phase I3).
+	// Given, the connection is tested (it answers; a read token is enough
+	// since 2.6.0) before anything is written, and written with the agency (§0a, Phase I3).
 	withRepo := inp.Repository != nil
 	if withRepo && strings.TrimSpace(inp.Repository.RepoUrl) == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
-			"give the repository's repoUrl and a token that can push, or leave `repository` out to create the agency without one")
+			"give the repository's repoUrl and a token that can read it, or leave `repository` out to create the agency without one")
 		return
 	}
-	if withRepo && !s.requirePushableConnection(w, r, "repo-untested", false, *inp.Repository) {
+	if withRepo && !s.requireAnsweringConnection(w, r, "repo-untested", false, *inp.Repository) {
 		return
 	}
 	a, err := settings.CreateAgency(r.Context(), s.db, settings.AgencyInput{Name: inp.Name, Description: inp.Description}, id.Email)
@@ -1681,7 +1681,7 @@ func (s *Server) handleCloneScope(w http.ResponseWriter, r *http.Request) {
 	}
 	note := "The clone is a scope of its own and does not follow the original. Its runners are not bound and no host key is approved for it."
 	if copied.HostRecords > 0 {
-		note += " Its host records were copied without their SSH keys and bastions: it connects to nothing until its agency sets its own."
+		note += " Its host records were copied without their SSH keys: it connects to nothing until its agency sets its own."
 	}
 	httpx.JSON(w, http.StatusCreated, map[string]any{"scope": sc, "copied": copied, "note": note})
 }

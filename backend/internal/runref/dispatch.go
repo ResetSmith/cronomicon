@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
@@ -53,6 +54,13 @@ const (
 	CodeSetupRunScopeSwitched   = "setup_run_scope_switched"
 	ReasonSetupRunScopeSwitched = "this setup run was started to log in with a certificate, and its scope was switched to keys " +
 		"before a runner took it: start it again from the scope's panel"
+	// CodeSetupRunScopeChanged: the scope a setup run was started on is not
+	// the one its name finds now: renamed, or deleted and made again under the
+	// name, while the run waited (the review of 2.5.8, item 12). Handed out,
+	// it would set up, and report on, another scope's hosts.
+	CodeSetupRunScopeChanged   = "setup_run_scope_changed"
+	ReasonSetupRunScopeChanged = "the scope this setup run was started on was renamed, or deleted and made again, " +
+		"before a runner took it: start it again from the scope's panel"
 	CodeNoCheckoutSHA   = "no_checkout_sha"
 	ReasonNoCheckoutSHA = "this run is of a project and was queued with no pinned commit: its repository had not been synced. " +
 		"Sync the repository and run the job again"
@@ -73,9 +81,10 @@ const (
 //     longer there (present defects 41 and 45).
 //  5. A run of a project with no pinned commit.
 //
-// A setup run (2.5.8 SC-19) is asked none of these, only whether it was
-// started to log in with a certificate on a scope that has since switched to
-// keys (CodeSetupRunScopeSwitched).
+// A setup run (2.5.8 SC-19) is asked none of these, only whether its scope is
+// still the one it was started on (CodeSetupRunScopeChanged) and whether it
+// was started to log in with a certificate on a scope that has since switched
+// to keys (CodeSetupRunScopeSwitched).
 //
 // A run that is not there is not refused here: the caller has just read or
 // claimed it, and says what it finds.
@@ -99,6 +108,19 @@ func RefuseDispatch(ctx context.Context, database *sql.DB, traceID string) (*Dis
 	// 1; the switch refuses while a setup run waits, and this closes the
 	// moment between the route's read and its enqueue).
 	if setupAction.Valid {
+		// The scope by the id the route recorded (a run from before 2.5.9 has
+		// none, and is found by its name, as it was).
+		var recorded, current string
+		if err := database.QueryRowContext(ctx, `
+			SELECT CASE WHEN json_valid(r.override_json) THEN COALESCE(json_extract(r.override_json, '$.setup.scopeId'), '') ELSE '' END,
+			       COALESCE((SELECT s.id FROM scopes s WHERE s.name = r.scope
+			                    AND s.owner_agency = `+agencyid.RunScopeOwnerStampedSQL("r.agencies_json", "r.owner_agency")+`), '')
+			  FROM runs r WHERE r.id = ?`, traceID).Scan(&recorded, &current); err != nil {
+			return nil, err
+		}
+		if recorded != "" && recorded != current {
+			return &DispatchRefusal{Code: CodeSetupRunScopeChanged, Reason: ReasonSetupRunScopeChanged}, nil
+		}
 		var switched int
 		if err := database.QueryRowContext(ctx, `
 			SELECT COALESCE(r.ssh_credential, '') = '' AND NOT `+execspec.RunScopeIsCertificateStartedSQL("r")+`

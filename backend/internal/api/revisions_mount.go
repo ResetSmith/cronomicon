@@ -78,10 +78,13 @@ func (s *Server) mountRevisions(mux *http.ServeMux) {
 }
 
 // composedDef is one app-made definition of a name: its identity, its agency,
-// and whether it is in the recycle bin.
+// and whether it is in the recycle bin. git says it is managed in Git now: it
+// was built in the app and handed over (2.6.1 HO-11), and its revisions are
+// kept, read-only.
 type composedDef struct {
 	uid, owner string
 	binned     bool
+	git        bool
 }
 
 // composableByName is the app-made definitions of kind called name that the
@@ -91,8 +94,14 @@ type composedDef struct {
 func (s *Server) composableByName(r *http.Request, kind, name string) (mine []composedDef, all int, err error) {
 	table, alias, expr := definitionOwner(kind)
 	rows, err := s.db.QueryContext(r.Context(),
-		`SELECT COALESCE(`+alias+`.uid, ''), `+expr+`, `+alias+`.deleted_at IS NOT NULL FROM `+table+` `+alias+`
-		  WHERE `+alias+`.source = 'cronomicon' AND `+alias+`.name = ?`, name)
+		`SELECT COALESCE(`+alias+`.uid, ''), `+expr+`, `+alias+`.deleted_at IS NOT NULL, `+alias+`.source = 'git'
+		   FROM `+table+` `+alias+`
+		  WHERE `+alias+`.name = ?
+		    -- Built in the app, or handed over from it: a Git definition with
+		    -- revisions of its own was the app's (2.6.1 HO-11), and its history
+		    -- is still read here.
+		    AND (`+alias+`.source = 'cronomicon'
+		         OR EXISTS (SELECT 1 FROM definition_revisions dr WHERE dr.kind = ? AND dr.uid = `+alias+`.uid))`, name, kind)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -100,7 +109,7 @@ func (s *Server) composableByName(r *http.Request, kind, name string) (mine []co
 	id, _ := auth.IdentityFrom(r.Context())
 	for rows.Next() {
 		var d composedDef
-		if err := rows.Scan(&d.uid, &d.owner, &d.binned); err != nil {
+		if err := rows.Scan(&d.uid, &d.owner, &d.binned, &d.git); err != nil {
 			return nil, 0, err
 		}
 		all++
@@ -337,6 +346,15 @@ func (s *Server) restoreRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	liveUID := mine[0].uid
+	// A definition handed over to its repository is its file's now (2.6.1
+	// HO-11): its revisions are read, not restored. A return makes it the
+	// app's again, and its revisions restorable.
+	if mine[0].git {
+		httpx.Fail(w, http.StatusConflict, "managed_in_git",
+			"this "+kind+" was handed over to its agency's repository and is managed in Git: its revisions from the app are kept "+
+				"to read, and it is changed in its file")
+		return
+	}
 	// A binned definition must be restored from the recycle bin first: rewriting
 	// its body while it is dead would leave a definition that is simultaneously
 	// current and deleted.
@@ -396,6 +414,18 @@ func (s *Server) restoreRevision(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength != 0 {
 			_ = json.NewDecoder(r.Body).Decode(&rep)
 		}
+		// At home in its agency, as an edit is (compose_home.go; question 283,
+		// the review of DS4). A restore had no home, so a revision's steps by
+		// name were read across agencies: with FIN and TAX each holding `dup`,
+		// a composer of both was refused the restore as a change of agency,
+		// and a global administrator told to repair made FIN's workflow TAX's,
+		// where the same graph sent as an edit stays FIN's.
+		var home string
+		if err := s.db.QueryRowContext(r.Context(), `SELECT COALESCE(owner_agency, '') FROM workflows WHERE uid = ?`, liveUID).Scan(&home); err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		r = withComposeAgency(r, home)
 		s.writeComposedWorkflow(w, r, in, id.Email, false, liveUID, rep)
 	case revKindSchedule:
 		var in scheduleInput

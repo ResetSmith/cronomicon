@@ -30,7 +30,22 @@ export interface EntryBinding {
  * job's (or workflow's) schedule entries — the note speaks for whichever of them
  * carries a binding, since a manual run has no entry of its own.
  */
-export function RunCalendarNote({ entries, at, agency }: { entries: EntryBinding[]; at: string | null; agency?: string }) {
+export function RunCalendarNote({
+  entries,
+  at,
+  agency,
+  freezeSaidElsewhere,
+}: {
+  entries: EntryBinding[];
+  at: string | null;
+  agency?: string;
+  /**
+   * 2.5.9 FO-9: the server's freeze note speaks for "now" (every freeze in
+   * force, the installation's too, with the override): this one then says
+   * nothing of a freeze, and still speaks for a deferred instant.
+   */
+  freezeSaidElsewhere?: boolean;
+}) {
   // `agency` (2.4.1): the definition's agency, whose calendars the entries are
   // judged by (see useAgencyCalendars). The Run dialog passes it (2.4.2,
   // present defect 68: it passed none, and every agency's calendars were asked).
@@ -42,7 +57,7 @@ export function RunCalendarNote({ entries, at, agency }: { entries: EntryBinding
   const day = dayInAppZone(at ?? Date.now());
 
   // The agency's freeze, judged alone: it stops this run, whatever the entries say.
-  const frozen = suppressionFor(day, [], [], days, globals);
+  const frozen = freezeSaidElsewhere ? null : suppressionFor(day, [], [], days, globals);
 
   // One line per entry whose own calendars disagree with this instant; entries
   // that would have fired normally say nothing.
@@ -79,7 +94,9 @@ export function RunCalendarNote({ entries, at, agency }: { entries: EntryBinding
         <div data-testid="run-frozen" style={{ marginTop: notes.length > 0 ? 4 : 0, color: c.warning, fontWeight: 600 }}>
           {at ? "That day" : "Today"} is frozen by {frozen.label ? `${frozen.label} (${frozen.by})` : frozen.by}: a freeze stops
           every start of this agency, a person&rsquo;s Run included, so this run{" "}
-          {at ? "will be skipped at the instant you picked" : "will be refused"}.
+          {at
+            ? "waits at the instant you picked until the freeze ends, and is recorded as missed if that is more than a day later"
+            : "will be refused"}.
         </div>
       ) : (
         <div style={{ marginTop: 4 }}>

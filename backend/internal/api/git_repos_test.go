@@ -61,7 +61,7 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 	h, pool := repoGateServer(t)
 
 	type repo struct {
-		ID, AgencyID, AgencyName, RepoUrl, Pat, WriteBranch, BotName string
+		ID, AgencyID, AgencyName, RepoUrl, Pat, WriteBranch, Kind string
 		PatSet                                                       bool
 		Supplies                                                     map[string]int
 	}
@@ -112,7 +112,7 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 	}
 
 	// Who may not connect FIN's repository.
-	for _, who := range []string{gTaxAdmin, gFinApprover, gFinOperator, gFinViewer, gAllViewer} {
+	for _, who := range []string{gTaxAdmin, gFinOperator, gFinViewer, gAllViewer} {
 		if code, _, _ := put(who, "ag:FIN", conn); code != http.StatusForbidden {
 			t.Errorf("%s connecting FIN's repository = %d, want 403", who, code)
 		}
@@ -151,10 +151,10 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 	if n := rows(); n != 0 {
 		t.Fatalf("a refused connection stored %d rows", n)
 	}
-	// A token that may only read, and a remote that does not answer: refused,
-	// each with its reason, and nothing is stored (§0a, IN-2; Phase I3).
+	// A remote that does not answer: refused, with its reason, and nothing
+	// is stored (§0a, IN-2; Phase I3). (A token that may only read was
+	// refused too until 2.6.0; Cronomicon never pushes now, so it connects.)
 	for _, c := range []struct{ url, code string }{
-		{"http://127.0.0.1:1/fin/read-only.git", "token_cannot_push"},
 		{"http://127.0.0.1:1/fin/unreachable.git", "connection_failed"},
 	} {
 		code, _, body := put(gFinAdmin, "ag:FIN", `{"repoUrl":"`+c.url+`","pat":"glpat-fin-secret-1234","writeBranch":"main"}`)
@@ -172,7 +172,7 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 		t.Fatalf("FIN's administrator connecting FIN's repository = %d %s, want 201", code, body)
 	}
 	if made.AgencyID != "ag:FIN" || made.AgencyName != "FIN" || !strings.HasPrefix(made.ID, "repo-") ||
-		made.RepoUrl != "http://127.0.0.1:1/fin/definitions.git" || made.BotName != "cronomicon-bot" {
+		made.RepoUrl != "http://127.0.0.1:1/fin/definitions.git" || made.Kind != "gitlab" {
 		t.Errorf("the connected repository reads %+v", made)
 	}
 	if !made.PatSet || strings.Contains(body, "glpat-fin-secret") {
@@ -192,7 +192,7 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 	if code, got := get(gRoot, "ag:FIN"); code != http.StatusOK || got.ID != made.ID {
 		t.Errorf("a global administrator reading it = %d %+v", code, got)
 	}
-	for _, who := range []string{gTaxAdmin, gFinApprover, gAllViewer} {
+	for _, who := range []string{gTaxAdmin, gFinOperator, gAllViewer} {
 		if code, _ := get(who, "ag:FIN"); code != http.StatusForbidden {
 			t.Errorf("%s reading FIN's connected repository = %d, want 403", who, code)
 		}
@@ -223,11 +223,12 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 	}
 
 	// An edit is an edit of the same repository (200), and a mask sent back
-	// keeps the token.
+	// keeps the token. botName and botEmail, removed in 2.6.1 (question 293),
+	// are keys a write ignores.
 	edit := `{"repoUrl":"http://127.0.0.1:1/fin/moved.git","pat":"` + made.Pat + `","writeBranch":"release","botName":"Finance Bot","botEmail":"fin@example.com"}`
 	code, edited, body := put(gFinAdmin, "ag:FIN", edit)
 	if code != http.StatusOK || edited.ID != made.ID || edited.RepoUrl != "http://127.0.0.1:1/fin/moved.git" ||
-		edited.WriteBranch != "release" || edited.BotName != "Finance Bot" {
+		edited.WriteBranch != "release" || edited.Kind != "gitlab" || strings.Contains(body, "botName") {
 		t.Fatalf("the edit = %d %s", code, body)
 	}
 	var after string
@@ -245,17 +246,21 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 	if _, got := get(gFinAdmin, "ag:FIN"); got.RepoUrl != "http://127.0.0.1:1/fin/moved.git" {
 		t.Errorf("after a refused edit the URL is %q", got.RepoUrl)
 	}
-	// An edit onto a token that may only read is refused too (IN-2) ...
-	if code, _, body := put(gFinAdmin, "ag:FIN", `{"repoUrl":"http://127.0.0.1:1/fin/read-only.git","pat":"`+made.Pat+`"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "token_cannot_push") {
-		t.Errorf("an edit onto a read-only token = %d %s, want 422 token_cannot_push", code, body)
+	// An edit onto a remote that does not answer is refused too (IN-2) ...
+	if code, _, body := put(gFinAdmin, "ag:FIN", `{"repoUrl":"http://127.0.0.1:1/fin/unreachable.git","pat":"`+made.Pat+`"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "connection_failed") {
+		t.Errorf("an edit onto a remote that does not answer = %d %s, want 422 connection_failed", code, body)
 	}
 	// ... and one that names the same URL, token and branch is not tested
-	// again: a remote that is down does not hold back the bot's name.
+	// again: a remote that is down does not hold back a change of its host's
+	// kind (2.6.1).
 	if _, err := pool.Exec(`UPDATE git_repos SET url = 'http://127.0.0.1:1/fin/unreachable.git' WHERE id = ?`, made.ID); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, body := put(gFinAdmin, "ag:FIN", `{"repoUrl":"http://127.0.0.1:1/fin/unreachable.git","pat":"`+made.Pat+`","writeBranch":"release","botName":"Finance Bot 2"}`); code != http.StatusOK {
-		t.Errorf("an edit of the bot's name while the remote is down = %d %s, want 200", code, body)
+	if code, _, body := put(gFinAdmin, "ag:FIN", `{"repoUrl":"http://127.0.0.1:1/fin/unreachable.git","pat":"`+made.Pat+`","writeBranch":"release","kind":"github"}`); code != http.StatusOK || !strings.Contains(body, `"kind":"github"`) {
+		t.Errorf("an edit of the kind while the remote is down = %d %s, want 200 and github", code, body)
+	}
+	if code, _, body := put(gFinAdmin, "ag:FIN", `{"repoUrl":"http://127.0.0.1:1/fin/unreachable.git","pat":"`+made.Pat+`","writeBranch":"release","kind":"bitbucket"}`); code != http.StatusUnprocessableEntity {
+		t.Errorf("a kind that is neither = %d %s, want 422", code, body)
 	}
 
 	// A global administrator may connect any agency's. Global's they wrote

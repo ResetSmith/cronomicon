@@ -8,7 +8,6 @@ import { Scripts } from "./views/Scripts";
 import { Schedules } from "./views/Schedules";
 import { ScheduleBuilder } from "./views/ScheduleBuilder";
 import { JobComposer } from "./views/JobComposer";
-import { PublishBuilder } from "./views/jobs/PublishBuilder";
 import { Activity } from "./views/Activity";
 import { Dashboard } from "./views/Dashboard";
 import { Workflows } from "./views/Workflows";
@@ -56,7 +55,9 @@ export function App() {
         <Route index element={<Dashboard />} />
         <Route path="jobs" element={<CentralGate holds={["job"]}><Jobs /></CentralGate>} />
         <Route path="compose" element={<CentralGate><JobComposer /></CentralGate>} />
-        <Route path="jobs/publish" element={<CentralGate><PublishBuilder /></CentralGate>} />
+        {/* 2.6.0: Publish is gone (Cronomicon never writes to a repository); a
+            bookmark of its page lands on Jobs. */}
+        <Route path="jobs/publish" element={<Navigate to="/jobs" replace />} />
         <Route path="scripts" element={<CentralGate><Scripts /></CentralGate>} />
         <Route path="schedules" element={<Schedules />} />
         <Route path="schedule-builder" element={<CentralGate><ScheduleBuilder /></CentralGate>} />

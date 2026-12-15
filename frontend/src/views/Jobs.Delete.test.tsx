@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // The expanded-row Delete action. What is worth pinning is the GATE (an operator
@@ -8,23 +8,24 @@ import { MemoryRouter } from "react-router-dom";
 // the DELETE goes to the right id, and the 409 the server uses to protect
 // git-synced rows is translated into a sentence rather than a status code.
 
-// `compose` is the capability under test; `publishSchedule` is a second flag set
-// in the SAME .then() as compose, so the "+ Publish to the repository" button doubles as
-// a positive control that the capability fetch has landed before a test asserts
-// the ABSENCE of Delete.
+// `compose` is the capability under test. A test that asserts the ABSENCE of
+// Delete or + Create first waits for the capability fetch to have landed
+// (capsLanded, below). Until 2.6.0 the "+ Publish to the repository" link, set
+// in the same .then() as compose, was that positive control; the link went
+// with Publish.
 let composeOn = true;
 // GC (v2.2.2) — revision history is a compose ADMINISTRATOR's (see the last block).
 let composeAdminOn = false;
-// 2.5.0 C7.3 — giving a Git job to an agency is a global administrator's.
-let globalAdminOn = false;
 // What DELETE /jobs/{jobId} answers with. 409 is the server's git-source guard.
 let deleteStatus = 200;
 const deletes: { path: string; jobId: unknown }[] = [];
 
+const GIT_JOB = { id: 2, name: "git-job", type: "bash", scope: "Prod", source: "git", status: "success" };
+const GIT_JOB_ROW = { ...GIT_JOB, sourcePath: "jobs/git-job.yaml" };
 const JOBS = {
   items: [
     { id: 1, name: "cronomicon-job", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
-    { id: 2, name: "git-job", type: "bash", scope: "Prod", source: "git", status: "success" },
+    GIT_JOB_ROW,
   ],
   totalItems: 2,
   totalPages: 1,
@@ -40,7 +41,7 @@ const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
 // The agency in use and the person's access (2.5.0 C11): none unless a test
 // sets them, which keeps every older test as it was.
 const { inUse, myAccess } = vi.hoisted(() => ({
-  inUse: { current: null as null | { agency: string; agencyName: string } },
+  inUse: { current: null as null | { agency: string; agencyName: string; nameOf?: (id: string) => string } },
   myAccess: { current: null as unknown },
 }));
 vi.mock("../agency", async (importOriginal) => {
@@ -57,13 +58,16 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     api: {
-      GET: vi.fn(async (path: string) => {
+      GET: vi.fn(async (path: string, opts?: { params?: { path?: { jobId?: number } } }) => {
         if (path === "/jobs") {
           await laterTick();
           return { data: JOBS };
         }
         // JobDetail's own re-fetch: undefined ⇒ it falls back to the list row.
-        if (path === "/jobs/{jobId}") return { data: undefined };
+        // The Git job's detail is the server's shape (DS5): the list row has
+        // no ownerAgency, the detail has it and the file.
+        if (path === "/jobs/{jobId}")
+          return { data: opts?.params?.path?.jobId === 2 ? { ...GIT_JOB, sourcePath: "jobs/git-job.yaml", ownerAgency: "ag-ops" } : undefined };
         if (path === "/runs") return { data: { items: [] } };
         if (path === "/job-reference-bindings/{jobId}") return { data: { bindings: [] } };
         return { data: [] };
@@ -85,18 +89,27 @@ vi.mock("../api/client", async (importOriginal) => {
       manageRoles: false,
       configureApp: false,
       manageEnvVars: false,
-      publishSchedule: true,
-      configureAppGlobal: globalAdminOn,
+      triggerJobs: true,
     })),
   };
 });
 
 import { Jobs } from "./Jobs";
+import { fetchCapabilities } from "../api/client";
+
+// capsLanded waits until the capability fetch has resolved and the component's
+// .then() has run, so that what a test finds absent is absent because the
+// capability is off and not because it is unread.
+const capsLanded = async () => {
+  const calls = vi.mocked(fetchCapabilities).mock.results;
+  await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+  await calls[calls.length - 1].value;
+  await act(async () => {});
+};
 
 beforeEach(() => {
   composeOn = true;
   composeAdminOn = false;
-  globalAdminOn = false;
   deleteStatus = 200;
   deletes.length = 0;
 });
@@ -151,9 +164,8 @@ describe("Jobs — expanded-row Delete", () => {
   it("hides Delete when the compose capability is off", async () => {
     composeOn = false;
     const q = await renderJobs();
-    // Positive control: publishSchedule rides the same capability .then(), so its
-    // button proves the fetch landed and compose was genuinely off.
-    await waitFor(() => expect(q.getByRole("link", { name: /Publish to the repository/ })).toBeTruthy());
+    // Positive control: the fetch has landed and compose was genuinely off.
+    await capsLanded();
     expandRow(q, "cronomicon-job");
     await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
     expect(deleteBtn(q)).toBeNull();
@@ -170,9 +182,8 @@ describe("Jobs — expanded-row Delete", () => {
 
     composeOn = false;
     const off = await renderJobs();
-    // Positive control, as above: Publish to the repository rides the same capability
-    // fetch, so its presence proves compose was genuinely off rather than unread.
-    await waitFor(() => expect(off.getByRole("link", { name: /Publish to the repository/ })).toBeTruthy());
+    // Positive control, as above: compose was genuinely off rather than unread.
+    await capsLanded();
     expect(off.queryByRole("link", { name: "+ Create" })).toBeNull();
   });
 
@@ -186,7 +197,7 @@ describe("Jobs — expanded-row Delete", () => {
     };
     inUse.current = { agency: "ag-tax", agencyName: "Tax" };
     const tax = await renderJobs();
-    await waitFor(() => expect(tax.getByRole("link", { name: /Publish to the repository/ })).toBeTruthy());
+    await capsLanded();
     expect(tax.queryByRole("link", { name: "+ Create" })).toBeNull();
     expandRow(tax, "cronomicon-job");
     await waitFor(() => expect(tax.getByText("Run on")).toBeTruthy());
@@ -219,7 +230,7 @@ describe("Jobs — expanded-row Delete", () => {
     myAccess.current = undefined;
     inUse.current = { agency: "ag-fin", agencyName: "Finance" };
     const q = await renderJobs();
-    await waitFor(() => expect(q.getByRole("link", { name: /Publish to the repository/ })).toBeTruthy());
+    await capsLanded();
     expect(q.queryByRole("link", { name: "+ Create" })).toBeNull();
   });
 
@@ -263,7 +274,7 @@ describe("Jobs — expanded-row Delete", () => {
     fireEvent.click(q.getByRole("button", { name: "Delete Job" }));
 
     await waitFor(() =>
-      expect(q.getByText(/Only cronomicon-source jobs can be deleted in-app\./)).toBeTruthy(),
+      expect(q.getByText(/Only a job built in the app is deleted here: one managed in Git is deleted from its repository\./)).toBeTruthy(),
     );
     // The server's raw message must not be what the operator reads instead.
     expect(q.queryByText(/job is git-managed/)).toBeNull();
@@ -293,26 +304,47 @@ describe("Jobs — row History for a composer (SO-2)", () => {
   });
 });
 
-// 2.5.0 C7.3 (IN-12, question 98): "Give to an agency…" on a Git job, for a
-// global administrator only; a job built in the app is not a file to commit.
-describe("Jobs — give a Git job to an agency (C7.3)", () => {
-  const give = (q: ReturnType<typeof within>) => q.queryByRole("button", { name: "Give to an agency…" });
+// 2.6.0 (question 278): "Download files" on a job, for anyone who sees the
+// row: a download is a read. It replaced "Give to an agency…", which was a
+// global administrator's. Since 2.6.1 (HO-7) a job built in the app has files
+// too (the server writes them), so the button is on every job.
+describe("Jobs — download a job's files", () => {
+  const download = (q: ReturnType<typeof within>) => q.queryByRole("button", { name: "Download files" });
 
-  it("offers it on a Git job to a global administrator, and not on a job built in the app", async () => {
-    globalAdminOn = true;
+  it("offers it on a Git job and on a job built in the app, to someone who may do nothing else", async () => {
+    composeOn = false;
     const q = await renderJobs();
+    await capsLanded();
     expandRow(q, "git-job");
-    await waitFor(() => expect(give(q)).toBeTruthy());
+    await waitFor(() => expect(download(q)).toBeTruthy());
+    expect(q.queryByRole("button", { name: "Give to an agency…" })).toBeNull();
     expandRow(q, "git-job");
     expandRow(q, "cronomicon-job");
-    await waitFor(() => expect(q.getByRole("button", { name: "History" })).toBeTruthy());
-    expect(give(q)).toBeNull();
+    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    expect(download(q)).toBeTruthy();
   });
 
-  it("does not offer it to anyone else", async () => {
+  // 2.6.0 DS5: the panel says where a Git-owned job is changed, once the
+  // detail (which alone carries its agency) is read; a job built in the app
+  // says nothing of the kind.
+  it("says a Git job is managed in Git, naming its file and its agency's repository", async () => {
+    inUse.current = { agency: "ag-ops", agencyName: "Operations", nameOf: (id) => (id === "ag-ops" ? "Operations" : id) };
     const q = await renderJobs();
+    await capsLanded();
     expandRow(q, "git-job");
-    await new Promise((r) => setTimeout(r, 20));
-    expect(give(q)).toBeNull();
+    const note = await waitFor(() => q.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
+    expect(note.textContent).toBe(
+      "This job is managed in Git: read-only here. Change jobs/git-job.yaml in Operations's repository; the next sync brings the change in.",
+    );
+    expandRow(q, "git-job");
+    expandRow(q, "cronomicon-job");
+    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    expect(q.queryAllByRole("note").filter((n) => /managed in Git/.test(n.textContent ?? ""))).toHaveLength(0);
+  });
+
+  it("offers no Publish link any more", async () => {
+    const q = await renderJobs();
+    await capsLanded();
+    expect(q.queryByRole("link", { name: /Publish to the repository/ })).toBeNull();
   });
 });

@@ -42,6 +42,14 @@ var (
 	// ErrIssued is matched by every refusal of what an issuer returned
 	// (SC-6): the certificate is discarded and the run fails.
 	ErrIssued = errors.New("the issuer returned a certificate wider than was asked")
+	// The three refusals of a certificate's validity window, each matched
+	// beside ErrIssued. A store's clock out of step with Cronomicon's is
+	// what makes them (the store sets the window from its own clock), so the
+	// caller can say so (found by real runs on the RHEL 8 VM, 2026-12-15,
+	// where a run's log read as a role's policy).
+	ErrEndsAfterAsked = errors.New("it is valid until after the end asked")
+	ErrStartsTooEarly = fmt.Errorf("it is valid from more than %s ago", StartTolerance)
+	ErrStartsLater    = errors.New("it is not valid yet")
 	// ErrIssuerUnusable is matched by a signature that failed because the
 	// issuer cannot sign at all (its CA cannot be opened, its store refused).
 	ErrIssuerUnusable = errors.New("the agency's SSH certificate issuer cannot sign")
@@ -62,6 +70,13 @@ const (
 	MinRSABits         = 3072            // SC-4, SC-6
 	DefaultMaxValidity = time.Hour       // question 238
 )
+
+// StartAheadTolerance is how far after the server's clock a certificate's
+// start may be: the store's whole seconds against the server's (found on
+// review, 2026-12-14). A store whose clock is ahead by more than its role's
+// not_before_duration stamps a start still to come, which a host on the right
+// time refuses, so such a certificate is of no use to the run that asked.
+const StartAheadTolerance = time.Second
 
 var askableExtensions = []string{ExtPermitPTY}
 var askableCriticalOptions = []string{OptSourceAddress}

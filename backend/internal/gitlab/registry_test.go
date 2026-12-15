@@ -222,7 +222,8 @@ func TestRegistry_ARepositoryConnectedWhileRunningGetsItsFirstSync(t *testing.T)
 }
 
 // One operation at a time, across every repository (GR-11): while one
-// repository's sync is working, another repository's sync and a publish wait.
+// repository's sync is working, another repository's sync waits. (A publish
+// waited on the same queue until 2.6.0 removed it.)
 //
 // Until 2.4.0 nothing held this even for the one repository: a scope resync
 // did not look at the flag a webhook's sync set, and a publish held a mutex
@@ -267,21 +268,14 @@ func TestRegistry_OneOperationAtATime(t *testing.T) {
 
 	bDone := make(chan SyncResult, 1)
 	go func() { bDone <- b.SyncBlocking(ctx, "manual") }()
-	pubDone := make(chan error, 1)
-	go func() {
-		_, err := a.Publish(ctx, PublishRequest{FilePath: "jobs/new.yaml", Content: jobYAML("new")}, "not-the-head", "t@example.com")
-		pubDone <- err
-	}()
 	select {
 	case r := <-bDone:
 		t.Fatalf("the other repository's sync ran while the first's was working: %+v", r)
-	case err := <-pubDone:
-		t.Fatalf("a publish ran while a sync was working in the clone: %v", err)
 	case <-time.After(300 * time.Millisecond):
-		// Both are waiting their turn.
+		// It is waiting its turn.
 	}
 	release()
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 2; i++ {
 		select {
 		case r := <-aDone:
 			if r.Status == "failed" {
@@ -293,12 +287,6 @@ func TestRegistry_OneOperationAtATime(t *testing.T) {
 				t.Errorf("the other repository's sync, once it had its turn: %s", r.ErrorMessage)
 			}
 			bDone = nil
-		case err := <-pubDone:
-			// It had its turn and was refused on its precondition, as intended.
-			if _, ok := err.(*PreconditionError); !ok {
-				t.Errorf("the publish, once it had its turn: %v, want the If-Match refusal", err)
-			}
-			pubDone = nil
 		case <-time.After(20 * time.Second):
 			t.Fatal("the queued operations did not finish after the first was released")
 		}

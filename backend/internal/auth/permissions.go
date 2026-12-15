@@ -29,7 +29,7 @@ import (
 // wire contract: they are what GET /roles emits and what the OpenAPI Role schema
 // pins, so renaming a field is a contract change.
 //
-// SEVEN permissions since AF-2 (six before it). viewDashboard and editSchedules were deleted in
+// EIGHT permissions since 2.5.9 (FO-10: manageFreezes), seven since AF-2, six before it. viewDashboard and editSchedules were deleted in
 // v0.56.1 (RB-Q9/RB-Q13): neither had a predicate anywhere, and neither could get
 // one. viewDashboard gates nothing a session does not already reach, and the only
 // schedule-authoring surface is admin-gated by requireCompose — which RB-30's
@@ -37,16 +37,20 @@ import (
 // would be decorative by construction. A permission that cannot be enforced must
 // not be displayed as if it were; that is the disease this plan treats.
 //
-// All six are enforced. triggerJobs and killJobs were checked nowhere until RB-2
+// All are enforced. triggerJobs and killJobs were checked nowhere until RB-2
 // (FR-M1) wired them at every execution route in v0.56.4; RF-6 closed the two it
 // missed in v0.56.7.
 type Permissions struct {
-	TriggerJobs     bool `json:"triggerJobs"`
-	KillJobs        bool `json:"killJobs"`
-	ManageEnvVars   bool `json:"manageEnvVars"`
-	PublishSchedule bool `json:"publishSchedule"`
-	ConfigureApp    bool `json:"configureApp"`
-	ManageRoles     bool `json:"manageRoles"`
+	TriggerJobs   bool `json:"triggerJobs"`
+	KillJobs      bool `json:"killJobs"`
+	ManageEnvVars bool `json:"manageEnvVars"`
+	ConfigureApp  bool `json:"configureApp"`
+	ManageRoles   bool `json:"manageRoles"`
+	// (publishSchedule, "publish definitions to a repository", was a
+	// permission from 800 to 2.5.9. Cronomicon never pushes to a repository
+	// since 2.6.0, questions 277 and 281, and migration 1900 dropped it. A
+	// role PUT that still sends the key has it ignored: the decode is not
+	// strict, and there is nothing left for it to grant.)
 	// Compose (AF-2) — authoring cronomicon-source JOBS and WORKFLOWS. Grantable and
 	// AGENCY-BOUND: holding it means you may author within the scopes your grant
 	// reaches, never everywhere. The four other surfaces the old admin-only gate
@@ -55,6 +59,15 @@ type Permissions struct {
 	// requireComposeAdmin. An All-scoped (unscoped) job is also admin-only, which
 	// is what keeps RB-30's unscoped-scheduling bypass unreachable.
 	Compose bool `json:"compose"`
+	// ManageFreezes (2.5.9 FO-2, FO-11) — setting, scheduling and lifting
+	// freezes (an agency's freeze calendars, the administration's catalogue
+	// freezes, the installation freeze) and starting one run through a freeze
+	// in force. The permission that sets a freeze is the one that walks through
+	// it. Agency-bound like the others; the installation freeze is a grant's
+	// that reaches every agency. Migration 1870 gives it to the built-in admin
+	// role only; builtinRoles leaves it out, as it leaves compose out (the
+	// fallback before RefreshRoles predates both).
+	ManageFreezes bool `json:"manageFreezes"`
 }
 
 // Permission names, as they appear in JSON, in requirePerm's audit rows, and as
@@ -62,20 +75,21 @@ type Permissions struct {
 // call from silently evaluating to "permission nobody has" — Has reports false for
 // an unknown name, which fails closed but fails silently.
 const (
-	PermTriggerJobs     = "triggerJobs"
-	PermKillJobs        = "killJobs"
-	PermManageEnvVars   = "manageEnvVars"
-	PermPublishSchedule = "publishSchedule"
-	PermConfigureApp    = "configureApp"
-	PermManageRoles     = "manageRoles"
-	PermCompose         = "compose"
+	PermTriggerJobs   = "triggerJobs"
+	PermKillJobs      = "killJobs"
+	PermManageEnvVars = "manageEnvVars"
+	PermConfigureApp  = "configureApp"
+	PermManageRoles   = "manageRoles"
+	PermCompose       = "compose"
+	PermManageFreezes = "manageFreezes"
 )
 
 // PermissionNames is every permission, in wire order. Exported so the roles UI and
 // the CRUD validator enumerate the same list the struct declares.
 var PermissionNames = []string{
 	PermTriggerJobs, PermKillJobs, PermManageEnvVars,
-	PermPublishSchedule, PermConfigureApp, PermManageRoles, PermCompose,
+	PermConfigureApp, PermManageRoles, PermCompose,
+	PermManageFreezes,
 }
 
 // Has reports whether the set carries the named permission. An unrecognized name
@@ -88,14 +102,14 @@ func (p Permissions) Has(perm string) bool {
 		return p.KillJobs
 	case PermManageEnvVars:
 		return p.ManageEnvVars
-	case PermPublishSchedule:
-		return p.PublishSchedule
 	case PermConfigureApp:
 		return p.ConfigureApp
 	case PermManageRoles:
 		return p.ManageRoles
 	case PermCompose:
 		return p.Compose
+	case PermManageFreezes:
+		return p.ManageFreezes
 	}
 	return false
 }
@@ -110,14 +124,14 @@ func (p Permissions) With(perm string, v bool) Permissions {
 		p.KillJobs = v
 	case PermManageEnvVars:
 		p.ManageEnvVars = v
-	case PermPublishSchedule:
-		p.PublishSchedule = v
 	case PermConfigureApp:
 		p.ConfigureApp = v
 	case PermManageRoles:
 		p.ManageRoles = v
 	case PermCompose:
 		p.Compose = v
+	case PermManageFreezes:
+		p.ManageFreezes = v
 	}
 	return p
 }
@@ -127,13 +141,13 @@ func (p Permissions) With(perm string, v bool) Permissions {
 // permission field means updating one function, not three.
 func (p Permissions) Or(q Permissions) Permissions {
 	return Permissions{
-		TriggerJobs:     p.TriggerJobs || q.TriggerJobs,
-		KillJobs:        p.KillJobs || q.KillJobs,
-		ManageEnvVars:   p.ManageEnvVars || q.ManageEnvVars,
-		PublishSchedule: p.PublishSchedule || q.PublishSchedule,
-		ConfigureApp:    p.ConfigureApp || q.ConfigureApp,
-		ManageRoles:     p.ManageRoles || q.ManageRoles,
-		Compose:         p.Compose || q.Compose,
+		TriggerJobs:   p.TriggerJobs || q.TriggerJobs,
+		KillJobs:      p.KillJobs || q.KillJobs,
+		ManageEnvVars: p.ManageEnvVars || q.ManageEnvVars,
+		ConfigureApp:  p.ConfigureApp || q.ConfigureApp,
+		ManageRoles:   p.ManageRoles || q.ManageRoles,
+		Compose:       p.Compose || q.Compose,
+		ManageFreezes: p.ManageFreezes || q.ManageFreezes,
 	}
 }
 
@@ -157,10 +171,11 @@ func CanonRole(role string) string { return strings.ToLower(strings.TrimSpace(ro
 // the cache's contents before Refresh runs — so a process that cannot read the
 // table still authorizes exactly as v0.56.0 did.
 //
-// Ranks mirror the old auth.rolePrecedence (admin 3, operator 2, viewer 1) with
-// approver seeded DELIBERATELY at 2. approver was absent from that map and so
-// ranked 0, which rendered a blank role in the Honest View for an approver-only
-// user; reproducing the omission in the seed would carry a bug forward into data.
+// Ranks mirror the old auth.rolePrecedence (admin 3, operator 2, viewer 1).
+// The fourth built-in role, approver (operator plus publishSchedule), went
+// with the permission in 2.6.0: migration 1900 removes it, or keeps it as an
+// ordinary role where an administrator had edited it (question 281), and an
+// ordinary role is read from the table, not from here.
 //
 // viewer holds NO permissions. That is correct, not an oversight: its only entry
 // was viewDashboard, which v0.56.1 deletes. A viewer's access is visibility —
@@ -171,12 +186,7 @@ func builtinRoles() []Role {
 			Description: "Full control, including roles and application configuration.",
 			Permissions: Permissions{
 				TriggerJobs: true, KillJobs: true, ManageEnvVars: true,
-				PublishSchedule: true, ConfigureApp: true, ManageRoles: true,
-			}},
-		{Name: "approver", Builtin: true, Rank: 2,
-			Description: "Runs jobs and publishes definitions to GitLab.",
-			Permissions: Permissions{
-				TriggerJobs: true, KillJobs: true, PublishSchedule: true,
+				ConfigureApp: true, ManageRoles: true,
 			}},
 		{Name: "operator", Builtin: true, Rank: 2,
 			Description: "Runs and stops jobs within the scopes granted to the role.",
@@ -214,7 +224,7 @@ func RefreshRoles(ctx context.Context, database *sql.DB) error {
 	rows, err := database.QueryContext(ctx, `
 		SELECT name, COALESCE(description,''), builtin, rank,
 		       trigger_jobs, kill_jobs, manage_env_vars,
-		       publish_schedule, configure_app, manage_roles, compose
+		       configure_app, manage_roles, compose, manage_freezes
 		FROM roles`)
 	if err != nil {
 		return err
@@ -227,8 +237,8 @@ func RefreshRoles(ctx context.Context, database *sql.DB) error {
 		var builtin int
 		if err := rows.Scan(&r.Name, &r.Description, &builtin, &r.Rank,
 			&r.Permissions.TriggerJobs, &r.Permissions.KillJobs, &r.Permissions.ManageEnvVars,
-			&r.Permissions.PublishSchedule, &r.Permissions.ConfigureApp, &r.Permissions.ManageRoles,
-			&r.Permissions.Compose); err != nil {
+			&r.Permissions.ConfigureApp, &r.Permissions.ManageRoles,
+			&r.Permissions.Compose, &r.Permissions.ManageFreezes); err != nil {
 			return err
 		}
 		r.Builtin = builtin != 0

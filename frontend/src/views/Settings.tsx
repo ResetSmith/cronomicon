@@ -47,6 +47,10 @@ import { CentralGate } from "../components/CentralRunsNothing";
 // neither is duplicated here.)
 const SECTIONS = [
   { group: "Installation", key: "general", label: "General", requires: "configureAppGlobal", global: "configureAppGlobal" },
+  // 2.5.9 FO-11 (question 269): the installation freeze is Manage freezes's on
+  // every agency, a section of its own; a global administrator without it
+  // reads it, read-only with the reason (`alsoFor`).
+  { group: "Installation", key: "freezes", label: "Freezes", requires: "manageFreezesGlobal", alsoFor: "configureAppGlobal", global: "manageFreezesGlobal" },
   { group: "Installation", key: "notifications", label: "Notifications", requires: "configureAppGlobal", global: "configureAppGlobal" },
   { group: "Installation", key: "vault", label: "Installation secret store", requires: "configureAppGlobal", global: "configureAppGlobal" },
   { group: "Installation", key: "observability", label: "Observability", requires: "configureAppGlobal", global: "configureAppGlobal" },
@@ -90,7 +94,7 @@ const SECTIONS = [
 ] as const;
 
 type SectionKey = (typeof SECTIONS)[number]["key"];
-type CapKey = (typeof SECTIONS)[number]["requires"];
+type CapKey = (typeof SECTIONS)[number]["requires"] | "configureAppGlobal";
 type GlobalKey = (typeof SECTIONS)[number]["global"];
 
 export function Settings() {
@@ -106,7 +110,9 @@ export function Settings() {
     return <InlineLoading style={{ padding: 16 }} />;
   }
 
-  const visible = SECTIONS.filter((s) => caps[s.requires as CapKey] && !("unless" in s && caps[s.unless]));
+  const visible = SECTIONS.filter(
+    (s) => (caps[s.requires as CapKey] || ("alsoFor" in s && caps[s.alsoFor])) && !("unless" in s && caps[s.unless]),
+  );
   if (visible.length === 0) {
     return (
       <div style={{ padding: 24, color: c.textSec, fontSize: c.fontBody }}>
@@ -194,18 +200,23 @@ export function Settings() {
           {section === "general" && (
             <>
               <GeneralSection canWrite={isGlobal} />
-              {/* 2.5.1 (the owner): at the bottom of General, apart from the settings above it. */}
-              <InstallationFreezeCard canWrite={isGlobal} />
+              {/* 2.5.9 (question 269): the freeze has a section of its own. */}
+              <div style={{ marginTop: 16, fontSize: c.fontSm, color: c.textSec }}>
+                The installation freeze is set, scheduled and lifted under{" "}
+                <a href="?tab=freezes" style={{ color: c.primary }} onClick={(e) => { e.preventDefault(); setSection("freezes"); }}>Settings → Freezes</a>, by
+                whoever holds Manage freezes on every agency.
+              </div>
             </>
           )}
+          {section === "freezes" && <InstallationFreezeCard canWrite={isGlobal} />}
           {section === "notifications" && <NotificationsSection canWrite={isGlobal} />}
           {section === "repositories" && <RepositoriesSection isGlobal={isGlobal} />}
           {section === "vault" && <VaultSection canWrite={isGlobal} />}
           {section === "observability" && <ObservabilitySection canWrite={isGlobal} />}
-          {/* 2.5.3 CA-12: Central holds no host record or bastion; while it still
-              holds some from before, they are listed for their way out. */}
+          {/* 2.5.3 CA-12: Central holds no host record; while it still holds
+              some from before, they are listed for their way out. */}
           {section === "targets" && (
-            <CentralGate holds={["host", "bastion"]}>
+            <CentralGate holds={["host"]}>
               <SshTargetsSection canWrite={isGlobal} />
             </CentralGate>
           )}

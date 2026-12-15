@@ -1192,3 +1192,22 @@ func TestLocalCommandNoAnsibleOptions(t *testing.T) {
 		t.Errorf("plain ansible argv changed: %v", argv)
 	}
 }
+
+// 2.6.0 DS1 and the owner (question 280; 2026-12-11): Cronomicon has no
+// bastions, but a jump an administrator writes into the runner's OWN local
+// inventory keeps working, unsupported and undocumented. The host keeps its
+// "via" (dial hops through it), and is not refused.
+func TestALocalInventoryJumpIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inv.json")
+	if err := os.WriteFile(path, []byte(`{"prod": [ {"name":"h1","address":"10.0.0.1","via":"jump.example:22"} ]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := loadLocalInventory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := resolveLocalScope(inv, "prod")
+	if err != nil || len(hosts) != 1 || hosts[0].Via != "jump.example:22" || hosts[0].ResolveErr != "" {
+		t.Fatalf("hosts %+v, %v; want h1 kept with its jump", hosts, err)
+	}
+}

@@ -93,7 +93,7 @@ export function Chip(props: { label: string; on: boolean; onClick: () => void })
   );
 }
 
-// ── Status badge (SSH host/bastion verification) ──
+// ── Status badge (SSH host verification) ──
 // Colors are resolved at render time (not module load) because theme tokens
 // (`c`) mutate in place on toggle — see the inline-styles note above.
 const STATUS_LABELS: Record<string, string> = {

@@ -5,7 +5,9 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../components/ui";
-import { SETUP_ACTION_WORDS, type SetupAction } from "./setupWords";
+import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
+import { FreezeNote } from "../freezes/FreezeNote";
+import type { FreezeInForceView } from "../freezes/freezeWords";
 
 // A scope's SSH certificates (2.5.8 SC6b; SC-8, SC-19 to SC-21): how its
 // hosts are reached, its readiness table with the setup runs' readings and
@@ -22,6 +24,8 @@ type Scope = {
   sshAuth?: "key" | "certificate";
   agencies?: { id: string; name: string }[];
   boundRunners?: { runnerId: string }[];
+  /** On a certificate scope, the logins a runner's grant covers there (SC6d). */
+  certLogins?: string[];
 };
 type Runner = components["schemas"]["Runner"];
 type CAState = components["schemas"]["AgencySSHCAState"];
@@ -53,6 +57,18 @@ type Readiness = {
   hosts: HostRow[];
   breakGlass?: BreakGlass;
   retiredKeys?: RetiredKey[];
+  /** The setup run holding the scope's one setup slot, waiting or running (2.5.9 FOa). */
+  activeSetupRun?: ActiveSetupRun;
+};
+type ActiveSetupRun = {
+  traceId: string;
+  action: string;
+  status: string;
+  triggeredBy?: string;
+  createdAt?: string;
+  startedAt?: string;
+  runnerName?: string;
+  queuedReason?: string;
 };
 type Action = SetupAction;
 
@@ -61,7 +77,6 @@ export const READINESS_WORDS: Record<string, string> = {
   ready: "Ready",
   does_not_trust: "Does not trust the CA yet",
   host_key_untrusted: "The runner does not trust its host key",
-  behind_bastion: "Behind a bastion: stays on keys (bastions go in 2.6.0)",
   unreachable: "Unreachable",
   fips_ed25519: "In FIPS mode: not ready for an ed25519 CA",
   not_tested: "Not tested yet",
@@ -91,6 +106,10 @@ const REMOVE_WIPED_NEW_HELP =
   "is removed, and the active CA's is written. It is a Prepare new hosts run, so it logs in with a key that is still on the hosts " +
   "(one Retire has not removed); the scope stays on certificates, and the hosts are tested with the new CA after it.";
 
+/** A certificate setup run with no login a runner's grant covers on the scope. */
+const NO_GRANTED_LOGIN =
+  "No runner holds a certificate grant on this scope: give an agent of the agency a grant for the login on Runners, then start the run.";
+
 /** Where a note on a host says something an administrator must act on. */
 function noteWords(n: Note): { text: string; warn: boolean } {
   if (n.subject === "revoked_keys_binary") {
@@ -106,6 +125,12 @@ function noteWords(n: Note): { text: string; warn: boolean } {
   if (n.subject === "fips_ed25519_skipped") return { text: `FIPS mode: the ed25519 CA ${n.detail ?? ""} was not written`, warn: false };
   if (n.subject === "sshd_options_set") return { text: `sshd options set: ${n.detail ?? ""}`, warn: false };
   if (n.subject === "ca_lines") return { text: `The agency's CA lines on the host: ${(n.detail ?? "").split(",").filter(Boolean).length}`, warn: false };
+  if (n.subject === "setup_unreported") {
+    return {
+      text: `A setup run (${n.detail ?? "run"}) was given this host and ended before it reported for it (stopped, or its runner lost), so the host's files may have changed and these readings may be out of date: run Test the hosts, or the setup again.`,
+      warn: true,
+    };
+  }
   if (n.subject.startsWith("principals:")) {
     const who = n.subject.slice("principals:".length);
     return { text: `Principals file for ${who}: ${n.detail ?? n.state}`, warn: n.state !== "added" && n.state !== "present" };
@@ -224,6 +249,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
   const [testing, setTesting] = useState(false);
   const [switching, setSwitching] = useState<"certificate" | "key" | null>(null);
   const [notice, setNotice] = useState<ReactNode>(null);
+  const [stopping, setStopping] = useState<ActiveSetupRun | null>(null);
   const reload = () => setBump((b) => b + 1);
 
   const issuers = Array.isArray(ca.data?.issuers) ? ca.data.issuers : [];
@@ -270,7 +296,14 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
       ? ["prepare", "prepare_new", ...(hasNext ? (["publish_next"] as Action[]) : []), "break_glass", "retire"]
       : ["prepare", ...(hasNext ? (["publish_next"] as Action[]) : []), "break_glass"];
   const certificatesOff = !!act?.certificatesOff;
+  // One setup run at a time per scope (setup_run_busy): while one waits or
+  // runs, the others and the switch are held, and it can be stopped here.
+  const activeRun = act?.activeSetupRun;
+  const busyWhy = activeRun
+    ? `A setup run (${setupActionWords(activeRun.action)}) is ${activeRun.status === "running" ? "running" : "waiting"} on this scope: stop it, or let it finish`
+    : "";
   const actionWhy = (a: Action): string => {
+    if (busyWhy) return busyWhy;
     if (noAgent) return noAgent;
     // A run that logs in with a certificate is refused while certificates are
     // off (every action of a certificate scope but Prepare new hosts).
@@ -305,6 +338,23 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
           SSH certificates are turned off for this installation (Settings → General): the setup runs that log in with a certificate cannot
           be started, and turning them off cancelled any that were waiting. Prepare new hosts logs in with a key and is not stopped.
         </Para>
+      )}
+
+      {activeRun && (
+        <div role="note" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Para tone="warning">
+            {setupActionWords(activeRun.action)} is {activeRun.status === "running" ? `running${activeRun.runnerName ? ` on ${activeRun.runnerName}` : ""}` : "waiting for a runner"}
+            {activeRun.triggeredBy ? `, started by ${activeRun.triggeredBy}` : ""}. It holds the scope's one setup run: no other setup run,
+            and no switch between keys and certificates, starts until it ends.
+            {activeRun.status === "queued" && activeRun.queuedReason ? ` Waiting: ${activeRun.queuedReason}` : ""}{" "}
+            <Link to={`/history?trace=${encodeURIComponent(activeRun.traceId)}`}>Open the run in History</Link>
+          </Para>
+          <div>
+            <Btn small dangerQuiet onClick={() => setStopping(activeRun)}>
+              Stop this setup run…
+            </Btn>
+          </div>
+        </div>
       )}
 
       {offerRemoveWiped && (
@@ -405,14 +455,20 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
                 : "The switch to certificates is offered once every host's latest test shows it ready for the active CA."}
             </Para>
             <div style={{ marginTop: 6 }}>
-              <Btn small primary onClick={() => setSwitching("certificate")} disabled={!activeAllReady || !hasActive} title={!activeAllReady ? "Every host must be ready for the active CA first" : undefined}>
+              <Btn
+                small
+                primary
+                onClick={() => setSwitching("certificate")}
+                disabled={!activeAllReady || !hasActive || !!busyWhy}
+                title={busyWhy || (!activeAllReady ? "Every host must be ready for the active CA first" : undefined)}
+              >
                 Switch to certificates
               </Btn>
             </div>
           </>
         ) : (
           <div style={{ marginTop: 6 }}>
-            <Btn small dangerQuiet onClick={() => setSwitching("key")}>
+            <Btn small dangerQuiet onClick={() => setSwitching("key")} disabled={!!busyWhy} title={busyWhy || undefined}>
               Switch back to keys
             </Btn>
           </div>
@@ -426,13 +482,28 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
           {(Array.isArray(r.retiredKeys) ? r.retiredKeys : []).map((k) => (
             <div key={k.fingerprint} style={{ fontSize: c.fontSm, color: c.textSec }}>
               {k.credentialLabel || "(a key)"} · <Mono>{k.fingerprint}</Mono> · retired by {k.retiredBy} ·{" "}
-              {k.revoked ? "revoked: closed to every runner" : "kept: still used elsewhere, or reopened since"}
+              {k.revoked
+                ? "revoked: closed to every runner"
+                : "kept: still used elsewhere, shared with an agency whose keys the person who retired it does not administer, or reopened since"}
             </div>
           ))}
         </div>
       )}
 
       {notice && <div role="status">{notice}</div>}
+
+      {stopping && (
+        <StopSetupRunDialog
+          scopeId={scopeId}
+          run={stopping}
+          onClose={() => setStopping(null)}
+          onStopped={(text) => {
+            setStopping(null);
+            setNotice(text);
+            reload();
+          }}
+        />
+      )}
 
       {action && (
         <SetupRunDialog
@@ -613,6 +684,7 @@ function SetupRunDialog({
   // A key scope, and Prepare new hosts, connect with a key; a certificate
   // scope with a certificate for the login (question 254).
   const keyed = mode === "key" || action === "prepare_new";
+  const granted = Array.isArray(scope.certLogins) ? scope.certLogins : [];
   const keys = useGet<SshKey[]>(() => api.GET("/ssh/credentials"), []);
   // A key's owner is its agency's NAME (RA-15), not its id (the review of SC6, finding 2).
   const ownerName = scope.agencies?.[0]?.name ?? "";
@@ -636,6 +708,11 @@ function SetupRunDialog({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [errItems, setErrItems] = useState<string[]>([]);
+  // 2.5.9 FO-4, FO-9 (question 264): the freezes a refusal names, whether the
+  // reader may start the run through them, and the reason held for it.
+  const [freezes, setFreezes] = useState<FreezeInForceView[]>([]);
+  const [freezesOverridable, setFreezesOverridable] = useState(false);
+  const [overrideReason, setOverrideReason] = useState<string | null>(null);
 
   const extra = logins
     .split(/[\s,]+/)
@@ -662,12 +739,21 @@ function SetupRunDialog({
         becomeSecret: become === "secret" ? becomeSecret.trim() : undefined,
         principalsFiles: action !== "retire" && principalsFiles ? true : undefined,
         retireKeys: action === "retire" ? retire : undefined,
+        freezeOverride: overrideReason !== null ? { reason: overrideReason } : undefined,
       },
     });
     setBusy(false);
     if (error) {
       setErr(errMsg(error));
       setErrItems(errParts(error).items);
+      // The refusal decides: its freezes replace any shown, and a held reason
+      // is dropped, to be confirmed again against them.
+      const fz = (error as { freezes?: FreezeInForceView[]; overridable?: boolean }).freezes;
+      if (fz) {
+        setFreezes(fz);
+        setFreezesOverridable(!!(error as { overridable?: boolean }).overridable);
+        setOverrideReason(null);
+      }
       return;
     }
     const skipped = data?.skipped ?? [];
@@ -702,10 +788,40 @@ function SetupRunDialog({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <Para>{removeWiped ? (action === "prepare_new" ? REMOVE_WIPED_NEW_HELP : REMOVE_WIPED_HELP) : ACTION_HELP[action]}</Para>
+        <FreezeNote
+          freezes={freezes}
+          offerOverride={freezesOverridable}
+          overrideReason={overrideReason}
+          onOverride={setOverrideReason}
+          onDropOverride={() => setOverrideReason(null)}
+          what="this setup run"
+        />
         <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
           Log in as
-          <input aria-label="Log in as" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="deploy" style={{ ...inputStyle(), width: 200 }} />
+          {keyed ? (
+            <input aria-label="Log in as" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="deploy" style={{ ...inputStyle(), width: 200 }} />
+          ) : (
+            // A certificate's login is one a runner's grant covers on this
+            // scope (the review of 2.5.8, item 6): offered, not typed, as the
+            // Run dialog offers connect-as.
+            <select
+              aria-label="Log in as"
+              value={login}
+              onChange={(e) => setLogin(e.target.value)}
+              disabled={granted.length === 0}
+              title={granted.length === 0 ? NO_GRANTED_LOGIN : undefined}
+              style={{ ...inputStyle(), width: 200 }}
+            >
+              <option value="">Choose a login…</option>
+              {granted.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          )}
         </label>
+        {!keyed && granted.length === 0 && <Para tone="warning">{NO_GRANTED_LOGIN}</Para>}
         <Para tone="muted">
           {keyed
             ? "The run logs in with the key below: the hosts do not trust a certificate for it yet."
@@ -800,8 +916,8 @@ function SetupRunDialog({
               <span>
                 Retired as far as the files show: Retire reads back every file sshd reads for each login, but not keys from an
                 AuthorizedKeysCommand, a Match block for other addresses, or configuration management that puts a line back.
-                Try each retired key once from outside Cronomicon and expect it refused. A key no other scope's job, host record
-                or bastion uses is revoked for every runner.
+                Try each retired key once from outside Cronomicon and expect it refused. A key no other scope's job or host record
+                uses is revoked for every runner.
               </span>
             </label>
           </>
@@ -890,6 +1006,59 @@ function SwitchDialog({
         onCancel={onClose}
       />
     </>
+  );
+}
+
+/** Stops the scope's waiting or running setup run (2.5.9 FOa): a setup run has no job, so the job's Stop never reached it. */
+function StopSetupRunDialog({
+  scopeId,
+  run,
+  onClose,
+  onStopped,
+}: {
+  scopeId: string;
+  run: ActiveSetupRun;
+  onClose: () => void;
+  onStopped: (text: ReactNode) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const running = run.status === "running";
+  async function go() {
+    setBusy(true);
+    setErr(null);
+    const { error } = await api.POST("/scopes/{scopeId}/setup-runs/{traceId}/stop", {
+      params: { path: { scopeId, traceId: run.traceId }, header: csrfHeader },
+    });
+    setBusy(false);
+    if (error) {
+      setErr(errMsg(error));
+      return;
+    }
+    onStopped(
+      <Para tone="success">
+        Stopped {setupActionWords(run.action)}.
+        {running && " Hosts it had not reported for are marked as possibly out of date: run Test the hosts, or the setup again."}
+      </Para>,
+    );
+  }
+  return (
+    <ConfirmDialog
+      title="Stop this setup run?"
+      message={
+        <>
+          {running
+            ? `${setupActionWords(run.action)} is running${run.runnerName ? ` on ${run.runnerName}` : ""}: its runner is told to stop it, and a host it was changing may be left part-way. What it reports before it stops is still read; the hosts it does not report for are marked as possibly out of date.`
+            : `${setupActionWords(run.action)} is waiting for a runner and has touched no host. Stopping it frees the scope for another setup run.`}
+          {err && <div style={{ color: c.danger, marginTop: 8 }}>{err}</div>}
+        </>
+      }
+      confirmLabel="Stop the setup run"
+      danger
+      busy={busy}
+      onConfirm={go}
+      onCancel={onClose}
+    />
   );
 }
 

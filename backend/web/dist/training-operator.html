@@ -2649,9 +2649,10 @@
             cannot edit. A job that came from Git is <em>read-only in the app</em>, on purpose: the
             repository is the source of truth, and letting the app overwrite it would mean two answers to
             "what does this job do".</p>
-        <p>Cronomicon can also hold jobs of its own, authored in the app. The two kinds live in separate
-            namespaces and never collide — that is the "source" column you will see everywhere, reading
-            either <code>git</code> or <code>cronomicon</code>.</p>
+        <p>Cronomicon can also hold jobs of its own, built in the app. A job is one kind or the other,
+            never both, and within an agency a name is one job. The "source" column you will see
+            everywhere says which kind a job is, reading either <code>git</code> or
+            <code>cronomicon</code>.</p>
     </div>
 </details>
 
@@ -3051,18 +3052,33 @@
 <div class="tr-buckets">
     <div class="tr-bucket">
         <h4>git</h4>
-        <p>Defined in a Git repository and synced in. The repository is the truth; Cronomicon holds a copy it
-            keeps up to date.</p>
+        <p>Managed in Git: a file of the agency's repository, synced in. The repository is the truth;
+            Cronomicon holds a copy it keeps up to date, read-only in the app, and never writes to the
+            repository.</p>
     </div>
     <div class="tr-bucket">
         <h4>cronomicon</h4>
-        <p>Authored in the app, stored in Cronomicon's own database. No repository involved.</p>
+        <p>Built in the app, stored in Cronomicon's own database. No repository involved.</p>
     </div>
 </div>
 
-<p>The two are separate namespaces. A git job called <code>nightly-backup</code> and an Cronomicon job called
-    <code>nightly-backup</code> are different jobs and never collide. You will see the source on every row,
-    and it is the answer to most "why can't I edit this?" moments.</p>
+<p>A definition has one owner: it is managed in Git or built in the app, never both. Within an agency a
+    name is one job, one workflow and one schedule, so there is one <code>nightly-backup</code> job, of one
+    kind or the other, and a name the agency already holds is refused with <em>name already in use</em>. You
+    will see the source on every row, and it is the answer to most "why can't I edit this?" moments.</p>
+
+<p>A job, a workflow or a schedule that is managed in Git also says so wherever you meet it, on its panel
+    and in place of the editor's form: <em>This job is managed in Git: read-only here. Change
+        <code>jobs/nightly-backup.yaml</code> in Finance's repository; the next sync brings the change
+        in.</em> The file and the repository it names are where the change is made.</p>
+
+<p>A job built in the app does not become a job managed in Git by an edit. It is <strong>handed
+        over</strong>: someone who may create jobs in the agency presses <strong>Hand over to its
+        repository…</strong> on its panel, downloads its file, commits it to the agency's repository, and the
+    next sync takes the job over. It stays the same job, with its run history, tags, notes and bindings;
+    from then it is changed in its file. The other way, <strong>Keep in the app when its file is
+        removed…</strong> on a job managed in Git, then removing its file, keeps the job, built in the app,
+    where removing the file would otherwise delete it. The same works for a workflow and a schedule.</p>
 
 <p>Scripts are a special case worth knowing up front: <strong>scripts are Git-only</strong>. There is no
     in-app script editor at all, by design. Automation content belongs in version control where it can be
@@ -3385,10 +3401,17 @@
             yours. When one of them rules today out, the Run dialog says so below Method, while
             Timing is <em>Now</em>: <em>Today is forbidden by month-end-close (Year end)</em>, or <em>Today
             is not in business-days</em>, followed by <em>Its schedules and triggers do not start it
-            today; these calendars do not stop a Run from here.</em> (A freeze calendar of the agency is
-            different: it stops your Run too, and the dialog says so.)</p>
+            today; these calendars do not stop a Run from here.</em></p>
         <p>It is a warning, not a refusal. The calendar was written for a reason, so read the line before
             you press Run. A workflow's Run opens no dialog; its expanded row carries the same line.</p>
+        <p>A freeze is different: a freeze calendar of the agency, or the installation freeze, refuses your
+            Run too. For a run now the dialog names it in a note above Timing: <em>A freeze is in force: the
+            freeze calendar change-freeze of Finance (Q4 release)</em>. If you hold Manage freezes together with
+            Trigger jobs on one grant that reaches the run, the note offers <strong>Run during the
+            freeze…</strong>: it asks why the run must start during the freeze, then records your name and
+            reason on the run, in the change log and in Activity, and sends the alert <em>A run is started during
+            a freeze</em>. Only that one run passes. Otherwise the note says who may, and the run cannot start
+            until the freeze is lifted. (Since 2.5.9.)</p>
     </div>
 </details>
 
@@ -3598,7 +3621,9 @@
         <p>What M4 walked through. Can be immediate or deferred to a specific time. The job's own calendars
             and its schedule's do <em>not</em> veto this — if you have decided to run something on a
             holiday, Cronomicon assumes you meant it, and the Run dialog only warns. A freeze is different: a
-            freeze calendar of the agency, or the installation freeze, stops a person's Run too.</p>
+            freeze calendar of the agency, or the installation freeze, refuses a person's Run too, unless
+            someone allowed to starts that one run during the freeze, with a reason (M4). A refused Run is not
+            kept for later.</p>
     </div>
 </details>
 
@@ -3620,7 +3645,8 @@
             read the whole sequence rather than five unrelated rows.</p>
         <p>The workflow's own calendars decide whether it starts. Once it has, a step's job calendars do not
             apply inside it, so a workflow never stops half-way because a step's job forbids the day; a freeze
-            still applies to every start.</p>
+            still applies to every start, and a workflow is not started through one. A freeze that begins
+            while a workflow runs does not stop its steps.</p>
     </div>
 </details>
 
@@ -3631,7 +3657,8 @@
             explicitly opt in to being triggered this way — being reachable by the API is a decision its
             author makes, not a default.</p>
         <p>The job's own calendars apply. On a day they forbid, the caller is refused and told why, and a
-            Skipped row records it.</p>
+            Skipped row records it. A freeze refuses it too, and a service account can never start a run
+            during a freeze.</p>
     </div>
 </details>
 
@@ -3664,8 +3691,13 @@
         a person's Run, nor a run a person deferred;</li>
     <li>a <strong>freeze calendar</strong> of the agency sees every start of the agency's work on its
         days, whether or not a job names it. On such a day the Dashboard and Schedules say so, in a banner
-        that begins <em>Automatic starts of Finance are stopped today</em>.</li>
+        that begins <em>Nothing of Finance starts today</em>.</li>
 </ul>
+
+<p>A freeze also stops the runs already <strong>queued</strong> that no runner has taken yet (since 2.5.9).
+    They are not started, and each ends as <strong>Skipped</strong> with the reason <em>a freeze came into
+    force before a runner took it</em>. A run already running is left to finish, and nothing starts the
+    skipped ones again when the freeze ends: run them again then.</p>
 
 <p>A day is forbidden if any Forbid calendar or freeze calendar lists it; then each place that names Allow
     calendars must list the day in one of them. When a day is both forbidden and allowed, Forbid wins, and
@@ -3789,8 +3821,8 @@
         is where you will live. <em>Workflow Runs</em> is the same for workflows, so a five-step workflow
         reads as one row rather than five unrelated ones. <em>Analytics</em> is run statistics over time.
         <em>Change Log</em> is who changed what — a different question from what ran, and worth knowing
-        exists before you need it. <em>Schedule Pushes</em> and <em>Git Sync</em> cover definitions arriving
-        from Git.</li>
+        exists before you need it. <em>Git Sync</em> covers definitions arriving from Git. <em>Schedule
+        Pushes</em> lists the pushes made before 2.6.0: Cronomicon no longer writes to a repository.</li>
     <li id="hist-2"><strong>Search takes a job name or a trace ID.</strong> If someone hands you a trace ID
         from an alert or a ticket, paste it here and you are looking at exactly that run.</li>
     <li id="hist-3"><strong>Four filters.</strong> Type (bash, ansible, python…), Result, <em>Trigger</em> —
@@ -3829,6 +3861,9 @@
         <p>Reads as an actor and a mechanism: <em>Cronomicon (scheduled)</em>, or a person's address for a
             manual run, or a service account for an API trigger. This is the first thing to check when a
             run happened that you did not expect.</p>
+        <p>A run someone started during a freeze says so twice: a <em>During a freeze</em> chip on its row,
+            and a <strong>Started during a freeze</strong> field here, naming the freezes, who, when and
+            why.</p>
     </div>
 </details>
 

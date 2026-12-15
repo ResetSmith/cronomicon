@@ -1,6 +1,6 @@
 # Security review
 
-As of 2.5.8. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
+As of 2.6.1. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
 that fails `make test` if the control regresses. "Operator" = a check you run
 against your live deployment from outside the trust boundary; the probes are in
 the administrator manual, section 8.4 ("Health, persistence & verification").
@@ -12,7 +12,7 @@ the administrator manual, section 8.4 ("Health, persistence & verification").
 | D.1.3 | **Cookies** — CSRF cookie attrs; `CRONOMICON_COOKIE_SECURE=true` behind TLS; (OIDC mode) session cookie HttpOnly/Secure/SameSite | `auth.issueCSRF`, `session.go` codec; `CRONOMICON_COOKIE_SECURE` | **Automated:** session round-trip tests. **Operator:** inspect `Set-Cookie` on a live response. |
 | D.1.4 | **Secrets at rest** — stored-secret values, SSH keys, every sealed setting (`secrets.EncryptedSettingsColumns`) and, since 2.5.8, the private keys of Cronomicon-managed SSH CAs (`agency_ssh_cas`) envelope-encrypted (AES-256-GCM) under a KEK; KEK mounted, backed up separately from the DB. **2.5.1:** each value is bound to its row (SG-a below) | `secrets` envelope scheme; `CRONOMICON_KEK_FILE` | **Automated:** `secrets` round-trip + `TestEncryptDecryptStringRoundTrip`, `TestProductionSealsAreBound`. **Operator:** confirm KEK not in image/repo/S3 backup bucket. |
 | D.1.5 | **Dev bypass off** — `/api/v1/auth/dev-login` not mounted unless `CRONOMICON_DEV_AUTH` | route mounted conditionally in `auth_mount.go` | **Automated:** `TestDevLoginMountedOnlyWhenEnabled`. **Operator:** `curl -s -o /dev/null -w '%{http_code}' https://<public-host>/api/v1/auth/dev-login` returns 404. |
-| D.1.6 | **Surface check** — only `/healthz`, `/readyz`, `/version`, `/metrics`, `/auth/providers` (+ OIDC `/login`,`/callback` in oidc mode; token-gated `/webhooks/gitlab/{repoId}` (from 2.4.0), checked against its own repository's secret; the id-less `/webhooks/gitlab`, which addressed the built-in agency's repository, answers 401 as an unknown repository from 2.5.3) are unauthenticated | per-route middleware in the mount files | **Automated:** `TestUnauthenticatedSurface`. |
+| D.1.6 | **Surface check** — only `/healthz`, `/readyz`, `/version`, `/metrics`, `/auth/providers` (+ OIDC `/login`,`/callback` in oidc mode; token-gated `/webhooks/gitlab/{repoId}` (from 2.4.0), checked against its own repository's secret; signature-gated `/webhooks/github/{repoId}` (from 2.6.1), its body checked against the same secret, HO-e below; the id-less `/webhooks/gitlab`, which addressed the built-in agency's repository, answers 401 as an unknown repository from 2.5.3) are unauthenticated | per-route middleware in the mount files | **Automated:** `TestUnauthenticatedSurface`. |
 | D.1.7 | **`/metrics` not public** | your reverse proxy does not route `/metrics`; scrape it on the internal network only | **Operator:** manual §8.4 check 3 — `/metrics` through the public hostname returns 404. |
 | D.1.8 | **Bootstrap admin removed** — `CRONOMICON_BOOTSTRAP_ADMIN_GROUP` unset after seeding access grants | env; loud warning logged while active | **Operator:** confirm the var is unset and the warning no longer logs (the lockout recovery, `cronomicon grant-admin` or a temporary re-enable, is in the administrator manual, §8.7). |
 
@@ -21,7 +21,8 @@ the administrator manual, section 8.4 ("Health, persistence & verification").
 ```sh
 cd backend
 go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
-  'Spoofed|Surface|DevLogin|CSRF|Runner|Trusted|EncryptDecrypt|Session|CA1|CA2|CA3' -v
+  'Spoofed|Surface|DevLogin|CSRF|Runner|Trusted|EncryptDecrypt|Session|CA1|CA2|CA3|DS3a|Q283|Download|HO' -v
+go test ./internal/gitlab/ -run 'HO2|HO3|HO6' -v
 ```
 
 ## Residual risks / notes
@@ -64,21 +65,24 @@ go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
   Until 2.3.0 that held for agents only. The server kept a key on each host
   and bastion record and captured it the first time it connected, in a run or
   in **Test connection**. Those columns are gone (migration `1270`). The
-  **local runner** — the server running shell jobs itself — verifies every hop
+  **local runner** — the server running shell jobs itself — verifies every host
   against the keys in force for it in `host_key_ledger` (approved and not
   superseded). The ledger is its whole trust store: there is no `known_hosts`
   file on the server, and an approval for the local runner is in force the
-  moment it is written. A hop with no approved key is not connected to
+  moment it is written. A host with no approved key is not connected to
   (`host_key_unverified`), whether or not the run injects secrets; a different
   key is refused as a mismatch; an unreadable ledger refuses; and the client
-  asks a hop only for the key algorithms approved for it, so a host cannot be
-  made to present a key of another type. A bastion is verified the same way,
-  under the address its record is dialled at and never under its name (two
-  agencies may each have a `jump`). **Test connection** on a host with no
+  asks a host only for the key algorithms approved for it, so a host cannot be
+  made to present a key of another type. **Test connection** on a host with no
   approved key reports `unverified` and writes nothing. Enforced by
-  `sshexec/hostkey.go` (`verifyHostKey`, `hostTrust`, `bastionTrust`);
+  `sshexec/hostkey.go` (`verifyHostKey`, `hostTrust`);
   **Automated:** `sshexec.TestARunConnectsOnlyToAHostWithAnApprovedKey`,
-  `TestBastionHostKeyCallback`, `TestProbeHost_UnknownKeyIsReportedNotCaptured`.
+  `TestSSHExecutorDoesNotConnectToAnUnapprovedHost`,
+  `TestProbeHost_UnknownKeyIsReportedNotCaptured`. (From 2.3.0 to 2.5.9 the
+  local runner also connected through a bastion record, verified the same way
+  under the address the record was dialled at. Bastions are removed in 2.6.0:
+  the local runner dials every host directly. See *The local runner's
+  host-key guard* below.)
 
   The keys the server had captured before 2.3.0 are parked by migration `1270`
   and carried into the local runner's ledger at the first start
@@ -90,6 +94,8 @@ go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
   other. **Residual:** a carried key was captured on a first connection nobody
   reviewed; the upgrade preserves that trust rather than re-examining it.
   Remove or replace it in the Host keys dialog if it was never verified.
+  From 2.6.0 the pass does not carry a parked key of a bastion
+  (`noteBastionRemoved`): nothing dials a bastion any more.
 
   The scan → review → approve flow lets an
   operator trust a key without hand-assembling `known_hosts`: the runner scans
@@ -163,11 +169,13 @@ go test ./internal/api/ ./internal/auth/ ./internal/secrets/ -run \
   `api.TestCA3TheLocalRunnersAgencyReviewsItsHostKeys`.
   Residual: a line present in an
   agent's file that Cronomicon did not approve is still trusted by that agent
-  — it is made visible, not governed; a host behind a bastion cannot be
-  scanned (the scan dials directly), so its key is always operator-supplied
-  (the bastion itself is scanned); and the local runner holds one key per
-  address and key type, so two machines that share an address behind
-  different bastions cannot both be trusted by it. And (2.5.3, documented,
+  — it is made visible, not governed; a scan dials each host directly from
+  the runner, so a host the runner cannot reach is not scanned and its key is
+  operator-supplied (pasted, or copied from a runner that trusts it); and
+  the local runner holds one key per address and key type: trust is by
+  address, so a record whose address reaches another machine is verified
+  against that machine's key (2.6.0, DS-m below).
+  And (2.5.3, documented,
   not engineered) the server's ledger and its pins (`serverPin`,
   `trustedKeySQL`) were a global administrator's to write; now the local
   runner's agency's administrators write them, and a key they approve for no
@@ -599,11 +607,11 @@ Accepted notes:
 Accepted note: **the `GIT_CONFIG_*` env-var alternative is NOT used** (it needs
 git ≥ 2.31); `GIT_ASKPASS` is version-agnostic for RHEL8 runner hosts.
 
-## Bastion host-key verification
+## The local runner's host-key guard (the bastion hop until 2.6.0)
 
 | # | Control | Enforced by | Verification |
 |---|---|---|---|
-| SU-4 | **The bastion hop is verified against an approved key** — the local runner connects through a bastion only when a key is in force for it in the local runner's ledger, under the address the bastion's record is dialled at; a key approved under the bastion's *name* does not count, a different key aborts, and nothing is captured on first connect. The target behind it is verified the same way | `sshexec.bastionHostKeyCallback` / `bastionTrust` (hostkey.go; used by conn.go and probe.go); `execspec.BastionByRef`; migration `1270` | **Automated:** `sshexec.TestBastionHostKeyCallback`, `TestSSHExecutorDoesNotConnectThroughAnUnapprovedBastion`, `db.TestMigrate1270ParksTheServersHostKeys`. |
+| SU-4 | **The local runner connects to no host without an approved key, and builds no hop** — it dials every host directly, and only when a key is in force for the host's address in its ledger; a different key aborts, nothing is captured on first connect, and a run that injects a secret sends nothing to a host it has no approved key for. **2.6.0:** bastions are removed, so there is no hop to verify: until then the same rule held for the bastion hop, under the address the bastion's record was dialled at | `sshexec.hostTrust` / `verifyHostKey` (hostkey.go; used by conn.go and probe.go); migrations `1270`, `1880` | **Automated:** `sshexec.TestSSHExecutorDoesNotConnectToAnUnapprovedHost`, `sshexec.TestARunConnectsOnlyToAHostWithAnApprovedKey`, `db.TestMigrate1270ParksTheServersHostKeys`, `db.TestMigrate1880RemovesBastions`, `api.TestBastionsAreGone`. |
 
 **Status changed in 2.3.0.** Before it, the bastion's key was stored on its
 record (`bastions.host_key`, migration `640`) and, when empty, captured on the
@@ -612,27 +620,34 @@ seed a key. An interim guard closed the worst case by refusing to inject
 secrets over a bastion to a target whose key had not been captured yet
 (`unpinned_bastion_target`). Both are gone: the column was dropped by
 migration `1270`, so no connection captures a key any more, and the guard was removed
-because the condition it guarded cannot arise — a hop with no approved key is
-not connected to at all, with or without secrets
-(`host_key_unverified`; `TestSSHExecutorDoesNotConnectThroughAnUnapprovedBastion`
-runs a secret-injecting job through an unapproved bastion and asserts the
-target is never reached and the secret is nowhere in the log). A bastion's key
-is approved on the same review screen as any host's: the bastion is dialled
-directly, so a scope scan includes it.
+because the condition it guarded cannot arise — a hop with no approved key was
+not connected to at all, with or without secrets (`host_key_unverified`). From
+2.3.0 to 2.5.9 a bastion's key was approved on the same review screen as any
+host's, and a host behind a bastion was not scanned (the scan dials directly),
+so its key was pasted or copied.
+
+**Status changed in 2.6.0: bastions are removed** (announced in 2.5.8, when
+the notice `bastion_in_use` listed what used one). Migration `1880` deletes
+the bastion records and each host record's bastion; the local runner's hop,
+a bastion's host-key scan and trust (`bastionTrust`, `bastionHostKeyCallback`,
+`execspec.BastionByRef`) and the routes `/ssh/bastions*` are gone, and a host
+record written with `via` is refused (422). The guard's test is the same
+guarantee for a host dialled directly:
+`TestSSHExecutorDoesNotConnectToAnUnapprovedHost` runs a secret-injecting job
+against a real SSH server whose key is not approved, and asserts
+`host_key_unverified`, no command sent, and the secret nowhere in the log.
+What the removal leaves open is in *One owner per definition, and Cronomicon
+read-only to Git (2.6.0)* below (DS-m and *A former bastion host, dialled
+directly*).
 
 Accepted notes:
 
-- **A host behind a bastion is not scanned.** The scan dials directly, so the
-  target's key is supplied by an operator (pasted, or copied from a runner
-  that already trusts it) and reviewed like any other.
+- **A host a runner cannot reach is not scanned.** The scan dials directly
+  from the runner, so the key of such a host is supplied by an operator
+  (pasted, or copied from a runner that already trusts it) and reviewed like
+  any other.
 - **A key carried by the upgrade was captured, not reviewed** (see the
   host-key note above).
-- **Bastions are removed in 2.6.0** (announced in 2.5.8). The notice
-  `bastion_in_use`, one per agency, lists its bastion records and the host
-  records that name one, and `cronomicon preflight` counts them; an agent placed
-  inside the network replaces the hop. A certificate is never offered to a
-  bastion: a scope with a host behind one cannot switch to certificates (see
-  *SSH certificates (2.5.8)*).
 
 ## Sessions, grants and revocation
 
@@ -727,12 +742,12 @@ harder to take or move. The decisions are SG-1 to SG-40 in the plan.
 | SG-b | **Backups can be encrypted to keys the server never holds** — optional; age X25519 public keys in Settings → Backups; the plaintext snapshot lives only in a 0700 staging directory and is removed on every path; a failed encryption keeps and uploads nothing; turning it on needs the custody acknowledgement | `internal/backup/seal.go`; `db.writeSnapshot`; `settings.SetBackupRecipients`; `cronomicon restore --identity` | **Automated:** `TestSnapshotSealedWhenAKeyIsSet`, `TestSnapshotSealFailureKeepsNothing`, `TestSnapshotUploadFailureLeavesNoPlaintext`, `TestStagingClearedAtStart`, `TestDecryptWrongKeyRefusedWritesNothing`, `TestParseRecipientRefusals`, `TestInstallEncryptedSnapshot`, `TestBackupSettingsRoutes`. **Operator:** after the first encrypted backup, confirm the bucket object ends in `.db.age` and delete the unencrypted ones from before |
 | SG-c | **A run's log is masked with its own agency's secrets** — and Administration's and the installation's settings; not another agency's, which a run could otherwise probe by printing a guess | `secrets.RedactionValuesFor`; `runner.NewRedactor` with the run's agencies | **Automated:** `secrets.TestRedactionValuesForKeepsOtherAgenciesOut`, `runner.TestRedactMasksRealSecrets` |
 | SG-d | **Push-target URLs are sealed** — the URL is the push service's credential | `settings.SealAlertTargetURLs`, the `alert_targets` entry of `EncryptedSettingsColumns`; migration 1610 empties the unread plaintext list | **Automated:** `settings.TestPushTargetURLsAreSealed`, `TestRedactionReportCoversEverySettingsColumn` |
-| SG-e | **Every use of a stored secret or SSH key is recorded** — written with the injection audit under the same one-time slot (a failure writes neither and the run does not start); the local runner records the key it connects each host and bastion with; read by the row's agency as its Usage and its secrets report | `runref.RecordUses`; `sshexec` `withKeyUse`; `secret_uses` (migration 1600, retention knob `secretUses`) | **Automated:** `runref.TestAuditInjectionRecordsUses`, `TestAuditInjectionFailsClosedWhenUsesCannotBeRecorded`, `sshexec.TestTheLocalRunnerRecordsTheKeysARunConnectsWith`, `api.TestSecretUsage`, `TestSecretsReport` |
+| SG-e | **Every use of a stored secret or SSH key is recorded** — written with the injection audit under the same one-time slot (a failure writes neither and the run does not start); the local runner records the key it connects each host with (`host_auth`; a bastion's, `bastion_auth`, until 2.6.0 removed bastions: those rows stay readable); read by the row's agency as its Usage and its secrets report | `runref.RecordUses`; `sshexec` `withKeyUse`; `secret_uses` (migration 1600, retention knob `secretUses`) | **Automated:** `runref.TestAuditInjectionRecordsUses`, `TestAuditInjectionFailsClosedWhenUsesCannotBeRecorded`, `sshexec.TestTheLocalRunnerRecordsTheKeysARunConnectsWith`, `api.TestSecretUsage`, `TestSecretsReport` |
 | SG-f | **Who acted is recorded against the agency** — every change-log row says whether the actor was a member of the row's agency, a global administrator with no grant there, someone outside it, or the system; alerts on a secret revealed or changed go to its own agency's rules | `auth.Identity.RelationTo`, `auditlog.WithActorRelation`; `notify` secret triggers | **Automated:** `auth.TestRelationTo`, `TestSecretAlertRulesAreRefusedWhenTheyCouldNeverFire`, `notify.TestSecretAlertsReachTheirAgency` |
 | SG-g | **A secret can be made unrevealable** — one way; nobody may reveal it afterwards, global administrators included, before anything is decrypted; runs still use it | `POST /env-secrets/{secretId}/lock-reveal`; `secrets.Service.Reveal` (409 `reveal_locked`) | **Automated:** `api.TestUnrevealableSecrets` |
 | SG-h | **An agency's own Vault, and no fallback** — a Vault-backed secret or key resolves in its OWNER's Vault; an agency whose own connection cannot be read or used fails, and is never given the installation's Vault, where its paths could name another agency's secret. The address must be `https` and on the installation's allowed Vault hosts (on save, test and every client build; an empty list allows none). Disconnecting is refused while the agency has Vault-backed rows. A preview reads each reference and returns no value | `secrets.VaultForOwner`; `settings.dynamicVaultClient.resolve`, `CheckVaultURL`; `api/agency_vault_mount.go` (configureApp on the agency) | **Automated:** `settings.TestSG3_ARowResolvesInItsOwnersVault`, `TestSG3_AKeyResolvesInItsOwnersVault`, `TestSG3_AnUnreadableConnectionNeverFallsBack`, `TestSG3_AllowedHostsOnSaveAndOnUse`, `TestSG3_DisconnectRefusedWhileInUse`, `api.TestSG3_AgencyVaultRoutes` (the two-agency cast; no value or credential in any answer) |
 | SM-a | **An agency's store may be AWS Secrets Manager, read with the agency's own credential only** (2.5.5) — a static access key, sealed and bound to the agency, masked one value at a time; nothing is read from the server's environment, an instance role or the metadata service, and the HTTP client is the guarded one (metadata, link-local and loopback addresses refused; redirects refused). Requests are signed with a hand-written SigV4 held to AWS's published test vectors. Health is a TLS handshake, no request | `internal/secretstore/aws` (`sign`, `client`), `secretstore.Provider.NewClient`; `secrets.SettingsColumn.JSON` (`agency_vaults.credential_enc`, label `agencyStore.credential`) | **Automated:** `aws.TestSigV4PublishedVectors`, `TestTheMetadataAddressIsRefused`, `TestAWrongCredentialIsErrCredential`, `TestHealthIsAHandshake`, `settings.TestSM3_AnAgencyReadsItsAWSStore` (the credential's values each in the redaction dictionary), `secrets.TestSettingsValuesMasksEachStringOfAJSONColumn` |
-| SM-b | **A reference is judged by its owner's kind of store** — one judgement (`settings.JudgeStoreRef`) for the save and the form's check: the store's grammar and the agency's prefixes, whole segments; an ARN by its secret name. The kind of store does not change while rows name it (409 `vault_in_use`), and an external row does not move to an agency on another kind (422 `provider_mismatch`); a provider this build lacks is a failing client, never the installation's Vault | `settings.StoreProviderOf`, `JudgeStoreRef`, `ErrStoreProviderInUse`, `ProviderMismatchError`; `api.requireVaultPathKeeping`, `requireVaultRowFits`, `POST /agencies/{agencyId}/vault/validate-ref` | **Automated:** `secretstore.TestProviderTable` (every provider: inside, sibling, malformed), `settings.TestSM3_AMoveAcrossProvidersIsRefused`, `TestSM3_AnUnknownProviderNeverFallsBack`, `api.TestSM3_AMoveAcrossProvidersIsRefusedAtTheAPI`, `TestSM4_TheKindOfStoreDoesNotChangeUnderItsRows`, `TestSM4_AnAgencyConnectsAWS`, `notices.TestSM3_ThePrefixNoticeUsesTheOwnersProvider` |
+| SM-b | **A reference is judged by its owner's kind of store** — one judgement (`settings.JudgeStoreRef`) for the save and the form's check: the store's grammar and the agency's prefixes, whole segments; an ARN by its secret name. The kind of store does not change while rows name it (409 `vault_in_use`), and an external row does not move to an agency on another kind (422 `provider_mismatch`); a provider this build lacks is a failing client, never the installation's Vault | `settings.StoreProviderOf`, `JudgeStoreRef`, `ErrStoreProviderInUse`, `ProviderMismatchError`; `api.requireVaultPathKeeping`, `requireVaultRowFits`, `POST /agencies/{agencyId}/vault/validate-ref` | **Automated:** `secretstore.TestProviderTable` (every provider: inside, sibling, malformed), `settings.TestSM3_AMoveAcrossProvidersIsRefused`, `api.TestSM3_AMoveAcrossProvidersIsRefusedAtTheAPI`, `TestSM4_TheKindOfStoreDoesNotChangeUnderItsRows`, `TestSM4_AnAgencyConnectsAWS`, `notices.TestSM3_ThePrefixNoticeUsesTheOwnersProvider` |
 | SM-c | **Cronomicon never writes to a store** (2.5.5) — migrate-to-Vault is removed; the client interface has no write. **One exception since 2.5.8:** a Vault / OpenBao SSH certificate issuer signs (`POST <mount>/sign/<role>`), on an optional interface beside the reads; its login and those signs are the only non-GET requests the client makes (*SSH certificates (2.5.8)*, SC-f) | `secrets.VaultClient` (Fetch only); `SignSSH` | **Automated:** the route is absent from `writeRouteGates` (`TestEveryWriteRouteIsClassified`); `secrets.TestTheStoreClientsWritesAreTheLoginAndTheSigns` |
 
 Accepted notes:
@@ -770,9 +785,10 @@ changes what several of them ask, because the objects changed: the built-in
 agency, **Administration**, is a real agency (what was "no
 agency" is Administration's, and a row in it was, until 2.4.0, every agency's to use
 and a global administrator's to change), every scope, secret,
-variable, SSH key, host record, bastion and runner belongs to exactly one
-agency, and an agency administers more of its own (its host records and
-bastions, its Vault-backed secrets inside its own path prefixes, its agents).
+variable, SSH key, host record and runner belongs to exactly one
+agency, and an agency administers more of its own (its host records, its
+Vault-backed secrets inside its own path prefixes, its agents). (Bastion
+records were among these from 2.3.0 until 2.6.0 removed them.)
 
 **As of 2.5.0 agencies are independent** (§0a of the plan, built in 2.4.0 and
 2.5.0). Administration is not a library: nothing Administration owns is another agency's
@@ -783,26 +799,29 @@ unique within an agency and every reference resolves within it; a move
 between agencies is a global administrator's repair; and an agency's rows are
 **read** by its own people and by those whose access reaches every agency,
 and by nobody else (CF-1). A global administrator owns the installation's
-settings and hands a definition to an agency as one commit into its
-repository. Rows marked 2.3.0, 2.4.0, 2.5.0 or 2.5.3 say what changed.
+settings. **From 2.6.0 Cronomicon writes to no repository**: an agency's
+repository is read, never pushed to, and a definition reaches another agency
+as files its own people commit (Download files; the section *One owner per
+definition, and Cronomicon read-only to Git (2.6.0)* below). Rows marked
+2.3.0, 2.4.0, 2.5.0, 2.5.3 or 2.6.0 say what changed.
 
 | # | Control | Enforced by | Verification |
 |---|---|---|---|
-| GC-1 | **Install-wide writes need a global administrator** — an unrestricted grant that itself carries the permission: every install-wide setting, the agency catalog, role templates and, from 2.3.0, an agency's Vault path prefixes, the local runner's setting and signing every session out; from 2.4.0 the installation-wide freeze; from 2.5.0 an agency's group list (GA-1), its concurrency cap (QT-1) and giving a definition to an agency (IN-12, `POST /agencies/{agencyId}/assign`). (Bastions and hand-written host records left this list in 2.3.0: they have an owner, GC-7. **2.4.0:** Git sync and scope resync left it: each works on one repository, `configureApp` on its agency (the built-in agency's a global administrator's until 2.5.3, when it lost its repository). **2.5.0:** alert rules left it (AL-3, below), and so did the audit export, now any `configureApp` holder's, filtered to the agencies they administer) | `api.requireGlobal` (`Identity.GlobalAdmin(perm)`) | **Automated:** `TestInstallWideRoutesRefuseAnAdminOfOneAgency` probes every route the table classes as global |
+| GC-1 | **Install-wide writes need a global administrator** — an unrestricted grant that itself carries the permission: every install-wide setting, the agency catalog, role templates and, from 2.3.0, an agency's Vault path prefixes, the local runner's setting and signing every session out; from 2.4.0 the installation-wide freeze (from 2.5.9 the permission is Manage freezes, not configureApp: FO-a below); from 2.5.0 an agency's group list (GA-1), its concurrency cap (QT-1); from 2.5.0 to 2.5.9 also giving a definition to an agency (IN-12, `POST /agencies/{agencyId}/assign`, removed in 2.6.0). (Bastions and hand-written host records left this list in 2.3.0: they have an owner, GC-7; bastions are removed in 2.6.0. **2.4.0:** Git sync and scope resync left it: each works on one repository, `configureApp` on its agency (the built-in agency's a global administrator's until 2.5.3, when it lost its repository). **2.5.0:** alert rules left it (AL-3, below), and so did the audit export, now any `configureApp` holder's, filtered to the agencies they administer) | `api.requireGlobal` (`Identity.GlobalAdmin(perm)`) | **Automated:** `TestInstallWideRoutesRefuseAnAdminOfOneAgency` probes every route the table classes as global |
 | GC-3 | **"Unrestricted" is never checked without the permission** — a viewer on all scopes who administers one agency is not a global administrator | `requireRoleTemplateAdmin`, `requireGrantWritable`, script bindings, placement | **Automated:** `TestGC_UnrestrictedViewerWhoAdministersOneAgencyIsNotAGlobalAdmin`, `TestAViewerOfEveryScopeCanChangeNothing` |
 | GC-4 | **No route decides on a role's name.** **2.4.0 and 2.5.0:** there are no shared authoring surfaces any more. A reusable schedule and a calendar are compose on their owner agency (2.4.0); a definition's reactions compose on its agency (2.4.2); the recycle bin and a definition's revisions compose on the definition's agency, a name resolving among the definitions the caller composes on and a purge by uid (2.5.0, SO-2). Until then they needed compose and configureApp on one unrestricted grant (`requireComposeAdmin`, removed in 2.5.0) | the routes' owner gates (`writeRouteGates`) | **Automated:** `TestGC_SharedAuthoringNeedsComposeAndConfigureOnEveryAgency`, `TestC3_AnAgencyRestoresItsOwnBinnedJobAndSeesNoOther` |
 | GC-5 | **A service account is a grant** — mint and revoke obey own-agency, no-all-scopes and no-amplification; the list is filtered | `requireGrantWritable` in `createServiceAccount` / `revokeServiceAccount` | **Automated:** `TestGC_ServiceAccountsFollowTheDelegationRules` |
-| GC-6 | **A scope is administered by its own agency** — edit, inventory, delete, tags and runner binding; a new scope is born in its creator's agency, never in Administration (2.5.3); a scope left in Administration is a global administrator's; a runner replace needs every bound scope. **2.3.0:** a scope has one agency, and moving it is a two-sided act — `configureApp` on the agency it is in (on *every* one, for a scope still shared from before 2.3.0) and on the agency it is going to, with the built-in agency on either side taking a global administrator (from 2.5.3 nothing moves into it, CA-a). Until 2.3.0 any move was a global administrator's. The same rule moves a secret, a variable and an SSH key, and the move carries the row's owner in the same transaction (409 `owner_conflict` on a name the target already owns). **2.4.0:** there are no moves between agencies (IN-7). Any change of an object's agency, a workflow's included, is a global administrator's **repair**, with `repair: true` and a reason, audited; another agency gets an object by a copy (a scope by its clone, a definition by assignment). A scope of a repository is fixed to that repository's agency (409 `scope_agency_fixed`; for the built-in agency's repository from 2.4.3) | `requireScopeAgency`, `requireMove` / `requireRepair`, `requireCreationAgencies`; `settings.SetAgencyMembership` | **Automated:** `TestGC_ScopesAreAdministeredByTheirOwnAgency`, `TestGC_ANewScopeLandsInItsCreatorsAgency`, `TestGC_ReplacingARunnerNeedsEveryBoundScope`, `TestGlobalAgency_OnlyAGlobalAdministratorMovesARowInOrOut`, `TestOneAgency_ASecretMovesWithItsOwner`, `TestI4_AMoveIsAGlobalAdministratorsRepairWithAReason`, `TestI4_AWorkflowChangesAgencyOnlyByARepair`, `TestRV_AScopeOfGlobalsRepositoryIsClonedNotRepaired` |
-| GC-7 | **Host and bastion records have an owner** — a record imported for a scope follows that scope. **2.3.0:** a hand-written host record and a bastion belong to one agency (`owner_agency`, migration `1230`): its administrators change it, a global administrator changes Administration's, and a new one is born in an agency its author administers (never Administration, from 2.5.3). Until 2.3.0 both belonged to nobody, applied to every scope and were a global administrator's alone. **2.4.0:** a scope resolves only its own agency's records, and a host's `via` only its own agency's bastion; the built-in agency's were its runs' only (until then every agency's scopes and records fell back to them), and from 2.5.3 they serve no run | `requireHostOwner`, `requireBastionOwner`, `requireRecordOwnerChoice`; `execspec.HostRecordForScopeSQL`, `execspec.BastionByRef` | **Automated:** `TestGC_HostAndBastionRecords`, `execspec.TestAScopeResolvesItsOwnAgencysHostRecordsAndGlobalsOnly` |
+| GC-6 | **A scope is administered by its own agency** — edit, inventory, delete, tags and runner binding; a new scope is born in its creator's agency, never in Administration (2.5.3); a scope left in Administration is a global administrator's; a runner replace needs every bound scope. **2.3.0:** a scope has one agency, and moving it is a two-sided act — `configureApp` on the agency it is in (on *every* one, for a scope still shared from before 2.3.0) and on the agency it is going to, with the built-in agency on either side taking a global administrator (from 2.5.3 nothing moves into it, CA-a). Until 2.3.0 any move was a global administrator's. The same rule moves a secret, a variable and an SSH key, and the move carries the row's owner in the same transaction (409 `owner_conflict` on a name the target already owns). **2.4.0:** there are no moves between agencies (IN-7). Any change of an object's agency, a workflow's included, is a global administrator's **repair**, with `repair: true` and a reason, audited; another agency gets an object by a copy (a scope by its clone; a definition by assignment until 2.6.0, and since then by its files, which that agency commits itself: Download files, DS-j). A scope of a repository is fixed to that repository's agency (409 `scope_agency_fixed`; for the built-in agency's repository from 2.4.3) | `requireScopeAgency`, `requireMove` / `requireRepair`, `requireCreationAgencies`; `settings.SetAgencyMembership` | **Automated:** `TestGC_ScopesAreAdministeredByTheirOwnAgency`, `TestGC_ANewScopeLandsInItsCreatorsAgency`, `TestGC_ReplacingARunnerNeedsEveryBoundScope`, `TestGlobalAgency_OnlyAGlobalAdministratorMovesARowInOrOut`, `TestOneAgency_ASecretMovesWithItsOwner`, `TestI4_AMoveIsAGlobalAdministratorsRepairWithAReason`, `TestI4_AWorkflowChangesAgencyOnlyByARepair`, `TestRV_AScopeOfGlobalsRepositoryIsClonedNotRepaired` |
+| GC-7 | **A host record has an owner** — a record imported for a scope follows that scope. **2.3.0:** a hand-written host record belongs to one agency (`owner_agency`, migration `1230`): its administrators change it, a global administrator changes Administration's, and a new one is born in an agency its author administers (never Administration, from 2.5.3). Until 2.3.0 it belonged to nobody, applied to every scope and was a global administrator's alone. **2.4.0:** a scope resolves only its own agency's records; the built-in agency's were its runs' only (until then every agency's scopes and records fell back to them), and from 2.5.3 they serve no run. **2.6.0:** bastion records, which had the same owner rule from 2.3.0 (`requireBastionOwner`, `execspec.BastionByRef`, a host's `via` naming only its own agency's bastion), are removed: `/ssh/bastions*` are gone and a host record written with `via` is refused (422) | `requireHostOwner`, `requireRecordOwnerChoice`; `execspec.HostRecordForScopeSQL` | **Automated:** `TestGC_HostRecords`, `TestBastionsAreGone`, `execspec.TestAScopeResolvesItsOwnAgencysHostRecordsAndGlobalsOnly` |
 | GC-8 | **A Vault path is named only inside the owner agency's prefixes** — create, edit and move of a Vault-backed secret or SSH key (migrate-to-Vault is gone in 2.5.5; since 2.5.5 the grammar is the owner's kind of store's, SM-b); the gate asks the store's question (a secret: anything not exactly `stored`, or any path; a key: exactly `vault`, or any reference). **2.3.0:** in 2.2.2 every Vault path was a global administrator's to name. Now a row that is an agency's may name a path inside a prefix a global administrator assigned to that agency (`PUT /agencies/{agencyId}/vault-prefixes`), judged by whole path segments with no `..`, `.`, empty segment or character a URL could decode into one; an agency with no prefix can name none (422 `vault_path_not_allowed`); the rule binds a global administrator too; and the caller needs the permission on the row's *owner* agency, not on any agency a legacy shared row is in. A row that is Administration's is still a global administrator's, any path; from 2.5.3 none is created, so a global administrator creates a Vault-backed row in an agency, inside that agency's prefixes | `requireVaultPath`, `internal/vaultpath`; `secretNamesVault`, `credentialNamesVault` | **Automated:** `TestGC_VaultPathsAreAGlobalAdministrators`, `TestGC_VaultGateCannotBeSidesteppedBySourceSpelling`, `TestGC_AVaultBackedSSHKeyIsAGlobalAdministrators`, `TestVaultPrefixes_AnAgencyNamesPathsInsideItsOwnAndNoOthers`, `TestVaultPrefixes_OnlyTheOwnerNamesASharedRowsPath`, `TestVaultPrefixes_AreJudgedAsWrittenAndReplacedOnlyOnPurpose`, `vaultpath.TestUnderMatchesWholeSegments`, `TestMalformedPathsAreRefusedNotRepaired`, `settings.TestNarrowingASharedVaultRowDoesNotGiveAwayAPathItsNewOwnerMayNotName` |
-| GC-9 | **Publish is authorized per file** — the scope in the incoming content, the scope of the file it replaces, and any Git job already using the name; schedule and workflow files, unscoped jobs and nameless jobs are a global publisher's. **2.4.0:** a publish names a repository and is that repository's agency's (GR-24): an agency's takes `publishSchedule` on that agency, and for a job file the scope on both sides of the write; the built-in agency's repository was a global publisher's alone, and from 2.5.3 a publish naming no repository is 422 `no_repository`. A publish fetches first, never forces, and is refused when the branch has moved; a push refused for a protected branch is 409 `branch_protected`; one that fails before its push leaves the clone as it found it (2.5.0) | `Server.authorizePublish` | **Automated:** `TestGC_PublishIsCheckedPerFile`, `TestGC_PublishRefusesANamelessJob`, `TestAPublishNamesARepositoryAndIsGatedByItsAgency` |
-| GC-10 | **Workflow authorization follows sub-workflows** — compose, trigger, pause and cancel are checked against every job the tree runs, resolved by the function the engine itself uses. **2.4.0:** a workflow's steps are its own agency's (a save that would span agencies is refused for everyone), and a step resolves within that agency only (2.4.2) | `workflow.Engine.JobAgencyScopesAt` / `SubWorkflowJobAgencyScopesAt` / `DescendantRunAgencyScopes` | **Automated:** `TestGC_WorkflowAuthorizationFollowsSubWorkflows`, `TestGC_AnotherAgencysSameNamedWorkflowIsNotAVeto`, `workflow.TestSubWorkflowJobScopesReWalksAtAShallowerDepth` |
+| GC-9 | **Publish is removed** (2.6.0) — `POST /schedules/publish`, its screen and the permission `publishSchedule` are gone, and with them the check of the base commit that refused a publish when the branch had moved: Cronomicon makes no commit and no push (DS-h below). From 2.2.2 to 2.5.9 a publish was authorized per file (`Server.authorizePublish`: the scope in the incoming content, the scope of the file it replaced, and any Git job already using the name), named a repository and took `publishSchedule` on that repository's agency (2.4.0, GR-24), fetched first and never forced | the route is not registered (`api/git_mount.go`); absent from `writeRouteGates` | **Automated:** `api.TestDownloadFilesIsARead` (the route answers as one that is not there), `TestEveryWriteRouteIsClassified` |
+| GC-10 | **Workflow authorization follows sub-workflows** — compose, trigger, pause and cancel are checked against every job the tree runs, resolved by the function the engine itself uses. **2.4.0:** a workflow's steps are its own agency's (a save that would span agencies is refused for everyone), and a step resolves within that agency only (2.4.2). **2.6.0:** every check that asks whose a workflow is reads its stored steps in its own agency, and a step of a workflow built in the app names its job by identity (DS-e to DS-g below) | `workflow.Engine.JobAgencyScopesAt` / `SubWorkflowJobAgencyScopesAt` / `DescendantRunAgencyScopes` | **Automated:** `TestGC_WorkflowAuthorizationFollowsSubWorkflows`, `TestGC_AnotherAgencysSameNamedWorkflowIsNotAVeto`, `workflow.TestSubWorkflowJobScopesReWalksAtAShallowerDepth` |
 | GC-11 | **Cancelling a pending run needs a run verb** on every scope it would touch | `cancelPendingRun` | **Automated:** `TestGC_CancellingAPendingRunNeedsARunVerb` |
 | GC-12 | **Tags and annotations need a readable row** | `requireJobVisible`, `requireWorkflowVisible` | **Automated:** `TestGC_TagsAndNotesNeedAReadableRow` |
 | GC-13 | **A reaction matches its upstream by identity**, not by a name another agency may share; the name is a fallback only while it is unambiguous. **2.4.0:** a reaction's upstream is its own agency's; a reaction to another agency's definition does not fire and is listed by `reaction_other_agency` | `Scheduler.deliverEvent` | **Automated:** `scheduler.TestReactionMatchesTheUpstreamByIdentityNotName`, `TestReactionNameFallbackNeedsAnUnambiguousName`, `scheduler.TestI1_AReactionToAnotherAgencysDefinitionDoesNotFire`, `api.TestI2_AReactionsUpstreamIsLookedForInItsOwnersAgency` |
 | GC-20 | **A notice is read and dismissed by the agency it is about** — a scope-binding notice by its own scope's administrator; **2.3.0:** every kind in the Notices inbox by `configureApp` on the notice's agency, with an install-wide notice filed under Administration and so a global administrator's. A dismissal that mixes the caller's own notices with another agency's is refused whole | `handleDismissScopeBindingNotices`; `handleListNotices`, `handleDismissNotices` | **Automated:** `TestGC_DismissingANoticeNeedsItsScope`, `TestNotices_AreReadAndDismissedByTheirAgency` |
 | GC-14 | **A push target's URL is read only by those who may change it** — **2.5.0:** a target is one agency's (`/alert-targets`), and its URL, which is its credential, is returned only to `configureApp` on that agency; the relay's settings (`/settings/notifications`) carry no targets at all, and the gateway's address stays a global administrator's. Until 2.5.0 every target was install-wide and its URL a global administrator's | `/alert-targets` handlers; `handleGetNotifications` | **Automated:** `TestGC_NotificationTargetURLsAreMasked`, `TestPushTargetsBelongToAnAgency` |
-| GC-21 | **A host uses only a key its agency may use** (v2.2.3) — a host record may name only a key of its scope's agency (until 2.4.0, or one that was the built-in agency's: since then such a key is its own agency's records' and runs' only, `runref.ownerInRunSQL`, and from 2.5.3 Administration's serve no run), and the local runner loads every key a run connects with, by id and by name, with the run's agency snapshot, as an agent's manifest does; one refusal for another agency's key and for a missing one. **2.3.0:** the rule covers hand-written host records and bastions too, against their owner agency, and binds a global administrator (a record of Administration's may not name an agency's key); a record's own key — a bastion's, a host's under Test connection — is loaded under its owner, so no key is loaded unchecked any more. A record that already names a key its owner may not use is a `record_key_outside_owner` notice | `requireKeyUsableBy`, `sshexec.keyGuard` / `ownerKeyGuard` / `loadSignerChecked`, `runref.KeyIDUsable` | **Automated:** `TestGC_AHostRecordMayNotNameAnotherAgencysKey`, `TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse`, `sshexec.TestKeyGuardChecksAKeyNamedByID`, `TestKeyGuardChecksAKeyNamedByName`, `TestHostKeyGuardFollowsTheRecordsScope`, `TestARunDoesNotConnectWithAnotherAgencysKey` |
+| GC-21 | **A host uses only a key its agency may use** (v2.2.3) — a host record may name only a key of its scope's agency (until 2.4.0, or one that was the built-in agency's: since then such a key is its own agency's records' and runs' only, `runref.ownerInRunSQL`, and from 2.5.3 Administration's serve no run), and the local runner loads every key a run connects with, by id and by name, with the run's agency snapshot, as an agent's manifest does; one refusal for another agency's key and for a missing one. **2.3.0:** the rule covers hand-written host records too (and covered bastions until 2.6.0 removed them), against their owner agency, and binds a global administrator (a record of Administration's may not name an agency's key); a record's own key, a host's under Test connection, is loaded under its owner, so no key is loaded unchecked any more. A record that already names a key its owner may not use is a `record_key_outside_owner` notice | `requireKeyUsableBy`, `sshexec.keyGuard` / `ownerKeyGuard` / `loadSignerChecked`, `runref.KeyIDUsable` | **Automated:** `TestGC_AHostRecordMayNotNameAnotherAgencysKey`, `TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse`, `sshexec.TestKeyGuardChecksAKeyNamedByID`, `TestKeyGuardChecksAKeyNamedByName`, `TestHostKeyGuardFollowsTheRecordsScope`, `TestARunDoesNotConnectWithAnotherAgencysKey` |
 | GC-22 | **A run's single target host must be in its scope** — v2.2.3 held only a restricted actor's per-run override to the scope's host list. **2.3.0:** the rule covers the host the job itself declares as well, for every caller, a global administrator included, and on every producer: the run fails that host when its targets are resolved, and a manual or token trigger gets the same answer early (422 `scope_membership`). A job with no scope, or one whose scope lists no hosts (they live in a runner's own inventory), has no membership to ask about; a job already authored against a host outside its scope is a `target_host_outside_scope` notice | `execspec.HostInScope`, in `execspec.ResolveTargets` and `runJobWithKind` | **Automated:** `TestGC_ARunsTargetHostMustBeInTheScope`, `execspec.TestAFixedTargetHostMustBeAMemberOfTheScope` |
 | GC-23 | **Reference bindings need the permission on the job's own scope** (v2.2.3), from one grant; an unscoped job's are a global administrator's | `putJobBindings` | **Automated:** `TestGC_ReferenceBindingsNeedThePermissionOnTheJobsScope` |
 | GC-24 | **Pausing or resuming a job with no scope needs the verb unbound** (v2.2.3) — a job with no scope is its agency's (and from 2.5.3 so is its run), but pausing it still takes `killJobs` unbound: `killJobs` on one agency is not authority over it; a job in a scope is unchanged | `requirePauseAuthority` | **Automated:** `TestGC_PausingAJobWithNoScopeNeedsTheVerbUnbound` |
@@ -812,8 +831,8 @@ repository. Rows marked 2.3.0, 2.4.0, 2.5.0 or 2.5.3 say what changed.
 | AL-4 | **An agency's push target names no generic webhook or relay** (2.5.0 C12, defect 95, questions 112 and 117) — an agency's administrator could aim a target at Apprise's `json`/`xml`/`form` webhooks or its `apprise` relay, which the installation's gateway sends to any address it reaches, with `+Header=` values of the URL's choosing (a cloud metadata service, Vault on the loopback): the server's egress guard never sees it, as the gateway makes the request. Refused (422 `target_scheme_not_allowed`) unless a global administrator writes it; Administration's targets are not limited. The scheme is found where Apprise finds it, not by splitting the URL. **Residual, documented:** schemes of self-hosted services (`ntfy`, `gotify`, `mmost`, `rocket`, `nextcloud`, `nextcloudtalk`, `synology`, `signal_api`, `enigma2`, `notica`, `evolution`, …) still take the host an agency names, and several accept `+` headers; under the cooperating-departments model that is an administrator's deliberate act. Narrow the gateway's own egress where it matters (an allowlist of schemes is a 2.5.1 option) | `pushTargetSchemeAllowed`, `genericPushScheme` | **Automated:** `TestC12_AnAgencysPushTargetNamesNoGenericWebhook` |
 | AL-3 | **Alert rules and push targets are an agency's** (2.5.0, migrations `1530`, `1540`) — written with `configureApp` on their owner; an agency's rule matches only its own agency's runs and names only its own agency's job and targets (422 `unknown_job`, `unknown_target`); a rule of Administration's matches every agency's (from 2.5.3 an alert rule and a push target are the only creations Administration may still own); a push goes to the targets the matched rule names, no longer to every target; the relay's default recipients are on Administration's rules' mail only. Until 2.5.0 every rule was install-wide and a global administrator's | `requireRecordOwnerChoice`; `notify.Dispatcher.resolveEventAgency` | **Automated:** `TestAlertRulesBelongToAnAgency`, `TestPushTargetsBelongToAnAgency` |
 | GA-1 | **An agency's delegates grant only to listed groups** (2.5.0, migration `1550`) — a global administrator lists the directory groups each agency's grants may name (`PUT /agencies/{agencyId}/groups`); an agency's administrator of access grants only to a listed group, matched exactly (403 `group_not_listed`); a global administrator is not bound. The lists start empty. A grant made before, or naming a group since unlisted, keeps working, may be deleted but not changed by a delegate, and is listed by `grant_group_unlisted` | `requireGroupListed` | **Automated:** `TestADelegateGrantsOnlyToListedGroups`, `TestAnAgencysGroupList` |
-| GR-10 | **An agency's repository is on a host a global administrator allowed** (2.4.0) — the URL an agency's administrator gives for its repository is held to the installation's list of allowed Git hosts on connect, test, sync and publish, so an agency administrator cannot aim the server's Git client at an arbitrary internal service; the refusal names Settings → Repositories and the built-in agency to work in (2.5.6). **2.5.6:** the list can be switched off (`gitAllowedHostsEnforced`, absent = on, on for new and upgraded installations; a global administrator's, a change-log row). Off, only the host test is skipped: the URL is still http(s) with no user or password, and every clone, fetch and push still goes through `httpx.SafeTransport` (SU-7). **What off gives up:** an agency administrator may point the server's Git client at any internal http(s) service the egress guard lets through (RFC-1918 included by default) and learn from the answer whether it is there and what its errors say. Under the cooperating-departments model that takes a deliberate act; leave the list on unless every agency administrator is trusted with it. Turning it on names the repositories the list would stop before it is saved (`GET /settings/git-allowed-hosts/outside`) | `settings.CheckRepoURL` (`hostAllowed`), `settings.GitAllowedHostsEnforced`, `settings.ReposOutsideHosts` | **Automated:** `settings.TestAnAgencysRepositoryURLIsHeldToTheAllowedHosts`, `TestTheAllowedHostsListCanBeSwitchedOff`, `TestTheAllowedHostsRefusalNamesTheScreenAndTheAgency`, `TestTheReposOutsideAListAreNamed`; `gitlab.TestASyncAndAPublishAreHeldToTheAllowedHosts`, `TestASyncWithTheAllowedHostsSwitchedOff`; `api.TestON3_TheAllowedHostsSwitchIsAGlobalAdministrators` |
-| IN-12 | **A definition reaches another agency only as a commit into its repository** (2.5.0) — a global administrator's `POST /agencies/{agencyId}/assign` writes the job or workflow and what it needs that the agency lacks as one commit (new files only, fetched first, no force, the clone put back on failure), each file stamped `metadata.origin`; the agency's sync and its own review then see it like any other change. Bindings, credentials and calendars it lacks are listed or refuse the assignment; nothing is created in the app | `gitlab.Registry.Assign`, `gitlab.CommitFiles` | **Automated:** `gitlab.TestAnAssignmentIsOneCommitCarryingTheWholeSet`, `TestAWorkflowsAssignmentCarriesWhatItRuns` |
+| GR-10 | **An agency's repository is on a host a global administrator allowed** (2.4.0) — the URL an agency's administrator gives for its repository is held to the installation's list of allowed Git hosts on connect, test and sync (and on publish, until 2.6.0 removed it), so an agency administrator cannot aim the server's Git client at an arbitrary internal service; the refusal names Settings → Repositories and the built-in agency to work in (2.5.6). **2.5.6:** the list can be switched off (`gitAllowedHostsEnforced`, absent = on, on for new and upgraded installations; a global administrator's, a change-log row). Off, only the host test is skipped: the URL is still http(s) with no user or password, and every clone and fetch still goes through `httpx.SafeTransport` (SU-7; there is no push since 2.6.0). **What off gives up:** an agency administrator may point the server's Git client at any internal http(s) service the egress guard lets through (RFC-1918 included by default) and learn from the answer whether it is there and what its errors say. Under the cooperating-departments model that takes a deliberate act; leave the list on unless every agency administrator is trusted with it. Turning it on names the repositories the list would stop before it is saved (`GET /settings/git-allowed-hosts/outside`) | `settings.CheckRepoURL` (`hostAllowed`), `settings.GitAllowedHostsEnforced`, `settings.ReposOutsideHosts` | **Automated:** `settings.TestAnAgencysRepositoryURLIsHeldToTheAllowedHosts`, `TestTheAllowedHostsListCanBeSwitchedOff`, `TestTheAllowedHostsRefusalNamesTheScreenAndTheAgency`, `TestTheReposOutsideAListAreNamed`; `gitlab.TestASyncIsHeldToTheAllowedHosts`, `TestASyncWithTheAllowedHostsSwitchedOff`; `api.TestON3_TheAllowedHostsSwitchIsAGlobalAdministrators` |
+| IN-12 | **Assignment by commit is removed** (2.6.0) — from 2.5.0 to 2.5.9 a global administrator's `POST /agencies/{agencyId}/assign` wrote a job or workflow, and what it needed that the agency lacked, as one commit into the agency's repository (`gitlab.Registry.Assign`, `gitlab.CommitFiles`). The route, its code, the tables `assignments` and `assignment_files` (migration `1910`) and the notice `assignment_update_available` are gone. A definition now reaches another agency as a zip its reader downloads and that agency's people commit themselves (DS-j below). The files earlier assignments committed stay in the agencies' repositories; sync still accepts a `metadata.origin` stamp and ignores it | the route is not registered; absent from `writeRouteGates` | **Automated:** `api.TestDownloadFilesIsARead` (the route answers as one that is not there), `gitlab.TestSyncGoesOnAcceptingAnOriginStamp`, `preflight.TestThe260SectionCountsThePastAssignments` |
 | — | **`/settings/gitlab` is gone** (2.5.0) — `GET`/`PUT /settings/gitlab` and `POST /settings/gitlab/webhook-secret/rotate`, which addressed the built-in agency's repository, are removed; its repository became `/agencies/global/git-repo` like every other agency's, under the same gate. **2.5.3:** Administration has no repository: `GET` shows only a leftover (`leftover: true`, else 404 `not_connected`), `PUT` is 422 `central_runs_nothing`, and `DELETE` removes a leftover as a global administrator's repair with a reason | `api/settings_mount.go` | **Automated:** `TestTheSettingsGitlabRoutesAreGone` |
 
 Accepted notes:
@@ -856,7 +875,8 @@ Accepted notes:
   (2.5.0). What still acts on every agency is an alert rule of Administration's,
   which matches every agency's runs, and the installation's settings (the freeze,
   the concurrency ceiling, retention, sign-in, the relay); both are a global
-  administrator's to write.
+  administrator's to write (the freeze, since 2.5.9, one holding Manage
+  freezes).
 - **A sub-workflow is authorized as it resolves at that moment.** A child that
   is disabled when its parent is triggered and enabled before its step is
   reached runs on an authorization that did not see it.
@@ -867,11 +887,14 @@ Accepted notes:
   agency catalog, role templates, and five installation settings (general,
   the freeze, audit and compliance, the local runner, the relay) —
   `TestEveryGetRouteIsClassified` holds the list.
-- **A global administrator's assignment is a commit into the agency's
-  repository, and the agency keeps the last word.** Giving a definition again
-  replaces only what changed at the origin and is refused where the agency
-  changed its copy (`changed_by_agency`); an update is announced to the
-  agency (`assignment_update_available`), never pushed unasked.
+- **Nobody is told when an original changes** (2.6.0). From 2.5.0 to 2.5.9 a
+  global administrator's assignment was a commit into the agency's
+  repository, an update at the origin was announced to the agency
+  (`assignment_update_available`), and giving the definition again was
+  refused where the agency had changed its copy. Assignment is removed and
+  its record with it: the files an agency took, by assignment or by Download
+  files, are its own from then on, and nothing compares them with where they
+  came from.
 - **A workflow has no token opt-in.** A service account can trigger any
   workflow its grant covers; only jobs have `requestable`.
 
@@ -883,21 +906,21 @@ agency catalog, global administrators, the installation's change log,
 Activity and notices, the installation freeze, its alert rules (which match
 every agency's runs) and push targets, and the calendar catalogue, which no
 run reads. It owns no scope, runner, registration token, schedule, script,
-job, workflow, reaction, secret, variable, SSH key, host record, bastion or
+job, workflow, reaction, secret, variable, SSH key, host record or
 repository connection. Nothing moves automatically at the upgrade: what
 Administration owned stays, does not run, and is listed by the `central_holds_work`
 notice with the way out for each kind.
 
 | # | Control | Enforced by | Verification |
 |---|---|---|---|
-| CA-a | **Nothing that runs is created in Administration, or moved into it** — every creation that chooses an owner refuses Administration whether it is named, defaulted, or the caller works in Administration (ids de-duplicated first, so naming it twice is one id), except an alert rule and a push target; a job with no scope, or on a scope no agency of the caller's holds, is refused as Administration's; a new workflow, or an edit that would make one Administration's; the schedule composer; a move, a repair or a scope clone into Administration. The refusal comes before the permission check: an agency administrator who names Administration gets 422 where it was 403, and nothing is disclosed. A registration token is a creation like the others | `api.failCentralRunsNothing` (422 `central_runs_nothing`), `requireCreationAgencies` with `centralMayOwn`, `composeOwnerFor`, `workflowSaveOwner`, `requireMove` | **Automated:** `api.TestCA1NothingThatRunsIsCreatedInCentral`, `TestCA1NothingMovesIntoCentral`, `TestCA1AScopelessJobComposedInAnAgencyIsThatAgencys`, `TestCA1ARestrictedComposerStillCannotAuthorAScopelessJob`. **Operator:** as a global administrator, `POST /api/v1/runners/registration-tokens` with `{"agencyId":"global"}` answers 422 `central_runs_nothing` |
+| CA-a | **Nothing that runs is created in Administration, or moved into it** — every creation that chooses an owner refuses Administration whether it is named, defaulted, or the caller works in Administration (ids de-duplicated first, so naming it twice is one id), except an alert rule and a push target; a job with no scope, or on a scope no agency of the caller's holds, is refused as Administration's; a new workflow, or an edit that would make one Administration's; the schedule composer; a move, a repair or a scope clone into Administration. The refusal comes before the permission check: an agency administrator who names Administration gets 422 where it was 403, and nothing is disclosed. A registration token is a creation like the others | `api.failCentralRunsNothing` (422 `central_runs_nothing`), `requireCreationAgencies` with `centralMayOwn`, `composeOwnerFor`, `workflowSaveOwner`, `requireMove` | **Automated:** `api.TestCA1NothingThatRunsIsCreatedInCentral`, `TestCA1NothingMovesIntoCentral`, `TestCA7AScopelessJobIsRefusedEvenForAGlobalAdministrator`, `TestCA1ARestrictedComposerStillCannotAuthorAScopelessJob`. **Operator:** as a global administrator, `POST /api/v1/runners/registration-tokens` with `{"agencyId":"global"}` answers 422 `central_runs_nothing` |
 | CA-b | **What Administration owns does not run** — a definition whose owner is Administration is refused on every origin: the gate (`Gate central`; a person's Run and a token trigger 409 `run_refused`, a promotion holds the parked row), the cron fire of a job and of a workflow (a skipped run recorded with the reason), a reaction (`suppressed_disabled` with its own detail) and the manual workflow trigger, deferred or not. Missed-run detection leaves Administration's definitions out | `scheduler.DefinitionIsCentral` (true only when the definition exists and its owner is `global`; a live definition before a binned one) in `Evaluate`, `fire`, `fireWorkflow`, the reaction path; `scheduleEntriesForDetection` | **Automated:** `api.TestCA1ALeftoverOfCentralsIsRefusedWhenRun`, `scheduler.TestCA1ADefinitionOfCentralsIsNotWatchedForMissedFires` |
 | CA-c | **A run's agency comes from its definition** — a run with no scope, or a scope its agency does not hold, is stamped with its job's agency; the claim mirrors ask for that agency's agent, a scopeless workflow step is inside its workflow's agency, and an unbound run's credentials resolve in that agency only (422 `scope_required`: "this job consumes credentials its run cannot use … create it in the job's agency, or bind the job to the scope it belongs to") | `execspec.ScopeAgencies` (`runAgencyName`), `runref.CheckoutNeedsAgent`, `runref.KeyBindingsNeedAgent`, `runref.StepOutsideWorkflowRepository`, `runref.UnboundRefusal` | **Automated:** `runref.TestCheckoutNeedsAgentForAnAgencysScopelessRun`, `TestRefuseDispatchAScopelessStepOfAnAgencysWorkflow`, `TestUnboundRefusalNamesTheReference` |
-| CA-d | **The database refuses to make a row Administration's** — migration `1670`: `*_not_made_central` triggers, BEFORE UPDATE OF `owner_agency` on secrets, variables, SSH keys, host records, bastions, runners (not the local runner), schedules, workflows and jobs, abort when the new owner is `global` and the old one a real agency. Deliberately the narrow half (the owner's choice): the app's refusals (CA-a, CA-b) are the control, this is a backstop | `db/migrations/1670_central_runs_nothing.up.sql` | **Automated:** `db.TestMigrate1670CentralRunsNothing` (up, down, up) |
-| CA-e | **Administration has no repository, and the environment configures none** — the registry starts no Service for `global`; Administration's repository row is kept as an inert record; `CRONOMICON_GITLAB_*` are not read, and a set one raises a start-up warning and the `environment_settings_ignored` notice; the id-less webhook answers 401; a checkout run that records no repository, or Administration's, is refused (409 `no_checkout_repo`); a leftover is removed only by a global administrator's repair, with a reason, and refused while one of its scopes has work queued | `gitlab.Registry` (`restart`, `repoIDs`), `settings.RepoOfAgency`, `PutAgencyRepo` (`ErrCentralHasNoRepository`), `settings.EnvSettingsIgnored`, `gitlab.RemoveCentralLeftover` | **Automated:** `api.TestCA2CentralHasNoRepository`, `TestCA2CentralsLeftoverRepositoryIsRemovedByARepair`, `TestCA2ALeftoverIsNotRemovedWhileItsScopeHasWorkQueued`, `TestCA2ADefinitionInTheLeftoverIsNotAssignedFrom`, `settings.TestGR2_TheEnvironmentOverridesAreReadByNoRepository`, `gitlab.TestWebhookSecretsOfTheEnvironmentOpenNoRepository` |
+| CA-d | **The database refuses to make a row Administration's** — migration `1670`: `*_not_made_central` triggers, BEFORE UPDATE OF `owner_agency` on secrets, variables, SSH keys, host records, runners (not the local runner), schedules, workflows and jobs (and on bastions, until migration `1880` dropped the table), abort when the new owner is `global` and the old one a real agency. Deliberately the narrow half (the owner's choice): the app's refusals (CA-a, CA-b) are the control, this is a backstop | `db/migrations/1670_central_runs_nothing.up.sql` | **Automated:** `db.TestMigrate1670CentralRunsNothing` (up, down, up) |
+| CA-e | **Administration has no repository, and the environment configures none** — the registry starts no Service for `global`; Administration's repository row is kept as an inert record; `CRONOMICON_GITLAB_*` are not read, and a set one raises a start-up warning and the `environment_settings_ignored` notice; the id-less webhook answers 401; a checkout run that records no repository, or Administration's, is refused (409 `no_checkout_repo`); a leftover is removed only by a global administrator's repair, with a reason, and refused while one of its scopes has work queued. (Until 2.6.0 a definition in the leftover was not assigned from; since 2.6.0 its files can be downloaded by whoever reads the definition: DS-j and its notes) | `gitlab.Registry` (`restart`, `repoIDs`), `settings.RepoOfAgency`, `PutAgencyRepo` (`ErrCentralHasNoRepository`), `settings.EnvSettingsIgnored`, `gitlab.RemoveCentralLeftover` | **Automated:** `api.TestCA2CentralHasNoRepository`, `TestCA2CentralsLeftoverRepositoryIsRemovedByARepair`, `TestCA2ALeftoverIsNotRemovedWhileItsScopeHasWorkQueued`, `settings.TestGR2_TheEnvironmentOverridesAreReadByNoRepository`, `gitlab.TestWebhookSecretsOfTheEnvironmentOpenNoRepository` |
 | CA-f | **Administration enrols no agent** — the environment bootstrap token is refused (401 `bootstrap_token_retired`); a registration token minted for Administration before 2.5.3 enrols nothing and is not consumed (401 `token_for_central`); the API mints none for it (CA-a). An agent serving Administration alone takes no work, since a runner claims its owner's runs only | `runner.checkRegistrationToken` (`runner/token.go`); the claim's owner join (`runner/poll.go`) | **Automated:** `runner.TestBootstrapTokenUnchanged`, `runner.TestRegistrationToken`, `runner.TestALegacyPlacementClaimsOnlyItsOwnersRuns`. **Operator:** an agent started with the old environment token logs `register: server returned 401 …` naming `bootstrap_token_retired`; unset the variable on the server |
 | CA-g | **The local runner belongs to one agency, or to none and is off** — a global administrator gives it an agency; unassigned it is off and cannot be turned on; a change of agency is refused while it runs a run or while scopes are bound to it, deletes its host-key ledger, pending keys and scan requests, turns it off, and is recorded for the installation and both agencies; that agency's administrators then approve the keys of its hosts. `CRONOMICON_LOCAL_RUNNER=forbid` still wins | `settings.SetLocalRunnerOwner`, `settings.LocalRunnerEnabled`, `PUT /local-runner` (`requireGlobal(configureApp)`), `requireRunnerOwner` | **Automated:** `settings.TestCA3TheLocalRunnerIsGivenToOneAgencyOrNone`, `api.TestCA3TheLocalRunnersAgencyReviewsItsHostKeys`, `api.TestCA3AChangeOfTheLocalRunnersAgencyIsJudgedWhole`. **Operator:** after the upgrade, `GET /api/v1/local-runner` shows `owner` null and the runner off until a global administrator gives it an agency |
-| CA-h | **What Administration still holds is listed until it is gone** — one finding per kind (jobs, workflows and schedules built in the app, in-app scopes, secrets, variables, SSH keys, hand-written host records, bastions, agents serving Administration alone, the leftover repository), each with the rows and the way out; each clears when Administration holds none of its kind. Moving a secret, variable or key out is a global administrator's repair with a reason | `notices.checkCentralHoldsWork` (`central_holds_work`) | **Automated:** `notices.TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone`, `TestCA4RetiredNoticesClear` |
+| CA-h | **What Administration still holds is listed until it is gone** — one finding per kind (jobs, workflows and schedules built in the app, in-app scopes, secrets, variables, SSH keys, hand-written host records, agents serving Administration alone, the leftover repository; since 2.6.0 the jobs and workflows listed include those in the recycle bin, which hold their names against every agency, and bastions are no longer a kind), each with the rows and the way out; each clears when Administration holds none of its kind. Moving a secret, variable or key out is a global administrator's repair with a reason | `notices.checkCentralHoldsWork` (`central_holds_work`) | **Automated:** `notices.TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone`, `TestCA4RetiredNoticesClear` |
 
 Accepted notes:
 
@@ -1088,9 +1111,11 @@ declares the feature `ssh-certificates`.
 - A certificate scope stays where it is: a move to another agency is refused
   (409 `certificate_scope_fixed`, and a trigger), a rename or delete while runs
   wait under its name is refused, and a Git prune of it is deferred.
-- No hop is built under a certificate run: a scope with a host behind a bastion
-  cannot switch (422 `bastion_host_needs_key`), the manifest fails such a target
-  with the reason, and the agent refuses one if it arrives.
+- No hop is built under a certificate run: the server names no hop for any
+  target, and the agent refuses a target that names one before any dial.
+  (Until 2.6.0 removed bastions, a scope with a host behind one could not
+  switch, 422 `bastion_host_needs_key`, and the manifest failed such a target
+  with the reason.)
 - The local runner takes no certificate run in this release.
 
 | # | Control | Enforced by | Verification |
@@ -1104,7 +1129,7 @@ declares the feature `ssh-certificates`.
 | SC-g | **Revoke is "stop signing", and is recorded** — removing a grant stamps the unexpired certificates it covered (not one another kept grant covers); a deregister, the reaper's delete and a change of the runner's owner (trigger `runners_owner_changed_drops_cert_grants`, which also drops the grants) stamp every unexpired certificate of the runner; the revoked keys are published for `RevokedKeys` (`GET /agencies/{agencyId}/ssh-ca/revoked-keys`) and written by setup runs | `settings.SetRunnerCertGrants`, `StampRunnerCertificatesRevoked`, `RevokedSSHKeysFile` | **Automated:** `settings.TestSC3_RemovingAGrantRevokes`, `TestSC3_AnOwnerChangeDropsGrantsAndRevokes`, `runner.TestADeregisterRevokesTheRunnersCertificates` |
 | SC-h | **The installation's stop** — off: no signature for a run, a renewal or a test; runs wait | `sshCertificatesEnabled`, `IssueSSHCertificate` (`ErrSSHCertificatesOff`), `SSHCertificatesOnSQL` | **Automated:** `runner.TestCertificatesOffStopsSigning`, `settings.TestSC3_OffStopsTheFirstIssuerAndSigning` |
 | SC-i | **The agent holds the certificate alone** — the per-run key in memory; a shell run never consults the key map, key directory or environment keys; an Ansible run's socket lists only the certificate, refuses Add, Remove, RemoveAll, Lock and Unlock, is `0600` in the `0700` run directory and is removed after the run's control masters end; a target naming `via` fails before any dial | `agent/runcert.go` (`runCert`, `certAgent`, `serveCertAgent`), `agent/executor.go`, `agent/exec_local.go` | **Automated:** `agent.TestACertificateRunLogsInWithEachKeyType`, `TestACertificateRunNeverFallsBackToAKey`, `TestTheRunsAgentHoldsTheCertificateAlone`, `TestAnAnsibleCertificateRunGetsItsOwnAgent`, `TestACertificateRunRefusesAHostBehindABastion`, `runner.TestRunnerAgentE2ECertificateRunAndTest` |
-| SC-j | **A certificate scope stays put** — no move, no rename while runs wait, prune deferred; the switch refuses a bastion host, a scope with no hosts, a bound runner without a grant, and hosts not all ready | `settings.SetScopeSSHAuth`, trigger `scopes_certificate_stays`, `boundScopeBusy`/`BoundScopeBusySQL` | **Automated:** `settings.TestSC3_TheScopesSwitch`, `TestSC3_ACertificateScopeStays`, `api.TestSC3_TheScopeSwitchOverHTTP`, `gitlab.TestSyncPreservesScopeSSHAuth` |
+| SC-j | **A certificate scope stays put** — no move, no rename while runs wait, prune deferred; the switch refuses a scope with no hosts, a bound runner without a grant, and hosts not all ready (and, until 2.6.0 removed bastions, a host behind one) | `settings.SetScopeSSHAuth`, trigger `scopes_certificate_stays`, `boundScopeBusy`/`BoundScopeBusySQL` | **Automated:** `settings.TestSC3_TheScopesSwitch`, `TestSC3_ACertificateScopeStays`, `api.TestSC3_TheScopeSwitchOverHTTP`, `gitlab.TestSyncPreservesScopeSSHAuth` |
 | SC-k | **A CA's retirement and an emergency** — an ordinary retirement keeps the CA's line on the hosts until its private key is wiped (30 days, or the next switch if sooner); an emergency retirement wipes it at once, stamps every unexpired certificate it signed revoked; its line comes off the hosts only by a separate setup run (*Remove retired CAs from the hosts*, or any setup run but Retire), which the scope's panel offers, naming the hosts that still hold it | `settings/ssh_ca_lifecycle.go` (`SwitchSSHIssuer`, `EmergencyRetireSSHCA`, `WipeRetiredSSHCAs`) | **Automated:** `settings.TestSC5_TheSwitch`, `TestSC5_AReturnAndTheWipe`, `TestSC5_AnEmergencyRetirement`, `TestSC5_ThePublishedFile` |
 | SC-l | **The setup helper on a host** (below) — Cronomicon's input never templated; one writer per host; atomic writes; only its own agency's lines; a login's files reached by descriptor | `internal/sshsetup/ssh-certificates-setup.yml` | **Automated:** `sshsetup.TestTheInputIsOpaque`, `TestALaterRunKeepsTheManagedOptions`, `TestASwappedDirectoryDoesNotRedirectAWrite`, `TestASymlinkedKeysDirectoryIsRefused`, `TestASymlinkBelowALoginsHomeIsRefusedForThePrincipalsFile`, `TestTheOwnerRulesWithoutRoot`, `TestOnlyTheLastMissingLevelIsTheLogins`, `TestAFIFOOrAForeignByteDoesNotStopTheHelper`, `TestASharedPrincipalsFileIsNotWritten`, `TestTheBreakGlassKeysFiles`, `TestRenderAndParse` |
 
@@ -1236,8 +1261,8 @@ bytes Cronomicon runs) with a Python helper (3.6 and later, standard library)
 it runs **as root** on each host. Cronomicon builds the run's inventory from the
 scope's host records (name, address, port), not from the scope's inventory
 file, so no inventory variable can make the run local, add a jump, add a key or
-change how it becomes root; a host left out of it (unresolved, behind a bastion,
-a name or address the inventory cannot carry) reports nothing. Its input is
+change how it becomes root; a host left out of it (unresolved, or with a name
+or address the inventory cannot carry) reports nothing. Its input is
 base64 JSON, never templated by Ansible. It holds a lock file
 (`/run/cronomicon-ssh-setup.lock`) for its edits, writes every file through a
 temporary file and a rename, checks the change with `sshd -t` (a change to
@@ -1285,8 +1310,8 @@ confirmation says "retired as far as the files show", because:
 
 Trying each retired key once from outside Cronomicon, and seeing it refused, is
 the only full proof. Retire then revokes each key in Cronomicon (RK-14) unless a
-job or host record of another scope, or any bastion, still uses it, or a host did
-not read it gone.
+job or host record of another scope still uses it, or a host did not read it
+gone.
 
 **Not promised, and why:**
 
@@ -1316,3 +1341,275 @@ not read it gone.
 - **A store's clock.** A Vault / OpenBao issuer sets a certificate's end from its
   own clock; one running more than 30 seconds ahead of Cronomicon's fails every
   signature (Test signing says *the store's clock is ahead*). Keep both on NTP.
+
+## Freezes, and running during one (2.5.9)
+
+A freeze is a control on change: while the installation freeze or an agency's
+freeze calendar holds, nothing of that agency is started (FO-1 to FO-13 in the
+plan). 2.5.9 makes freezes a permission of their own, **Manage freezes**, lets
+a person walk one run through a freeze in force, with a reason, and judges a
+freeze where a run is taken as well as where it is produced. An override is an
+**authorised walk through a control**: the person and the reason are recorded
+and announced, so that it is seen, not prevented.
+
+**Watch for it.** Make an alert rule for **A run is started during a freeze**
+(`freeze-overridden`) on Administration, which matches every agency's runs, and
+send it where the people who set the freeze will read it. Each override is also
+a change-log row (category Runs, the run's agency, with the person's relation
+to it as judged when they asked) and an Activity row, and History marks the
+run *During a freeze*. The upgrade gives Manage freezes to the built-in `admin`
+role only; `cronomicon preflight` lists the grants that lose freeze abilities.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| FO-a | **Freezes are their own permission** — Manage freezes (`roles.manage_freezes`, migration 1870, given to `admin` only) sets, schedules and lifts freezes; a freeze calendar is Manage freezes's and an ordinary one compose's, checked on the stored kind before AND after every write (create, edit, days, delete, catalogue copies, updates, auto mode, push), inside the write's transaction; the installation freeze is Manage freezes on a grant that reaches every agency; a delegate grants it only where they hold it | `api.requireCalendarWrite`, `requireStoredCalendarKind`, `freeze_mount.go` (`requireGlobal(PermManageFreezes)`), the grant writers' amplification check | **Automated:** `api.TestFO11_EachCalendarKindIsItsPermissions`, `api.TestFO11_DeleteAddToAgenciesAndPropagation`, `api.TestFO_ADelegateCannotGrantManageFreezes`, `preflight.TestThe259SectionListsTheGrantsThatLoseFreezes` |
+| FO-b | **An override is the run's permission and Manage freezes on one grant** — judged per freeze before the gate: a freeze calendar on a grant covering the run's scope in its agency, the installation freeze (and a job with no scope) on one reaching every agency; a setup run configureApp in place of Run; 403 `freeze_override_not_allowed` names what is lacking | `api.mayOverride` (`auth.GlobalAdminAll`, `CanInAll`, `CanAgencyAll`) | **Automated:** `auth.TestFO_SeveralPermissionsComeFromOneGrant`, `api.TestFO_APersonsRunThroughAFreeze`, `api.TestFO_BothFreezesSplitGrantsAndAParkedStart` |
+| FO-c | **Only the freeze tier, only that run, only what was judged** — the override skips the freeze tier and no other gate (pause, the caps, Administration runs nothing); a person's start only (a token's is refused, a workflow is not started through a freeze, a deferred run cannot carry one); the gate's second read of the freezes must be covered by the ones the person was judged on, else 409 with the freezes now in force | `scheduler.Evaluate` (`OverrideFreeze`, `Overrode`, `FreezesUnread`), `scheduler.FreezesCovered`, `SameFreeze` | **Automated:** `scheduler.TestFO_TheGateOverridesAFreezeForTheStartsThatMay`, `scheduler.TestFO_AnOverrideLetsNoOtherGateThrough`, `scheduler.TestFO_AnOverrideCoversOnlyWhatItNames`, `api.TestFO_AServiceAccountsStartCarriesNoOverride`, `api.TestFO_AWorkflowIsNotStartedThroughAFreeze` |
+| FO-d | **Recorded with the run and announced** — `runs.freeze_override` (who, why, when, relation, every freeze), written by the one run writer at insert; a change-log row, an activity row and the alert `freeze-overridden`; a run parked by Queue policy keeps its override only while the freezes it named are the ones in force (a calendar by uid), announced at promotion | `scheduler.FreezeOverride`, `AnnounceFreezeOverride`, `promoteOne` | **Automated:** `scheduler.TestFO_AParkedOverrideIsHonouredWhileItsFreezeHolds`, `scheduler.TestFO_AParkedOverrideOutlivesMidnightUnderTheSameCalendar`, `api.TestFO_APersonsRunThroughAFreeze` |
+| FO-e | **A freeze is judged where a run is taken** — a queued run is not claimed while the installation freeze or a freeze calendar of its agency holds, in the claim and both mirrors (workflow steps and overridden runs exempt); the scheduler's tick ends such a run as skipped with the reason; a running run is not touched; the local runner the same | `execspec.FreezeRuleSQL`, `runner.Claim`, `EligibleOnlineRunnerForRun`, `UnclaimableReason`, `Scheduler.EndFrozenQueuedRuns`, `calendar.ReadFreezesNow` | **Automated:** `runner.TestFO13_AFreezeStopsAQueuedRunAndTheTickEndsIt` (96 arrangements, the claim, both mirrors and the tick agreeing), `runner.TestFO13_TheWindowTheReasonAndARunningRun`, `runner.TestFO13_TheLocalRunnerTakesNothingAFreezeStops`, `scheduler.TestFO_TheFreezeReadersAgree` |
+
+**Not promised, and why:**
+
+- **An override is not a second person's approval.** One person holding both
+  permissions on one grant starts the run; the record and the alert are how it
+  is seen afterwards. Give Manage freezes to the people who set freezes, not to
+  everyone who runs jobs.
+- **A freeze does not stop a run already taken.** A run a runner holds when the
+  freeze comes into force finishes, and so does a running workflow's next step.
+- **A freeze read that fails admits.** The gate and the claim log a failed read
+  and let the run through rather than stopping every agency's work on a
+  database error.
+- **The reason is free text.** It is recorded as written, masked like any audit
+  text, and judged by nobody.
+- **The tick ends a frozen queued run at its next pass**, not at the instant the
+  freeze comes into force; no runner takes it in between.
+
+
+## One owner per definition, and Cronomicon read-only to Git (2.6.0)
+
+A job, a workflow or a schedule is **managed in Git** (a file of its agency's
+repository, read-only in the app) or **built in the app**, never both, and a
+name is one definition per agency (DS-1 to DS-10 in the plan). Until 2.6.0 an
+agency could hold one name in both places, and a reference by name chose
+between them by an order: making or removing one definition could change
+which of the two a reference by name took (a workflow step, a sub-workflow
+step, a composed job's schedule), with no edit to the reference. That order
+is deleted within an agency. A step of a
+workflow built in the app names its job by identity. Cronomicon reads an
+agency's repository and never writes to one: Publish and "Give to an
+agency…" are removed, and **Download files** hands a definition's files to a
+person instead. Bastions are removed.
+
+**Before the upgrade.** Run `cronomicon preflight` with the new image and keep
+its output. Its 2.6.0 section lists the names an agency holds twice (2.6.0
+does not start while there is one, and `preflight` exits 4), the workflow
+steps the first start pins, what becomes of the built-in role `approver`, and
+the bastion and host records the upgrade changes. For `approver` that output
+is the only record: a migration writes no change-log row. Lines marked `!!`
+need action first.
+
+**Watch for it.** A file whose name the app holds is listed with its
+repository's problems (Settings → Repositories) and by the notice
+`git_sync_problems`. A workflow that runs two agencies' jobs is listed by
+`workflow_spans_agencies`. Each workflow the first start pins is a change-log
+row (category Workflows, actor `system`). A download writes nothing in the
+database. Its trace is the request line (`GET /api/v1/jobs/<id>/download`,
+`/api/v1/workflows/<id>/download`) in the process log, which has the path and
+the peer address and not the person, and in your reverse proxy's access log.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| DS-a | **One name, one definition** — a job's, a workflow's and a schedule's name is held once per agency, by a file of the agency's repository or by a definition built in the app. One predicate is the rule: never between two Git definitions; otherwise when both are the same agency's, or either is a definition the built-in agency built in the app (those names count against every agency's, as before). Every writer asks it: the composers' create, an edit that moves a definition to another agency, a restore from the recycle bin, and sync; the job and workflow writers ask again inside their write transaction. A definition in the recycle bin holds its name. A person is answered "name already in use" (the oracle rule: the answer does not say who holds the name, or where). Schedules also have a unique index on agency and name (migration `1890`) | `execspec.NameConflicts`, `NamePoolConflict`, `WorkflowNamePoolConflict`, `ScheduleNameConflict`; `ux_schedules_owner_name` | **Automated:** `api.TestDS2_TheAppRefusesANameItsAgencysRepositoryHolds` (each composer's create and the restore; another agency's file of the name is no conflict), `db.TestTheNameGuard` (the index) |
+| DS-b | **A database that holds a name twice is not upgraded** — the start asks the same predicate of every pair of one definition built in the app and one file, recycle bin included, before it applies a migration of 2.6.0. On any pair it refuses to start, names up to ten, and leaves the database as it was. An empty owner is read as the built-in agency's, as the predicate reads it. One departure: a database older than 2.4.0 has no owner on its jobs yet, so it is first brought to 2.5.9's schema (`1870`) and asked there; refused, it stays at `1870` and the message says to start 2.5.9 on it. `preflight` lists the same pairs ahead of time, with what refers to each and which of the two it takes today, and exits 4 | `db.refuseNameCollisions`, `NameCollisions`, `ErrNameCollisions` (asked by `db.Migrate` before any migration of 2.6.0, so no caller migrates without it); `preflight/v260.go` | **Automated:** `db.TestTheNameGuard`, `TestTheNameGuardOnAnOlderDatabase`, `TestTheNameGuardReadsAnEmptyOwnerAsTheBuiltInAgencys`, `preflight.TestThe260SectionListsTheNamesHeldTwice`, `TestThe260SectionResolvesAsTheEngineDoes`, `cmd/cronomicon` `TestPreflightExitsFourWhen260WillRefuse`. **Operator:** run `preflight` against a copy of the database before the upgrade; exit status 4 means the start will refuse |
+| DS-c | **A file whose name the app holds is not synced** — sync asks the predicate for each schedule, job and workflow file (jobs and workflows inside its transaction; a job file with no `metadata.name` by the name it is stored under). Such a file is left out and listed with the repository's problems (Settings → Repositories, the notice `git_sync_problems`); the sync is not marked partial and nothing is pruned for it. So a commit to a repository cannot put a second definition beside one built in the app, for a reference by name to fall through to | `gitlab` `heldByApp`, `JobYAML.StoredName` (`gitlab/sync.go`) | **Automated:** `gitlab.TestAFileWhoseNameTheAppHoldsIsNotSynced`, `TestANamelessJobFileIsJudgedByTheNameItIsStoredUnder` |
+| DS-d | **No order between the sources within an agency, and nothing resolves differently** — a workflow step, a sub-workflow step, the composer's step check and a composed job's schedule each make one lookup by name in the agency; two answers refuse. `jobSource`, `onSource` and `?source=` are statements that must hold, not an order, and a `jobSource` that names neither source is refused by the composer. The tests keep verbatim copies of 2.5.9's lookups and compare every arrangement the rule allows; an arrangement it forbids must refuse | `workflow.resolveJobDefOn`, `loadChildWorkflow`, `api.stepJobRow`, `scheduleRefQuery`; `workflow.ValidateSteps` | **Automated:** `workflow.TestDS5_AStepsJobResolvesAsBefore`, `TestDS5_ASubWorkflowStepResolvesAsBefore`, `TestDS5_TheGridHoldsTheCasesThatMatter`, `api.TestDS5_TheComposerFindsAStepsJobAsBefore`, `TestDS5_AScheduleRefFindsItsScheduleAsBefore`, `workflow.TestAJobSourceThatNamesNoSourceIsRefused` |
+| DS-e | **A step of a workflow built in the app names its job by identity** — a save gives a step sent by name the identity of the one job (or sub-workflow) its workflow's own agency holds, inside the write transaction, by the engine's own lookup. The first start of 2.6.0 does the same once for stored steps (one change-log row per workflow changed, actor `system`; the marker is written only when no write failed). A step that finds none, or more than one, stays by name and runs as it did. A pinned step runs that job and no other: a job made later under the same name is not picked up. The pin reads its result back as the engine reads it, and pins nothing where the two differ (a key in another letter case) | `workflow.PinJobSteps`, `PinStoredSteps` (marker `upgrade.2.6.0.pinSteps`), `pinnedAsMeant`; `api` `writeComposedWorkflow` | **Automated:** `api.TestDS3a_ASaveGivesAStepByNameItsJobsIdentity`, `workflow.TestDS3a_TheFirstStartPinsTheStoredSteps`, `TestDS3a_AGraphThePinCannotRewriteSafelyIsLeftAsItIs`, `preflight.TestThe260SectionListsTheStepsByName` |
+| DS-f | **A workflow's stored steps are read in its own agency** — every check that asks whose a workflow is (an edit, a delete, the spanning check and its notice `workflow_spans_agencies`) reads a step by name as the workflow's own agency's job or workflow, or as nothing, as the engine runs it. Another agency's definition of the name gives that agency no authority over the workflow and takes none from its own administrators; a workflow none of whose steps resolve is its owner agency's to change. A revision restored is read in the workflow's agency, as an edit is. The three defects this closes are below | `api` `asStoredGraph`, `stepJobRow`, `requireComposeStepScopes`, `requireJoblessWorkflowOwner`, `workflowJobAgencies`; `notices.SpanningWorkflows` | **Automated:** `api.TestDS3a_AnotherAgencysJobOfANameIsNotRefusedOverAWorkflowItCannotSee`, `TestQ283_AStoredSubWorkflowStepByNameIsItsOwnAgencys`, `TestQ283_ARevisionRestoredIsReadInItsWorkflowsAgency`, `workflow.TestDS3a_TheCheckReadsAStepAsTheEngineDoes`, `TestDS3a_TheCheckFindsASubWorkflowAsTheEngineDoes`, `notices.TestAStepByNameIsItsWorkflowsAgencysJob` |
+| DS-g | **A save tells nothing of another agency's names** — for anyone but a global administrator, a step of the graph being saved that names a job or a workflow by name is its workflow's own agency's, or it is unknown: 422 "step references unknown job" (or "unknown workflow"), the answer a name nobody holds gets, compared byte for byte. The same holds for the dry run, the cycle check (a graph of agency and name, never another agency's edges), an `ownerAgency` the caller does not compose in (a home that holds nothing) and a made-up `workflowUid` (judged by its identity alone). A caller with no agency in use is read among the agencies they compose in, and nowhere else | `api` `composeReach`, `composeReachOf`, `noAgencyHome`, `incomingHome`, `workflowRefGraph`, `graphHome` (`api/compose_home.go`, `workflow_compose_mount.go`) | **Automated:** `api.TestQ283_NoRequestTellsAnotherAgencysNameFromNobodys`, `TestQ283_AnotherAgencysNameIsUnknownNotForbidden`, `TestQ283_AComposerOfTwoAgenciesIsReadAmongTheirOwn`, `TestQ283_AnotherAgencysWorkflowsCloseNoCycle`, `TestQ283_ACallerWithNoHomeIsJudgedInTheWorkflowsOwnAgency`, `TestDS5_TheComposerFindsAStepsJobAsBefore` |
+| DS-h | **Cronomicon never pushes to a repository** — it makes no commit and no push: `POST /schedules/publish` and `POST /agencies/{agencyId}/assign` are not registered, and the code that committed and pushed (`gitlab/publish.go`, `assign.go`, `commitfiles.go`) is deleted. The connection test asks the remote for its refs and nothing more, and a save accepts a token that can only read (`token_cannot_push` is gone). With the route went the check of the base commit that refused a publish over a branch that had moved: there is no write for it to guard. **Recommended:** give each repository a token with read access only, and replace one that can write; a compromised server, or a copy of its database with the KEK, then cannot change what an agency's repository says | `api/git_mount.go`, `gitlab.TestConnection`, `api` `requireAnsweringConnection` | **Automated:** `api.TestDownloadFilesIsARead` (both routes answer as routes that are not there), `TestEveryWriteRouteIsClassified` (neither is in its table, and a route with no class fails it), `gitlab.TestTestingAConnectionListsTheRemotesBranches`, `api.TestI3_GlobalsConnectionIsRefusedAndAnEditOfTheTokenAloneIsTestedAgain` (a read-only token is saved). No test scans the code for a push: that part is by inspection. **Operator:** on the Git host, confirm each repository's token cannot write |
+| DS-i | **Seven permissions, and nobody's access changes** — the permission to publish (`publishSchedule`) is gone with its one route; `/capabilities` carries neither it nor `publishScheduleGlobal`, and a role `PUT` that still sends the key has it ignored. Migration `1900` settles the built-in role `approver`, which differed from `operator` by that permission alone, judged against `operator` as it is now: removed where nothing names it; its grants and service accounts moved to `operator` where the two grant the same; kept as an ordinary role where an administrator changed one of them. A role is matched as sign-in matches it, white space included | migration `1900_publish_removed`; `auth.PermissionNames`; `preflight/v260_readonly.go` | **Automated:** `preflight.TestThe260SectionSaysWhatTheMigrationDoesWithApprover` (nine cases, on schema `1870` and on `1410`: what `preflight` says against what the migration does, and what every grant and service account may do before and after), `auth.TestPermissionsOrIsCompleteOverEveryField` (seven), `api.TestRolesAreDataAndSeeded` (three built-in roles), `TestRoleLockoutFloors` (the ignored key) |
+| DS-j | **Download files is a read, gated as the definition's detail** — `GET /jobs/{jobId}/download` and `GET /workflows/{workflowId}/download` answer whoever may read the definition; anyone else gets 404 with the body a definition that is not there gets. A job that a workflow's step runs is included only when the caller may read that job, by the detail's own rule; one left out is named in the zip's `README.txt`. Every file comes from the definition's own repository. The README names the secrets, variables and SSH keys the files refer to or are bound to in the app; no stored value is read for it | `api/download_mount.go` (`requireReadableJob`, `workflowReadable`, `mayReadJobOf`), `gitlab.Registry.Download` | **Automated:** `api.TestDownloadFilesIsARead`, `TestDownloadLeavesOutAJobTheCallerMayNotRead`, `gitlab.TestADownloadCarriesAJobWithWhatItNeeds`, `TestADownloadOfAWorkflowFollowsItsSteps` |
+| DS-k | **A download reads the repository's objects, never the working tree** — each file is read from the clone's objects at the repository's synced commit. A symbolic link or a submodule is never followed: one inside a script's project directory is left out and named, and a path that is one is refused. A path that is not a clean path inside the repository (a backslash, a control character) is left out and named, because another agency's people unpack the zip; a tree with an entry named `..` or `.git` (in any letter case) is refused by the Git library's own walk (go-git 5.19), and the download with it. The zip's writer holds every entry to a clean path again itself (2.6.1). A handover's download (`?handover=1`, 2.6.1) holds only what is marked to be handed over and nothing of the repository's (HO-f below) One file is read where one is meant; only a script's project directory is copied whole. One download is bounded at 64 MiB, held against the files' recorded sizes before any content is read | `gitlab.ReadCommitTree` (`TreeRead.Budget`, `FileOnly`), `validateCommitPath`, `MaxDownloadBytes` | **Automated:** `gitlab.TestReadCommitTreeReadsFilesAndNeverFollowsALink`, `TestADownloadLeavesOutAnUnsafePath`, `TestADownloadReadsOneFileWhereOneIsMeant`, `TestADownloadIsRefusedWhereThereAreNoFiles`, `TestHO6_ACraftedTreeReachesNoFurtherThanTheZip` (a crafted tree through to the zip unpacked as `unzip` would), `TestHO6_ADownloadDuringASyncIsOfOneCommit` (a sync, and a re-clone, in the middle of a download), `TestHO6_TheZipHoldsItsOwnEntries` |
+| DS-l | **A Git-owned job's environment names no reserved variable** — a job file's new `spec.env` is held to the composer's rule: no name in the `CRONOMICON_` namespace, which is where injected references and the run's own variables live. A refused or malformed value is an error in `cronomicon validate` and a warning at sync, where it is stored as none and the job still syncs | `gitlab` `JobYAML.StepDefaults` (`envref.ValidateOperatorEnv`) | **Automated:** `gitlab.TestDS8_SyncStoresAJobsEnvAndStepDefaults`, `TestDS8_ValidateHoldsAJobsNewKeys`, `api.TestDS8_AFileCanSayWhatTheEditorCan` |
+| DS-m | **Bastions are removed** — migration `1880` deletes the bastion records and each host record's bastion, and resets the *verified* state of a host that was last tested through one. The local runner builds no hop, a bastion is neither scanned nor trusted, `/ssh/bastions*` are gone, and a host record written with `via` is refused (422). The server names no hop in any run's manifest. History stays readable: a secret use `bastion_auth`, the change log's Bastions rows. The pass that carries pre-2.3.0 host keys no longer carries a bastion's | migration `1880_bastions_removed`; `sshexec` (`dial`, `hostTrust`); `runner.CarryServerHostKeys` | **Automated:** `db.TestMigrate1880RemovesBastions`, `api.TestBastionsAreGone`, `sshexec.TestSSHExecutorDoesNotConnectToAnUnapprovedHost`, `preflight.TestThe260SectionListsWhatUsesABastion`, `TestThe260SectionReadsItsOldestSchema` |
+
+### What the reviews of 2.6.0 found in a workflow's steps
+
+Each was an authority or disclosure defect in code that read a step **by
+name across agencies**. All three are fixed, and each fix has a test that
+fails on the code as it was.
+
+- **Another agency's job of a name locked an agency out of its own workflow,
+  and let the other agency delete it** (the review of DS3a, finding 1). The
+  edit and the delete authorize against the graph that is stored. They read a
+  step by name among every agency's jobs. Where FIN's workflow named `ghost`
+  and TAX then made a job `ghost`, FIN's administrator was refused the edit
+  and the delete of FIN's workflow (403, naming TAX's scope). Where every step
+  of FIN's workflow named only names TAX holds, TAX's administrator could
+  delete FIN's workflow. The same defect stood for a sub-workflow step: FIN's
+  workflow whose one step named a workflow only TAX holds was TAX's
+  administrator's to edit and delete (found building DS4). Fixed in DS-f.
+- **A save told a composer whether another agency holds a name** (question
+  283, and the review of DS4, findings H1 and H2). A composer who named, by
+  name, a job only another agency holds was answered 403 "compose is required
+  on scope tax-hosts": a job of that name exists, and here is its scope. A
+  name nobody holds was answered 422 "unknown job". The first fix left two
+  ways round it: writing another agency as `ownerAgency` with no agency in
+  use, and sending a made-up `workflowUid` beside a name. The cycle check
+  also joined every agency's workflows by name, so another agency's edges
+  could refuse a save and spell their names in the refusal. Fixed in DS-g.
+- **A revision's restore was read with no agency** (the review of DS4, finding
+  M1). Its steps by name were looked up across agencies, so a restore could be
+  refused as a change of agency, and a global administrator told to repair
+  could move the workflow to another agency where the same graph sent as an
+  edit stayed put. Fixed in DS-f.
+
+**What a global administrator still sees, and what identity still tells.** A
+global administrator's save looks a name up across agencies, as before: a
+repair names another agency's jobs by name. A step that names another
+agency's job **by identity** keeps the answers it had: 403 on the scope the
+job is on, 409 `crosses_agencies`, 403 "a repair". And a step sent with a
+job's identity and the wrong name is told the pinned job's name. An identity
+is not guessed; whoever holds one has been shown the job.
+
+### A former bastion host, dialled directly
+
+The upgrade refuses nothing (the owner's decision): a host record that was
+behind a bastion is dialled directly afterwards. Where the hop was needed,
+the run fails as unreachable. The other case is the one to check before
+upgrading (the review of DS1, finding 1):
+
+- **Host-key trust is by address.** A record's key is looked up under the
+  address the record is dialled at. If another machine has that address in
+  the runner's own network, the run reaches **that** machine. It passes
+  host-key verification when the runner trusts that machine's key, and it
+  runs there when the login is accepted. Private address ranges repeat
+  between networks, so this is not far-fetched.
+- **What `preflight` says.** Its 2.6.0 section lists every bastion record the
+  upgrade deletes and every host record it will dial directly. It marks with
+  `!!` each such host whose own address a bastion or a directly dialled record
+  also uses. It lists the bastion addresses the local runner still trusts a
+  key for: remove each under Runners → Local runner → Host keys unless a host
+  record is dialled there. An agent's own `known_hosts` may hold them too.
+- **What it does not do.** The migration does not supersede a ledger row, and
+  `preflight` compares records with records: a machine at that address that
+  no record names is not flagged. The owner's decision was that flagging is
+  enough.
+
+Give each such host a runner inside its network and bind the scope to it, or
+change the record's address, before the upgrade.
+
+**Not promised, and why:**
+
+- **A download is not recorded.** It writes no change-log row and no Activity
+  row: it is a read, like opening the definition's panel. Cronomicon's
+  records do not say who took a definition's files (the process log's request
+  line names no person).
+- **A reader takes the files, not only a composer.** Anyone who can read a
+  job can download its script's whole project directory at the synced commit:
+  files beyond the script's body (roles, templates, variable files; a vaulted
+  file in its encrypted form). They are files of the job's own agency's
+  repository.
+- **Nobody is told when an original changes.** The record of assignments is
+  gone and a download leaves none. The files an agency commits are its own;
+  nothing compares them with where they came from.
+- **The built-in agency's leftover repository can be downloaded from.**
+  Assignment refused it. A definition left in it is read at the commit it last
+  synced, by whoever may read that definition.
+- **Downloads are not rate-limited.** Each is built in the server's memory,
+  up to the 64 MiB bound, for any reader of the definition.
+- **Checked since 2.6.1:** a download while a sync or a re-clone of the
+  repository is under way (one commit's rows and files, or a refusal), and a
+  crafted tree followed through to the unpacked zip (DS-k). Not checked: the
+  zip unpacked by every archive tool on a real machine.
+- **A pinned step does not follow a recreated job.** A job or workflow deleted
+  and made again under its name (in the app: purged and made again; in Git:
+  its file removed, synced, and added again) has a new identity. The step
+  fails until it is picked again in the editor. That is the point of the pin,
+  and it is a change for a workflow whose steps were by name.
+- **The order between the sources stays where a lookup crosses agencies.** Two
+  agencies may hold a name, one in each source. A workflow with no agency, a
+  global administrator's save, and the reaction routes that take a bare name
+  still choose between the two there by 2.5.9's order
+  (`SourceOrderAcrossAgencies`: the workflow's own source first; for a
+  reaction route, the definition built in the app), so that no reference
+  changes what it resolves to. The trigger route counts and refuses instead
+  (409 `ambiguous_name`).
+- **Two steps of one name with different `jobSource`** are one reference to
+  the engine (the last decides) and two to the spanning check. Only the
+  workflow's own agency can be counted wrongly. Older than 2.6.0, not changed.
+- **A stored token that can write keeps working.** Cronomicon does not tell a
+  read-only token from one that can push, and does not ask for the change.
+  (The bot name and email of a repository were stored and read by nothing
+  until 2.6.1, which dropped them: migration `1980`.)
+- **Cronomicon has no bastion feature.** A host a runner cannot reach directly
+  needs a runner inside its network. The agent's code still follows a hop that
+  its own local inventory file names (unsupported and not documented); a
+  certificate run is never offered to one.
+- **A machine that shares a former bastion host's address** (above).
+- **A Git schedule's `env`** is not held to the `CRONOMICON_` rule by sync or
+  `validate`, where the composer refuses it. Older than 2.6.0; the new
+  `spec.env` of a job is held to it.
+- **Going back to 2.5.9 is lossy.** The bastion table comes back empty, the
+  assignment records are gone, the permission to publish comes back held by
+  `admin` alone, and grants moved from `approver` to `operator` stay there.
+
+## A definition changes owner and stays itself, and GitHub webhooks (2.6.1)
+
+A definition built in the app can be **handed over** to its agency's
+repository, and one managed in Git **returned** to the app, keeping its
+identity (its uid, and with it its runs, tags, notes, bindings, pause state
+and reactions). Before 2.6.1 the only move was to delete and recreate. A
+move is two acts by two parties: a composer's **mark** in the app, then the
+repository's change (a file added, or removed), found by a sync. An omitted
+`onSource` on a reaction now means the agency's definition of that name,
+whichever owns it. A GitHub repository's push starts its sync.
+
+**Before the upgrade.** Run `cronomicon preflight` with the new image and keep
+its output. Its 2.6.1 section lists the files a 2.6.0 sync refused that 2.6.1
+accepts (they start to sync, and their definitions to run, at the first sync;
+read from each repository's stored problems, so it can over-report), the
+kinds of file whose pruning comes back on, and the repositories on github.com
+whose webhook moves to the GitHub route. The first start logs the same once.
+
+**Watch for it.** A takeover ("Handed over") and a return ("Returned to the
+app") are each a change-log row of the definition's agency (actor `git-sync`)
+and an Activity row; a file that
+changed what the app held is a warning in the repository's problems, naming
+each `spec.` key. The notices `handover_waiting` (a mark waiting 14 days) and
+`returned_to_check` (a definition kept in the app with something to check)
+list what is pending.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| HO-a | **A move is marked by whoever may delete the definition** — setting and withdrawing a mark, in either direction, takes Create jobs & workflows on the definition's agency, as its delete does; a mark records who set it and when. The read that tells the screens whether the caller may mark asks the same gate without writing a denial to the audit stream (it asks, it does not try) | `api` `moveGate`, `mayMark` (`moves_mount.go`); `auth.WithQuietDenials` | **Automated:** `api.TestHO2_AMarkIsSetAndWithdrawnAsADeleteIs`, `TestHO5_TheMoveReadSaysWhatTheScreensNeed`, `TestHO5_WhatIsClearedAndWhoMayMarkEachKind` |
+| HO-b | **Only a marked definition is taken over, and only by its own agency's repository** — a file takes over a definition built in the app only when that definition is marked for a handover and the file is in the repository of the definition's own agency, under its name. A file carries no database identity: a copy committed to another agency's repository makes a new definition there, and claims nothing (question 284). With no mark, a file whose name the app holds is still refused (DS-c). The takeover keeps the app's last state as a final revision (read-only while the definition is managed in Git) and names each `spec.` key the file changes | `gitlab` `takeOver`, `compareTakeovers` (`handover.go`), `definition_moves` (migration `1920`) | **Automated:** `gitlab.TestHO2_NoMarkNoHandover`, `TestHO2_AnotherAgencysMarkIsNotThisRepositorys`, `TestHO2_AJobHandedOverStaysItself`, `TestHO2_AWorkflowAndAScheduleAreHandedOver`, `TestHO2_AFileThatReplacesAnAppEditSaysSo`, `TestHO2_TheFinalRevisionIsAState`, `api.TestHO2_AHandedOverDefinitionsRevisionsAreReadNotRestored` |
+| HO-c | **A return keeps only what the app can hold, judged by the editor** — the mark is judged when it is set by the editors' own checks (a dry run that writes nothing), on what the definition's row holds; one the app cannot hold is refused its mark, saying what the file must stop saying. A file changed after its mark is still kept in the app, with a warning and the notice `returned_to_check` until it is saved in its editor (which runs every check); a definition with no app form at all is held back. A mark withdrawn while a sync runs fails that sync rather than delete the definition | `api` `returnJudgement`, `withComposeDryRun`; `gitlab` `planReturns`, `judgeReturn`, `returnDef` (`return.go`); `definition_moves.judged_digest` (`1940`), `definition_return_checks` (`1960`) | **Automated:** `api.TestHO3_AReturnMarkIsJudgedByTheEditor`, `TestHO3_AReturnMarkIsJudgedOnWhatARealSyncStored`, `gitlab.TestHO3_AJobKeptInTheAppStaysItself`, `TestHO3_AFileChangedAfterTheMarkIsKeptWithAWarning`, `TestHO3_AMarkedDefinitionWhoseFileIsRefusedStaysInTheApp`, `TestHO3_ThereAndBackAgain` |
+| HO-d | **An omitted `onSource` resolves within the reaction's own agency** — a reaction that states no source names its own agency's definition of that name, whichever owns it, and never another agency's; a stated source is still a statement that must hold. Whether it was stated is kept (`reactions.on_source_stated`, `1950`) | `gitlab` `omittedOnSource`; `api` `omittedOnSource` (`reactions_mount.go`) | **Automated:** `api.TestHO4_AnOmittedOnSourceIsTheAgencysDefinitionOfTheName`, `TestHO4_AnOmittedOnSourceFindsItsOwnAgencysJobOfASharedName`, `gitlab.TestHO4_AnOmittedSourceOfADefinitionNewInTheSameSyncAndAgain` |
+| HO-e | **A GitHub delivery is signed, and checked before its body is read** — `POST /api/v1/webhooks/github/{repoId}` takes a delivery whose `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the repository's webhook secret (or the previous one, inside a rotation's overlap), compared in constant time. Before the body is read, a declared length over 25 MiB is 413 and a signature header absent or not of GitHub's shape is 401; the body must arrive within 30 seconds (408) and is read under 25 MiB. A wrong signature, an unknown repository and a repository not recorded as GitHub's are one 401, with the same read made; the GitLab route likewise refuses a GitHub repository (the repository's kind, `git_repos.kind`, migration `1970`, decides). Then the repository's Webhook Enabled setting (403). The body is never parsed: a sync fetches the configured branch whatever a delivery says. A repository is connected with no webhook secret, so it takes no delivery until one is made; Cronomicon never changes a hook at GitHub | `gitlab.Handlers.WebhookGitHub`, `Service.webhookSecrets`, `ValidateWebhookSignature`, `ValidateWebhookToken` (`gitlab/webhook.go`, `handlers.go`); `api` `limitBody` (`isGitHubDelivery`) | **Automated:** `gitlab.TestHO6_AGitHubSignatureIsVerifiedAsGitHubPublishesIt` (GitHub's published example), `TestHO6_AGitHubDeliveryIsCheckedBeforeItsBodyIsRead`, `api.TestHO6_AGitHubRepositorysPushStartsItsSync`, `settings.TestHO6_AWriteKeepsTheKindAndAGitHubRotationAsksNoGitLab` |
+| HO-f | **The handover's download is what the marks say** — `?handover=1` holds the definition, which must be built in the app and marked (409 `not_marked`; 422 for one managed in Git), and each definition built in the app it uses that is marked as well, read in the download's one read transaction; nothing of the repository's. It is gated as every download is (DS-j) | `gitlab.Registry.Download` (`DownloadRequest.Handover`, `markedForHandover`) | **Automated:** `gitlab.TestHO6_AHandoverDownloadHoldsWhatIsMarkedAndNothingElse`, `api.TestHO6_TheHandoverDownloadThroughTheRouter` |
+| HO-g | **A redirect is still not followed, and is named** — the guarded Git client refuses a redirect (SU-8); since 2.6.1 the Test's and the sync's message says so and names where it pointed (without its user part, query or the path git asked for), offering it as the repository's address only when it is on the same host | `gitlab` `redirectHint`, `withRedirectHint` (`redirect.go`), applied in `transfer` and `TestConnection` | **Automated:** `gitlab.TestHO6_ARedirectSaysWhatToDo` |
+
+**Not promised, and why:**
+
+- **A move is not atomic across the two sides.** Between the mark and the
+  sync that finds the file (or its absence), the definition is what it was.
+  An edit made in the app after its files were downloaded is replaced by the
+  file at the takeover (the panel and the editor say so; the takeover names
+  the keys that changed). A revert of a handover's commit removes the file
+  without a return mark, and the sync deletes the definition, as it deletes
+  any whose file is removed: undo a handover with a return.
+- **The unauthenticated GitHub route does work before it can refuse.** A
+  well-shaped forged signature header with a real body makes the server hash
+  up to 25 MiB (twice inside a rotation's overlap) before its 401; the sender
+  pays for the upload. There is no rate limit on either webhook route; put one
+  in the reverse proxy if it matters.
+- **At the upgrade a github.com repository's deliveries move route.** A hook
+  or relay that posted `X-Gitlab-Token` to `/webhooks/gitlab/{id}` for one is
+  refused afterwards; `preflight` names each such repository.
+- **A repository whose token may only read cannot have its GitLab hook
+  updated by a rotation.** The form offers a rotation that leaves the hook to
+  be set by hand.
+- **Going back to 2.6.0 is lossy.** The marks, the record of what a return
+  left to check and each repository's kind are dropped; a definition moved
+  stays where it went; the bot columns come back with their defaults.

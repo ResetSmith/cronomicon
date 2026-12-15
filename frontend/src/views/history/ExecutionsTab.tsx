@@ -39,6 +39,7 @@ import { RunLog } from "./RunLog";
 import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
+import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtInAppZone } from "../../utils/datetime";
 
 interface Run {
@@ -50,6 +51,8 @@ interface Run {
   jobName?: string;
   /** 2.5.8 SC-19: a scope's setup run, which has no job behind it. */
   setupAction?: string;
+  /** 2.5.9 FO-6: started during a freeze: who, why, and which freezes. */
+  freezeOverride?: FreezeOverrideRecord;
   /** 2.5.8 SC6d: the SSH certificates the run was issued (the detail only). */
   sshCertificates?: {
     at: string;
@@ -599,6 +602,14 @@ export function ExecutionsTab() {
         <>
           {r.setupAction ? `Setup: ${setupActionWords(r.setupAction)}` : jobLabel(r) || <EmptyCell />}
           {r.workflowTraceId && <RunChip title={`Part of workflow run ${r.workflowTraceId}`} label="workflow" />}
+          {/* 2.5.9 FO-6: started through a freeze, by a person, with a reason. */}
+          {r.freezeOverride && (
+            <RunChip
+              tone="warning"
+              title={`Started during ${freezesWords(r.freezeOverride.freezes)} by ${r.freezeOverride.by}: ${r.freezeOverride.reason}`}
+              label="During a freeze"
+            />
+          )}
           {r.kind === "ssh-test" && <RunChip title="SSH connection test" label="Test" />}
           {/* RP — a --check run is a REHEARSAL: it records success/failure like
               any other run, so without this badge a dry run is indistinguishable
@@ -903,6 +914,13 @@ export function RunDetail({ traceId }: { traceId: string }) {
           {/* 2.5.2 OP-2 — who to call about this run, and its job one click
               away: the two things an operator mid-incident looked for here and
               had to go to the agency's Jobs page to find. */}
+          {/* 2.5.9 FO-6: who started it during a freeze, why, and which. */}
+          {d.freezeOverride && (
+            <Field label="Started during a freeze">
+              Started during {freezesWords(d.freezeOverride.freezes)} by <strong>{d.freezeOverride.by}</strong>
+              {d.freezeOverride.at && <> at {fmtInAppZone(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
+            </Field>
+          )}
           {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
               findings are. */}
           {d.setupAction && (

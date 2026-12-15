@@ -20,6 +20,10 @@ import (
 // seconds, 300 more than ten, 2,000 eight minutes. Read once, 300 take tens of
 // milliseconds; the bound here is wide enough for the race detector and a
 // slow machine, and far below the first form.
+//
+// The workflows are Finance's and name their jobs by name, the arm 2.6.0 DS3a
+// rewrote (a name is looked up in the workflow's own agency): the one TAX job
+// is pinned by identity, the only way a workflow reaches another agency's.
 func TestSpanningWorkflowsReadsTheGraphOnce(t *testing.T) {
 	pool := open(t)
 	ctx := context.Background()
@@ -55,10 +59,10 @@ func TestSpanningWorkflowsReadsTheGraphOnce(t *testing.T) {
 			steps += fmt.Sprintf(`,{"type":"workflow","name":"go","workflow":"wf-%d"}`, i-1)
 		}
 		if i == n-1 {
-			steps += fmt.Sprintf(`,{"type":"job","name":"job-%d"}`, 2*n-1)
+			steps += fmt.Sprintf(`,{"type":"job","name":"job-%d","jobUid":"j%d"}`, 2*n-1, 2*n-1)
 		}
 		steps += "]"
-		if _, err := tx.Exec(`INSERT INTO workflows (uid, name, source, steps, enabled, synced_at) VALUES (?, ?, 'cronomicon', ?, 1, 't')`,
+		if _, err := tx.Exec(`INSERT INTO workflows (uid, name, source, steps, enabled, synced_at, owner_agency) VALUES (?, ?, 'cronomicon', ?, 1, 't', 'ag-fin')`,
 			fmt.Sprintf("w%d", i), fmt.Sprintf("wf-%d", i), steps); err != nil {
 			t.Fatal(err)
 		}

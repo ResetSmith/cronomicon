@@ -30,7 +30,7 @@ func TestAnAgencysAdministratorTestsAndRotatesTheirRepositorysConnection(t *test
 	const test, rotate = "/api/v1/agencies/ag:FIN/git-repo/test", "/api/v1/agencies/ag:FIN/git-repo/webhook-secret/rotate"
 
 	// ── Testing, before anything is connected ───────────────────────────────
-	for _, who := range []string{gTaxAdmin, gFinApprover, gFinViewer, gAllViewer} {
+	for _, who := range []string{gTaxAdmin, gFinOperator, gFinViewer, gAllViewer} {
 		if code, _ := post(who, test, `{"repoUrl":"http://127.0.0.1:1/fin.git"}`); code != http.StatusForbidden {
 			t.Errorf("%s testing FIN's connection = %d, want 403", who, code)
 		}
@@ -79,8 +79,8 @@ func TestAnAgencysAdministratorTestsAndRotatesTheirRepositorysConnection(t *test
 	}
 	// A test with nothing in it is of the stored connection (which, here,
 	// answers and may push).
-	if code, body := post(gFinAdmin, test, ``); code != http.StatusOK || !strings.Contains(body, `"ok":true`) || !strings.Contains(body, `"canPush":true`) {
-		t.Errorf("testing the stored connection = %d %s, want 200 with ok and canPush", code, body)
+	if code, body := post(gFinAdmin, test, ``); code != http.StatusOK || !strings.Contains(body, `"ok":true`) || strings.Contains(body, "canPush") {
+		t.Errorf("testing the stored connection = %d %s, want 200 with ok, and nothing about pushing (2.6.0)", code, body)
 	}
 	// And a test of another URL, from the form, is still held to the list.
 	if code, _ := post(gFinAdmin, test, `{"repoUrl":"https://evil.example.net/fin.git"}`); code != http.StatusUnprocessableEntity {

@@ -28,8 +28,6 @@ func TestRotateWebhookRefusesMetadataTarget(t *testing.T) {
 
 	if _, err := UpdateGitlabConfig(ctx, pool, cfg, repoid.Global, GitlabConfig{
 		Pat:         "super-secret-pat",
-		BotName:     "cronomicon-bot",
-		BotEmail:    "bot@example.com",
 		WriteBranch: "main",
 		RepoUrl:     "https://169.254.169.254/org/repo.git",
 	}, "tester"); err != nil {

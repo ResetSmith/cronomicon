@@ -75,3 +75,42 @@ describe("WorkflowCanvasEditor (jsdom smoke)", () => {
     expect(screen.getAllByLabelText(/Move .* (up|down)/i).length).toBeGreaterThan(0);
   });
 });
+
+// 2.6.0 DS5 (question 276): the step's source is a statement the job must
+// meet, never a precedence. The select's words say so ("Job must be"; no
+// "auto", no "A11"), and a visible line says what the engine does with it: a
+// step by name is answered only by a job of that kind, a pinned step runs its
+// job whatever the select says (workflow.resolveJobDefOn reads the uid alone).
+describe("WorkflowCanvasEditor — the job's kind (DS5)", () => {
+  const one = (patch: Partial<CanvasNode>): CanvasNode[] => {
+    __resetIds(0);
+    const n = newJobNode("deploy");
+    return updateNode([n], n.id, patch);
+  };
+  const openAdvanced = () => fireEvent.click(screen.getByRole("button", { name: /Show advanced fields for deploy/ }));
+
+  it("labels the select by what it states, with the wire values kept", () => {
+    render(<WorkflowCanvasEditor value={one({})} onChange={() => {}} jobs={JOBS} />);
+    openAdvanced();
+    const sel = screen.getByLabelText("Job must be") as HTMLSelectElement;
+    expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([
+      ["", "either kind"],
+      ["git", "managed in Git"],
+      ["cronomicon", "built in the app"],
+    ]);
+    expect(screen.queryByText(/A11/)).toBeNull();
+    expect(screen.queryByText(/only a job .* answers this step/i)).toBeNull();
+  });
+
+  it("says a step by name is answered only by a job of that kind", () => {
+    render(<WorkflowCanvasEditor value={one({ jobSource: "git" })} onChange={() => {}} jobs={JOBS} />);
+    openAdvanced();
+    expect(screen.getByText("Only a job managed in Git of this name answers this step; otherwise it fails.")).toBeTruthy();
+  });
+
+  it("says a pinned step runs its job whatever the select says", () => {
+    render(<WorkflowCanvasEditor value={one({ jobSource: "cronomicon", jobUid: "u-1" })} onChange={() => {}} jobs={JOBS} />);
+    openAdvanced();
+    expect(screen.getByText("This step names its job by identity: it runs that job whatever this says.")).toBeTruthy();
+  });
+});

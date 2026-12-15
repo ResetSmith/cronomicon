@@ -409,13 +409,18 @@ func RunnerCertSourceAddresses(ctx context.Context, q rowQuerier, runnerID strin
 	// Fails closed (the review of 2.5.8, item 10): a list that cannot be read
 	// is not "none", which would sign with no source-address at all.
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, fmt.Errorf("the runner's certificate source addresses cannot be read: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrCertSourceAddressesUnreadable, err)
 	}
 	if out == nil { // JSON null: not a list, so not "none" either
-		return nil, errors.New("the runner's certificate source addresses cannot be read: not a list")
+		return nil, fmt.Errorf("%w: not a list", ErrCertSourceAddressesUnreadable)
 	}
 	return out, nil
 }
+
+// ErrCertSourceAddressesUnreadable: the runner's stored source addresses do
+// not parse (only a hand edit gets there). Signing refuses; the grants panel
+// says so and lets them be replaced (SC7f's review, carried to 2.5.9's FOa).
+var ErrCertSourceAddressesUnreadable = errors.New("the runner's certificate source addresses cannot be read")
 
 // SetRunnerCertSourceAddresses replaces a runner's source addresses (SC-25).
 // The caller has authorized the change on the runner's owner.

@@ -81,9 +81,11 @@ func seed223(t *testing.T, pool *sql.DB) {
 	}
 	// A Forbid job, whose concurrency key a queued run holds.
 	exec(`INSERT INTO jobs (uid, name, source, run_type, command, created_at, concurrency_policy, concurrency_key) VALUES ('j-nc','nightly-clean','git','bash','echo',?,'Forbid','nightly-clean')`, ts223)
-	exec(`INSERT INTO schedules (uid, name, source, cron, content_hash, skip_calendars) VALUES ('s-git','nightly','git','0 2 * * *','x','["holidays"]'),('s-app','nightly','cronomicon','0 3 * * *','y',NULL)`)
+	exec(`INSERT INTO schedules (uid, name, source, cron, content_hash, skip_calendars) VALUES ('s-git','nightly','git','0 2 * * *','x','["holidays"]'),('s-app','nightly-app','cronomicon','0 3 * * *','y',NULL)`)
+	// The in-app schedule had the Git one's name until 2.6.0, which refuses to
+	// start on a name held in both sources (DS-6; db.TestTheNameGuard holds that).
 	exec(`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, schedule_uid) VALUES ('git','job','backup','nightly','0 2 * * *',0,'nightly','j-ops','s-git')`)
-	exec(`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, skip_calendars) VALUES ('cronomicon','job','rotate','nightly','0 3 * * *',0,'nightly','j-web','["holidays"]')`)
+	exec(`INSERT INTO definition_schedules (owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, skip_calendars) VALUES ('cronomicon','job','rotate','nightly-app','0 3 * * *',0,'nightly-app','j-web','["holidays"]')`)
 	exec(`INSERT INTO calendars (source, name, global, created_at) VALUES ('cronomicon','freeze',1,?),('cronomicon','holidays',0,?)`, ts223, ts223)
 	exec(`INSERT INTO calendar_days (calendar_source, calendar_name, day) VALUES ('cronomicon','freeze','2026-12-24'),('cronomicon','holidays','2026-12-25')`)
 	exec(`INSERT INTO workflows (uid, name, source, steps, created_at) VALUES ('w-web','webflow','cronomicon','[{"id":"a","type":"job","name":"rotate"}]',?)`, ts223)
@@ -113,8 +115,12 @@ func seed223(t *testing.T, pool *sql.DB) {
 }
 
 var tables223 = []string{"scopes", "scope_hosts", "scope_groups", "scope_group_hosts", "scope_group_vars", "scope_host_vars",
-	"scope_runners", "runners", "secrets", "env_vars", "ssh_credentials", "ssh_hosts", "bastions", "scripts", "reference_bindings",
+	"scope_runners", "runners", "secrets", "env_vars", "ssh_credentials", "ssh_hosts", "scripts", "reference_bindings",
 	"jobs", "schedules", "definition_schedules", "calendar_days", "workflows", "runs", "activity", "change_log", "alert_config", "access_grants"}
+
+// The 2.2.3 fixture's bastion (and its host record's via) are not in
+// tables223: 2.6.0's 1880 removes bastions, refusing nothing, and its down
+// does not bring them back (question 280). The two tests say so on their own.
 
 func counts223(t *testing.T, pool *sql.DB) map[string]int {
 	t.Helper()
@@ -150,8 +156,8 @@ func TestC11_TheUpgradeFrom223(t *testing.T) {
 	if err := db.Migrate(pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if v, dirty, err := db.Status(pool); err != nil || dirty || v != 1860 {
-		t.Errorf("schema %d dirty %v (%v), want 1860 clean", v, dirty, err)
+	if v, dirty, err := db.Status(pool); err != nil || dirty || v != 1990 {
+		t.Errorf("schema %d dirty %v (%v), want 1990 clean", v, dirty, err)
 	}
 	var fk int
 	if err := pool.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {
@@ -162,6 +168,10 @@ func TestC11_TheUpgradeFrom223(t *testing.T) {
 		if after[tb] < before[tb] {
 			t.Errorf("%s: %d row(s) before, %d after", tb, before[tb], after[tb])
 		}
+	}
+	var bastionsLeft int
+	if err := pool.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'bastions'`).Scan(&bastionsLeft); err != nil || bastionsLeft != 0 {
+		t.Errorf("the bastions table survived the upgrade to 2.6.0 (%v)", err)
 	}
 
 	// 1590: the queued SSH-executor runs are closed, with the reason, and block

@@ -29,7 +29,7 @@ vi.mock("../api/client", async (importOriginal) => {
     ...actual,
     fetchCapabilities: vi.fn(async () => ({
       vault: false, apprise: false, compose: false, composeUnbound: false, manageRoles: false,
-      configureApp: false, manageEnvVars: false, publishSchedule: false, triggerJobs: false,
+      configureApp: false, manageEnvVars: false, triggerJobs: false,
       killJobs: false, unrestricted: false,
       ...caps,
     })),
@@ -194,5 +194,33 @@ describe("Settings — a global administrator", () => {
     await open();
     expect(screen.queryByText("Installation")).toBeNull();
     expect(screen.queryByText("General Settings")).toBeNull();
+  });
+});
+
+// 2.5.9 FO-11 (question 269): the installation freeze is a section of its own,
+// Manage freezes's on every agency. Its holder alone reaches it, nothing else
+// of Installation; a global administrator without it reads it, read-only.
+describe("Settings — Freezes (2.5.9)", () => {
+  const openFreezes = async (at = "/settings") => {
+    render(
+      <MemoryRouter initialEntries={[at]}>
+        <Settings />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getAllByText("Freezes").length).toBeGreaterThan(0));
+  };
+
+  it("is the one section of a holder of Manage freezes on every agency, and writable", async () => {
+    caps = { manageFreezes: true, manageFreezesGlobal: true };
+    await openFreezes();
+    for (const label of INSTALLATION) expect(rail(), label).not.toContain(label);
+    expect(await screen.findByText("Installation freeze")).toBeTruthy();
+    expect(screen.queryByText(/Read-only: setting, scheduling and lifting/)).toBeNull();
+  });
+
+  it("is read-only, with the reason, to a global administrator without Manage freezes", async () => {
+    caps = { configureApp: true, configureAppGlobal: true };
+    await openFreezes("/settings?tab=freezes");
+    expect(await screen.findByText(/Read-only: setting, scheduling and lifting/)).toBeTruthy();
   });
 });

@@ -557,7 +557,7 @@ func TestAuditWritesChangeLog(t *testing.T) {
 	}
 }
 
-// ── SSH Hosts + Bastions ──────────────────────────────────────────────────────
+// ── SSH Hosts ──────────────────────────────────────────────────────
 
 func TestSshHostCRUD(t *testing.T) {
 	pool := openTestPool(t)
@@ -586,31 +586,6 @@ func TestSshHostCRUD(t *testing.T) {
 	}
 }
 
-func TestBastionCRUD(t *testing.T) {
-	pool := openTestPool(t)
-	ctx := context.Background()
-
-	b, err := CreateBastion(ctx, pool, SshBastionInput{
-		Name: "bastion-us-east", Address: "10.0.0.1", Port: 22,
-	}, "alice@example.com")
-	if err != nil {
-		t.Fatalf("CreateBastion: %v", err)
-	}
-	if b.Name != "bastion-us-east" {
-		t.Fatalf("unexpected name: %s", b.Name)
-	}
-
-	list, err := ListBastions(ctx, pool)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("ListBastions: %v %v", list, err)
-	}
-
-	found, err := DeleteBastion(ctx, pool, b.ID, "alice@example.com")
-	if err != nil || !found {
-		t.Fatalf("DeleteBastion: %v %v", found, err)
-	}
-}
-
 func TestGitlabConfig(t *testing.T) {
 	pool := openTestPool(t)
 	ctx := context.Background()
@@ -623,15 +598,13 @@ func TestGitlabConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if initial.BotName != "cronomicon-bot" || initial.WriteBranch != "main" {
+	if initial.Kind != RepoKindGitLab || initial.WriteBranch != "main" {
 		t.Fatalf("unexpected defaults: %+v", initial)
 	}
 
 	// Update gitlab config
 	_, err = UpdateGitlabConfig(ctx, pool, cfg, repoid.Global, GitlabConfig{
 		Pat:         "my-secret-pat",
-		BotName:     "custom-bot",
-		BotEmail:    "custom@example.com",
 		WriteBranch: "develop",
 		RepoUrl:     "https://gitlab.example.com/org/repo.git",
 	}, "tester")
@@ -643,7 +616,7 @@ func TestGitlabConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.BotName != "custom-bot" || got.WriteBranch != "develop" || got.RepoUrl != "https://gitlab.example.com/org/repo.git" {
+	if got.Kind != RepoKindGitLab || got.WriteBranch != "develop" || got.RepoUrl != "https://gitlab.example.com/org/repo.git" {
 		t.Fatalf("unexpected values: %+v", got)
 	}
 	if !got.PatSet || got.Pat != "••••-pat" {

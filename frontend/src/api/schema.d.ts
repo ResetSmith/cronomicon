@@ -133,6 +133,11 @@ export interface paths {
          *     Compose capability (Admin-only in v20). The referenced script's run_type +
          *     body + executor are denormalized onto the job so it runs through the same
          *     scheduler/executor seam as a Git job.
+         *
+         *     v2.6.0 (DS-3): a name is one job per agency, built in the app or a file
+         *     of the agency's repository; one in the recycle bin holds its name, and
+         *     the built-in agency's in-app jobs hold theirs against every agency.
+         *     A name in use is 409 "name already in use", whichever holds it.
          */
         post: operations["createJob"];
         delete?: never;
@@ -163,6 +168,24 @@ export interface paths {
          *     agency's jobs. 409 `crosses_agencies`, and nothing is written;
          *     the message names the workflow to a saver who may compose in its
          *     agency.
+         *
+         *     **A name is looked for in the workflow's own agency (v2.6.0).** A
+         *     step that names its job, or its sub-workflow, by name alone is that
+         *     agency's of the name, or it is unknown (422 `validation_failed`,
+         *     "step references unknown job" / "unknown workflow"), whether the name
+         *     is held by nobody or by another agency: the answer is the same, and
+         *     says nothing of another agency. Until v2.6.0 a name another agency
+         *     held was answered 403 naming that agency's scope. A step that names
+         *     another agency's definition by identity (`jobUid`, `workflowUid`)
+         *     keeps its refusals (403 on the scope, 409 `crosses_agencies`); an
+         *     identity that names nothing is unknown, whatever name is beside it.
+         *     A global administrator still names another agency's job by name, as a
+         *     repair does. With no agency in use and no `ownerAgency`, a name is
+         *     looked for among the agencies the caller composes in; an `ownerAgency`
+         *     the caller does not compose in holds no name for them. A step by name
+         *     is pinned to the workflow's own agency's definition, and a sub-workflow
+         *     cycle is judged within that agency. A revision restored is read the
+         *     same way.
          */
         put: operations["updateJob"];
         post?: never;
@@ -179,6 +202,79 @@ export interface paths {
          *     them dangling, flagged `missing` on the Reactions tab.
          */
         delete: operations["deleteJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{jobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the files of a job
+         * @description v2.6.0 (question 278). A zip of the job's files WITH what it needs,
+         *     laid out as its repository holds them, and a `README.txt` beside
+         *     them: the job's file, its script (a script document's body file or project
+         *     directory with it) and the reusable schedules it names. The README lists the files, how another agency
+         *     uses them (copy them into its own repository, set each job's
+         *     `spec.scope` to a scope of its own, commit and sync), and what the
+         *     files do not carry: the secrets, SSH keys and variables they name or
+         *     are bound to in the app, target hosts, calendars, the definitions
+         *     they react to, and anything they refer to that the repository does
+         *     not hold.
+         *
+         *     It replaces `POST /agencies/{agencyId}/assign` (removed), which
+         *     committed the same files into another agency's repository. Nothing
+         *     is written here, to a repository or to Cronomicon: nothing is
+         *     stamped, recorded or followed, and nobody is told when the original
+         *     changes.
+         *
+         *     **A read.** Anyone who may read the job may download it (its
+         *     agency's people, and those who reach every agency); one the caller
+         *     may not read answers 404, as its detail does. Every file is read
+         *     from the repository's objects at the commit it last synced, never
+         *     from a working tree; a symbolic link or submodule in a script's
+         *     project directory is left out and named in the README, as is a file
+         *     whose path is not a clean path inside the repository (`..`, a
+         *     backslash, a `.git` directory). One file is read where one is meant:
+         *     only a script's project directory is copied whole.
+         *
+         *     **A job built in the app (v2.6.1).** It has files too: Cronomicon
+         *     writes it as the file a repository would hold (`jobs/<name>.yaml`:
+         *     by reference, `script_ref` and `scheduleRefs`, stating no source and
+         *     carrying no identity), beside its script from its agency's
+         *     repository, the files of the Git schedules it names and a rendering
+         *     of each schedule built in the app. The README marks each file
+         *     written by Cronomicon: it is in no repository. Until 2.6.1 this
+         *     answered 422 `not_in_git`. A rendered file never takes the path of
+         *     a file its agency's repository holds (`jobs/<name>-2.yaml`); its
+         *     name in Cronomicon is its `metadata.name`.
+         *
+         *     **The handover's download (v2.6.1, `handover=1`).** The files a
+         *     handover commits, and only those: the definition (built in the app
+         *     and marked to be handed over, `PUT /moves/{kind}/{uid}`) and each
+         *     definition built in the app it uses that is marked as well, each
+         *     written by Cronomicon. Nothing of the repository's is in it (its
+         *     scripts, and the definitions it uses that are managed in Git, are
+         *     there already), and a definition it uses that is not marked stays
+         *     built in the app: it is left out and named in the README. 409
+         *     `not_marked` when the definition is not marked to be handed over;
+         *     422 `not_built_in_app` when it is managed in Git. The workflow and
+         *     schedule downloads take the parameter too.
+         *
+         *     409 `unsynced` when the repository the files are read from has no
+         *     synced commit, 422 `unreadable` when a file is not in that commit or
+         *     is a directory where a file is meant, 422 `too_large` over 64 MiB
+         *     (judged before anything is read).
+         */
+        get: operations["downloadJobFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -216,7 +312,25 @@ export interface paths {
         /**
          * Trigger a manual run
          * @description Enqueues a run. The backend mints the trace ID (UUIDv7, S11) and writes
-         *     the run for the runner executor — the only one since v2.3.0. Which
+         *     the run for the runner executor — the only one since v2.3.0.
+         *
+         *     *Running during a freeze* (v2.5.9 FO-1 to FO-6): with
+         *     `freezeOverride: {reason}` a person starts the run now through every
+         *     freeze in force for the run's agency. It takes the run's own
+         *     `triggerJobs` and `manageFreezes` from ONE grant: for the installation
+         *     freeze, a grant that reaches every agency; for an agency's freeze
+         *     calendar, a grant on the run's agency covering its scope (a job with no
+         *     scope: every agency). Without that, 403 `freeze_override_not_allowed`
+         *     names the freeze the caller lacks (with `freezes`). With no freeze in
+         *     force the field is ignored. The run records the override
+         *     (`Run.freezeOverride`), a change-log row (category `Runs`) and an
+         *     activity row are written, and the alert `freeze-overridden` is raised.
+         *     Once written, a run carrying an override is never stopped by a freeze
+         *     while it waits for a runner (midnight, the freeze saved again, another
+         *     freeze). A run parked by Queue policy carries the override, honoured at
+         *     promotion only while every freeze in force is one it named (the
+         *     installation freeze by its save, a freeze calendar by itself, on any
+         *     day); else it is held. Which
          *     runner takes it is decided when it is claimed: an agent, or the server
          *     itself as the local runner, that serves the run's agency, is named by
          *     the scope's binding if it has one, and has the run type (A6.3). If
@@ -360,7 +474,7 @@ export interface paths {
          * @description Scripts are the reusable executable unit (B-Git). Parsed from scripts/*.yaml
          *     in the GitLab clone at sync time and cached read-only (Git wins on read,
          *     §2.4); jobs reference a script via scriptRef. Read-only over the API —
-         *     authoring goes through the Git publish flow. Each row carries usedByCount,
+         *     a script is authored in its repository. Each row carries usedByCount,
          *     the number of jobs referencing it (blast-radius visibility), and since
          *     v2.4.0 `repoId`, the repository it is of.
          *
@@ -823,9 +937,135 @@ export interface paths {
          * @description Creates an in-app (source='cronomicon') first-class Schedule — a named cron (+
          *     optional plaintext env) authored without a Git round-trip. Requires the
          *     Compose capability on the owner agency (ownerAgency; v2.4.0, see ScheduleInput). Git-source schedules are read-only
-         *     here; they are authored through the Git publish flow.
+         *     here; they are authored in their repository.
+         *
+         *     v2.6.0 (DS-3): a name is one schedule per agency, built in the app or a
+         *     file of the agency's repository (until then a Git schedule of the name
+         *     could coexist). A name in use is 409 "name already in use"; one held by
+         *     a schedule in the recycle bin says so.
          */
         post: operations["createScheduleDef"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moves/{kind}/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A definition's mark, and what a move of it means
+         * @description v2.6.1 (HO-2, HO-5, HO-8, HO-9). A definition changes owner and stays
+         *     itself: a job, a workflow or a schedule built in the app is HANDED
+         *     OVER to its agency's repository when a composer marks it (`PUT`) and
+         *     a sync of that repository finds its file (Download files gives it).
+         *     The sync takes the row over: its identity, runs, tags, notes,
+         *     bindings and pause are kept, and from that sync the file is the truth.
+         *     One managed in Git is KEPT IN THE APP (the return) when a composer
+         *     marks it and a sync finds its file removed: where the sync would
+         *     delete it, it keeps it, built in the app, with the same identity.
+         *     The mark is spent then; it lasts until it is taken up or withdrawn.
+         *
+         *     This read answers the dialog's questions: the mark, if any; whether a
+         *     handover is allowed and why not (`handover.refusal`); what the
+         *     definition uses that is built in the app (`uses`: each is marked and
+         *     taken over on its own); what in the agency's repository states its
+         *     source as the app's (`statedBy`: a reaction's `onSource: cronomicon`,
+         *     a step's `jobSource: cronomicon`), which a handover makes false and
+         *     which change in the commit that adds the file; and the callers it
+         *     cannot see (`callers`). `handover` is null for a definition managed in
+         *     Git, and `return` null for one built in the app: for one managed in
+         *     Git, `return` says whether it may be marked to be kept in the app and
+         *     why not, as the app's editor would answer a save of it as its file
+         *     says it (asked of a caller who composes on its agency). Read by whoever
+         *     reads the definition; 404 otherwise, as its detail is.
+         */
+        get: operations["getDefinitionMove"];
+        /**
+         * Mark a definition to be handed over to its repository, or kept in the app
+         * @description v2.6.1 (HO-2, HO-9). Sets the mark; answers the definition's move as
+         *     `GET` does. `direction: handover` marks a definition built in the app
+         *     to be handed over to its agency's repository; `direction: return`
+         *     marks one managed in Git to be kept in the app when its file is
+         *     removed. Marking a marked definition again changes nothing and
+         *     records nothing, unless a return's is judged on another state of its
+         *     file than before. Gated as the definition's delete is (question 291:
+         *     compose on its agency, the job's scope, a workflow's steps' scopes).
+         *     Recorded in the change log and Activity under the definition's
+         *     agency.
+         *
+         *     A handover: 409 `managed_in_git` for a definition managed in Git; 409
+         *     `in_recycle_bin` for one in the recycle bin (restore it first); 422
+         *     `no_repository` when its agency has no repository to hand it to (the
+         *     built-in agency has none).
+         *
+         *     A return (question 295): the app's editor is asked whether it would
+         *     accept the definition as its file says it, saved unchanged, and
+         *     nothing is written; 422 `cannot_keep_in_app` with the editor's reason
+         *     when it would not (a job that holds its own body with no script, a
+         *     value the editor refuses), and 403 when the editor's own permission
+         *     question refuses the caller. What was judged is kept with the mark: a
+         *     file changed after it is kept in the app all the same, and the sync
+         *     says, in the repository's problems and the change log, that the
+         *     editor was not asked about what it says now. 409 `built_in_app` for a
+         *     definition built in the app; 422 `no_repository` for one of the
+         *     built-in agency.
+         *
+         *     422 `validation_failed` for another direction.
+         */
+        put: operations["markDefinitionMove"];
+        post?: never;
+        /**
+         * Withdraw a definition's mark
+         * @description v2.6.1 (HO-2, HO-9). The definition stays as it is: built in the app
+         *     after a handover's mark is withdrawn, managed in Git (and deleted
+         *     when its file goes) after a return's. Gated as `PUT`; recorded. 404
+         *     `not_marked` when it carries no mark.
+         */
+        delete: operations["withdrawDefinitionMove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/schedule-defs/{name}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the file of a schedule
+         * @description v2.6.1 (HO-7). A zip of the schedule's file and a `README.txt`: the
+         *     repository's file at its synced commit for a schedule managed in
+         *     Git, and the file a repository would hold, written by Cronomicon,
+         *     for one built in the app (`schedules/<name>.yaml`). A schedule is a
+         *     definition like a job or a workflow and is handed to another agency,
+         *     or to its own repository, the same way; `GET /jobs/{jobId}/download`
+         *     describes the README and what a download does not do (nothing is
+         *     written, stamped or recorded).
+         *
+         *     **A read.** The schedule is the one `GET /schedule-defs/{name}`
+         *     means (`source`, default git, and `agencyId` when more than one
+         *     agency the caller reads holds the name), and is downloaded by
+         *     whoever reads that detail; one the caller may not read answers 404.
+         *
+         *     409 `unsynced` when its repository has no synced commit, 422
+         *     `unreadable` when its file is not in that commit.
+         */
+        get: operations["downloadScheduleFiles"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -890,6 +1130,11 @@ export interface paths {
          *     over jobs — with no Git round-trip. Requires the Compose capability
          *     (Admin-only in v20). Steps resolve their jobs via the A11 source precedence
          *     (per-step jobSource > the workflow's source > fallback).
+         *
+         *     v2.6.0 (DS-3): a name is one workflow per agency, built in the app or a
+         *     file of the agency's repository; one in the recycle bin holds its name,
+         *     and the built-in agency's in-app workflows hold theirs against every
+         *     agency. A name in use is 409 "name already in use", whichever holds it.
          */
         post: operations["createWorkflow"];
         delete?: never;
@@ -948,6 +1193,24 @@ export interface paths {
          *     the message names the workflow to a saver who may compose in its
          *     agency.
          *
+         *     **A name is looked for in the workflow's own agency (v2.6.0).** A
+         *     step that names its job, or its sub-workflow, by name alone is that
+         *     agency's of the name, or it is unknown (422 `validation_failed`,
+         *     "step references unknown job" / "unknown workflow"), whether the name
+         *     is held by nobody or by another agency: the answer is the same, and
+         *     says nothing of another agency. Until v2.6.0 a name another agency
+         *     held was answered 403 naming that agency's scope. A step that names
+         *     another agency's definition by identity (`jobUid`, `workflowUid`)
+         *     keeps its refusals (403 on the scope, 409 `crosses_agencies`); an
+         *     identity that names nothing is unknown, whatever name is beside it.
+         *     A global administrator still names another agency's job by name, as a
+         *     repair does. With no agency in use and no `ownerAgency`, a name is
+         *     looked for among the agencies the caller composes in; an `ownerAgency`
+         *     the caller does not compose in holds no name for them. A step by name
+         *     is pinned to the workflow's own agency's definition, and a sub-workflow
+         *     cycle is judged within that agency. A revision restored is read the
+         *     same way.
+         *
          *     **A save that changes a workflow's agency is a repair (v2.4.0, IN-7).**
          *     A workflow's agency follows its jobs, so an edit that gives FIN's
          *     workflow TAX's jobs would make it TAX's: a global administrator's
@@ -978,6 +1241,69 @@ export interface paths {
          *     through Git. CSRF required.
          */
         patch: operations["patchWorkflow"];
+        trace?: never;
+    };
+    "/workflows/{workflowId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the files of a workflow
+         * @description v2.6.0 (question 278). A zip of the workflow's files WITH what it needs,
+         *     laid out as its repository holds them, and a `README.txt` beside
+         *     them: the workflow's file, its schedules, and every job and sub-workflow
+         *     its steps reach, with their scripts and schedules. The README lists the files, how another agency
+         *     uses them (copy them into its own repository, set each job's
+         *     `spec.scope` to a scope of its own, commit and sync), and what the
+         *     files do not carry: the secrets, SSH keys and variables they name or
+         *     are bound to in the app, target hosts, calendars, the definitions
+         *     they react to, and anything they refer to that the repository does
+         *     not hold.
+         *
+         *     It replaces `POST /agencies/{agencyId}/assign` (removed), which
+         *     committed the same files into another agency's repository. Nothing
+         *     is written here, to a repository or to Cronomicon: nothing is
+         *     stamped, recorded or followed, and nobody is told when the original
+         *     changes.
+         *
+         *     **A read.** Anyone who may read the workflow may download it (its
+         *     agency's people, and those who reach every agency); one the caller
+         *     may not read answers 404, as its detail does. Every file is read
+         *     from the repository's objects at the commit it last synced, never
+         *     from a working tree; a symbolic link or submodule in a script's
+         *     project directory is left out and named in the README, as is a file
+         *     whose path is not a clean path inside the repository (`..`, a
+         *     backslash, a `.git` directory). One file is read where one is meant:
+         *     only a script's project directory is copied whole. A job a step runs on a scope the caller does not read is left out and named too.
+         *
+         *     **Whoever owns what (v2.6.1).** Each job, sub-workflow and schedule
+         *     is found by its name in the workflow's agency, and comes as the
+         *     repository's file when it is managed in Git and as a file written by
+         *     Cronomicon when it was built in the app (as `GET /jobs/{jobId}/download`
+         *     describes): a workflow built in the app is itself rendered, its steps
+         *     written by name with no identity and no `jobSource`. Until 2.6.1 a
+         *     workflow built in the app answered 422 `not_in_git`, and a job built
+         *     in the app that a Git workflow's step runs was only named in the
+         *     README. 422 `no_file_form` when the workflow was built in the app and
+         *     cannot be written as a file (a step pinned to a job that is gone, or
+         *     to another agency's); one that a step reaches and that has no file
+         *     form is left out and named in the README.
+         *
+         *     409 `unsynced` when the repository the files are read from has no
+         *     synced commit, 422 `unreadable` when a file is not in that commit or
+         *     is a directory where a file is meant, 422 `too_large` over 64 MiB
+         *     (judged before anything is read).
+         */
+        get: operations["downloadWorkflowFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/workflows/{workflowId}/trigger": {
@@ -1339,8 +1665,8 @@ export interface paths {
          * What the built-in agency's calendar catalogue offers (v2.5.3)
          * @description The catalogue is the built-in agency's calendars, which global
          *     administrators write with the ordinary calendar routes while working in
-         *     it; no run reads them. Any agency's calendar editor (compose on some
-         *     agency) reads it here (403 otherwise), to add a copy to an agency
+         *     it; no run reads them. Any agency's calendar editor (compose, or since
+         *     v2.5.9 manageFreezes, on some agency) reads it here (403 otherwise), to add a copy to an agency
          *     (POST /calendars/from-central). Each item carries the hash of its
          *     content; `copiedAs` names the copies of it that the agency the request
          *     works in holds. The name `catalogue` is reserved for this route: no
@@ -1830,69 +2156,14 @@ export interface paths {
          *     v2.4.0 (GR-26) a publish to an agency's repository is listed for that
          *     agency's people and for those whose grant reaches every agency;
          *     publishes to Global's, for every session.
+         *
+         *     **History since v2.6.0.** Cronomicon no longer pushes to a repository
+         *     (`POST /schedules/publish` and assignment by commit are removed), so
+         *     no new record is written; the list is of the pushes made until then.
          */
         get: operations["listSchedulePushes"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/schedules/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Publish a schedule edit (or new job YAML) to GitLab
-         * @description Commits the YAML to the connection's branch as the bot identity and
-         *     returns the new commit SHA (A2). The If-Match header carries the
-         *     base_sha the edit was based on — REQUIRED (hard contract per
-         *     A2/D2/D13). The validator enforces apiVersion and the YAML schema
-         *     (T10), returning line-numbered 422 errors. CSRF required.
-         *
-         *     **What a publish is based on (v2.4.0).** The server fetches the branch
-         *     first, and goes ahead only when the base_sha, the last synced commit
-         *     and the branch's head on the remote are one commit. Otherwise it
-         *     answers 412 with the diff and `currentSha`, the branch's head on the
-         *     remote, which is the base a retry carries. When the branch has commits
-         *     the last sync does not have, the 412's message says so and the server
-         *     starts a sync: the retry goes through once that sync has run. The push
-         *     is not forced, so a commit that somebody pushes between the fetch and
-         *     the push is not lost: the publish fails (503) and nothing of it is
-         *     left on the server. Until v2.4.0 the base was compared with the last
-         *     synced commit alone and the push was forced, which silently discarded
-         *     commits pushed to the branch since the last sync.
-         *
-         *     **Which repository, and who (v2.4.0, GR-24).** `repoId` in the body
-         *     names the repository; without it the publish is to Global's. A
-         *     repository other than Global's takes publishes from those who hold
-         *     `publishSchedule` on ITS agency: job files in scopes they hold it on,
-         *     and the agency's own `schedules/` and `workflows/` files. Another
-         *     agency's repository and one that is not there are refused 403 in the
-         *     same words; a global publisher is answered 404 for one that is not
-         *     there. **Global's repository takes publishes from a global publisher
-         *     only** (an administrator whose `publishSchedule` covers every agency):
-         *     403 for anyone else, whatever the file. From v2.2.2 to v2.3.x an
-         *     agency's approver could publish there a job file in a scope they held
-         *     the permission on; an agency now publishes to its own repository, and
-         *     one that has none asks a global publisher. Whether a job's name is
-         *     already taken is asked of the repository published to. A repository
-         *     with no connection yet (an agency created without one, v2.5.1 SG-40,
-         *     or Global's with no URL) is 422 `no_repository`.
-         *
-         *     A push that delivers nothing is a failure (503), where it was answered
-         *     as a success. The fetch and the push are each given up after
-         *     `CRONOMICON_GIT_FETCH_TIMEOUT`. Publishes and syncs are serialized
-         *     server-side (one queue).
-         */
-        post: operations["publishSchedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2363,8 +2634,8 @@ export interface paths {
          *
          *     TWO refusals are specific to this route: a job must be marked
          *     `requestable: true` to be externally triggerable at all (403
-         *     `not_requestable`), and a bare name matching more than one source is a
-         *     409 rather than a silent pick.
+         *     `not_requestable`), and a bare name that names more than one job this
+         *     token reaches is a 409 rather than a silent pick.
          */
         post: operations["triggerJobByName"];
         delete?: never;
@@ -2418,13 +2689,13 @@ export interface paths {
          *     its `repoUrl` (422 `validation_failed`); its connection is held to
          *     `gitAllowedHosts` (422 `repo_url_not_allowed`) and tested before
          *     anything is written, as `PUT /agencies/{agencyId}/git-repo` tests it
-         *     (422 `connection_failed`, 422 `token_cannot_push`), and the answer is
+         *     (422 `connection_failed`; a token that can read is enough since
+         *     v2.6.0), and the answer is
          *     the agency with its repository, whose sync starts at once. Left out,
          *     the agency is created alone (`repository` null): until its
          *     administrator (`configureApp` on it) connects one with
-         *     `PUT /agencies/{agencyId}/git-repo`, it cannot receive an assignment
-         *     (422 `no_repository`) or be published to, and the notice
-         *     `agency_no_repository` says so. A repository is changed afterwards,
+         *     `PUT /agencies/{agencyId}/git-repo`, it has no files to sync, and the
+         *     notice `agency_no_repository` says so. A repository is changed afterwards,
          *     never disconnected.
          *
          *     **`adminGroup` (v2.5.6, ON-1)** names the directory group that
@@ -2482,7 +2753,7 @@ export interface paths {
          *     naming each, while anything else is the agency's: a job, workflow or
          *     schedule built in the app (the recycle bin's too), a calendar built in
          *     the app, a scope made in the app, a runner, a secret, variable or key,
-         *     a host record or bastion, an access grant, an active service account.
+         *     a host record, an access grant, an active service account.
          *     409 `scopes_busy` while a scope of its repository is bound to runners
          *     and has runs queued or parked, and nothing is removed. Historical run
          *     agency snapshots never block deletion. The built-in agency Global
@@ -2523,9 +2794,9 @@ export interface paths {
          *     **Not copied:** the runner bindings (the receiving agency has its own
          *     agents); the approved host keys (each runner approves its own); the
          *     jobs (they are the giving agency's); and, of the host records, the SSH
-         *     key and the bastion. Each host's record (address, port, user, operating
-         *     system) is copied into a record of the clone, the receiving agency's,
-         *     with the key and the bastion unset: the clone connects to nothing until
+         *     key. Each host's record (address, port, user, operating system) is
+         *     copied into a record of the clone, the receiving agency's, with the key
+         *     unset: the clone connects to nothing until
          *     its agency sets its own. `note` in the answer says so.
          *
          *     **Who:** `configureApp` on the agency the scope is in AND on the agency
@@ -2654,14 +2925,18 @@ export interface paths {
          *     409 `scope_not_certificate` (`prepare_new`, `retire` on a key scope);
          *     409 `setup_run_busy` (one at a time per scope); 422
          *     `scope_lists_no_hosts`; 422 `no_ansible_runner` (no agent of the
-         *     agency that runs Ansible may serve the scope); the gate's refusals
+         *     agency that runs Ansible may serve the scope); 422
+         *     `no_runner_for_setup_run` (v2.5.9: no ONE registered runner, online
+         *     or not, passes the claim's rule for the run as it would be written:
+         *     Ansible, the scope, and for a certificate the ssh-certificates
+         *     feature with a grant for the login, for a key its assignment and the
+         *     secrets rules; nothing is written); the gate's refusals
          *     with the job route's codes: 409 `suppressed_by_calendar` (a freeze),
          *     `concurrency_cap` (the installation's or the agency's cap) and
          *     `run_refused` (any other); for `retire`, 409 `hosts_not_ready` and
          *     `break_glass_not_present` (every host ready, the break-glass key
          *     present on each), and `retireKeys` (stored keys, never the
-         *     break-glass key). Hosts behind a bastion are skipped, and Retire
-         *     skips a host another scope of the agency still set to keys reaches
+         *     break-glass key). Retire skips a host another scope of the agency still set to keys reaches
          *     (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
          *     left. The run is of the hosts judged here (always recorded), never of
          *     a host a sync adds while it waits. A secret named for `becomeSecret`
@@ -2669,6 +2944,35 @@ export interface paths {
          *     CSRF required.
          */
         post: operations["startScopeSetupRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scopes/{scopeId}/setup-runs/{traceId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a scope's waiting or running setup run (v2.5.9)
+         * @description A setup run has no job, so the job route's Stop never reaches it; it
+         *     is stopped here, by whoever may start one on the scope
+         *     (`configureApp` on the scope's agency), as a person's Stop of a run:
+         *     recorded `killed`, its runner told to kill it, the run-end activity
+         *     and a change-log row. It frees the scope's one setup slot. A run a
+         *     runner had taken leaves each host it had not reported for the note
+         *     `setup_unreported`, and its runner's final upload is still read for
+         *     15 minutes. 404 when the run is not a setup run of this scope; 409
+         *     `run_not_active` when it has ended. The readiness answer's
+         *     `activeSetupRun` names the run to stop. CSRF required.
+         */
+        post: operations["stopScopeSetupRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2686,7 +2990,7 @@ export interface paths {
          * A scope's readiness for SSH certificates (v2.5.8)
          * @description SC-19: per host the scope lists, for the agency's CA in `slot` (active
          *     by default, or next during a rotation): `ready`, `does_not_trust`,
-         *     `host_key_untrusted`, `behind_bastion`, `unreachable` (each as the
+         *     `host_key_untrusted`, `unreachable` (each as the
          *     latest certificate connection test showed), `fips_ed25519` (in FIPS
          *     mode: not ready for an ed25519 CA) or `not_tested`; with the setup
          *     runs' readings: `fips`, the break-glass key (`present` / `absent`),
@@ -2698,7 +3002,11 @@ export interface paths {
          *     `fips_ed25519_skipped`, `sshd_options_set`, `principals:<login>` and
          *     `refused:<login>` (each file or directory the setup would not read or
          *     edit for the login, with why and where: `unsafe_path: /opt/app/users`;
-         *     a Retire run replaces these and leaves the others).
+         *     a Retire run replaces these and leaves the others), and
+         *     `setup_unreported` (v2.5.9; detail `run <trace id>`: a setup run was
+         *     given the host and ended before it reported for it, stopped or its
+         *     runner lost, so the readings may be out of date; replaced when a
+         *     later setup run, a Retire included, reports for the host).
          *     Also the scope's break-glass key and the keys it retired. With no CA
          *     in the slot (an emergency retirement of the agency's only CA) the
          *     hosts are still listed, with their readings and notes, each
@@ -2707,6 +3015,10 @@ export interface paths {
          *     the installation's switch (SSH certificates off), which an agency's
          *     administrator cannot read from the settings: the setup runs that log
          *     in with a certificate are refused while it is true.
+         *     `activeSetupRun` (v2.5.9; absent when none) is the setup run that holds
+         *     the scope's one setup slot, waiting or running: `traceId`, `action`,
+         *     `status`, `triggeredBy`, `createdAt`, `startedAt`, `runnerName`,
+         *     `queuedReason`; POST …/setup-runs/{traceId}/stop stops it.
          *     `configureApp` on the scope's agency.
          */
         get: operations["getScopeCertificateReadiness"];
@@ -2737,8 +3049,6 @@ export interface paths {
          *     while the installation has certificates off (SC-18); 409
          *     `no_ssh_issuer` while the agency has no active issuer; 422
          *     `scope_lists_no_hosts` when the scope lists no hosts; 422
-         *     `bastion_host_needs_key` (with `hosts`) when a host is reached through
-         *     a bastion (bastions are removed in 2.6.0); 422
          *     `bound_runner_without_grant` (with `runners`) when a runner bound to
          *     the scope holds no certificate grant for it; 422 `hosts_not_ready`
          *     (with `hosts`, each with its state) until every host's latest
@@ -2747,7 +3057,8 @@ export interface paths {
          *     Switching back to `key` asks nothing of the hosts, and clears the
          *     scope's list of retired keys. Neither switch is made while the scope
          *     has a setup run waiting or running (409 `setup_run_busy`, said before
-         *     the switch's other refusals): cancel it or let it finish. A certificate scope is not moved to another
+         *     the switch's other refusals): stop it (v2.5.9, POST
+         *     …/setup-runs/{traceId}/stop) or let it finish. A certificate scope is not moved to another
          *     agency (409 `certificate_scope_fixed`), and is not renamed or deleted
          *     while runs wait under its name (409 `scope_bound_busy`). Logged as
          *     `ssh-auth`.
@@ -3591,10 +3902,7 @@ export interface paths {
          *     addresses, never scope names — and is accepted only for a scope the
          *     caller can read and the runner is eligible for by agency. Hosts it
          *     cannot include come back in `skipped`, each with the reason: a host with
-         *     no SSH host record has no address to scan, and a host reached through a
-         *     bastion is not scannable (provide its key instead). The bastion itself
-         *     is dialled directly, so it IS scanned — the runner checks its key too on
-         *     the way to the host behind it. The keys that come back are filed under
+         *     no SSH host record has no address to scan. The keys that come back are filed under
          *     the scope and the host's own name.
          */
         post: operations["requestHostKeyScan"];
@@ -4165,8 +4473,9 @@ export interface paths {
         get: operations["getInstallationFreeze"];
         /**
          * Freeze or thaw the installation
-         * @description A global administrator's (configureApp on every agency). Turning it on
-         *     takes a reason (422 without one), at most 500 characters. Audited.
+         * @description Manage freezes on a grant that reaches every agency (v2.5.9 FO-11;
+         *     configureApp on every agency until then). Turning it on takes a reason
+         *     (422 without one), at most 500 characters. Audited.
          *
          *     2.5.2 (FZ-1 to FZ-6): it may carry a window, `from` and `until` (RFC 3339,
          *     stored in UTC), each optional: no `from` is from now, no `until` is until
@@ -4651,79 +4960,9 @@ export interface paths {
         put?: never;
         /**
          * Test the SSH connection to a host
-         * @description Opens a real SSH connection to the host (direct or via its bastion) and verifies key-based login, persisting the outcome to the host's status. A test that runs but fails to authenticate/connect still returns 200 — the result is data; 4xx/5xx mean the test could not be run.
+         * @description Opens a real SSH connection to the host and verifies key-based login, persisting the outcome to the host's status. A test that runs but fails to authenticate/connect still returns 200 — the result is data; 4xx/5xx mean the test could not be run.
          */
         post: operations["testSshHost"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ssh/bastions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List SSH bastions */
-        get: operations["listSshBastions"];
-        put?: never;
-        /**
-         * Create a bastion
-         * @description A bastion belongs to ONE agency (v2.3.0, LR-69): the `ownerAgency` named,
-         *     which the caller must hold `configureApp` on; with none named, the
-         *     caller's only agency; and **Global** for a global administrator who names
-         *     none (422 `agency_required` for a caller who holds `configureApp` on
-         *     several and names none). Until v2.3.0 every bastion was a global
-         *     administrator's.
-         */
-        post: operations["createSshBastion"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ssh/bastions/{bastionId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Update a bastion
-         * @description `configureApp` on the bastion's owner agency (v2.3.0; a global
-         *     administrator for Global's, as every bastion was before). See
-         *     SshBastionInput.ownerAgency for giving it to another agency and for the
-         *     key rule (422 `unknown_credential`).
-         */
-        put: operations["updateSshBastion"];
-        post?: never;
-        /** Delete a bastion */
-        delete: operations["deleteSshBastion"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ssh/bastions/{bastionId}/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Test the SSH connection to a bastion
-         * @description Opens a real SSH connection to the bastion, authenticating with the bastion's own user + key, and persists the outcome to its status. Same 200-with-result contract as the host test.
-         */
-        post: operations["testSshBastion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4772,7 +5011,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an SSH key credential
-         * @description Refuses with 409 (returning the referencing hosts/bastions) when the credential is still in use, unless force=true — which clears those references first, then deletes.
+         * @description Refuses with 409 (returning the referencing host records) when the credential is still in use, unless force=true — which clears those references first, then deletes.
          */
         delete: operations["deleteSshCredential"];
         options?: never;
@@ -4790,8 +5029,8 @@ export interface paths {
         /**
          * An SSH key's Usage
          * @description v2.5.1: the key's Usage, as for a secret (references, runs that used
-         *     it, changes and who made them), with the host records and bastions
-         *     that name it by id in `hosts` and `bastions` as before.
+         *     it, changes and who made them), with the host records that name it by
+         *     id in `hosts` as before.
          */
         get: operations["sshCredentialUsage"];
         put?: never;
@@ -4888,7 +5127,7 @@ export interface paths {
          * @description v2.5.7 (RK-8). The agent logs in to the host, as a run's target is
          *     resolved (the runner's agency's own host record of that name, or the
          *     scope's host when `scope` is given), with the key, through the same
-         *     known_hosts and bastion hop a run uses, runs nothing, and answers:
+         *     known_hosts a run uses, runs nothing, and answers:
          *     `connected`, `host_key_untrusted`, `auth_refused`, `unreachable` or
          *     `timed_out`. The poll hands the agent the test's id only; it fetches
          *     the host and the key itself, once, and that handover is recorded in
@@ -4921,8 +5160,8 @@ export interface paths {
          *     `scope_lists_no_hosts`, an unknown one 422 `unknown_scope`, an empty
          *     slot 409 `no_ssh_issuer`, SSH certificates off for the installation
          *     409 `ssh_certificates_off`. The answer window grows with the number of
-         *     hosts (`answerWindowSeconds`). A host behind a bastion, or one that
-         *     does not resolve, is answered by the server (`refused`).
+         *     hosts (`answerWindowSeconds`). A host that does not resolve is
+         *     answered by the server (`refused`).
          */
         post: operations["requestConnectionTest"];
         delete?: never;
@@ -4999,8 +5238,8 @@ export interface paths {
          *     v2.5.8 (SC-14): a certificate test answers `hosts`, one per host and
          *     login it was handed and no other (422). The logins to answer are the
          *     certificate's `principals`: a login whose grant went before the
-         *     signature is answered `refused` by the server, as a host behind a
-         *     bastion is, and an agent's answer for a pair the server answered is
+         *     signature is answered `refused` by the server, as a host that does not
+         *     resolve is, and an agent's answer for a pair the server answered is
          *     ignored. A pair not answered is recorded `timed_out` (`refused` when
          *     the certificate does not carry its login). `result` with no `hosts`
          *     answers every pair alike. A pair answered `connected` with no
@@ -5038,7 +5277,9 @@ export interface paths {
          *     is recorded in the issuance ledger (`purpose: test`) and the change
          *     log. SSH certificates off for the installation is 409
          *     `ssh_certificates_off`; a CA other than the one the test recorded is
-         *     409 `ssh_ca_changed`. A failure ends the test `refused`.
+         *     409 `ssh_ca_changed`, also when the slot's CA changes type while the
+         *     certificate is signed (v2.5.9; not `wrong_key_type`, since the test
+         *     is of the CA it recorded). A failure ends the test `refused`.
          */
         post: operations["postConnectionTestSSHCertificate"];
         delete?: never;
@@ -5201,8 +5442,8 @@ export interface paths {
         get?: never;
         /**
          * Edit a role's permissions (ManageRoles)
-         * @description Built-in roles ARE editable — an operator who wants Approver without
-         *     publishSchedule should not have to invent a parallel role — but two floors
+         * @description Built-in roles ARE editable — an administrator who wants an operator
+         *     that may not stop runs should not have to invent a parallel role — but two floors
          *     are enforced with 409 `last_admin_lockout`:
          *
          *     - the `admin` role can never give up `manageRoles`, because nothing could
@@ -5318,17 +5559,24 @@ export interface paths {
          *     a global administrator). Otherwise 422 `repo_url_not_allowed`, and
          *     nothing is stored. Global's repository is exempt.
          *
-         *     **The token must be able to push (v2.4.0, IN-2).** A first connection,
+         *     **The connection must answer (v2.4.0, IN-2).** A first connection,
          *     and an edit that names another URL, token or branch, is tested first
          *     (as `POST …/git-repo/test` tests): 422 `connection_failed` when the
-         *     remote does not answer, 422 `token_cannot_push` when the token may only
-         *     read, and nothing is stored. An edit that changes neither (the bot's
-         *     name, the webhook, the expiry warning) is not tested again.
+         *     remote does not answer, and nothing is stored. An edit that changes
+         *     neither (the kind, the webhook, the expiry warning) is not tested
+         *     again.
+         *
+         *     **A token that can read is enough (v2.6.0).** Cronomicon reads an
+         *     agency's repository and never pushes to one. From v2.4.0 to v2.5.9 a
+         *     token that could only read was refused here (422 `token_cannot_push`),
+         *     because a publish and an assignment pushed; both are removed.
          *
          *     Omit `pat` to keep the stored token; the masked value a read returns is
-         *     taken the same way when it is sent back. `writeBranch`, `botName`,
-         *     `botEmail` and `tokenExpiryNotifyDays` take their defaults when left
-         *     out of a first write. The connection is applied when it is saved: the
+         *     taken the same way when it is sent back. `writeBranch` and
+         *     `tokenExpiryNotifyDays` take their defaults when left out of a first
+         *     write, and `kind` the one the address names. (`botName` and `botEmail`,
+         *     who a publish committed as, were removed in v2.6.1; a write that
+         *     sends them has the keys ignored.) The connection is applied when it is saved: the
          *     repository's sync service is started (or rebuilt) from it and syncs at
          *     once.
          *
@@ -5412,7 +5660,8 @@ export interface paths {
         /**
          * Rotate an agency's repository's webhook secret (v2.4.0)
          * @description Each repository has its own webhook route,
-         *     `/webhooks/gitlab/{repoId}`, and its own secret (GR-20). This rotates
+         *     `/webhooks/gitlab/{repoId}` (`/webhooks/github/{repoId}` for one
+         *     whose `kind` is `github`, v2.6.1), and its own secret (GR-20). This rotates
          *     the secret of the agency's repository, exactly as
          *     `POST /settings/gitlab/webhook-secret/rotate` rotates Global's: the
          *     answer carries the new secret, once; the previous one goes on being
@@ -5424,7 +5673,9 @@ export interface paths {
          *     an agency's repository that host is held to GR-10 (422
          *     `repo_url_not_allowed`), and it is GitLab's hooks API that is called.
          *     With `updateGitlab: false` only the stored secret changes, and the hook
-         *     is set by hand from the answer.
+         *     is set by hand from the answer. A GitHub repository's hook is never
+         *     updated from here, whatever `updateGitlab` says (`gitlabUpdated` is
+         *     false): the secret is typed into GitHub's form.
          */
         post: operations["rotateAgencyGitRepoWebhookSecret"];
         delete?: never;
@@ -5571,84 +5822,6 @@ export interface paths {
          */
         put: operations["setAgencyRunnerStorage"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agencies/{agencyId}/assign": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Give a job or a workflow to an agency by one commit into its repository (v2.5.0)
-         * @description A global administrator's (`configureApp` on every agency; 2.5.0 C10,
-         *     IN-12). The job or workflow (`uid`) is a file of another agency's
-         *     repository, Global's or an agency's; one built in the app is refused
-         *     (422 `not_in_git`). One commit into the path agency's repository carries
-         *     its file and what it needs, as they are at the commit its repository
-         *     last synced, on the branch the agency syncs (fetched first, pushed
-         *     without force): a job's script and the reusable schedules it names; a
-         *     workflow's schedules, every job its steps run (in every kind of step)
-         *     with theirs, and every sub-workflow, followed through. A step that runs
-         *     a job built in the app is refused (`not_in_git`). Each copied job names a
-         *     scope the agency owns alone (422 `unknown_scope` otherwise): `scopes`
-         *     by the scope the job runs on in the origin (`""` for none), else
-         *     `scope`; with neither, 422 `scope_required` names the job. Every YAML
-         *     file carries `metadata.origin` (agency, repository, path, commit).
-         *
-         *     A script, schedule, job or sub-workflow the agency's repository has by
-         *     name is its own and is used, not added (`files[].action: usesOwn`,
-         *     `differs` when its content is not the origin's); one the agency has only
-         *     in the app refuses, as the copy's steps would not run it. The
-         *     definition's own name taken in the agency, or a file at a path the
-         *     commit would add, refuses the whole assignment (422 `name_taken`,
-         *     `paths`), and nothing is pushed. Secrets, variables and keys are the agency's own:
-         *     `bindings` lists the job's (and its script's) bindings, which the copy
-         *     does not have, and `lacks` what it names that the agency does not have.
-         *     A calendar the copy's schedules skip or keep to that the agency lacks
-         *     refuses the assignment (422 `calendar_missing`, `calendars`; question
-         *     94): calendars are not files before 2.6.0, and the agency's sync would
-         *     refuse the schedule naming it, and the definition with it. Create the
-         *     calendars in the agency and assign again; since v2.5.3
-         *     `catalogueCalendars` lists those of them the built-in agency's catalogue offers,
-         *     which the agency adds from the built-in agency. So does, for the same reason
-         *     (2.5.0 C11), a schedule that keeps to (`onlyCalendars`) a calendar the
-         *     agency has as global (422 `calendar_not_bindable`, `calendars`), and a
-         *     reaction whose upstream the agency would not have: a Git one not in its
-         *     repository nor in the assignment, one built in the app not the agency's
-         *     (422 `upstream_missing`, `upstreams`, each `kind:name`). Until C11 the
-         *     copy was committed, its file refused by the agency's sync, and every
-         *     later sync of the agency left its prune off.
-         *
-         *     Assigning a definition the agency was given before is an UPDATE (C10.3):
-         *     it replaces only the files the last assignment wrote whose origin has
-         *     changed since, and a job's copy on another scope than the one now
-         *     picked (question 95) (`replaced`), leaves the rest (`unchanged`), and
-         *     refuses,
-         *     naming them, files the agency has changed in its copy since (422
-         *     `changed_by_agency`; nothing is pushed). 409 `up_to_date` when the
-         *     origin has not changed. The record is the new one. When the origin
-         *     changes, `GET /notices` holds `assignment_update_available` for the
-         *     agency.
-         *
-         *     The agency in the path, not the one the request works in, owns the copy:
-         *     the one create that `X-Cronomicon-Agency` does not place. The change-log
-         *     row is the agency's. A sync of its repository is started; the job
-         *     appears when it finishes. 409 `target_unsynced` when the agency's branch
-         *     has commits the server has not synced (a sync is started; assign again),
-         *     409 `origin_unsynced`, 409 `branch_protected` (as a publish answers it).
-         *     422 `no_repository` when the agency has no repository, or one with no
-         *     connection (Global's never connected, an agency's from before 2.4.0;
-         *     v2.5.1, where that one answered `target_unsynced` for good). CSRF required.
-         */
-        post: operations["assignToAgency"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6952,8 +7125,8 @@ export interface paths {
          * Trigger an immediate Git sync (operator)
          * @description Same pipeline as the GitLab webhook and the sync at start-up (§3.1).
          *     Nothing polls a repository on a timer: it is synced when the server
-         *     starts, when its connection is saved, on a webhook delivery, when a
-         *     publish finds commits that were not synced, and by this route. A sync
+         *     starts, when its connection is saved, on a webhook delivery, and by
+         *     this route. A sync
          *     asked for while one is running is not dropped; one more runs after it.
          *     CSRF required.
          *
@@ -7072,7 +7245,8 @@ export interface paths {
          *
          *     A repository that does not exist answers 401, exactly as a wrong token
          *     does: the route is unauthenticated, and would otherwise tell a caller
-         *     which ids exist. The environment's webhook secret
+         *     which ids exist. So does a repository whose `kind` is `github` (v2.6.1):
+         *     its deliveries come to `/webhooks/github/{repoId}`. The environment's webhook secret
          *     (`CRONOMICON_GITLAB_WEBHOOK_SECRET`) is the installation's own
          *     repository's and opens no other.
          */
@@ -7083,16 +7257,175 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/github/{repoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * GitHub webhook receiver of one repository (v2.6.1)
+         * @description A GitHub repository's deliveries (question 292). Verified by
+         *     `X-Hub-Signature-256`: `sha256=` and the hex HMAC-SHA256 of the raw
+         *     body under the repository's webhook secret (and the previous one,
+         *     during a rotation's overlap), the secret `POST
+         *     /agencies/{agencyId}/git-repo/webhook-secret/rotate` answers once, typed
+         *     into GitHub's form. The body is read under 25 MiB (GitHub's payload
+         *     cap) and not parsed, so a hook of either content type verifies; the
+         *     sync fetches the repository's configured branch whatever a delivery
+         *     says.
+         *
+         *     A wrong or absent signature, a repository that does not exist and a
+         *     repository whose `kind` is not `github` all answer 401, alike: the
+         *     route is unauthenticated. Then the repository's Webhook Enabled
+         *     setting (403 when off). `ping` (sent when a hook is made) answers
+         *     200; `push` starts a sync when the Push event is on (202 either way);
+         *     any other event is 202 and nothing is done. The answer is given
+         *     before the sync runs.
+         *
+         *     Before the body is read: a declared `Content-Length` over 25 MiB is
+         *     413, and a signature header that is absent or not of GitHub's shape
+         *     (`sha256=` and 64 hex digits) is the same 401, with nothing read. The
+         *     body must arrive within 30 seconds of the headers, or the answer is
+         *     408.
+         */
+        post: operations["receiveGitHubWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description v2.6.1 (HO-2, HO-9) — a definition's mark, and what a move of it means. */
+        DefinitionMove: {
+            /** @enum {string} */
+            kind: "job" | "workflow" | "schedule";
+            uid: string;
+            name: string;
+            /** @enum {string} */
+            source: "git" | "cronomicon";
+            agencyId: string;
+            mark: null | {
+                /** @enum {string} */
+                direction: "handover" | "return";
+                markedBy: string;
+                /** Format: date-time */
+                markedAt: string;
+            };
+            /** @description The caller may set and withdraw this definition's mark (its delete gate), asked without auditing a refusal. */
+            canMark: boolean;
+            /**
+             * @description For a definition a sync kept in the app (a return) with something
+             *     the app's editor was not asked about: what to check. Empty
+             *     otherwise, and once it is saved in its editor.
+             */
+            toCheck: string[];
+            /** @description Null for a definition managed in Git. */
+            handover: null | {
+                allowed: boolean;
+                refusal?: {
+                    /** @enum {string} */
+                    code: "managed_in_git" | "in_recycle_bin" | "no_repository";
+                    message: string;
+                };
+                /** @description The definitions built in the app this one uses (HO-8). */
+                uses: components["schemas"]["DefinitionMoveRef"][];
+                /** @description What in the agency's repository states this definition's source as the app's (HO-5). */
+                statedBy: components["schemas"]["DefinitionMoveRef"][];
+                /** @description The callers Cronomicon cannot see */
+                callers: string;
+            };
+            /** @description Null for a definition built in the app. */
+            return: null | {
+                allowed: boolean;
+                refusal?: {
+                    /** @enum {string} */
+                    code: "built_in_app" | "no_repository" | "cannot_keep_in_app" | "forbidden";
+                    message: string;
+                };
+                /**
+                 * @description What in the agency's repository states this definition's
+                 *     source as the repository's (a reaction's `onSource: git`,
+                 *     a step's `jobSource: git`), which a return makes false.
+                 */
+                statedBy: components["schemas"]["DefinitionMoveRef"][];
+                /** @description The callers Cronomicon cannot see */
+                callers: string;
+            };
+        };
+        DefinitionMoveRef: {
+            /** @enum {string} */
+            kind: "job" | "workflow" | "schedule";
+            name: string;
+            uid?: string;
+            /** @description What in it states the source (statedBy only). */
+            what?: string;
+            /** @description For `uses`: it is marked to be handed over already. */
+            marked?: boolean;
+        };
+        /** @description v2.5.9 (FO-4) — start this run now through the freezes in force, with why. */
+        FreezeOverrideRequest: {
+            reason: string;
+        };
+        /**
+         * @description v2.5.9 — one freeze in force: the installation freeze (`kind:
+         *     installation`, identified by its `setAt`, with its reason and window)
+         *     or an agency's freeze calendar (`kind: calendar`, identified by its
+         *     `uid` and the `day` it holds, with its name, agency and the day's
+         *     label).
+         */
+        FreezeInForce: {
+            /** @enum {string} */
+            kind: "installation" | "calendar";
+            setAt?: string;
+            reason?: string;
+            from?: string;
+            until?: string;
+            uid?: string;
+            name?: string;
+            agencyId?: string;
+            agency?: string;
+            day?: string;
+            label?: string;
+        };
+        FreezeInForceView: components["schemas"]["FreezeInForce"] & {
+            /** @description The caller may start this run through this freeze. */
+            overridable: boolean;
+        };
+        /**
+         * @description v2.5.9 (FO-6) — the run was started during a freeze: who, why, when,
+         *     how they stood to the run's agency, and every freeze overridden.
+         *     Absent on every other run.
+         */
+        FreezeOverride: {
+            by: string;
+            reason: string;
+            /** Format: date-time */
+            at: string;
+            relation?: string;
+            freezes: components["schemas"]["FreezeInForce"][];
+        };
         Error: {
             /** @description Machine-readable error code (e.g. forbidden, not_found, base_sha_mismatch, vault_unreachable, log_stream_lost, reactions_watching). */
             code: string;
             message: string;
             /** @description Server request correlation ID, if available. */
             traceId?: string;
+            /**
+             * @description v2.5.9 (FO-4): on a freeze's 409 `suppressed_by_calendar` and on 403
+             *     `freeze_override_not_allowed`, every freeze in force for the run's
+             *     agency, each with whether the caller may start the run through it.
+             */
+            freezes?: components["schemas"]["FreezeInForceView"][];
+            /** @description v2.5.9 (FO-4) — with `freezes`, the caller may start this run through every one of them (`freezeOverride`). */
+            overridable?: boolean;
         };
         /**
          * @description A move refused because it would take Vault-backed rows to an owner on
@@ -7135,15 +7468,6 @@ export interface components {
             line?: number;
             field?: string;
             message: string;
-        };
-        /** @description 412 body for the A2 base_sha mismatch flow. */
-        PreconditionFailed: components["schemas"]["Error"] & {
-            /** @description The stale SHA the client sent in If-Match. */
-            baseSha?: string;
-            /** @description SHA currently at the tip for the file. */
-            currentSha: string;
-            /** @description Unified diff between the client's base and the current file, so the UI can show "someone else changed this — review and retry." */
-            diff: string;
         };
         Page: {
             page?: number;
@@ -7245,9 +7569,9 @@ export interface components {
         };
         /**
          * @description A job definition + DB runtime state. source ∈ {git, cronomicon} (A9): git
-         *     jobs are Git-authored (definition fields read-only over the API; edits go
-         *     through the publish flow); cronomicon jobs are operator-composed in-app via
-         *     POST/PUT /jobs (A11).
+         *     jobs are Git-authored (definition fields read-only over the API; a
+         *     Git-owned job is changed in its repository); cronomicon jobs are
+         *     operator-composed in-app via POST/PUT /jobs (A11).
          */
         Job: {
             readonly id?: number;
@@ -7266,6 +7590,13 @@ export interface components {
              */
             allowCalendars?: string[];
             calendarToday?: components["schemas"]["CalendarToday"];
+            /**
+             * @description v2.5.9 (FO-9), on the detail: the freezes in force now for the
+             *     job's agency, each with whether the caller may start a run through
+             *     it on the job's own scope. Absent when none. The refusal decides at
+             *     the click.
+             */
+            readonly freezes?: components["schemas"]["FreezeInForceView"][];
             /** @description AF-4a — the definition's stable surrogate identity, assigned when the row is first seen (by sync or by the composer) and preserved across syncs, edits and restores. Unlike `id` (a numeric handle) and unlike the name (which a later phase will allow to repeat across agencies), the uid never changes for the life of the row. New integrations should key on it. */
             readonly uid?: string;
             readonly name?: string;
@@ -7276,7 +7607,7 @@ export interface components {
             readonly source?: "git" | "cronomicon";
             /**
              * @description v2.4.0 — the repository a Git job is of; `global` for Global's. Absent for a job
-             *     built in the app. Publish edits a job in this repository.
+             *     built in the app.
              */
             readonly repoId?: string;
             /** @description Repo-relative file path (e.g. jobs/db/backup.yaml), for folder browsing. Null for Compose-authored jobs. */
@@ -7980,7 +8311,9 @@ export interface components {
             name?: string;
             label?: string;
             /**
-             * @description A11 per-step source override; empty ⇒ the workflow's source, then fallback.
+             * @description A statement that must hold (2.6.0): only a job of this source answers
+             *     the step. Omit it and the one job of the name in the workflow's own
+             *     agency answers, whichever source it is of.
              * @enum {string}
              */
             jobSource?: "git" | "cronomicon";
@@ -7992,9 +8325,22 @@ export interface components {
              *     that no longer resolves refuses rather than falling back to a
              *     same-named job. Write it TOGETHER with `name`: the name stays the
              *     human-readable reference everywhere (history, {fromStep}, YAML) and
-             *     the pair must agree — a uid naming a different job is a 422. Omit for
-             *     an unambiguous name-only reference; git-sourced workflows ignore it
-             *     (names identify jobs within a repository).
+             *     the pair must agree — a uid naming a different job is a 422.
+             *
+             *     Since 2.6.0 the server fills it in: a step sent with a name alone
+             *     is given the identity of the one job of that name in the workflow's
+             *     own agency (a job of its repository, or one built in the app), and
+             *     the saved workflow is returned, and stored, with it. A save whose
+             *     step names no job is refused as before (422), so a step is left by
+             *     name only where the agency holds more than one job of the name, or
+             *     in a workflow stored before 2.6.0 whose name found none when the
+             *     upgrade pinned its steps; such a step is read by name in the
+             *     workflow's own agency. A pinned step does not follow a job that is
+             *     deleted and made again under its name (a job of a repository: one
+             *     a sync removed and a later sync brought back): save the step by
+             *     name again, or pick the job again in the editor.
+             *     Git-sourced workflows ignore it (names identify jobs within a
+             *     repository).
              */
             jobUid?: string;
             status?: components["schemas"]["RunStatus"];
@@ -8341,12 +8687,15 @@ export interface components {
             onKind: "job" | "workflow";
             onName: string;
             /**
-             * @description The watched definition's source. Settable rather than assumed, so a
-             *     reaction can cross the Git/in-app boundary in either direction.
-             * @default git
+             * @description The watched definition's source, as a statement that must hold
+             *     (2.6.0, question 276). Omitted (v2.6.1, HO4, question 287), it is
+             *     the owner's agency's definition of that name, whichever owns it:
+             *     its repository's, else the one built in the app. The source it
+             *     resolved to is what is stored and served; until 2.6.1 an omitted
+             *     source meant `git`.
              * @enum {string}
              */
-            onSource: "git" | "cronomicon";
+            onSource?: "git" | "cronomicon";
             onOutcome: components["schemas"]["ReactionOutcome"];
             /**
              * @description Defer the resulting run by this many seconds after the upstream finishes.
@@ -8403,7 +8752,13 @@ export interface components {
          *     polarities; see ScheduleInput.skipCalendars / onlyCalendars.
          *
          *     A calendar belongs to one agency (v2.4.0). Writing it takes compose on
-         *     that agency (403 otherwise); until v2.4.0 every calendar was Global's
+         *     that agency (403 otherwise), and since v2.5.9 (FO-11) a freeze
+         *     calendar (`global`) takes manageFreezes there instead: every write
+         *     needs the permission of the calendar's kind before AND after the
+         *     change, so making a calendar a freeze or lifting one needs both. A
+         *     catalogue calendar's (the built-in agency's) is a global
+         *     administrator's of that permission. A write that finds the kind
+         *     changed under it is 409 `calendar_changed`. Until v2.4.0 every calendar was Global's
          *     and only an installation administrator wrote them. An entry names its
          *     own agency's calendars (another agency's reads as unknown). The name is
          *     unique within its agency: two agencies may each have `holidays`, and
@@ -8431,10 +8786,12 @@ export interface components {
             readonly copies?: components["schemas"]["CalendarCopyRef"][];
             /** @description The agency id the calendar belongs to (v2.4.0). */
             ownerAgency?: string;
-            /** @description v2.4.2, on the list. The caller's writes to this calendar would pass: compose on its agency. */
+            /** @description v2.4.2; on every calendar answer since v2.5.9. The caller's writes to this calendar would pass: the permission of its kind on its agency (compose for an ordinary calendar, manageFreezes for a freeze); false on a catalogue copy, read-only until made its own. */
             canEdit?: boolean;
-            /** @description v2.4.2, on the list. As canEdit. */
+            /** @description v2.4.2. As canEdit, a copy included. */
             canDelete?: boolean;
+            /** @description v2.5.9 (FO-11). The caller holds manageFreezes on the calendar's agency: may make it a freeze, or lift one (with compose too, for a conversion). */
+            canManage?: boolean;
             /** @description Always 'cronomicon' — calendars are operator-authored, never Git-authored. */
             source?: string;
             description?: string;
@@ -8838,6 +9195,7 @@ export interface components {
              *     kind, so asking only one answers half the graph.
              */
             readonly reactedToRunId?: string | null;
+            freezeOverride?: components["schemas"]["FreezeOverride"];
             /**
              * @description v2.5.8 (SC-19): present on a scope's setup run only, which has no
              *     job behind it (its jobName is `cronomicon:setup:<action>`).
@@ -9311,10 +9669,9 @@ export interface components {
             readonly userEmail?: string;
             readonly commitSha?: string | null;
             /**
-             * @description In the answer to a publish, the branch it was pushed to. In the list
-             *     of past publishes, the branch of the repository's connection as it
-             *     is now: a publish records no branch (until v2.4.0 the list said
-             *     `main` whatever the branch).
+             * @description The branch of the repository's connection as it is now: a publish
+             *     recorded no branch (until v2.4.0 the list said `main` whatever
+             *     the branch).
              */
             branch?: string;
             filesChanged?: string[];
@@ -9325,28 +9682,6 @@ export interface components {
             errorMessage?: string | null;
             /** Format: date-time */
             readonly timestamp?: string;
-        };
-        SchedulePublishRequest: {
-            /**
-             * @description Repo-relative YAML path, e.g. jobs/backup-prod-db.yaml.
-             * @example jobs/backup-prod-db.yaml
-             */
-            filePath: string;
-            /** @description Full YAML file content. Must carry apiVersion cronomicon.io/v1 (T10). */
-            content: string;
-            /** @description Optional override; defaults to a generated message. Committed as the bot identity (§3.2). */
-            commitMessage?: string;
-            /**
-             * @description True when publishing a brand-new job YAML (§3.3). If-Match then carries the repo HEAD SHA.
-             * @default false
-             */
-            new: boolean;
-            /**
-             * @description v2.4.0 (GR-24) — the repository to publish to (see `GET /git-repos`).
-             *     Omitted, or `global`: Global's repository, as a publish always meant.
-             *     If-Match is then that repository's last synced commit.
-             */
-            repoId?: string;
         };
         Scope: components["schemas"]["RowFlags"] & {
             /**
@@ -9572,12 +9907,10 @@ export interface components {
              *     - `target_host_outside_scope` — a job whose fixed target host is not
              *       one of its scope's hosts. Subject: the job's uid. Filed under the
              *       scope's agency.
-             *     - `record_key_outside_owner` — a hand-written host record or a
-             *       bastion that names an SSH key its owner may not use, by id or (a
-             *       bastion) by name. A bastion in that state fails every run routed
-             *       through it; a host record connects only for runs of the key's own
-             *       agency. Subject `ssh-host:<id>` or `bastion:<id>`. Filed under the
-             *       record's owner.
+             *     - `record_key_outside_owner` — a hand-written host record that
+             *       names an SSH key its owner may not use. It connects only for runs
+             *       of the key's own agency. Subject `ssh-host:<id>` (`bastion:<id>`
+             *       before v2.6.0 removed bastions). Filed under the record's owner.
              *     - `vault_path_outside_prefix` — a Vault-backed secret or SSH key an
              *       agency owns whose path is not inside the Vault path prefixes
              *       assigned to that agency (every such row, until an upgraded
@@ -9602,10 +9935,10 @@ export interface components {
              *       its runs fail for them, `host_key_unverified` (subject: the
              *       scope's id). Until v2.3.0 the server captured a key on first
              *       connect.
-             *     - `host_key_conflict` — the upgrade to v2.3.0 found a host record or
-             *       bastion whose stored key differs from the one the server now
-             *       trusts for the same address; it trusts one per address (subject:
-             *       `host:<id>` or `bastion:<id>`).
+             *     - `host_key_conflict` — the upgrade to v2.3.0 found a host record
+             *       whose stored key differs from the one the server now trusts for
+             *       the same address; it trusts one per address (subject: `host:<id>`;
+             *       `bastion:<id>` before v2.6.0).
              *     - `leftover_executor_key` — jobs synced from Git (or the script
              *       sidecars they take it from) still declare `executor`, which has
              *       been ignored since v2.3.0; one notice per agency, naming the jobs
@@ -9616,14 +9949,9 @@ export interface components {
              *       it did, is Global's, and can be narrowed and never widened; the
              *       detail gives the order that settles it. Subject: the runner's id.
              *       Filed under Global.
-             *     - `assignment_update_available` — a job or workflow assigned to an
-             *       agency by commit has changed in its origin's repository since
-             *       (v2.5.0). The detail names the changed files and those the agency
-             *       has changed in its own copy (an update is refused for them).
-             *       Subject: `<agency id>:<origin uid>`. Filed under the agency given
-             *       the copy. It clears when the copy is updated (a global
-             *       administrator assigns it again), the origin goes back, or the
-             *       agency removes its copy.
+             *     - `assignment_update_available` — retired in v2.6.0 (raised no
+             *       more; the open ones are resolved by the upgrade): assignment by
+             *       commit became Download files, which follows nothing.
              *     - `runner_identity_shared` — two agent processes poll on one
              *       runner's identity: its identity file was copied (a VM cloned or
              *       a snapshot taken after enrolment, two containers on one volume,
@@ -9704,8 +10032,8 @@ export interface components {
              *       (v2.4.0): one created without it (v2.5.1, SG-40), one from before
              *       v2.4.0, or Global's repository with no URL in its connection and
              *       none in CRONOMICON_GITLAB_BASE_URL. A connected repository is
-             *       never disconnected. Nothing else is refused; the agency cannot
-             *       receive an assignment or be published to. Its administrator
+             *       never disconnected. Nothing is refused; the agency has no
+             *       files to sync. Its administrator
              *       (`configureApp` on it) connects it. Subject: the agency's id.
              *       Filed under the agency. It clears when the repository is
              *       connected.
@@ -9756,12 +10084,12 @@ export interface components {
              *       moved automatically. One notice per kind, naming the rows (the
              *       first ten, and how many more) and saying the way out: jobs,
              *       workflows and schedules built in the app are made again in an
-             *       agency; scopes, secrets, variables, SSH keys, host records and
-             *       bastions are given to an agency (a repair, with a reason); an
+             *       agency; scopes, secrets, variables, SSH keys and host records
+             *       are given to an agency (a repair, with a reason); an
              *       agent serving the built-in agency alone is enrolled again with a
              *       token of its agency's; a leftover repository is removed and the
              *       same URL and branch connected to an agency. Subject
-             *       `central:<job|workflow|schedule|scope|secret|env-var|ssh-credential|host|bastion|runner|repository>`.
+             *       `central:<job|workflow|schedule|scope|secret|env-var|ssh-credential|host|runner|repository>`.
              *       Filed under the built-in agency. Each clears when the built-in
              *       agency holds none of its kind. Its calendars are not listed: they
              *       are the catalogue.
@@ -9825,6 +10153,21 @@ export interface components {
              *       detail names the jobs (the first ten, and how many more). Subject:
              *       the agency's id. Filed under that agency. It clears when the
              *       agency has none.
+             *     - `handover_waiting` — v2.6.1: an agency's definitions built in the
+             *       app that were marked to be handed over to its repository 14 days
+             *       ago or more and whose files no sync has taken up. A reminder: a
+             *       mark lasts until it is taken up or withdrawn, and nothing changes
+             *       while it waits. The detail names them (the first ten, and how
+             *       many more). Subject: the agency's id. Filed under that agency. It
+             *       clears when none has waited that long.
+             *     - `returned_to_check` — v2.6.1: an agency's definitions a sync kept
+             *       in the app when their files were removed (a return) with
+             *       something the app's editor was not asked about: the file
+             *       changed after the mark to keep it, its script's run type
+             *       changed, or a script or schedule it names went in the same
+             *       commit. Saving each in its editor runs every check and clears
+             *       it. The detail names them and what to check (the first ten).
+             *       Subject: the agency's id. Filed under that agency.
              *     - `runner_vault_file_ignored` — v2.5.7: an agent is still
              *       configured with an Ansible Vault password file of its own, which
              *       it ignores (it says so at every start). The file is unused and
@@ -9849,7 +10192,7 @@ export interface components {
              *     - `key_unassigned_in_use` — v2.5.7: a restricted key that no
              *       runner that exists is assigned, and that is in use: a queued run
              *       waits for it (no runner can take the run), the agency's jobs
-             *       bind it, or a host record or bastion logs in with it. A key's
+             *       bind it, or a host record logs in with it. A key's
              *       assignments are removed when it moves to another agency and when
              *       a runner changes owner; this is where that shows. One per
              *       agency, naming the keys and why each is in use. Subject: the
@@ -9883,12 +10226,9 @@ export interface components {
              *       CA. Subject: `<agency id>:<slot>` (`active` or `next`). Filed
              *       under that agency. It clears when the slot next signs, or when
              *       the slot is gone.
-             *     - `bastion_in_use` — v2.5.8: an agency still uses a bastion (a
-             *       bastion record it owns, or a host record that names one). Bastions
-             *       are removed in 2.6.0; an agent placed inside the network replaces
-             *       the hop. One per agency, naming them. Subject: the agency's id.
-             *       Filed under the owning agency (the built-in agency for its own
-             *       records). It clears when none is left.
+             *     - `bastion_in_use` — v2.5.8 to v2.5.9: an agency still used a
+             *       bastion. v2.6.0 removed bastions and resolved every open one; none
+             *       is raised again.
              *     - `key_binding_unused` — v2.5.8: jobs on a scope that logs in with
              *       SSH certificates still bind an SSH key (by themselves or through
              *       their script); the key is not delivered for their runs. One per
@@ -10064,6 +10404,13 @@ export interface components {
             runnerId: string;
             grants: components["schemas"]["CertGrant"][];
             certSourceAddresses: string[];
+            /**
+             * @description v2.5.9: the stored list does not parse (only a hand edit gets
+             *     there). `certSourceAddresses` is then empty, which is NOT "none":
+             *     no certificate is signed for the runner until PUT
+             *     …/cert-source-addresses replaces the list.
+             */
+            certSourceAddressesUnreadable?: boolean;
             added?: components["schemas"]["CertGrantInput"][];
             removed?: components["schemas"]["CertGrantInput"][];
             /** @description How many unexpired certificates the removals stamped revoked. */
@@ -10362,7 +10709,6 @@ export interface components {
             manageRoles: boolean;
             configureApp: boolean;
             manageEnvVars: boolean;
-            publishSchedule: boolean;
             /** @description Union: the caller may trigger SOMEWHERE. Never a route gate. */
             triggerJobs: boolean;
             /** @description Union: the caller may stop runs SOMEWHERE. Never a route gate. */
@@ -10371,14 +10717,16 @@ export interface components {
             composeUnbound: boolean;
             /** @description Scope REACH, not a permission: the caller holds a grant covering every scope. Drives the Run dialog's unscoped-job binding path (RB-26/RB-29). */
             unrestricted: boolean;
-            /** @description GC-15 (2.2.2) — the caller is a GLOBAL administrator for configureApp: one grant covers every agency AND carries the permission. This is what every install-wide route asks (settings, the audit export, the agency catalog, alert rules, bastions and manual host records, Git sync). `configureApp` alone is true for an administrator of one agency, who is refused by all of them. */
+            /** @description GC-15 (2.2.2) — the caller is a GLOBAL administrator for configureApp: one grant covers every agency AND carries the permission. This is what every install-wide route asks (settings, the audit export, the agency catalog, alert rules and manual host records, Git sync). `configureApp` alone is true for an administrator of one agency, who is refused by all of them. */
             configureAppGlobal?: boolean;
             /** @description Global administrator for manageRoles — may edit role templates and write all-agencies grants and service accounts. */
             manageRolesGlobal?: boolean;
             /** @description Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and edit script reference bindings. */
             manageEnvVarsGlobal?: boolean;
-            /** @description Global publisher — may publish schedule and workflow files, unscoped jobs, and jobs in any scope. */
-            publishScheduleGlobal?: boolean;
+            /** @description v2.5.9 — union: the caller may manage freezes SOMEWHERE. Never a route gate: a calendar row's canManage and a refusal's overridable are the per-object answers. */
+            manageFreezes: boolean;
+            /** @description v2.5.9 — manageFreezes on one grant that reaches every agency — may set, schedule and lift the installation freeze and the administration's catalogue freezes. */
+            manageFreezesGlobal?: boolean;
             /** @description The caller holds compose AND configureApp on one all-agencies grant: the gate on reusable schedules, calendars, reactions, revisions and the recycle bin, none of which has an owning agency. */
             composeAdmin?: boolean;
         };
@@ -11177,14 +11525,6 @@ export interface components {
                 target: string;
                 /** @description Why a scope scan leaves this host out. */
                 notScannable?: string;
-                /** @description The bastion the host is reached through */
-                via?: string;
-                /**
-                 * @description The known_hosts host of the bastion hop. A runner verifies BOTH
-                 *     hops, so a host behind a bastion counts as trusted only when
-                 *     the bastion's key and its own key both are.
-                 */
-                viaPattern?: string;
             }[];
             /** @description One entry per BOUND runner. */
             runners: {
@@ -11359,45 +11699,7 @@ export interface components {
             /** @description Sorted, matched exactly. Empty means the agency's delegates can grant to no group. */
             groups: string[];
         };
-        /** @description What an assignment committed (v2.5.0, IN-12). */
-        Assignment: {
-            assignmentId: string;
-            /** @description The commit on the agency's branch. */
-            commitSha: string;
-            branch: string;
-            /** @description The commit of the origin's repository the files were read at. */
-            originCommit: string;
-            files: {
-                path: string;
-                /** @enum {string} */
-                role: "definition" | "job" | "workflow" | "script" | "schedule";
-                /** @enum {string} */
-                action: "added" | "usesOwn" | "replaced" | "unchanged";
-                /** @description usesOwn: the agency's file is not the origin's. */
-                differs?: boolean;
-            }[];
-            /** @description What the job names that the agency does not have. */
-            lacks: {
-                /** @enum {string} */
-                kind: "secret" | "variable" | "key" | "reactionUpstream" | "targetHost";
-                name: string;
-            }[];
-            /** @description The origin job's and script's bindings, which the copy does not have. */
-            bindings: {
-                /** @enum {string} */
-                kind: "secret" | "var" | "key";
-                name: string;
-                as?: string;
-                /**
-                 * @description v2.5.7: present when the origin delivers it as a file.
-                 * @enum {string}
-                 */
-                delivery?: "file";
-            }[];
-            /** @description The agency's sync was started; the job appears when it finishes. */
-            syncStarted: boolean;
-        };
-        /** @description What the caller may do with this row (v2.4.0 R8), worked out by the same check the row's write route makes, so a screen offers exactly what the server allows. Present on the rows of the scope, secret, variable, SSH key, host record, bastion and agency lists. */
+        /** @description What the caller may do with this row (v2.4.0 R8), worked out by the same check the row's write route makes, so a screen offers exactly what the server allows. Present on the rows of the scope, secret, variable, SSH key, host record and agency lists. */
         RowFlags: {
             /** @description The row's PUT/PATCH would pass its agency gate. */
             readonly canEdit: boolean;
@@ -11405,6 +11707,13 @@ export interface components {
             readonly canDelete: boolean;
             /** @description A change of its agency would pass: a global administrator's repair (IN-7). */
             readonly canRepair: boolean;
+            /**
+             * @description v2.5.9, scope rows only: the operator overlays on the scope (its
+             *     SSH certificates and setup runs, tags, bound runners, inventory)
+             *     would pass their agency gate, a Git scope's too (its `canEdit` is
+             *     false for the definition alone).
+             */
+            readonly canConfigure?: boolean;
         };
         /**
          * @description One entity's agency (migration 670). `id` is the scope / secret / env-var /
@@ -11904,7 +12213,10 @@ export interface components {
             address?: string;
             port?: number;
             user?: string;
-            /** @description Bastion id/name; empty ⇒ direct. */
+            /**
+             * @deprecated
+             * @description A jump host the agent dials the target through. A v2.6.0 server never sends it (Cronomicon has no bastions); an agent honours it, unsupported, where its own local inventory names one, or a v2.5.9 server sends one. Within protocol 15.
+             */
             via?: string;
             /** @description NAME of the env var holding the private key (never the key bytes, D1). */
             authKeyEnvVar?: string;
@@ -11913,9 +12225,8 @@ export interface components {
             /**
              * @description v2.5.8 (SC-22): `certificate` when the run's scope logs in with SSH
              *     certificates: the agent makes a per-run key and logs in with the
-             *     certificate the server signs, and `authKeyEnvVar` is empty. A host
-             *     reached through a bastion then has `resolveErr` (bastions are
-             *     removed in 2.6.0). Absent is a key, as before.
+             *     certificate the server signs, and `authKeyEnvVar` is empty. Absent
+             *     is a key, as before.
              * @enum {string}
              */
             auth?: "certificate";
@@ -11960,9 +12271,9 @@ export interface components {
              *     regard to case; stored lower-cased, without duplicates, sorted.
              *
              *     An EMPTY list allows no host: no agency's repository can be
-             *     connected, and none is synced or published to, until a global
-             *     administrator names one. The list is asked again at every sync and
-             *     publish, so a host taken off it stops being fetched. Global's
+             *     connected, and none is synced, until a global
+             *     administrator names one. The list is asked again at every sync,
+             *     so a host taken off it stops being fetched. Global's
              *     repository is exempt.
              *
              *     Always present when read. On a write, OMITTING the field leaves
@@ -12022,14 +12333,19 @@ export interface components {
         GitlabConfig: {
             /** @description Bot PAT. Masked on read; omit on write to keep stored value. */
             pat?: string;
-            botName?: string;
-            botEmail?: string;
             writeBranch?: string;
             repoUrl?: string;
+            /**
+             * @description v2.6.1 (question 298): whose the repository is. It decides the webhook route that takes its deliveries (`/webhooks/gitlab/{repoId}` or `/webhooks/github/{repoId}`; a delivery to the other is answered 401, as a wrong secret is), whether rotating the webhook secret updates the hook at GitLab (never at GitHub), and the shape of a link to one of its files. Always present when read. On a write, omitting it keeps the stored kind, and a repository's first write takes the one its address names (`github.com` is GitHub, any other host GitLab). (`botName` and `botEmail` were removed in v2.6.1: a write that still sends them has the keys ignored.)
+             * @enum {string}
+             */
+            kind?: "gitlab" | "github";
             tokenExpiryNotifyDays?: number;
             webhookEnabled?: boolean;
             /** @description Read-only. True when the webhook secret is pinned by the CRONOMICON_GITLAB_WEBHOOK_SECRET env var; rotation via the API is rejected (409) while pinned. */
             readonly webhookSecretEnvPinned?: boolean;
+            /** @description Read-only (v2.6.1). Whether the repository has a webhook secret. Connecting a repository makes none: until one is made (`POST …/git-repo/webhook-secret/rotate`) every delivery to its webhook is answered 401. */
+            readonly webhookSecretSet?: boolean;
             webhookEvents?: {
                 push?: boolean;
                 mr?: boolean;
@@ -12338,9 +12654,10 @@ export interface components {
              *
              *     `secret-revealed`, `secret-changed` and `backup-key-changed` (v2.5.1) are not about runs either: a stored secret was revealed; a secret or SSH key was created, rotated, updated, moved or deleted; the installation's backup keys changed. They are matched by a rule whose target is `all` only. An agency's rule hears of its own agency's secrets, Global's of every agency's, and `backup-key-changed` is Global's alone. The message names the actor and says when they are outside the agency.
              *     `calendar-update-available` and `calendar-updated` (v2.5.3) are an agency's copy of a calendar from the built-in agency's catalogue falling behind it (update mode ask, or an automatic update its bindings refused), and being updated from it (automatically, or pushed by a global administrator). Matched by a rule whose target is `all`; an agency's rule hears of its own copies, the built-in agency's of every agency's.
+             *     `freeze-overridden` (v2.5.9) is a person starting a run through a freeze in force, with a reason: the message names who, the reason, each freeze and the run (with its `Open:` link). It is the run's agency's event, matched by a rule whose target is `all`; no rule is made by default.
              * @enum {string}
              */
-            trigger: "failure" | "success" | "warning" | "killed" | "skipped" | "any" | "sla-breach" | "missed-run" | "secret-revealed" | "secret-changed" | "backup-key-changed" | "calendar-update-available" | "calendar-updated";
+            trigger: "failure" | "success" | "warning" | "killed" | "skipped" | "any" | "sla-breach" | "missed-run" | "secret-revealed" | "secret-changed" | "backup-key-changed" | "calendar-update-available" | "calendar-updated" | "freeze-overridden";
             channels: ("email" | "apprise")[];
             recipients?: string;
             owner?: string | null;
@@ -12426,7 +12743,10 @@ export interface components {
             port: number;
             /** @enum {string} */
             os?: "Linux" | "Windows";
-            /** @description Bastion name, or null for direct. */
+            /**
+             * @deprecated
+             * @description Removed in v2.6.0 with bastions: a host record is dialled directly. Never returned; a write that names one (anything but null or "") is 422 `invalid_json`, rather than saved as a record dialled directly.
+             */
             via?: string | null;
             /** @description Name of the ENV_SECRETS key holding the SSH private key (legacy; prefer authCredentialId). */
             authKeyEnvVar?: string;
@@ -12437,46 +12757,7 @@ export interface components {
             repair?: boolean;
             /** @description The repair's reason */
             reason?: string;
-            /** @description The id of the agency the record belongs to (v2.3.0, LR-69). On a record written by hand it is settable: at create, and later to give the record to another agency. On a record imported for a scope it is READ-ONLY and reports that scope's agency. For a scope that predates v2.3.0 and is still in several agencies it reports `global`, though each of those agencies' administrators may edit the record, as they may the scope. A scope resolves a hand-written record only when the record is its own agency's or Global's, and a record routes only through a bastion of its own agency or Global's. */
-            ownerAgency?: string;
-        };
-        SshBastion: components["schemas"]["RowFlags"] & components["schemas"]["SshBastionInput"] & {
-            /**
-             * Format: uuid
-             * @description UUIDv7.
-             */
-            readonly id?: string;
-            /**
-             * @description Connection-test outcome; see SshHost.status.
-             * @enum {string}
-             */
-            readonly status?: "verified" | "reachable" | "cred_error" | "conn_error" | "unverified";
-            /** Format: date-time */
-            readonly lastCheckedAt?: string | null;
-            /** @description Whether the local runner has an approved host key for the bastion's own address (SU-4/FU-1). See SshHost.hostKeyPinned. */
-            readonly hostKeyPinned?: boolean;
-            /** @description SHA256 fingerprint of that key, for out-of-band comparison. Absent when there is none. */
-            readonly hostKeyFingerprint?: string;
-            /** @description Algorithm of that key. Absent when there is none. */
-            readonly hostKeyType?: string;
-            /** @description The name of `ownerAgency`. */
-            readonly ownerAgencyName?: string;
-        } & components["schemas"]["AuditFields"];
-        SshBastionInput: {
-            name: string;
-            address: string;
-            /** @default 22 */
-            port: number;
-            username?: string;
-            authKeyEnvVar?: string;
-            /** @description First-class SSH key credential id; resolved before authKeyEnvVar. */
-            authCredentialId?: string | null;
-            zone?: string;
-            /** @description Required (true) on an update that names another ownerAgency: a global administrator's repair (v2.4.0, IN-7); 403 for anyone else, 409 `repair_required` without it. Not read on create. */
-            repair?: boolean;
-            /** @description The repair's reason */
-            reason?: string;
-            /** @description The id of the agency the bastion belongs to (v2.3.0, LR-69): the one named at create (the caller's only agency, or Global for a global administrator, when none is), changed later by naming another, with `configureApp` on both. Its administrators write it. A host routes through it only when the host record is the same agency's (any agency's, for a Global bastion), and the key it names must be its owner's or Global's. */
+            /** @description The id of the agency the record belongs to (v2.3.0, LR-69). On a record written by hand it is settable: at create, and later to give the record to another agency. On a record imported for a scope it is READ-ONLY and reports that scope's agency. For a scope that predates v2.3.0 and is still in several agencies it reports `global`, though each of those agencies' administrators may edit the record, as they may the scope. A scope resolves a hand-written record only when the record is its own agency's or Global's. */
             ownerAgency?: string;
         };
         /** @description Outcome of a "Test connection" probe (POST .../test). */
@@ -12492,7 +12773,7 @@ export interface components {
             latencyMs?: number;
             /** Format: date-time */
             checkedAt: string;
-            /** @description SHA256 fingerprint of the host key the local runner trusts for the target (or bastion) (FU-1) — shown so the operator can compare it out-of-band. Present when it has one. */
+            /** @description SHA256 fingerprint of the host key the local runner trusts for the target (FU-1) — shown so the operator can compare it out-of-band. Present when it has one. */
             hostKeyFingerprint?: string;
             /** @description Algorithm of that key (e.g. ssh-ed25519). */
             hostKeyType?: string;
@@ -12616,15 +12897,14 @@ export interface components {
              */
             readonly runners?: string[];
         } & components["schemas"]["AuditFields"];
-        /** @description A host or bastion referencing a credential. */
+        /** @description A host record referencing a credential. */
         SshCredentialRef: {
             id?: string;
             name?: string;
         };
-        /** @description Hosts and bastions that reference a credential by id (the refusal of a delete names them). */
+        /** @description Host records that reference a credential by id (the refusal of a delete names them). */
         SshCredentialUsage: {
             hosts?: components["schemas"]["SshCredentialRef"][];
-            bastions?: components["schemas"]["SshCredentialRef"][];
         };
         /** @description A stored secret's or SSH key's Usage (v2.5.1). */
         RowUsage: {
@@ -12637,10 +12917,10 @@ export interface components {
             owner: string;
             references: {
                 /** @enum {string} */
-                via: "binding" | "become" | "connectAs" | "host" | "bastion";
+                via: "binding" | "become" | "connectAs" | "host";
                 /** @enum {string} */
-                ownerKind: "job" | "script" | "host" | "bastion";
-                /** @description A job's or script's uid, a host record's or bastion's id. */
+                ownerKind: "job" | "script" | "host";
+                /** @description A job's or script's uid, a host record's id. */
                 ownerId: string;
                 name: string;
                 scope?: string;
@@ -12690,13 +12970,12 @@ export interface components {
             }[];
             /** @description For a key, the host records that name it by id and whose agency the caller reads (2.5.1). */
             hosts?: components["schemas"]["SshCredentialRef"][];
-            /** @description For a key, the bastions that name it by id and whose agency the caller reads (2.5.1). */
-            bastions?: components["schemas"]["SshCredentialRef"][];
-            /** @description For a key, the host records and bastions that name it but belong to agencies the caller does not read: counted, never named, and left out of `hosts`, `bastions` and `references` (2.5.1). Omitted when none. */
+            /** @description For a key, the host records that name it but belong to agencies the caller does not read: counted, never named, and left out of `hosts` and `references` (2.5.1). Omitted when none. */
             otherAgencyRecords?: number;
         };
         /**
-         * @description The fixed permission set a role carries. SIX permissions as of v0.56.1:
+         * @description The fixed permission set a role carries: EIGHT since v2.5.9
+         *     (`manageFreezes`), seven since AF-2 (`compose`). Six as of v0.56.1:
          *     `viewDashboard` and `editSchedules` were removed (RB-Q9/RB-Q13) because
          *     neither had an enforcement point anywhere and neither could get one —
          *     `viewDashboard` gates nothing a session does not already reach, and the
@@ -12712,11 +12991,12 @@ export interface components {
             triggerJobs?: boolean;
             killJobs?: boolean;
             manageEnvVars?: boolean;
-            publishSchedule?: boolean;
             configureApp?: boolean;
             manageRoles?: boolean;
             /** @description AF-2 — authoring cronomicon-source JOBS and WORKFLOWS. Agency-bound: the holder may author within the scopes their grant reaches, never everywhere. An All-scoped (unscoped) job stays admin-only, which is what keeps a scheduled fire of an unbound job unreachable to a departmental composer (RB-30). The other surfaces the old admin gate covered — schedule-defs, calendars, reactions, the recycle bin — act on objects with no scope and remain admin-only. */
             compose?: boolean;
+            /** @description v2.5.9 (FO-2, FO-11) — setting, scheduling and lifting freezes (an agency's freeze calendars; the administration's catalogue freezes and the installation freeze, on a grant that reaches every agency) and starting one run through a freeze in force, with a reason, recorded and announced. Agency-bound like the others; the upgrade gives it to the built-in admin role only. */
+            manageFreezes?: boolean;
         };
         Role: components["schemas"]["RoleInput"] & {
             /** @description Built-in roles ship with the product, cannot be deleted, and cannot have this flag cleared. Their permissions ARE editable, subject to the admin/manageRoles lockout floors. */
@@ -13023,6 +13303,8 @@ export interface components {
          *     name.
          */
         reactionOwnerUid: string;
+        /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+        downloadHandover: "1";
         /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
         csrf: string;
         page: number;
@@ -13066,7 +13348,6 @@ export interface components {
         /** @description A push target's id (2.5.0 C4). */
         targetId: string;
         hostId: string;
-        bastionId: string;
         credentialId: string;
         mappingId: string;
     };
@@ -13372,6 +13653,35 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    downloadJobFiles: {
+        parameters: {
+            query?: {
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["jobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`job-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
     listJobFileSightings: {
         parameters: {
             query?: {
@@ -13513,8 +13823,7 @@ export interface operations {
                     /**
                      * @description CA — per-run "connect as" override: the SSH login used for every
                      *     resolved target of THIS run, in place of each host's configured
-                     *     username (per-host default when omitted; bastion hops unaffected,
-                     *     CA-Q4). Plain username charset only (letters, digits, '.', '-',
+                     *     username (per-host default when omitted; CA-Q4). Plain username charset only (letters, digits, '.', '-',
                      *     '_'; starts with a letter or '_'; ≤32 chars) — else 422.
                      *     Identity-capable run types only (ssh-family + ansible): on an
                      *     ansible run it is delivered as the `ansible_user` connection
@@ -13640,6 +13949,7 @@ export interface operations {
                      *     of a Run; cancel via DELETE /pending-runs/{id}.
                      */
                     runAt?: string | null;
+                    freezeOverride?: components["schemas"]["FreezeOverrideRequest"];
                 };
             };
         };
@@ -13656,7 +13966,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. */
+            /** @description `suppressed_by_calendar`: a freeze refused the start (since v2.5.9 the body also carries `freezes`, every freeze in force for the run's agency with the caller's `overridable` on each, and `overridable` for all; a service account's start refused by the job's own calendars carries neither). Or the concurrency cap reached (`concurrency_cap`). Since 2.5.0 C6: the installation's cap (globalSettings.maxConcurrent) counts the runs running in every agency and the runs waiting in this run's agency ("global concurrency cap reached"); an agency's own cap (Agency.maxConcurrent) counts its runs waiting and running ("<agency>'s concurrency cap reached"). A run that is produced still waits at the claim for a slot under both caps. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13669,6 +13979,9 @@ export interface operations {
              * @description Validation failed. `Error.code` distinguishes the cases:
              *     `ansible_only` — `ansibleLimit`, or one of the advanced ansible
              *     options, was given for a run type that is not ansible.
+             *     `freeze_override_person_only` (v2.5.9) — a service account's start
+             *     carried `freezeOverride`. `freeze_override_now_only` — with `runAt`.
+             *     `validation_failed` — its reason is not 1 to 500 characters.
              *     (`invalid_executor` and `scope_requires_runner`, returned until
              *     v2.3.0, are retired: there is no executor to ask for. The body's
              *     `executor` field, ignored since v2.3.0, left the contract in
@@ -14578,6 +14891,128 @@ export interface operations {
             422: components["responses"]["Validation"];
         };
     };
+    getDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark and the handover. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionMove"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    markDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    direction: "handover" | "return";
+                };
+            };
+        };
+        responses: {
+            /** @description Marked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionMove"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    withdrawDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    downloadScheduleFiles: {
+        parameters: {
+            query?: {
+                source?: "git" | "cronomicon";
+                /** @description Whose schedule of the name (v2.4.0): required when more than one agency has one of the source (409 ambiguous_schedule otherwise); a live one is meant before one in the recycle bin. */
+                agencyId?: components["parameters"]["scheduleAgencyId"];
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
+            header?: never;
+            path: {
+                /** @description First-class schedule name (metadata.name); disambiguated by ?source when both origins exist, and by ?agencyId when more than one agency has one of the name (v2.4.0). */
+                name: components["parameters"]["scheduleDefName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`schedule-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
     getScheduleDef: {
         parameters: {
             query?: {
@@ -14890,6 +15325,35 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    downloadWorkflowFiles: {
+        parameters: {
+            query?: {
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
+            header?: never;
+            path: {
+                workflowId: components["parameters"]["workflowId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`workflow-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
     triggerWorkflow: {
         parameters: {
             query?: never;
@@ -14910,6 +15374,8 @@ export interface operations {
                      * @description AR — defer this workflow run to an RFC3339 instant (see runJob.runAt). A deferred trigger answers 202 with a PendingRun.
                      */
                     runAt?: string | null;
+                    /** @description v2.5.9 — refused, 422 `freeze_override_person_only`. A workflow is not started through a freeze; start the jobs it needs one by one. */
+                    freezeOverride?: components["schemas"]["FreezeOverrideRequest"];
                 };
             };
         };
@@ -14926,8 +15392,17 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Workflow is disabled. */
+            /** @description Workflow is disabled; or a freeze refused the start (`suppressed_by_calendar`; since v2.5.9 with `freezes` and `overridable: false`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation failed; `freeze_override_person_only` (v2.5.9). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16035,7 +16510,9 @@ export interface operations {
              *     reason in its log): `repo_scope_mismatch`, `script_gone`,
              *     `no_checkout_sha`, and for a setup run started to log in with a
              *     certificate whose scope has since switched to keys,
-             *     `setup_run_scope_switched` (v2.5.8).
+             *     `setup_run_scope_switched` (v2.5.8), and for a setup run whose
+             *     scope was renamed, or deleted and made again under its name,
+             *     after it was started, `setup_run_scope_changed` (v2.5.9).
              */
             409: {
                 headers: {
@@ -16395,92 +16872,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    publishSchedule: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-                /** @description The base_sha (Git commit SHA) the edit was based on. */
-                "If-Match": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SchedulePublishRequest"];
-            };
-        };
-        responses: {
-            /** @description Committed to GitLab. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SchedulePush"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            /**
-             * @description `branch_protected` (v2.4.0): the remote refused the push because the
-             *     branch the connection writes to is protected and its token may not
-             *     push to it. On GitLab a project's default branch is protected and
-             *     only Maintainers may push to it: give the token Maintainer access,
-             *     allow Developers to push to the branch, or point the connection's
-             *     write branch at one the token may push to. The connection test's
-             *     push check cannot see this (`pushNote` says so). Nothing was
-             *     published; retrying does not help until the connection changes.
-             */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        code: "branch_protected";
-                        /** @description What to change. */
-                        message: string;
-                        /** @description The branch the push was refused on. */
-                        branch: string;
-                        /** @description The remote's own words. */
-                        remote?: string;
-                    };
-                };
-            };
-            /**
-             * @description base_sha mismatch — the edit is not based on the branch's head, or
-             *     the branch has commits that have not been synced (a sync is then
-             *     started; retry with `currentSha` once it has run).
-             */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PreconditionFailed"];
-                };
-            };
-            422: components["responses"]["Validation"];
-            /**
-             * @description GitLab unreachable, or the fetch or the push failed or was refused
-             *     by the remote for another reason — retry later (§11.4 degradation
-             *     matrix). Nothing of the publish is left on the server.
-             */
-            503: {
-                headers: {
-                    "Retry-After"?: number;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     listScopes: {
         parameters: {
             query?: {
@@ -16834,6 +17225,13 @@ export interface operations {
             query?: {
                 job?: string;
                 source?: "git" | "cronomicon";
+                /**
+                 * @description v2.6.1: the job's identity. Outranks `job` and `source`: a job that
+                 *     changes owner (handed over to its repository, or returned to the
+                 *     app) keeps its identity and its runs, which carry the source it had
+                 *     when each was made.
+                 */
+                jobUid?: string;
                 /** @description Window as a day count ("7d", "30"). Default 30, capped at 365. */
                 window?: string;
             };
@@ -17182,8 +17580,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Disambiguates a name present in both sources. Omit when the name is
-                 *     unique; a name in two sources without this is 409 `ambiguous_name`.
+                 * @description Says which source the job must be of: only a job of that source
+                 *     answers (a statement that must hold). Within one agency a name is
+                 *     one definition across both sources (2.6.0), so it is needed only
+                 *     where the token reaches two agencies' jobs of the name, one of each
+                 *     source; a name this token reaches twice is otherwise 409
+                 *     `ambiguous_name`.
                  */
                 source?: "git" | "cronomicon";
             };
@@ -17226,7 +17628,10 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             /**
-             * @description The name is ambiguous across sources (`ambiguous_name`), the
+             * @description The name is held by more than one job this token reaches
+             *     (`ambiguous_name`: two agencies' jobs of the name, for a token that
+             *     reaches every agency; use the agency's own token, or `?source=`
+             *     when they are of different sources), the
              *     concurrency cap is full (`concurrency_cap`), a Forbid-policy run
              *     is already active (`concurrency_conflict`), the job is paused
              *     (`job_paused`), a fleet-wide working calendar suppresses today
@@ -17644,6 +18049,18 @@ export interface operations {
                     becomeSecret?: string;
                     principalsFiles?: boolean;
                     retireKeys?: string[];
+                    /**
+                     * @description v2.5.9 (FO-3) — start the setup run now through every
+                     *     freeze in force for the scope's agency, with a reason. It
+                     *     takes `configureApp` and `manageFreezes` from ONE grant on
+                     *     the scope's agency (on every agency for the installation
+                     *     freeze); else 403 `freeze_override_not_allowed` (with
+                     *     `freezes`). A freeze's 409 `suppressed_by_calendar` carries
+                     *     `freezes` and `overridable`; a freeze that came into force as
+                     *     the run was started is that 409 too. Recorded and announced
+                     *     as for a job's run.
+                     */
+                    freezeOverride?: components["schemas"]["FreezeOverrideRequest"];
                 };
             };
         };
@@ -17669,6 +18086,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
+        };
+    };
+    stopScopeSetupRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: string;
+                traceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        traceId: string;
+                        stopped: boolean;
+                        /** @description A runner had taken it. */
+                        wasRunning: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getScopeCertificateReadiness: {
@@ -20916,158 +21368,6 @@ export interface operations {
             };
         };
     };
-    listSshBastions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bastions. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshBastion"][];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    createSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SshBastionInput"];
-            };
-        };
-        responses: {
-            /** @description Created. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshBastion"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            422: components["responses"]["Validation"];
-        };
-    };
-    updateSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                bastionId: components["parameters"]["bastionId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SshBastionInput"];
-            };
-        };
-        responses: {
-            /** @description Updated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshBastion"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `repair_required`: a change of the bastion's agency is a global administrator's repair (v2.4.0, IN-7), and the request did not say `repair: true`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: components["responses"]["Validation"];
-        };
-    };
-    deleteSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                bastionId: components["parameters"]["bastionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    testSshBastion: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                bastionId: components["parameters"]["bastionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Test ran; outcome in the body. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SshTestResult"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description A connection test is already in progress for this target. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     listSshCredentials: {
         parameters: {
             query?: {
@@ -21214,7 +21514,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Still referenced by hosts/bastions; retry with force=true. */
+            /** @description Still referenced by host records; retry with force=true. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21944,8 +22244,6 @@ export interface operations {
                             agencyName: string;
                             /** @description v2.4.2. The caller's POST /git/sync?repo= would be accepted: configureApp on the repository's agency. */
                             canSync?: boolean;
-                            /** @description v2.4.2. The caller may publish to this repository at all (a job's scope is asked at the publish): publishSchedule on its agency, or everywhere; Global's takes only the latter. */
-                            canPublish?: boolean;
                         }[];
                     };
                 };
@@ -22096,12 +22394,6 @@ export interface operations {
                         branches: string[];
                         /** @description The remote's own words when it did not answer. */
                         error?: string;
-                        /** @description The remote offered to receive a push with this token: the handshake `git push` makes before it sends anything; nothing is sent (v2.4.0, IN-2). A protected branch's rule is not part of it and shows at the first push. */
-                        canPush: boolean;
-                        /** @description The remote's words when it refused the push handshake. */
-                        pushError?: string;
-                        /** @description With canPush: what it does not cover. Whether the token may push to the BRANCH named is known only at the first publish; on GitLab a project's default branch is protected and only Maintainers may push to it (v2.4.0). A publish refused for it answers 409 `branch_protected`. */
-                        pushNote?: string;
                     };
                 };
             };
@@ -22352,52 +22644,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            422: components["responses"]["Validation"];
-        };
-    };
-    assignToAgency: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
-                "X-CSRF-Token": components["parameters"]["csrf"];
-            };
-            path: {
-                agencyId: components["parameters"]["agencyId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @enum {string} */
-                    kind: "job" | "workflow";
-                    /** @description The job or workflow to assign. */
-                    uid: string;
-                    /** @description The agency's scope a copied job names, unless scopes names one for it. */
-                    scope?: string;
-                    /** @description The agency's scope for the copied jobs that run on each origin scope (key "" for a job with none). */
-                    scopes?: {
-                        [key: string]: string;
-                    };
-                    commitMessage?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Committed. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Assignment"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
             422: components["responses"]["Validation"];
         };
     };
@@ -24228,6 +24474,78 @@ export interface operations {
             };
             /** @description Webhook delivery is disabled for this repository. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    receiveGitHubWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Hub-Signature-256": string;
+                /** @description GitHub's event name: `ping` or `push` are acted on; any other is accepted and ignored. */
+                "X-GitHub-Event"?: string;
+            };
+            path: {
+                repoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+                "application/x-www-form-urlencoded": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description A `ping`: the hook reaches this repository and its secret is right. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Delivery accepted. A `push` started a sync unless the Push event is off; any other event is ignored. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid X-Hub-Signature-256, no such repository, or a repository that is not GitHub's. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Webhook delivery is disabled for this repository in Settings → Repositories (Webhook Enabled). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body did not arrive within 30 seconds of the headers. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body is larger than a GitHub payload may be (25 MiB). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

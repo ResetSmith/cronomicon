@@ -65,6 +65,9 @@ func (e *executor) startCertificate(ctx context.Context, m *runnerproto.Manifest
 	c := rc.current()
 	emit(fmt.Sprintf("cronomicon: ssh: this run logs in with an SSH certificate and nothing else (%s key, key id %s, serial %s, logins %s, valid until %s)",
 		c.keyType, c.resp.KeyID, c.resp.Serial, strings.Join(c.cert.ValidPrincipals, ", "), c.resp.ValidBefore))
+	if from := certSourceAddresses(c.cert); from != "" {
+		emit("cronomicon: ssh: " + sourceAddressNote(from))
+	}
 	var needUntil time.Time
 	if m.TimeoutSeconds > 0 {
 		needUntil = start.Add(time.Duration(m.TimeoutSeconds) * time.Second)

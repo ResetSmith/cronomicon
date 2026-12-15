@@ -45,7 +45,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/seed"
 	"github.com/ResetSmith/cronomicon/internal/settings"
-	"github.com/ResetSmith/cronomicon/internal/sshexec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 	"github.com/ResetSmith/cronomicon/web"
 )
@@ -63,7 +62,7 @@ var errIdentityNotReady = errors.New("identity provider not ready")
 // tags); a release build still overrides all three via -ldflags. Kept in sync with
 // the top CHANGELOG.md entry.
 var (
-	version   = "2.5.8"
+	version   = "2.6.1"
 	commit    = "none"
 	buildDate = "unknown"
 )
@@ -240,12 +239,16 @@ func run() error {
 	// changed for THIS installation — the same report `cronomicon preflight`
 	// prints, for the operator who upgraded without running it.
 	logUpgradeReport(context.Background(), pool, logger)
+	// 2.5.9 FO-12: the grants that lost freeze abilities, once.
+	logFreezeReport(context.Background(), pool, logger)
+	// 2.6.1 HO-14: the refused files 2.6.1 accepts, once, before the first
+	// sync replaces the problems it reads.
+	logAcceptsReport(context.Background(), pool, logger)
 
 	// LR-85: bring the notices inbox up to date before anything serves, so what
 	// an upgrade left for a person to settle is there on the first page load and
 	// in the log of the boot that created it. The same checks run again whenever
 	// the inbox is opened. A failure here is a stale inbox, not a failed boot.
-	notices.SetRecordKeyNameCheck(sshexec.BastionKeyNameFindings)
 	notices.SetLocalRunnerHostKeysCheck(hostkeys.LocalRunnerMissingKeys)
 	notices.SetLocalRunnerUnassignedCheck(settings.LocalRunnerUnassignedButSwitchedOn)
 	notices.SetCentralLeftoverRepoCheck(settings.CentralLeftoverRepo)
@@ -385,6 +388,23 @@ func run() error {
 		case rep.Bound > 0:
 			logger.Warn("sealed values bound to their rows (2.5.1): this database can no longer be opened by 2.5.0; restoring a backup from before the upgrade is the only way back",
 				"bound", rep.Bound)
+		}
+	}
+	// 2.6.0 DS3a (DS-10): the steps of the workflows built in the app that name
+	// a job or a workflow by name are given its identity too, once. They run
+	// what they ran; a step whose name finds nothing in its agency stays by
+	// name, and `cronomicon preflight` listed it.
+	if rep, perr := workflow.PinStoredSteps(ctx0, pool, logger); perr != nil {
+		logger.Error("could not pin the workflow steps that name a job by name; they run by name as before and the next start tries again", "error", perr)
+	} else {
+		switch {
+		case rep.AlreadyDone:
+		case rep.Failed > 0:
+			logger.Warn("some workflows' steps could not be pinned to their jobs; they run by name as before and the next start tries again",
+				"workflows", rep.Workflows, "pinned", rep.Pinned, "failed", rep.Failed)
+		case rep.Pinned > 0 || rep.Left > 0 || rep.Unreadable > 0:
+			logger.Info("workflow steps that named a job or a workflow by name now name it by identity too (2.6.0); what they run did not change",
+				"workflows", rep.Workflows, "pinned", rep.Pinned, "left_by_name", rep.Left, "unreadable_workflows", rep.Unreadable)
 		}
 	}
 	// 2.5.5 SM-3's pass, which made each agency connection's two AppRole tokens
@@ -712,7 +732,9 @@ func runValidate(args []string) int {
 // a directory was read as Global's repository, which no longer exists), and a
 // reference resolves in the checkout or is an error, as at sync (§0a, IN-8;
 // `-library`, which looked in a checkout of Global's repository too, went with
-// borrowing).
+// borrowing) — except a workflow's step, whose job or sub-workflow the
+// checkout does not hold: that is a WARNING, since the step runs the agency's
+// definition of the name built in the app (2.6.0, question 275).
 func validatePaths(args []string, out, errOut io.Writer) int {
 	const usage = "usage: cronomicon validate [-agency] <path>...\n" +
 		"  <path> is a file, or a repository's checkout (a directory) for the checks across its files"

@@ -39,7 +39,7 @@ const gitAllowedHostsKey = "gitAllowedHosts"
 // "gitAllowedHostsEnforced", "true" or "false". ABSENT is on (question 219:
 // for new and existing installations alike), and so is any other value: the
 // switch fails closed. Off, CheckRepoURL skips the host test and nothing else:
-// the scheme and the no-user rules stay, and every fetch and push still goes
+// the scheme and the no-user rules stay, and every fetch still goes
 // through httpx.SafeTransport. The list is kept while off and applies again
 // when it is turned on. What it gives up is GR-10's guard: an agency's
 // administrator may aim the server's Git client at any internal http(s)

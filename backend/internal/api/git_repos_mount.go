@@ -89,19 +89,17 @@ type repoName struct {
 	ID         string `json:"id"`
 	AgencyID   string `json:"agencyId"`
 	AgencyName string `json:"agencyName"`
-	// CanSync and CanPublish say what the caller's sync (configurableRepo) and
-	// publish (authorizePublish, at the repository; a job's scope is asked at
-	// the publish) would answer (2.4.2, question 55).
-	CanSync    bool `json:"canSync"`
-	CanPublish bool `json:"canPublish"`
+	// CanSync says what the caller's sync (configurableRepo) would answer
+	// (2.4.2, question 55). (canPublish went with the publish route, 2.6.0.)
+	CanSync bool `json:"canSync"`
 }
 
 // handleListGitRepoNames lists the repositories whose history the caller may
 // read — the rule readableRepo applies to `?repo=` (GR-26): Global's for
 // every session, an agency's for its people and for a grant on every agency.
-// It is what History → Git sync, Schedule pushes, Scripts and Publish choose
-// from (2.4.0 R8, from its review): GET /git-repos answers configureApp only,
-// so an approver or a viewer had no repository to choose. Ids and agency
+// It is what History → Git sync, Schedule pushes and Scripts choose from
+// (2.4.0 R8, from its review): GET /git-repos answers configureApp only, so
+// an operator or a viewer had no repository to choose. Ids and agency
 // names only; the connection stays behind GR-9's gate.
 func (s *Server) handleListGitRepoNames(w http.ResponseWriter, r *http.Request) {
 	id, ok := auth.IdentityFrom(r.Context())
@@ -117,10 +115,8 @@ func (s *Server) handleListGitRepoNames(w http.ResponseWriter, r *http.Request) 
 	items := make([]repoName, 0, len(all))
 	for _, repo := range all {
 		if id.ReadsAgency(repo.AgencyID) && agencyctx.In(r, repo.AgencyID) {
-			publish := id.CanUnbound(auth.PermPublishSchedule) ||
-				(repo.ID != repoid.Global && id.CanAgency(auth.PermPublishSchedule, repo.AgencyID))
 			items = append(items, repoName{ID: repo.ID, AgencyID: repo.AgencyID, AgencyName: repo.AgencyName,
-				CanSync: id.CanAgency(auth.PermConfigureApp, repo.AgencyID), CanPublish: publish})
+				CanSync: id.CanAgency(auth.PermConfigureApp, repo.AgencyID)})
 		}
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
@@ -229,7 +225,7 @@ func (s *Server) handlePutAgencyGitRepo(w http.ResponseWriter, r *http.Request) 
 		}
 		repoID = "repo-untested" // not Global's: held to the allowed hosts
 	}
-	if !s.requirePushableConnection(w, r, repoID, connected, inp) {
+	if !s.requireAnsweringConnection(w, r, repoID, connected, inp) {
 		return
 	}
 	repo, created, err := settings.PutAgencyRepo(r.Context(), s.db, s.cfg, agencyID, inp, id.Email)
@@ -349,7 +345,8 @@ func (s *Server) handleListRepoProblems(w http.ResponseWriter, r *http.Request) 
 // handleRotateAgencyWebhookSecret rotates the webhook secret of an agency's
 // repository (GR-9, GR-20: one secret set per repository). The answer carries
 // the new secret, once: it is what the repository's hook is to send, at
-// /api/v1/webhooks/gitlab/{the repository's id}.
+// /api/v1/webhooks/gitlab/{the repository's id} (/webhooks/github/{id} for a
+// GitHub repository, 2.6.1).
 func (s *Server) handleRotateAgencyWebhookSecret(w http.ResponseWriter, r *http.Request) {
 	agencyID := r.PathValue("agencyId")
 	id, ok := s.requireRepoAgency(w, r, agencyID)
@@ -416,14 +413,17 @@ func (s *Server) handleTestAgencyGitRepo(w http.ResponseWriter, r *http.Request)
 	httpx.JSON(w, http.StatusOK, res)
 }
 
-// requirePushableConnection tests the connection a save would write, when it
+// requireAnsweringConnection tests the connection a save would write, when it
 // is new or names another URL, token or branch, and answers 422 unless the
-// remote answered and its token may push (§0a, IN-2; Phase I3): an
-// assignment and a publish both push, and a connection that cannot is found
-// out at the first of them, by whoever made it. A save that changes neither
-// (the bot's name, the webhook, the expiry warning) is not asked again, so a
+// remote answered (§0a, IN-2; Phase I3). A save that changes neither (the
+// bot's name, the webhook, the expiry warning) is not asked again, so a
 // remote that is down for a while does not hold those back.
-func (s *Server) requirePushableConnection(w http.ResponseWriter, r *http.Request, repoID string, connected bool, inp settings.GitlabConfig) bool {
+//
+// Until 2.6.0 it also refused a token that could only read (422
+// token_cannot_push), because a publish and an assignment pushed. Cronomicon
+// never pushes to a repository now (questions 277 and 278), so a read token
+// is all a connection needs.
+func (s *Server) requireAnsweringConnection(w http.ResponseWriter, r *http.Request, repoID string, connected bool, inp settings.GitlabConfig) bool {
 	// Global's: the URL the save stores is the one in the request (an empty
 	// one clears it), and CRONOMICON_GITLAB_BASE_URL stands in for none. With
 	// neither, nothing is connected and nothing is tested: a Global without a
@@ -460,12 +460,6 @@ func (s *Server) requirePushableConnection(w http.ResponseWriter, r *http.Reques
 	if !res.OK {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "connection_failed",
 			"the repository did not answer with this connection: "+res.Error)
-		return false
-	}
-	if !res.CanPush {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "token_cannot_push",
-			"the token can read the repository but may not push to it ("+res.PushError+"); "+
-				"an agency's repository is written to by publishes and assignments, so its token must be able to push")
 		return false
 	}
 	return true

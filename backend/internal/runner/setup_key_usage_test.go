@@ -8,8 +8,9 @@ import (
 
 // Retire revokes a retired key only when nothing else uses it: a job of
 // another scope by any of its bindings (by uid, by source and name, through
-// its script) or its connect-as key, a host record of another scope or
-// written by hand, or a bastion (the reviews of SC5 and SC5e, finding 5).
+// its script) or its connect-as key, or a host record of another scope or
+// written by hand (the reviews of SC5 and SC5e, finding 5; a bastion too until
+// 2.6.0 removed them: k6, once a bastion's, is used by nothing now).
 func TestARetiredKeyInUseAnywhereIsKept(t *testing.T) {
 	f := certTestFixture(t)
 	for _, k := range []string{"k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9"} {
@@ -30,8 +31,7 @@ func TestARetiredKeyInUseAnywhereIsKept(t *testing.T) {
 		('h4', 'db1', 't', 'sc-other', 'k4', 'a1'),
 		('h5', 'db2', 't', NULL, 'k5', 'a1'),
 		('h7', 'web01', 't', 'sc-web', 'k7', 'a1')`)
-	f.exec(t, `INSERT INTO bastions (id, hostname, created_at, name, auth_credential_id) VALUES ('b6', 'jump', 't', 'jump', 'k6')`)
-	want := map[string]bool{"k1": true, "k2": true, "k3": true, "k4": true, "k5": true, "k6": true, "k7": false, "k8": false, "k9": false}
+	want := map[string]bool{"k1": true, "k2": true, "k3": true, "k4": true, "k5": true, "k6": false, "k7": false, "k8": false, "k9": false}
 	for k, w := range want {
 		got, err := settings.KeyUsedByAnotherScope(f.ctx, f.svc.db, "a1", "web", "sc-web", k, "l"+k[1:])
 		if err != nil {

@@ -70,7 +70,7 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "unavailable", "the run could not be read; send it again")
 		return
 	}
-	if status != "running" {
+	if status != "running" && !s.admitsLateSetupLog(r.Context(), traceID) {
 		s.unredactableSince.Delete(traceID) // ended another way (C11)
 		httpx.Fail(w, http.StatusConflict, "conflict",
 			fmt.Sprintf("run is in status %q, not running", status))
@@ -589,6 +589,29 @@ func (s *Service) endWithoutText(r *http.Request, traceID, entityCode, jobName, 
 		exitCodeToStatus(env.ExitCode), &env.ExitCode, env.DurationMs, reason)
 }
 
+// lateSetupLogWindow is how long after a setup run ended another way its
+// runner's uploads are still taken (2.5.9 FOa, the review of 2.5.8, item 11).
+const lateSetupLogWindow = 15 * time.Minute
+
+// admitsLateSetupLog: the run is a setup run a runner took that ended other
+// than by its own upload (a Stop, runner_lost, a drain that timed out) within
+// lateSetupLogWindow. Its runner's uploads, the final one above all, are still
+// taken (the owner's answer to item 11: "a late log is still read"): the hosts
+// that printed a result in it get their findings. The run's status is not
+// touched (finalizeRun's guarded write matches nothing and takes the
+// lostTheRace branch, which releases the runner's slot and reads the
+// findings). The caller's ownership is checked below as for any upload. Every
+// other run that is not running is refused as before.
+func (s *Service) admitsLateSetupLog(ctx context.Context, traceID string) bool {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT setup_action IS NOT NULL AND started_at IS NOT NULL
+		       AND (killed_by IS NOT NULL OR queued_reason IN ('runner_lost', 'drain_timeout'))
+		       AND completed_at IS NOT NULL AND completed_at >= ?
+		  FROM runs WHERE id = ?`, time.Now().UTC().Add(-lateSetupLogWindow).Format(time.RFC3339), traceID).Scan(&ok)
+	return err == nil && ok
+}
+
 func (s *Service) finalizeRun(ctx context.Context, traceID, jobName, scope, runnerID,
 	status string, exitCode *int, durationMs int64, reason string) {
 
@@ -661,6 +684,10 @@ func (s *Service) finalizeRun(ctx context.Context, traceID, jobName, scope, runn
 		s.log.Info("finalize run: run already terminal (stopped or finalized elsewhere); "+
 			"leaving its status and run-end emission alone",
 			"trace_id", traceID, "attempted_status", status)
+		// An upload already under way when a setup run was stopped: its bytes
+		// are on disk now, so the hosts they report for take their findings
+		// and lose the note the Stop wrote (the review of 2.5.8, item 11).
+		s.SetupRunEndedUnreported(context.WithoutCancel(ctx), traceID)
 		return
 	}
 
@@ -987,6 +1014,7 @@ func (s *Service) forceOfflineOnDrainTimeout(ctx context.Context, runnerID strin
 		// Same terminal seam as finalizeRun: a drain-timeout failure must also
 		// emit the RunFinished metric and fire notifications (C.1/C.2).
 		s.emitRunTerminal(notify.RunEvent{TraceID: tid, JobName: jn, Scope: sc, Status: "failure"})
+		s.SetupRunEndedUnreported(context.WithoutCancel(ctx), tid) // the review of 2.5.8, item 11
 	}
 
 	// Transition runner to offline.

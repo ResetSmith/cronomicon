@@ -515,15 +515,6 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/v1/ssh/hosts/{hostId}", s.requirePerm("configureApp", permConfigureApp)(s.requireHostOwner("hostId", http.HandlerFunc(s.handleDeleteSshHost))))
 	mux.Handle("POST /api/v1/ssh/hosts/{hostId}/test", s.requirePerm("configureApp", permConfigureApp)(s.requireHostOwner("hostId", http.HandlerFunc(s.handleTestSshHost))))
 
-	// ── Bastions (writes + test: ConfigureApp, PP-B1) ───────────────────────────
-	mux.Handle("GET /api/v1/ssh/bastions", s.auth.RequireSession(http.HandlerFunc(s.handleListBastions)))
-	// LR-69: a bastion belongs to an agency. Its administrators write it; Global's
-	// are a global administrator's, as every bastion was until 2.3.0.
-	mux.Handle("POST /api/v1/ssh/bastions", s.requirePerm("configureApp", permConfigureApp)(http.HandlerFunc(s.handleCreateBastion)))
-	mux.Handle("PUT /api/v1/ssh/bastions/{bastionId}", s.requirePerm("configureApp", permConfigureApp)(s.requireBastionOwner("bastionId", http.HandlerFunc(s.handleUpdateBastion))))
-	mux.Handle("DELETE /api/v1/ssh/bastions/{bastionId}", s.requirePerm("configureApp", permConfigureApp)(s.requireBastionOwner("bastionId", http.HandlerFunc(s.handleDeleteBastion))))
-	mux.Handle("POST /api/v1/ssh/bastions/{bastionId}/test", s.requirePerm("configureApp", permConfigureApp)(s.requireBastionOwner("bastionId", http.HandlerFunc(s.handleTestBastion))))
-
 	// ── SSH Key Credentials (writes: ConfigureApp, SK-D6; first-class system SSH
 	// keys — ssh-keys-update.md SK.8). Private key material is never returned. ────
 	mux.Handle("GET /api/v1/ssh/credentials", s.auth.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -766,7 +757,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		// credential MATERIAL, which the plan calls the highest-consequence gap in
 		// the whole program. A Global-owned key is a global administrator's,
 		// whatever agencies it lists (RB-Q14; 2.5.1 SG-42): its delete clears
-		// the key from every agency's host records and bastions.
+		// the key from every agency's host records.
 		if !s.requireRowOwner(w, r, id, auth.PermConfigureApp, "ssh_credentials", r.PathValue("credentialId"), "SSH key") {
 			return
 		}
@@ -808,7 +799,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}
-		// Whose it is (2.5.0 C2): its usage names hosts and bastions. A member
+		// Whose it is (2.5.0 C2): its usage names host records. A member
 		// agency reads a key Global holds for it (2.5.1 SG-16).
 		if c == nil || (!readsAgency(r, settings.RowAgency(r.Context(), s.db, "ssh_credentials", "owner_agency", cid)) &&
 			!s.heldByGlobalFor(r, "ssh_credentials", "ssh_credential_agencies", "credential_id", cid)) {
@@ -820,7 +811,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}
-		// 2.5.1 SG2.4: the key's whole Usage, with the hosts and bastions the
+		// 2.5.1 SG2.4: the key's whole Usage, with the host records the
 		// route has always answered with kept beside it.
 		owner, err := s.rowOwnerOrGlobal(r.Context(), "ssh_credentials", cid)
 		if err != nil {
@@ -832,7 +823,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}
-		u.Hosts, u.Bastions = usage.Hosts, usage.Bastions
+		u.Hosts = usage.Hosts
 		if err := s.keepReadableRecords(r, u); err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
@@ -1341,8 +1332,13 @@ func (s *Server) handleListScopes(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	rows, err := withRowFlags(list, func(sc settings.Scope) (rowFlags, error) {
 		fl, err := s.flagsByMembership(r.Context(), id, auth.PermConfigureApp, "scope_agencies", "scope_id", sc.ID)
-		if err != nil || sc.Source != "git" {
+		if err != nil {
 			return fl, err
+		}
+		configure := fl.CanEdit
+		fl.CanConfigure = &configure
+		if sc.Source != "git" {
+			return fl, nil
 		}
 		// A scope from Git is edited and deleted in its repository: the routes
 		// answer 409 for anything but a scope built in the app. It belongs to
@@ -2059,7 +2055,8 @@ func validateAlertRuleInput(inp settings.AlertRuleInput) (code, msg string) {
 func notJobTrigger(trigger string) bool {
 	switch strings.ToLower(trigger) {
 	case notify.TriggerSecretRevealed, notify.TriggerSecretChanged, notify.TriggerBackupKeyChanged,
-		notify.TriggerCalendarUpdateAvailable, notify.TriggerCalendarUpdated: // 2.5.3 CA-28
+		notify.TriggerCalendarUpdateAvailable, notify.TriggerCalendarUpdated, // 2.5.3 CA-28
+		notify.TriggerFreezeOverridden: // 2.5.9 FO-7, question 270: every run, no job named
 		return true
 	}
 	return false
@@ -2266,7 +2263,7 @@ func (s *Server) requireKnownAgency(w http.ResponseWriter, r *http.Request, agen
 	return true
 }
 
-// requireRecordOwnerChoice settles the owner of a NEW host record or bastion
+// requireRecordOwnerChoice settles the owner of a NEW host record
 // (LR-69), by the rule every creation follows: the agency named if the caller
 // administers it; with none named, the caller's only agency; and Global for a
 // global administrator who names none.
@@ -2336,6 +2333,10 @@ func (s *Server) handleDeleteSshHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// errViaRemoved refuses a host record that names a bastion (2.6.0 DS1).
+var errViaRemoved = errors.New("bastions are removed in 2.6.0: a host record is dialled directly, so \"via\" is not accepted; " +
+	"place a runner where it reaches the host")
+
 // decodeSshHostInput also returns the repair fields (I4): an update that
 // gives the record another owner is a repair.
 func decodeSshHostInput(r *http.Request) (*settings.SshHostInput, repairInput, error) {
@@ -2354,10 +2355,17 @@ func decodeSshHostInput(r *http.Request) (*settings.SshHostInput, repairInput, e
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		return nil, repairInput{}, err
 	}
+	// 2.6.0 DS1: Cronomicon has no bastions. A body that still names one is
+	// refused rather than saved as a record dialled directly (a key that
+	// vanished in silence would leave its author believing the host is reached
+	// through the hop: the runner_tag lesson).
+	if body.Via != nil && strings.TrimSpace(*body.Via) != "" {
+		return nil, repairInput{}, errViaRemoved
+	}
 	return &settings.SshHostInput{
 		OwnerAgency: strings.TrimSpace(body.OwnerAgency),
 		Hostname:    body.Hostname, Address: body.Address, Port: body.Port,
-		OS: body.OS, Via: body.Via, AuthKeyEnvVar: body.AuthKeyEnvVar,
+		OS: body.OS, AuthKeyEnvVar: body.AuthKeyEnvVar,
 		AuthCredentialID: body.AuthCredentialID, User: body.User,
 	}, body.repairInput, nil
 }
@@ -2420,159 +2428,6 @@ func failProbe(w http.ResponseWriter, log *slog.Logger, err error, kind string) 
 	}
 }
 
-// ── Bastion handlers ─────────────────────────────────────────────────────────
-
-func (s *Server) handleListBastions(w http.ResponseWriter, r *http.Request) {
-	list, err := settings.ListBastions(r.Context(), s.db)
-	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
-	}
-	if list == nil {
-		list = []settings.SshBastion{}
-	}
-	// Whose each bastion is (2.5.0 C2, CF-1), then the agency the request
-	// works in (2.4.4).
-	list = keepReadable(r, list, func(b settings.SshBastion) string { return b.OwnerAgency })
-	id, _ := auth.IdentityFrom(r.Context())
-	rows, err := withRowFlags(list, func(b settings.SshBastion) (rowFlags, error) { return s.bastionFlags(r.Context(), id, b.ID) })
-	if err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, rows)
-}
-
-func (s *Server) handleCreateBastion(w http.ResponseWriter, r *http.Request) {
-	id, ok := auth.IdentityFrom(r.Context())
-	if !ok {
-		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-		return
-	}
-	inp, _, err := decodeBastionInput(r)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
-		return
-	}
-	owner, ok := s.requireRecordOwnerChoice(w, r, id, inp.OwnerAgency, "bastion")
-	if !ok {
-		return
-	}
-	inp.OwnerAgency = owner
-	if !s.requireKeyUsableBy(w, r, inp.AuthCredentialID, []string{owner}, "bastion") {
-		return
-	}
-	b, err := settings.CreateBastion(r.Context(), s.db, *inp, id.Email)
-	if err != nil {
-		httpx.Fail500(w, s.log, "create_failed", err)
-		return
-	}
-	httpx.JSON(w, http.StatusCreated, b)
-}
-
-func (s *Server) handleUpdateBastion(w http.ResponseWriter, r *http.Request) {
-	id, ok := auth.IdentityFrom(r.Context())
-	if !ok {
-		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-		return
-	}
-	bid := r.PathValue("bastionId")
-	inp, rep, err := decodeBastionInput(r)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
-		return
-	}
-	// requireBastionOwner let the caller in on the bastion as it stands. Giving
-	// it to another agency is a repair (I4; IN-7; question 42), and its key must
-	// be one its (new) owner may use — checked when either changes (LR-72).
-	var cur struct {
-		OwnerAgency      string
-		AuthCredentialID *string
-	}
-	gerr := s.db.QueryRowContext(r.Context(),
-		`SELECT owner_agency, auth_credential_id FROM bastions WHERE id = ?`, bid).Scan(&cur.OwnerAgency, &cur.AuthCredentialID)
-	if gerr != nil && !errors.Is(gerr, sql.ErrNoRows) {
-		httpx.Fail500(w, s.log, "db_error", gerr)
-		return
-	}
-	repaired := false
-	if gerr == nil {
-		owner, ownerChanged := cur.OwnerAgency, false
-		if inp.OwnerAgency != "" && inp.OwnerAgency != cur.OwnerAgency {
-			if !s.requireKnownAgency(w, r, inp.OwnerAgency) {
-				return
-			}
-			if !s.requireRepair(w, r, id, rep, "this bastion") {
-				return
-			}
-			owner, ownerChanged, repaired = inp.OwnerAgency, true, true
-		}
-		if ownerChanged || derefStr(inp.AuthCredentialID) != derefStr(cur.AuthCredentialID) {
-			if !s.requireKeyUsableBy(w, r, inp.AuthCredentialID, []string{owner}, "bastion") {
-				return
-			}
-		}
-	}
-	b, err := settings.UpdateBastion(r.Context(), s.db, bid, *inp, id.Email)
-	if err != nil {
-		httpx.Fail500(w, s.log, "update_failed", err)
-		return
-	}
-	if b == nil {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "bastion not found")
-		return
-	}
-	if repaired {
-		s.auditRepair(r.Context(), settings.RowAgency(r.Context(), s.db, "bastions", "owner_agency", bid), id.Email, "bastion "+bid, "owner set to "+inp.OwnerAgency, rep)
-	}
-	httpx.JSON(w, http.StatusOK, b)
-}
-
-func (s *Server) handleDeleteBastion(w http.ResponseWriter, r *http.Request) {
-	id, ok := auth.IdentityFrom(r.Context())
-	if !ok {
-		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-		return
-	}
-	bid := r.PathValue("bastionId")
-	found, err := settings.DeleteBastion(r.Context(), s.db, bid, id.Email)
-	if err != nil {
-		httpx.Fail500(w, s.log, "delete_failed", err)
-		return
-	}
-	if !found {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "bastion not found")
-		return
-	}
-	_ = id
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// decodeBastionInput also returns the repair fields (I4): an update that
-// gives the bastion another owner is a repair.
-func decodeBastionInput(r *http.Request) (*settings.SshBastionInput, repairInput, error) {
-	var body struct {
-		Name             string  `json:"name"`
-		Address          string  `json:"address"`
-		Port             int     `json:"port"`
-		Username         *string `json:"username"`
-		AuthKeyEnvVar    *string `json:"authKeyEnvVar"`
-		AuthCredentialID *string `json:"authCredentialId"`
-		Zone             *string `json:"zone"`
-		OwnerAgency      string  `json:"ownerAgency"`
-		repairInput
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		return nil, repairInput{}, err
-	}
-	return &settings.SshBastionInput{
-		OwnerAgency: strings.TrimSpace(body.OwnerAgency),
-		Name:        body.Name, Address: body.Address, Port: body.Port,
-		Username: body.Username, AuthKeyEnvVar: body.AuthKeyEnvVar,
-		AuthCredentialID: body.AuthCredentialID, Zone: body.Zone,
-	}, body.repairInput, nil
-}
-
 // decodeCredentialInput parses an SSH key credential create/update body. material
 // (the private key) is write-only and never echoed back.
 // decodeCredentialInput also returns the agencyIds the caller asked to place a
@@ -2598,39 +2453,6 @@ func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, err
 		Label: body.Label, Description: body.Description, Source: body.Source,
 		Material: body.Material, VaultRef: body.VaultRef, RunnerIDs: body.RunnerIDs,
 	}, body.AgencyIDs, nil
-}
-
-// handleTestBastion runs a synchronous SSH connection test against a bastion,
-// authenticating with the bastion's own username + key (ssh-update.md TC.4).
-func (s *Server) handleTestBastion(w http.ResponseWriter, r *http.Request) {
-	idn, ok := auth.IdentityFrom(r.Context())
-	if !ok {
-		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-		return
-	}
-	bid := r.PathValue("bastionId")
-	res, err := s.sshProbe.ProbeBastion(r.Context(), bid)
-	if err != nil {
-		failProbe(w, s.log, err, "bastion")
-		return
-	}
-	if err := settings.SetBastionStatus(r.Context(), s.db, bid, res.Status, res.CheckedAt); err != nil {
-		httpx.Fail500(w, s.log, "db_error", err)
-		return
-	}
-	name := bid
-	out := sshTestResult{ProbeResult: res}
-	if b, _ := settings.GetBastion(r.Context(), s.db, bid); b != nil {
-		name = b.Name
-		out.HostKeyFingerprint = b.HostKeyFingerprint
-		out.HostKeyType = b.HostKeyType
-	}
-	_ = settings.WriteChangeLog(r.Context(), s.db, settings.RowAgency(r.Context(), s.db, "bastions", "owner_agency", bid), idn.Email, "Bastions", "tested", name, res.Status)
-	// Additive (V1.1-2): also record the test as a History/Executions run with the
-	// probe output as its Log Output. Best-effort — never fails the test request.
-	s.recordSSHTestRun(r.Context(), settings.RowAgency(r.Context(), s.db, "bastions", "owner_agency", bid), name, res, idn.Email)
-	s.log.Info("ssh bastion connection test", "bastion", name, "status", res.Status, "latencyMs", res.LatencyMs)
-	httpx.JSON(w, http.StatusOK, out)
 }
 
 // ── Global Settings handlers ─────────────────────────────────────────────────
@@ -2842,14 +2664,14 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	// answer "somewhere" and are true for an administrator of one agency, who
 	// since v2.2.2 is refused by every install-wide route; the SPA reads these
 	// to say so on the control instead of teaching the rule by 403.
-	var globalConfigureApp, globalManageRoles, globalManageEnvVars, globalPublish, composeAdmin bool
+	var globalConfigureApp, globalManageRoles, globalManageEnvVars, globalManageFreezes, composeAdmin bool
 	if id, ok := auth.IdentityFrom(r.Context()); ok {
 		perms = permsForRoles(id.Roles)
 		unrestricted = id.Unrestricted()
 		globalConfigureApp = id.GlobalAdmin(auth.PermConfigureApp)
 		globalManageRoles = id.GlobalAdmin(auth.PermManageRoles)
 		globalManageEnvVars = id.GlobalAdmin(auth.PermManageEnvVars)
-		globalPublish = id.GlobalAdmin(auth.PermPublishSchedule)
+		globalManageFreezes = id.GlobalAdmin(auth.PermManageFreezes)
 		composeAdmin = isComposeAdmin(id)
 		// AF-2 — may this caller author an ALL-scoped (unscoped) definition? Only
 		// an unrestricted compose grant may, because a scheduled fire of an unbound
@@ -2867,20 +2689,24 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	// delete outright in Phase 1 — a permission that cannot be enforced should not
 	// be advertised as if it were.
 	httpx.JSON(w, http.StatusOK, map[string]bool{
-		"vault":                 vaultOK,
-		"apprise":               s.cfg.AppriseURL != "",
-		"compose":               compose,
-		"manageRoles":           perms.ManageRoles,
-		"configureApp":          perms.ConfigureApp,
-		"manageEnvVars":         perms.ManageEnvVars,
-		"publishSchedule":       perms.PublishSchedule,
-		"triggerJobs":           perms.TriggerJobs,
-		"killJobs":              perms.KillJobs,
-		"composeUnbound":        composeUnbound,
-		"configureAppGlobal":    globalConfigureApp,
-		"manageRolesGlobal":     globalManageRoles,
-		"manageEnvVarsGlobal":   globalManageEnvVars,
-		"publishScheduleGlobal": globalPublish,
+		"vault":         vaultOK,
+		"apprise":       s.cfg.AppriseURL != "",
+		"compose":       compose,
+		"manageRoles":   perms.ManageRoles,
+		"configureApp":  perms.ConfigureApp,
+		"manageEnvVars": perms.ManageEnvVars,
+		"triggerJobs":   perms.TriggerJobs,
+		"killJobs":      perms.KillJobs,
+		// 2.5.9 FO-10: "somewhere", for the nav; the calendars' row flags and a
+		// refusal's overridable are the per-object answers.
+		"manageFreezes":       perms.ManageFreezes,
+		"composeUnbound":      composeUnbound,
+		"configureAppGlobal":  globalConfigureApp,
+		"manageRolesGlobal":   globalManageRoles,
+		"manageEnvVarsGlobal": globalManageEnvVars,
+		// 2.5.9 FO-10: the installation freeze's (Settings → Freezes, which has
+		// no row to carry a flag).
+		"manageFreezesGlobal": globalManageFreezes,
 		// Reusable schedules, calendars, reactions, revisions and the recycle
 		// bin — see requireComposeAdmin.
 		"composeAdmin": composeAdmin,

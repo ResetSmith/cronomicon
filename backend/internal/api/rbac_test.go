@@ -35,7 +35,7 @@ func rbacServer(t *testing.T) http.Handler {
 	// Map one group per role (roles stored lowercase canonical).
 	seed := []struct{ group, role string }{
 		{"rbac-admins", "admin"},
-		{"rbac-approvers", "approver"},
+		{"rbac-operators", "operator"},
 		{"rbac-viewers", "viewer"},
 	}
 	for i, s := range seed {
@@ -75,14 +75,14 @@ func asGroup(t *testing.T, h http.Handler, path, group string) *httptest.Respons
 func TestRBACCapabilitiesMatrix(t *testing.T) {
 	h := rbacServer(t)
 	type caps struct {
-		ManageRoles     bool `json:"manageRoles"`
-		ConfigureApp    bool `json:"configureApp"`
-		ManageEnvVars   bool `json:"manageEnvVars"`
-		PublishSchedule bool `json:"publishSchedule"`
+		ManageRoles   bool `json:"manageRoles"`
+		ConfigureApp  bool `json:"configureApp"`
+		ManageEnvVars bool `json:"manageEnvVars"`
+		TriggerJobs   bool `json:"triggerJobs"`
 	}
 	want := map[string]caps{
 		"rbac-admins":    {true, true, true, true},
-		"rbac-approvers": {false, false, false, true},
+		"rbac-operators": {false, false, false, true},
 		"rbac-viewers":   {false, false, false, false},
 	}
 	for group, exp := range want {
@@ -97,15 +97,19 @@ func TestRBACCapabilitiesMatrix(t *testing.T) {
 		if got != exp {
 			t.Errorf("%s caps = %+v, want %+v", group, got, exp)
 		}
+		// 2.6.0: the publish permission and its flags are gone.
+		if strings.Contains(rec.Body.String(), "publishSchedule") {
+			t.Errorf("%s: /capabilities still reports a publish permission: %s", group, rec.Body)
+		}
 	}
 }
 
 // TestRBACManageRolesGate verifies a ManageRoles-gated route is admin-only: a
-// viewer/approver is 403, an admin is 200 (PP-B1 B1-2).
+// viewer/operator is 403, an admin is 200 (PP-B1 B1-2).
 func TestRBACManageRolesGate(t *testing.T) {
 	h := rbacServer(t)
 
-	for _, group := range []string{"rbac-viewers", "rbac-approvers"} {
+	for _, group := range []string{"rbac-viewers", "rbac-operators"} {
 		if rec := asGroup(t, h, "/api/v1/roles", group); rec.Code != http.StatusForbidden {
 			t.Errorf("%s GET /roles = %d, want 403", group, rec.Code)
 		}

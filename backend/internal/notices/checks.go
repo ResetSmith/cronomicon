@@ -61,8 +61,9 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindProjectJobNoCheckoutAgent, checkProjectJobs},
 		{KindJobScriptGone, checkJobScriptGone},
 		{KindJobWithoutScope, checkJobWithoutScope},
+		{KindHandoverWaiting, checkHandoverWaiting}, // 2.6.1 HO-10
+		{KindReturnedToCheck, checkReturnedToCheck}, // 2.6.1 HO5
 		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
-		{KindBastionInUse, checkBastionInUse},         // 2.5.8 SC-22
 		{KindKeyBindingUnused, checkKeyBindingUnused}, // 2.5.8 SC-23
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},
 		{KindKeyUnrestricted, checkKeyUnrestricted},
@@ -363,37 +364,19 @@ func checkTargetHostOutsideScope(ctx context.Context, database *sql.DB) error {
 	return Reconcile(ctx, database, KindTargetHostOutsideScope, found)
 }
 
-// recordKeyNameCheck, when set, finds bastions whose key is named by NAME (a
-// secret, variable or key label) and does not resolve for the bastion's owner.
-// The resolution rules live with the code that loads keys (sshexec), which this
-// leaf package cannot import, so the server installs the function at boot.
-var recordKeyNameCheck func(ctx context.Context, database *sql.DB) ([]Finding, error)
-
-// SetRecordKeyNameCheck installs the by-name half of the record-key check. It
-// returns findings of kind KindRecordKeyOutsideOwner, which are reconciled
-// together with the by-id ones: one kind, one reconciliation.
-func SetRecordKeyNameCheck(fn func(ctx context.Context, database *sql.DB) ([]Finding, error)) {
-	recordKeyNameCheck = fn
-}
-
-// checkRecordKeyOutsideOwner lists hand-written host records and bastions whose
-// SSH key is not their owner's (LR-72; since §0a, IN-6, Global's is not usable by
-// another agency's record either). A write refuses that
-// now; a record from before 2.3.0, when it belonged to nobody, may still name
-// any key. What that costs differs by kind, and the notice says which:
-//
-//   - a BASTION's key is loaded for its owner on every run that routes through
-//     it, so such a bastion fails those runs;
-//   - a HOST RECORD's key is loaded for the run's own agency, so runs of the
-//     key's agency still connect, runs of any other fail for that host, and
-//     "Test connection" (which asks for the owner) fails.
+// checkRecordKeyOutsideOwner lists hand-written host records whose SSH key is
+// not their owner's (LR-72; since §0a, IN-6, Global's is not usable by another
+// agency's record either). A write refuses that now; a record from before
+// 2.3.0, when it belonged to nobody, may still name any key. Its key is loaded
+// for the run's own agency, so runs of the key's agency still connect, runs of
+// any other fail for that host, and "Test connection" (which asks for the
+// owner) fails. (A bastion was the other kind until 2.6.0 removed them; its
+// notices resolve on the next check.)
 func checkRecordKeyOutsideOwner(ctx context.Context, database *sql.DB) error {
 	var found []Finding
 	for _, k := range []struct{ kind, noun, table, nameCol, where, cost string }{
 		{"ssh-host", "host record", "ssh_hosts", "hostname", "t.scope_id IS NULL AND ",
 			"Only runs of the key's own agency can connect with it, and Test connection fails."},
-		{"bastion", "bastion", "bastions", "name", "",
-			"Every run that routes through it fails."},
 	} {
 		rows, err := database.QueryContext(ctx, `
 			SELECT t.id, t.`+k.nameCol+`, t.owner_agency, COALESCE((SELECT name FROM agencies WHERE id = t.owner_agency), t.owner_agency), c.label
@@ -428,13 +411,6 @@ func checkRecordKeyOutsideOwner(ctx context.Context, database *sql.DB) error {
 			return err
 		}
 		rows.Close()
-	}
-	if recordKeyNameCheck != nil {
-		byName, err := recordKeyNameCheck(ctx, database)
-		if err != nil {
-			return err
-		}
-		found = append(found, byName...)
 	}
 	return Reconcile(ctx, database, KindRecordKeyOutsideOwner, found)
 }

@@ -55,8 +55,8 @@ func composeRBACServer(t *testing.T) (http.Handler, *sql.DB) {
 	// is that this is expressible without being admin.
 	exec(`INSERT INTO roles (name, description, builtin, rank,
 	                         trigger_jobs, kill_jobs, manage_env_vars,
-	                         publish_schedule, configure_app, manage_roles, compose)
-	      VALUES ('composer','Authors jobs within its agencies.',0,2, 0,0,0, 0,0,0, 1)`)
+	                         configure_app, manage_roles, compose)
+	      VALUES ('composer','Authors jobs within its agencies.',0,2, 0,0,0, 0,0, 1)`)
 
 	for _, a := range []struct{ agency, scope string }{{"FIN", "fin-prod"}, {"TAX", "tax-prod"}} {
 		exec(`INSERT INTO agencies (id,name,created_at) VALUES (?,?,'2026-01-01T00:00:00Z')`, "ag:"+a.agency, a.agency)
@@ -423,12 +423,38 @@ func TestWorkflowComposeIsBoundToItsJobsAgencies(t *testing.T) {
 		}
 	})
 
-	t.Run("over another agency's job", func(t *testing.T) {
+	// The job's identity, as a step pins it: the only way a composer reaches
+	// another agency's job since 2.6.0 (question 283). By its name alone such
+	// a job is unknown to the save, as a name nobody holds is.
+	if _, err := pool.Exec(`UPDATE jobs SET uid = 'u-' || name WHERE uid IS NULL`); err != nil { // this fixture's jobs record none
+		t.Fatal(err)
+	}
+	pinned := func(wfName, job string) string {
+		t.Helper()
+		var uid string
+		if err := pool.QueryRow(`SELECT uid FROM jobs WHERE name = ?`, job).Scan(&uid); err != nil || uid == "" {
+			t.Fatalf("the uid of %s: %q, %v", job, uid, err)
+		}
+		return `{"name":"` + wfName + `","steps":[{"type":"job","name":"` + job + `","jobUid":"` + uid + `"}]}`
+	}
+	unknown := func(t *testing.T, what, job string) {
+		t.Helper()
 		rec := composeReq(t, h, http.MethodPost, "/api/v1/workflows", "fin-composers",
-			`{"name":"wf-tax","steps":[{"type":"job","name":"tax-job"}]}`)
+			`{"name":"wf-byname","steps":[{"type":"job","name":"`+job+`"}]}`)
+		nobody := composeReq(t, h, http.MethodPost, "/api/v1/workflows", "fin-composers",
+			`{"name":"wf-byname","steps":[{"type":"job","name":"nobody-holds-this"}]}`)
+		want := strings.ReplaceAll(nobody.Body.String(), "nobody-holds-this", job)
+		if rec.Code != http.StatusUnprocessableEntity || nobody.Code != http.StatusUnprocessableEntity || rec.Body.String() != want {
+			t.Errorf("%s by its name alone = %d %s; want the answer a name nobody holds gets, %d %s", what, rec.Code, rec.Body, nobody.Code, want)
+		}
+	}
+
+	t.Run("over another agency's job", func(t *testing.T) {
+		rec := composeReq(t, h, http.MethodPost, "/api/v1/workflows", "fin-composers", pinned("wf-tax", "tax-job"))
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("FIN composer wrapping a tax job = %d, want 403", rec.Code)
 		}
+		unknown(t, "FIN composer wrapping a tax job", "tax-job")
 	})
 
 	t.Run("over an All-scoped job", func(t *testing.T) {
@@ -436,11 +462,11 @@ func TestWorkflowComposeIsBoundToItsJobsAgencies(t *testing.T) {
 		// unbound job, on a schedule, is the same unattended unchecked run.
 		// Since 2.5.3 (CA-4) such a workflow would be the built-in agency's,
 		// which runs nothing: refused 422 central_runs_nothing (it was 403).
-		rec := composeReq(t, h, http.MethodPost, "/api/v1/workflows", "fin-composers",
-			`{"name":"wf-all","steps":[{"type":"job","name":"all-job"}]}`)
+		rec := composeReq(t, h, http.MethodPost, "/api/v1/workflows", "fin-composers", pinned("wf-all", "all-job"))
 		if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "central_runs_nothing" {
 			t.Errorf("FIN composer wrapping an All job = %d %s, want 422 central_runs_nothing", rec.Code, rec.Body)
 		}
+		unknown(t, "FIN composer wrapping an All job", "all-job")
 	})
 
 	t.Run("editing a workflow that drives out-of-reach jobs", func(t *testing.T) {

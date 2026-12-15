@@ -482,7 +482,14 @@ export function Activity() {
                   <TagChip label={e.kind} />
                 </span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-                  {e.outcome && <Badge status={e.outcome === "failure" ? "danger" : e.outcome} label={statusLabel(e.outcome)} />}
+                  {/* 2.5.9 FO-13: a queued run a freeze ended is written with
+                      outcome warning (the table allows no skipped) and its
+                      reason as the summary: badged as what it was. */}
+                  {e.outcome && (e.kind === "run-end" && e.summary?.startsWith("Skipped:") ? (
+                    <Badge status="skipped" label={statusLabel("skipped")} />
+                  ) : (
+                    <Badge status={e.outcome === "failure" ? "danger" : e.outcome} label={statusLabel(e.outcome)} />
+                  ))}
                   {count > 1 && (
                     <button
                       onClick={() => setExpanded((m) => ({ ...m, [g.id]: !open }))}

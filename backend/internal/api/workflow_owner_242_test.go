@@ -36,8 +36,17 @@ func TestRV_BinningAWorkflowsJobsDoesNotMakeItsAgencyFree(t *testing.T) {
 	}
 	wf := "/api/v1/workflows/" + rowID(t, pool, `SELECT rowid FROM workflows WHERE name = 'nightly-flow'`)
 	onTax := `{"name":"nightly-flow","steps":[{"type":"job","name":"tax-a"}]}`
-	if c := req(both, http.MethodPut, wf, onTax); c != http.StatusForbidden {
+	// By its identity: by its name alone TAX's job is unknown in FIN's
+	// workflow to anyone but a global administrator (2.6.0, question 283).
+	var taxA string
+	if err := pool.QueryRow(`SELECT uid FROM jobs WHERE name = 'tax-a'`).Scan(&taxA); err != nil {
+		t.Fatal(err)
+	}
+	if c := req(both, http.MethodPut, wf, `{"name":"nightly-flow","steps":[{"type":"job","name":"tax-a","jobUid":"`+taxA+`"}]}`); c != http.StatusForbidden {
 		t.Errorf("an administrator of both agencies making FIN's workflow TAX's after binning its jobs = %d, want 403", c)
+	}
+	if c := req(both, http.MethodPut, wf, onTax); c != http.StatusUnprocessableEntity {
+		t.Errorf("the same by the job's name alone = %d, want 422 (unknown job)", c)
 	}
 	if c := req(gRoot, http.MethodPut, wf, onTax); c != http.StatusConflict {
 		t.Errorf("a global administrator doing it without a repair = %d, want 409 repair_required", c)

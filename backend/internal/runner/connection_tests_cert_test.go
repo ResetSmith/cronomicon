@@ -21,7 +21,8 @@ import (
 )
 
 // certTestFixture is newCertFixture with hosts on the scope web: web01
-// reachable, web02 behind the bastion jump-1, web03 with no host record; and
+// and web02 reachable (web02 was behind a bastion until 2.6.0), web03 with no
+// host record (the server answers for it); and
 // a scope "solo" with web01 alone. Both runners declare test-connection.
 func certTestFixture(t *testing.T) *certFixture {
 	t.Helper()
@@ -29,8 +30,8 @@ func certTestFixture(t *testing.T) *certFixture {
 	f.exec(t, `UPDATE runners SET features = '["test-connection","ssh-certificates"]'`)
 	f.exec(t, `INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc-solo', 'solo', 'cronomicon', 't', 'a1')`)
 	f.exec(t, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-web', 'web01'), ('sc-web', 'web02'), ('sc-web', 'web03'), ('sc-solo', 'web01')`)
-	f.exec(t, `INSERT INTO ssh_hosts (id, hostname, address, port, username, via, owner_agency, created_at)
-	           VALUES ('h1', 'web01', '192.0.2.1', 22, 'deploy', NULL, 'a1', 't'), ('h2', 'web02', '192.0.2.2', 22, 'deploy', 'jump-1', 'a1', 't')`)
+	f.exec(t, `INSERT INTO ssh_hosts (id, hostname, address, port, username, owner_agency, created_at)
+	           VALUES ('h1', 'web01', '192.0.2.1', 22, 'deploy', 'a1', 't'), ('h2', 'web02', '192.0.2.2', 22, 'deploy', 'a1', 't')`)
 	return f
 }
 
@@ -109,8 +110,8 @@ func TestACertificateConnectionTest(t *testing.T) {
 	}
 	var m runnerproto.ConnectionTestMaterial
 	_ = json.Unmarshal(rec.Body.Bytes(), &m)
-	if m.Auth != "certificate" || m.Key != nil || m.Target != nil || len(m.Targets) != 1 || m.Targets[0].Name != "web01" ||
-		m.Targets[0].Auth != "certificate" || m.KeyType != sshca.KeyEd25519 || m.AnswerWindowSeconds != 75 ||
+	if m.Auth != "certificate" || m.Key != nil || m.Target != nil || len(m.Targets) != 2 || m.Targets[0].Name != "web01" ||
+		m.Targets[1].Name != "web02" || m.Targets[0].Auth != "certificate" || m.KeyType != sshca.KeyEd25519 || m.AnswerWindowSeconds != 75 ||
 		strings.Join(m.Logins, ",") != "deploy,ops" {
 		t.Errorf("material: %s", rec.Body)
 	}
@@ -155,10 +156,11 @@ func TestACertificateConnectionTest(t *testing.T) {
 	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web99","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("an answer for a host not handed over: %d", rec.Code)
 	}
-	// A pair the server answered (web02, behind a bastion) is the server's:
-	// an agent's answer for it is ignored, not taken over it.
+	// A pair the server answered (web03, which has no host record; web02 was
+	// behind a bastion until 2.6.0) is the server's: an agent's answer for it
+	// is ignored, not taken over it.
 	if rec := f.answer(t, "r1", ct.ID, `{"hosts":[{"host":"web01","login":"deploy","result":"connected"},
-		{"host":"web02","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusNoContent {
+		{"host":"web03","login":"deploy","result":"connected"}]}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("answer: %d %s", rec.Code, rec.Body)
 	}
 	got, err := f.svc.readTest(f.ctx, "r1", ct.ID)
@@ -170,14 +172,14 @@ func TestACertificateConnectionTest(t *testing.T) {
 	}
 	want := map[string]string{
 		"web01/deploy": "connected", "web01/ops": "timed_out",
-		"web02/deploy": "refused", "web02/ops": "refused", "web03/deploy": "refused", "web03/ops": "refused",
+		"web02/deploy": "timed_out", "web02/ops": "timed_out", "web03/deploy": "refused", "web03/ops": "refused",
 	}
 	for _, h := range got.Hosts {
 		if want[h.Host+"/"+h.Login] != h.Result || h.RunnerID != "r1" {
 			t.Errorf("%s/%s: %s by %s", h.Host, h.Login, h.Result, h.RunnerID)
 		}
-		if h.Host == "web02" && (h.Detail == nil || !strings.Contains(*h.Detail, "bastion jump-1")) {
-			t.Errorf("web02's reason: %v", h.Detail)
+		if h.Host == "web03" && (h.Detail == nil || *h.Detail == "") {
+			t.Errorf("web03's reason: %v", h.Detail)
 		}
 	}
 	// SC-19: the scope's readiness for the CA the test was signed by.
@@ -192,7 +194,7 @@ func TestACertificateConnectionTest(t *testing.T) {
 		readiness[h] = st
 	}
 	rows.Close()
-	if readiness["web01"] != "ready" || readiness["web02"] != "behind_bastion" || readiness["web03"] != "unreachable" {
+	if readiness["web01"] != "ready" || readiness["web02"] != "unreachable" || readiness["web03"] != "unreachable" {
 		t.Errorf("readiness %v", readiness)
 	}
 	if rec := f.answer(t, "r1", ct.ID, `{"result":"connected"}`); rec.Code != http.StatusConflict {
@@ -297,7 +299,7 @@ func TestRunnerTestsRebuild(t *testing.T) {
 	}
 	ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"web"}`))
 	f.svc.takeConnectionTests(f.ctx, "r1")
-	f.material(t, "r1", ct.ID) // the server's rows for web02 and web03
+	f.material(t, "r1", ct.ID) // the server's rows for web03
 	sealTestKey(t, f.svc, "deploy_key")
 	var keyID string
 	_ = f.svc.db.QueryRow(`SELECT id FROM ssh_credentials WHERE label = 'deploy_key'`).Scan(&keyID)
@@ -459,7 +461,7 @@ func TestACertificateTestFollowsWhatItHands(t *testing.T) {
 		return w
 	}
 	// Asked for web (3 hosts, deploy only: 66 s); five reachable hosts added
-	// before the handover: 6 handed, 75 s.
+	// before the handover: 7 handed (web01, web02 and the five), 78 s.
 	ct := asTest(t, f.askTest(t, "r1", `{"auth":"certificate","scope":"web","logins":["deploy"]}`))
 	if w := window(ct.ID); w != 66 {
 		t.Fatalf("asked: %d", w)
@@ -472,8 +474,8 @@ func TestACertificateTestFollowsWhatItHands(t *testing.T) {
 	if rec := f.material(t, "r1", ct.ID); rec.Code != http.StatusOK {
 		t.Fatalf("material: %d %s", rec.Code, rec.Body)
 	}
-	if w := window(ct.ID); w != 75 {
-		t.Errorf("handed 6: %d, want 75", w)
+	if w := window(ct.ID); w != 78 {
+		t.Errorf("handed 7: %d, want 78", w)
 	}
 	f.exec(t, `UPDATE runner_tests SET status = 'timed_out' WHERE id = ?`, ct.ID)
 	// Fewer at the handover than asked: the window stays.

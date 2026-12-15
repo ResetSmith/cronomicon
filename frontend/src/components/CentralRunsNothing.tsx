@@ -122,7 +122,6 @@ const HELD_NOUN: Record<string, string> = {
   "env-var": "variables",
   "ssh-credential": "SSH keys",
   host: "host records",
-  bastion: "bastions",
   runner: "agents",
   repository: "its old repository",
 };

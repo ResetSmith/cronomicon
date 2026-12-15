@@ -24,7 +24,7 @@ import (
 // Scripts are the reusable executable unit: parsed from scripts/*.yaml in the
 // GitLab clone at sync time and cached read-only (Git wins on read, §2.4). Jobs
 // reference a script via script_ref. The body and definition are authored only
-// through the Git publish flow. The lone write surface is user-authored TAGS
+// in their repository (Cronomicon never writes to one, 2.6.0). The lone write surface is user-authored TAGS
 // (scripts-tags.md) — SQLite-only metadata that never round-trips to Git.
 //
 // Routes implemented:

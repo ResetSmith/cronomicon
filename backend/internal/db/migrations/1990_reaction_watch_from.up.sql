@@ -1,0 +1,18 @@
+-- 2.6.1: when a reaction began watching what it watches, so it fires on the
+-- next matching completion and never on one that had already happened, as the
+-- manuals and the reactor have always said (RX, §2.1). Until now nothing held
+-- that: the reactor re-reads every completion of the last 15 minutes on every
+-- pass (its overlap window), and a reaction that had never answered one of
+-- them fired for each, so a reaction made just after a burst of upstream runs
+-- started its job once per run.
+--
+-- Set by the two writers (the API's PUT and sync) to the moment of the write,
+-- and CARRIED across a rewrite of the same entry (both writers delete and
+-- re-insert an owner's rows, sync on every sync) unless what it watches
+-- changed: the upstream's kind or name, the outcome, or whether a workflow's
+-- step runs count. Not the upstream's source: a handover or return rewrites
+-- it and the reaction watches the same definition.
+--
+-- NULL is "always watching": every row that exists today, so the upgrade's
+-- restart drops nothing a reaction would have fired on.
+ALTER TABLE reactions ADD COLUMN watch_from TEXT;

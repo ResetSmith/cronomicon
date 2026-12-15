@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -158,10 +159,10 @@ func (s *Server) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 	// AF-2 — the graph being REPLACED. writeComposedWorkflow checks the incoming
 	// one; both must pass, or a departmental composer could take over a workflow
 	// driving out-of-reach jobs simply by sending a graph of their own jobs.
-	if !s.requireComposeStepScopes(w, r, id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
+	if !s.requireComposeStepScopes(w, asStoredGraph(r), id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
 		return
 	}
-	if !s.requireJoblessWorkflowOwner(w, r, id, existing) {
+	if !s.requireJoblessWorkflowOwner(w, asStoredGraph(r), id, existing) {
 		return
 	}
 	// The input, and beside it a repair's fields (question 46): an edit that
@@ -213,10 +214,10 @@ func (s *Server) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// AF-2 — deleting is authoring: same per-job authority as editing the graph.
-	if !s.requireComposeStepScopes(w, r, id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
+	if !s.requireComposeStepScopes(w, asStoredGraph(r), id, existing.Steps, workflow.New(s.db, s.log).Home(r.Context(), existing.ID)) {
 		return
 	}
-	if !s.requireJoblessWorkflowOwner(w, r, id, existing) {
+	if !s.requireJoblessWorkflowOwner(w, asStoredGraph(r), id, existing) {
 		return
 	}
 	// RX-24 — refuse while reactions WATCH this workflow, unless forced. Its own
@@ -368,8 +369,8 @@ func (s *Server) requireComposeStepScopes(w http.ResponseWriter, r *http.Request
 
 func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, in workflowComposeInput, actor string, isCreate bool, uid string, rep repairInput) {
 	// Validate the step graph parses, and that each referenced job resolves to an
-	// existing job (in either source — the A11 precedence picks the effective one
-	// at run time, defaulting to the workflow's own cronomicon source).
+	// existing job (in either source: within the workflow's agency a name is one
+	// definition, 2.6.0 DS-3, and the engine looks in both places at once).
 	steps, err := workflow.ParseSteps(string(in.Steps))
 	if err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "invalid steps: "+err.Error())
@@ -386,7 +387,7 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 	// 50), before anything below walks the graph, so that what is authorized
 	// and owned is what will run.
 	saver, _ := auth.IdentityFrom(r.Context())
-	pinned, why, perr := s.pinChildWorkflows(r.Context(), in.Steps, saver)
+	pinned, why, perr := s.pinChildWorkflows(r.Context(), in.Steps, saver, s.graphHome(r.Context(), steps))
 	if perr != nil {
 		httpx.Fail500(w, s.log, "db_error", perr)
 		return
@@ -405,7 +406,23 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 	// graph names must be one this actor could author. updateWorkflow separately
 	// checks the graph being REPLACED, for the same both-sides reason job edits do.
 	actorID, _ := auth.IdentityFrom(r.Context())
-	if !s.requireComposeStepScopes(w, r, actorID, steps, "") {
+	// Question 283: a sub-workflow step the pin left by name is walked in the
+	// workflow's own agency (incomingHome), not into another agency's workflow
+	// of the name. With no home there is no agency to walk it in, and one
+	// left by name there is unknown, as the validator would have said.
+	if reach := composeReachOf(r.Context()); !reach.everywhere && composeAgencyOf(r.Context()) == "" {
+		for _, ref := range workflow.CollectWorkflowRefs(steps) {
+			if ref.UID == "" && strings.TrimSpace(ref.Name) != "" {
+				msg := "step references unknown workflow: " + ref.Name
+				httpx.FailDetails(w, http.StatusUnprocessableEntity, "validation_failed", msg, map[string]any{"errors": []workflow.ValidationError{
+					{Step: ref.Name, Field: "workflow", Message: msg}}})
+				return
+			}
+		}
+	}
+	// (The job steps are asked of the whole graph; only the walk into
+	// sub-workflows takes the home.)
+	if !s.requireComposeStepScopes(w, r, actorID, steps, incomingHome(r.Context())) {
 		return
 	}
 	// GR-7 — whose the workflow is: the one agency its jobs belong to. One whose
@@ -489,6 +506,10 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 		layoutJSON = string(in.Layout)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	if composeDryRun(r.Context()) {
+		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
+		return
+	}
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -499,6 +520,31 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 	spanned, ok := s.spanningBefore(w, r, tx, actorID)
 	if !ok {
 		return
+	}
+	// The name, asked again INSIDE the write transaction, which holds the
+	// write lock from BEGIN (_txlock=immediate): a sync, or another save,
+	// cannot take the name between the question asked above and this write
+	// (2.6.0, the review of DS2, finding 3).
+	if conflict, cerr := execspec.NamePoolConflict(r.Context(), tx, "workflows", "cronomicon", in.Name, owner, uid); cerr != nil {
+		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	} else if conflict {
+		httpx.Fail(w, http.StatusConflict, "conflict", execspec.NamePoolRefusal)
+		return
+	}
+	// 2.6.0 DS3a (DS-10): a job step sent by name is given the identity of the
+	// job the engine would run for it, in the agency this save has decided the
+	// workflow is (workflow.AgencyHome, as Engine.Home reads it back), as a
+	// sub-workflow step was above. Read inside the write transaction, so the
+	// pin and the write are one moment. What the name does not find in that
+	// agency stays by name, and is read there by the engine and by the check
+	// alike. A revision restored comes through here and is pinned again.
+	if pinnedJobs, _, perr := workflow.PinJobSteps(r.Context(), tx, in.Steps, workflow.AgencyHome(ownerOrGlobal(owner))); perr != nil {
+		httpx.Fail500(w, s.log, "db_error", perr)
+		return
+	} else if len(bytes.TrimSpace(pinnedJobs)) > 0 {
+		in.Steps = pinnedJobs
+		stepsJSON = string(pinnedJobs)
 	}
 
 	_, err = tx.ExecContext(r.Context(), `
@@ -533,6 +579,10 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 
 	if _, err := tx.ExecContext(r.Context(),
 		`DELETE FROM definition_schedules WHERE owner_kind='workflow' AND owner_uid=?`, uid); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if err := clearReturnCheck(r.Context(), tx, "workflow", uid); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
@@ -666,31 +716,61 @@ func (s *Server) validateComposedWorkflowSteps(ctx context.Context, selfName str
 // check never saw.
 func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, steps []workflow.Step) []workflow.ValidationError {
 	var errs []workflow.ValidationError
-	refs := workflow.WorkflowRefs(steps)
+	refs := workflow.CollectWorkflowRefs(steps)
 	if len(refs) == 0 {
 		return nil
 	}
-
-	seenRef := map[string]bool{}
+	// A step that names its workflow with no identity is looked for where the
+	// save may look (composeReach; 2.6.0, question 283): until then a
+	// workflow of the name in ANY agency made it known, and the save went on
+	// to refuse it by the scope of a job inside the other agency's workflow.
+	//
+	// A step that pins its workflow is judged by the identity ALONE, as a job
+	// step is: an identity that names no workflow is unknown. Until the
+	// review of DS4 a pinned step's NAME was counted in every agency, so any
+	// workflowUid at all, a made-up one included, turned the step into a
+	// question of whether some agency holds the name (a dry run's "ok", or
+	// the save's "names no workflow", against "unknown workflow" for a name
+	// nobody holds). What the pin then says of an identity that exists (its
+	// workflow's name, the recycle bin) is childToPin's, and is said to
+	// whoever holds the identity.
+	reach := composeReachOf(ctx)
+	seen := map[workflow.WorkflowRef]bool{}
+	selfSaid, unknownSaid := false, map[string]bool{}
 	for _, ref := range refs {
-		if seenRef[ref] {
+		name := strings.TrimSpace(ref.Name)
+		if name == "" || seen[ref] {
 			continue
 		}
-		seenRef[ref] = true
-		if selfName != "" && ref == selfName {
-			errs = append(errs, workflow.ValidationError{
-				Step: ref, Field: "workflow",
-				Message: "a workflow cannot run itself: " + ref,
-			})
+		seen[ref] = true
+		if selfName != "" && name == selfName {
+			if !selfSaid {
+				selfSaid = true
+				errs = append(errs, workflow.ValidationError{
+					Step: name, Field: "workflow",
+					Message: "a workflow cannot run itself: " + name,
+				})
+			}
 			continue
 		}
 		var n int
-		_ = s.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM workflows WHERE name = ? AND deleted_at IS NULL`, ref).Scan(&n)
-		if n == 0 {
+		switch {
+		case ref.UID != "":
+			_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflows WHERE uid = ?`, ref.UID).Scan(&n)
+		case !reach.everywhere:
+			list, args := agencyPlaceholders(reach.agencies)
+			_ = s.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM workflows w WHERE w.name = ? AND w.deleted_at IS NULL AND `+agencyid.WorkflowOwnerSQL+` IN (`+list+`)`,
+				append([]any{name}, args...)...).Scan(&n)
+		default:
+			_ = s.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM workflows WHERE name = ? AND deleted_at IS NULL`, name).Scan(&n)
+		}
+		if n == 0 && !unknownSaid[name] {
+			unknownSaid[name] = true
 			errs = append(errs, workflow.ValidationError{
-				Step: ref, Field: "workflow",
-				Message: "step references unknown workflow: " + ref,
+				Step: name, Field: "workflow",
+				Message: "step references unknown workflow: " + name,
 			})
 		}
 	}
@@ -698,7 +778,7 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 		return errs // don't walk a graph with known-bad edges
 	}
 
-	edges, err := s.workflowRefEdges(ctx)
+	graph, err := s.workflowRefGraph(ctx)
 	if err != nil {
 		// Fail OPEN with a loud log, matching the calendar gate's stance: a
 		// transient DB error must not block authoring, and the runtime ceiling is
@@ -706,59 +786,146 @@ func (s *Server) validateWorkflowRefs(ctx context.Context, selfName string, step
 		s.log.Error("workflow: could not load sub-workflow edges; skipping cycle check", "err", err)
 		return nil
 	}
-	if selfName != "" {
-		edges[selfName] = refs // the proposed graph replaces the stored one
+	// The workflow being saved is judged in its own agency. With no home
+	// (composeReach) it is judged in each agency it could become, and a cycle
+	// in any of them refuses.
+	// No home: the workflow becomes its jobs' agency (graphHome), so that is
+	// where it is judged. Only one with no job that resolves, or with jobs of
+	// several agencies (refused as a span later), is judged in every agency
+	// it could become: the caller's own, and every agency for a global
+	// administrator. (Until the review of DS4 it was judged in all of them
+	// whatever its jobs: with TAX holding b → a, a global administrator
+	// creating FIN's a → b was refused a cycle.)
+	candidates := reach.agencies
+	if reach.everywhere {
+		candidates = graph.agencies
 	}
-	if path := findWorkflowCycle(selfName, edges); path != "" {
-		errs = append(errs, workflow.ValidationError{
-			Field:   "workflow",
-			Message: "sub-workflow reference would create a cycle: " + path,
-		})
+	if home := s.graphHome(ctx, steps); home != "" {
+		candidates = []string{home}
+	}
+	for _, agency := range candidates {
+		if path := graph.cycleFrom(agency, selfName, refs); path != "" {
+			errs = append(errs, workflow.ValidationError{
+				Field:   "workflow",
+				Message: "sub-workflow reference would create a cycle: " + path,
+			})
+			break
+		}
 	}
 	return errs
 }
 
-// workflowRefEdges reads every workflow's sub-workflow references, across both
-// sources — a cycle can close through a git workflow just as easily.
-func (s *Server) workflowRefEdges(ctx context.Context) (map[string][]string, error) {
+// wfNode is a workflow in the reference graph: a name in an agency. A name is
+// one definition per agency across both sources (2.6.0 DS-3), and a step by
+// name runs its own agency's workflow of the name (§0a, IN-8).
+type wfNode struct{ agency, name string }
+
+// workflowRefGraph is every workflow's sub-workflow references, across both
+// sources (a cycle can close through a Git workflow just as easily), each
+// read in its own agency.
+//
+// Until 2.6.0 the edges were joined by NAME alone, across every agency. Names
+// are per agency (R2), so another agency's workflows closed cycles that were
+// not there: with TAX holding b → a, FIN's own a → b was refused "would create
+// a cycle: a → b → a", over edges FIN cannot see (found planning question
+// 283).
+type workflowRefGraph struct {
+	edges    map[wfNode][]wfNode
+	byUID    map[string]wfNode
+	agencies []string
+}
+
+func (s *Server) workflowRefGraph(ctx context.Context) (*workflowRefGraph, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, COALESCE(steps,'[]') FROM workflows WHERE deleted_at IS NULL`)
+		`SELECT COALESCE(w.uid, ''), w.name, `+agencyid.WorkflowOwnerSQL+`, COALESCE(w.steps, '[]')
+		   FROM workflows w WHERE w.deleted_at IS NULL`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string][]string{}
+	type row struct {
+		node wfNode
+		refs []workflow.WorkflowRef
+	}
+	g := &workflowRefGraph{edges: map[wfNode][]wfNode{}, byUID: map[string]wfNode{}}
+	seenAgency := map[string]bool{}
+	var all []row
 	for rows.Next() {
-		var name, raw string
-		if err := rows.Scan(&name, &raw); err != nil {
+		var uid, name, agency, raw string
+		if err := rows.Scan(&uid, &name, &agency, &raw); err != nil {
 			return nil, err
+		}
+		node := wfNode{agency, name}
+		if uid != "" {
+			g.byUID[uid] = node
+		}
+		if !seenAgency[agency] {
+			seenAgency[agency] = true
+			g.agencies = append(g.agencies, agency)
 		}
 		parsed, perr := workflow.ParseSteps(raw)
 		if perr != nil {
 			continue // an unparseable stored graph is the sync's problem to report
 		}
-		if refs := workflow.WorkflowRefs(parsed); len(refs) > 0 {
-			out[name] = append(out[name], refs...)
+		if refs := workflow.CollectWorkflowRefs(parsed); len(refs) > 0 {
+			all = append(all, row{node, refs})
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, r := range all {
+		g.edges[r.node] = append(g.edges[r.node], g.children(r.node.agency, r.refs)...)
+	}
+	return g, nil
 }
 
-// findWorkflowCycle returns a human-readable path when start can reach itself.
-func findWorkflowCycle(start string, edges map[string][]string) string {
-	if start == "" {
+// children is what a workflow of the agency runs for its references: the
+// workflow a step pins, else its own agency's of the name.
+func (g *workflowRefGraph) children(agency string, refs []workflow.WorkflowRef) []wfNode {
+	var out []wfNode
+	for _, ref := range refs {
+		if ref.UID != "" {
+			if node, ok := g.byUID[ref.UID]; ok {
+				out = append(out, node)
+			}
+			continue // a pin that names no live workflow runs nothing
+		}
+		if name := strings.TrimSpace(ref.Name); name != "" {
+			out = append(out, wfNode{agency, name})
+		}
+	}
+	return out
+}
+
+// cycleFrom returns a human-readable path when the workflow `name` of the
+// agency, given `refs` for its references, can reach itself. The proposed
+// references REPLACE the stored ones of that workflow, or a write that
+// removes a cycle is judged against the cycle it just removed.
+func (g *workflowRefGraph) cycleFrom(agency, name string, refs []workflow.WorkflowRef) string {
+	if name == "" {
 		return ""
 	}
+	start := wfNode{agency, name}
+	stored, had := g.edges[start]
+	g.edges[start] = g.children(agency, refs)
+	defer func() {
+		if had {
+			g.edges[start] = stored
+		} else {
+			delete(g.edges, start)
+		}
+	}()
 	var path []string
-	onPath := map[string]bool{}
-	var walk func(node string) string
-	walk = func(node string) string {
+	onPath := map[wfNode]bool{}
+	var walk func(node wfNode) string
+	walk = func(node wfNode) string {
 		if onPath[node] {
-			return strings.Join(append(path, node), " → ")
+			return strings.Join(append(path, node.name), " → ")
 		}
 		onPath[node] = true
-		path = append(path, node)
-		for _, next := range edges[node] {
+		path = append(path, node.name)
+		for _, next := range g.edges[node] {
 			if p := walk(next); p != "" {
 				return p
 			}
@@ -841,9 +1008,9 @@ func copySeen(m map[string]bool) map[string]bool {
 //
 // The composed workflow's source is 'cronomicon': these endpoints only write
 // cronomicon-source workflows, so that is the wfSource the engine will resolve
-// with. Sharing workflow.StepSourceOrder is the point — the previous
-// implementation asked `ORDER BY source LIMIT 1`, which authorized against
-// whichever source sorted first rather than the one that will actually run.
+// with. Asking as the engine asks is the point — an earlier implementation
+// asked `ORDER BY source LIMIT 1`, which authorized against whichever source
+// sorted first rather than the one that will actually run.
 func (s *Server) stepJobScope(r *http.Request, ref workflow.StepRef) (sql.NullString, bool) {
 	// R2F-2 — a pinned step resolves by identity alone, exactly as the engine's
 	// resolveJobDef does; a name-only one in the workflow's agency, as the
@@ -978,7 +1145,16 @@ func (s *Server) requireJoblessWorkflowOwner(w http.ResponseWriter, r *http.Requ
 // save that would change a workflow's agency asks of the graph it replaces
 // (empty: the workflow had no jobs, and its agency was only the default).
 func (s *Server) workflowJobAgencies(r *http.Request, steps []workflow.Step) (map[string]bool, error) {
-	nested, err := workflow.New(s.db, s.log).SubWorkflowJobAgencyScopesAt(r.Context(), steps, "cronomicon", "")
+	// A sub-workflow step by name is walked where the engine would run it:
+	// in the workflow's own agency for a stored graph (asStoredGraph) and for
+	// a save by anyone but a global administrator (question 283). Until 2.6.0
+	// it was walked across agencies, so another agency's workflow of a name
+	// answered for a step that runs nothing.
+	walked, home := s.incomingWalk(r.Context(), steps)
+	if storedGraphOf(r.Context()) && composeAgencyOf(r.Context()) != "" {
+		walked, home = steps, workflow.AgencyHome(composeAgencyOf(r.Context()))
+	}
+	nested, err := workflow.New(s.db, s.log).SubWorkflowJobAgencyScopesAt(r.Context(), walked, "cronomicon", home)
 	if err != nil {
 		return nil, err
 	}
@@ -1006,7 +1182,12 @@ func (s *Server) workflowJobAgencies(r *http.Request, steps []workflow.Step) (ma
 //
 // A step that already carries an identity keeps it, if it names a workflow of
 // that name that is not in the recycle bin (the authorization below walks what
-// it runs). Otherwise its child is chosen among the workflows of the name the
+// it runs). Otherwise its child is the workflow of the name of the parent's
+// OWN agency (home: the agency the request works in or names, else the one
+// its jobs make it; 2.6.0, question 283 and the review of DS4), which is what
+// a step by name runs. Only where there is no such agency to say, or for a
+// global administrator whose home holds none (a repair), is it chosen among
+// the workflows of the name the
 // saver may compose: one built in the app of an agency they hold compose on
 // (any, for a global administrator), else a Git one of such an agency's
 // repository (Global's included, for one who holds compose on Global; until
@@ -1018,7 +1199,7 @@ func (s *Server) workflowJobAgencies(r *http.Request, steps []workflow.Step) (ma
 //
 // The steps are rewritten as JSON maps, so every other field of a step, the
 // editor's included, is kept as it was sent.
-func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id auth.Identity) (json.RawMessage, string, error) {
+func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id auth.Identity, home string) (json.RawMessage, string, error) {
 	var steps []any
 	if len(raw) == 0 || json.Unmarshal(raw, &steps) != nil {
 		return raw, "", nil // parse errors were the validator's to report
@@ -1037,7 +1218,7 @@ func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id 
 				given, _ := m["workflowUid"].(string)
 				if name = strings.TrimSpace(name); name != "" {
 					step, _ := m["name"].(string)
-					uid, msg, err := s.childToPin(ctx, step, name, strings.TrimSpace(given), id)
+					uid, msg, err := s.childToPin(ctx, step, name, strings.TrimSpace(given), id, home)
 					switch {
 					case err != nil:
 						ferr = err
@@ -1074,7 +1255,7 @@ func (s *Server) pinChildWorkflows(ctx context.Context, raw json.RawMessage, id 
 
 // childToPin is pinChildWorkflows' choice for one step: the identity to pin,
 // or the reason the save is refused, or neither (left by name).
-func (s *Server) childToPin(ctx context.Context, step, name, given string, id auth.Identity) (string, string, error) {
+func (s *Server) childToPin(ctx context.Context, step, name, given string, id auth.Identity, home string) (string, string, error) {
 	if given != "" {
 		var have string
 		var binned bool
@@ -1101,7 +1282,13 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 	}
 	defer rows.Close()
 	everywhere := id.GlobalAdmin(auth.PermCompose)
-	var inApp, fromGit []string
+	// The workflow's own agency first (question 283; the review of DS4): a
+	// step by name runs its own agency's workflow of the name, so that is the
+	// one to pin, whoever else the saver composes for. Until then a composer
+	// of FIN and TAX saving FIN's workflow with a step `b` both hold was told
+	// "more than one workflow you may use is named b".
+	// (home: graphHome, the agency the request says or its jobs make it.)
+	var inApp, fromGit, atHome []string
 	for rows.Next() {
 		var uid, source, owner, repo, repoAgency string
 		if err := rows.Scan(&uid, &source, &owner, &repo, &repoAgency); err != nil {
@@ -1110,6 +1297,9 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 		if source == "cronomicon" {
 			if everywhere || (owner != "" && id.CanAgency(auth.PermCompose, owner)) {
 				inApp = append(inApp, uid)
+				if home != "" && owner == home {
+					atHome = append(atHome, uid)
+				}
 			}
 			continue
 		}
@@ -1121,11 +1311,34 @@ func (s *Server) childToPin(ctx context.Context, step, name, given string, id au
 		}
 		if everywhere || (repoAgency != "" && id.CanAgency(auth.PermCompose, repoAgency)) {
 			fromGit = append(fromGit, uid)
+			if home != "" && repoAgency == home {
+				atHome = append(atHome, uid)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", "", err
 	}
+	if home != "" {
+		switch len(atHome) {
+		case 1:
+			return atHome[0], "", nil
+		case 0:
+			if !everywhere && composeAgencyOf(ctx) != "" {
+				return "", "", nil // not its agency's: nothing to pin by name
+			}
+			// A global administrator's repair names another agency's, and a
+			// caller with no agency in use is read among their own: below.
+		default:
+			return "", fmt.Sprintf("step %q: more than one workflow of this workflow's agency is named %q; "+
+				"set the step's workflowUid to the one it should run", step, name), nil
+		}
+	}
+	// The workflows built in the app before the files: the caller's pools reach
+	// across agencies (every agency the caller composes on), where two may hold
+	// the name, one in each source. Within one agency a name is one definition
+	// since 2.6.0 (DS-3), so this order is a choice between agencies and stays
+	// (DS-4 deletes the order within an agency; DS-5).
 	for _, pool := range [][]string{inApp, fromGit} {
 		switch len(pool) {
 		case 0:
@@ -1188,12 +1401,19 @@ func (s *Server) spanningBefore(w http.ResponseWriter, r *http.Request, tx *sql.
 // The refusal names the workflow only to somebody who holds compose on the
 // agency it belongs to, who may read it. That is the usual saver: the job or
 // the child being saved was among the parent's, all of one agency's. Not
-// always: a composer of ANOTHER agency who creates a job, or a workflow, of a
-// name that one of the parent's steps names and nothing holds yet makes the
-// parent span too (found by the review of R7). Such a saver is given words
-// that say neither which workflow nor that there is one; that the save was
-// refused at all still tells them something waits on the name, which is one
-// bit, and is left so.
+// always: a composer of ANOTHER agency may save a workflow, or change a job,
+// that the parent pins by identity (a child with no jobs yet, given its first
+// ones; a job a repair moved). Such a saver is given words that say neither
+// which workflow nor that there is one; that the save was refused at all
+// still tells them something holds what they saved, which is one bit, and is
+// left so.
+//
+// Until 2.6.0 DS3a the commonest such saver had done nothing of the kind:
+// they created a job of a NAME that a step of the parent names (found by the
+// review of R7), in their own agency, and were refused over a workflow that
+// would never have run it. A name is read in its workflow's own agency now
+// (notices.SpanningWorkflows), as the engine reads it, so another agency's
+// definition of a name is nothing to the parent.
 func (s *Server) refuseNewSpan(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id auth.Identity, before map[string]bool, self string) bool {
 	spanning, err := notices.SpanningWorkflows(r.Context(), tx)
 	if err != nil {

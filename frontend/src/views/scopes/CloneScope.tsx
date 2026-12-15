@@ -13,8 +13,8 @@ import { inputStyle, labelStyle } from "../envvars/ui";
  * A scope does not change agency (that is a global administrator's repair);
  * another agency gets one by a clone: a NEW scope, built in the app, the
  * target agency's, with a name of its own. It copies the hosts, groups,
- * variables, inventory and tags, and a record per host with no key and no
- * bastion. It does not copy the runner bindings, the approved host keys or the
+ * variables, inventory and tags, and a record per host with no key. It does
+ * not copy the runner bindings, the approved host keys or the
  * jobs. Afterwards the dialog says what was copied and what was not.
  *
  * Who: configureApp on the scope's agency AND on the target (a global
@@ -87,7 +87,7 @@ export function CloneScopeDialog({
             {n("hostRecords")} host records, with the inventory as written and the tags.
           </p>
           <p>
-            Not copied: the runner bindings, the approved host keys, the jobs, and each host record's SSH key and bastion.{" "}
+            Not copied: the runner bindings, the approved host keys, the jobs, and each host record's SSH key.{" "}
             {done.to} sets its own before the clone connects to anything.
           </p>
           {done.note && <p style={{ marginBottom: 0 }}>{done.note}</p>}
@@ -114,7 +114,7 @@ export function CloneScopeDialog({
       <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: c.fontSm, color: c.textSec }}>
         <div style={{ lineHeight: 1.6 }}>
           A new scope, built in the app, the agency's own. It copies the hosts, groups, variables, inventory and tags, and a
-          record per host without its SSH key or bastion. The runner bindings, approved host keys and jobs stay with this
+          record per host without its SSH key. The runner bindings, approved host keys and jobs stay with this
           scope, which stays where it is.
         </div>
         {targets.length === 0 ? (

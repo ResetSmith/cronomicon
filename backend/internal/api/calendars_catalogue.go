@@ -55,8 +55,9 @@ const (
 
 func (s *Server) mountCalendarCatalogue(mux *http.ServeMux) {
 	requireSession := s.auth.RequireSession
+	// compose OR Manage freezes (2.5.9 FO-11); each handler asks the kind's.
 	compose := func(h http.HandlerFunc) http.Handler {
-		return s.requirePerm(auth.PermCompose, func(p rolePermissions) bool { return p.Compose })(h)
+		return s.requirePerm(calendarWritePerms, permComposeOrManageFreezes)(h)
 	}
 	owned := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -498,17 +499,11 @@ func (s *Server) raiseCalendarAlert(r *http.Request, trigger, agency, name, catN
 }
 
 // composesSomewhere reports whether the caller writes calendars in some
-// agency: a calendar editor, who may read the catalogue.
+// agency: a calendar editor, who may read the catalogue. Since 2.5.9 (FO-11,
+// FO0) a holder of Manage freezes is one too: the catalogue's freezes are
+// theirs to add.
 func composesSomewhere(id auth.Identity) bool {
-	if id.GlobalAdmin(auth.PermCompose) {
-		return true
-	}
-	for _, g := range id.RoleGrants() {
-		if auth.PermsForRoles([]string{g.Role}).Has(auth.PermCompose) {
-			return true
-		}
-	}
-	return false
+	return id.CanAnywhere(auth.PermCompose) || id.CanAnywhere(auth.PermManageFreezes)
 }
 
 // catalogueItem is one calendar Central offers.
@@ -616,8 +611,10 @@ func (s *Server) addCalendarFromCentral(w http.ResponseWriter, r *http.Request) 
 	var targets []string
 	acting := len(in.AgencyIDs) > 0
 	if acting {
-		if !id.GlobalAdmin(auth.PermCompose) {
-			s.denyEntityAgency(w, r, id, auth.PermCompose, auth.AllScopes,
+		// The kind's permission on every agency (2.5.9 FO-11): a catalogue
+		// freeze added to agencies stops them.
+		if perm := calendarKindPerm(cat.Global); !id.GlobalAdmin(perm) {
+			s.denyEntityAgency(w, r, id, perm, auth.AllScopes,
 				"adding a calendar from "+s.centralName(r.Context())+" to agencies is a global administrator's; an agency adds one working in it")
 			return
 		}
@@ -645,7 +642,7 @@ func (s *Server) addCalendarFromCentral(w http.ResponseWriter, r *http.Request) 
 			httpx.Fail(w, http.StatusUnprocessableEntity, "unknown_agency", "agencyIds names no agency: "+a)
 			return
 		}
-		if !s.requireCalendarOwner(w, r, a) {
+		if !s.requireCalendarOwner(w, r, a) || !s.requireCalendarWrite(w, r, a, cat.Global, cat.Global) {
 			return
 		}
 		if v.find(a, name) != nil {
@@ -772,6 +769,11 @@ func (s *Server) updateCalendarFromCentral(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	cat := v.catalogueOf(c)
+	// The update may turn the copy into a freeze or back (the flag is
+	// catalogue content): the kind before and after (2.5.9 FO-11).
+	if !s.requireCalendarWrite(w, r, c.OwnerAgency, c.Global, cat.Global) {
+		return
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
@@ -815,6 +817,16 @@ func (s *Server) setCalendarUpdateMode(w http.ResponseWriter, r *http.Request) {
 	}
 	if l.State == copyNoLongerOffered {
 		failNoLongerOffered(w, s.centralName(r.Context()))
+		return
+	}
+	// How a freeze takes its updates is a freeze's; set to auto while behind,
+	// the pending update is applied at once, so its kind counts too (2.5.9
+	// FO-11).
+	after := c.Global
+	if body.UpdateMode == "auto" && l.State == copyUpdateAvailable && l.Blocked == "" {
+		after = v.catalogueOf(c).Global
+	}
+	if !s.requireCalendarWrite(w, r, c.OwnerAgency, c.Global, after) {
 		return
 	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -862,15 +874,19 @@ func (s *Server) setCalendarUpdateMode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) detachCalendar(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	_, c, l := s.copyOrRefuse(w, r)
-	if c == nil {
+	if c == nil || !s.requireCalendarWrite(w, r, c.OwnerAgency, c.Global, c.Global) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := s.db.ExecContext(r.Context(), `
+	// Conditioned on the kind judged (the review of FO1, finding 4).
+	if res, err := s.db.ExecContext(r.Context(), `
 		UPDATE calendars SET origin_uid = NULL, origin_hash = NULL, update_mode = NULL, origin_gone = 0,
 		                     last_modified_by = ?, last_modified_at = ?
-		 WHERE owner_agency = ? AND name = ?`, id.Email, now, c.OwnerAgency, c.Name); err != nil {
+		 WHERE owner_agency = ? AND name = ? AND global = ?`, id.Email, now, c.OwnerAgency, c.Name, boolInt(c.Global)); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	} else if n, _ := res.RowsAffected(); n == 0 {
+		httpx.Fail(w, http.StatusConflict, "calendar_changed", "the calendar was made a freeze, or lifted, as you changed it: reload it and try again")
 		return
 	}
 	from := "a calendar " + s.centralName(r.Context()) + " no longer offers"
@@ -888,8 +904,11 @@ func (s *Server) detachCalendar(w http.ResponseWriter, r *http.Request) {
 // reported with the reason, and an agency with no copy is reported.
 func (s *Server) pushCatalogueCalendar(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
-	if !id.GlobalAdmin(auth.PermCompose) {
-		s.denyEntityAgency(w, r, id, auth.PermCompose, auth.AllScopes, "pushing an update from "+s.centralName(r.Context())+" is a global administrator's")
+	// A global administrator's, of the permission of every kind the push
+	// writes (2.5.9 FO-11): judged below, once the calendar and its copies
+	// are known. Here, one of the two.
+	if !id.GlobalAdmin(auth.PermCompose) && !id.GlobalAdmin(auth.PermManageFreezes) {
+		s.denyEntityAgency(w, r, id, calendarWritePerms, auth.AllScopes, "pushing an update from "+s.centralName(r.Context())+" is a global administrator's")
 		return
 	}
 	var body struct {
@@ -946,6 +965,24 @@ func (s *Server) pushCatalogueCalendar(w http.ResponseWriter, r *http.Request) {
 		}
 		if !found {
 			out.NoCopy = append(out.NoCopy, a)
+		}
+	}
+	// The catalogue calendar's kind, and each copy's before it is updated: a
+	// pushed freeze stops the agencies it reaches (2.5.9 FO-11).
+	for _, kind := range append([]bool{cat.Global}, func() []bool {
+		var ks []bool
+		for _, cp := range apply {
+			ks = append(ks, cp.Global)
+		}
+		return ks
+	}()...) {
+		if perm := calendarKindPerm(kind); !id.GlobalAdmin(perm) {
+			why := " writes ordinary calendars, which takes compose on every agency"
+			if kind {
+				why = " sets, changes or lifts a freeze, which takes Manage freezes on every agency"
+			}
+			s.denyEntityAgency(w, r, id, perm, auth.AllScopes, "pushing this update from "+s.centralName(r.Context())+why)
+			return
 		}
 	}
 	if len(apply) > 0 {
@@ -1006,6 +1043,8 @@ func (s *Server) writeAnnotatedCalendar(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	v.annotate(c)
+	caller, _ := auth.IdentityFrom(r.Context())
+	calendarFlags(caller, c)
 	httpx.JSON(w, status, *c)
 }
 

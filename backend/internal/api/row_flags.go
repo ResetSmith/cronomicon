@@ -14,7 +14,7 @@ import (
 
 // Per-row permission flags (2.4.0 Phase R8; the owner's answer to question
 // 49: "gating reads server-computed flags only"). The lists of scopes,
-// secrets, variables, SSH keys, host records, bastions and agencies carry, on
+// secrets, variables, SSH keys, host records and agencies carry, on
 // each row, what the caller may do with it — worked out by the SAME check the
 // row's write route makes, so a screen never offers what the server refuses
 // and never hides what it allows:
@@ -31,6 +31,11 @@ type rowFlags struct {
 	CanEdit   bool `json:"canEdit"`
 	CanDelete bool `json:"canDelete"`
 	CanRepair bool `json:"canRepair"`
+	// CanConfigure (scopes only, 2.5.9 FOa; the review of 2.5.8, item 16):
+	// the operator overlays on the row would pass their agency gate (its SSH
+	// certificates and setup runs, tags, runners), Git scope or not. canEdit
+	// is false on a Git scope for the definition alone.
+	CanConfigure *bool `json:"canConfigure,omitempty"`
 }
 
 // withRowFlags writes each row with its flags beside its own fields.
@@ -116,16 +121,6 @@ func (s *Server) hostRecordFlags(ctx context.Context, id auth.Identity, hostID s
 	}
 	if scopeID.Valid && scopeID.String != "" {
 		return s.flagsByMembership(ctx, id, auth.PermConfigureApp, "scope_agencies", "scope_id", scopeID.String)
-	}
-	ok := id.CanAgency(auth.PermConfigureApp, owner)
-	return rowFlags{CanEdit: ok, CanDelete: ok, CanRepair: id.GlobalAdmin(auth.PermConfigureApp)}, nil
-}
-
-// bastionFlags is requireBastionOwner as flags.
-func (s *Server) bastionFlags(ctx context.Context, id auth.Identity, bastionID string) (rowFlags, error) {
-	var owner string
-	if err := s.db.QueryRowContext(ctx, `SELECT owner_agency FROM bastions WHERE id = ?`, bastionID).Scan(&owner); err != nil {
-		return rowFlags{}, err
 	}
 	ok := id.CanAgency(auth.PermConfigureApp, owner)
 	return rowFlags{CanEdit: ok, CanDelete: ok, CanRepair: id.GlobalAdmin(auth.PermConfigureApp)}, nil

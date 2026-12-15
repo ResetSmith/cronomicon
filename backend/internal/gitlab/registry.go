@@ -31,12 +31,13 @@ import (
 //     Service and builds a new one from the row as it now is, and syncs;
 //   - Stop, called when a repository is disconnected, stops its Service.
 //
-// Every Service it builds shares ONE queue (the gate): a sync, a blocking
-// sync and a publish, of any repository, run one at a time. That bounds what
-// any number of repositories cost, and it is also what keeps two operations
-// out of one clone at the same moment, which nothing did before: a publish and
-// a sync, or a scope resync and a webhook's sync, could both be working in the
-// one working tree.
+// Every Service it builds shares ONE queue (the gate): a sync and a blocking
+// sync, of any repository, run one at a time (and, until 2.6.0, a publish).
+// That bounds what any number of repositories cost, and it is also what keeps
+// two operations out of one clone at the same moment, which nothing did
+// before: a scope resync and a webhook's sync could both be working in the one
+// working tree. A download (download.go) reads a commit's objects and does
+// not wait on it.
 type Registry struct {
 	db  *sql.DB
 	log *slog.Logger
@@ -44,6 +45,11 @@ type Registry struct {
 	// cloneDir gives a repository's clone directory. CloneDirFor, unless a test
 	// replaces it.
 	cloneDir func(repoID string) string
+	// afterDownloadBegins, when set, is called once a download has read its
+	// definition's row in its read transaction and before it reads anything
+	// else: the seam a test uses to make a sync commit, or a re-clone begin,
+	// in the middle of a download. Tests only.
+	afterDownloadBegins func()
 
 	gate chan struct{}
 
@@ -206,14 +212,12 @@ func (r *Registry) restart(repoID string, atStart bool) error {
 	svc.Cfg = r.cfg
 	svc.gate = r.gate
 	svc.ctx, svc.cancel = context.WithCancel(base)
-	// After a sync that committed: the scheduler's reload, then the
-	// assignments' update check (C10.3), which a sync of either side can change.
-	svc.SetOnSyncComplete(func(ctx context.Context, generation string) {
-		if hook != nil {
-			hook(ctx, generation)
-		}
-		r.checkAssignmentsAfterSync(ctx)
-	})
+	// After a sync that committed: the scheduler's reload. (Until 2.6.0 the
+	// assignments' update check ran here too; an assignment is a download
+	// now, question 278, and nothing follows it.)
+	if hook != nil {
+		svc.SetOnSyncComplete(hook)
+	}
 
 	r.mu.Lock()
 	if r.closed {

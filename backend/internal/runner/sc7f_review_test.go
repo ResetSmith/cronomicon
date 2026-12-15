@@ -220,3 +220,48 @@ func TestSC7f_AnotherCATypeBetweenTheCheckAndTheSignatureIsWrongKeyType(t *testi
 		t.Errorf("%d certificates recorded for a refused key", n)
 	}
 }
+
+// SC7f's review, carried to 2.5.9's FOa: a connection test whose slot gets a
+// CA of another type between the test's checks and its signature is of a CA
+// the slot no longer holds. It closes with ssh_ca_changed, as the route's
+// fingerprint check says; wrong_key_type would send the agent to make a key
+// of the new type for a test that is already closed.
+func TestFOa_ACertificateTestWhoseCAChangesTypeWhileSigningIsClosedAsChanged(t *testing.T) {
+	f := certTestFixture(t)
+	t.Cleanup(func() { testHookBeforeTestCertificateSigned = nil })
+	rec := f.askTest(t, "r1", `{"auth":"certificate","scope":"web"}`)
+	if rec.Code != 202 {
+		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
+	}
+	id := asTest(t, rec).ID
+	f.svc.takeConnectionTests(f.ctx, "r1")
+	if rec := f.material(t, "r1", id); rec.Code != 200 {
+		t.Fatalf("material: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := settings.CreateBuiltinSSHCA(f.ctx, f.svc.db, f.svc.cfg, "a1",
+		settings.BuiltinSSHCAInput{Slot: sshca.SlotNext, Algorithm: "ecdsa-p256", AcknowledgeCustody: true}, "alice"); err != nil {
+		t.Fatalf("a next CA: %v", err)
+	}
+	testHookBeforeTestCertificateSigned = func() {
+		if _, err := settings.SwitchSSHIssuer(f.ctx, f.svc.db, "a1", "alice"); err != nil {
+			t.Errorf("the switch: %v", err)
+		}
+	}
+	rec = f.testCert(t, "r1", id, edKey(t))
+	testHookBeforeTestCertificateSigned = nil
+	var body struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != 409 || body.Code != "ssh_ca_changed" {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := f.svc.readTest(f.ctx, "r1", id); got.Status != "refused" {
+		t.Errorf("the test is %s, want refused", got.Status)
+	}
+	var n int
+	_ = f.svc.db.QueryRow(`SELECT COUNT(*) FROM ssh_cert_issuances WHERE test_id = ?`, id).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d certificates recorded for a refused key", n)
+	}
+}

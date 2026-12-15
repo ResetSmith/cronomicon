@@ -745,14 +745,7 @@ func PreviewScopeRunners(ctx context.Context, database *sql.DB, scopeID string, 
 		if terr != nil {
 			return nil, fmt.Errorf("preview scope runners: %w", terr)
 		}
-		plan := scopeHosts
-		if pr.Local {
-			// The server reaches a bastion through its record, not by name.
-			if plan, terr = hostkeys.PlanScopeFor(ctx, database, scopeOwner, sc.Scope, true); terr != nil {
-				return nil, fmt.Errorf("preview scope runners: %w", terr)
-			}
-		}
-		for _, h := range plan {
+		for _, h := range scopeHosts {
 			if trusted.State(h) == hostkeys.StateNone {
 				pr.HostsWithoutKey++
 			}

@@ -234,6 +234,32 @@ describe("ScopesTab — tags", () => {
     await waitFor(() => expect(q.getByRole("button", { name: "Record the break-glass key" })).toBeTruthy());
   });
 
+  // 2.5.9 FOa (the review of 2.5.8, item 16): configureApp on one agency is
+  // not configureApp on another's scope the caller can read. The panel follows
+  // the row's own canConfigure, not the flat flag.
+  it("follows the row's canConfigure for the certificate panel", async () => {
+    const { container } = renderTab([{ ...TAGGED_GIT, canEdit: false, canConfigure: false }], true);
+    const q = within(container);
+    expand(q, "prod-web");
+    // The field's sentence renders synchronously; the panel would mount beside it.
+    await waitFor(() => expect(q.getByText(/SSH keys: runs log in with the keys/)).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(q.queryByRole("button", { name: "Record the break-glass key" })).toBeNull();
+  });
+
+  // 2.5.9 FOa: the rest of the row follows its own flags too: an app-built
+  // scope's Edit its canEdit, the tags (and the runners, the inventory) its
+  // canConfigure. Someone with ConfigureApp elsewhere sees them read-only.
+  it("follows the row's flags for Edit and the tags", async () => {
+    const { container } = renderTab([{ ...TAGGED_LOCAL, canEdit: false, canDelete: false, canConfigure: false }], true);
+    const q = within(container);
+    expect(q.queryByRole("button", { name: "Edit" })).toBeNull();
+    expand(q, "edge-lab");
+    await waitFor(() => expect(q.getByText("host1.internal")).toBeTruthy());
+    expect(tagInput(q)).toBeNull();
+    expect(q.queryByRole("button", { name: /Remove tag/ })).toBeNull();
+  });
+
   it("shows the tags read-only to a viewer without ConfigureApp", async () => {
     const { container } = renderTab([TAGGED_LOCAL], false);
     const q = within(container);

@@ -2,7 +2,6 @@ package gitlab
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -31,8 +30,8 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
+	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
-	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
@@ -120,11 +119,6 @@ type Service struct {
 	// and before anything is parsed. Tests use it to act "during a sync".
 	afterFetch func()
 
-	// beforePush, when set, is called by a publish once its commit is made and
-	// before it is pushed. Tests use it to act between a publish's fetch and
-	// its push.
-	beforePush func()
-
 	// problems collects what the sync that is under way has to say about the
 	// repository's files (GR-30, problems.go). nil between syncs. One sync of a
 	// Service runs at a time (the queue), so there is one collector at a time;
@@ -164,66 +158,6 @@ func NewService(db *sql.DB, log *slog.Logger, repoURL, token, cloneDir, webhookS
 		token:         token,
 		webhookSecret: webhookSecret,
 	}
-}
-
-// ValidateWebhookToken validates a webhook token against THIS repository's
-// secret set (its row of git_repos).
-// If CRONOMICON_GITLAB_WEBHOOK_SECRET is set, only that secret is accepted.
-// Otherwise, it checks the active secret and, if the overlap window has not expired,
-// the previous secret stored in the database (encrypted using KEK).
-//
-// The environment's secret and the secret read at start-up are Global's
-// repository's alone (GR-21): they are scalar, and a second repository that
-// honoured them would open its webhook to whoever holds Global's secret.
-func (s *Service) ValidateWebhookToken(ctx context.Context, token string) bool {
-	// ctEq is a local alias for constant-time string comparison to prevent
-	// timing-based webhook secret enumeration (PP-L10).
-	ctEq := func(a, b string) bool {
-		return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-	}
-
-	// 1. Env var override check
-	if envSecret := settings.EnvWebhookSecret(s.repo()); envSecret != "" {
-		return ctEq(token, envSecret)
-	}
-	bootSecret := ""
-	if s.repo() == repoid.Global {
-		bootSecret = s.webhookSecret
-	}
-
-	// 2. Read secrets from database
-	row := s.db.QueryRowContext(ctx, `
-		SELECT webhook_secret_enc, webhook_secret_prev_enc, webhook_overlap_until
-		FROM git_repos WHERE id=?`, s.repo())
-	var secretEnc, prevEnc, overlapUntil sql.NullString
-	if err := row.Scan(&secretEnc, &prevEnc, &overlapUntil); err != nil {
-		// Fallback to static webhookSecret loaded at boot if DB query fails or has no rows
-		return bootSecret != "" && ctEq(token, bootSecret)
-	}
-
-	// 3. Decrypt and check active secret
-	if secretEnc.Valid && secretEnc.String != "" && s.Cfg != nil {
-		decrypted, err := secrets.DecryptSetting(s.Cfg, secrets.SettingsBinding(secrets.LabelGitWebhookSecret, s.repo()), secretEnc.String)
-		if err == nil && ctEq(token, decrypted) {
-			return true
-		}
-	} else if bootSecret != "" && ctEq(token, bootSecret) {
-		// If DB has no active secret but boot secret matches, accept it
-		return true
-	}
-
-	// 4. Decrypt and check previous secret if within overlap window
-	if prevEnc.Valid && prevEnc.String != "" && overlapUntil.Valid && overlapUntil.String != "" && s.Cfg != nil {
-		expiry, err := time.Parse(time.RFC3339, overlapUntil.String)
-		if err == nil && time.Now().UTC().Before(expiry) {
-			decryptedPrev, err := secrets.DecryptSetting(s.Cfg, secrets.SettingsBinding(secrets.LabelGitWebhookSecretPrev, s.repo()), prevEnc.String)
-			if err == nil && ctEq(token, decryptedPrev) {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 // repo is the id of the repository this Service syncs: Global's, unless the
@@ -666,22 +600,134 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	collect(schedResolveErrs)
 	schedsOK = schedsOK && len(schedResolveErrs) == 0
 
+	// 2.6.0 DS-3: a name is one definition per agency and kind. A file whose
+	// name a definition built in the app holds (one in the recycle bin too,
+	// question 274) is not synced. It is that file's problem, in the
+	// repository's problems list, and no more: it does not mark the sync
+	// partial (allErrs) and switches no prune off, as a held scope name does
+	// not (upsertScopes). A schedule is asked here, before the transaction,
+	// because the jobs' scheduleRefs are judged against what is left; the
+	// schedules' index (1890) holds the rule whatever a race does (the sync
+	// fails that cycle and the next asks again). Jobs and workflows are asked
+	// inside the transaction (below).
+	heldByApp := func(kind, file, name string) {
+		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
+			"the %s name %q is held by a %s built in the app, so this file was not synced. Change the name in this file, "+
+				"or delete the app's %s and purge it from the recycle bin (a deleted one holds its name until it is purged, and a %s built in the app cannot be renamed)",
+			kind, name, kind, kind, kind)})
+	}
+	// The definitions of this agency marked to be handed over to this
+	// repository (2.6.1 HO-2, handover.go). A file whose name one of them holds
+	// is not "held by the app": the sync takes the row over, in its
+	// transaction, once every check of the file has passed. Read on the pool,
+	// as the held names are; takeOver asks the mark again inside the
+	// transaction.
+	marks, merr := s.handoverMarks(ctx, s.db)
+	if merr != nil {
+		res.ErrorMessage = "read the definitions marked to be handed over: " + merr.Error()
+		res.FinishedAt = time.Now().UTC()
+		_ = s.recordSyncEvent(ctx, triggeredBy, res)
+		return res
+	}
+	// The definitions of this repository marked to be kept in the app when
+	// their file is removed (2.6.1 HO-9, return.go), and what this sync will
+	// do with those whose file it did not read: keep each in the app, or hold
+	// it as it is. Judged here, on the pool, before the checks of the files,
+	// which read a definition kept in the app as what this sync makes it.
+	rmarks, rerr := s.returnMarks(ctx, s.db)
+	if rerr != nil {
+		res.ErrorMessage = "read the definitions marked to be kept in the app: " + rerr.Error()
+		res.FinishedAt = time.Now().UTC()
+		_ = s.recordSyncEvent(ctx, triggeredBy, res)
+		return res
+	}
+	readNames := map[string]map[string]bool{"job": {}, "workflow": {}, "schedule": {}}
+	for _, j := range jobs {
+		readNames["job"][j.StoredName()] = true
+	}
+	for _, wf := range wfs {
+		readNames["workflow"][wf.Metadata.Name] = true
+	}
+	for _, sc := range scheds {
+		readNames["schedule"][sc.Metadata.Name] = true
+	}
+	// Judged below, once this sync's scripts and schedules are settled.
+	var returns returnPlan
+
+	for name, rs := range resolvedScheds {
+		if _, marked := marks.uid("schedule", name); marked {
+			continue // taken over below, if it is still there to take
+		}
+		held, herr := execspec.ScheduleNameConflict(ctx, s.db, "git", name, s.agency(), "")
+		if herr != nil {
+			allErrs = append(allErrs, "check the schedules' names: "+herr.Error())
+			schedsOK = false
+			continue
+		}
+		if held {
+			delete(resolvedScheds, name)
+			heldByApp("schedule", rs.sourcePath, name)
+		}
+	}
+
 	// A reference resolves in this repository and nowhere else (§0a, IN-1,
 	// IN-8): an agency's repository takes nothing from Global's (as it did from
 	// 2.4.0's GR-16 until §0a), and Global's nothing from an agency's.
 
 	// dangleScheduleRefs reports any scheduleRef that resolves to no schedule, as a
 	// hard sync error (caught at sync/MR time, not run time — same as script_ref).
+	//
+	// 2.6.1 HO-15 (question 296): a reference this repository does not hold is
+	// the agency's schedule of that name built in the app, as a step's job is
+	// (2.6.0, question 275), with a warning that the repository refers to
+	// something it does not hold. So a schedule and the definitions that use it
+	// are handed over and returned independently (HO-8). Only a name nobody in
+	// the agency holds is the error it was. The app's schedule's timing is
+	// copied into the definition's entries as a Git schedule's is (appScheds,
+	// merged with resolvedScheds for the upserts below), and an edit of it in
+	// the app reaches them by schedule_uid as it reaches the app's own users.
+	appScheds := map[string]resolvedSchedule{}
+	appSchedOf := func(name string) (resolvedSchedule, bool, error) {
+		if rs, ok := appScheds[name]; ok {
+			return rs, true, nil
+		}
+		// A schedule this sync keeps in the app (its file removed, and marked)
+		// is the agency's schedule built in the app from this sync, and a file
+		// that names it names it (HO-15's first case): read as the sync will
+		// make it, while its schedules' prune runs.
+		if uid, going := returns.going["schedule"][name]; going && schedsOK {
+			rs, ok, err := s.scheduleRow(ctx, `uid = ?`, uid)
+			if ok {
+				appScheds[name] = rs
+			}
+			return rs, ok, err
+		}
+		rs, ok, err := s.appSchedule(ctx, name)
+		if ok {
+			appScheds[name] = rs
+		}
+		return rs, ok, err
+	}
 	dangleScheduleRefs := func(file string, refs []string) bool {
 		bad := false
 		for _, ref := range refs {
-			if _, ok := resolvedScheds[ref]; !ok {
-				ve := ValidationError{File: file, Field: "spec.scheduleRefs",
-					Message: fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref)}
-				allErrs = append(allErrs, ve.Error())
-				res.Errors = append(res.Errors, ve)
-				bad = true
+			if _, ok := resolvedScheds[ref]; ok {
+				continue
 			}
+			if _, ok, aerr := appSchedOf(ref); aerr != nil {
+				allErrs = append(allErrs, "look for the schedule built in the app "+ref+": "+aerr.Error())
+				bad = true
+				continue
+			} else if ok {
+				s.logWarn(fmt.Sprintf("git sync: scheduleRef %q is the agency's schedule of that name built in the app: "+
+					"this repository refers to a schedule it does not hold", ref), "file", file)
+				continue
+			}
+			msg := fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml, nor to a schedule of the agency built in the app", ref)
+			ve := ValidationError{File: file, Field: "spec.scheduleRefs", Message: msg}
+			allErrs = append(allErrs, ve.Error())
+			res.Errors = append(res.Errors, ve)
+			bad = true
 		}
 		return bad
 	}
@@ -783,15 +829,51 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	// A repo whose validity depends on how many times it has been synced is not a
 	// validation rule, it is a race. Only an `cronomicon`-source upstream (an in-app
 	// definition the repo cannot see) is looked up in the DB.
+	// The marked definitions whose file this sync did not read (return.go),
+	// judged now that this sync's scripts and schedules are known: what a job
+	// kept in the app will run, and which schedules will answer to a name.
+	returns = s.planReturns(ctx, rmarks, readNames, map[string]bool{"job": jobsOK, "workflow": wfsOK, "schedule": schedsOK},
+		func(name string) (string, bool) {
+			if rs, ok := resolved[name]; ok {
+				return rs.runType, true
+			}
+			if scriptsOK {
+				return "", false // this commit removes it
+			}
+			// A script file is refused this sync, so no script is pruned:
+			// one that is not read is still there as it was.
+			var rt string
+			if err := s.db.QueryRowContext(ctx, `SELECT run_type FROM scripts WHERE name = ? AND repo_id = ?`, name, s.repo()).Scan(&rt); err != nil {
+				return "", false
+			}
+			return rt, true
+		},
+		func(name string) bool {
+			if _, ok := resolvedScheds[name]; ok {
+				return true
+			}
+			if _, ok, err := s.appSchedule(ctx, name); ok || err != nil {
+				return true // an unreadable answer is no opinion, as definitionExists's
+			}
+			if schedsOK {
+				return false // this commit removes it
+			}
+			var one int
+			return s.db.QueryRowContext(ctx, `SELECT 1 FROM schedules WHERE source = 'git' AND repo_id = ? AND name = ?`, s.repo(), name).Scan(&one) == nil
+		})
+
 	incomingJobs := make(map[string]bool, len(jobs))
 	for _, j := range jobs {
-		incomingJobs[j.Metadata.Name] = true
+		incomingJobs[j.StoredName()] = true
 	}
 	incomingWfs := make(map[string]bool, len(wfs))
 	for _, wf := range wfs {
 		incomingWfs[wf.Metadata.Name] = true
 	}
 	definitionExists := func(kind, source, name string) bool {
+		if source == "cronomicon" && returns.isGoing(kind, name) {
+			return true // kept in the app by this sync (HO-9)
+		}
 		if source == "git" {
 			// This repository's own, and no other's (§0a, IN-8).
 			if kind == "workflow" {
@@ -849,9 +931,24 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 				bad = true
 				continue
 			}
-			if !definitionExists(e.OnKind, e.OnSourceOrDefault(), e.OnName) {
-				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onName",
-					Message: fmt.Sprintf("no such %s %q (source %s)", e.OnKind, e.OnName, e.OnSourceOrDefault())}
+			// 2.6.1 HO4 (question 287): a reaction that states no source
+			// watches the agency's definition of the name, whichever owns it: a
+			// file of this repository, else one built in the app (one this sync
+			// keeps in the app included). The write resolves which.
+			exists := definitionExists(e.OnKind, e.OnSourceOrDefault(), e.OnName)
+			if !exists && !e.OnSourceStated() {
+				exists = definitionExists(e.OnKind, "cronomicon", e.OnName)
+			}
+			if !exists {
+				msg := fmt.Sprintf("no such %s %q (source %s)", e.OnKind, e.OnName, e.OnSourceOrDefault())
+				switch {
+				case !e.OnSourceStated():
+					msg = fmt.Sprintf("no such %s %q: neither this repository nor the agency's app holds one of that name", e.OnKind, e.OnName)
+				case returns.isGoing(e.OnKind, e.OnName):
+					msg = fmt.Sprintf("the %s %q is kept in the app by this sync (its file is removed, and it is marked to be kept), "+
+						"so it is not a file of this repository: take the line onSource: git out, or say cronomicon", e.OnKind, e.OnName)
+				}
+				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onName", Message: msg}
 				allErrs = append(allErrs, ve.Error())
 				res.Errors = append(res.Errors, ve)
 				bad = true
@@ -919,11 +1016,11 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		if s.repo() == repoid.Global {
 			stays := make(map[string]bool, len(kept))
 			for _, j := range kept {
-				stays[j.Metadata.Name] = true
+				stays[j.StoredName()] = true
 			}
 			for _, j := range goodJobs {
-				if !stays[j.Metadata.Name] {
-					keepAsWas = append(keepAsWas, j.Metadata.Name)
+				if !stays[j.StoredName()] {
+					keepAsWas = append(keepAsWas, j.StoredName())
 				}
 			}
 		}
@@ -955,6 +1052,124 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		wfsOK = false
 	}
 
+	// 2.6.1 HO-5: a definition marked to be handed over whose file this sync
+	// has accepted is managed in Git from this sync, so a reaction of another
+	// file that says it is built in the app (onSource: cronomicon) states
+	// something this sync makes false: that file is refused, with the fix.
+	// Asked once every file has been judged, of the files that were accepted:
+	// while the marked definition's own file is refused, it stays built in the
+	// app and the statement is true (the review of HO2, finding 3).
+	accepted := map[string]bool{}
+	for _, j := range goodJobs {
+		if _, marked := marks.uid("job", j.StoredName()); marked {
+			accepted["job/"+j.StoredName()] = true
+		}
+	}
+	for _, wf := range goodWfs {
+		if _, marked := marks.uid("workflow", wf.Metadata.Name); marked {
+			accepted["workflow/"+wf.Metadata.Name] = true
+		}
+	}
+	statesTheAppSource := func(file string, rs []ReactionEntry) bool {
+		norm, _ := NormalizeReactions(rs)
+		bad := false
+		for _, e := range norm {
+			if e.OnSource != "cronomicon" || !accepted[e.OnKind+"/"+e.OnName] {
+				continue
+			}
+			ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onSource", Message: fmt.Sprintf(
+				"the %s %q is handed over from the app to this repository by this sync, and is managed in Git from now: "+
+					"this reaction says onSource: cronomicon; take the line out, or say git", e.OnKind, e.OnName)}
+			allErrs = append(allErrs, ve.Error())
+			res.Errors = append(res.Errors, ve)
+			bad = true
+		}
+		return bad
+	}
+	if len(accepted) > 0 {
+		kept := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			if statesTheAppSource(defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml"), j.Spec.Reactions) {
+				jobsOK = false
+				continue
+			}
+			kept = append(kept, j)
+		}
+		goodJobs = kept
+		keptWfs := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			if statesTheAppSource(defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml"), wf.Spec.Reactions) {
+				wfsOK = false
+				continue
+			}
+			keptWfs = append(keptWfs, wf)
+		}
+		goodWfs = keptWfs
+	}
+
+	// A return happens only where its kind's prune runs (return.go), and the
+	// flags are settled only now. A definition planned to be kept in the app
+	// whose kind's prune is off this sync stays a file of the repository, so a
+	// file accepted above for saying onSource: cronomicon of it would be
+	// written with a reaction that watches nothing: it is refused instead,
+	// with the reason, and keeps what it said before. A refusal can turn
+	// another kind's prune off, so this runs until nothing more changes (the
+	// review of HO3, finding 1).
+	for {
+		waiting := map[string]map[string]bool{}
+		for _, k := range []struct {
+			kind string
+			ok   bool
+		}{{"job", jobsOK}, {"workflow", wfsOK}, {"schedule", schedsOK}} {
+			if k.ok || len(returns.going[k.kind]) == 0 {
+				continue
+			}
+			waiting[k.kind] = map[string]bool{}
+			for name := range returns.going[k.kind] {
+				waiting[k.kind][name] = true
+			}
+			returns.going[k.kind] = map[string]string{}
+		}
+		if len(waiting["job"])+len(waiting["workflow"]) == 0 {
+			break
+		}
+		saysItIsTheApps := func(file string, rs []ReactionEntry) bool {
+			norm, _ := NormalizeReactions(rs)
+			bad := false
+			for _, e := range norm {
+				if e.OnSource != "cronomicon" || !waiting[e.OnKind][e.OnName] {
+					continue
+				}
+				ve := ValidationError{File: file, Field: "spec.reactions[" + e.Name + "].onSource", Message: fmt.Sprintf(
+					"the %s %q is marked to be kept in the app and its file is removed, but this sync keeps no %s in the app "+
+						"(another file of that kind is refused: see its problem), so it is still a file of this repository and "+
+						"this reaction's onSource: cronomicon is not true yet: this file waits until it is", e.OnKind, e.OnName, e.OnKind)}
+				allErrs = append(allErrs, ve.Error())
+				res.Errors = append(res.Errors, ve)
+				bad = true
+			}
+			return bad
+		}
+		kept := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			if saysItIsTheApps(defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml"), j.Spec.Reactions) {
+				jobsOK = false
+				continue
+			}
+			kept = append(kept, j)
+		}
+		goodJobs = kept
+		keptWfs := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			if saysItIsTheApps(defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml"), wf.Spec.Reactions) {
+				wfsOK = false
+				continue
+			}
+			keptWfs = append(keptWfs, wf)
+		}
+		goodWfs = keptWfs
+	}
+
 	tx, txErr := s.db.BeginTx(ctx, nil)
 	if txErr != nil {
 		res.ErrorMessage = "failed to begin transaction: " + txErr.Error()
@@ -974,6 +1189,38 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		res.ScriptsSynced = len(resolved)
 	}
 
+	// The schedules marked to be handed over whose files are still to be
+	// written (a schedule refused after the held-name check, for its
+	// calendars, stays built in the app and marked: HO-3).
+	var taken []takenOver
+	for name, uid := range marks["schedule"] {
+		rs, ok := resolvedScheds[name]
+		if !ok || dbErr != nil {
+			continue
+		}
+		took, terr := s.takeOver(ctx, tx, "schedule", uid, name, rs.sourcePath, nowStr)
+		if terr != nil {
+			allErrs = append(allErrs, terr.Error())
+			dbErr = terr
+			break
+		}
+		if took == nil {
+			// Binned or unmarked since the marks were read: the app holds the
+			// name, and a file that names the schedule (judged above, against
+			// this file) names the app's (HO-15), or nobody's if it was binned.
+			delete(resolvedScheds, name)
+			heldByApp("schedule", rs.sourcePath, name)
+			if _, ok, aerr := appSchedOf(name); aerr != nil {
+				allErrs = append(allErrs, "look for the schedule built in the app "+name+": "+aerr.Error())
+			} else if !ok {
+				s.logWarn(fmt.Sprintf("git sync: the schedule %q was binned while this sync ran: the files that name it have no entry "+
+					"for it until the next sync", name), "schedule", name)
+			}
+			continue
+		}
+		taken = append(taken, *took)
+	}
+
 	if dbErr == nil {
 		if uErr := s.upsertSchedules(ctx, tx, resolvedScheds, nowStr, sha); uErr != nil {
 			allErrs = append(allErrs, "upsert schedules: "+uErr.Error())
@@ -983,8 +1230,94 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 		}
 	}
 
+	// A job or workflow file whose name the app holds (DS-3; heldByApp above),
+	// asked INSIDE the transaction: it holds the write lock from BEGIN
+	// (_txlock=immediate), and the composers ask in theirs, so a name cannot
+	// be taken by both between the question and the write (the review of DS2,
+	// finding 3). After jobsOK and wfsOK are settled: it switches no prune off.
+	appHeldJobs, appHeldWfs := map[string]bool{}, map[string]bool{}
 	if dbErr == nil {
-		if uErr := s.upsertJobs(ctx, tx, goodJobs, resolved, resolvedScheds, nowStr, sha); uErr != nil {
+		free := goodJobs[:0:0]
+		for _, j := range goodJobs {
+			if uid, marked := marks.uid("job", j.StoredName()); marked {
+				path := defPath(j.SourcePath, "jobs/"+j.StoredName()+".yaml")
+				took, terr := s.takeOver(ctx, tx, "job", uid, j.StoredName(), path, nowStr)
+				if terr != nil {
+					allErrs = append(allErrs, terr.Error())
+					dbErr = terr
+					break
+				}
+				if took != nil {
+					taken = append(taken, *took)
+					free = append(free, j)
+					continue
+				}
+			}
+			held, herr := execspec.NamePoolConflict(ctx, tx, "jobs", "git", j.StoredName(), s.agency(), "")
+			if herr != nil {
+				allErrs = append(allErrs, "check the jobs' names: "+herr.Error())
+				dbErr = herr
+				break
+			}
+			if held {
+				heldByApp("job", j.SourcePath, j.StoredName())
+				appHeldJobs[j.StoredName()] = true
+				continue
+			}
+			free = append(free, j)
+		}
+		goodJobs = free
+	}
+	if dbErr == nil {
+		free := goodWfs[:0:0]
+		for _, wf := range goodWfs {
+			if uid, marked := marks.uid("workflow", wf.Metadata.Name); marked {
+				path := defPath(wf.SourcePath, "workflows/"+wf.Metadata.Name+".yaml")
+				took, terr := s.takeOver(ctx, tx, "workflow", uid, wf.Metadata.Name, path, nowStr)
+				if terr != nil {
+					allErrs = append(allErrs, terr.Error())
+					dbErr = terr
+					break
+				}
+				if took != nil {
+					taken = append(taken, *took)
+					free = append(free, wf)
+					continue
+				}
+			}
+			held, herr := execspec.WorkflowNamePoolConflict(ctx, tx, "git", wf.Metadata.Name, s.agency(), "")
+			if herr != nil {
+				allErrs = append(allErrs, "check the workflows' names: "+herr.Error())
+				dbErr = herr
+				break
+			}
+			if held {
+				heldByApp("workflow", wf.SourcePath, wf.Metadata.Name)
+				appHeldWfs[wf.Metadata.Name] = true
+				continue
+			}
+			free = append(free, wf)
+		}
+		goodWfs = free
+	}
+	if dbErr == nil {
+		s.warnStepsNotHeld(jobs, wfs, appHeldJobs, appHeldWfs, goodWfs)
+		s.warnHandoverState(marks, taken, goodWfs)
+	}
+
+	// What a scheduleRef resolves to: this sync's schedule files, then the
+	// agency's schedules built in the app that a file names (HO-15). Built
+	// after upsertSchedules, which gives each file's schedule its uid.
+	refScheds := make(map[string]resolvedSchedule, len(resolvedScheds)+len(appScheds))
+	for name, rs := range appScheds {
+		refScheds[name] = rs
+	}
+	for name, rs := range resolvedScheds {
+		refScheds[name] = rs
+	}
+
+	if dbErr == nil {
+		if uErr := s.upsertJobs(ctx, tx, goodJobs, resolved, refScheds, nowStr, sha); uErr != nil {
 			allErrs = append(allErrs, "upsert jobs: "+uErr.Error())
 			dbErr = uErr
 		} else {
@@ -993,7 +1326,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 
 	if dbErr == nil {
-		if uErr := s.upsertWorkflows(ctx, tx, goodWfs, resolvedScheds, nowStr, sha); uErr != nil {
+		if uErr := s.upsertWorkflows(ctx, tx, goodWfs, refScheds, nowStr, sha); uErr != nil {
 			allErrs = append(allErrs, "upsert workflows: "+uErr.Error())
 			dbErr = uErr
 		} else {
@@ -1006,6 +1339,59 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 			allErrs = append(allErrs, "resolve reaction upstreams: "+uErr.Error())
 			dbErr = uErr
 		}
+	}
+
+	// The return (2.6.1 HO-9, return.go): a marked definition whose file this
+	// sync did not read is kept in the app where the prune below would delete
+	// it, only where that prune runs, and after the upserts and the upstream
+	// pass, whose rows it carries. Workflows before jobs, so that a workflow
+	// and its job kept together are pinned to the job while it is still the
+	// repository's (the job's return then takes the step's jobSource off).
+	var returned []returnedDef
+	for _, k := range []struct {
+		kind string
+		ok   bool
+	}{{"schedule", schedsOK}, {"workflow", wfsOK}, {"job", jobsOK}} {
+		if dbErr != nil || !k.ok {
+			continue
+		}
+		for name, uid := range returns.going[k.kind] {
+			kept, kerr := s.returnDef(ctx, tx, k.kind, uid, name, nowStr)
+			if kerr == nil && kept == nil {
+				// Its mark was withdrawn between the plan and this transaction:
+				// files accepted above may name it as the app's. Nothing of this
+				// sync is kept; the next one judges it again (the review of HO3).
+				kerr = fmt.Errorf("the %s %s's mark to keep it in the app was withdrawn while this sync ran: the next sync judges it again", k.kind, name)
+			}
+			if kerr != nil {
+				allErrs = append(allErrs, kerr.Error())
+				dbErr = kerr
+				break
+			}
+			kept.notes = returns.notes[k.kind][name]
+			if kerr = s.noteReturnCheck(ctx, tx, k.kind, uid, kept.notes, nowStr); kerr != nil {
+				allErrs = append(allErrs, kerr.Error())
+				dbErr = kerr
+				break
+			}
+			returned = append(returned, *kept)
+		}
+	}
+	if dbErr == nil {
+		if herr := s.holdReturns(ctx, tx, returns, nowStr); herr != nil {
+			allErrs = append(allErrs, herr.Error())
+			dbErr = herr
+		}
+	}
+	if dbErr == nil {
+		s.warnReturnNotes(returned)
+		s.warnReturnState(returned, goodWfs)
+	}
+
+	// What the files of the definitions taken over changed (question 286),
+	// read in this transaction now that the upserts have written them.
+	if dbErr == nil {
+		s.compareTakeovers(ctx, tx, taken)
 	}
 
 	if dbErr == nil {
@@ -1299,6 +1685,10 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 
 	_ = s.recordSyncEvent(ctx, triggeredBy, res)
+	if dbErr == nil {
+		s.recordTakeovers(ctx, taken, sha)
+		s.recordReturns(ctx, returned, sha)
+	}
 
 	// Notify the scheduler so freshly-synced schedules take effect at once. The
 	// callback compares the generation with the one it loaded at.
@@ -1472,7 +1862,7 @@ func (s *Service) transfer(ctx context.Context, do func(context.Context) error) 
 	limit := s.fetchTimeout()
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	err := do(tctx)
+	err := withRedirectHint(do(tctx))
 	if err != nil && ctx.Err() == nil && errors.Is(tctx.Err(), context.DeadlineExceeded) {
 		// Not go-git's own words for it, which differ by transport and by how
 		// far the transfer had got. And not when it is ctx that ended (a caller
@@ -2802,6 +3192,39 @@ func (s *Service) upsertSchedules(ctx context.Context, tx *sql.Tx, resolved map[
 // inline schedule entries (A10a). Names already present (inline) win; a ref whose
 // name collides with an inline entry is skipped (the inline entry is canonical).
 // Danglers were filtered upstream, so an unresolved ref is silently ignored here.
+// appSchedule is the agency's schedule of a name built in the app, not in the
+// recycle bin, as a scheduleRef of this repository's files resolves to it
+// (HO-15): its timing, its calendars and its uid.
+func (s *Service) appSchedule(ctx context.Context, name string) (resolvedSchedule, bool, error) {
+	return s.scheduleRow(ctx, `source = 'cronomicon' AND owner_agency = ? AND name = ? AND deleted_at IS NULL`, s.agency(), name)
+}
+
+// scheduleRow is the schedule a where clause finds, as a scheduleRef resolves
+// to it: its timing, its calendars and its uid.
+func (s *Service) scheduleRow(ctx context.Context, where string, args ...any) (resolvedSchedule, bool, error) {
+	var rs resolvedSchedule
+	var envJSON, skip, only, name string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT uid, name, COALESCE(cron, ''), COALESCE(env, ''), COALESCE(start_at, ''), COALESCE(end_at, ''),
+		       COALESCE(interval, ''), COALESCE(skip_calendars, ''), COALESCE(only_calendars, ''), COALESCE(description, '')
+		  FROM schedules
+		 WHERE `+where, args...).
+		Scan(&rs.uid, &name, &rs.cron, &envJSON, &rs.startAt, &rs.endAt, &rs.interval, &skip, &only, &rs.description)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rs, false, nil
+	}
+	if err != nil {
+		return rs, false, err
+	}
+	if strings.TrimSpace(envJSON) != "" && envJSON != "null" {
+		if err := json.Unmarshal([]byte(envJSON), &rs.env); err != nil {
+			return rs, false, fmt.Errorf("the schedule %s's env: %w", name, err)
+		}
+	}
+	rs.skipCals, rs.onlyCals = calendar.ParseNames(skip), calendar.ParseNames(only)
+	return rs, true, nil
+}
+
 func mergeScheduleRefs(entries []ScheduleEntry, refs []string, resolved map[string]resolvedSchedule) []ScheduleEntry {
 	seen := map[string]bool{}
 	for _, e := range entries {
@@ -2848,10 +3271,7 @@ func defPath(sourcePath, fallback string) string {
 // here — TestJobTagsSurviveSync guards this.
 func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, resolved map[string]resolvedScript, resolvedScheds map[string]resolvedSchedule, now string, sha string) error {
 	for _, j := range jobs {
-		name := j.Metadata.Name
-		if name == "" {
-			name = strings.TrimSuffix(filepath.Base(j.Spec.TargetHost), ".yaml")
-		}
+		name := j.StoredName()
 		enabled := 1
 		if j.Spec.Enabled != nil && !*j.Spec.Enabled {
 			enabled = 0
@@ -3060,6 +3480,19 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 		// the job runs on the scope's runners. On an unbound one, or with no scope,
 		// nothing confines the job any more, and that case also goes on the
 		// notice list below so it is seen somewhere other than this log.
+		// 2.6.0 DS-8 — the job's own env and its defaults for a workflow step
+		// that runs it. Held to the composer's rules; a malformed value is a
+		// warning and is stored as none, never a refusal of the job
+		// (`cronomicon validate` is where it is an error), as the Vault
+		// password's names are.
+		jobEnv, jobBackoff, jobContinue, ds8Errs := j.StepDefaults()
+		for _, e := range ds8Errs {
+			s.logWarn("git sync: a job's value is malformed; stored as none",
+				"job", name, "source_path", j.SourcePath, "field", e.Field, "problem", e.Message)
+		}
+		for _, w := range j.JobKeyMistakes() {
+			s.logWarn("git sync: a job's key is not read", "job", name, "source_path", j.SourcePath, "field", w.Field, "problem", w.Message)
+		}
 		leftoverPin := strings.TrimSpace(j.Spec.RunnerTag)
 		leftoverPinUnconfined := false
 		if leftoverPin != "" {
@@ -3092,8 +3525,9 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			                 project_root, requires_json, prompt_enforcement,
 			                 ssh_user, ssh_credential, become_password_secret,
 			                 warn_after_seconds, must_finish_by, watch_json, uid, script_uid, repo_id,
-			                 forbid_calendars, allow_calendars, vault_passwords_json)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			                 forbid_calendars, allow_calendars, vault_passwords_json,
+			                 env_json, backoff_seconds, continue_on_error)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(repo_id, name) WHERE source = 'git' DO UPDATE SET
 				run_type=excluded.run_type,
 				description=excluded.description,
@@ -3128,7 +3562,10 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 				watch_json=excluded.watch_json,
 				forbid_calendars=excluded.forbid_calendars,
 				allow_calendars=excluded.allow_calendars,
-				vault_passwords_json=excluded.vault_passwords_json`,
+				vault_passwords_json=excluded.vault_passwords_json,
+				env_json=excluded.env_json,
+				backoff_seconds=excluded.backoff_seconds,
+				continue_on_error=excluded.continue_on_error`,
 			name, runType, j.Spec.Description, j.Spec.Scope, j.Spec.TargetHost,
 			nullStr(legacyMirror), enabled,
 			j.Spec.TimeoutSeconds, j.Spec.Retries, requestable,
@@ -3154,7 +3591,10 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			s.repo(),
 			// Its own calendars (2.5.3, CA-30), validated above.
 			nullStr(calendar.MarshalNames(j.Spec.ForbidCalendars)), nullStr(calendar.MarshalNames(j.Spec.AllowCalendars)),
-			MarshalVaultPasswords(vaultPasswords))
+			MarshalVaultPasswords(vaultPasswords),
+			// DS-8: read at every fire and by every workflow step, whatever
+			// the job's source (scheduler.go, workflow/engine.go).
+			MarshalJobEnv(jobEnv), jobBackoff, jobContinue)
 		if err != nil {
 			return fmt.Errorf("upsert job %q: %w", name, err)
 		}
@@ -3356,6 +3796,13 @@ func (s *Service) clearOwnedRows(ctx context.Context, tx *sql.Tx, table, ownerKi
 // when one such definition of this agency holds the name (Phase R4's rule).
 func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, ownerKind, ownerName, ownerUID string, entries []ReactionEntry) error {
 	const ownerSource = "git"
+	// Read before the rows go: when each entry began watching is carried
+	// across this rewrite, which every sync makes (reactions.watch_from).
+	prior, err := PriorReactionWatches(ctx, tx, `owner_kind = ? AND owner_uid = ?`, ownerKind, ownerUID)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
 	if err := s.clearOwnedRows(ctx, tx, "reactions", ownerKind, ownerName, ownerUID); err != nil {
 		return err
 	}
@@ -3364,6 +3811,22 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 	// violate its CHECK.
 	norm, _ := NormalizeReactions(entries)
 	for i, e := range norm {
+		// What an omitted onSource means (2.6.1 HO4, question 287): this
+		// repository's definition of the name, else the agency's built in the
+		// app, asked here, in the transaction, of what the sync has written:
+		// a definition taken over from the app is already this repository's,
+		// one whose file was refused is still the app's (the files the sync
+		// READ would say otherwise). A new definition of this sync not yet
+		// written (a workflow, while the jobs are) is neither, and is 'git', as
+		// it was: the upstream pass gives it its identity.
+		onSource, stated := e.OnSource, 1
+		if !e.OnSourceStated() {
+			stated = 0
+			var err error
+			if onSource, err = s.omittedOnSource(ctx, tx, e.OnKind, e.OnName); err != nil {
+				return err
+			}
+		}
 		enabled := 0
 		if e.EnabledOrDefault() {
 			enabled = 1
@@ -3375,13 +3838,17 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 		// An in-app upstream, for a repository of an agency: that agency's only
 		// (see the validation in syncNow).
 		ofAgency, ofAgencyArgs := s.inAppOfThisAgency(e.OnKind)
+		watchFrom := reaction.WatchFrom(prior, e.Name, reaction.Watch{
+			OnKind: e.OnKind, OnName: e.OnName, OnOutcome: e.OnOutcome,
+			IncludeWorkflowChildren: e.IncludeWorkflowChildren,
+		}, now)
 		args := []any{
 			ownerSource, ownerKind, ownerName, e.Name,
-			e.OnSourceOrDefault(), e.OnKind, e.OnName, e.OnOutcome,
+			onSource, e.OnKind, e.OnName, e.OnOutcome,
 			e.DelaySeconds, e.MinIntervalSeconds, children, enabled, i,
-			ownerUID,
-			e.OnSourceOrDefault(), s.repo(), e.OnName,
-			e.OnSourceOrDefault(), e.OnName, e.OnSourceOrDefault(),
+			stated, watchFrom, ownerUID,
+			onSource, s.repo(), e.OnName,
+			onSource, e.OnName, onSource,
 		}
 		args = append(args, ofAgencyArgs...)
 		if _, err := tx.ExecContext(ctx, `
@@ -3389,9 +3856,9 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 			                      on_source, on_kind, on_name, on_outcome,
 			                      delay_seconds, min_interval_seconds,
 			                      include_workflow_children, enabled, position,
-			                      owner_uid, on_uid)
+			                      on_source_stated, watch_from, owner_uid, on_uid)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,
-				?,
+				?, ?, ?,
 				COALESCE(
 					(SELECT uid FROM `+ownerTable(e.OnKind)+` WHERE ? = 'git' AND source = 'git' AND repo_id = ? AND name = ?),
 					(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM `+ownerTable(e.OnKind)+` WHERE ? <> 'git' AND name = ? AND source = ?`+ofAgency+`)))`,
@@ -3400,6 +3867,34 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 		}
 	}
 	return nil
+}
+
+// omittedOnSource is what a reaction that states no onSource watches: 'git'
+// when this repository holds a definition of the kind and name, else
+// 'cronomicon' when the agency builds one in the app (one in the recycle bin
+// holds its name), else 'git' (2.6.1 HO4, question 287).
+func (s *Service) omittedOnSource(ctx context.Context, tx *sql.Tx, kind, name string) (string, error) {
+	table := ownerTable(kind)
+	var one int
+	//nolint:gosec // the table is one of two literals
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE source = 'git' AND repo_id = ? AND name = ? LIMIT 1`, s.repo(), name).Scan(&one)
+	if err == nil {
+		return "git", nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("what the reaction to the %s %s watches: %w", kind, name, err)
+	}
+	ofAgency, ofAgencyArgs := s.inAppOfThisAgency(kind)
+	//nolint:gosec // the table is one of two literals
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE source = 'cronomicon' AND name = ?`+ofAgency+` LIMIT 1`,
+		append([]any{name}, ofAgencyArgs...)...).Scan(&one)
+	if err == nil {
+		return "cronomicon", nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("what the reaction to the %s %s watches: %w", kind, name, err)
+	}
+	return "git", nil
 }
 
 func (s *Service) writeDefinitionSchedules(ctx context.Context, tx *sql.Tx, ownerKind, ownerName, ownerUID string, entries []ScheduleEntry) error {
@@ -3461,6 +3956,11 @@ func (s *Service) upsertWorkflows(ctx context.Context, tx *sql.Tx, wfs []Workflo
 		// workflow to a uid that means nothing in the next installation the repo is
 		// replayed into. ValidateRepo raises the warning; this makes it true.
 		stripStepJobUIDs(wf.Spec.Steps)
+		// 2.6.0 DS-8: said at sync too, since the key is stored and ignored.
+		for _, at := range workflow.UnknownStepKeys(wf.Spec.Steps) {
+			s.logWarn("git sync: a workflow step carries a key that is not a step's and is not read",
+				"workflow", name, "source_path", wf.SourcePath, "key", at)
+		}
 		stepsJSON, _ := json.Marshal(wf.Spec.Steps)
 		// SW/PF-Q23 — the git plane WARNS, it does not reject.
 		//
@@ -4077,3 +4577,90 @@ func (s *Service) inAppOfThisAgency(kind string) (string, []any) {
 // jobsAgencySQL is the agency of the row `jobs` (agencyid.JobSQL; an in-app
 // job's owner since 1400).
 var jobsAgencySQL = agencyid.JobSQL("jobs")
+
+// warnStepsNotHeld warns, as a row of the repository's problems, of each step
+// of a workflow of this repository whose job or sub-workflow the repository
+// does not hold (2.6.0, question 275, answered (a)). Such a step keeps working:
+// it runs the agency's definition of that name built in the app, the one
+// definition of the name the agency can hold (DS-3). The warning says the
+// repository refers to something it does not hold, and so is not decided by
+// the repository alone; `cronomicon validate` says the same of a checkout. A
+// step whose jobSource is git and whose job the repository does not hold fails
+// when the workflow runs (the source is a statement that must hold, question
+// 276), and is warned of as that.
+//
+// What the repository holds is every job and workflow file read this sync,
+// not only those synced (the review of DS3, finding 2): a file dropped for
+// another problem switches pruning off and its stored row goes on answering
+// the step, so it is still the repository's. The exception is a file skipped
+// because the app holds its name (appHeld*): the app's definition is then the
+// one the step runs, which is what the warning says.
+func (s *Service) warnStepsNotHeld(allJobs []JobYAML, allWfs []WorkflowYAML, appHeldJobs, appHeldWfs map[string]bool, wfs []WorkflowYAML) {
+	heldJobs := make(map[string]bool, len(allJobs))
+	for _, j := range allJobs {
+		if !appHeldJobs[j.StoredName()] {
+			heldJobs[j.StoredName()] = true
+		}
+	}
+	heldWfs := make(map[string]bool, len(allWfs))
+	for _, wf := range allWfs {
+		if !appHeldWfs[wf.Metadata.Name] {
+			heldWfs[wf.Metadata.Name] = true
+		}
+	}
+	for _, wf := range wfs {
+		raw, err := json.Marshal(wf.Spec.Steps)
+		if err != nil {
+			continue
+		}
+		steps, err := workflow.ParseSteps(string(raw))
+		if err != nil {
+			continue // validateYAMLBytes's and the engine's to report
+		}
+		for _, ref := range workflow.CollectStepRefs(steps) {
+			if ref.Source != "" && ref.Source != "git" && ref.Source != "cronomicon" {
+				continue // ValidateSteps' structural warning says it (upsertWorkflows)
+			}
+			if heldJobs[ref.Name] {
+				if ref.Source == "cronomicon" {
+					s.logWarn("git sync: a workflow's step says jobSource: cronomicon, but this repository holds a job of "+
+						"that name, and an agency holds a name once: no job answers the step, which fails when the workflow runs",
+						"workflow", wf.Metadata.Name, "job", ref.Name, "source_path", wf.SourcePath)
+				}
+				continue
+			}
+			if ref.Source == "git" {
+				s.logWarn("git sync: a workflow's step names a job this repository does not hold, with jobSource git: "+
+					"the step fails when the workflow runs",
+					"workflow", wf.Metadata.Name, "job", ref.Name, "source_path", wf.SourcePath)
+				continue
+			}
+			s.logWarn("git sync: a workflow's step names a job this repository does not hold: it runs the agency's "+
+				"job of that name built in the app (managed in the app, not here), and fails if there is none",
+				"workflow", wf.Metadata.Name, "job", ref.Name, "source_path", wf.SourcePath)
+		}
+		for _, ref := range workflow.CollectWorkflowRefs(steps) {
+			if heldWfs[ref.Name] {
+				continue
+			}
+			s.logWarn("git sync: a workflow's sub-workflow step names a workflow this repository does not hold: it runs "+
+				"the agency's workflow of that name built in the app (managed in the app, not here), and fails if there is none",
+				"workflow", wf.Metadata.Name, "step", ref.Name, "source_path", wf.SourcePath)
+		}
+	}
+}
+
+// StoredName is the name a job file is stored under: its metadata.name, and
+// for a file with none the basename of its spec.target_host (the legacy
+// fallback upsertJobs has always applied). Every place sync keys a job by
+// name asks this, never metadata.name: the held-name filter (2.6.0 DS-3) once
+// asked metadata.name and so let a nameless file land beside the agency's
+// in-app job of its target host's name (the review of DS3, finding 1), the
+// pair every other writer refuses. AGENTS.md's gotcha under Gates names the
+// same fallback as an earlier bypass.
+func (j JobYAML) StoredName() string {
+	if j.Metadata.Name != "" {
+		return j.Metadata.Name
+	}
+	return strings.TrimSuffix(filepath.Base(j.Spec.TargetHost), ".yaml")
+}

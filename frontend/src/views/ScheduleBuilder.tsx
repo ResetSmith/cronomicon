@@ -19,6 +19,8 @@ import { WindowEditor } from "./scheduling/WindowEditor";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
 import { EnvRowsEditor } from "../components/ui";
+import { ManagedInGit } from "../components/ManagedInGit";
+import { MoveEditorNote } from "../components/MoveMark";
 
 type Schedule = components["schemas"]["Schedule"];
 type EnvRow = { key: string; value: string };
@@ -27,7 +29,7 @@ type EnvRow = { key: string; value: string };
 // of the Compose (Job) and Workflow Editor surfaces. Creates/edits an cronomicon-source
 // Schedule (name + cron + optional env + description); an edit propagates the new
 // cron to every job/workflow that referenced it. Gated on the Compose capability
-// (Admin-only in v20). Reached from the Schedules page (no top-nav item). ?name=
+// on its agency. Reached from the Schedules page (no top-nav item). ?name=
 // selects edit mode.
 export function ScheduleBuilder() {
   const navigate = useNavigate();
@@ -39,6 +41,8 @@ export function ScheduleBuilder() {
   // 2.4.4 (SW-8) — a link to another agency's schedule switches to its agency.
   useEnsureAgency(editAgency);
   const isEdit = !!editName;
+  // The uid of the schedule being edited, for what its move says (2.6.1 HO5).
+  const [editUid, setEditUid] = useState<string | null>(null);
 
   // 2.4.0 (I2) — an in-app schedule belongs to one agency (`ownerAgency`), and
   // its writes take Compose on that agency. Until then a schedule belonged to
@@ -66,9 +70,17 @@ export function ScheduleBuilder() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  // 2.6.0 DS5 — a link to a schedule that is a file of a repository (one name
+  // is one schedule per agency, so the in-app read finds none) shows the
+  // "managed in Git" notice instead of "could not load".
+  const [gitSource, setGitSource] = useState<{ path?: string | null; agency?: string } | null>(null);
 
   // Edit mode: load the existing cronomicon schedule into the form.
   useEffect(() => {
+    // A change of address (back/forward between two builder links) must not
+    // leave the last schedule's notice or error over the next one's form.
+    setGitSource(null);
+    setLoadErr(null);
     if (!editName) return;
     let cancelled = false;
     (async () => {
@@ -77,10 +89,20 @@ export function ScheduleBuilder() {
       });
       if (cancelled) return;
       if (error || !data) {
+        const git = await api.GET("/schedule-defs/{name}", {
+          params: { path: { name: editName }, query: { source: "git", ...(editAgency ? { agencyId: editAgency } : {}) } },
+        });
+        if (cancelled) return;
+        const g = git.data as Schedule | undefined;
+        if (!git.error && g && g.source === "git") {
+          setGitSource({ path: g.sourcePath, agency: g.ownerAgency || editAgency });
+          return;
+        }
         setLoadErr(`Could not load schedule "${editName}".`);
         return;
       }
       const s = data as Schedule;
+      setEditUid(s.uid || null);
       setName(s.name ?? editName);
       setCron(s.cron ?? "");
       setDescription(s.description ?? "");
@@ -157,11 +179,17 @@ export function ScheduleBuilder() {
     navigate("/schedules");
   }
 
+  // A Git-owned definition's notice comes first: it is true whoever reads it,
+  // and a reader without Compose is better told where the file is.
+  if (gitSource) {
+    return <ManagedInGit kind="schedule" sourcePath={gitSource.path} agencyId={gitSource.agency} editor />;
+  }
+
   if (canCompose === false) {
     return (
       <div role="note" style={{ color: c.textSec, maxWidth: 560 }}>
-        In-app schedule authoring requires the <strong>Compose</strong> capability on the agency the schedule belongs to.
-        Git-defined schedules are authored through the publish flow.
+        Building a schedule in the app requires the <strong>Compose</strong> permission on the agency the schedule belongs to.
+        A schedule that is a file of a repository is managed in Git: it is changed there.
       </div>
     );
   }
@@ -187,15 +215,16 @@ export function ScheduleBuilder() {
         padding: 24,
       }}
     >
+      {editUid && <MoveEditorNote kind="schedule" uid={editUid} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>
-            Editing the <strong>cronomicon-source</strong> schedule <span style={{ fontFamily: c.mono }}>{editName}</span>.
+            Editing the <strong>in-app</strong> schedule <span style={{ fontFamily: c.mono }}>{editName}</span>.
             Saving propagates the new cron to every job and workflow that references it.
           </>
         ) : (
           <>
-            Author an <strong>cronomicon-source</strong> schedule: a reusable named cron that jobs and workflows
+            Author an <strong>in-app</strong> schedule: a reusable named cron that jobs and workflows
             can bind via <em>scheduleRefs</em> — no Git round-trip.
           </>
         )}

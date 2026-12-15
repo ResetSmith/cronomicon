@@ -112,14 +112,11 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
   const entityAgencies = useEntityAgencies("ssh-credential", dep);
   const { data, error, loading } = useGet<unknown>(() => api.GET("/ssh/credentials"), [dep]);
   const creds = rows<Credential>(data);
-  // Host/bastion lists give the used-by counts client-side (no N+1 /usage calls).
+  // The host list gives the used-by counts client-side (no N+1 /usage calls).
   const hostsQ = useGet<unknown>(() => api.GET("/ssh/hosts"), [dep]);
-  const bastionsQ = useGet<unknown>(() => api.GET("/ssh/bastions"), [dep]);
   const hosts = rows<{ authCredentialId?: string | null }>(hostsQ.data);
-  const bastions = rows<{ authCredentialId?: string | null }>(bastionsQ.data);
-  const usedBy = (id: string) =>
-    hosts.filter((h) => h.authCredentialId === id).length + bastions.filter((b) => b.authCredentialId === id).length;
-  // T1.9 — distinct from "Used By" above: that counts hosts/bastions this key
+  const usedBy = (id: string) => hosts.filter((h) => h.authCredentialId === id).length;
+  // T1.9 — distinct from "Used By" above: that counts host records this key
   // AUTHENTICATES; this counts jobs/scripts that BIND it as CRONOMICON_KEY_<label>.
   // The two answer different questions and a key can have one without the other.
   const usage = useReferenceUsage(dep);
@@ -172,7 +169,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
   };
 
   // Sortable columns (TS-14, the sorting-update plan) — in-component because
-  // Used By counts hosts/bastions (usedBy) and Bound By counts job/script
+  // Used By counts host records (usedBy) and Bound By counts job/script
   // bindings (usage hook); both are counts, so type "number". Fingerprint,
   // Tags, and the expand/actions columns stay unsortable.
   const sortCols: SortColumn<Credential>[] = [
@@ -330,7 +327,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
           {creds.length === 0 ? (
             <>
               <div>
-                No SSH key credentials yet. Once one exists, attach it to a host or bastion under Settings → SSH
+                No SSH key credentials yet. Once one exists, attach it to a host record under Settings → SSH
                 Targets.
               </div>
               {canEdit && !inCentral && (
@@ -435,7 +432,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                   }
                                 />
                                 <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Used By" value={`${uses} host(s) / bastion(s)`} />
+                                <DetailRow label="Used By" value={`${uses} host record(s)`} />
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
                                 <DetailRow label="Last Rotated" value={fmtDate(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
@@ -509,7 +506,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
           message={
             usedBy(deleting.id) > 0 ? (
               <>
-                <strong>{deleting.label}</strong> is referenced by <strong>{usedBy(deleting.id)}</strong> host(s)/bastion(s). Deleting it will detach
+                <strong>{deleting.label}</strong> is referenced by <strong>{usedBy(deleting.id)}</strong> host record(s). Deleting it will detach
                 it from them (they fall back to no key until reassigned). This cannot be undone.
               </>
             ) : (

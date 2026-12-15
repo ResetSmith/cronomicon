@@ -124,33 +124,3 @@ func TestApprovedBeatsTheFile(t *testing.T) {
 	}
 }
 
-// A host behind a bastion is two verified hops. Trusting the target's key
-// alone is not enough, and the state is the weaker of the two.
-func TestTrustedStateBehindABastion(t *testing.T) {
-	h := ScopeHost{Pattern: "10.50.0.9", ViaPattern: "jump-a"}
-	for _, c := range []struct {
-		host, bastion, want string
-	}{
-		{StateApproved, StateNone, StateNone},
-		{StateNone, StateApproved, StateNone},
-		{StateApproved, StateApproved, StateApproved},
-		{StateApproved, StateInFile, StateInFile},
-		{StateInFile, StateApproved, StateInFile},
-		{StateApproved, StateQueued, StateQueued},
-		{StateQueued, StateInFile, StateQueued},
-	} {
-		tr := Trusted{approved: map[string]string{}}
-		for pattern, state := range map[string]string{h.Pattern: c.host, h.ViaPattern: c.bastion} {
-			switch state {
-			case StateInFile:
-				tr.lines = append(tr.lines, line(pattern))
-			case StateNone:
-			default:
-				tr.approved[pattern] = state
-			}
-		}
-		if got := tr.State(h); got != c.want {
-			t.Errorf("host %q + bastion %q = %q, want %q", c.host, c.bastion, got, c.want)
-		}
-	}
-}

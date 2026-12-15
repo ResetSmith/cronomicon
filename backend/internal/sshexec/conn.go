@@ -11,7 +11,6 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/envref"
-	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
@@ -148,8 +147,8 @@ func loadSigner(ctx context.Context, db *sql.DB, cfg *config.Config, sec *secret
 // snapshot. checked makes this path ask the same question.
 //
 // The zero value is unchecked and has no caller left in this package since
-// 2.3.0: a bastion and a hand-written host record have an owner now, and their
-// keys are checked against it (ownerKeyGuard).
+// 2.3.0: a hand-written host record has an owner now, and its key is checked
+// against it (ownerKeyGuard).
 type keyGuard struct {
 	checked  bool
 	scope    string   // the run's scope (the secret and variable lookups are scoped)
@@ -166,7 +165,7 @@ var errKeyNotUsable = errors.New("the SSH key this record names is not one its a
 // runner, and a RESTRICTED key reaches it only when it is assigned to it. Asked
 // for every ssh_credentials row this package loads, by id, BEFORE the material
 // is opened or its use recorded: a run's target and connect-as key, a host
-// record's and a bastion's key, and "Test connection" alike. Keys kept as a
+// record's key, and "Test connection" alike. Keys kept as a
 // secret or a variable are not ssh_credentials rows and have no assignments.
 func localRunnerMayHold(ctx context.Context, db *sql.DB, credentialID, label string) error {
 	runnerID, err := settings.LocalRunnerID(ctx, db)
@@ -312,65 +311,6 @@ func keyNameResolves(ctx context.Context, db *sql.DB, key string, guard keyGuard
 	return lookup(runref.KindVar, key)
 }
 
-// BastionKeyNameFindings is the by-name half of the notices check
-// record_key_outside_owner (installed with notices.SetRecordKeyNameCheck): the
-// bastions that name their key by NAME — a secret, a variable or a key label,
-// as records did before SSH keys were first-class — where that name resolves to
-// nothing the bastion's owner may use.
-//
-// Until 2.3.0 a bastion belonged to nobody and its key was looked up across
-// every agency and every scope. It is loaded for its owner now, so a bastion
-// that predates this and names a department's or a scoped row fails every run
-// routed through it, and nothing else would say so.
-func BastionKeyNameFindings(ctx context.Context, db *sql.DB) ([]notices.Finding, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT b.id, b.name, b.owner_agency, COALESCE((SELECT name FROM agencies WHERE id = b.owner_agency), b.owner_agency), b.auth_key_env_var
-		  FROM bastions b
-		 WHERE COALESCE(b.auth_credential_id, '') = '' AND COALESCE(b.auth_key_env_var, '') <> ''
-		 ORDER BY b.id`)
-	if err != nil {
-		return nil, err
-	}
-	type rec struct{ id, name, owner, ownerName, key string }
-	var recs []rec
-	for rows.Next() {
-		var r rec
-		if err := rows.Scan(&r.id, &r.name, &r.owner, &r.ownerName, &r.key); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		recs = append(recs, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close() // before the lookups: never a query inside an open cursor
-	var out []notices.Finding
-	for _, r := range recs {
-		guard, err := ownerKeyGuard(ctx, db, []string{r.owner})
-		if err != nil {
-			return nil, err
-		}
-		ok, err := keyNameResolves(ctx, db, r.key, guard)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			continue
-		}
-		out = append(out, notices.Finding{
-			AgencyID: r.owner,
-			Subject:  "bastion:" + r.id,
-			Detail: fmt.Sprintf("The bastion %s belongs to %s and names its SSH key as %s, which is not a key, secret or variable "+
-				"that %s may use (its own, with no scope). Every run that routes through it fails. "+
-				"Give the bastion a key of its own agency, or give the bastion to the agency whose key it names.",
-				r.name, r.ownerName, r.key, r.ownerName),
-		})
-	}
-	return out, nil
-}
-
 // signerFromSecret resolves a private key stored in the secrets table by row key.
 // found=false means no usable row (caller may fall through); a reveal or parse
 // failure is returned with found=true so a corrupt stored key never silently
@@ -403,8 +343,8 @@ func signerFromEnvVar(ctx context.Context, db *sql.DB, key string) (ssh.Signer, 
 	return signer, true, perr
 }
 
-// dial opens an SSH client to the target — directly, or jumped through its
-// bastion (ProxyJump-style). The returned closer tears down both hops.
+// dial opens an SSH client to the target, directly (Cronomicon has no
+// bastions since 2.6.0).
 func (s *Service) dial(ctx context.Context, t target, signer ssh.Signer) (*ssh.Client, func(), error) {
 	user := t.User
 	if user == "" {
@@ -416,67 +356,11 @@ func (s *Service) dial(ctx context.Context, t target, signer ssh.Signer) (*ssh.C
 		Timeout: dialTimeout,
 	}
 	cfg.HostKeyCallback, cfg.HostKeyAlgorithms = s.hostTrust(ctx, t)
-
-	if t.Via == "" {
-		client, err := dialContext(ctx, t.DialAddr(), cfg)
-		if err != nil {
-			return nil, nil, fmt.Errorf("dial %s: %w", t.Name, err)
-		}
-		return client, func() { client.Close() }, nil
-	}
-
-	// Bastion hop: dial the bastion, then dial the target through it.
-	b, err := s.bastionAddr(ctx, t.Via, t.Owners)
+	client, err := dialContext(ctx, t.DialAddr(), cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("dial %s: %w", t.Name, err)
 	}
-	bUser := b.User
-	if bUser == "" {
-		bUser = user
-	}
-	// Authenticate the bastion hop with the BASTION's own key when configured
-	// (PP-H4) — aligning job execution with ProbeBastion. Falling back to the
-	// target signer only when the bastion has no key preserves single-key
-	// deployments. Presenting the target's key to the bastion (the prior bug)
-	// both failed auth for distinct-key bastions and leaked the target key.
-	bSigner := signer
-	if b.AuthKeyEnvVar != "" || b.AuthCredentialID != "" {
-		// LR-72 at connect: a bastion's key is its owner's, or Global's. A
-		// bastion belonged to no one until 2.3.0 and this load asked nothing.
-		guard, gerr := ownerKeyGuard(ctx, s.db, b.Owners)
-		if gerr != nil {
-			return nil, nil, fmt.Errorf("dial bastion %s: %w", t.Via, gerr)
-		}
-		bSigner, err = loadSigner(withKeyVia(ctx, "bastion_auth"), s.db, s.cfg, s.sec, b.AuthCredentialID, b.AuthKeyEnvVar, guard)
-		if err != nil {
-			return nil, nil, fmt.Errorf("dial bastion %s: %w", t.Via, err)
-		}
-	}
-	bCfg := &ssh.ClientConfig{
-		User: bUser,
-		Auth: []ssh.AuthMethod{ssh.PublicKeys(bSigner)},
-		// SU-4: verify the bastion hop like the target's, against the local
-		// runner's approved keys (it was InsecureIgnoreHostKey once, and then
-		// capture-on-first-connect).
-		Timeout: dialTimeout,
-	}
-	bCfg.HostKeyCallback, bCfg.HostKeyAlgorithms = s.bastionTrust(ctx, *b, t.Via)
-	bClient, err := dialContext(ctx, b.DialAddr(), bCfg)
-	if err != nil {
-		return nil, nil, fmt.Errorf("dial bastion %s: %w", t.Via, err)
-	}
-	conn, err := bClient.DialContext(ctx, "tcp", t.DialAddr())
-	if err != nil {
-		bClient.Close()
-		return nil, nil, fmt.Errorf("bastion %s → %s: %w", t.Via, t.Name, err)
-	}
-	ncc, chans, reqs, err := ssh.NewClientConn(conn, t.DialAddr(), cfg)
-	if err != nil {
-		bClient.Close()
-		return nil, nil, fmt.Errorf("ssh handshake to %s via bastion: %w", t.Name, err)
-	}
-	client := ssh.NewClient(ncc, chans, reqs)
-	return client, func() { client.Close(); bClient.Close() }, nil
+	return client, func() { client.Close() }, nil
 }
 
 func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
@@ -493,15 +377,8 @@ func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
-// bastionAddr resolves a host record's `via` to the bastion the engine hops
-// through (execspec.BastionByRef: the record's own agency's bastion — LR-70;
-// Global's only for Global's records since §0a, question 33).
-func (s *Service) bastionAddr(ctx context.Context, ref string, owners []string) (*target, error) {
-	return execspec.BastionByRef(ctx, s.db, ref, owners)
-}
-
 // ownerKeyGuard is the keyGuard for a key that a RECORD names for itself — a
-// bastion's, or a hand-written host record's under "Test connection": the key
+// hand-written host record's under "Test connection": the key
 // must belong to one of the record's owning agencies (LR-72; since §0a, IN-6,
 // Global's key only to Global's record, as runref.KeyIDUsable asks). No owner
 // at all (a record that could not be resolved) leaves only Global's keys.

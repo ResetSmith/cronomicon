@@ -3,7 +3,7 @@
 // the pure, tested canvasEdit mutations. Generalizes the linear WorkflowEditor's
 // StepCard list to ARBITRARY NESTING (branch-in-branch, parallel-in-branch — the
 // graphs the linear editor punts to a read-only screen, RT-2), and gives every node a
-// full inspector (label, jobSource, retries/backoff/continueOnError, A12 inputs —
+// full inspector (label, the job's kind (jobSource), retries/backoff/continueOnError, A12 inputs —
 // closing the JobLeaf fidelity gap, RT-1). The "from step" / branch "jobRef" pickers
 // are driven by the engine-faithful scoped-upstream walk (canvasModel). A live,
 // read-only WorkflowCanvas + validateTree mirror sit below. Editing only — save wires
@@ -125,13 +125,34 @@ function JobInspector({ node, tree, set }: { node: CanvasNode; tree: CanvasNode[
       <Row label="Label">
         <input value={node.label ?? ""} placeholder="(optional)" onChange={(e) => set({ label: e.target.value })} style={{ ...inp(), flex: 1 }} />
       </Row>
-      <Row label="Source (A11)">
-        <select value={node.jobSource ?? ""} onChange={(e) => set({ jobSource: e.target.value || undefined })} style={inp()}>
-          <option value="">auto</option>
-          <option value="git">git</option>
-          <option value="cronomicon">cronomicon</option>
+      {/* 2.6.0 (DS-3, question 276): one name is one job per agency, so a
+          step's source chooses nothing. Set, it is a statement the job must
+          meet: a step by NAME is answered only by a job of that kind (and
+          fails otherwise). A step pinned to its job (picked from the list, or
+          pinned at the save, DS3a) is its job whatever this says. The values
+          are the wire's (`jobSource`), the words are the screens'. */}
+      <Row label="Job must be">
+        <select
+          aria-label="Job must be"
+          title="Optional, for a step that names its job by name: only a job of this kind answers it. A step pinned to its job (picked from the list) runs that job."
+          value={node.jobSource ?? ""}
+          onChange={(e) => set({ jobSource: e.target.value || undefined })}
+          style={inp()}
+        >
+          <option value="">either kind</option>
+          <option value="git">managed in Git</option>
+          <option value="cronomicon">built in the app</option>
         </select>
       </Row>
+      {/* The hint is visible, not only a tooltip (review of DS5): a keyboard
+          or touch user never sees a title. Shown once a kind is set. */}
+      {node.jobSource && (
+        <div style={{ fontSize: c.fontXs, color: c.textMuted, lineHeight: 1.5 }}>
+          {node.jobUid
+            ? "This step names its job by identity: it runs that job whatever this says."
+            : `Only a job ${node.jobSource === "git" ? "managed in Git" : "built in the app"} of this name answers this step; otherwise it fails.`}
+        </div>
+      )}
       <Row label="Retries">
         <input type="number" min={0} value={node.retries ?? ""} onChange={(e) => set({ retries: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} style={inpNum()} />
       </Row>

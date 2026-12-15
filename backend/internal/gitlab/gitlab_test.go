@@ -81,6 +81,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     forbid_calendars   TEXT, -- a job's own calendars (migration 1710)
     allow_calendars    TEXT,
     vault_passwords_json TEXT NOT NULL DEFAULT '[]', -- a job's Ansible Vault password names (migration 1730)
+    -- 2.6.0 DS-8: a Git-owned job says these too (the columns are the composer's, 300 and 430).
+    env_json           TEXT,
+    backoff_seconds    INTEGER NOT NULL DEFAULT 0,
+    continue_on_error  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source, name)
 );
 -- Mirrors migration 1400's jobs_born_owned: a row written with no owner is
@@ -215,6 +219,10 @@ CREATE TABLE IF NOT EXISTS reactions (
     -- R2-2 (migration 1020).
     owner_uid     TEXT,
     on_uid        TEXT,
+    -- 2.6.1 HO4 (migration 1950).
+    on_source_stated INTEGER NOT NULL DEFAULT 1 CHECK (on_source_stated IN (0, 1)),
+    -- 2.6.1 (migration 1990).
+    watch_from    TEXT,
     PRIMARY KEY (owner_source, owner_kind, owner_name, name)
 );
 
@@ -404,7 +412,7 @@ CREATE TABLE IF NOT EXISTS activity (
     job_uid       TEXT,
     workflow_uid  TEXT,
     -- AA-1 (migration 1100). Same caveat again -- and this one cost a red
-    -- TestRecordPush to rediscover, so: any column added to the activity table
+    -- test to rediscover, so: any column added to the activity table
     -- must be added HERE too, or every activity write in this package starts
     -- failing silently and the symptom surfaces somewhere unrelated.
     runner_name   TEXT,
@@ -693,25 +701,6 @@ func TestSidecarWithRetiredTypesKeyStillParses(t *testing.T) {
 // ──────────────────────────────────────────────────────────────────────────────
 // T11: publish precondition — error when clone missing
 // ──────────────────────────────────────────────────────────────────────────────
-
-func TestPublish_NoClone(t *testing.T) {
-	dir := t.TempDir()
-	svc := &Service{
-		cloneDir:      filepath.Join(dir, "nonexistent"),
-		webhookSecret: "sec",
-	}
-	_, err := svc.Publish(context.Background(), PublishRequest{
-		FilePath: "jobs/test.yaml",
-		Content:  "apiVersion: cronomicon.io/v1\nkind: Job\n",
-	}, "abc123", "user@example.com")
-	if err == nil {
-		t.Fatal("expected error when clone doesn't exist")
-	}
-	// Should not be a PreconditionError — it's a clone open error.
-	if _, ok := err.(*PreconditionError); ok {
-		t.Error("should not be a PreconditionError when clone doesn't exist")
-	}
-}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // T12: DB upsert — jobs are stored correctly
@@ -1085,39 +1074,6 @@ func TestValidateFile_INI(t *testing.T) {
 	}
 	if len(warnings) != 1 || warnings[0].File != legacy || warnings[0].Line != 1 {
 		t.Errorf("want one warning attributed to %s:1, got %+v", legacy, warnings)
-	}
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// T16: RecordPush inserts schedule_pushes and activity rows
-// ──────────────────────────────────────────────────────────────────────────────
-
-func TestRecordPush(t *testing.T) {
-	pool := mustOpenDB(t)
-	svc := &Service{db: pool}
-
-	if err := svc.RecordPush(context.Background(),
-		"alice@example.com", "jobs/test.yaml", "sha1", "sha2", "success", ""); err != nil {
-		t.Fatalf("RecordPush: %v", err)
-	}
-
-	var actor, file, status string
-	err := pool.QueryRow(`SELECT actor, schedule_file, status FROM schedule_pushes LIMIT 1`).Scan(&actor, &file, &status)
-	if err != nil {
-		t.Fatalf("query schedule_pushes: %v", err)
-	}
-	if actor != "alice@example.com" || file != "jobs/test.yaml" || status != "success" {
-		t.Errorf("unexpected row: actor=%q file=%q status=%q", actor, file, status)
-	}
-
-	// Activity row should also exist.
-	var actKind string
-	err = pool.QueryRow(`SELECT kind FROM activity WHERE kind='push' LIMIT 1`).Scan(&actKind)
-	if err != nil {
-		t.Fatalf("query activity: %v", err)
-	}
-	if actKind != "push" {
-		t.Errorf("expected activity kind=push, got %q", actKind)
 	}
 }
 

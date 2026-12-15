@@ -41,6 +41,13 @@ type scheduleEntryResp struct {
 	// it from which of cron/interval happens to be populated.
 	Interval *string `json:"interval,omitempty"`
 	Mode     string  `json:"mode,omitempty"`
+	// SkipCalendars / OnlyCalendars are the entry's working calendars (CAL-5),
+	// as the compose input takes them. The editors fill their forms from this
+	// response and save a full replace, so an entry that came back without its
+	// calendars lost them at the next edit of anything (found by the survey for
+	// 2.6.1; the spec's ScheduleEntry has always declared both).
+	SkipCalendars []string `json:"skipCalendars,omitempty"`
+	OnlyCalendars []string `json:"onlyCalendars,omitempty"`
 }
 
 // loadSchedules returns the schedule entries for one definition, with per-entry
@@ -64,7 +71,8 @@ func (s *Server) loadSchedules(ctx context.Context, ownerUID, ownerSource, owner
 		holders = "workflows"
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT name, cron, env, source_ref, start_at, end_at, interval FROM definition_schedules
+		SELECT name, cron, env, source_ref, start_at, end_at, interval, skip_calendars, only_calendars
+		  FROM definition_schedules
 		WHERE owner_source = ?2 AND owner_kind = ?3 AND owner_name = ?4
 		  AND ((?1 <> '' AND owner_uid = ?1)
 		    OR ((owner_uid IS NULL OR ?1 = '')
@@ -81,11 +89,12 @@ func (s *Server) loadSchedules(ctx context.Context, ownerUID, ownerSource, owner
 	var out []scheduleEntryResp
 	for rows.Next() {
 		var name, cron string
-		var env, sourceRef, startAt, endAt, interval sql.NullString
-		if err := rows.Scan(&name, &cron, &env, &sourceRef, &startAt, &endAt, &interval); err != nil {
+		var env, sourceRef, startAt, endAt, interval, skipCals, onlyCals sql.NullString
+		if err := rows.Scan(&name, &cron, &env, &sourceRef, &startAt, &endAt, &interval, &skipCals, &onlyCals); err != nil {
 			continue
 		}
-		e := scheduleEntryResp{Name: name, Cron: cron, Env: parseEnvMap(env)}
+		e := scheduleEntryResp{Name: name, Cron: cron, Env: parseEnvMap(env),
+			SkipCalendars: calendar.ParseNames(skipCals.String), OnlyCalendars: calendar.ParseNames(onlyCals.String)}
 		if sourceRef.Valid {
 			e.SourceRef = &sourceRef.String
 		}
@@ -699,8 +708,13 @@ func (s *Server) scheduleLastRuns(ctx context.Context, srows []scheduleRow) map[
 			}
 		}
 	}
-	load("runs", "job_source", "job_name", "job", jobNames)
-	load("workflow_runs", "workflow_source", "workflow_name", "workflow", wfNames)
+	// The run's definition's source NOW when the run records its identity:
+	// a run keeps the source its definition had when it was made, and a
+	// definition handed over to its repository (or returned, 2.6.1) changes
+	// source and keeps its runs (the review of HO2, finding 5).
+	load("runs", "COALESCE((SELECT d.source FROM jobs d WHERE d.uid = runs.job_uid), runs.job_source)", "job_name", "job", jobNames)
+	load("workflow_runs", "COALESCE((SELECT d.source FROM workflows d WHERE d.uid = workflow_runs.workflow_uid), workflow_runs.workflow_source)",
+		"workflow_name", "workflow", wfNames)
 	return out
 }
 

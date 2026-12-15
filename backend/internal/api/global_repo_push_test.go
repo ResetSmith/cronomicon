@@ -19,7 +19,7 @@ import (
 func TestI3_GlobalsConnectionIsRefusedAndAnEditOfTheTokenAloneIsTestedAgain(t *testing.T) {
 	h, pool := repoGateServer(t)
 	exec := mustExec(t, pool)
-	exec(`UPDATE git_repos SET url = '', bot_name = 'cronomicon-bot' WHERE id = 'global'`)
+	exec(`UPDATE git_repos SET url = '' WHERE id = 'global'`)
 	put := func(path, body string) (int, string) {
 		rec := gateReq(t, h, http.MethodPut, path, gRoot, body)
 		return rec.Code, rec.Body.String()
@@ -34,18 +34,23 @@ func TestI3_GlobalsConnectionIsRefusedAndAnEditOfTheTokenAloneIsTestedAgain(t *t
 			t.Errorf("saving Global's connection %s = %d %s, want 422 central_runs_nothing", body, code, got)
 		}
 	}
-	if n := count(t, pool, `SELECT COUNT(*) FROM git_repos WHERE id = 'global' AND (url <> '' OR bot_name <> 'cronomicon-bot' OR token_enc IS NOT NULL)`); n != 0 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM git_repos WHERE id = 'global' AND (url <> '' OR token_enc IS NOT NULL)`); n != 0 {
 		t.Fatalf("a refused save of Global's connection stored something")
 	}
 
-	// An agency's: one that may push; then an edit of the token alone, to one
-	// that may only read, is tested again and refused.
+	// An agency's: then an edit of the token alone is tested again, with the
+	// token it names, and refused when the remote does not answer to it. A
+	// token that may only read is enough since 2.6.0 (Cronomicon never pushes
+	// to a repository): until then it was refused, 422 token_cannot_push.
 	const finPath = "/api/v1/agencies/ag:FIN/git-repo"
 	if code, body := put(finPath, `{"repoUrl":"http://127.0.0.1:1/fin.git","pat":"glpat-fin-1234","writeBranch":"main"}`); code != http.StatusCreated {
 		t.Fatalf("connecting FIN's repository = %d %s, want 201", code, body)
 	}
-	if code, body := put(finPath, `{"repoUrl":"http://127.0.0.1:1/fin.git","pat":"glpat-read-only-2","writeBranch":"main"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "token_cannot_push") {
-		t.Errorf("changing FIN's token alone to one that may only read = %d %s, want 422 token_cannot_push", code, body)
+	if code, body := put(finPath, `{"repoUrl":"http://127.0.0.1:1/fin.git","pat":"glpat-unreachable-2","writeBranch":"main"}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "connection_failed") {
+		t.Errorf("changing FIN's token alone to one the remote does not answer to = %d %s, want 422 connection_failed", code, body)
+	}
+	if code, body := put(finPath, `{"repoUrl":"http://127.0.0.1:1/fin.git","pat":"glpat-read-only-3","writeBranch":"main"}`); code/100 != 2 || strings.Contains(body, "token_cannot_push") {
+		t.Errorf("changing FIN's token to one that may only read = %d %s, want it saved", code, body)
 	}
 	syncsSettled(t, pool)
 }

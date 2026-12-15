@@ -22,6 +22,8 @@ import { ReactionsEditor, reactionsError, saveReactionsFor, useLoadedReactions }
 import { deleteBlockedNote, reactionsWatchingRefusal } from "./scheduling/reactions";
 import type { components } from "../api/schema";
 import { useAgencyOptional } from "../agency";
+import { ManagedInGit } from "../components/ManagedInGit";
+import { MoveEditorNote } from "../components/MoveMark";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -258,6 +260,11 @@ export function WorkflowEditor() {
   const navigate = useNavigate();
   const editId = useSearchParams()[0].get("id");
   const isEdit = !!editId;
+  // The uid of the workflow being edited, for what its move says (2.6.1 HO5).
+  const [editUid, setEditUid] = useState<string | null>(null);
+  // Counts the saves of an edit: the editor's note reads the move again (a
+  // save clears what the workflow had to check).
+  const [saves, setSaves] = useState(0);
   // RX-15 — reactions are their own resource with their own endpoint, so they
   // load and save alongside the workflow rather than inside its body.
   const [reactionErr, setReactionErr] = useState<string | null>(null);
@@ -308,7 +315,9 @@ export function WorkflowEditor() {
   const [validateErrors, setValidateErrors] = useState<ValidationError[]>([]);
 
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [gitSource, setGitSource] = useState(false);
+  // Set when the loaded workflow is Git-owned: the "managed in Git" notice
+  // replaces the editor (2.6.0 DS5; the server refuses the write anyway).
+  const [gitSource, setGitSource] = useState<{ path?: string | null; agency?: string } | null>(null);
   const [complexGraph, setComplexGraph] = useState(false);
   const [canvasTree, setCanvasTree] = useState<CanvasNode[] | null>(null);
   const [canvasLayout, setCanvasLayout] = useState<LayoutMap>({}); // WC-P7 advisory node positions
@@ -340,11 +349,12 @@ export function WorkflowEditor() {
       }
       const wf = data as Workflow;
       if (wf.source !== "cronomicon") {
-        setGitSource(true);
+        setGitSource({ path: wf.sourcePath, agency: wf.ownerAgency || undefined });
         return;
       }
       const loaded = (wf.steps ?? []) as WorkflowStep[];
       setWfAgency(wf.ownerAgency || undefined);
+      setEditUid(wf.uid || null);
       setName(wf.name ?? "");
       setDescription(wf.description ?? "");
       setEnabled(!wf.disabled);
@@ -517,7 +527,8 @@ export function WorkflowEditor() {
       if (isEdit && isRepairRequired(error)) {
         askRepair(body, async () => {
           await persistReactions();
-          setOkMsg(`Workflow "${name.trim()}" updated (cronomicon-source).`);
+          setOkMsg(`Workflow "${name.trim()}" updated (built in the app).`);
+          setSaves((n) => n + 1);
         });
         return;
       }
@@ -525,8 +536,11 @@ export function WorkflowEditor() {
       return;
     }
     await persistReactions();
-    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (cronomicon-source).`);
-    if (isEdit) return;
+    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
+    if (isEdit) {
+      setSaves((n) => n + 1);
+      return;
+    }
     setName("");
     setDescription("");
     setSteps([]);
@@ -549,7 +563,7 @@ export function WorkflowEditor() {
         setDelErr(null);
         return; // stay in the confirm row, now offering the forced delete
       }
-      setDelErr(errMessage(error) || (response.status === 409 ? "Only cronomicon-source workflows can be deleted in-app." : `Delete failed (${response.status}).`));
+      setDelErr(errMessage(error) || (response.status === 409 ? "Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository." : `Delete failed (${response.status}).`));
       setPendingDelete(false);
       setDelBlock(null);
       return;
@@ -618,8 +632,9 @@ export function WorkflowEditor() {
       if (isEdit && isRepairRequired(error)) {
         askRepair(body, async () => {
           await persistReactions();
-          setOkMsg(`Workflow "${name.trim()}" updated (cronomicon-source).`);
+          setOkMsg(`Workflow "${name.trim()}" updated (built in the app).`);
           setCanvasDirty(false);
+          setSaves((n) => n + 1);
         });
         return;
       }
@@ -627,8 +642,9 @@ export function WorkflowEditor() {
       return;
     }
     await persistReactions();
-    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (cronomicon-source).`);
+    setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
     setCanvasDirty(false);
+    if (isEdit) setSaves((n) => n + 1);
     if (!isEdit) {
       setName("");
       setDescription("");
@@ -657,22 +673,20 @@ export function WorkflowEditor() {
     />
   );
 
+  // A Git-owned workflow's notice comes first: it is true whoever reads it.
+  if (gitSource)
+    return (
+      <ManagedInGit kind="workflow" sourcePath={gitSource.path} agencyId={gitSource.agency} editor />
+    );
   if (canCompose === false) {
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
-        In-app workflow composition requires the <strong>Compose</strong> capability (Admin-only in v20).
-        Git-defined workflows are authored through the publish flow.
+        Building a workflow in the app requires the <strong>Compose</strong> permission on its agency.
+        A workflow that is a file of a repository is managed in Git: it is changed there.
       </div>
     );
   }
   if (loadErr) return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
-  if (gitSource)
-    return (
-      <div style={{ color: c.textSec, maxWidth: 560 }}>
-        This workflow is <strong>Git-authored</strong> — read-only here. Edit it through the publish flow;
-        only cronomicon-source workflows are editable in-app.
-      </div>
-    );
   if ((complexGraph || forceCanvas) && canvasTree) {
     const markDirty = () => setCanvasDirty(true);
     const leave = () => {
@@ -684,11 +698,17 @@ export function WorkflowEditor() {
       // VC.12: the graph canvas expands to full content width; the intro and the
       // metadata form stay width-capped (carded) so their inputs don't stretch.
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {/* 2.6.1 HO5 — the graph editor says it too (the review of HO5). */}
+        {editUid && (
+          <div style={{ maxWidth: 760 }}>
+            <MoveEditorNote kind="workflow" uid={editUid} refreshKey={saves} />
+          </div>
+        )}
         <div style={{ color: c.textSec, fontSize: c.fontSm, maxWidth: 760 }}>
           {isEdit ? (
-            <>Editing the <strong>cronomicon-source</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span> in the <strong>graph editor</strong>.</>
+            <>Editing the <strong>in-app</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span> in the <strong>graph editor</strong>.</>
           ) : (
-            <>Composing a new <strong>cronomicon-source</strong> workflow in the <strong>graph editor</strong>.</>
+            <>Composing a new <strong>in-app</strong> workflow in the <strong>graph editor</strong>.</>
           )}{" "}
           The canvas authors the full structure — jobs, parallel groups, and nested branch arms.
           {canvasDirty && <span style={{ color: c.warning, marginLeft: 6, fontWeight: 600 }}>• unsaved changes</span>}
@@ -780,14 +800,15 @@ export function WorkflowEditor() {
         padding: 24,
       }}
     >
+      {editUid && <MoveEditorNote kind="workflow" uid={editUid} refreshKey={saves} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>
-            Editing the <strong>cronomicon-source</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span>.
+            Editing the <strong>in-app</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span>.
             Steps can be jobs, parallel groups, or a branch; it runs through the same engine as a Git workflow.
           </>
         ) : (
-          <>Compose an <strong>cronomicon-source</strong> workflow: a chain of job, parallel, and branch steps, optionally scheduled.</>
+          <>Compose an <strong>in-app</strong> workflow: a chain of job, parallel, and branch steps, optionally scheduled.</>
         )}
       </div>
 

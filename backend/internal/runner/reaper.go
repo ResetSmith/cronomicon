@@ -231,6 +231,9 @@ func (s *Service) announceLostRuns(ended []notify.RunEvent) {
 		// Same terminal seam as finalizeRun / drain-timeout: a runner_lost
 		// failure must also emit the RunFinished metric and fire notifications.
 		s.emitRunTerminal(ev)
+		// A setup run's hosts that it had not reported for (the review of
+		// 2.5.8, item 11).
+		s.SetupRunEndedUnreported(context.Background(), ev.TraceID)
 	}
 }
 

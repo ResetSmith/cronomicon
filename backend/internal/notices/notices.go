@@ -47,10 +47,10 @@ const (
 	// its scope's hosts (LR-71). Its runs fail for that host. Subject: the job's
 	// uid. Filed under the scope's agency.
 	KindTargetHostOutsideScope = "target_host_outside_scope"
-	// KindRecordKeyOutsideOwner — a hand-written host record or a bastion that
-	// names an SSH key its owner may not use (LR-72): one that predates 2.3.0,
-	// when such a record belonged to nobody. A run that reaches it fails for
-	// that host. Subject: "ssh-host:<id>" or "bastion:<id>".
+	// KindRecordKeyOutsideOwner — a hand-written host record that names an
+	// SSH key its owner may not use (LR-72): one that predates 2.3.0, when such
+	// a record belonged to nobody. A run that reaches it fails for that host.
+	// Subject: "ssh-host:<id>" ("bastion:<id>" before 2.6.0).
 	KindRecordKeyOutsideOwner = "record_key_outside_owner"
 	// KindVaultPathOutsidePrefix — a Vault-backed secret or SSH key that an
 	// agency owns and whose path is not inside the Vault paths assigned to that
@@ -76,13 +76,9 @@ const (
 	// resolved there when only one process is left, or by the reaper when the
 	// runner goes quiet. Subject: the runner's id. Filed under its owner.
 	KindRunnerIdentityShared = "runner_identity_shared"
-	// KindAssignmentUpdate — a definition assigned to an agency by commit has
-	// changed in its origin's repository since (2.5.0 C10.3, question 93).
-	// Written by the gitlab package's update check, after each sync and on
-	// the Notices page; it names the files, and those the agency has changed
-	// in its own copy. Subject: "<target agency>:<origin uid>". Filed under
-	// the target agency.
-	KindAssignmentUpdate = "assignment_update_available"
+	// (`assignment_update_available`, 2.5.0 C10.3's, went with assignment by
+	// commit in 2.6.0, question 278: a definition is handed over as downloaded
+	// files and nothing follows it; migration 1910 resolves its open rows.)
 	// (`prune_deferred`, GR-17's, went with borrowing before 2.4.0 was
 	// released: §0a, IN-8; migration 1370 removes its rows.)
 )

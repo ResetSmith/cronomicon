@@ -95,10 +95,18 @@ func EnvSettingsIgnored(appCfg *config.Config) []string {
 type GitlabConfig struct {
 	Pat                   string        `json:"pat,omitempty"`
 	PatSet                bool          `json:"patSet"`
-	BotName               string        `json:"botName"`
-	BotEmail              string        `json:"botEmail"`
 	WriteBranch           string        `json:"writeBranch"`
 	RepoUrl               string        `json:"repoUrl"`
+	// Kind is whose the repository is, "gitlab" or "github" (2.6.1 HO-17,
+	// question 298): it decides the webhook route that takes its deliveries,
+	// whether a rotation updates the hook at GitLab, and its file links. A
+	// write that leaves it out keeps the stored kind, or on a repository's
+	// first write takes the one its address names (RepoKindFromURL).
+	//
+	// (botName and botEmail were who a publish committed as. Nothing commits
+	// since 2.6.0, and 2.6.1 dropped them: a write that sends them has the
+	// keys ignored, question 293.)
+	Kind                  string        `json:"kind"`
 	TokenExpiryNotifyDays int           `json:"tokenExpiryNotifyDays"`
 	WebhookEnabled        bool          `json:"webhookEnabled"`
 	WebhookEvents         WebhookEvents `json:"webhookEvents"`
@@ -106,6 +114,11 @@ type GitlabConfig struct {
 	// pinned by the CRONOMICON_GITLAB_WEBHOOK_SECRET env var, in which case API/UI
 	// rotation is rejected (ErrWebhookSecretEnvPinned). Set on read; ignored on write.
 	WebhookSecretEnvPinned bool   `json:"webhookSecretEnvPinned"`
+	// WebhookSecretSet is read-only (2.6.1): whether the repository has a
+	// webhook secret. Connecting a repository makes none, and until one is
+	// made (Rotate secret) every delivery to its webhook is refused; the
+	// repository's form says so. Set on read; ignored on write.
+	WebhookSecretSet bool `json:"webhookSecretSet"`
 	LastModifiedBy         string `json:"lastModifiedBy,omitempty"`
 	LastModifiedAt         string `json:"lastModifiedAt,omitempty"`
 }
@@ -211,16 +224,17 @@ func isMaskedSecret(val string) bool {
 // ErrRepoNotFound.
 func GetGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Config, repoID string) (*GitlabConfig, error) {
 	row := database.QueryRowContext(ctx, `
-		SELECT token_enc, bot_name, bot_email, branch, url, token_expiry_notify_days,
+		SELECT token_enc, branch, url, kind, token_expiry_notify_days,
 		       webhook_enabled, webhook_events_push, webhook_events_mr, webhook_events_tag,
-		       last_modified_by, last_modified_at
+		       last_modified_by, last_modified_at, COALESCE(webhook_secret_enc, '') <> ''
 		FROM git_repos WHERE id=?`, repoID)
-	var patEnc, botName, botEmail, writeBranch, repoUrl, lastModBy, lastModAt sql.NullString
+	var patEnc, writeBranch, repoUrl, kind, lastModBy, lastModAt sql.NullString
+	var secretSet bool
 	var tokenExpiryNotifyDays, webhookEnabled, push, mr, tag sql.NullInt64
 
 	var dbExists = true
-	if err := row.Scan(&patEnc, &botName, &botEmail, &writeBranch, &repoUrl, &tokenExpiryNotifyDays,
-		&webhookEnabled, &push, &mr, &tag, &lastModBy, &lastModAt); err != nil {
+	if err := row.Scan(&patEnc, &writeBranch, &repoUrl, &kind, &tokenExpiryNotifyDays,
+		&webhookEnabled, &push, &mr, &tag, &lastModBy, &lastModAt, &secretSet); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("read git_repos: %w", err)
 		}
@@ -231,17 +245,15 @@ func GetGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Confi
 	}
 
 	cfg := &GitlabConfig{
-		BotName:               "cronomicon-bot",
-		BotEmail:              "cronomicon-bot@cronomicon.io",
 		WriteBranch:           "main",
+		Kind:                  RepoKindGitLab,
 		TokenExpiryNotifyDays: 7,
 	}
 
 	if dbExists {
-		cfg.BotName = kvStrOr(botName.String, "cronomicon-bot")
-		cfg.BotEmail = kvStrOr(botEmail.String, "cronomicon-bot@cronomicon.io")
 		cfg.WriteBranch = kvStrOr(writeBranch.String, "main")
 		cfg.RepoUrl = repoUrl.String
+		cfg.Kind = kvStrOr(kind.String, RepoKindGitLab)
 		cfg.TokenExpiryNotifyDays = int(tokenExpiryNotifyDays.Int64)
 		cfg.WebhookEnabled = webhookEnabled.Int64 == 1
 		cfg.WebhookEvents = WebhookEvents{
@@ -273,6 +285,7 @@ func GetGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Confi
 	// LB7: surface whether the webhook secret is env-pinned so the UI can disable
 	// rotation (which would otherwise 409 with ErrWebhookSecretEnvPinned).
 	cfg.WebhookSecretEnvPinned = EnvWebhookSecret(repoID) != ""
+	cfg.WebhookSecretSet = secretSet || cfg.WebhookSecretEnvPinned
 
 	return cfg, nil
 }
@@ -302,6 +315,22 @@ func UpdateGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Co
 		}
 	}
 
+	// The kind: as sent, else as stored, else as the address names it.
+	inp.Kind = strings.TrimSpace(inp.Kind)
+	if inp.Kind == "" {
+		var stored sql.NullString
+		if err := database.QueryRowContext(ctx, `SELECT kind FROM git_repos WHERE id=?`, repoID).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("read the repository's kind: %w", err)
+		}
+		inp.Kind = stored.String
+		if inp.Kind == "" {
+			inp.Kind = RepoKindFromURL(inp.RepoUrl)
+		}
+	}
+	if !ValidRepoKind(inp.Kind) {
+		return nil, fmt.Errorf("%w: kind must be %q or %q", ErrValidation, RepoKindGitLab, RepoKindGitHub)
+	}
+
 	webhookEnabledVal := 0
 	if inp.WebhookEnabled {
 		webhookEnabledVal = 1
@@ -321,11 +350,11 @@ func UpdateGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Co
 
 	res, err := database.ExecContext(ctx, `
 		UPDATE git_repos SET
-		  token_enc=?, bot_name=?, bot_email=?, branch=?, url=?, token_expiry_notify_days=?,
+		  token_enc=?, branch=?, url=?, kind=?, token_expiry_notify_days=?,
 		  webhook_enabled=?, webhook_events_push=?, webhook_events_mr=?, webhook_events_tag=?,
 		  last_modified_by=?, last_modified_at=?
 		WHERE id=?`,
-		patEnc, inp.BotName, inp.BotEmail, inp.WriteBranch, inp.RepoUrl, inp.TokenExpiryNotifyDays,
+		patEnc, inp.WriteBranch, inp.RepoUrl, inp.Kind, inp.TokenExpiryNotifyDays,
 		webhookEnabledVal, pushVal, mrVal, tagVal, actor, now, repoID,
 	)
 	if err != nil {
@@ -365,13 +394,19 @@ func RotateWebhookSecret(ctx context.Context, database *sql.DB, appCfg *config.C
 		return "", false, time.Time{}, fmt.Errorf("encrypt webhook secret: %w", err)
 	}
 
-	var currentEnc sql.NullString
-	err = database.QueryRowContext(ctx, `SELECT webhook_secret_enc FROM git_repos WHERE id=?`, repoID).Scan(&currentEnc)
+	var currentEnc, kind sql.NullString
+	err = database.QueryRowContext(ctx, `SELECT webhook_secret_enc, kind FROM git_repos WHERE id=?`, repoID).Scan(&currentEnc, &kind)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", false, time.Time{}, fmt.Errorf("read current webhook secret: %w", err)
 	}
 	if errors.Is(err, sql.ErrNoRows) && repoID != repoid.Global {
 		return "", false, time.Time{}, ErrRepoNotFound
+	}
+	// A GitHub repository's hook is never updated from here (2.6.1 HO-17): the
+	// API below is GitLab's, and GitHub's form takes the secret as typed. The
+	// new secret is answered once, for the person to type it there.
+	if kind.String == RepoKindGitHub {
+		updateGitlab = false
 	}
 
 	overlapUntil := time.Now().UTC().Add(time.Duration(overlapMinutes) * time.Minute)

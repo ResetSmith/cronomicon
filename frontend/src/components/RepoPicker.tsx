@@ -7,7 +7,7 @@ import { c } from "../theme";
 /**
  * The repositories of definitions (2.4.0 I3: every agency has one, Global's
  * included), for the screens that work on one at a time (R8): History → Git
- * sync, Schedule pushes, Scripts, Publish.
+ * sync, Schedule pushes, Scripts.
  *
  * useRepos reads GET /git-repo-names: the repositories whose history the
  * caller may read (Global's for everyone, an agency's for its people), ids and
@@ -20,9 +20,8 @@ export interface RepoRow {
   agencyName?: string;
   repoUrl?: string;
   writeBranch?: string;
-  /** 2.4.2 (question 55): what the caller's sync and publish would answer. */
+  /** 2.4.2 (question 55): what the caller's sync would answer. */
   canSync?: boolean;
-  canPublish?: boolean;
 }
 
 /** The label a repository goes by on the screens: its agency's name. */

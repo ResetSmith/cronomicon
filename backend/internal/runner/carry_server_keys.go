@@ -22,8 +22,9 @@ import (
 // What a parked key's note says when it was not carried. The conflict note is
 // read by the inbox (notices.CarriedKeyConflictNote must equal it).
 const (
-	noteSameKey  = "the same key was already approved for this address"
-	noteConflict = notices.CarriedKeyConflictNote
+	noteSameKey        = "the same key was already approved for this address"
+	noteConflict       = notices.CarriedKeyConflictNote
+	noteBastionRemoved = "a bastion's key: bastions are removed in 2.6.0"
 )
 
 // carriedByUpgrade is the ledger actor of a key the 2.3.0 upgrade carried over
@@ -53,8 +54,13 @@ func carriedByUpgradeFor(agencyID string) string {
 // the upgrade outranks what was captured before it.
 //
 // The known_hosts host a key is recorded under is the one the engine verifies
-// against: the record's dial address (hostkeys.Pattern(hostkeys.Target)), for
-// a host and for a bastion alike. Never a name: a name is not a machine.
+// against: the record's dial address (hostkeys.Pattern(hostkeys.Target)).
+// Never a name: a name is not a machine.
+//
+// A parked BASTION's key is not carried since 2.6.0 removed bastions (the
+// review of DS1, finding 1): nothing dials a bastion now, and a key trusted
+// for its address would let a host record later dialled at that address pass
+// verification against a machine it never named. It is noted, not carried.
 func CarryServerHostKeys(ctx context.Context, database *sql.DB, log *slog.Logger) (carried int, err error) {
 	localID, err := settings.LocalRunnerID(ctx, database)
 	if err != nil {
@@ -104,7 +110,10 @@ func CarryServerHostKeys(ctx context.Context, database *sql.DB, log *slog.Logger
 	for _, p := range todo {
 		note := ""
 		key, _, _, _, perr := ssh.ParseAuthorizedKey([]byte(p.key.String))
-		if perr != nil {
+		switch {
+		case p.kind == "bastion":
+			note = noteBastionRemoved
+		case perr != nil:
 			note = "the stored key could not be read"
 		}
 		var scopeName string
@@ -177,8 +186,8 @@ func CarryServerHostKeys(ctx context.Context, database *sql.DB, log *slog.Logger
 		switch {
 		case wrote:
 			carried++
-		case note == noteSameKey:
-			// handled, and nothing to say
+		case note == noteSameKey, note == noteBastionRemoved:
+			// handled, and nothing to say (a bastion is listed by preflight)
 		default:
 			skipped++
 			if log != nil {

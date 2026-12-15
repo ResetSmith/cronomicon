@@ -56,13 +56,13 @@ func delegatedGrantServer(t *testing.T) (http.Handler, *sql.DB) {
 	// nothing — which is the rule working, not a bug.
 	exec(`INSERT INTO roles (name, description, builtin, rank,
 	                         trigger_jobs, kill_jobs, manage_env_vars,
-	                         publish_schedule, configure_app, manage_roles, compose)
-	      VALUES ('fin-admin','Departmental administrator.',0,2, 1,1,1, 1,0,1, 1)`)
+	                         configure_app, manage_roles, compose)
+	      VALUES ('fin-admin','Departmental administrator.',0,2, 1,1,1, 0,1, 1)`)
 	// A role carrying a permission the delegate lacks — the amplification bait.
 	exec(`INSERT INTO roles (name, description, builtin, rank,
 	                         trigger_jobs, kill_jobs, manage_env_vars,
-	                         publish_schedule, configure_app, manage_roles, compose)
-	      VALUES ('power','Holds configure application.',0,2, 1,1,1, 0,1,0, 1)`)
+	                         configure_app, manage_roles, compose)
+	      VALUES ('power','Holds configure application.',0,2, 1,1,1, 1,0, 1)`)
 
 	for _, a := range []string{"FIN", "TAX"} {
 		exec(`INSERT INTO agencies (id,name,created_at) VALUES (?,?,'2026-01-01T00:00:00Z')`, "ag:"+a, a)

@@ -3,7 +3,9 @@
 //   - Parse jobs/*.yaml, workflows/*.yaml, inventory/*.ini (pragma + sidecar).
 //   - Validate apiVersion (T10) and the cronomicon:v1 inventory pragma (S10).
 //   - Upsert jobs/workflows/scopes into the shared DB tables on sync.
-//   - Implement the schedule write-path (POST /schedules/publish) with A2 If-Match OCC.
+//   - Read a repository, and never write to one (2.6.0: the schedule write-path,
+//     POST /schedules/publish with A2 If-Match OCC, and assignment by commit are gone).
+//   - Gather a definition's files for Download files (download.go).
 //   - Expose ValidateFile for the `cronomicon validate` CLI.
 package gitlab
 
@@ -17,8 +19,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 	"gopkg.in/yaml.v3"
@@ -114,6 +118,66 @@ type ScheduleEntry struct {
 // scheduleNameRe constrains schedule entry names to a slug form.
 var scheduleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// ScheduleFileError is what refuses a schedule FILE for how it fires.
+//
+// A file with a cron is judged as 2.6.0 judged it: by its cron. A window that
+// does not read, or an interval beside the cron, is sync's warning
+// (resolveSchedules, AW-8: advisory; the schedule is stored and fires
+// unbounded), never a refusal of a file that synced before (the review of
+// HO1, finding 2). A file with no cron is an interval or a once schedule,
+// which no file could be before 2.6.1, and is held to the editor's whole rule
+// (ScheduleSpecError). So whatever the editor accepts a file accepts, and a
+// file accepts more than the editor only where 2.6.0 already did.
+func ScheduleFileError(cron, interval, startAt, endAt string) (field string, err error) {
+	if c := strings.TrimSpace(cron); c != "" {
+		if !cronutil.Valid(c) {
+			return "spec.cron", fmt.Errorf("invalid cron expression %q", c)
+		}
+		return "", nil
+	}
+	return ScheduleSpecError(cron, interval, startAt, endAt)
+}
+
+// ScheduleSpecError judges how a first-class schedule fires, as the schedule
+// editor does (api.scheduleInput.specOf, then cronutil.Spec.Validate): a cron
+// expression, or an interval with a start to anchor it, or a start alone for a
+// schedule that fires once. It returns the field at fault with the error. A
+// file and the editor are held to one rule (2.6.0 DS-8, completed by HO-16):
+// what the editor accepts as a schedule, a file accepts, and the reverse.
+//
+// The window is read as written here (a bound that does not parse is the
+// error), where resolveSchedules, at sync, drops a malformed window with a
+// warning and goes on: this is the check that decides whether the file is
+// read at all.
+func ScheduleSpecError(cron, interval, startAt, endAt string) (field string, err error) {
+	start, end, werr := NormalizeWindow(startAt, endAt)
+	if werr != nil {
+		field := "spec.startAt"
+		if strings.Contains(werr.Error(), "invalid endAt") {
+			field = "spec.endAt"
+		}
+		return field, werr
+	}
+	spec := cronutil.Spec{
+		Cron: strings.TrimSpace(cron), Interval: strings.TrimSpace(interval),
+		Window: cronutil.NewWindow(parseRFC3339Ptr(start), parseRFC3339Ptr(end)),
+	}
+	if serr := spec.Validate(); serr != nil {
+		switch spec.Mode() {
+		case cronutil.ModeCron:
+			if spec.Interval != "" {
+				return "spec.interval", serr
+			}
+			return "spec.cron", serr
+		case cronutil.ModeInterval:
+			return "spec.interval", serr
+		default:
+			return "spec.cron", fmt.Errorf("a Schedule must say how it fires: spec.cron, or spec.interval with spec.startAt, or spec.startAt alone for one that fires once (%w)", serr)
+		}
+	}
+	return "", nil
+}
+
 // ReactionEntry is one named entry in a Job/Workflow spec's `reactions:` list
 // (RX-13): "when the named upstream finishes with onOutcome, run me".
 //
@@ -149,8 +213,13 @@ type ReactionEntry struct {
 // EnabledOrDefault reports the entry's enabled flag, defaulting to true.
 func (r ReactionEntry) EnabledOrDefault() bool { return r.Enabled == nil || *r.Enabled }
 
-// OnSourceOrDefault defaults the watched definition's source to 'git', matching
-// the column default.
+// OnSourceOrDefault is the watched definition's source as a reaction states
+// it, or 'git' when it states none. Since 2.6.1 (HO4, question 287) an
+// omitted onSource no longer MEANS git: it means the agency's definition of
+// that name, whichever owns it (OnSourceStated is false, and the sync and the
+// API resolve it: a file of the agency's repository, else the definition
+// built in the app). 'git' remains the answer for the questions that cannot
+// tell the two apart, a reaction to its own name above all.
 func (r ReactionEntry) OnSourceOrDefault() string {
 	if r.OnSource == "" {
 		return "git"
@@ -158,12 +227,16 @@ func (r ReactionEntry) OnSourceOrDefault() string {
 	return r.OnSource
 }
 
+// OnSourceStated reports whether the reaction states its upstream's source.
+// A stated source is a statement that must hold (2.6.0, question 276).
+func (r ReactionEntry) OnSourceStated() bool { return r.OnSource != "" }
+
 // NormalizeReactions validates a definition's reaction list SHAPE — everything
 // checkable without a database, so `cronomicon validate` can catch it at MR time
 // rather than at sync. Cross-reference checks (does the upstream exist, does it
 // close a cycle) need the DB and live in sync.go.
 //
-// Returns the entries with defaults applied, plus any structural errors.
+// Returns the entries, names trimmed and an omitted onSource left omitted, plus any structural errors.
 func NormalizeReactions(in []ReactionEntry) ([]ReactionEntry, []ValidationError) {
 	var errs []ValidationError
 	out := make([]ReactionEntry, 0, len(in))
@@ -235,7 +308,8 @@ func NormalizeReactions(in []ReactionEntry) ([]ReactionEntry, []ValidationError)
 		}
 
 		e.Name = name
-		e.OnSource = e.OnSourceOrDefault()
+		// An omitted onSource stays omitted (2.6.1 HO4): what it means is the
+		// sync's to resolve, which knows what the agency holds.
 		out = append(out, e)
 	}
 	return out, errs
@@ -267,6 +341,32 @@ type JobYAML struct {
 		TimeoutSeconds  int      `yaml:"timeout_seconds"`
 		Retries         int      `yaml:"retries"`
 		Requestable     bool     `yaml:"requestable"`
+		// 2.6.0 DS-8 — what a job built in the app could say and a file could
+		// not, so that a Git-owned job can say what an app-owned one can. Env
+		// is the job's own plaintext environment, merged beneath a schedule's
+		// and a run's (jobs.env_json, read at every fire); never a secret, and
+		// never a CRONOMICON_ name (StepDefaults). BackoffSeconds and
+		// ContinueOnError are the job's defaults for a workflow step that runs
+		// it, which a step may override (jobs.backoff_seconds,
+		// continue_on_error; the engine reads them from the job, whatever its
+		// source). Spelled as their neighbours are (timeout_seconds, retries).
+		//
+		// Read as raw nodes and typed by hand (StepDefaults), not by the
+		// decode: until 2.6.0 these keys were not keys at all, and a file
+		// could say anything under them (`env:` as a list) and sync. A typed
+		// field would fail the whole file's decode on such a value, and take
+		// a job that synced on 2.5.9 out of sync on the upgrade. A value of
+		// the wrong shape is a warning at sync, stored as none, and an error
+		// in `cronomicon validate` (the review of DS4).
+		Env             yaml.Node `yaml:"env"`
+		BackoffSeconds  yaml.Node `yaml:"backoff_seconds"`
+		ContinueOnError yaml.Node `yaml:"continue_on_error"`
+		// The same two as a workflow STEP spells them. Not read: a job's file
+		// says backoff_seconds and continue_on_error. They are fields only so
+		// that the mistake is told (JobKeyMistakes); the decode is not strict,
+		// and a key the struct did not know would be dropped in silence.
+		BackoffSecondsAsAStep  yaml.Node `yaml:"backoffSeconds"`
+		ContinueOnErrorAsAStep yaml.Node `yaml:"continueOnError"`
 		// SL — soft deadlines. Distinct from TimeoutSeconds, which KILLS: these
 		// only warn, because a job running long is often healthy and merely slow.
 		WarnAfterSeconds int    `yaml:"warn_after_seconds"`
@@ -347,6 +447,112 @@ type JobYAML struct {
 		VaultPasswords      []VaultPassword `yaml:"vault_passwords"`
 	} `yaml:"spec"`
 	SourcePath string `yaml:"-"` // repo-relative path, set during recursive discovery (folder support)
+}
+
+// StepDefaults reads a job's spec.env, spec.backoff_seconds and
+// spec.continue_on_error (2.6.0 DS-8): what to store, and what is wrong with
+// what the file says. A key that is wrong is stored as none (no env, no
+// backoff, not continue-on-error) and the others are still read.
+// `cronomicon validate` reports what is wrong as errors; sync warns, and the
+// job syncs (a refused job would be dropped from the repository whole).
+//
+// env is held to the rule the composer holds a job's env to
+// (envref.ValidateOperatorEnv): no name in the CRONOMICON_ namespace, which
+// is what Cronomicon injects. Its values are plain values (a number or a
+// boolean is stored as written); a list or a mapping as a value is refused.
+func (j *JobYAML) StepDefaults() (env map[string]string, backoff int, continueOnError bool, errs []ValidationError) {
+	bad := func(field, msg string) { errs = append(errs, ValidationError{Field: field, Message: msg}) }
+	// A node as the file means it: an alias (`env: *common`) is what it
+	// points at. A raw node is not resolved by the decode, and a file may say
+	// these with anchors as it may say a schedule's env.
+	resolve := func(n yaml.Node) yaml.Node {
+		for i := 0; n.Kind == yaml.AliasNode && n.Alias != nil && i < 8; i++ {
+			n = *n.Alias
+		}
+		return n
+	}
+	absent := func(n yaml.Node) bool { return n.Kind == 0 || n.Tag == "!!null" }
+
+	if n := resolve(j.Spec.Env); !absent(n) {
+		// Decoded as a mapping, so that a merge (`<<: *common`) is applied as
+		// YAML applies it; the values stay nodes, to tell a plain value from
+		// a list or a mapping and to store a number as it is written.
+		var values map[string]yaml.Node
+		ok := n.Kind == yaml.MappingNode && n.Decode(&values) == nil
+		if !ok {
+			bad("spec.env", "env must be a mapping of names to values")
+		}
+		read := map[string]string{}
+		for k, v := range values {
+			v = resolve(v)
+			switch {
+			case strings.TrimSpace(k) == "":
+				bad("spec.env", "an env name is empty")
+				ok = false
+			case v.Kind != yaml.ScalarNode:
+				bad("spec.env", fmt.Sprintf("the value of %s must be a plain value, not a list or a mapping", k))
+				ok = false
+			case v.Tag == "!!null":
+				read[k] = ""
+			default:
+				read[k] = v.Value
+			}
+		}
+		if ok {
+			if err := envref.ValidateOperatorEnv(read); err != nil {
+				bad("spec.env", err.Error())
+				ok = false
+			}
+		}
+		if ok && len(read) > 0 {
+			env = read
+		}
+	}
+	if n := resolve(j.Spec.BackoffSeconds); !absent(n) {
+		v, err := strconv.Atoi(strings.TrimSpace(n.Value))
+		switch {
+		case n.Kind != yaml.ScalarNode || n.Tag != "!!int" || err != nil:
+			bad("spec.backoff_seconds", "backoff_seconds must be a whole number of seconds")
+		case v < 0:
+			bad("spec.backoff_seconds", "backoff_seconds must be ≥ 0")
+		default:
+			backoff = v
+		}
+	}
+	if n := resolve(j.Spec.ContinueOnError); !absent(n) {
+		if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" || n.Decode(&continueOnError) != nil {
+			continueOnError = false
+			bad("spec.continue_on_error", "continue_on_error must be true or false")
+		}
+	}
+	return env, backoff, continueOnError, errs
+}
+
+// JobKeyMistakes are a job file's keys that are another shape's spelling and
+// are not read: a warning each, at sync and in `cronomicon validate`.
+func (j *JobYAML) JobKeyMistakes() []ValidationError {
+	var out []ValidationError
+	if j.Spec.BackoffSecondsAsAStep.Kind != 0 {
+		out = append(out, ValidationError{Field: "spec.backoffSeconds",
+			Message: "backoffSeconds is a workflow step's key and is not read on a job: write backoff_seconds"})
+	}
+	if j.Spec.ContinueOnErrorAsAStep.Kind != 0 {
+		out = append(out, ValidationError{Field: "spec.continueOnError",
+			Message: "continueOnError is a workflow step's key and is not read on a job: write continue_on_error"})
+	}
+	return out
+}
+
+// MarshalJobEnv is a job's env as jobs.env_json stores it: NULL for none.
+func MarshalJobEnv(env map[string]string) any {
+	if len(env) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		return nil
+	}
+	return string(b)
 }
 
 // PromptSpec is one declared prompt variable on a Job (user-defined-vars.md UDV1).
@@ -785,6 +991,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 			// a typo in a field that does nothing until 2.5.7 must not take a
 			// working job out of sync. It is an error in `cronomicon validate`
 			// (ValidateRepoWith) and a warning at sync (upsertJobs).
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Job", err)})
 		}
 	}
 
@@ -839,10 +1050,21 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 					Message: fmt.Sprintf("unknown run_type %q", sc.Spec.RunType)})
 			}
 			// spec.executor: retired, as on a Job (retiredJobKeyWarnings).
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Script", err)})
 		}
 	}
 
-	// A10a — first-class Schedule validation: a name slug, exactly one valid cron.
+	// A10a — first-class Schedule validation: a name slug, and a spec the
+	// schedule editor would take. Until 2.6.1 this asked for spec.cron, so a
+	// schedule that fires by interval or once, which the editor has always
+	// made, had no file form (HO-16, question 297; found by the survey for
+	// 2.6.1). The rule is the composer's own, cronutil.Spec.Validate, which
+	// resolveSchedules already asked at sync, after this check had refused the
+	// file.
 	if kindVal == "Schedule" {
 		var sd ScheduleYAML
 		if err := yaml.Unmarshal(data, &sd); err == nil {
@@ -853,14 +1075,14 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				errs = append(errs, ValidationError{File: file, Field: "metadata.name",
 					Message: fmt.Sprintf("invalid schedule name %q (want %s)", name, scheduleNameRe.String())})
 			}
-			cron := strings.TrimSpace(sd.Spec.Cron)
-			if cron == "" {
-				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
-					Message: "a Schedule must define spec.cron"})
-			} else if !cronutil.Valid(cron) {
-				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
-					Message: fmt.Sprintf("invalid cron expression %q", cron)})
+			if field, serr := ScheduleFileError(sd.Spec.Cron, sd.Spec.Interval, sd.Spec.StartAt, sd.Spec.EndAt); serr != nil {
+				errs = append(errs, ValidationError{File: file, Field: field, Message: serr.Error()})
 			}
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Schedule", err)})
 		}
 	}
 
@@ -881,6 +1103,11 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				}
 			}
 			errs = append(errs, definitionCalendarShape(file, wf.Spec.ForbidCalendars, wf.Spec.AllowCalendars)...)
+		} else {
+			// A value of the wrong shape (retries: many). Sync refuses the
+			// file on it; until the review of DS4 this check said nothing,
+			// so `cronomicon validate` passed a file sync would drop.
+			errs = append(errs, ValidationError{File: file, Message: fmt.Sprintf("the file does not read as a %s: %v", "Workflow", err)})
 		}
 	}
 	return errs, nil
@@ -894,31 +1121,6 @@ func safeScriptPath(p string) bool {
 	}
 	cleaned := filepath.Clean(p)
 	return cleaned != ".." && !strings.HasPrefix(cleaned, "../") && !strings.Contains(cleaned, "/../")
-}
-
-// publishableDirs are the only top-level directories POST /schedules/publish may
-// write to (PP-B3 / Q4). scripts/, inventory/, and anything outside the clone
-// are rejected.
-var publishableDirs = []string{"jobs/", "schedules/", "workflows/"}
-
-// validatePublishPath guards the operator-supplied publish target against path
-// traversal and arbitrary-file-write (PP-B3). The path must be repo-relative
-// with no '..' escape (safeScriptPath), end in .yaml/.yml, and live under an
-// allowed definition directory. Returns a non-nil error describing the violation.
-func validatePublishPath(p string) error {
-	if !safeScriptPath(p) {
-		return fmt.Errorf("filePath must be a relative path inside the repo with no '..' escape")
-	}
-	cleaned := filepath.Clean(p)
-	if !strings.HasSuffix(cleaned, ".yaml") && !strings.HasSuffix(cleaned, ".yml") {
-		return fmt.Errorf("filePath must end in .yaml or .yml")
-	}
-	for _, d := range publishableDirs {
-		if strings.HasPrefix(cleaned, d) {
-			return nil
-		}
-	}
-	return fmt.Errorf("filePath must be under one of: jobs/, schedules/, workflows/")
 }
 
 // ContentHash returns the Decision-8 content hash of a script body: a
@@ -1047,11 +1249,15 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 	// been read (a job's reaction may name a workflow read after it).
 	//
 	//   - A reaction's upstream (spec.reactions[].onName), as sync checks it
-	//     (badReactions): a definition of this repository, of the kind named; one
-	//     that names none is an ERROR, and sync does not write the definition. One
-	//     whose onSource is `cronomicon` names a definition built in the app, which
-	//     a checkout cannot see, and is not checked. A definition that reacts to
-	//     itself is an error, as at sync.
+	//     (badReactions): one that says onSource: git names a definition of this
+	//     repository, of the kind named, and one that names none is an ERROR, as
+	//     sync does not write the definition. One that states no source (2.6.1
+	//     HO4, question 287) is the agency's definition of the name, whichever
+	//     owns it, so one the checkout does not hold is a WARNING (sync refuses it
+	//     only when the agency builds none in the app). One whose onSource is
+	//     `cronomicon` names a definition built in the app, which a checkout
+	//     cannot see, and is not checked. A definition that reacts to itself is an
+	//     error, as at sync.
 	//   - A workflow's step: its job (collectStepRefs) and its sub-workflow
 	//     (collectWorkflowRefs). Sync does not check these; the engine resolves
 	//     them when the workflow runs, and a step whose source is not given falls
@@ -1063,6 +1269,10 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 	type pendingRef struct {
 		file, field, kind, name string
 		step, sourceGiven       bool
+		sourceApp               bool // a step's jobSource: cronomicon (question 275)
+		// omitted: a reaction that states no onSource (2.6.1 HO4, question
+		// 287): the agency's definition of the name, whichever owns it.
+		omitted bool
 	}
 	var pending []pendingRef
 	pendReactions := func(file, ownerKind, ownerName string, rs []ReactionEntry) {
@@ -1073,10 +1283,12 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			}
 			field := "spec.reactions[" + e.Name + "].onName"
 			if e.OnKind == ownerKind && e.OnName == ownerName {
+				// A name is one definition per agency, so with no source stated
+				// it is this one too.
 				errs = append(errs, ValidationError{File: file, Field: field, Message: "a definition cannot react to itself"})
 				continue
 			}
-			pending = append(pending, pendingRef{file: file, field: field, kind: e.OnKind, name: e.OnName})
+			pending = append(pending, pendingRef{file: file, field: field, kind: e.OnKind, name: e.OnName, omitted: !e.OnSourceStated()})
 		}
 	}
 	pendSteps := func(file string, raw []any) {
@@ -1089,11 +1301,17 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			return
 		}
 		for _, ref := range workflow.CollectStepRefs(steps) {
-			if ref.Source == "cronomicon" {
+			if ref.Source != "" && ref.Source != "git" && ref.Source != "cronomicon" {
+				// A jobSource that names no source answers nothing (question
+				// 276): the step fails when the workflow runs (sync warns of it
+				// too, through workflow.ValidateSteps).
+				warnings = append(warnings, ValidationError{File: file, Field: "spec.steps",
+					Message: fmt.Sprintf("step job %q: jobSource %q names no source (want git or cronomicon, or none): "+
+						"the step fails when the workflow runs", ref.Name, ref.Source)})
 				continue
 			}
 			pending = append(pending, pendingRef{file: file, field: "spec.steps", kind: "job", name: ref.Name,
-				step: true, sourceGiven: ref.Source == "git"})
+				step: true, sourceGiven: ref.Source == "git", sourceApp: ref.Source == "cronomicon"})
 		}
 		for _, ref := range workflow.CollectWorkflowRefs(steps) {
 			pending = append(pending, pendingRef{file: file, field: "spec.steps", kind: "workflow", name: ref.Name, step: true})
@@ -1107,10 +1325,34 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			} else {
 				_, ok = seenJobNames[p.name]
 			}
+			if p.sourceApp {
+				// jobSource: cronomicon is a statement that must hold (question
+				// 276): only a job built in the app answers. An agency holds a
+				// name once across both sources (2.6.0, DS-3), so beside this
+				// repository's job of the name no job built in the app can be.
+				if ok {
+					warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
+						Message: fmt.Sprintf("step job %q says jobSource: cronomicon, but this repository holds a job of that name, "+
+							"and an agency holds a name once: no job answers the step, which fails when the workflow runs", p.name)})
+				} else {
+					warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
+						Message: fmt.Sprintf("step job %q is not a job of this repository: it runs the agency's job of that name "+
+							"built in the app (managed in the app, not here), and fails if there is none", p.name)})
+				}
+				continue
+			}
 			if ok {
 				continue
 			}
 			switch {
+			case !p.step && p.omitted:
+				// 2.6.1 HO4 (question 287): it states no source, so sync takes
+				// the agency's definition of the name built in the app when the
+				// repository holds none, and refuses the file only when there is
+				// none at all, which needs the database this check has not.
+				warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
+					Message: fmt.Sprintf("reaction to %s %q: it is not a %s of this repository, so it watches the agency's %s of that "+
+						"name built in the app (managed in the app, not here), and the file is refused if there is none", p.kind, p.name, p.kind, p.kind)})
 			case !p.step:
 				unresolved(p.file, p.field, fmt.Sprintf("no such %s %q (source git)", p.kind, p.name))
 			case p.sourceGiven:
@@ -1118,19 +1360,25 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 					Message: fmt.Sprintf("step job %q is not a job of this repository: the step fails when the workflow runs", p.name)})
 			default:
 				warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
-					Message: fmt.Sprintf("step %s %q is not a %s of this repository: when the workflow runs it is looked for "+
-						"among the %ss built in the app, and the step fails if there is none", p.kind, p.name, p.kind, p.kind)})
+					Message: fmt.Sprintf("step %s %q is not a %s of this repository: it runs the agency's %s of that name "+
+						"built in the app (managed in the app, not here), and fails if there is none", p.kind, p.name, p.kind, p.kind)})
 			}
 		}
 	}
 
-	// resolveScheduleRefs validates each scheduleRef of an owner against the
-	// collected schedule set (dangling = hard error), marking each referenced.
+	// resolveScheduleRefs checks each scheduleRef of an owner against the
+	// collected schedule set, marking each referenced. One the checkout does
+	// not hold is a WARNING since 2.6.1 (HO-15, question 296): sync resolves it
+	// to the agency's schedule of that name built in the app, and refuses the
+	// file only when there is none, which needs the database this check does
+	// not have (a step's job is judged the same way, above).
 	resolveScheduleRefs := func(path string, refs []string) {
 		for _, ref := range refs {
 			referencedSchedules[ref] = true
 			if !scheduleNames[ref] {
-				unresolved(path, "spec.scheduleRefs", fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref))
+				warnings = append(warnings, ValidationError{File: path, Field: "spec.scheduleRefs", Message: fmt.Sprintf(
+					"scheduleRef %q is not a schedule of this repository: it is the agency's schedule of that name built in the app "+
+						"(managed in the app, not here), and the file is refused if there is none", ref)})
 			}
 		}
 	}
@@ -1175,6 +1423,18 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 				}
 			}
 			jobScopes = append(jobScopes, [2]string{path, strings.TrimSpace(j.Spec.Scope)})
+			// 2.6.0 DS-8: a job's env and its step defaults. Malformed is an
+			// error here, so CI catches it before merge; sync warns and stores
+			// none. A step's spelling of a key is a warning: it is not read.
+			_, _, _, ds8Errs := j.StepDefaults()
+			for _, e := range ds8Errs {
+				e.File = path
+				errs = append(errs, e)
+			}
+			for _, w := range j.JobKeyMistakes() {
+				w.File = path
+				warnings = append(warnings, w)
+			}
 			// 2.5.6 VP-1: a malformed Ansible Vault password is an error here, so
 			// CI catches it before merge; sync only warns and stores no names
 			// (validateYAMLBytes would drop the whole job).
@@ -1240,6 +1500,14 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 					Message: fmt.Sprintf("step %q sets jobUid, which is ignored in git-sourced workflows — "+
 						"a step names its job, which is looked for in the workflow's own repository, "+
 						"and a stored identity would not survive replay into another installation", step)})
+			}
+			// 2.6.0 DS-8: a step's key no reader knows is stored and does
+			// nothing (a job's spelling, backoff_seconds, on a step; a typo).
+			// A warning: ignore-unknown is this parser's standing posture.
+			for _, at := range workflow.UnknownStepKeys(wf.Spec.Steps) {
+				warnings = append(warnings, ValidationError{File: path, Field: "spec." + at,
+					Message: fmt.Sprintf("%s is not a key of a workflow step and is not read (a step's keys: %s)",
+						at[strings.LastIndex(at, ".")+1:], strings.Join(workflow.StepKeys(), ", "))})
 			}
 			resolveScheduleRefs(path, wf.Spec.ScheduleRefs)
 			pendReactions(path, "workflow", wf.Metadata.Name, wf.Spec.Reactions)

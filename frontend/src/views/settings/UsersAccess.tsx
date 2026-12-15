@@ -30,14 +30,13 @@ const useRoles = (bump?: number) => {
   return { roles: rows<Role>(q.data), loading: q.loading, error: q.error };
 };
 
-// The seven permissions, in wire order, with the labels the editor renders. Kept
+// The seven permissions (eight until 2.6.0 removed Publish), in wire order, with the labels the editor renders. Kept
 // beside the type so adding one to the contract surfaces here as a missing entry
 // rather than silently disappearing from the UI.
 const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = [
   { key: "triggerJobs", label: "Trigger jobs", hint: "Run jobs and workflows, within the scopes this role is granted." },
   { key: "killJobs", label: "Kill jobs", hint: "Stop, pause and resume runs, within the scopes this role is granted." },
   { key: "manageEnvVars", label: "Manage variables & secrets", hint: "Create, edit and reveal variables and secrets." },
-  { key: "publishSchedule", label: "Publish to the repository", hint: "Publish job and schedule definitions to their agency's repository." },
   { key: "configureApp", label: "Configure application", hint: "Settings, integrations, scopes, runners and SSH configuration." },
   { key: "manageRoles", label: "Manage roles & access", hint: "This screen: roles and access grants." },
   // AF-2. The hint states BOTH halves of the rule: it is agency-bound, and
@@ -51,16 +50,25 @@ const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: stri
       "Author jobs, workflows, reusable schedules and calendars within the agencies this role is granted, " +
       "and restore their deleted definitions from the Recycle Bin.",
   },
+  // 2.5.9 FO-2, FO-10. The permission that sets a freeze is the one that
+  // walks through it.
+  {
+    key: "manageFreezes",
+    label: "Manage freezes",
+    hint:
+      "Set, schedule and lift freezes (an agency's freeze calendars; on every agency, the installation freeze and the " +
+      "catalogue's), and start one run during a freeze, with a reason, recorded and announced.",
+  },
 ];
 
 const EMPTY_PERMS: RolePermissions = {
   triggerJobs: false,
   killJobs: false,
   manageEnvVars: false,
-  publishSchedule: false,
   configureApp: false,
   manageRoles: false,
   compose: false,
+  manageFreezes: false,
 };
 
 // Default column widths (px) for table-layout:fixed before the user drags
@@ -781,7 +789,7 @@ function RolesCard() {
   );
 }
 
-// RoleEditor — name, description, rank, and the six permission checkboxes.
+// RoleEditor — name, description, rank, and the permission checkboxes.
 function RoleEditor({ role, isNew, busy, onCancel, onSave }: {
   role: Role; isNew: boolean; busy: boolean; onCancel: () => void; onSave: (r: Role) => void;
 }) {

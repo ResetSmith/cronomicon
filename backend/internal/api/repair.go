@@ -21,13 +21,13 @@ import (
 // An object is not moved between agencies: a scope is cloned (R6), a
 // definition is assigned (IN-12), a credential or a host record is made again
 // in the agency that needs it. What changes an existing object's agency — a
-// scope's, a secret's, a variable's, a key's, a host record's or a bastion's
+// scope's, a secret's, a variable's, a key's or a host record's
 // owner or membership, a runner's serve list or owner — is a global
 // administrator's REPAIR of a placement that was a mistake or of an object in
 // no agency, and says so: `repair: true` and a reason, which is written to the
 // audit log. A write that changes no agency is not a repair, and is held to
 // the rules it always was. Until I4 an administrator of both agencies could
-// move a secret, a variable, a key, a host record or a bastion (the two-sided
+// move a secret, a variable, a key or a host record (the two-sided
 // rule, RF-1b and LR-7); a scope was already a global administrator's
 // (bee2b35), and a runner was handed on by MA-12.
 

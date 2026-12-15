@@ -158,8 +158,8 @@ func TestON1_ACreateNamingAGroupIsRefusedWholeOrMadeWhole(t *testing.T) {
 	h, pool := gateServerSeeded(t, nil, func(exec func(string, ...any)) {
 		exec(`INSERT INTO roles (name, description, builtin, rank,
 		                         trigger_jobs, kill_jobs, manage_env_vars,
-		                         publish_schedule, configure_app, manage_roles, compose)
-		      VALUES ('configurer','configureApp and nothing else.',0,2, 0,0,0, 0,1,0, 0)`)
+		                         configure_app, manage_roles, compose)
+		      VALUES ('configurer','configureApp and nothing else.',0,2, 0,0,0, 1,0, 0)`)
 		exec(`INSERT INTO access_grants (id, ad_group, role, agency_id, all_scopes, created_at)
 		      VALUES ('g:all-configurers', 'all-configurers', 'configurer', NULL, 1, '2026-01-01T00:00:00Z')`)
 		exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES ('gitAllowedHosts', '["git.example.com"]', 't', 't')`)

@@ -365,8 +365,8 @@ export function AgencyFormModal({
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   // An agency connects its repository now or later (2.5.1, SG-40): given
-  // here, it is tested — it answers, and its token may push — before anything
-  // is written; left out, the agency's administrator connects it in
+  // here, it is tested (it answers; a token that can read is enough since
+  // 2.6.0) before anything is written; left out, the agency's administrator connects it in
   // Settings → Repositories.
   const [withRepo, setWithRepo] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
@@ -383,7 +383,7 @@ export function AgencyFormModal({
       return;
     }
     if (!isEdit && withRepo && (!repoUrl.trim() || !pat)) {
-      setFormError("Give the repository's URL and a token that can push, or close the repository section to connect it later.");
+      setFormError("Give the repository's URL and a token that can read it, or close the repository section to connect it later.");
       return;
     }
     setBusy(true);
@@ -427,7 +427,7 @@ export function AgencyFormModal({
     else
       onSaved(
         `Agency created: ${name.trim()}. It has no repository yet: its administrator connects one in Settings → Repositories. ` +
-          `Until then it cannot be given a job or published to.${also}`,
+          `Until then it has no files to sync; what is built in the app works without one.${also}`,
       );
   };
   const groupWhy = globalOnly(rolesAdmin, "Only a global administrator (a role on every agency) can name who administers an agency.");
@@ -510,15 +510,15 @@ export function AgencyFormModal({
         {!isEdit && !withRepo && (
           <div style={{ fontSize: c.fontSm, color: c.textSec }}>
             Its administrator can connect it later, with the agency's own token, in Settings → Repositories. Until then the
-            agency cannot be given a job or published to.
+            agency has no files to sync; what is built in the app works without one.
           </div>
         )}
         {!isEdit && withRepo && (
           <>
             <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-              Its repository: where its definitions live, and where its publishes are committed. The host must be on the
-              allowed hosts (Settings → Repositories), and the token must be able to push — on GitLab, Maintainer access,
-              since the default branch is protected.
+              Its repository: where its scripts live, and the definitions it keeps as files. The host must be on the
+              allowed hosts (Settings → Repositories). Read access is enough for the token: Cronomicon reads the
+              repository and never pushes to it.
             </div>
             <div>
               <label style={labelStyle()}>Repository URL *</label>

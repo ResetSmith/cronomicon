@@ -17,9 +17,8 @@ import (
 //
 // The switch to certificates is refused while the installation has them off
 // (SC-18), while the scope's agency has no active issuer, when the scope lists
-// no hosts (every host being ready would hold with nothing tested), when a
-// host names a bastion (bastions go in 2.6.0, and a hop is offered what the
-// target is offered, SC-22), and when a runner bound to the scope holds no
+// no hosts (every host being ready would hold with nothing tested), and when a
+// runner bound to the scope holds no
 // grant for it (its runs would wait for ever). That every host is READY is
 // SC5's (the readiness table). Switching back to "key" is allowed at any time.
 // A certificate scope stays in its agency, and is not renamed while runs wait
@@ -57,13 +56,57 @@ func ScopeSetupRunBusy(ctx context.Context, q rowQuerier, scopeName, owner strin
 	return busy == 1, nil
 }
 
-// ErrBastionHostNeedsKey names the scope's hosts behind a bastion: 422
-// bastion_host_needs_key (SC-22).
-type ErrBastionHostNeedsKey struct{ Hosts []string }
+// ActiveSetupRun is the setup run holding a scope's one setup slot (queued
+// or running), as its panel shows it with a Stop (2.5.9 FOa).
+type ActiveSetupRun struct {
+	TraceID      string `json:"traceId"`
+	Action       string `json:"action"`
+	Status       string `json:"status"`
+	TriggeredBy  string `json:"triggeredBy,omitempty"`
+	CreatedAt    string `json:"createdAt,omitempty"`
+	StartedAt    string `json:"startedAt,omitempty"`
+	RunnerName   string `json:"runnerName,omitempty"`
+	QueuedReason string `json:"queuedReason,omitempty"`
+}
 
-func (e *ErrBastionHostNeedsKey) Error() string {
-	return fmt.Sprintf("hosts %s are reached through a bastion, which is never offered a certificate (bastions are removed in 2.6.0): "+
-		"move them to a scope that logs in with keys, or place an agent inside their network", strings.Join(e.Hosts, ", "))
+// setupRunOfScopeSQL: the setup run aliased r is of the scope (?1 its id, ?2
+// its name, ?3 its owner): by the id it recorded (2.5.9 FOa, the review of
+// 2.5.8, item 12), else, for a run that recorded none, by name and owner as
+// ScopeSetupRunBusy reads it.
+const setupRunOfScopeSQL = `r.setup_action IS NOT NULL
+	   AND (CASE WHEN json_valid(r.override_json) THEN COALESCE(json_extract(r.override_json, '$.setup.scopeId'), '') ELSE '' END = ?1
+	        OR (r.scope = ?2 AND r.owner_agency = ?3))`
+
+// ScopeActiveSetupRun is the scope's waiting or running setup run, nil for none.
+func ScopeActiveSetupRun(ctx context.Context, q rowQuerier, scopeID, scopeName, owner string) (*ActiveSetupRun, error) {
+	var a ActiveSetupRun
+	err := q.QueryRowContext(ctx, `
+		SELECT r.id, r.setup_action, r.status, COALESCE(r.triggered_by, ''), COALESCE(r.created_at, ''), COALESCE(r.started_at, ''),
+		       COALESCE(r.runner_name, ''), COALESCE(r.queued_reason, '')
+		  FROM runs r
+		 WHERE r.status IN ('queued', 'running') AND `+setupRunOfScopeSQL+`
+		 ORDER BY r.created_at, r.id LIMIT 1`, scopeID, scopeName, owner).
+		Scan(&a.TraceID, &a.Action, &a.Status, &a.TriggeredBy, &a.CreatedAt, &a.StartedAt, &a.RunnerName, &a.QueuedReason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// SetupRunOfScope reports whether run traceID is a setup run of the scope
+// (whatever its status), with its status and started_at.
+func SetupRunOfScope(ctx context.Context, q rowQuerier, traceID, scopeID, scopeName, owner string) (ok bool, a ActiveSetupRun, err error) {
+	err = q.QueryRowContext(ctx, `
+		SELECT r.id, r.setup_action, r.status, COALESCE(r.started_at, ''), COALESCE(r.runner_name, '')
+		  FROM runs r WHERE r.id = ?4 AND `+setupRunOfScopeSQL, scopeID, scopeName, owner, traceID).
+		Scan(&a.TraceID, &a.Action, &a.Status, &a.StartedAt, &a.RunnerName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, a, nil
+	}
+	return err == nil, a, err
 }
 
 // ErrBoundRunnerWithoutGrant names the scope's bound runners that hold no
@@ -186,19 +229,6 @@ func certificateSwitchAllowed(ctx context.Context, database *sql.DB, scopeID, na
 	}
 	if len(hosts) == 0 {
 		return ErrScopeListsNoHosts
-	}
-	var behind []string
-	for _, h := range hosts {
-		t, err := execspec.HostByName(ctx, database, owner, name, h)
-		if err != nil {
-			return err
-		}
-		if t != nil && strings.TrimSpace(t.Via) != "" {
-			behind = append(behind, h)
-		}
-	}
-	if len(behind) > 0 {
-		return &ErrBastionHostNeedsKey{Hosts: behind}
 	}
 	// SC-19: every host ready for the active CA, as its latest certificate
 	// connection test showed.

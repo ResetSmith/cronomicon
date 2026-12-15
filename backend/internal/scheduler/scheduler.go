@@ -1089,6 +1089,12 @@ type EnqueueParams struct {
 	// originate as a parked scheduled fire, which is true of every immediate
 	// path. Only promoteOne sets it.
 	ScheduledFor string `json:",omitempty"`
+	// FreezeOverride (2.5.9 FO-6) is the record of a person's start through a
+	// freeze (the JSON of FreezeOverride), written to runs.freeze_override by
+	// the one run writer at insert. It rides a parked row's params_json (Queue
+	// policy, FO-5), and promotion rewrites it from what the gate overrode then
+	// (never a stale one). "" for every other run.
+	FreezeOverride string `json:",omitempty"`
 	// Priority reorders the runner claim: higher goes first, ties break oldest-
 	// first (QP). Per-TRIGGER only (PF-Q11) — there is deliberately no job-spec
 	// default, because a standing priority is how one job starves another

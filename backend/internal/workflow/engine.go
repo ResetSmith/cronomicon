@@ -42,15 +42,20 @@ import (
 
 // Step is one element in a workflow's steps array.
 type Step struct {
-	Type   string `json:"type"` // job | parallel | branch | sequence | workflow
-	Name   string `json:"name,omitempty"`
-	Label  string `json:"label,omitempty"`
-	Source string `json:"jobSource,omitempty"` // A11 per-step override (git|cronomicon); empty ⇒ workflow source then fallback
+	Type  string `json:"type"` // job | parallel | branch | sequence | workflow
+	Name  string `json:"name,omitempty"`
+	Label string `json:"label,omitempty"`
+	// Source is the step's jobSource, git|cronomicon: a statement that must hold
+	// (2.6.0, question 276): only a job of that source answers the step; empty
+	// ⇒ either. One exception, kept from before 2.6.0 (collectStepRefs): two
+	// name-only steps of one graph that name the same job are one reference,
+	// the last one's jobSource winning for both.
+	Source string `json:"jobSource,omitempty"`
 	// JobUID pins the step to ONE job by its permanent identity (R2F-2). Since
 	// R2-5 a name may belong to two departments' jobs, and a name-only step whose
 	// name is ambiguous REFUSES at run time — correct, but it makes a legal
 	// catalog state unbuildable. Setting this resolves the step in one indexed
-	// lookup, with no A11 source-precedence walk: an explicit identity needs no
+	// lookup, with no search by name: an explicit identity needs no
 	// fallback, and a dangling one refuses rather than falling back to a
 	// same-named job (the RX purge-recreate semantics — a new identity is a new
 	// job on purpose).
@@ -58,9 +63,13 @@ type Step struct {
 	// Name and JobUID travel TOGETHER: the name stays the human-readable identity
 	// everywhere (History, the results map, {fromStep}, YAML round-trips) and the
 	// uid is what resolves. Compose refuses a pair that disagrees, or the display
-	// would lie about what runs. Empty is the norm: every graph authored before
-	// this band, and every git-synced graph, is name-only forever (names are the
-	// law in git — see the yaml validator's warning).
+	// would lie about what runs. Every git-synced graph is name-only forever
+	// (names are the law in git — see the yaml validator's warning). A graph
+	// built in the app carries it on every step that names one job of its
+	// agency: the editors write it, a save fills it in for a step sent by name,
+	// and the first start of 2.6.0 did for the graphs stored before (DS3a,
+	// DS-10; pin.go). A step still by name there is one whose name found no
+	// job to pin to.
 	JobUID    string              `json:"jobUid,omitempty"`
 	Inputs    map[string]InputRef `json:"inputs,omitempty"` // A12: env KEY ← an upstream step's captured output
 	Jobs      []Step              `json:"jobs,omitempty"`   // present when type=parallel: the concurrent arms (leaf jobs or sequences, PS-1)
@@ -300,8 +309,8 @@ func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, 
 		e.log.Error("workflow: emit workflow-start", "err", err)
 	}
 
-	// Look up job definitions for run_type/scope/source via the A11 precedence
-	// (step.Source > workflow source > fallback).
+	// Look up job definitions for run_type/scope/source (resolveJobDef: the
+	// pinned uid, else the name in the workflow's agency).
 	jobDefs, err := e.lookupJobDefs(ctx, p.Steps, wfSource, e.Home(ctx, p.WorkflowID))
 	if err != nil {
 		return nil, fmt.Errorf("look up job defs: %w", err)
@@ -626,8 +635,8 @@ func (e *Engine) runJob(
 	// inherits the parent workflow run's env snapshot so sshexec injection applies
 	// uniformly to scheduled-workflow steps.
 	// Every run is written for the runner executor (LR-42); where a step runs is
-	// decided at claim time. The job source qualifies the concurrency key (A11
-	// precedence; v20 Phase 4).
+	// decided at claim time. The source of the job the step resolved to
+	// qualifies the concurrency key (v20 Phase 4).
 	jobSrc := jd.source
 	if jobSrc == "" {
 		jobSrc = "git"
@@ -1192,7 +1201,7 @@ func (e *Engine) finishWorkflow(
 type jobDef struct {
 	runType string
 	scope   string
-	source  string // git | cronomicon — resolved via the A11 step-source precedence
+	source  string // git | cronomicon — the source of the job the step resolved to
 	// targetHost is the definition's single-host pin (TG-2). Empty ⇒ scope fan-out.
 	// Carried here because this engine builds its own child-run INSERT rather than
 	// going through scheduler.EnqueueParams, so a field the params struct delivers
@@ -1227,8 +1236,8 @@ type jobDef struct {
 }
 
 // StepRef is one distinct job reference in a step graph: the name the step
-// displays, the A11 source override it declares, and — since R2F-2 — the
-// identity it pins, when it pins one.
+// displays, the jobSource it declares, and — since R2F-2 — the identity it
+// pins, when it pins one.
 type StepRef struct {
 	Name   string
 	Source string
@@ -1385,6 +1394,17 @@ func (e *Engine) stepOutsideWorkflowAgency(ctx context.Context, workflowID int64
 // agency's job the moment that agency builds one. (Until §0a, IN-8, Global's
 // repository's workflows took any agency's.)
 func (e *Engine) agencyOfHome(ctx context.Context, home string) string {
+	return agencyOfHomeOn(ctx, e.db, home)
+}
+
+// rowQuerier is the database, or a transaction with a save not yet committed
+// in it: what a step's job is looked up on (resolveJobDefOn).
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// agencyOfHomeOn is agencyOfHome on q.
+func agencyOfHomeOn(ctx context.Context, q rowQuerier, home string) string {
 	if home == "" {
 		return ""
 	}
@@ -1392,7 +1412,7 @@ func (e *Engine) agencyOfHome(ctx context.Context, home string) string {
 		return a
 	}
 	var agency string
-	if err := e.db.QueryRowContext(ctx, `SELECT agency_id FROM git_repos WHERE id = ?`, home).Scan(&agency); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT agency_id FROM git_repos WHERE id = ?`, home).Scan(&agency); err != nil {
 		// A home that cannot be read confines to nobody: nothing in-app is found.
 		return "\x00no-agency"
 	}
@@ -1405,11 +1425,11 @@ func (e *Engine) agencyOfHome(ctx context.Context, home string) string {
 // in Global found none of them (2.5.0 C11, found with defect 79).
 var jobOfAgencySQL = ` AND ` + agencyid.JobOwnerSQL("jobs") + ` = ?`
 
-// lookupJobDefs resolves each step's referenced job def. A step pinning a uid
-// (R2F-2) resolves by identity alone; otherwise the A11 step-source precedence
-// applies (v20 Phase 4): an explicit step.Source wins; otherwise the parent
-// workflow's source; otherwise the other source if the job exists there. A ref
-// absent from the returned map is unresolved (runJob warns). home: see Home.
+// lookupJobDefs resolves each step's referenced job def (resolveJobDef): a
+// step pinning a uid (R2F-2) by identity alone; otherwise by its name in the
+// workflow's agency, both sources at once (2.6.0 DS-4), a jobSource narrowing
+// it to that source. A ref absent from the returned map is unresolved (runJob
+// warns). home: see Home.
 func (e *Engine) lookupJobDefs(ctx context.Context, steps []Step, wfSource, home string) (map[string]jobDef, error) {
 	if wfSource == "" {
 		wfSource = "git"
@@ -1569,8 +1589,25 @@ func collectWorkflowRefs(steps []Step) []WorkflowRef {
 }
 
 // resolveJobDef finds a step's job def: by identity when the step pins one
-// (R2F-2), otherwise at the effective source per the A11 precedence.
+// (R2F-2); otherwise, for a workflow with a home, its agency's one job of the
+// name in either source (2.6.0 DS-4); with no home, in
+// SourceOrderAcrossAgencies.
 func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home string) (string, jobDef, bool) {
+	return resolveJobDefOn(ctx, e.db, ref, wfSource, home)
+}
+
+// The reasons a job that is found may not run (FX-A1). The recycle bin's is
+// read by the pin of 2.6.0 DS3a (pinTarget): a job there is not pinned.
+const (
+	reasonJobBinned   = "Refused: the referenced job is in the recycle bin"
+	reasonJobDisabled = "Refused: the referenced job is disabled"
+)
+
+// resolveJobDefOn is resolveJobDef on q: the database for a run, or the
+// transaction of a save that pins the step to what a run would find (2.6.0
+// DS3a, PinJobSteps). One lookup for both, so a pin can never name another job
+// than the one the engine ran by the name.
+func resolveJobDefOn(ctx context.Context, q rowQuerier, ref StepRef, wfSource, home string) (string, jobDef, bool) {
 	name := ref.Name
 	// scan runs the def query with an arbitrary WHERE and returns the row's own
 	// source, so the identity arm reports where the job actually lives rather
@@ -1582,7 +1619,7 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 		var ck sql.NullString
 		var disabled, binned int
 		var uid, agency string
-		err := e.db.QueryRowContext(ctx,
+		err := q.QueryRowContext(ctx,
 			`SELECT run_type, COALESCE(scope,''), COALESCE(target_host,''), COALESCE(timeout_seconds,0), concurrency_key,
 			        COALESCE(retries,0), COALESCE(backoff_seconds,0), COALESCE(continue_on_error,0),
 			        COALESCE(ssh_user,''), COALESCE(ssh_credential,''),
@@ -1599,17 +1636,17 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 			su, scr = "", ""
 		}
 		jd := jobDef{runType: rt, scope: sc, targetHost: th, sshUser: su, sshCred: scr, timeout: to, uid: uid, agency: agency, concurrencyKey: ck.String, retries: retries, backoffSeconds: backoff, continueOnError: continueOnErr}
-		// FX-A1 — the row EXISTS, so A11 precedence has already chosen this source;
-		// whether it may RUN is a separate question, answered here.
+		// FX-A1 — the row EXISTS, so the lookup has already chosen it; whether it
+		// may RUN is a separate question, answered here.
 		//
 		// This distinction is the whole fix. Filtering `enabled = 1 AND deleted_at
-		// IS NULL` in the WHERE instead turns the precedence loop from "the first
-		// source where the name exists" into "the first source where it is
-		// runnable" — so binning a job would not refuse it, it would silently
-		// substitute the SAME-NAMED job at the other source: a different script, run
-		// type, scope and agency snapshot, reported as success. A11 (see
-		// lookupJobDefs) resolves on existence, and the barred row still holds its
-		// name here, so the search must stop at it.
+		// IS NULL` in the WHERE instead turns "the job that holds the name" into
+		// "a job of the name that is runnable" — so binning a job would not refuse
+		// it, it would silently substitute a SAME-NAMED job found elsewhere (before
+		// 2.6.0 the other source; across agencies still another agency's): a
+		// different script, run type, scope and agency snapshot, reported as
+		// success. The lookup resolves on existence, and the barred row still holds
+		// its name (question 274), so the search must stop at it.
 		//
 		// Every other field is carried through even for a barred job: the terminal
 		// child run stays honest, JobScopes still authorizes against the real scope,
@@ -1617,9 +1654,9 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 		// operator marked best-effort must not become workflow-fatal by being binned.
 		switch {
 		case binned == 1:
-			jd.unavailable = "Refused: the referenced job is in the recycle bin"
+			jd.unavailable = reasonJobBinned
 		case disabled == 1:
-			jd.unavailable = "Refused: the referenced job is disabled"
+			jd.unavailable = reasonJobDisabled
 		}
 		return rowSrc, jd, true
 	}
@@ -1636,47 +1673,54 @@ func (e *Engine) resolveJobDef(ctx context.Context, ref StepRef, wfSource, home 
 		}
 		// Dangling. Report at the step's own effective source so the terminal
 		// child run still carries a legal source value.
-		return StepSourceOrder(ref.Source, wfSource)[0], jobDef{runType: "bash",
+		return SourceOrderAcrossAgencies(ref.Source, wfSource)[0], jobDef{runType: "bash",
 			unavailable: "Refused: the job this step points to no longer exists"}, true
 	}
 
-	for _, src := range StepSourceOrder(ref.Source, wfSource) {
-		// GR-16 — a Git name, for a workflow whose home is known: its own
-		// repository's job (and, until §0a, then Global's). A repository holds
-		// a name once, so there is nothing ambiguous to refuse; and a job of
-		// that name in ANOTHER repository is not found at all, however many
-		// there are. (The existence rule of FX-A1 holds: a binned or disabled
-		// job of the home repository is the one found.)
-		if src == "git" && home != "" {
-			cond, arg := homeRepoSQL(home)
-			if _, jd, ok := scan(`name = ? AND source = 'git' AND `+cond, name, arg); ok {
-				return src, jd, true
-			}
-			continue
+	// 2.6.0 DS-4: a workflow with a home looks in its agency's two places, the
+	// home's repository and the jobs built in the app by its agency, with no
+	// order between them. A name is one definition per agency across both
+	// (DS-3, held by the start guard and every writer), so there is no second
+	// one for an order to choose against; two that are found are refused, as
+	// two jobs built in the app by one agency always were (R2-5; a repository
+	// holds a name once, 1320). A step's jobSource is a statement
+	// that must hold (question 276): it narrows the lookup to that source, and
+	// a job of the other source does not answer it. (The existence rule of
+	// FX-A1 holds: a binned or disabled job is found, and refuses the step.)
+	if home != "" {
+		cond, arg := homeRepoSQL(home)
+		where := `name = ? AND source IN ('git', 'cronomicon')
+		          AND ((source = 'git' AND ` + cond + `) OR (source = 'cronomicon'` + jobOfAgencySQL + `))`
+		args := []any{name, arg, agencyOfHomeOn(ctx, q, home)}
+		if ref.Source != "" {
+			where += ` AND source = ?`
+			args = append(args, ref.Source)
 		}
-		// And among the jobs built in the app, for a workflow of an AGENCY's
-		// repository: that agency's, and no other's (see agencyOfHome).
-		if agency := e.agencyOfHome(ctx, home); src == "cronomicon" && agency != "" {
-			var nMatches int
-			_ = e.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM jobs WHERE name = ? AND source = 'cronomicon'`+jobOfAgencySQL, name, agency).Scan(&nMatches)
-			if nMatches > 1 {
-				return src, jobDef{runType: "bash", source: src,
-					unavailable: "Refused: this name matches more than one job; qualify the step by identity"}, true
-			}
-			if _, jd, ok := scan(`name = ? AND source = 'cronomicon'`+jobOfAgencySQL, name, agency); ok {
-				return src, jd, true
-			}
-			continue
-		}
-		// R2-5 — a name may match two jobs within one source pool now. COUNT
-		// first: an ambiguous reference REFUSES (fail closed, RA-17) rather than
-		// running whichever row SQLite returns — a step that silently picks a
-		// department's job is the substitution hazard the FX-A1 comment above
-		// describes, made worse. R2F-2 gives the operator the way out: re-pick
-		// the job in the editor and the step carries its identity instead.
 		var nMatches int
-		_ = e.db.QueryRowContext(ctx,
+		var src sql.NullString
+		_ = q.QueryRowContext(ctx, `SELECT COUNT(*), MIN(source) FROM jobs WHERE `+where, args...).Scan(&nMatches, &src)
+		switch {
+		case nMatches > 1:
+			return src.String, jobDef{runType: "bash", source: src.String,
+				unavailable: "Refused: this name matches more than one job; qualify the step by identity"}, true
+		case nMatches == 1:
+			if rowSrc, jd, ok := scan(where, args...); ok {
+				return rowSrc, jd, true
+			}
+		}
+		return "", jobDef{}, false
+	}
+	// With no home there is no agency, and a name may be held by two agencies'
+	// jobs, one in each source: the order stays here, as a choice between
+	// agencies (DS-4 deletes the order within one agency, and pinning by
+	// identity is still how a step says which agency's job it means). R2-5 —
+	// a name two jobs of one source hold REFUSES (fail closed, RA-17) rather
+	// than running whichever row SQLite returns; R2F-2 gives the operator the
+	// way out: re-pick the job in the editor and the step carries its
+	// identity instead.
+	for _, src := range SourceOrderAcrossAgencies(ref.Source, wfSource) {
+		var nMatches int
+		_ = q.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM jobs WHERE name = ? AND source = ?`, name, src).Scan(&nMatches)
 		if nMatches > 1 {
 			return src, jobDef{runType: "bash", source: src,
@@ -2009,6 +2053,7 @@ func validateStepSeq(steps []Step, upstream map[string]bool, errs *[]ValidationE
 			}
 			validateInputs(step, upstream, errs)
 			validateRetry(step, errs)
+			validateJobSource(step, errs)
 			if step.Name != "" {
 				upstream[step.Name] = true
 			}
@@ -2054,6 +2099,7 @@ func validateStepSeq(steps []Step, upstream map[string]bool, errs *[]ValidationE
 					}
 					validateInputs(pj, upstream, errs)
 					validateRetry(pj, errs)
+					validateJobSource(pj, errs)
 					if pj.Name != "" {
 						produced[pj.Name] = true
 					}
@@ -2171,6 +2217,19 @@ func validateInputs(step Step, upstream map[string]bool, errs *[]ValidationError
 }
 
 // validateRetry rejects negative per-step retry config (WB-R1).
+// validateJobSource refuses a jobSource that names no source (2.6.0, the
+// review of DS3, finding 4). A jobSource is a statement that must hold
+// (question 276): only a job of that source answers the step, so a value that
+// is neither source can never be answered, and before 2.6.0 the composer and
+// the engine read such a value differently. Empty is "either".
+func validateJobSource(step Step, errs *[]ValidationError) {
+	switch step.Source {
+	case "", "git", "cronomicon":
+	default:
+		addStepErr(errs, step, "jobSource", "jobSource "+strconv.Quote(step.Source)+" names no source (want git or cronomicon, or none)")
+	}
+}
+
 func validateRetry(step Step, errs *[]ValidationError) {
 	if step.Retries != nil && *step.Retries < 0 {
 		addStepErr(errs, step, "retries", "retries must be ≥ 0")
@@ -2437,19 +2496,21 @@ const MaxWorkflowDepth = 3
 // DepthExceeded reports whether a child at this depth would breach the ceiling.
 func DepthExceeded(childDepth int) bool { return childDepth > MaxWorkflowDepth }
 
-// StepSourceOrder returns the A11 source precedence for resolving a step's job:
-// an explicit per-step override alone, otherwise the workflow's own source
-// first and the other pool second.
+// SourceOrderAcrossAgencies is the order in which a step's name is looked for
+// where no agency is known (a workflow with no home; the composer's look
+// among every agency's jobs): an explicit per-step jobSource alone, otherwise
+// the workflow's own source first and the other second.
 //
-// Exported and shared (R2-3) because AUTHORIZATION MUST ASK THE SAME QUESTION
-// EXECUTION WILL ANSWER. The compose-time scope checks used to resolve a step
-// with `ORDER BY source LIMIT 1` — alphabetical, so 'cronomicon' always won —
-// while the engine resolves by this precedence. For a git-source workflow the
-// two disagree, and the disagreement is a live authorization gap rather than a
-// cosmetic one: the actor is checked against one job's scope and a different,
-// same-named job is the one that runs. Same-name-across-sources is already
-// legal today, so this is a bug now, not only after per-agency naming.
-func StepSourceOrder(override, wfSource string) []string {
+// Within ONE agency there is no order since 2.6.0 (DS-4): a name is one
+// definition per agency across both sources (DS-3), and a workflow with a
+// home looks in its agency's two places at once (resolveJobDef,
+// loadChildWorkflow). Across agencies a name may still be held twice, one
+// agency's job built in the app and another's file, and where nothing says
+// which agency is meant this order is what chooses, as it did before 2.6.0;
+// changing it would change what such a step runs (DS-5). It was A11's step
+// precedence, and the compose-time checks share it so that AUTHORIZATION ASKS
+// THE SAME QUESTION EXECUTION WILL ANSWER (R2-3).
+func SourceOrderAcrossAgencies(override, wfSource string) []string {
 	if override != "" {
 		return []string{override}
 	}

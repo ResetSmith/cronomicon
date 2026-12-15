@@ -62,7 +62,6 @@ vi.mock("../api/client", async (importOriginal) => {
       configureApp: false,
       configureAppGlobal: syncOn,
       manageEnvVars: false,
-      publishSchedule: false,
     })),
   };
 });

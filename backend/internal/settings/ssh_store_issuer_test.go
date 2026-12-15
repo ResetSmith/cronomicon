@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -128,6 +129,11 @@ func TestSC2_TestSigningSaysWhichLimitRefused(t *testing.T) {
 		"default critical options added":     {func(r *fakessh.Role) { r.DefaultCriticalOpts = map[string]string{"force-command": "/bin/true"} }, "default_critical_options"},
 		"a start too far back":               {func(r *fakessh.Role) { r.NotBeforeDuration = 10 * time.Minute }, "not_before_duration"},
 		"the store's clock ahead":            {func(r *fakessh.Role) { r.ClockAhead = 5 * time.Minute }, "clock is ahead"},
+		// 6 minutes behind was told only to shorten not_before_duration (the RHEL 8 VM, 2026-12-14).
+		"the store's clock behind": {func(r *fakessh.Role) { r.ClockAhead = -6 * time.Minute }, "the store's clock is behind Cronomicon's"},
+		// Within the 30-second margin, so the end is as asked, but past the
+		// role's not_before_duration: the start is still to come (2026-12-14).
+		"ahead of a short not_before_duration": {func(r *fakessh.Role) { r.ClockAhead = 20 * time.Second; r.NotBeforeDuration = 0 }, "the certificate starts in the future"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newStoreFix(t)
@@ -160,7 +166,9 @@ func TestSC2_TestSigningJudgesTheCA(t *testing.T) {
 	small, _ := rsa.GenerateKey(rand.Reader, 2048)
 	f.store.SetMount("ssh-small", &fakessh.Mount{CA: sshSignerOf(t, small), Roles: map[string]fakessh.Role{"cronomicon": fakessh.GoodRole("deploy")}})
 	res = f.test(t, storeIn(sshca.SlotActive, "ssh-small"))
-	if res.OK || !strings.Contains(strings.Join(res.Findings, "\n"), "3072 or more") {
+	// The advice names every CA Cronomicon signs with, P-384 and P-521 too
+	// (found on the dev stack's Vault, 2026-12-13, where it named P-256 only).
+	if res.OK || !strings.Contains(strings.Join(res.Findings, "\n"), "ec with key_bits 256, 384 or 521, or rsa with key_bits 3072 or more") {
 		t.Errorf("RSA 2048: %+v", res)
 	}
 
@@ -693,5 +701,67 @@ func TestSC7_TestSigningAsksWithASourceAddress(t *testing.T) {
 	// The recipe's role passes.
 	if res := f.test(t, storeIn(sshca.SlotActive, "ssh-a")); !res.OK {
 		t.Errorf("a good role: %+v", res.Findings)
+	}
+}
+
+// A store whose clock is out of step makes a run fail with the clock named,
+// in the run's error and in the notice agency_ssh_issuer_failing, as Test
+// signing names it. Real runs through OpenBao and Vault on the RHEL 8 VM
+// (2026-12-15) said only "a certificate wider than was asked".
+func TestARunThroughAStoreOutOfTimeNamesTheClock(t *testing.T) {
+	for name, c := range map[string]struct {
+		mut    func(*fakessh.Role)
+		window error
+		want   string
+	}{
+		"ahead, the end later than asked": {func(r *fakessh.Role) { r.ClockAhead = 5 * time.Minute }, sshca.ErrEndsAfterAsked,
+			"the store's clock is ahead of Cronomicon's. Correct the clocks"},
+		"ahead of a short not_before_duration": {func(r *fakessh.Role) { r.ClockAhead = 20 * time.Second; r.NotBeforeDuration = 0 }, sshca.ErrStartsLater,
+			"the certificate starts in the future: the store's clock is ahead of Cronomicon's"},
+		"behind": {func(r *fakessh.Role) { r.ClockAhead = -6 * time.Minute }, sshca.ErrStartsTooEarly,
+			"or the store's clock is behind Cronomicon's"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStoreFix(t)
+			if _, _, err := SaveStoreSSHIssuer(f.ctx, f.pool, f.cfg, "ag-a", storeIn(sshca.SlotActive, "ssh-a"), "alice"); err != nil {
+				t.Fatal(err)
+			}
+			f.role("ssh-a", c.mut)
+			_, _, err := IssueSSHCertificate(f.ctx, f.pool, f.cfg, "ag-a", sshca.SlotActive, sshRequest(t), runFor)
+			if !errors.Is(err, sshca.ErrIssued) || !errors.Is(err, c.window) {
+				t.Fatalf("issue: %v, want ErrIssued and %v", err, c.window)
+			}
+			if !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "(the certificate as signed: it is") ||
+				strings.Contains(err.Error(), "wider than was asked") {
+				t.Errorf("the run's words: %q, want the clock (%q) and the certificate's own words, not \"wider than was asked\"", err, c.want)
+			}
+			if err := CheckSSHIssuers(f.ctx, f.pool); err != nil {
+				t.Fatal(err)
+			}
+			var detail string
+			if err := f.pool.QueryRowContext(f.ctx, `SELECT detail FROM notices WHERE kind = ? AND agency_id = ? AND resolved_at IS NULL`,
+				KindAgencySSHIssuerFailing, "ag-a").Scan(&detail); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(detail, c.want) || strings.Contains(detail, "..") {
+				t.Errorf("the notice: %q, want the clock (%q)", detail, c.want)
+			}
+		})
+	}
+}
+
+// Only a store's certificate is put down to its clock: the built-in issuer
+// signs on Cronomicon's own clock, and any other error is left as it was.
+func TestOnlyAStoresWindowIsPutDownToItsClock(t *testing.T) {
+	window := fmt.Errorf("%w: %w", sshca.ErrIssued, sshca.ErrEndsAfterAsked)
+	if got := withStoreClockAdvice(sshca.KindBuiltin, window); got != window {
+		t.Errorf("the built-in issuer: %v", got)
+	}
+	other := fmt.Errorf("%w: it certifies another public key", sshca.ErrIssued)
+	if got := withStoreClockAdvice(sshca.KindHashicorp, other); got != other {
+		t.Errorf("another refusal: %v", got)
+	}
+	if got := withStoreClockAdvice(sshca.KindHashicorp, window); !errors.Is(got, sshca.ErrEndsAfterAsked) || !strings.Contains(got.Error(), "clock") {
+		t.Errorf("a store's window: %v", got)
 	}
 }

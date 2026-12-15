@@ -169,6 +169,20 @@ import (
 // is within its noise of RK2's. Both stay below the 1,320,000 of a claim
 // before RK2.
 //
+// FO-13 RE-MEASUREMENT (2.5.9: the freeze at the claim). Each claim reads the
+// freezes in force (the app's zone, the installation freeze, the freeze
+// calendars holding today: three keyed reads) and binds them into
+// execspec.FreezeRuleSQL, whose json_each lists are virtual tables
+// (TestTheClaimStatementSeeksEveryTable). No freeze in force, -benchtime 3s,
+// three runs each, the same session:
+//
+//	  BenchmarkClaimStatement, with the freeze read             ~1,128,000 ns/op
+//	  the same, the read stubbed to "none" (the rule still bound) ~1,034,000 ns/op
+//
+// About 0.1 ms, or 9%, per claim, the reads. Not cached: a cache's lifetime is
+// a window in which a freeze that came into force is not yet seen, which is
+// FO-13's gap reopened.
+//
 //	go test ./internal/runner/ -run '^$' -bench BenchmarkClaimPredicate -benchtime 300x
 //	go test ./internal/runner/ -run '^$' -bench 'BenchmarkClaimStatement$' -benchtime 300x
 

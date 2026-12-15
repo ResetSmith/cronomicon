@@ -373,11 +373,11 @@ func TestPerRunReferencesAreDepartmental(t *testing.T) {
 	// Alice: manageEnvVars on FINANCE, triggerJobs on PRODUCTION. Neither grant
 	// gives her manageEnvVars where she is about to run.
 	exec(`INSERT INTO roles (name,description,builtin,rank,trigger_jobs,kill_jobs,
-	                         manage_env_vars,publish_schedule,configure_app,manage_roles)
-	      VALUES ('env-only','RF-4 fixture',0,2,0,0,1,0,0,0)`)
+	                         manage_env_vars,configure_app,manage_roles)
+	      VALUES ('env-only','RF-4 fixture',0,2,0,0,1,0,0)`)
 	exec(`INSERT INTO roles (name,description,builtin,rank,trigger_jobs,kill_jobs,
-	                         manage_env_vars,publish_schedule,configure_app,manage_roles)
-	      VALUES ('run-only','RF-4 fixture',0,2,1,0,0,0,0,0)`)
+	                         manage_env_vars,configure_app,manage_roles)
+	      VALUES ('run-only','RF-4 fixture',0,2,1,0,0,0,0)`)
 	exec(`INSERT INTO access_grants (id,ad_group,role,agency_id,all_scopes,created_at)
 	      VALUES ('g-e','alice','env-only','ag-fin',0,'2026-01-01T00:00:00Z')`)
 	exec(`INSERT INTO access_grants (id,ad_group,role,agency_id,all_scopes,created_at)
@@ -483,8 +483,8 @@ func TestUnmemberedReferenceIsAttachable(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO roles (name,description,builtin,rank,trigger_jobs,kill_jobs,
-	                         manage_env_vars,publish_schedule,configure_app,manage_roles)
-	      VALUES ('dept-op','RF-4 fixture',0,2,1,0,1,0,0,0)`)
+	                         manage_env_vars,configure_app,manage_roles)
+	      VALUES ('dept-op','RF-4 fixture',0,2,1,0,1,0,0)`)
 	exec(`UPDATE access_grants SET role='dept-op' WHERE ad_group='sec-operators'`)
 	if err := auth.RefreshRoles(context.Background(), pool); err != nil {
 		t.Fatalf("RefreshRoles: %v", err)

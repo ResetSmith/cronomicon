@@ -65,13 +65,13 @@ func storeKey(t *testing.T, pool *sql.DB, name, pemBody string) {
 // insertHost writes a host record. hostKey, when given (authorized-key form),
 // is APPROVED for the local runner under the record's address — where a host's
 // key lives since 2.3.0; it used to be a column on the record.
-func insertHost(t *testing.T, pool *sql.DB, id, addr string, port int, user, keyName, hostKey, via string) {
+func insertHost(t *testing.T, pool *sql.DB, id, addr string, port int, user, keyName, hostKey string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := pool.Exec(`
-		INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_key_env_var, via, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, "host-"+id, addr, port, user, keyName, nullable(via), now); err != nil {
+		INSERT INTO ssh_hosts(id, hostname, address, port, username, auth_key_env_var, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		id, "host-"+id, addr, port, user, keyName, now); err != nil {
 		t.Fatal(err)
 	}
 	trustHostKeyLine(t, pool, addr, port, hostKey)
@@ -114,13 +114,6 @@ func trustHostKeyLine(t *testing.T, pool *sql.DB, addr string, port int, authori
 	trustHostKey(t, pool, addr, port, key)
 }
 
-func nullable(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func TestProbeHost_Verified(t *testing.T) {
 	svc, pool := probeFixture(t)
 	client, clientPEM := newKey(t)
@@ -129,7 +122,7 @@ func TestProbeHost_Verified(t *testing.T) {
 
 	storeKey(t, pool, "GOOD_KEY", clientPEM)
 	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY",
-		string(ssh.MarshalAuthorizedKey(hostKey)), "")
+		string(ssh.MarshalAuthorizedKey(hostKey)))
 
 	res, err := svc.ProbeHost(context.Background(), "h1")
 	if err != nil {
@@ -164,7 +157,7 @@ func TestProbeHost_UnknownKeyIsReportedNotCaptured(t *testing.T) {
 	host, port, _ := net.SplitHostPort(addr)
 
 	storeKey(t, pool, "GOOD_KEY", clientPEM)
-	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY", "", "")
+	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY", "")
 
 	res, err := svc.ProbeHost(context.Background(), "h1")
 	if err != nil || res.Status != StatusUnverified {
@@ -187,7 +180,7 @@ func TestProbeHost_CredError_WrongKey(t *testing.T) {
 
 	storeKey(t, pool, "WRONG_KEY", wrongPEM)
 	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "WRONG_KEY",
-		string(ssh.MarshalAuthorizedKey(hostKey)), "")
+		string(ssh.MarshalAuthorizedKey(hostKey)))
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusCredError {
@@ -198,7 +191,7 @@ func TestProbeHost_CredError_WrongKey(t *testing.T) {
 func TestProbeHost_CredError_MissingKey(t *testing.T) {
 	svc, pool := probeFixture(t)
 	// auth_key_env_var points to a key that isn't stored anywhere.
-	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "NOPE", "", "")
+	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "NOPE", "")
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusCredError {
@@ -209,7 +202,7 @@ func TestProbeHost_CredError_MissingKey(t *testing.T) {
 func TestProbeHost_CredError_GarbageKey(t *testing.T) {
 	svc, pool := probeFixture(t)
 	storeKey(t, pool, "BAD_PEM", "-----BEGIN OPENSSH PRIVATE KEY-----\nnot a key\n-----END OPENSSH PRIVATE KEY-----")
-	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "BAD_PEM", "", "")
+	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "BAD_PEM", "")
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusCredError {
@@ -227,7 +220,7 @@ func TestProbeHost_CredError_EncryptedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeKey(t, pool, "ENC_KEY", string(pem.EncodeToMemory(blk)))
-	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "ENC_KEY", "", "")
+	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "ENC_KEY", "")
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusCredError {
@@ -251,7 +244,7 @@ func TestProbeHost_ConnError_Refused(t *testing.T) {
 	host, port, _ := net.SplitHostPort(addr)
 
 	storeKey(t, pool, "GOOD_KEY", clientPEM)
-	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY", "", "")
+	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY", "")
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusConnError {
@@ -269,24 +262,7 @@ func TestProbeHost_ConnError_HostKeyMismatch(t *testing.T) {
 	otherSigner, _ := newKey(t)
 	storeKey(t, pool, "GOOD_KEY", clientPEM)
 	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY",
-		string(ssh.MarshalAuthorizedKey(otherSigner.PublicKey())), "")
-
-	res, _ := svc.ProbeHost(context.Background(), "h1")
-	if res.Status != StatusConnError {
-		t.Fatalf("status = %q (%s), want conn_error", res.Status, res.Message)
-	}
-}
-
-func TestProbeHost_ConnError_DeadBastion(t *testing.T) {
-	svc, pool := probeFixture(t)
-	client, clientPEM := newKey(t)
-	addr, hostKey := testSSHServer(t, client.PublicKey(), "x")
-	host, port, _ := net.SplitHostPort(addr)
-
-	storeKey(t, pool, "GOOD_KEY", clientPEM)
-	// via names a bastion that doesn't exist ⇒ resolution fails before the host hop.
-	insertHost(t, pool, "h1", host, atoiPort(port), "tester", "GOOD_KEY",
-		string(ssh.MarshalAuthorizedKey(hostKey)), "ghost-bastion")
+		string(ssh.MarshalAuthorizedKey(otherSigner.PublicKey())))
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusConnError {
@@ -305,7 +281,7 @@ func TestProbeHost_Keyless_UnknownKeyIsReportedNotCaptured(t *testing.T) {
 	addr, _ := testSSHServer(t, client.PublicKey(), "x")
 	host, port, _ := net.SplitHostPort(addr)
 
-	insertHost(t, pool, "h1", host, atoiPort(port), "", "", "", "")
+	insertHost(t, pool, "h1", host, atoiPort(port), "", "", "")
 
 	res, err := svc.ProbeHost(context.Background(), "h1")
 	if err != nil {
@@ -328,7 +304,7 @@ func TestProbeHost_Reachable_PinnedMatch(t *testing.T) {
 	host, port, _ := net.SplitHostPort(addr)
 
 	insertHost(t, pool, "h1", host, atoiPort(port), "", "",
-		string(ssh.MarshalAuthorizedKey(hostKey)), "")
+		string(ssh.MarshalAuthorizedKey(hostKey)))
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusReachable {
@@ -346,7 +322,7 @@ func TestProbeHost_Reachable_PinnedMismatch(t *testing.T) {
 
 	otherSigner, _ := newKey(t)
 	insertHost(t, pool, "h1", host, atoiPort(port), "", "",
-		string(ssh.MarshalAuthorizedKey(otherSigner.PublicKey())), "")
+		string(ssh.MarshalAuthorizedKey(otherSigner.PublicKey())))
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusConnError {
@@ -364,62 +340,11 @@ func TestProbeHost_Reachable_ConnRefused(t *testing.T) {
 	ln.Close()
 	host, port, _ := net.SplitHostPort(addr)
 
-	insertHost(t, pool, "h1", host, atoiPort(port), "", "", "", "")
+	insertHost(t, pool, "h1", host, atoiPort(port), "", "", "")
 
 	res, _ := svc.ProbeHost(context.Background(), "h1")
 	if res.Status != StatusConnError {
 		t.Fatalf("status = %q (%s), want conn_error", res.Status, res.Message)
-	}
-}
-
-func TestProbeHost_Reachable_KeylessBastionHop(t *testing.T) {
-	// A keyless target behind a KEYLESS bastion cannot be probed: the hop must
-	// authenticate and there is no target signer to fall back to. cred_error
-	// naming the bastion, before any network I/O.
-	svc, pool := probeFixture(t)
-	insertBastion(t, svc, "b1", "jump", "")
-	insertHost(t, pool, "h1", "127.0.0.1", 22, "", "", "", "jump")
-
-	res, _ := svc.ProbeHost(context.Background(), "h1")
-	if res.Status != StatusCredError {
-		t.Fatalf("status = %q (%s), want cred_error", res.Status, res.Message)
-	}
-	if !strings.Contains(res.Message, "jump") {
-		t.Errorf("message = %q, want it to name the keyless bastion", res.Message)
-	}
-}
-
-func TestProbeBastion_Keyless(t *testing.T) {
-	// A keyless bastion gets the same tier: unverified until its key is
-	// approved for the local runner, reachable once it is.
-	svc, pool := probeFixture(t)
-	client, _ := newKey(t)
-	addr, hostKey := testSSHServer(t, client.PublicKey(), "x")
-	host, port, _ := net.SplitHostPort(addr)
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := pool.Exec(`
-		INSERT INTO bastions(id, hostname, name, address, port, username, created_at)
-		VALUES('b1', ?, 'jump', ?, ?, 'jump', ?)`,
-		host, host, atoiPort(port), now); err != nil {
-		t.Fatal(err)
-	}
-
-	res, err := svc.ProbeBastion(context.Background(), "b1")
-	if err != nil {
-		t.Fatalf("ProbeBastion err: %v", err)
-	}
-	if res.Status != StatusUnverified {
-		t.Fatalf("status with no approved key = %q (%s), want unverified", res.Status, res.Message)
-	}
-	if n := ledgerRows(t, pool); n != 0 {
-		t.Errorf("the test wrote %d ledger row(s): it must not capture the bastion's key", n)
-	}
-
-	trustHostKey(t, pool, host, atoiPort(port), hostKey)
-	res, err = svc.ProbeBastion(context.Background(), "b1")
-	if err != nil || res.Status != StatusReachable {
-		t.Fatalf("status with the key approved = %q (%s) err=%v, want reachable", res.Status, res.Message, err)
 	}
 }
 
@@ -432,7 +357,7 @@ func TestProbeHost_NotFound(t *testing.T) {
 
 func TestProbeHost_InFlight(t *testing.T) {
 	svc, pool := probeFixture(t)
-	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "NOPE", "", "")
+	insertHost(t, pool, "h1", "127.0.0.1", 22, "tester", "NOPE", "")
 	// Hold the per-target lock, then a probe for the same id must report in-flight.
 	release, ok := svc.probeAcquire("host:h1")
 	if !ok {
@@ -441,64 +366,6 @@ func TestProbeHost_InFlight(t *testing.T) {
 	defer release()
 	if _, err := svc.ProbeHost(context.Background(), "h1"); err != ErrProbeInFlight {
 		t.Fatalf("err = %v, want ErrProbeInFlight", err)
-	}
-}
-
-func TestProbeBastion_Verified_UsesOwnKey(t *testing.T) {
-	// Regression for the TC.2 signer subtlety: the bastion probe must auth with
-	// the bastion's OWN key/user, not a host's.
-	svc, pool := probeFixture(t)
-	client, clientPEM := newKey(t)
-	addr, hostKey := testSSHServer(t, client.PublicKey(), "x")
-	host, port, _ := net.SplitHostPort(addr)
-	trustHostKey(t, pool, host, atoiPort(port), hostKey)
-
-	storeKey(t, pool, "BASTION_KEY", clientPEM)
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := pool.Exec(`
-		INSERT INTO bastions(id, hostname, name, address, port, username, auth_key_env_var, created_at)
-		VALUES('b1', ?, 'jump', ?, ?, 'tester', 'BASTION_KEY', ?)`,
-		host, host, atoiPort(port), now); err != nil {
-		t.Fatal(err)
-	}
-
-	res, err := svc.ProbeBastion(context.Background(), "b1")
-	if err != nil {
-		t.Fatalf("ProbeBastion err: %v", err)
-	}
-	if res.Status != StatusVerified {
-		t.Fatalf("status = %q (%s), want verified", res.Status, res.Message)
-	}
-}
-
-func TestProbeBastion_CredError(t *testing.T) {
-	svc, pool := probeFixture(t)
-	serverClient, _ := newKey(t)
-	_, wrongPEM := newKey(t)
-	addr, hostKey := testSSHServer(t, serverClient.PublicKey(), "x")
-	host, port, _ := net.SplitHostPort(addr)
-	// The bastion's host key is approved: what is wrong here is the credential.
-	trustHostKey(t, pool, host, atoiPort(port), hostKey)
-
-	storeKey(t, pool, "BASTION_KEY", wrongPEM)
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := pool.Exec(`
-		INSERT INTO bastions(id, hostname, name, address, port, username, auth_key_env_var, created_at)
-		VALUES('b1', ?, 'jump', ?, ?, 'tester', 'BASTION_KEY', ?)`,
-		host, host, atoiPort(port), now); err != nil {
-		t.Fatal(err)
-	}
-
-	res, _ := svc.ProbeBastion(context.Background(), "b1")
-	if res.Status != StatusCredError {
-		t.Fatalf("status = %q (%s), want cred_error", res.Status, res.Message)
-	}
-}
-
-func TestProbeBastion_NotFound(t *testing.T) {
-	svc, _ := probeFixture(t)
-	if _, err := svc.ProbeBastion(context.Background(), "nope"); err != ErrProbeNotFound {
-		t.Fatalf("err = %v, want ErrProbeNotFound", err)
 	}
 }
 

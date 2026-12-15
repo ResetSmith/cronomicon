@@ -69,7 +69,7 @@ func TestAlertEnumsAreHonoured(t *testing.T) {
 		// an alert the dispatcher honours but the spec forbids is the second
 		// half of the VF-15 defect.
 		"trigger": {"success", "failure", "warning", "killed", "skipped", "any", "always", "completion", "completed",
-			"sla-breach", "missed-run"},
+			"sla-breach", "missed-run", "freeze-overridden"},
 		"channels": {"email", "smtp", "apprise", "push"},
 	}
 	for field, values := range honoured {

@@ -42,12 +42,13 @@ func TestTheLocalRunnerRecordsTheKeysARunConnectsWith(t *testing.T) {
 	if n := count("host_auth"); n != 1 {
 		t.Fatalf("host key recorded %d time(s), want 1", n)
 	}
-	// By NAME (a host record's auth_key_env_var), through the checked path.
-	if _, err := loadSigner(withKeyVia(run, "bastion_auth"), svc.db, svc.cfg, svc.sec, "", "CRONOMICON_KEY_finkey", fin); err != nil {
-		t.Fatalf("bastion load by name: %v", err)
+	// By NAME (a host record's auth_key_env_var), through the checked path:
+	// the same key, so still one use.
+	if _, err := loadSigner(run, svc.db, svc.cfg, svc.sec, "", "CRONOMICON_KEY_finkey", fin); err != nil {
+		t.Fatalf("load by name: %v", err)
 	}
-	if n := count("bastion_auth"); n != 1 {
-		t.Fatalf("bastion key recorded %d time(s), want 1", n)
+	if n := count("host_auth"); n != 1 {
+		t.Fatalf("host key recorded %d time(s) once loaded by name too, want 1", n)
 	}
 	var owner, name, job string
 	if err := svc.db.QueryRow(`SELECT owner_agency, ref_name, job_uid FROM secret_uses WHERE trace_id='run-k' AND via='host_auth'`).Scan(&owner, &name, &job); err != nil {

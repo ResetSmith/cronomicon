@@ -3,7 +3,9 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { api, csrfHeader, fetchCapabilities } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
-import { WorkflowAssignDialog } from "./AssignDialog";
+import { DownloadFilesButton } from "../components/DownloadFiles";
+import { ManagedInGit } from "../components/ManagedInGit";
+import { MovePanel } from "../components/MoveMark";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -239,9 +241,6 @@ export function Workflows() {
   const [composeAdmin, setComposeAdmin] = useState(false);
   const composeAgency = useAgencyOptional()?.agency;
   const [canRun, setCanRun] = useState(false);
-  // 2.5.0 C7.3 (IN-12): a global administrator gives a Git workflow to an agency.
-  const [globalAdmin, setGlobalAdmin] = useState(false);
-  const [assignFor, setAssignFor] = useState<Workflow | null>(null);
   // GC (v2.2.2) — revision history is listed and restored only for a compose
   // ADMINISTRATOR (see the same note in Jobs.tsx); a departmental composer keeps
   // the row's History button, disabled with the reason.
@@ -250,7 +249,6 @@ export function Workflows() {
       setCanCompose(!!caps.compose);
       setComposeAdmin(!!caps.composeAdmin);
       setCanRun(!!caps.triggerJobs);
-      setGlobalAdmin(!!caps.configureAppGlobal);
     });
   }, []);
   // 2.5.0 C11, defect 88: what is created and edited here is the agency in
@@ -464,7 +462,7 @@ export function Workflows() {
       setDelBlock(null);
       const msg =
         response.status === 409
-          ? "Only cronomicon-source workflows can be deleted in-app."
+          ? "Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository."
           : (err as { message?: string } | undefined)?.message ?? `Delete failed (${response.status}).`;
       setActionError(`Delete failed for ${wf.name}: ${msg}`);
       return;
@@ -713,10 +711,12 @@ export function Workflows() {
                       {w.disabled ? "Resume" : "Pause"}
                     </Btn>
                   )}
-                  {/* 2.5.0 C7.3 — a Git workflow given to another agency with
-                      what it runs; the same action takes an update. */}
-                  {globalAdmin && w.source === "git" && (
-                    <Btn small onClick={() => setAssignFor(w)}>Give to an agency…</Btn>
+                  {/* 2.6.0 (question 278) — a workflow's files with what it runs,
+                      to hand to another agency. A read: anyone who sees the row.
+                      It replaced "Give to an agency…". Since 2.6.1 (HO-7) a
+                      workflow built in the app has them too. */}
+                  {w.id != null && (
+                    <DownloadFilesButton kind="workflow" id={w.id} name={w.name ?? "workflow"} />
                   )}
                   {/* Delete was previously editor-only; it is now also a row action
                       here, behind the same confirm and the same cronomicon-only gate
@@ -749,6 +749,15 @@ export function Workflows() {
                     onSave={(next) => inlineAnnotation.save(w, next)}
                     error={inlineAnnotation.errors[String(w.id)]}
                   />
+
+                  {/* 2.6.0 DS5 — a Git-owned workflow says where it is changed,
+                      which is why the strip above offers no Edit (DS-2). */}
+                  {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
+                  {/* 2.6.1 HO5 — handed over to its repository, or kept in
+                      the app when its file is removed, staying itself. */}
+                  {w.uid && w.id != null && (
+                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} source={w.source} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
+                  )}
 
                   <Section title={`Steps (${(w.steps ?? []).length})`}>
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;
@@ -806,7 +815,7 @@ export function Workflows() {
                     <WorkflowRunsTable
                       compact
                       refresh={refresh}
-                      filterWorkflow={{ id: w.id, name: w.name, source: w.source }}
+                      filterWorkflow={{ id: w.id, name: w.name, source: w.source, uid: w.uid || undefined }}
                       storageKey="workflow-detail-runs"
                     />
                   </Section>
@@ -930,13 +939,6 @@ export function Workflows() {
         </Modal>
       )}
 
-      {assignFor && (
-        <WorkflowAssignDialog
-          wf={assignFor as components["schemas"]["Workflow"]}
-          workflows={items as components["schemas"]["Workflow"][]}
-          onClose={() => setAssignFor(null)}
-        />
-      )}
       {historyFor && (
         <RevisionHistory
           kind="workflow"
