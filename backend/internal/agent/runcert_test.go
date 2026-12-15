@@ -681,7 +681,7 @@ func TestTheFirstAsk(t *testing.T) {
 		t.Errorf("down: %q after %d", certReason(err), len(down.asks()))
 	}
 	hostCert := func(ctx context.Context, pub ssh.PublicKey) (*signedCertificate, error) {
-		c := &ssh.Certificate{Key: pub, CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity}
+		c := &ssh.Certificate{Key: pub, CertType: ssh.HostCert, ValidPrincipals: []string{"web01"}, ValidBefore: ssh.CertTimeInfinity}
 		if err := c.SignCert(rand.Reader, ca); err != nil {
 			return nil, err
 		}

@@ -28,6 +28,11 @@ import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInpu
 import { buildRunSummary, type SummaryAccent, type SummaryRow } from "./jobs/runSummary";
 import { fmtDuration, fmtInAppZone } from "../utils/datetime";
 import { RunCalendarNote } from "./scheduling/RunCalendarNote";
+import { FreezeNote } from "./freezes/FreezeNote";
+import { freezesWords, type FreezeInForceView } from "./freezes/freezeWords";
+
+/** What a run action answered: a refusal may carry the freezes in force (2.5.9 FO-4). */
+type RunActResult = { ok: boolean; code?: string; message?: string; freezes?: FreezeInForceView[]; overridable?: boolean };
 import { TodayForbiddenNote } from "./scheduling/TodayForbiddenNote";
 import { calendarRollup } from "./scheduling/calendars";
 import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactions";
@@ -438,11 +443,13 @@ export function Jobs() {
       ansibleExtraVars?: Record<string, string>;
       // AR — "When to run": defer the run to an ISO instant (empty = now).
       runAt?: string;
+      // 2.5.9 FO-4 — start it now through the freezes in force, with why.
+      freezeOverride?: { reason: string };
     },
     // RX-4 — what a stop MEANT. Only read for verb "kill"; undefined sends no
     // body, which the server records as the unclassified `killed`.
     killOutcome?: KillOutcome,
-  ): Promise<{ ok: boolean; code?: string; message?: string }> {
+  ): Promise<RunActResult> {
     if (job.id == null) return { ok: false };
     setBusyId(job.id);
     setActionError(null);
@@ -468,6 +475,7 @@ export function Jobs() {
       ansibleBecomeUser?: string;
       ansibleExtraVars?: Record<string, string>;
       runAt?: string;
+      freezeOverride?: { reason: string };
     } = {};
     if (runOpts?.scope) runBody.scope = runOpts.scope;
     if (runOpts?.env && Object.keys(runOpts.env).length > 0) runBody.env = runOpts.env;
@@ -490,6 +498,7 @@ export function Jobs() {
     if (runOpts?.ansibleExtraVars && Object.keys(runOpts.ansibleExtraVars).length > 0)
       runBody.ansibleExtraVars = runOpts.ansibleExtraVars;
     if (runOpts?.runAt) runBody.runAt = runOpts.runAt;
+    if (runOpts?.freezeOverride) runBody.freezeOverride = runOpts.freezeOverride;
     const opts =
       verb === "run"
         ? { params: { path, header: csrfHeader }, body: runBody }
@@ -506,9 +515,11 @@ export function Jobs() {
             : await api.POST("/jobs/{jobId}/kill", opts as never);
     setBusyId(null);
     if (err) {
-      const e = err as { code?: string; message?: string };
+      const e = err as { code?: string; message?: string; freezes?: FreezeInForceView[]; overridable?: boolean };
       setActionError(`${verb} failed for ${job.name}: ${e?.message ?? "request failed"}`);
-      return { ok: false, code: e?.code, message: e?.message };
+      // 2.5.9 FO-4: a freeze's refusal carries the freezes in force and
+      // whether the caller may walk through them (top level, beside code).
+      return { ok: false, code: e?.code, message: e?.message, freezes: e?.freezes, overridable: e?.overridable };
     }
     const msg: Record<typeof verb, string> = {
       run: `Run queued: ${job.name}`,
@@ -1590,7 +1601,14 @@ export function RunDialog({
     ansibleLimit: string | undefined,
     // T2.4 — run-input audit metadata, grouped rather than added as two more
     // positional params to a signature that is already six deep.
-    audit?: { promptAnswers?: Record<string, string>; promptAcknowledged?: boolean; reviewedSections?: string[]; runAt?: string },
+    audit?: {
+      promptAnswers?: Record<string, string>;
+      promptAcknowledged?: boolean;
+      reviewedSections?: string[];
+      runAt?: string;
+      // 2.5.9 FO-4: start it now through the freezes in force.
+      freezeOverride?: { reason: string };
+    },
     // V2-11 — per-run stored-reference ADDITIONS (kind + bare name), additive over
     // the job's declared bindings. Trailing so the audit param keeps its position.
     references?: { kind: "secret" | "var" | "key"; name: string }[],
@@ -1609,7 +1627,7 @@ export function RunDialog({
       ansibleBecomeUser?: string;
       ansibleExtraVars?: Record<string, string>;
     },
-  ) => Promise<{ ok: boolean; code?: string; message?: string }>;
+  ) => Promise<RunActResult>;
   onDone: () => void;
 }) {
   const [scope, setScope] = useState<string>(job.scope ?? "");
@@ -1723,6 +1741,20 @@ export function RunDialog({
     [job.id],
   );
   const jobDetail = detailQ.data ?? job;
+
+  // 2.5.9 FO-9 (question 264, 271): the freezes in force when the dialog
+  // opens, from the job's answer (judged for this reader on the job's own
+  // scope); a refusal replaces them for the scope it was judged on (the review
+  // of FO2, finding 3: another scope picked after it falls back to the job's
+  // answer). The reason held for an override, or null.
+  const [refusedFreezes, setRefusedFreezes] = useState<{ scope: string; freezes: FreezeInForceView[] } | null>(null);
+  const [overrideReason, setOverrideReason] = useState<string | null>(null);
+  const refusedHere = refusedFreezes !== null && refusedFreezes.scope === effScope;
+  const freezes: FreezeInForceView[] = refusedHere
+    ? refusedFreezes.freezes
+    : ((detailQ.data as { freezes?: FreezeInForceView[] } | undefined)?.freezes ?? []);
+  // Whether `overridable` was judged on the scope this run names.
+  const freezesJudgedHere = refusedHere || (!!job.scope && effScope === job.scope);
 
   // UDV1 — declared run inputs. Pre-fill each with its default so an untouched default
   // is still submitted (UDV8). Answers fold into the per-run env overrides.
@@ -1888,6 +1920,8 @@ export function RunDialog({
         ],
         // AR — the deferral instant (absent = run now).
         runAt: runAt ?? undefined,
+        // 2.5.9 FO-4: now only (a deferred run is judged on its day).
+        freezeOverride: runAt === null && overrideReason !== null ? { reason: overrideReason } : undefined,
       },
       // V2-11 — per-run reference additions, names only (kind + bare name).
       addedRefs.length > 0 ? addedRefs.map((b) => ({ kind: b.kind as "secret" | "var" | "key", name: b.name })) : undefined,
@@ -1910,6 +1944,13 @@ export function RunDialog({
           }
         : undefined,
     );
+    if (res.freezes) {
+      // 2.5.9 FO-4: the refusal decides. Its list replaces the one the dialog
+      // showed, and a held reason is dropped: the person confirms again
+      // against what is in force now.
+      setRefusedFreezes({ scope: effScope, freezes: res.freezes });
+      setOverrideReason(null);
+    }
     if (res.ok) {
       onDone();
     } else if (res.code === "key_binding_requires_runner") {
@@ -1957,6 +1998,10 @@ export function RunDialog({
   // through the confirmation window.
   const [whenOpen, setWhenOpen] = useState(false);
   const [runAt, setRunAt] = useState<string | null>(null);
+  // 2.5.9 FO-4: an override starts a run now; a deferred run drops it.
+  useEffect(() => {
+    if (runAt !== null) setOverrideReason(null);
+  }, [runAt]);
   const [targetsVisited, setTargetsVisited] = useState(false);
   const [methodVisited, setMethodVisited] = useState(false);
   const [advancedVisited, setAdvancedVisited] = useState(false);
@@ -2176,6 +2221,9 @@ export function RunDialog({
   if (addedRefs.length > 0) {
     deviations.push({ label: "References added", detail: addedRefs.map((b) => b.name).join(", ") });
   }
+  if (overrideReason !== null && runAt === null) {
+    deviations.push({ label: "During a freeze", detail: `${freezesWords(freezes)} — ${overrideReason}` });
+  }
   if (runAt) {
     deviations.push({
       label: "Scheduled",
@@ -2250,6 +2298,7 @@ export function RunDialog({
     vaultPasswords: job.type === "ansible" ? (jobDetail.vaultPasswords ?? []) : [],
     scopeBound,
     whenPhrase,
+    freezeOverride: runAt === null && overrideReason !== null ? `${freezesWords(freezes)} — ${overrideReason}` : "",
     deferred: !!runAt,
     ansCheck,
     ansDiff,
@@ -3072,6 +3121,20 @@ export function RunDialog({
           dialog says when they would stop an automatic start today. */}
       {runAt === null && <TodayForbiddenNote today={jobDetail.calendarToday} allow={jobDetail.allowCalendars} />}
 
+      {/* 2.5.9 FO-9 — the freezes in force now, never folded away; the
+          override when the reader may make it. A deferred run is judged on
+          its day (the Timing note below speaks for it). */}
+      {runAt === null && (
+        <FreezeNote
+          freezes={freezes}
+          offerOverride={freezes.length > 0 && (freezesJudgedHere ? freezes.every((f) => f.overridable) : true)}
+          neutral={!freezesJudgedHere}
+          overrideReason={overrideReason}
+          onOverride={setOverrideReason}
+          onDropOverride={() => setOverrideReason(null)}
+        />
+      )}
+
       {/* AR — When to run: now (default) or a deferred instant. A deferred run
           is parked as a pending run — visible on Schedules → Upcoming (with a
           Cancel) and on this job's row — and fires through the normal run path
@@ -3095,7 +3158,12 @@ export function RunDialog({
             {/* CAL-14/CAL-15 — the same note answers both: whether the chosen
                 instant (or now) is a day this job's schedules would have fired
                 on. A warning, never a block — manual runs are not calendar-gated. */}
-            <RunCalendarNote entries={jobDetail.schedules ?? []} at={runAt} agency={jobDetail.ownerAgency || undefined} />
+            <RunCalendarNote
+              entries={jobDetail.schedules ?? []}
+              at={runAt}
+              agency={jobDetail.ownerAgency || undefined}
+              freezeSaidElsewhere={runAt === null && detailQ.data != null}
+            />
             {runAt !== null && (
               <div style={{ marginLeft: 24, display: "flex", flexDirection: "column", gap: 4 }}>
                 <input

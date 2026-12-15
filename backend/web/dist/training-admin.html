@@ -3440,7 +3440,7 @@
         applies to must come from the same grant.</strong> Cronomicon never combines the verb from one
     grant with the territory of another.</p>
 
-<h3>The seven permissions</h3>
+<h3>The eight permissions</h3>
 
 <ol class="tr-legend">
     <li><strong>Trigger jobs</strong> — start a run.</li>
@@ -3448,16 +3448,26 @@
     <li><strong>Manage variables &amp; secrets</strong> — variables, secrets and their bindings.</li>
     <li><strong>Publish to the repository</strong> — push definitions to the agency's repository.</li>
     <li><strong>Configure application</strong> — on an agency: its scopes, its repository, its host
-        records, its alerts and its agents. On every agency: the installation's settings as well.</li>
+        records, its alerts and its agents. On every agency: the installation's settings as well, except
+        the installation freeze.</li>
     <li><strong>Manage roles &amp; access</strong> — roles and grants. The one that can grant itself
         away.</li>
-    <li><strong>Create jobs &amp; workflows</strong> — author jobs and workflows in the app, within the
-        agencies the grant reaches.</li>
+    <li><strong>Create jobs &amp; workflows</strong> — author jobs and workflows in the app, and the
+        agency's ordinary calendars, within the agencies the grant reaches.</li>
+    <li><strong>Manage freezes</strong> — set, schedule and lift freezes: on an agency, its freeze
+        calendars; on every agency, also the installation freeze (Settings &rarr; Freezes) and the
+        catalogue's freeze calendars. Held with the run's own permission on the same grant, it starts one
+        run during a freeze, with a reason, recorded and announced. New in 2.5.9.</li>
 </ol>
 
-<p>Four roles come built in — <strong>admin</strong> (all seven), <strong>approver</strong> (trigger,
+<p>Four roles come built in — <strong>admin</strong> (all eight), <strong>approver</strong> (trigger,
     kill, publish), <strong>operator</strong> (trigger, kill) and <strong>viewer</strong> (none,
-    read-only) — and a global administrator can define more from the same seven.</p>
+    read-only) — and a global administrator can define more from the same eight.</p>
+
+<p>Manage freezes came in 2.5.9, and the upgrade gave it to the built-in <strong>admin</strong> role
+    only. Until then Create jobs &amp; workflows set an agency's freeze calendars and Configure application on
+    every agency set the installation freeze; any other role that relied on that has lost it until you
+    tick Manage freezes on it. <code>cronomicon preflight</code> lists those grants before the upgrade.</p>
 
 <h3>Where a grant applies</h3>
 
@@ -3865,13 +3875,23 @@
     <summary>Calendars: Administration's catalogue, and each agency's copies</summary>
     <div class="tr-body">
         <p>Calendars are app data, never files in a repository. Each agency has its own, made by its
-            calendar editors (anyone who may create jobs and workflows there). A calendar marked
-            <strong>freeze</strong> — <em>Freeze: forbid its days to every start of</em> the agency, in its
-            editor — stops every start of that agency on its days, a person's Run included, whether or not a
-            job names it; other agencies are untouched. In a YAML or JSON file the key is still <code>global</code>.</p>
+            calendar editors: anyone who may create jobs and workflows there makes an ordinary calendar, and
+            anyone holding Manage freezes there makes a freeze calendar; turning one kind into the other takes
+            both. A calendar marked <strong>freeze</strong> — <em>Freeze: forbid its days to every start of</em>
+            the agency, in its editor — stops every start of that agency on its days, a person's Run included,
+            whether or not a job names it, and the runs of the agency still waiting for a runner, which are
+            ended as skipped; runs already going finish, and a running workflow's steps go on. Other agencies
+            are untouched. In a YAML or JSON file the key is still <code>global</code>.</p>
+        <p>Someone holding Manage freezes and the run's own permission on one grant can still start
+            <em>one</em> run through a freeze, from the Run dialog's <strong>Run during the freeze…</strong>,
+            with a reason. It is recorded on the run (History's <em>During a freeze</em>), in the change log and
+            in Activity, and the alert <em>A run is started during a freeze</em> is sent to the rules that ask
+            for it. A service account cannot do it, and a workflow is not started through a freeze. Decide who
+            holds Manage freezes with that in mind: it is the power to lift a freeze and the power to walk
+            through one.</p>
         <p><strong>The catalogue.</strong> Working in Administration, Schedules &rarr; Calendars is the
-            installation's catalogue: global administrators create, edit and delete calendars there, and
-            no run reads them. An agency takes a <strong>copy</strong>: its calendar editors use
+            installation's catalogue: global administrators create, edit and delete calendars there (a
+            catalogue freeze calendar takes Manage freezes on every agency), and no run reads them. An agency takes a <strong>copy</strong>: its calendar editors use
             <strong>Add from Administration</strong> (a catalogue calendar, the name it goes by here, and
             <em>When Administration changes it</em>), or a global administrator uses <strong>Add to
             agencies…</strong> on the catalogue row. The row says how many agencies have it and how many

@@ -309,6 +309,76 @@ func (i Identity) CanAgency(perm, agencyID string) bool {
 	return false
 }
 
+// grantHasAll: the one grant's role carries every one of perms (none: false).
+func grantHasAll(g RoleGrant, perms []string) bool {
+	if len(perms) == 0 {
+		return false
+	}
+	p := PermsForRoles([]string{g.Role})
+	for _, perm := range perms {
+		if !p.Has(perm) {
+			return false
+		}
+	}
+	return true
+}
+
+// GlobalAdminAll is GlobalAdmin for several permissions from ONE grant (2.5.9
+// FO-2; the RB rule that a permission and its reach come from the same grant,
+// for a pair: what isComposeAdmin asked by hand). Overriding the installation
+// freeze asks it of manageFreezes and the run's own permission.
+func (i Identity) GlobalAdminAll(perms ...string) bool {
+	for _, g := range i.RoleGrants() {
+		if g.Unrestricted() && grantHasAll(g, perms) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanAgencyAll is CanAgency for several permissions from ONE grant on the
+// agency (2.5.9 FO-2: a setup run's configureApp and manageFreezes).
+func (i Identity) CanAgencyAll(agencyID string, perms ...string) bool {
+	if agencyID == agencyid.Global {
+		return i.GlobalAdminAll(perms...)
+	}
+	if agencyID == "" {
+		return false
+	}
+	for _, g := range i.RoleGrants() {
+		if !grantHasAll(g, perms) {
+			continue
+		}
+		if g.Unrestricted() || g.Agency == agencyID {
+			return true
+		}
+	}
+	return false
+}
+
+// CanInAll is CanIn for several permissions from ONE grant that also covers
+// the scope (2.5.9 FO-2, as FO0 found it: the Run itself is authorised by
+// CanIn, so an override of an agency's freeze asks the same grant for
+// triggerJobs, manageFreezes and the scope; a grant on scope A never
+// authorises an override on scope B).
+func (i Identity) CanInAll(agency, scope string, perms ...string) bool {
+	for _, g := range i.RoleGrants() {
+		if !grantHasAll(g, perms) {
+			continue
+		}
+		if g.Unrestricted() {
+			return true
+		}
+		if scope == AllScopes {
+			continue
+		}
+		if (agency == "" || g.Agency == "" || g.Agency == agency) && g.Covers(scope) {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadsAgency reports whether the actor may READ what belongs to an agency
 // (2.4.0, GR-26; CF-1): an agency's are its own people's, anyone who holds a
 // grant on that agency, whatever the role, and theirs whose grant reaches every

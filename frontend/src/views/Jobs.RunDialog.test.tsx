@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { components } from "../api/schema";
 
 // The dialog fetches its own job detail (prompts/env are detail-only). `detailResponse`
@@ -1574,5 +1574,126 @@ describe("RunDialog — a certificate scope", () => {
   it("says a run waits where no runner holds a grant", () => {
     const { q } = renderFor(job("Empty"));
     expect(q.getByText(/No runner holds a certificate grant on scope/)).toBeTruthy();
+  });
+});
+
+// 2.5.9 FO-9 (questions 264, 271): the freezes in force when the dialog opens,
+// from the job's answer, in the server's shape; the override when the reader
+// may make it; and the refusal replacing both.
+describe("RunDialog — running during a freeze (2.5.9 FO-9)", () => {
+  const INST = { kind: "installation" as const, setAt: "2026-12-01T00:00:00Z", reason: "year-end" };
+
+  it("offers the override to someone who may, asks for the reason, and sends it", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: true }] };
+    const { q, runBtn, onRun } = renderDialog(makeJob([]));
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    expect(note.textContent).toMatch(/A freeze is in force: the installation freeze \(year-end\)/);
+    fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
+    const confirm = screen.getByRole("button", { name: "Run during the freeze" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "incident 42" } });
+    fireEvent.click(confirm);
+    expect(q.getByTestId("freeze-note").textContent).toMatch(/will start during the freeze.*incident 42/);
+    fireEvent.click(runBtn());
+    // The confirmation names it.
+    expect(q.getAllByText(/During a freeze/).length).toBeGreaterThan(0);
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    expect(onRun.mock.calls[0][5]?.freezeOverride).toEqual({ reason: "incident 42" });
+  });
+
+  it("says who may, and offers nothing, to someone who may not", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: false }] };
+    const { q } = renderDialog(makeJob([]));
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    expect(note.textContent).toMatch(/Only someone holding Manage freezes, with the run's own permission, on one grant that reaches every agency may start it/);
+    expect(within(note).queryByRole("button", { name: "Run during the freeze…" })).toBeNull();
+  });
+
+  it("takes the refusal's freezes, and drops a held reason", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: true }] };
+    const { q, runBtn, onRun } = renderDialog(makeJob([]));
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
+    fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
+    onRun.mockResolvedValueOnce({
+      ok: false, code: "suppressed_by_calendar", message: "a freeze came into force as the run was started: start it again", overridable: true,
+      freezes: [
+        { ...INST, overridable: true },
+        { kind: "calendar" as const, uid: "u", name: "audit", agencyId: "ag", agency: "FIN", day: "2026-12-10", label: "close", overridable: true },
+      ],
+    });
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(q.getByTestId("freeze-note").textContent).toMatch(/Freezes are in force: .*the freeze calendar audit of FIN \(close\)/));
+    expect(q.getByTestId("freeze-note").textContent).not.toMatch(/will start during the freeze/);
+  });
+
+  it("says nothing of a freeze when none is in force", async () => {
+    detailResponse = { ...makeJob([]) };
+    const { q } = renderDialog(makeJob([]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(q.queryByTestId("freeze-note")).toBeNull();
+  });
+});
+
+// The review of FO2 (finding 7): the neutral branch, a later instant, and a
+// refusal judged on one scope not sticking to another (finding 3).
+describe("RunDialog — a freeze across scopes and instants (2.5.9, the review of FO2)", () => {
+  const INST = { kind: "installation" as const, setAt: "2026-12-01T00:00:00Z", reason: "year-end" };
+  const SCOPES = [{ scope: "Prod" }, { scope: "Dev" }] as unknown as ComponentProps<typeof RunDialog>["scopes"];
+  const renderWithScopes = (job: Job) => {
+    const onRun = vi.fn<OnRun>(async () => ({ ok: true }));
+    const { container } = render(<RunDialog job={job} scopes={SCOPES} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />);
+    const q = within(container);
+    const buttons = () => q.getAllByRole("button");
+    return { q, onRun, runBtn: () => buttons()[buttons().length - 1] as HTMLButtonElement };
+  };
+  const pickScope = (q: ReturnType<typeof within>, value: string) => {
+    if (q.queryAllByRole("combobox").length === 0) fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    const select = q.getAllByRole("combobox").find((s: HTMLElement) => [...(s as HTMLSelectElement).options].some((o) => o.value === "Dev")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value } });
+  };
+
+  it("offers the override in neutral words for a job with no scope", async () => {
+    const job = { ...makeJob([]), scope: undefined } as unknown as Job;
+    detailResponse = { ...job, freezes: [{ ...INST, overridable: false }] };
+    const { q } = renderDialog(job);
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    expect(note.textContent).toMatch(/judged on the scope it runs on/);
+    expect(within(note).getByRole("button", { name: "Run during the freeze…" })).toBeTruthy();
+  });
+
+  it("speaks neutrally on another scope, and a refusal there does not stick to the job's own", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: true }] };
+    const { q, onRun, runBtn } = renderWithScopes(makeJob([]));
+    await vi.waitFor(() => expect(q.getByTestId("freeze-note").textContent).toMatch(/You hold Manage freezes here/));
+    pickScope(q, "Dev");
+    expect(q.getByTestId("freeze-note").textContent).toMatch(/judged on the scope it runs on/);
+    onRun.mockResolvedValueOnce({ ok: false, code: "freeze_override_not_allowed", message: "no", overridable: false, freezes: [{ ...INST, overridable: false }] });
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(q.getByTestId("freeze-note").textContent).toMatch(/Only someone holding Manage freezes/));
+    pickScope(q, "Prod");
+    expect(q.getByTestId("freeze-note").textContent).toMatch(/You hold Manage freezes here/);
+  });
+
+  it("drops a held reason when a later instant is picked", async () => {
+    detailResponse = { ...makeJob([]), freezes: [{ ...INST, overridable: true }] };
+    const { q, runBtn, onRun } = renderDialog(makeJob([]));
+    const note = await vi.waitFor(() => q.getByTestId("freeze-note"));
+    fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
+    fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
+    fireEvent.click(q.getByRole("button", { name: /Timing/ }));
+    fireEvent.click(q.getByRole("radio", { name: "At a specific time" }));
+    expect(q.queryByTestId("freeze-note")).toBeNull();
+    fireEvent.click(q.getByRole("radio", { name: /Now/ }));
+    expect(q.getByTestId("freeze-note").textContent).not.toMatch(/will start during the freeze/);
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    expect(onRun.mock.calls[0][5]?.freezeOverride).toBeUndefined();
   });
 });

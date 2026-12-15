@@ -51,6 +51,10 @@ import (
 // re-check, in tests only.
 var testHookAfterTestCertificateSigned func()
 
+// testHookBeforeTestCertificateSigned runs between a test's own checks and
+// its signature: a test changes the slot's CA there.
+var testHookBeforeTestCertificateSigned func()
+
 // testHookBeforeTestAnswerTaken runs as a certificate test's answer arrives,
 // before its transaction, in tests only (two answers at once, the review of
 // SC3h, finding 3).
@@ -509,6 +513,9 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 	if len(sources) > 0 {
 		opts = map[string]string{sshca.OptSourceAddress: strings.Join(sources, ",")}
 	}
+	if testHookBeforeTestCertificateSigned != nil {
+		testHookBeforeTestCertificateSigned()
+	}
 	cert, _, err := settings.IssueSSHCertificate(ctx, s.db, s.cfg, owner, slot, sshca.Request{
 		PublicKey:       pub,
 		KeyID:           "crn:test:" + testID + ":" + runnerID,
@@ -520,6 +527,18 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 		ScopeID: scopeID, ScopeName: scope,
 	})
 	if err != nil {
+		// A key of another type than the slot's CA now signs means the slot
+		// holds another CA than the one this test was handed (the type is the
+		// CA's): the test is of that CA and closes, as when the fingerprint
+		// check above sees the change. Answered ssh_ca_changed, not
+		// wrong_key_type, which would send the agent to make a key of the new
+		// type for a test that is closed (SC7f's review, carried to 2.5.9's
+		// FOa).
+		if errors.As(err, new(*settings.ErrWrongSSHKeyType)) {
+			closeTest("the " + slot + " slot's CA changed during the test")
+			httpx.Fail(w, http.StatusConflict, "ssh_ca_changed", "the "+slot+" slot's CA changed during the test: ask again to test the new one")
+			return
+		}
 		why := "the agency's SSH certificate issuer did not sign: " + err.Error()
 		if errors.Is(err, settings.ErrSSHCertificatesOff) {
 			why = err.Error()

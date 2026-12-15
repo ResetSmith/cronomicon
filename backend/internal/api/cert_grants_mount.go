@@ -28,12 +28,16 @@ func (s *Server) mountCertGrants(mux *http.ServeMux) {
 }
 
 type certGrantsAnswer struct {
-	RunnerID            string                    `json:"runnerId"`
-	Grants              []settings.CertGrant      `json:"grants"`
-	CertSourceAddresses []string                  `json:"certSourceAddresses"`
-	Added               []settings.CertGrantInput `json:"added,omitempty"`
-	Removed             []settings.CertGrantInput `json:"removed,omitempty"`
-	Revoked             int                       `json:"revoked,omitempty"`
+	RunnerID            string               `json:"runnerId"`
+	Grants              []settings.CertGrant `json:"grants"`
+	CertSourceAddresses []string             `json:"certSourceAddresses"`
+	// CertSourceAddressesUnreadable: the stored list does not parse, so
+	// CertSourceAddresses is empty and no certificate is signed for the
+	// runner until the list is replaced (PUT …/cert-source-addresses).
+	CertSourceAddressesUnreadable bool                      `json:"certSourceAddressesUnreadable,omitempty"`
+	Added                         []settings.CertGrantInput `json:"added,omitempty"`
+	Removed                       []settings.CertGrantInput `json:"removed,omitempty"`
+	Revoked                       int                       `json:"revoked,omitempty"`
 }
 
 func (s *Server) answerCertGrants(w http.ResponseWriter, r *http.Request, runnerID string, ch *settings.CertGrantsChange) {
@@ -43,15 +47,19 @@ func (s *Server) answerCertGrants(w http.ResponseWriter, r *http.Request, runner
 		return
 	}
 	addrs, err := settings.RunnerCertSourceAddresses(r.Context(), s.db, runnerID)
+	unreadable := errors.Is(err, settings.ErrCertSourceAddressesUnreadable)
 	if errors.Is(err, settings.ErrRunnerNotFound) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "runner not found")
 		return
 	}
-	if err != nil {
+	if err != nil && !unreadable {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	out := certGrantsAnswer{RunnerID: runnerID, Grants: grants, CertSourceAddresses: addrs}
+	if unreadable {
+		addrs = []string{} // shown as unreadable, never as "none"
+	}
+	out := certGrantsAnswer{RunnerID: runnerID, Grants: grants, CertSourceAddresses: addrs, CertSourceAddressesUnreadable: unreadable}
 	if ch != nil {
 		out.Added, out.Removed, out.Revoked = ch.Added, ch.Removed, ch.Revoked
 	}

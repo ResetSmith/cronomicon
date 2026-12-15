@@ -110,10 +110,30 @@ func SetupJobName(action string) string { return "cronomicon:setup:" + action }
 // setupRequires is a setup run's requirement tokens: 'become-file' when it
 // names a become password, else none ("" lets the job's snapshot stand).
 func (r RunRow) setupRequires() string {
-	if r.SetupAction != "" && r.BecomeSecret != "" && !r.Terminal {
+	if r.SetupAction != "" && !r.Terminal {
+		return SetupRequires(r.BecomeSecret)
+	}
+	return ""
+}
+
+// SetupRequires is the requirement tokens a setup run is written with:
+// 'become-file' when it names a become password, else none (""). The setup
+// route asks the claim rule about the run before it writes it, with these.
+func SetupRequires(becomeSecret string) string {
+	if becomeSecret != "" {
 		return `["become-file"]`
 	}
 	return ""
+}
+
+// freezeOverrideOrNone is the run's override record (2.5.9 FO-6): written at
+// insert only, and never on a terminal row (a skip or a refusal overrode
+// nothing).
+func (r RunRow) freezeOverrideOrNone() string {
+	if r.Terminal {
+		return ""
+	}
+	return r.FreezeOverride
 }
 
 func (r RunRow) kindOrDefault() string {
@@ -188,7 +208,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			 entity_code, script_ref, content_hash,
 			 checkout_repo, checkout_sha, checkout_entry, requires_json,
 			 reaction_depth, reacted_to_run_id, priority, scheduled_for,
-			 job_uid, script_uid, setup_action, become_secret)
+			 job_uid, script_uid, setup_action, become_secret, freeze_override)
 		VALUES (?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?,
@@ -308,7 +328,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			-- name is a script in every repository that has one. NULL for a job
 			-- with no script, and for one whose script has gone.
 			(SELECT script_uid FROM jobs WHERE uid = ?),
-			NULLIF(?, ''), NULLIF(?, ''))
+			NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))
 	`,
 		traceID, r.kindOrDefault(), r.JobName, src, r.RunType, nullStr(r.Scope), nullStr(r.TargetHost),
 		r.statusOrDefault(), nullStr(r.QueuedReason), r.TriggeredBy, r.TriggerKind,
@@ -318,7 +338,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 		r.EntityCode, uid, uid, uid,
 		snap, uid, snap, uid, snap, uid, r.setupRequires(), snap, uid,
 		r.ReactionDepth, nullStr(r.ReactedToRunID), r.Priority, nullStr(r.ScheduledFor),
-		uid, uid, r.SetupAction, r.BecomeSecret)
+		uid, uid, r.SetupAction, r.BecomeSecret, r.freezeOverrideOrNone())
 	if err != nil {
 		return "", fmt.Errorf("insert run: %w", err)
 	}

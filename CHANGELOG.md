@@ -13,6 +13,123 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.5.9] - 2026-12-10
+
+### Upgrading
+
+**Run `cronomicon preflight` with the new image first.** Freezes become the
+eighth permission, **Manage freezes**, and the upgrade gives it to the built-in
+`admin` role only. Until 2.5.9, compose on an agency set and lifted that
+agency's freeze calendars (compose on every agency, the administration's
+catalogue freezes), and configureApp on every agency set the installation
+freeze. Every grant of another role loses those: `preflight`'s 2.5.9 section
+lists each one, with what it loses and the agencies that have freeze
+calendars, and the first start logs the same report once. Give Manage freezes
+to the roles that should keep them (Settings → Users & Access → Roles).
+Migration **1870** (schema v1870). The runner protocol stays **15**.
+
+**A script that writes roles must send `manageFreezes`.** `PUT` of a role
+replaces its permissions: a body without the field clears it.
+
+**A run waiting for a runner when a freeze comes into force is no longer
+started.** Before 2.5.9 a freeze stopped the starts that queue a run
+(schedules, Run, tokens, reactions, file arrivals, deferred runs); a run
+already queued was still taken. Now no runner takes it while the freeze
+holds, and the scheduler ends it as **skipped** with the reason ("Skipped: a
+freeze came into force before a runner took it"). A run already running
+finishes, and a running workflow's steps go on.
+
+**Going back to 2.5.8** is lossy: every role loses Manage freezes, so freezes
+are gated on compose and configureApp again, and runs lose the record of an
+override.
+
+### Added
+
+- **Manage freezes** (`manageFreezes`), the eighth permission: it sets,
+  schedules and lifts freezes, and starts one run during a freeze. On an
+  agency it covers that agency's freeze calendars; on a grant that reaches
+  every agency, also the installation freeze and the administration's
+  catalogue freezes. A delegate grants it only where they hold it.
+  `/capabilities` carries `manageFreezes` and `manageFreezesGlobal`, and
+  calendar rows `canManage`.
+- **Running during a freeze.** A person may start one run of a job, or one
+  setup run of a scope, through the freezes in force, with a reason (1 to 500
+  characters): `freezeOverride: {reason}` on `POST /jobs/{jobId}/run` and on
+  the scope's setup-run route. It takes the run's own permission (Run, or
+  configureApp for a setup run) and Manage freezes **on one grant**: one that
+  covers the run's scope in its agency for a freeze calendar, one that reaches
+  every agency for the installation freeze or a job with no scope. A freeze's
+  refusal (409) lists every freeze in force with `overridable` for the caller;
+  one the caller may not walk through is 403 `freeze_override_not_allowed`.
+  Only that run passes: no other gate (pause, the concurrency caps, Central
+  runs nothing) is lifted, a token's start is refused
+  (`freeze_override_person_only`), a deferred run is judged on its day
+  (`freeze_override_now_only`), and a workflow is not started through a
+  freeze. A run held by Queue policy keeps its override only while the
+  freezes it named are still the ones in force (a freeze calendar matched by
+  its identity, whatever the day); an overridden run waiting for a runner is
+  not stopped by a freeze.
+- **The record.** The run carries who, why, when, how they stood to its
+  agency and every freeze it went through (`freezeOverride` on run rows);
+  History marks it *During a freeze* and its detail says *Started during a
+  freeze*. A change-log row (category Runs), an activity row and the alert
+  trigger **`freeze-overridden`** (*A run is started during a freeze*; a rule
+  for it names no job) announce each one.
+- **The Run dialog** names the freezes in force for a run now, and offers
+  **Run during the freeze…** to someone the server says may; to anyone else it
+  says who may. The scope's setup dialog offers the same after a refusal.
+- **Settings → Freezes** (the Installation group) holds the installation
+  freeze, read-only with the reason to a global administrator without Manage
+  freezes. The alert rule form also offers the two calendar triggers of 2.5.3,
+  `calendar-update-available` and `calendar-updated`.
+- **Stopping a setup run** from its scope's panel
+  (`POST /scopes/{scopeId}/setup-runs/{traceId}/stop`, configureApp on the
+  scope's agency), waiting or running. The panel names the run that holds the
+  scope's one setup slot. A setup run that ends without its final upload (a
+  Stop, a lost runner, a drain timeout) keeps the findings of the hosts that
+  reported and notes every other host `setup_unreported`; a final upload that
+  arrives within 15 minutes is still read.
+
+### Changed
+
+- **A freeze is judged where a run is taken** (the claim, and both of its
+  mirrors): a queued run is not started while the installation freeze or a
+  freeze calendar of its agency holds, and the scheduler's tick ends it as
+  skipped. A run's hint names the freeze. Workflow steps and runs started
+  during a freeze are exempt.
+- **A freeze calendar is Manage freezes's and an ordinary calendar
+  compose's**, before and after a change: making a calendar a freeze, or
+  lifting one, takes both on its agency. This holds on every path that writes
+  one (create, edit, days, delete, copies from the catalogue, updates, push).
+  `PUT /settings/freeze` takes Manage freezes on every agency (was
+  configureApp).
+- **A setup run no runner can take is refused** before it is written (422
+  `no_runner_for_setup_run`), its message saying what one runner must have:
+  the route asks the claim's own rule.
+- **Retire the static key** keeps a key its starter could not have revoked,
+  and one another agency's jobs still use; the line still comes off the
+  scope's hosts.
+- A setup run follows its scope by id: one whose scope was renamed, or
+  deleted and made again, is refused (`setup_run_scope_changed`).
+- A scope's certificates panel, tags, bound runners, inventory and host-key
+  actions follow its row's `canConfigure` (configureApp on its agency, a new
+  row flag, on Git scopes too), and an app-built scope's Edit its `canEdit`.
+
+### Fixed
+
+- A runner's grants panel says when its source addresses cannot be read,
+  instead of showing none.
+- A certificate connection test whose CA changed key type is closed as
+  `ssh_ca_changed`, as a changed fingerprint is.
+- The freeze card, the banner and the Run dialog said a deferred run under a
+  freeze, and a person's Run, are "skipped". A person's Run and a token's are
+  refused; a deferred run waits for the freeze to end, and is recorded as
+  missed if that is more than a day after its time.
+- Dependencies: `golang.org/x/net` 0.64.0 and `go-jose` 4.1.6 (govulncheck),
+  with `golang.org/x/crypto` 0.60.0, which refuses to sign an SSH certificate
+  with no principals (Cronomicon's issuer never asks for one);
+  `react-router-dom` 7.18.7 (npm audit).
+
 ## [2.5.8] - 2026-12-08
 
 ### Upgrading

@@ -87,6 +87,7 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
   const changed = storedKeys.size !== listKeys.size || [...storedKeys].some((k) => !listKeys.has(k));
   const removing = [...storedKeys].filter((k) => !listKeys.has(k)).length;
   const storedAddresses = (stored.certSourceAddresses ?? []).join("\n");
+  const unreadable = !!stored.certSourceAddressesUnreadable;
   const addrList = addresses
     .split(/[\s,]+/)
     .map((a) => a.trim())
@@ -190,8 +191,18 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
           The addresses and CIDR blocks this runner reaches its hosts from, as the hosts see them (through any NAT): every
           certificate issued to it is good only from them. Empty, a certificate is good from any address. No host names.
         </Para>
-        {(stored.grants ?? []).length > 0 && (stored.certSourceAddresses ?? []).length === 0 && (
-          <Para tone="warning">This runner holds grants and has no source addresses, so its certificates are good from anywhere.</Para>
+        {unreadable ? (
+          // 2.5.9 FOa: the stored list does not parse (a hand edit). Signing
+          // is refused until it is replaced; an empty list here is not "none".
+          <Para tone="danger">
+            The stored source addresses cannot be read, so no certificate is signed for this runner until they are replaced. Enter
+            the addresses below and save them.
+          </Para>
+        ) : (
+          (stored.grants ?? []).length > 0 &&
+          (stored.certSourceAddresses ?? []).length === 0 && (
+            <Para tone="warning">This runner holds grants and has no source addresses, so its certificates are good from anywhere.</Para>
+          )
         )}
         <textarea
           aria-label="Certificate source addresses"
@@ -202,7 +213,14 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
           style={{ ...inputStyle(), fontFamily: c.mono, fontSize: c.fontXs, marginTop: 6 }}
         />
         <div style={{ marginTop: 6 }}>
-          <Btn small primary onClick={saveAddresses} disabled={busy || addrList.join("\n") === storedAddresses}>
+          <Btn
+            small
+            primary
+            onClick={saveAddresses}
+            // Unreadable: saving nothing would sign from any address, so the
+            // repair names at least one (an untouched Save is never it).
+            disabled={busy || (unreadable ? addrList.length === 0 : addrList.join("\n") === storedAddresses)}
+          >
             Save addresses
           </Btn>
         </div>

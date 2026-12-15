@@ -63,6 +63,16 @@ func UnclaimableReason(ctx context.Context, database *sql.DB, runID string) (str
 	if err != nil || ok {
 		return "", err
 	}
+	// 2.5.9 FO-13: a freeze in force stops it, whatever the runners: asked
+	// first, or a frozen run is blamed on the local runner or "no single
+	// online runner". A read that fails is no freeze (fail-open, as the claim).
+	if f, ferr := FreezesNowForClaim(ctx, database); ferr == nil {
+		if frozen, why, rerr := RunFrozen(ctx, database, runID, f); rerr != nil {
+			return "", rerr
+		} else if frozen {
+			return why, nil
+		}
+	}
 	ag := agenciesJSON.String
 	// The agency the run's scope is looked for in (I2: a scope's name is unique
 	// within an agency only), from the run's snapshot.

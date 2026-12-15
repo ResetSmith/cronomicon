@@ -50,7 +50,7 @@ func (s *Server) mountJobCompose(mux *http.ServeMux) {
 // the af2-compose-permission plan). It was RequireRole("admin") from v20
 // (decision Q-5) until AF-1 built the missing half — every job now states its
 // agency, so "may this actor author HERE" is finally answerable and the verb can be
-// data like the other six permissions.
+// data like the other permissions.
 //
 // This gate answers only "may you compose SOMEWHERE" (CanAnywhere semantics, the
 // same as every other requirePerm route). It is NEVER sufficient on its own: the
@@ -86,16 +86,7 @@ func (s *Server) requireCompose(next http.Handler) http.Handler {
 // carries both compose and configureApp — the same-grant rule (RB): the two
 // permissions may not come from different grants.
 func isComposeAdmin(id auth.Identity) bool {
-	for _, g := range id.RoleGrants() {
-		if !g.Unrestricted() {
-			continue
-		}
-		p := auth.PermsForRoles([]string{g.Role})
-		if p.Compose && p.ConfigureApp {
-			return true
-		}
-	}
-	return false
+	return id.GlobalAdminAll(auth.PermCompose, auth.PermConfigureApp)
 }
 
 // requireComposeScope is the per-object half of the compose gate (the Q-C work the

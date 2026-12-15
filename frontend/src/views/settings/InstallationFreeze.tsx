@@ -23,6 +23,9 @@ import { Btn, Card, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
 // labels say which (a datetime-local input speaks the browser's clock, so the
 // value is read through the app zone). The confirmation names the window in
 // words. Lifting ends a running window early, or cancels one not begun.
+/** Why the card is read-only (FX-7: a precondition disables with the reason). */
+const NEEDS_MANAGE_FREEZES = "Setting, scheduling and lifting the installation freeze takes Manage freezes on a grant that reaches every agency";
+
 export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
   const freeze = useInstallationFreeze();
   const [reason, setReason] = useState("");
@@ -33,7 +36,6 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [understood, setUnderstood] = useState(false);
-  if (!canWrite) return null;
   const state = freezeState(freeze);
   const zone = appZoneName();
   // The window as it will be sent (UTC), and in words for the confirmation.
@@ -76,19 +78,28 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
     <div style={{ marginTop: 16 }}>
     <Card title="Installation freeze">
       <div style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 12 }}>
-        While the installation is frozen, no run starts in any agency: schedules, Run, tokens, reactions, deferred runs
-        and file arrivals are all skipped, with the reason. Runs already going finish. An agency freezes its own schedules
-        with a freeze calendar of its own (Schedules → Calendars).
+        While the installation is frozen, no run starts in any agency: schedules, reactions and file arrivals are
+        skipped, with the reason; Run and tokens are refused; a deferred run waits for the freeze to end (and is
+        recorded as missed if that is more than a day after its time); and a run already waiting for a runner when the
+        freeze comes into force is not started and is ended as skipped. Runs already going finish, and so do a running workflow's
+        steps. Someone holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and
+        announced. An agency freezes its own work with a freeze calendar of its own (Schedules → Calendars).
       </div>
+      {!canWrite && (
+        <div role="note" style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 12, fontStyle: "italic" }}>
+          Read-only: setting, scheduling and lifting the installation freeze takes Manage freezes on a grant that reaches
+          every agency.
+        </div>
+      )}
       {freeze == null ? null : state === "in_effect" ? (
         <SettingRow label="Frozen" hint={`${freeze.reason ?? ""}${freeze.until ? ` — until ${freezeWhen(freeze.until)} (${zone})` : ""}${setBy}`}>
-          <Btn onClick={() => void set(false)} disabled={busy}>
+          <Btn onClick={() => void set(false)} disabled={busy || !canWrite} title={canWrite ? undefined : NEEDS_MANAGE_FREEZES}>
             Lift the freeze
           </Btn>
         </SettingRow>
       ) : state === "scheduled" ? (
         <SettingRow label="Scheduled" hint={`${freezeWindowWords(freeze)}: ${freeze.reason ?? ""}${setBy}`}>
-          <Btn onClick={() => void set(false)} disabled={busy}>
+          <Btn onClick={() => void set(false)} disabled={busy || !canWrite} title={canWrite ? undefined : NEEDS_MANAGE_FREEZES}>
             Cancel the scheduled freeze
           </Btn>
         </SettingRow>
@@ -105,7 +116,12 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
                 maxLength={500}
                 style={{ ...inputStyle(), flex: 1 }}
               />
-              <Btn danger onClick={() => setConfirming(true)} disabled={busy || !!missing} title={missing || undefined}>
+              <Btn
+                danger
+                onClick={() => setConfirming(true)}
+                disabled={busy || !!missing || !canWrite}
+                title={!canWrite ? NEEDS_MANAGE_FREEZES : missing || undefined}
+              >
                 {when === "schedule" ? "Schedule the freeze" : "Freeze every agency's schedules"}
               </Btn>
             </div>
@@ -156,7 +172,7 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
         <AlertBanner type="danger">
           {when === "now" && !until ? (
             <>
-              <strong>No run will start in any agency until a global administrator lifts the freeze.</strong> This is
+              <strong>No run will start in any agency until someone holding Manage freezes on every agency lifts the freeze.</strong> This is
               every agency's work, not only one agency's.
             </>
           ) : (
@@ -166,9 +182,11 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
           )}
         </AlertBanner>
         <ul style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6, margin: "12px 0", paddingLeft: 18 }}>
-          <li>Scheduled fires, reactions, deferred runs and file arrivals are skipped, each with the reason.</li>
-          <li>Run and service-account tokens are refused too, for everyone.</li>
-          <li>Runs already going finish.</li>
+          <li>Scheduled fires, reactions and file arrivals are skipped, each with the reason.</li>
+          <li>Deferred runs wait for the freeze to end; one more than a day past its time is recorded as missed.</li>
+          <li>Run and service-account tokens are refused too; a person holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and announced.</li>
+          <li>Runs waiting for a runner when the freeze comes into force are not started, and are ended as skipped.</li>
+          <li>Runs already going finish, and so do a running workflow's steps.</li>
           <li>Every person sees a banner with the reason, your name and the time, on every page{when === "schedule" ? ", from now" : ""}.</li>
         </ul>
         <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 6 }}>

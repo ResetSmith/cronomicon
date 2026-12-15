@@ -88,7 +88,7 @@ export function InstallationFreezeBanner() {
         }}
       >
         <strong>Installation freeze {freezeWindowWords(freeze)}:</strong> {freeze.reason}. No run will start in any agency
-        while it is in effect. A global administrator can cancel it under Settings → General.
+        while it is in effect. Whoever holds Manage freezes on every agency can cancel it under Settings → Freezes.
       </div>
     );
   }
@@ -119,8 +119,9 @@ export function InstallationFreezeBanner() {
           {freeze.setAt ? ` at ${fmtInAppZone(freeze.setAt)}` : ""}
         </span>
       )}
-      . Schedules, Run, tokens, reactions and file arrivals are all skipped; runs already going finish. A global
-      administrator lifts it under Settings → General.
+      . Schedules, reactions and file arrivals are skipped; Run and tokens are refused; deferred runs wait for it to
+      end; runs waiting for a runner are not started; runs already going finish. Whoever holds Manage freezes on every agency lifts it under Settings →
+      Freezes, and, with the run's own permission on the same grant, may start one run through it, with a reason.
     </div>
   );
 }

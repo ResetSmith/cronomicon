@@ -37,7 +37,10 @@ whether a global administrator exists, which agency-scoped grants lose
 abilities, which service accounts, Vault-backed secrets and host records are
 affected. For 2.3.0: rows and runners in several agencies, where shell jobs may
 run once the SSH executor becomes the local runner, hosts with no stored host
-key. Read-only; safe to run against a live database.`)
+key. For 2.5.7: Ansible jobs that would fail without the runner's Vault password
+file. For 2.5.8: agency secret store connections that would refuse the start,
+and bastions. For 2.5.9: the grants that lose what they could do with freezes
+(Manage freezes). Read-only; safe to run against a live database.`)
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -146,6 +149,23 @@ key. Read-only; safe to run against a live database.`)
 		rep258.Write(os.Stdout)
 		refused = len(rep258.Unconverted) > 0
 	}
+	fmt.Println()
+	switch {
+	case schema >= firstSchema259:
+		fmt.Println("Cronomicon 2.5.9 — this database is already past the 2.5.9 upgrade of freezes (Manage freezes).")
+	case schema < preflight.MinSchema259:
+		// Before 2.4.0 a calendar was not its agency's (calendars.owner_agency,
+		// 1390): the section has nothing it can say right (the review of FO1,
+		// finding 3).
+		fmt.Println("Cronomicon 2.5.9 — not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
+	default:
+		rep259, err := preflight.Build259(ctx, pool)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "preflight:", err)
+			return 1
+		}
+		rep259.Write(os.Stdout)
+	}
 	if refused {
 		return 4
 	}
@@ -162,6 +182,56 @@ const firstSchema230 = 1220
 // firstSchema257 is the first migration of 2.5.7 (1740_runner_keys). A
 // database below it is what the 2.5.7 section reads.
 const firstSchema257 = 1740
+
+// firstSchema259 is the first migration of 2.5.9 (1870_fo_freezes): a
+// database at or past it already has Manage freezes.
+const firstSchema259 = 1870
+
+// freezeReportMarker records that the 2.5.9 freeze findings have been logged,
+// once, at the first start of 2.5.9 (FO-12).
+const freezeReportMarker = "upgradeReport.2.5.9"
+
+// logFreezeReport says, once, which grants lost what they could do with
+// freezes when 2.5.9 made them Manage freezes's (FO-12). It runs after the
+// migration, where only admin holds the permission, and works the losses out
+// as `cronomicon preflight` does before the upgrade (from compose,
+// configure_app and the role's name). A fresh installation (no access grants)
+// has nothing to report: it sets the marker and says nothing.
+func logFreezeReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
+	var seen string
+	if err := pool.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, freezeReportMarker).Scan(&seen); err == nil {
+		return
+	}
+	// The marker is set only once the report was built (or there was nothing
+	// to report): a failed one is tried again at the next start (the review of
+	// FO1, finding 3).
+	mark := func() {
+		_, _ = pool.ExecContext(ctx, `
+			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
+			VALUES (?, 'logged', 'upgrade', datetime('now'))
+			ON CONFLICT(key) DO NOTHING`, freezeReportMarker)
+	}
+	var grants int
+	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_grants`).Scan(&grants); err != nil {
+		logger.Warn("upgrade report (2.5.9) could not be built — run `cronomicon preflight`", "error", err)
+		return
+	}
+	if grants == 0 {
+		mark()
+		return
+	}
+	rep, err := preflight.Build259(ctx, pool)
+	if err != nil {
+		logger.Warn("upgrade report (2.5.9) could not be built — run `cronomicon preflight`", "error", err)
+		return
+	}
+	mark()
+	for _, l := range rep.Losses {
+		logger.Warn("upgrade 2.5.9: freezes are now the Manage freezes permission, which only the admin role holds; "+
+			"this grant lost what it could do with freezes — give its role Manage freezes if it should keep them",
+			"ad_group", l.ADGroup, "role", l.Role, "where", l.Agency, "lost", strings.Join(l.Loses, "; "))
+	}
+}
 
 // lastSchema22 is the schema of the 2.2 line (1210_runner_known_hosts), the
 // oldest the 2.3.0 section can read.

@@ -8,7 +8,7 @@ export const DOC_LINKS = {
   operatorCourse: "/training-operator.html",
   /** User manual's Jobs chapter — targeting, blast radius, the Run dialog. */
   runTargeting: "/user-manual.html#jobs",
-  /** Administrator manual §3 — grants, the seven permissions, delegation. */
+  /** Administrator manual §3 — grants, the eight permissions, delegation. */
   usersAccess: "/administrator-manual.html#ui-gating",
   /** Administrator manual §6 — agency membership & per-agency ownership. */
   agencies: "/administrator-manual.html#secrets",

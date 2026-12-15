@@ -29,7 +29,7 @@ const agent: Runner = { id: "r1", name: "r1", kind: "agent", ownerAgency: { id: 
 const bg = { publicKey: "ssh-ed25519 AAAAbg", fingerprint: "SHA256:bg", recordedBy: "alice", recordedAt: "t" };
 
 function scope(over: Record<string, unknown> = {}) {
-  return { id: "sc-web", scope: "web", name: "web", sshAuth: "key" as "key" | "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }], boundRunners: [], ...over };
+  return { id: "sc-web", scope: "web", name: "web", sshAuth: "key" as "key" | "certificate", agencies: [{ id: "ag:FIN", name: "Finance" }], boundRunners: [], certLogins: ["deploy"], ...over };
 }
 
 function serve(
@@ -506,4 +506,95 @@ describe("ScopeCertificatesField — the review of 2.5.8", () => {
     fireEvent.click(start);
     expect(await screen.findByText(/web01: reached through a bastion/)).toBeTruthy();
   });
+
+  // 2.5.9 FOa (the review of 2.5.8, item 6): a certificate setup run logs in
+  // as a login a runner's grant covers on the scope, offered rather than typed;
+  // with none, the dialog says so and cannot start.
+  it("offers the scope's granted logins for a certificate setup run, and says when there are none", async () => {
+    serve({ sshAuth: "certificate", slot: "active", caFingerprint: "SHA256:ca", allReady: true, breakGlass: bg,
+      hosts: [{ host: "web01", state: "ready", breakGlass: "present" }] });
+    const { unmount } = renderField(scope({ sshAuth: "certificate", certLogins: ["deploy", "ops"] }));
+    let prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    const login = screen.getByLabelText("Log in as") as HTMLSelectElement;
+    expect([...login.options].map((o) => o.value)).toEqual(["", "deploy", "ops"]);
+    unmount();
+
+    renderField(scope({ sshAuth: "certificate", certLogins: [] }));
+    prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    expect((screen.getByLabelText("Log in as") as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.getAllByText(/No runner holds a certificate grant on this scope/).length).toBeGreaterThan(0);
+    expect((screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // 2.5.9 FOa (the review of 2.5.8, item 11): a host a setup run was given and
+  // did not report for says its readings may be out of date.
+  it("warns on a host a setup run ended before reporting for", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca",
+      hosts: [{ host: "web01", state: "ready", notes: [{ subject: "setup_unreported", state: "present", detail: "run t-123" }] }] });
+    renderField();
+    const web01 = await screen.findByTestId("readiness-web01");
+    expect(within(web01).getByText(/A setup run \(run t-123\) was given this host and ended before it reported for it/)).toBeTruthy();
+  });
+
+  // 2.5.9 FOa: the setup run that holds the scope's one slot is named, the
+  // other setup runs and the switch are held with the reason, and it is
+  // stopped from here (a setup run has no job, so the job's Stop never
+  // reached it).
+  it("names the setup run holding the scope, holds the others, and stops it", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", allReady: true, hosts: [{ host: "web01", state: "ready" }],
+      activeSetupRun: { traceId: "t-9", action: "prepare", status: "queued", triggeredBy: "alice", queuedReason: "no runner online" } });
+    renderField();
+    expect(await screen.findByText(/is waiting for a runner, started by alice/)).toBeTruthy();
+    const prepare = screen.getByRole("button", { name: "Prepare hosts" }) as HTMLButtonElement;
+    expect(prepare.disabled).toBe(true);
+    expect(prepare.title).toMatch(/is waiting on this scope: stop it, or let it finish/);
+    expect((screen.getByRole("button", { name: "Switch to certificates" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stop this setup run…" }));
+    expect(screen.getByText(/has touched no host/)).toBeTruthy();
+    POST.mockResolvedValueOnce({ data: { traceId: "t-9", stopped: true, wasRunning: false }, error: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Stop the setup run" }));
+    await waitFor(() => expect(POST).toHaveBeenCalled());
+    const [path, init] = POST.mock.calls[0] as unknown as [string, { params: { path: { scopeId: string; traceId: string } } }];
+    expect(path).toBe("/scopes/{scopeId}/setup-runs/{traceId}/stop");
+    expect(init.params.path).toEqual({ scopeId: "sc-web", traceId: "t-9" });
+    expect(await screen.findByText(/Stopped Prepare hosts/)).toBeTruthy();
+  });
+
+  // 2.5.9 FO-9 (question 264): a setup dialog learns of a freeze from the
+  // refusal, offers the override to someone who may, and sends it with the
+  // reason on the next start.
+  it("offers a setup run during a freeze from the refusal, and sends the reason", async () => {
+    serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] });
+    POST.mockResolvedValueOnce({
+      data: undefined,
+      error: {
+        code: "suppressed_by_calendar", message: "Suppressed: the installation is frozen (year-end)", overridable: true,
+        freezes: [{ kind: "installation", setAt: "2026-12-01T00:00:00Z", reason: "year-end", overridable: true }],
+      },
+    });
+    renderField();
+    const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
+    await waitFor(() => expect(prepare.disabled).toBe(false));
+    fireEvent.click(prepare);
+    fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
+    await screen.findByRole("option", { name: "deploy_key" });
+    fireEvent.change(screen.getByLabelText("With the key"), { target: { value: "deploy_key" } });
+    const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    const note = await screen.findByTestId("freeze-note");
+    expect(note.textContent).toMatch(/the installation freeze \(year-end\)/);
+    fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
+    fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "leaked key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start: Prepare hosts" }));
+    await waitFor(() => expect(POST).toHaveBeenCalledTimes(2));
+    const body = (POST.mock.calls[1] as unknown as [string, { body: { freezeOverride?: { reason: string } } }])[1].body;
+    expect(body.freezeOverride).toEqual({ reason: "leaked key" });
+  });
 });
+

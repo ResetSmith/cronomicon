@@ -61,8 +61,8 @@ func (s *Server) handleScopeReadiness(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "slot is active or next")
 		return
 	}
-	var owner, sshAuth string
-	if err := s.db.QueryRowContext(ctx, `SELECT owner_agency, ssh_auth FROM scopes WHERE id = ?`, scopeID).Scan(&owner, &sshAuth); err != nil {
+	var owner, sshAuth, scopeName string
+	if err := s.db.QueryRowContext(ctx, `SELECT owner_agency, ssh_auth, name FROM scopes WHERE id = ?`, scopeID).Scan(&owner, &sshAuth, &scopeName); err != nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
 		return
 	}
@@ -117,6 +117,16 @@ func (s *Server) handleScopeReadiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["retiredKeys"] = retired
+	// The setup run holding the scope's one slot, which the panel offers to
+	// stop (2.5.9 FOa).
+	active, err := settings.ScopeActiveSetupRun(ctx, s.db, scopeID, scopeName, owner)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if active != nil {
+		out["activeSetupRun"] = active
+	}
 	httpx.JSON(w, http.StatusOK, out)
 }
 

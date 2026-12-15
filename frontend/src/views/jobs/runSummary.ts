@@ -128,6 +128,8 @@ export type RunSummaryInput = {
   // When
   whenPhrase: string;
   deferred: boolean;
+  /** 2.5.9 FO-4: started now through the freezes in force: "<freezes> — <reason>", or "". */
+  freezeOverride?: string;
   // Advanced
   ansCheck: boolean;
   ansDiff: boolean;
@@ -268,6 +270,9 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
     // the only row inside would read "WHEN / WHEN / now".
     { key: "when", label: "", value: i.whenPhrase, accent: i.deferred ? "info" : undefined },
   ];
+  if (i.freezeOverride) {
+    when.push({ key: "freeze", label: "During a freeze", value: truncate(i.freezeOverride), accent: "warning" });
+  }
 
   // ── Advanced ───────────────────────────────────────────────────────────────
   // Non-default rows ONLY; the whole group vanishes when nothing is set. This is

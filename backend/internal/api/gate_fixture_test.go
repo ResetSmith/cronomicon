@@ -45,6 +45,12 @@ import (
 //	gAllViewer    viewer   on every scope   — reaches everything, holds no verb
 //	gAllComposer  composer on every scope   — custom role: compose and nothing else
 //	gAllFull      full     on every scope   — custom role: every permission
+//	gFinFreezer   freezer  on FIN           — custom role: manageFreezes alone (2.5.9)
+//	gFinComposer  composer on FIN           — custom role: compose alone (2.5.9)
+//	gAllFreezer   freezer  on every scope
+//	gAllNoFreezes nofreezes on every scope  — custom role: every permission but
+//	                                          manageFreezes (a global administrator
+//	                                          of everything else, 2.5.9)
 //	gMixed        gAllViewer + gFinAdmin    — the permission-blind case: reads as
 //	                                          "unrestricted" and is an admin of one
 //	                                          agency, and is neither a global admin
@@ -58,7 +64,13 @@ const (
 	gAllViewer   = "all-viewers"
 	gAllComposer = "all-composers"
 	gAllFull     = "all-full"
-	gMixed       = gAllViewer + "," + gFinAdmin
+	// 2.5.9 FO: the eighth permission's holders and its one non-holder of
+	// everything else.
+	gFinFreezer   = "fin-freezers"
+	gFinComposer  = "fin-composers"
+	gAllFreezer   = "all-freezers"
+	gAllNoFreezes = "all-nofreezes"
+	gMixed        = gAllViewer + "," + gFinAdmin
 )
 
 // gateServer boots a trusted-header server over a migrated database seeded with
@@ -93,9 +105,11 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 
 	exec(`INSERT INTO roles (name, description, builtin, rank,
 	                         trigger_jobs, kill_jobs, manage_env_vars,
-	                         publish_schedule, configure_app, manage_roles, compose)
-	      VALUES ('composer','Authors jobs and workflows; nothing else.',0,2, 0,0,0, 0,0,0, 1),
-	             ('full','Every permission, under a name that is not admin.',0,3, 1,1,1, 1,1,1, 1)`)
+	                         publish_schedule, configure_app, manage_roles, compose, manage_freezes)
+	      VALUES ('composer','Authors jobs and workflows; nothing else.',0,2, 0,0,0, 0,0,0, 1, 0),
+	             ('full','Every permission, under a name that is not admin.',0,3, 1,1,1, 1,1,1, 1, 1),
+	             ('freezer','Manages freezes; nothing else.',0,2, 0,0,0, 0,0,0, 0, 1),
+	             ('nofreezes','Every permission but Manage freezes.',0,3, 1,1,1, 1,1,1, 1, 0)`)
 
 	for _, a := range []string{"FIN", "TAX"} {
 		exec(`INSERT INTO agencies (id,name,created_at) VALUES (?,?,'2026-01-01T00:00:00Z')`, "ag:"+a, a)
@@ -130,6 +144,10 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 	grant(gAllViewer, "viewer", "")
 	grant(gAllComposer, "composer", "")
 	grant(gAllFull, "full", "")
+	grant(gFinFreezer, "freezer", "FIN")
+	grant(gFinComposer, "composer", "FIN")
+	grant(gAllFreezer, "freezer", "")
+	grant(gAllNoFreezes, "nofreezes", "")
 	if seed != nil {
 		seed(exec)
 	}

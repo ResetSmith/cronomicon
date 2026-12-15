@@ -53,8 +53,7 @@ var centralHeld = []struct {
 	{"job", "jobs built in the app", `SELECT name FROM jobs WHERE source <> 'git' AND owner_agency = 'global' AND deleted_at IS NULL ORDER BY name`,
 		"A job's name is the installation's, and this one keeps it here and in the recycle bin: note its settings, delete it " +
 			"here and then for good (Settings → Recycle Bin → Delete forever), then make it again in the agency whose work it is " +
-			"(Jobs, working in that agency) or publish it into that agency's repository. Jobs built in the app are not moved: " +
-			"2.6.0 keeps definitions in Git only."},
+			"(Jobs, working in that agency) or publish it into that agency's repository. Jobs built in the app are not moved."},
 	{"workflow", "workflows built in the app", `SELECT name FROM workflows WHERE source <> 'git' AND owner_agency = 'global' AND deleted_at IS NULL ORDER BY name`,
 		"A workflow's name is the installation's, and this one keeps it here and in the recycle bin: note its steps, delete " +
 			"it here and then for good (Settings → Recycle Bin → Delete forever), then make it again in its agency or publish " +

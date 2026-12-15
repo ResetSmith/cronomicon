@@ -247,9 +247,9 @@ func TestPermissionsOrIsCompleteOverEveryField(t *testing.T) {
 			t.Errorf("Has(%q) = false on an all-true Permissions — missing switch case", n)
 		}
 	}
-	if len(names) != 7 {
+	if len(names) != 8 {
 		t.Fatalf("permission list has %d entries; update the OpenAPI Role schema, the roles "+
-			"table columns (migration 800 + 990) and this test together", len(names))
+			"table columns (migrations 800, 990 and 1870) and this test together", len(names))
 	}
 }
 

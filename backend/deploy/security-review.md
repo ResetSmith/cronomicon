@@ -788,7 +788,7 @@ repository. Rows marked 2.3.0, 2.4.0, 2.5.0 or 2.5.3 say what changed.
 
 | # | Control | Enforced by | Verification |
 |---|---|---|---|
-| GC-1 | **Install-wide writes need a global administrator** — an unrestricted grant that itself carries the permission: every install-wide setting, the agency catalog, role templates and, from 2.3.0, an agency's Vault path prefixes, the local runner's setting and signing every session out; from 2.4.0 the installation-wide freeze; from 2.5.0 an agency's group list (GA-1), its concurrency cap (QT-1) and giving a definition to an agency (IN-12, `POST /agencies/{agencyId}/assign`). (Bastions and hand-written host records left this list in 2.3.0: they have an owner, GC-7. **2.4.0:** Git sync and scope resync left it: each works on one repository, `configureApp` on its agency (the built-in agency's a global administrator's until 2.5.3, when it lost its repository). **2.5.0:** alert rules left it (AL-3, below), and so did the audit export, now any `configureApp` holder's, filtered to the agencies they administer) | `api.requireGlobal` (`Identity.GlobalAdmin(perm)`) | **Automated:** `TestInstallWideRoutesRefuseAnAdminOfOneAgency` probes every route the table classes as global |
+| GC-1 | **Install-wide writes need a global administrator** — an unrestricted grant that itself carries the permission: every install-wide setting, the agency catalog, role templates and, from 2.3.0, an agency's Vault path prefixes, the local runner's setting and signing every session out; from 2.4.0 the installation-wide freeze (from 2.5.9 the permission is Manage freezes, not configureApp: FO-a below); from 2.5.0 an agency's group list (GA-1), its concurrency cap (QT-1) and giving a definition to an agency (IN-12, `POST /agencies/{agencyId}/assign`). (Bastions and hand-written host records left this list in 2.3.0: they have an owner, GC-7. **2.4.0:** Git sync and scope resync left it: each works on one repository, `configureApp` on its agency (the built-in agency's a global administrator's until 2.5.3, when it lost its repository). **2.5.0:** alert rules left it (AL-3, below), and so did the audit export, now any `configureApp` holder's, filtered to the agencies they administer) | `api.requireGlobal` (`Identity.GlobalAdmin(perm)`) | **Automated:** `TestInstallWideRoutesRefuseAnAdminOfOneAgency` probes every route the table classes as global |
 | GC-3 | **"Unrestricted" is never checked without the permission** — a viewer on all scopes who administers one agency is not a global administrator | `requireRoleTemplateAdmin`, `requireGrantWritable`, script bindings, placement | **Automated:** `TestGC_UnrestrictedViewerWhoAdministersOneAgencyIsNotAGlobalAdmin`, `TestAViewerOfEveryScopeCanChangeNothing` |
 | GC-4 | **No route decides on a role's name.** **2.4.0 and 2.5.0:** there are no shared authoring surfaces any more. A reusable schedule and a calendar are compose on their owner agency (2.4.0); a definition's reactions compose on its agency (2.4.2); the recycle bin and a definition's revisions compose on the definition's agency, a name resolving among the definitions the caller composes on and a purge by uid (2.5.0, SO-2). Until then they needed compose and configureApp on one unrestricted grant (`requireComposeAdmin`, removed in 2.5.0) | the routes' owner gates (`writeRouteGates`) | **Automated:** `TestGC_SharedAuthoringNeedsComposeAndConfigureOnEveryAgency`, `TestC3_AnAgencyRestoresItsOwnBinnedJobAndSeesNoOther` |
 | GC-5 | **A service account is a grant** — mint and revoke obey own-agency, no-all-scopes and no-amplification; the list is filtered | `requireGrantWritable` in `createServiceAccount` / `revokeServiceAccount` | **Automated:** `TestGC_ServiceAccountsFollowTheDelegationRules` |
@@ -856,7 +856,8 @@ Accepted notes:
   (2.5.0). What still acts on every agency is an alert rule of Administration's,
   which matches every agency's runs, and the installation's settings (the freeze,
   the concurrency ceiling, retention, sign-in, the relay); both are a global
-  administrator's to write.
+  administrator's to write (the freeze, since 2.5.9, one holding Manage
+  freezes).
 - **A sub-workflow is authorized as it resolves at that moment.** A child that
   is disabled when its parent is triggered and enabled before its step is
   reached runs on an authorization that did not see it.
@@ -1316,3 +1317,46 @@ not read it gone.
 - **A store's clock.** A Vault / OpenBao issuer sets a certificate's end from its
   own clock; one running more than 30 seconds ahead of Cronomicon's fails every
   signature (Test signing says *the store's clock is ahead*). Keep both on NTP.
+
+## Freezes, and running during one (2.5.9)
+
+A freeze is a control on change: while the installation freeze or an agency's
+freeze calendar holds, nothing of that agency is started (FO-1 to FO-13 in the
+plan). 2.5.9 makes freezes a permission of their own, **Manage freezes**, lets
+a person walk one run through a freeze in force, with a reason, and judges a
+freeze where a run is taken as well as where it is produced. An override is an
+**authorised walk through a control**: the person and the reason are recorded
+and announced, so that it is seen, not prevented.
+
+**Watch for it.** Make an alert rule for **A run is started during a freeze**
+(`freeze-overridden`) on Administration, which matches every agency's runs, and
+send it where the people who set the freeze will read it. Each override is also
+a change-log row (category Runs, the run's agency, with the person's relation
+to it as judged when they asked) and an Activity row, and History marks the
+run *During a freeze*. The upgrade gives Manage freezes to the built-in `admin`
+role only; `cronomicon preflight` lists the grants that lose freeze abilities.
+
+| # | Control | Enforced by | Verification |
+|---|---|---|---|
+| FO-a | **Freezes are their own permission** — Manage freezes (`roles.manage_freezes`, migration 1870, given to `admin` only) sets, schedules and lifts freezes; a freeze calendar is Manage freezes's and an ordinary one compose's, checked on the stored kind before AND after every write (create, edit, days, delete, catalogue copies, updates, auto mode, push), inside the write's transaction; the installation freeze is Manage freezes on a grant that reaches every agency; a delegate grants it only where they hold it | `api.requireCalendarWrite`, `requireStoredCalendarKind`, `freeze_mount.go` (`requireGlobal(PermManageFreezes)`), the grant writers' amplification check | **Automated:** `api.TestFO11_EachCalendarKindIsItsPermissions`, `api.TestFO11_DeleteAddToAgenciesAndPropagation`, `api.TestFO_ADelegateCannotGrantManageFreezes`, `preflight.TestThe259SectionListsTheGrantsThatLoseFreezes` |
+| FO-b | **An override is the run's permission and Manage freezes on one grant** — judged per freeze before the gate: a freeze calendar on a grant covering the run's scope in its agency, the installation freeze (and a job with no scope) on one reaching every agency; a setup run configureApp in place of Run; 403 `freeze_override_not_allowed` names what is lacking | `api.mayOverride` (`auth.GlobalAdminAll`, `CanInAll`, `CanAgencyAll`) | **Automated:** `auth.TestFO_SeveralPermissionsComeFromOneGrant`, `api.TestFO_APersonsRunThroughAFreeze`, `api.TestFO_BothFreezesSplitGrantsAndAParkedStart` |
+| FO-c | **Only the freeze tier, only that run, only what was judged** — the override skips the freeze tier and no other gate (pause, the caps, Administration runs nothing); a person's start only (a token's is refused, a workflow is not started through a freeze, a deferred run cannot carry one); the gate's second read of the freezes must be covered by the ones the person was judged on, else 409 with the freezes now in force | `scheduler.Evaluate` (`OverrideFreeze`, `Overrode`, `FreezesUnread`), `scheduler.FreezesCovered`, `SameFreeze` | **Automated:** `scheduler.TestFO_TheGateOverridesAFreezeForTheStartsThatMay`, `scheduler.TestFO_AnOverrideLetsNoOtherGateThrough`, `scheduler.TestFO_AnOverrideCoversOnlyWhatItNames`, `api.TestFO_AServiceAccountsStartCarriesNoOverride`, `api.TestFO_AWorkflowIsNotStartedThroughAFreeze` |
+| FO-d | **Recorded with the run and announced** — `runs.freeze_override` (who, why, when, relation, every freeze), written by the one run writer at insert; a change-log row, an activity row and the alert `freeze-overridden`; a run parked by Queue policy keeps its override only while the freezes it named are the ones in force (a calendar by uid), announced at promotion | `scheduler.FreezeOverride`, `AnnounceFreezeOverride`, `promoteOne` | **Automated:** `scheduler.TestFO_AParkedOverrideIsHonouredWhileItsFreezeHolds`, `scheduler.TestFO_AParkedOverrideOutlivesMidnightUnderTheSameCalendar`, `api.TestFO_APersonsRunThroughAFreeze` |
+| FO-e | **A freeze is judged where a run is taken** — a queued run is not claimed while the installation freeze or a freeze calendar of its agency holds, in the claim and both mirrors (workflow steps and overridden runs exempt); the scheduler's tick ends such a run as skipped with the reason; a running run is not touched; the local runner the same | `execspec.FreezeRuleSQL`, `runner.Claim`, `EligibleOnlineRunnerForRun`, `UnclaimableReason`, `Scheduler.EndFrozenQueuedRuns`, `calendar.ReadFreezesNow` | **Automated:** `runner.TestFO13_AFreezeStopsAQueuedRunAndTheTickEndsIt` (96 arrangements, the claim, both mirrors and the tick agreeing), `runner.TestFO13_TheWindowTheReasonAndARunningRun`, `runner.TestFO13_TheLocalRunnerTakesNothingAFreezeStops`, `scheduler.TestFO_TheFreezeReadersAgree` |
+
+**Not promised, and why:**
+
+- **An override is not a second person's approval.** One person holding both
+  permissions on one grant starts the run; the record and the alert are how it
+  is seen afterwards. Give Manage freezes to the people who set freezes, not to
+  everyone who runs jobs.
+- **A freeze does not stop a run already taken.** A run a runner holds when the
+  freeze comes into force finishes, and so does a running workflow's next step.
+- **A freeze read that fails admits.** The gate and the claim log a failed read
+  and let the run through rather than stopping every agency's work on a
+  database error.
+- **The reason is free text.** It is recorded as written, masked like any audit
+  text, and judged by nobody.
+- **The tick ends a frozen queued run at its next pass**, not at the instant the
+  freeze comes into force; no runner takes it in between.
+

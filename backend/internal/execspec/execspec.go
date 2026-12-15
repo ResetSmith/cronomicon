@@ -761,12 +761,45 @@ func EligibleOnlineRunnerForRun(ctx context.Context, db *sql.DB, runID string) (
 	if reqJSON == "" {
 		reqJSON = "[]"
 	}
+	ok, err = anyRunnerClaims(ctx, db, true, `(SELECT * FROM runs WHERE id = ?)`, []any{runID},
+		runType.String, reqJSON, ag, scope.String, scopeOwner, needsInjection, bindsKey)
+	if err != nil {
+		return false, requires, err
+	}
+	// 2.5.9 FO-13: the claim's freeze rule, a property of the run and not of a
+	// runner, so beside anyRunnerClaims and never in it (the setup route's
+	// RegisteredRunnerCouldClaim shares that body, and a freeze there answers
+	// its own 409). A read that fails is no freeze, as at the claim.
+	if ok {
+		if f, ferr := FreezesNowForClaim(ctx, db); ferr == nil {
+			frozen, _, rerr := RunFrozen(ctx, db, runID, f)
+			if rerr != nil {
+				return false, requires, rerr
+			}
+			ok = !frozen
+		}
+	}
+	return ok, requires, nil
+}
+
+// anyRunnerClaims is the claim's predicate seen from one run's side, over
+// every runner (onlineOnly: the online ones): the run aliased dr is read from
+// runFrom (a one-row subquery, with runArgs). EligibleOnlineRunnerForRun and
+// RegisteredRunnerCouldClaim share it, so the two ask the same question.
+func anyRunnerClaims(ctx context.Context, db *sql.DB, onlineOnly bool, runFrom string, runArgs []any,
+	runType, reqJSON, ag, scope, scopeOwner string, needsInjection, bindsKey bool) (bool, error) {
+	online := ""
+	if onlineOnly {
+		online = `rn.status = 'online' AND `
+	}
 	caps := EffectiveCapsSQL("rn")
-	err = db.QueryRowContext(ctx, `
+	args := []any{runType, reqJSON, ag, scope, scopeOwner, scope, scopeOwner, needsInjection, bindsKey}
+	args = append(args, runArgs...)
+	var ok bool
+	err := db.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM runners rn
-			WHERE rn.status = 'online'
-			  AND ? IN `+caps+`
+			WHERE `+online+`? IN `+caps+`
 			  AND NOT EXISTS (
 			    SELECT 1 FROM json_each(?) je
 			    WHERE je.value NOT IN `+caps+` AND `+RequirementCountsSQL("je.value")+`)
@@ -783,12 +816,73 @@ func EligibleOnlineRunnerForRun(ctx context.Context, db *sql.DB, runID string) (
 			  AND (? = 0 OR rn.allow_secret_injection = 1)
 			  AND `+localRunnerCannotSQL("rn")+`
 			  -- 2.5.7 RK-6, RK-10: the claim's delivery rule, over the run's row
-			  AND EXISTS (SELECT 1 FROM runs dr WHERE dr.id = ? AND `+DeliveryRuleSQL("dr", "rn.id", injectionGateArmed.Load())+`)
-		)`, runType.String, reqJSON, ag, scope.String, scopeOwner, scope.String, scopeOwner, needsInjection, bindsKey, runID).Scan(&ok)
-	if err != nil {
-		return false, requires, err
+			  AND EXISTS (SELECT 1 FROM `+runFrom+` dr WHERE `+DeliveryRuleSQL("dr", "rn.id", injectionGateArmed.Load())+`)
+		)`, args...).Scan(&ok)
+	return ok, err
+}
+
+// ProspectiveRun is a run a producer is about to write, as the claim rule
+// reads it: the run columns the pieces in claimrule.go name, and nothing
+// else. RegisteredRunnerCouldClaim judges it before the run exists.
+type ProspectiveRun struct {
+	Scope         string
+	AgenciesJSON  string // the run's agency snapshot, by name
+	OwnerAgency   string // the id runs_owner_stamped would write
+	RunType       string
+	RequiresJSON  string // "" for none
+	SetupAction   string
+	SSHCredential string
+	SSHUser       string
+	BecomeSecret  string
+	OverrideJSON  string
+	JobName       string
+	JobSource     string
+	JobUID        string
+	ScriptUID     string
+}
+
+// fromSQL is the run as a one-row subquery with the columns of runs the claim
+// rule reads, each as the run writer stores it (NULL for none where it does).
+func (p ProspectiveRun) fromSQL() (string, []any) {
+	return `(SELECT '' AS id, ? AS scope, ? AS agencies_json, ? AS owner_agency, ? AS run_type,
+	                NULLIF(?, '') AS requires_json, NULLIF(?, '') AS setup_action, NULLIF(?, '') AS ssh_credential,
+	                NULLIF(?, '') AS ssh_user, NULLIF(?, '') AS become_secret, NULLIF(?, '') AS override_json,
+	                ? AS job_name, NULLIF(?, '') AS job_source, NULLIF(?, '') AS job_uid, NULLIF(?, '') AS script_uid)`,
+		[]any{p.Scope, p.AgenciesJSON, p.OwnerAgency, p.RunType, p.RequiresJSON, p.SetupAction, p.SSHCredential,
+			p.SSHUser, p.BecomeSecret, p.OverrideJSON, p.JobName, p.JobSource, p.JobUID, p.ScriptUID}
+}
+
+// RegisteredRunnerCouldClaim reports whether some registered runner, online
+// or not, passes the claim rule for a run not yet written: the setup route's
+// question before it writes a run (the review of 2.5.8, item 6), so a run no
+// runner can take is refused rather than left waiting with the scope's one
+// setup slot. Offline is an ordinary wait. A read that fails is an error, not
+// "none" or "some".
+func RegisteredRunnerCouldClaim(ctx context.Context, db *sql.DB, p ProspectiveRun) (bool, error) {
+	from, args := p.fromSQL()
+	var needsInjection, bindsKey bool
+	if err := db.QueryRowContext(ctx, `SELECT `+RunDeliversMaterialSQL("r")+`, `+RunBindsKeySQL("r")+` FROM `+from+` r`, args...).
+		Scan(&needsInjection, &bindsKey); err != nil {
+		return false, err
 	}
-	return ok, requires, nil
+	if !injectionGateArmed.Load() {
+		needsInjection = false
+	}
+	var names []string
+	_ = json.Unmarshal([]byte(p.AgenciesJSON), &names)
+	scopeOwner, err := RunScopeOwner(ctx, db, names)
+	if err != nil {
+		return false, err
+	}
+	req := p.RequiresJSON
+	if req == "" {
+		req = "[]"
+	}
+	ag := p.AgenciesJSON
+	if ag == "" {
+		ag = "[]"
+	}
+	return anyRunnerClaims(ctx, db, false, from, args, p.RunType, req, ag, p.Scope, scopeOwner, needsInjection, bindsKey)
 }
 
 // JobRef names the job a run is of. UID is the run's job_uid and is what

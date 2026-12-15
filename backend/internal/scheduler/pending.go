@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/ResetSmith/cronomicon/internal/calendar"
 	"strings"
 	"time"
 
@@ -95,6 +96,7 @@ func (s *Scheduler) SetPendingWorkflowFirer(f PendingWorkflowFirer) {
 // pendingLoop ticks the promotion pass. Started from Start alongside the
 // backstop loop; the immediate first pass is the restart catch-up.
 func (s *Scheduler) pendingLoop(ctx context.Context) {
+	s.EndFrozenQueuedRuns(ctx)
 	s.PromotePending(ctx)
 	t := time.NewTicker(pendingPromoteInterval)
 	defer t.Stop()
@@ -103,6 +105,9 @@ func (s *Scheduler) pendingLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			// The freeze first (2.5.9 FO-13): ending what a freeze stops frees
+			// its concurrency key and its place under the caps before promotion.
+			s.EndFrozenQueuedRuns(ctx)
 			s.PromotePending(ctx)
 		}
 	}
@@ -193,6 +198,16 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 				reason += " (held while its " + p.kind + " was in the recycle bin)"
 			case strings.HasPrefix(p.gateKind.String, GateHoldPrefix):
 				reason += " (held by the " + strings.TrimPrefix(p.gateKind.String, GateHoldPrefix) + " gate)"
+			case p.gateKind.String == gateConcurrency:
+				// A run parked behind an active one keeps its concurrency stamp
+				// while a freeze holds it (2.5.9 FO0): the freeze is named here,
+				// at its expiry, rather than by a stamp that would end its place
+				// in the queue.
+				if now, err := calendar.ReadFreezesNow(ctx, s.db, time.Now(), s.location()); err == nil {
+					if fs := now.For(definitionAgency(ctx, s.db, p.ownerUID, p.kind)); len(fs) > 0 {
+						reason += " (held by " + FreezeWords(fs) + ")"
+					}
+				}
 			}
 		}
 		s.markPendingMissed(ctx, p, reason)
@@ -221,10 +236,26 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 	if p.isAdHoc() {
 		origin = OriginPromotionAdHoc
 	}
-	if g := Evaluate(ctx, s.db, s.log, GateRequest{
+	// 2.5.9 FO-5: a person's start parked by Queue policy carries the override
+	// it was given. It is honoured only while every freeze in force is one it
+	// named (the installation freeze's setAt, a calendar's uid and day);
+	// otherwise the row is judged afresh: held by another freeze, or started
+	// with nothing recorded as overridden when none is in force.
+	parked, hasOverride := p.parkedOverride()
+	overriding := false
+	agency := definitionAgency(ctx, s.db, p.ownerUID, p.kind)
+	if hasOverride && origin == OriginPromotion && p.byHand() {
+		if now, err := calendar.ReadFreezesNow(ctx, s.db, time.Now(), s.location()); err != nil {
+			s.log.Error("pending: read the freezes for a parked override", "job", p.name, "err", err)
+		} else if cur := now.For(agency); len(cur) > 0 && parked.Covers(cur) {
+			overriding = true
+		}
+	}
+	g := Evaluate(ctx, s.db, s.log, GateRequest{
 		Origin: origin, Source: p.source, OwnerKind: p.kind, Name: p.name, UID: p.ownerUID,
-		Hand: p.byHand(),
-	}, s.location()); !g.Allowed {
+		Hand: p.byHand(), OverrideFreeze: overriding,
+	}, s.location())
+	if !g.Allowed {
 		// STAMPED, not just logged. A held row's run_at is already in the past, and
 		// /schedules/upcoming admits a past-dated row only when a gate names it —
 		// which is exactly why the QP and recycle-bin holds stamp one. A row held
@@ -412,6 +443,19 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 		if p.gateKind.String == gateConcurrency {
 			params.ScheduledFor = p.createdAt
 		}
+		// FO-5, FO-6: the record is what the gate overrode NOW, never the
+		// parked copy: a stale one is never written.
+		params.FreezeOverride = ""
+		if overriding && len(g.Overrode) > 0 {
+			// The gate's second read must be covered by the parked override,
+			// as at the route (the review of FO1, finding 1): else held.
+			if !parked.Covers(g.Overrode) {
+				s.holdForGate(ctx, p, GateOutcome{Gate: "calendar", Reason: "a freeze its override does not name came into force"})
+				return
+			}
+			parked.Freezes = g.Overrode
+			params.FreezeOverride = parked.JSON()
+		}
 		if !s.deletePending(ctx, p.id) {
 			return // raced with a cancel
 		}
@@ -419,6 +463,14 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 		if err != nil {
 			s.log.Error("pending: enqueue failed", "job", p.name, "err", err)
 			return
+		}
+		if params.FreezeOverride != "" {
+			if err := AnnounceFreezeOverride(ctx, s.db, s.notifierRef(), FreezeOverrideNotice{
+				TraceID: traceID, Agency: agency, JobName: params.JobName, JobUID: params.JobUID, Scope: params.Scope,
+				What: "the job " + params.JobName, Override: parked,
+			}); err != nil {
+				s.log.Error("pending: record a freeze override", "trace", traceID, "err", err)
+			}
 		}
 		s.log.Info("pending: fired job run", "job", p.name, "source", p.source, "trace", traceID,
 			"scheduledBy", p.scheduledBy, "runAt", p.runAt)
@@ -803,6 +855,19 @@ func (s *Scheduler) dropForCalendars(ctx context.Context, p pendingRow, g GateOu
 // deferral (isAdHoc), or a person's Run the queue parked behind an active one
 // (its frozen params say manual). The definition's own calendars gate
 // neither (2.5.3, CA-32).
+// parkedOverride is the freeze override a parked job start carries (2.5.9
+// FO-5), read before the gate (the params are otherwise decoded after it).
+func (p pendingRow) parkedOverride() (FreezeOverride, bool) {
+	if p.kind != "job" || !p.paramsJSON.Valid {
+		return FreezeOverride{}, false
+	}
+	var pp struct{ FreezeOverride string }
+	if json.Unmarshal([]byte(p.paramsJSON.String), &pp) != nil {
+		return FreezeOverride{}, false
+	}
+	return ParseFreezeOverride(pp.FreezeOverride)
+}
+
 func (p pendingRow) byHand() bool {
 	if p.isAdHoc() {
 		return true

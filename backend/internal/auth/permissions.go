@@ -29,7 +29,7 @@ import (
 // wire contract: they are what GET /roles emits and what the OpenAPI Role schema
 // pins, so renaming a field is a contract change.
 //
-// SEVEN permissions since AF-2 (six before it). viewDashboard and editSchedules were deleted in
+// EIGHT permissions since 2.5.9 (FO-10: manageFreezes), seven since AF-2, six before it. viewDashboard and editSchedules were deleted in
 // v0.56.1 (RB-Q9/RB-Q13): neither had a predicate anywhere, and neither could get
 // one. viewDashboard gates nothing a session does not already reach, and the only
 // schedule-authoring surface is admin-gated by requireCompose — which RB-30's
@@ -37,7 +37,7 @@ import (
 // would be decorative by construction. A permission that cannot be enforced must
 // not be displayed as if it were; that is the disease this plan treats.
 //
-// All six are enforced. triggerJobs and killJobs were checked nowhere until RB-2
+// All are enforced. triggerJobs and killJobs were checked nowhere until RB-2
 // (FR-M1) wired them at every execution route in v0.56.4; RF-6 closed the two it
 // missed in v0.56.7.
 type Permissions struct {
@@ -55,6 +55,15 @@ type Permissions struct {
 	// requireComposeAdmin. An All-scoped (unscoped) job is also admin-only, which
 	// is what keeps RB-30's unscoped-scheduling bypass unreachable.
 	Compose bool `json:"compose"`
+	// ManageFreezes (2.5.9 FO-2, FO-11) — setting, scheduling and lifting
+	// freezes (an agency's freeze calendars, the administration's catalogue
+	// freezes, the installation freeze) and starting one run through a freeze
+	// in force. The permission that sets a freeze is the one that walks through
+	// it. Agency-bound like the others; the installation freeze is a grant's
+	// that reaches every agency. Migration 1870 gives it to the built-in admin
+	// role only; builtinRoles leaves it out, as it leaves compose out (the
+	// fallback before RefreshRoles predates both).
+	ManageFreezes bool `json:"manageFreezes"`
 }
 
 // Permission names, as they appear in JSON, in requirePerm's audit rows, and as
@@ -69,6 +78,7 @@ const (
 	PermConfigureApp    = "configureApp"
 	PermManageRoles     = "manageRoles"
 	PermCompose         = "compose"
+	PermManageFreezes   = "manageFreezes"
 )
 
 // PermissionNames is every permission, in wire order. Exported so the roles UI and
@@ -76,6 +86,7 @@ const (
 var PermissionNames = []string{
 	PermTriggerJobs, PermKillJobs, PermManageEnvVars,
 	PermPublishSchedule, PermConfigureApp, PermManageRoles, PermCompose,
+	PermManageFreezes,
 }
 
 // Has reports whether the set carries the named permission. An unrecognized name
@@ -96,6 +107,8 @@ func (p Permissions) Has(perm string) bool {
 		return p.ManageRoles
 	case PermCompose:
 		return p.Compose
+	case PermManageFreezes:
+		return p.ManageFreezes
 	}
 	return false
 }
@@ -118,6 +131,8 @@ func (p Permissions) With(perm string, v bool) Permissions {
 		p.ManageRoles = v
 	case PermCompose:
 		p.Compose = v
+	case PermManageFreezes:
+		p.ManageFreezes = v
 	}
 	return p
 }
@@ -134,6 +149,7 @@ func (p Permissions) Or(q Permissions) Permissions {
 		ConfigureApp:    p.ConfigureApp || q.ConfigureApp,
 		ManageRoles:     p.ManageRoles || q.ManageRoles,
 		Compose:         p.Compose || q.Compose,
+		ManageFreezes:   p.ManageFreezes || q.ManageFreezes,
 	}
 }
 
@@ -214,7 +230,7 @@ func RefreshRoles(ctx context.Context, database *sql.DB) error {
 	rows, err := database.QueryContext(ctx, `
 		SELECT name, COALESCE(description,''), builtin, rank,
 		       trigger_jobs, kill_jobs, manage_env_vars,
-		       publish_schedule, configure_app, manage_roles, compose
+		       publish_schedule, configure_app, manage_roles, compose, manage_freezes
 		FROM roles`)
 	if err != nil {
 		return err
@@ -228,7 +244,7 @@ func RefreshRoles(ctx context.Context, database *sql.DB) error {
 		if err := rows.Scan(&r.Name, &r.Description, &builtin, &r.Rank,
 			&r.Permissions.TriggerJobs, &r.Permissions.KillJobs, &r.Permissions.ManageEnvVars,
 			&r.Permissions.PublishSchedule, &r.Permissions.ConfigureApp, &r.Permissions.ManageRoles,
-			&r.Permissions.Compose); err != nil {
+			&r.Permissions.Compose, &r.Permissions.ManageFreezes); err != nil {
 			return err
 		}
 		r.Builtin = builtin != 0

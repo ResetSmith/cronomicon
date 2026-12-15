@@ -208,6 +208,29 @@ type GateRequest struct {
 	// Agency is the run's agency for a run with no definition (2.5.8 SC-19,
 	// a setup run: its scope's). Set, it answers whose freeze and cap apply.
 	Agency string
+	// OverrideFreeze (2.5.9 FO-8) skips the freeze tier, and the freeze tier
+	// only: every freeze in force is returned in GateOutcome.Overrode for the
+	// caller to record. The CALLER has judged the person's authority over each
+	// freeze (FO-2) first. Only a person's start of a job (OriginManual), a
+	// setup run (OriginSetup) and a person's parked start promoted
+	// (OriginPromotion with Hand) may carry it (FO-3, FO-5); any other request
+	// that sets it is refused (Gate "override_not_allowed"), a programming
+	// error. None of those origins judges a definition's own calendars, so an
+	// override never lets them through.
+	OverrideFreeze bool
+}
+
+// overrideAllowed is FO-3 and FO-5's list of the starts an override may ride.
+func (req GateRequest) overrideAllowed() bool {
+	switch req.Origin {
+	case OriginManual:
+		return req.OwnerKind != "workflow"
+	case OriginSetup:
+		return req.OwnerKind != "workflow"
+	case OriginPromotion:
+		return req.Hand && req.OwnerKind != "workflow"
+	}
+	return false
 }
 
 // agencyOf is whose freeze and cap judge the request: Agency when the run
@@ -239,6 +262,21 @@ type GateOutcome struct {
 	// refused it (2.5.3, CA-31): a start they stop is dropped, never held for
 	// another day (CA-32), where a freeze is held and re-judged.
 	Level string
+	// Freezes (2.5.9 FO-4) is every freeze in force for the run's agency when
+	// a freeze refused it (Gate "calendar", Level ""): the installation's and
+	// each freeze calendar of the agency, for the refusal to list. Empty when
+	// they could not be read (the verdict stands).
+	Freezes []calendar.FreezeInForce
+	// Overrode (2.5.9 FO-8) is every freeze in force that an OverrideFreeze
+	// request walked through, for the caller to record (FO-6). Empty when none
+	// was in force, or none could be read (fail-open: the record says only
+	// what was judged).
+	Overrode []calendar.FreezeInForce
+	// FreezesUnread (2.5.9) is an OverrideFreeze request the gate admitted
+	// without reading the freezes (the read failed: fail-open). The caller
+	// records the freezes it judged; otherwise an empty Overrode means none
+	// was in force.
+	FreezesUnread bool
 }
 
 func allowed() GateOutcome { return GateOutcome{Allowed: true} }
@@ -281,7 +319,46 @@ func Evaluate(ctx context.Context, database *sql.DB, log logger, req GateRequest
 		return GateOutcome{Gate: "pause", Reason: reasonJobPaused}
 	}
 
-	if pol.globalFreeze {
+	if req.OverrideFreeze && !req.overrideAllowed() {
+		return GateOutcome{Gate: "override_not_allowed",
+			Reason: "a freeze override is a person's start of one job or setup run (2.5.9 FO-3)"}
+	}
+
+	if pol.globalFreeze && req.OverrideFreeze {
+		// The freeze tier is skipped; what it would have judged is returned,
+		// every freeze in force (FO-8: freezeTier stops at the first).
+		agency := req.agencyOf(ctx, database, req.UID, kind)
+		now, err := calendar.ReadFreezesNow(ctx, database, time.Now(), appLocationOrDB(ctx, database, appLoc))
+		if err != nil {
+			logErr(log, "gate: read the freezes for an override — admitting the run with what the caller judged", "err", err)
+			if pol.fleetCap {
+				if v := runcap.AtProduction(ctx, database, agency); v.Reached {
+					out := GateOutcome{Gate: "cap", Reason: capReason(v)}
+					if v.Agency {
+						out.CapAgency = v.AgencyName
+					}
+					return out
+				}
+			}
+			out := allowed()
+			out.FreezesUnread = true
+			return out
+		} else {
+			overrode := now.For(agency)
+			if pol.fleetCap {
+				if v := runcap.AtProduction(ctx, database, agency); v.Reached {
+					out := GateOutcome{Gate: "cap", Reason: capReason(v)}
+					if v.Agency {
+						out.CapAgency = v.AgencyName
+					}
+					return out
+				}
+			}
+			out := allowed()
+			out.Overrode = overrode
+			return out
+		}
+	} else if pol.globalFreeze {
 		var b calendar.Bindings
 		uid := req.UID
 		if pol.definitionCalendars && !req.Hand {
@@ -292,13 +369,21 @@ func Evaluate(ctx context.Context, database *sql.DB, log logger, req GateRequest
 			if v.Level != "" || v.AlsoAllowedBy != "" {
 				reason = calendar.Reason(v) // the definition's own, said as such
 			}
-			return GateOutcome{
+			out := GateOutcome{
 				Gate:     "calendar",
 				Reason:   reason,
 				Calendar: v.Calendar,
 				Day:      day,
 				Level:    v.Level,
 			}
+			// A freeze (not the definition's own calendars): every freeze in
+			// force, for the refusal to list (FO-4).
+			if v.Level == "" {
+				if now, err := calendar.ReadFreezesNow(ctx, database, time.Now(), appLocationOrDB(ctx, database, appLoc)); err == nil {
+					out.Freezes = now.For(req.agencyOf(ctx, database, uid, kind))
+				}
+			}
+			return out
 		}
 	}
 
@@ -418,21 +503,15 @@ func appLocationOrDB(ctx context.Context, database *sql.DB, loc *time.Location) 
 	if loc != nil {
 		return loc
 	}
-	var tz sql.NullString
-	_ = database.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'timezone'`).Scan(&tz)
-	if tz.Valid {
-		if l, err := time.LoadLocation(strings.TrimSpace(tz.String)); err == nil {
-			return l
-		}
-	}
-	// UTC, matching what the APP resolves to when the key is absent:
-	// assembleGlobalSettings defaults `timezone` to "UTC", and the row is written
-	// only when an operator saves General Settings (or the demo seeder runs), so a
-	// production install that never opens that page has no row at all. Falling back
-	// to time.Local here instead would put this gate in the machine's zone while
-	// every other schedule surface was in UTC — the FX-B #11 defect class, and
-	// invisible on a UTC box, which is where it would be developed.
-	return time.UTC
+	// UTC when the key is absent, matching what the APP resolves to:
+	// assembleGlobalSettings defaults `timezone` to "UTC", and the row is
+	// written only when an operator saves General Settings (or the demo seeder
+	// runs), so a production install that never opens that page has no row at
+	// all. Falling back to time.Local instead would put this gate in the
+	// machine's zone while every other schedule surface was in UTC: the FX-B
+	// #11 defect class, invisible on a UTC box. One reader since 2.5.9, shared
+	// with the claim's freeze (calendar.AppLocation).
+	return calendar.AppLocation(ctx, database)
 }
 
 // globalFreezeVerdict evaluates ONLY the global calendar tier — the fleet-wide

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -54,8 +55,11 @@ func (s *Server) mountCalendars(mux *http.ServeMux) {
 	// on its owner, checked in each handler (requireCalendarOwner). Until then
 	// every calendar was Global's, a compose administrator over every agency's
 	// alone to write, and a global one froze every agency.
+	// The outer gate is compose OR Manage freezes (2.5.9 FO-11): which one a
+	// write needs is the calendar's kind, before and after, known only in the
+	// handler (requireCalendarWrite).
 	compose := func(h http.HandlerFunc) http.Handler {
-		return s.requirePerm(auth.PermCompose, func(p rolePermissions) bool { return p.Compose })(h)
+		return s.requirePerm(calendarWritePerms, permComposeOrManageFreezes)(h)
 	}
 	owned := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -128,16 +132,109 @@ func (s *Server) calendarRef(w http.ResponseWriter, r *http.Request) (owner, nam
 // (I2: a name is unique within an agency only).
 func calKey(owner, name string) string { return owner + "\x00" + name }
 
-// requireCalendarOwner answers 403 unless the caller holds compose on the
-// agency a calendar is (or is to be) owned by.
+// requireCalendarOwner answers 403 unless the caller holds, on the agency a
+// calendar is (or is to be) owned by, one of the two permissions a calendar is
+// written with (2.5.9 FO-11): compose for an ordinary calendar, Manage
+// freezes for a freeze calendar. It is the first check, made before the
+// handler knows the calendar's kind; requireCalendarWrite then asks for the
+// kind's own permission.
 func (s *Server) requireCalendarOwner(w http.ResponseWriter, r *http.Request, owner string) bool {
 	id, _ := auth.IdentityFrom(r.Context())
-	if id.CanAgency(auth.PermCompose, owner) {
+	if id.CanAgency(auth.PermCompose, owner) || id.CanAgency(auth.PermManageFreezes, owner) {
 		return true
 	}
-	s.denyEntityAgency(w, r, id, auth.PermCompose, auth.AllScopes,
-		"a calendar belongs to one agency, and writing it takes compose on that agency")
+	s.denyEntityAgency(w, r, id, calendarWritePerms, auth.AllScopes,
+		"a calendar belongs to one agency, and writing it takes compose (an ordinary calendar) or Manage freezes (a freeze calendar) on that agency")
 	return false
+}
+
+// calendarWritePerms names the calendar routes' outer gate in a refusal and
+// its audit row (the review of FO1, finding 10): either permission passes it.
+const calendarWritePerms = auth.PermCompose + " or " + auth.PermManageFreezes
+
+// calendarKindPerm is the permission a calendar of a kind is written with
+// (2.5.9 FO-11): a freeze calendar (calendars.global) is Manage freezes's, an
+// ordinary calendar compose's.
+func calendarKindPerm(freeze bool) string {
+	if freeze {
+		return auth.PermManageFreezes
+	}
+	return auth.PermCompose
+}
+
+// requireCalendarWrite answers 403 unless the caller holds, on owner, the
+// permission of the calendar's kind BEFORE the change and the one of its kind
+// AFTER it (2.5.9 FO-11): turning an ordinary calendar into a freeze, or a
+// freeze back, needs both. owner is the built-in agency's for a catalogue
+// calendar, where CanAgency is GlobalAdmin: a catalogue freeze is a global
+// administrator's of Manage freezes, since a pushed or automatic copy stops
+// the agencies it reaches.
+func (s *Server) requireCalendarWrite(w http.ResponseWriter, r *http.Request, owner string, before, after bool) bool {
+	id, _ := auth.IdentityFrom(r.Context())
+	for _, kind := range []bool{before, after} {
+		perm := calendarKindPerm(kind)
+		if id.CanAgency(perm, owner) {
+			continue
+		}
+		why := "this is an ordinary calendar, and writing one takes compose on its agency"
+		if kind {
+			why = "this is a freeze calendar (or would become one), and setting, changing or lifting a freeze takes Manage freezes on its agency"
+		}
+		s.denyEntityAgency(w, r, id, perm, auth.AllScopes, why)
+		return false
+	}
+	return true
+}
+
+// calendarIsFreeze is the stored kind of a calendar (calendars.global).
+func (s *Server) calendarIsFreeze(ctx context.Context, owner, name string) (bool, error) {
+	var g int
+	err := s.db.QueryRowContext(ctx, `SELECT global FROM calendars WHERE owner_agency = ? AND name = ?`, owner, name).Scan(&g)
+	return g == 1, err
+}
+
+// requireStoredCalendarKind is requireCalendarWrite for a change that keeps
+// the calendar's kind (its days, its delete, a detach); it returns the kind
+// judged, which the write confirms in its transaction (calendarKindStill).
+func (s *Server) requireStoredCalendarKind(w http.ResponseWriter, r *http.Request, owner, name string) (bool, bool) {
+	freeze, err := s.calendarIsFreeze(r.Context(), owner, name)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return false, false
+	}
+	return freeze, s.requireCalendarWrite(w, r, owner, freeze, freeze)
+}
+
+// calendarKindStill confirms, inside the write's transaction, that the
+// calendar is still of the kind the permission was judged on (the review of
+// FO1, finding 4: a freeze made of it meanwhile would otherwise be changed or
+// lifted by someone without Manage freezes). Answers 409 when it is not.
+func (s *Server) calendarKindStill(w http.ResponseWriter, r *http.Request, tx *sql.Tx, owner, name string, freeze bool) bool {
+	var g int
+	if err := tx.QueryRowContext(r.Context(), `SELECT global FROM calendars WHERE owner_agency = ? AND name = ?`, owner, name).Scan(&g); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "calendar not found")
+			return false
+		}
+		httpx.Fail500(w, s.log, "db_error", err)
+		return false
+	}
+	if (g == 1) != freeze {
+		httpx.Fail(w, http.StatusConflict, "calendar_changed", "the calendar was made a freeze, or lifted, as you changed it: reload it and try again")
+		return false
+	}
+	return true
+}
+
+// calendarFlags are a calendar row's flags for the caller (2.4.2 question 55;
+// 2.5.9 FO-11): what its writes would answer. canEdit and canDelete need the
+// permission of its kind on its owner (a copy is read-only until made its own,
+// CA-27); canManage says the caller holds Manage freezes there (may make it a
+// freeze, or lift one).
+func calendarFlags(id auth.Identity, c *calendarRow) {
+	c.CanDelete = id.CanAgency(calendarKindPerm(c.Global), c.OwnerAgency)
+	c.CanEdit = c.CanDelete && c.FromCentral == nil
+	c.CanManage = id.CanAgency(auth.PermManageFreezes, c.OwnerAgency)
 }
 
 // calendarInput is the create/update request body (the CalendarInput schema).
@@ -172,8 +269,12 @@ type calendarRow struct {
 	// CanEdit and CanDelete say what the caller's writes would answer (2.4.2,
 	// question 55): compose on the owner (requireCalendarOwner). Set on the
 	// list.
-	CanEdit          bool   `json:"canEdit"`
-	CanDelete        bool   `json:"canDelete"`
+	CanEdit   bool `json:"canEdit"`
+	CanDelete bool `json:"canDelete"`
+	// CanManage (2.5.9 FO-11): the caller holds Manage freezes on the owner,
+	// so may make this calendar a freeze or lift one; an ordinary calendar's
+	// editor without it sees the freeze flag disabled, with the reason.
+	CanManage        bool   `json:"canManage"`
 	Description      string `json:"description,omitempty"`
 	Global           bool   `json:"global"`
 	RecordSuppressed bool   `json:"recordSuppressed"`
@@ -254,9 +355,8 @@ func (s *Server) listCalendars(w http.ResponseWriter, r *http.Request) {
 		v.annotate(&c) // a copy's link, a catalogue calendar's copies (CA4a)
 		c.Days = nil   // the list view carries counts and coverage, not every date
 		// A copy is read-only in its agency until made its own (CA-27); it may
-		// be deleted.
-		c.CanDelete = caller.CanAgency(auth.PermCompose, c.OwnerAgency)
-		c.CanEdit = c.CanDelete && c.FromCentral == nil
+		// be deleted. The kind's permission (2.5.9 FO-11).
+		calendarFlags(caller, &c)
 		items = append(items, c)
 	}
 	// The threshold ships with the data so the badge in the UI and any future
@@ -297,6 +397,8 @@ func (s *Server) getCalendar(w http.ResponseWriter, r *http.Request) {
 		v.annotate(row)
 		c.FromCentral, c.Copies = row.FromCentral, row.Copies
 	}
+	caller, _ := auth.IdentityFrom(r.Context())
+	calendarFlags(caller, &c)
 	httpx.JSON(w, http.StatusOK, c)
 }
 
@@ -334,7 +436,7 @@ func (s *Server) createCalendar(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "unknown_agency", "ownerAgency names no agency")
 		return
 	}
-	if !s.requireCalendarOwner(w, r, in.OwnerAgency) {
+	if !s.requireCalendarOwner(w, r, in.OwnerAgency) || !s.requireCalendarWrite(w, r, in.OwnerAgency, in.Global, in.Global) {
 		return
 	}
 	days, verr := normalizeCalendarDays(in.Days)
@@ -407,6 +509,15 @@ func (s *Server) updateCalendar(w http.ResponseWriter, r *http.Request) {
 	if s.refuseCopyWrite(w, r, owner, name) {
 		return
 	}
+	// The kind before and after (2.5.9 FO-11).
+	was, err := s.calendarIsFreeze(r.Context(), owner, name)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if !s.requireCalendarWrite(w, r, owner, was, in.Global) {
+		return
+	}
 	// CAL-27 — a calendar bound into any entry's `only` role may not be made
 	// global. The two are incompatible by construction: global means "unioned
 	// into every skip set", and a calendar that is simultaneously somebody's
@@ -442,6 +553,9 @@ func (s *Server) updateCalendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if !s.calendarKindStill(w, r, tx, owner, name, was) {
+		return
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(r.Context(), `
 		UPDATE calendars SET description=?, global=?, record_suppressed=?,
@@ -476,6 +590,10 @@ func (s *Server) updateCalendar(w http.ResponseWriter, r *http.Request) {
 func (s *Server) replaceCalendarDays(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	owner, name, ok := s.calendarRef(w, r)
+	if !ok {
+		return
+	}
+	kind, ok := s.requireStoredCalendarKind(w, r, owner, name)
 	if !ok {
 		return
 	}
@@ -514,6 +632,9 @@ func (s *Server) replaceCalendarDays(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if !s.calendarKindStill(w, r, tx, owner, name, kind) {
+		return
+	}
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM calendar_days WHERE calendar_owner=? AND calendar_name=?`, owner, name); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -557,6 +678,10 @@ func (s *Server) replaceCalendarDays(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteCalendar(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	owner, name, ok := s.calendarRef(w, r)
+	if !ok {
+		return
+	}
+	kind, ok := s.requireStoredCalendarKind(w, r, owner, name)
 	if !ok {
 		return
 	}
@@ -616,6 +741,9 @@ func (s *Server) deleteCalendar(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		crows.Close()
+	}
+	if !s.calendarKindStill(w, r, tx, owner, name, kind) {
+		return
 	}
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM calendars WHERE owner_agency=? AND name=?`, owner, name); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)

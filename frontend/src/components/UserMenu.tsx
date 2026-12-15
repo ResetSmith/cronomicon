@@ -23,6 +23,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   configureApp: "Configure",
   manageRoles: "Manage access",
   compose: "Create jobs & workflows",
+  manageFreezes: "Manage freezes",
 };
 
 /**

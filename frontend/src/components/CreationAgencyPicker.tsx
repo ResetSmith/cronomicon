@@ -31,7 +31,7 @@ type Agency = { id?: string; name?: string };
  * scopes and SSH keys, "manageEnvVars" for secrets and variables. With none it
  * falls back to the permission-blind `unrestricted`, as before.
  */
-export function useCreationAgencies(isEdit: boolean, permission?: "configureApp" | "manageEnvVars" | "compose") {
+export function useCreationAgencies(isEdit: boolean, permission?: "configureApp" | "manageEnvVars" | "compose" | "manageFreezes") {
   // 2.4.4 (F2): a person works in one agency at a time, and what they create is
   // that agency's. The form names it, and the server refuses another
   // (agency_context_mismatch); to create elsewhere, switch agency.
@@ -55,7 +55,9 @@ export function useCreationAgencies(isEdit: boolean, permission?: "configureApp"
             ? !!caps.manageEnvVarsGlobal
             : permission === "compose"
               ? !!caps.composeAdmin
-              : !!caps.unrestricted;
+              : permission === "manageFreezes" // 2.5.9: a freeze calendar's
+                ? !!caps.manageFreezesGlobal
+                : !!caps.unrestricted;
       const catalog = async (): Promise<AgencyRef[]> => {
         const res = await api.GET("/agencies");
         return ((res.data as Agency[] | undefined) ?? [])
