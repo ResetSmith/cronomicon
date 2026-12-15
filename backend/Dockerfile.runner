@@ -1,6 +1,6 @@
 # Slim runner image (R7.1 / R4.1): the cronomicon-runner agent for the SSH-ONWARD
-# use case (bash/perl/powershell/python against reachable or bastion-jumped
-# targets). Published as ghcr.io/resetsmith/cronomicon-runner.
+# use case (bash/perl/powershell/python against the hosts it reaches
+# directly). Published as ghcr.io/resetsmith/cronomicon-runner.
 #
 # Unlike the app image (backend/Dockerfile), the agent imports NO cgo packages —
 # it does not touch SQLite. So this builds with CGO_ENABLED=0 into a fully static

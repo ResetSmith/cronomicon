@@ -78,7 +78,6 @@ vi.mock("../../api/client", async (importOriginal) => {
       manageRoles: true,
       configureApp: true,
       manageEnvVars: true,
-      publishSchedule: true,
       triggerJobs: true,
       killJobs: true,
       unrestricted: true,
@@ -298,7 +297,7 @@ describe("Roles card (RB-11)", () => {
     expect(within(roleRow("tax-operator")).queryByText("Delete")).toBeTruthy();
   });
 
-  // 2.5.9 FO-10: the eighth permission is on the card, and a role that holds
+  // 2.5.9 FO-10: Manage freezes is on the card, and a role that holds
   // it keeps it when saved untouched (a role PUT that omits it clears it).
   it("offers Manage freezes and keeps it on an untouched save", async () => {
     await renderSection();

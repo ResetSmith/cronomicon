@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -200,7 +201,11 @@ func TestRevokedServiceTokenStopsWorking(t *testing.T) {
 	}
 }
 
-// A name in both sources must not be resolved by guessing.
+// A name this token reaches twice must not be resolved by guessing. Since
+// 2.6.0 one agency cannot hold a name in both sources (DS-3), so the two here
+// are two agencies': the work agency's job built in the app, and another
+// agency's file. A token that reaches every agency sees both, is refused, and
+// ?source= (a statement that must hold) says which.
 func TestTriggerRefusesAmbiguousNameAndAcceptsSourceParam(t *testing.T) {
 	ts, pool := newTestServer(t)
 	client, csrf := devLoginWithCSRF(t, ts)
@@ -211,6 +216,15 @@ func TestTriggerRefusesAmbiguousNameAndAcceptsSourceParam(t *testing.T) {
 		t.Fatalf("seed cronomicon twin: %v", err)
 	}
 	ownJobsByWorkAgency(t, pool, "shared-name")
+	for _, q := range []string{
+		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-trig-other', 'Other', 't')`,
+		`INSERT INTO git_repos (id, agency_id, url, branch) VALUES ('repo-trig-other', 'ag-trig-other', 'https://git/other', 'main')`,
+		`UPDATE jobs SET repo_id = 'repo-trig-other' WHERE name = 'shared-name' AND source = 'git'`,
+	} {
+		if _, err := pool.Exec(q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
 
 	_, token := mintAccount(t, ts, client, csrf, map[string]any{
 		"name": "ci", "role": "admin", "allScopes": true,
@@ -221,10 +235,14 @@ func TestTriggerRefusesAmbiguousNameAndAcceptsSourceParam(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("ambiguous name status = %d, want 409", resp.StatusCode)
 	}
-	var body struct{ Code string }
+	var body struct{ Code, Message string }
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if body.Code != "ambiguous_name" {
 		t.Errorf("error code = %q, want ambiguous_name", body.Code)
+	}
+	if !strings.Contains(body.Message, "more than one definition this token reaches") || !strings.Contains(body.Message, "?source=") ||
+		strings.Contains(body.Message, "more than one source") {
+		t.Errorf("message = %q", body.Message)
 	}
 
 	resp2 := triggerAs(t, ts, token, "/api/v1/trigger/jobs/shared-name?source=cronomicon")

@@ -16,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/cronutil"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/envref"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
@@ -26,7 +27,7 @@ import (
 // first-class Schedules). It is the schedule analog of mountJobCompose /
 // mountWorkflowCompose: an cronomicon-source Schedule is a DB-authored named cron (+
 // optional env) created/edited/deleted in-app — no Git round-trip. Git-source
-// schedules are read-only here (409); they round-trip through the Git publish flow.
+// schedules are read-only here (409); a git schedule is changed in its repository.
 //
 // Addressed by {name} (D2): cronomicon schedule names are unique within source, and git
 // rows are read-only, so writes never need ?source disambiguation. A schedule edit
@@ -148,7 +149,7 @@ func (s *Server) createScheduleDef(w http.ResponseWriter, r *http.Request) {
 func (s *Server) updateScheduleDef(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	ref, ok := s.scheduleRef(w, r, "cronomicon",
-		"only cronomicon-source schedules are editable in-app; git schedules round-trip through the publish flow")
+		"only cronomicon-source schedules are editable in-app; a git schedule is changed in its repository")
 	if !ok {
 		return
 	}
@@ -210,19 +211,24 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 	}
 
 	if isCreate {
-		// Disjoint namespaces (Q-A): only an existing CRONOMICON schedule of this name
-		// conflicts; a git schedule of the same name may coexist. A binned one
-		// still holds its name — say so, or the operator has no way to know why.
-		var exists int
-		var deleted sql.NullString
-		// Within the agency (§0a, IN-5; I2): another agency's schedule of the
-		// name is nothing to this one.
-		_ = s.db.QueryRowContext(r.Context(),
-			`SELECT COUNT(*), MAX(deleted_at) FROM schedules WHERE source='cronomicon' AND owner_agency=? AND name=?`,
-			owner, in.Name).Scan(&exists, &deleted)
-		if exists > 0 {
-			msg := "this agency already has an in-app schedule of this name"
-			if deleted.Valid {
+		// A name is one schedule per agency, built in the app or a file of the
+		// agency's repository (2.6.0 DS-3; until then a Git schedule of the
+		// name could coexist, Q-A). Within the agency (§0a, IN-5; I2): another
+		// agency's schedule of the name is nothing to this one. A binned one
+		// still holds its name (question 274) — say so, or the operator has no
+		// way to know why.
+		conflict, cerr := execspec.ScheduleNameConflict(r.Context(), s.db, "cronomicon", in.Name, owner, "")
+		if cerr != nil {
+			httpx.Fail500(w, s.log, "db_error", cerr)
+			return
+		}
+		if conflict {
+			var binned int
+			_ = s.db.QueryRowContext(r.Context(),
+				`SELECT COUNT(*) FROM schedules WHERE source='cronomicon' AND owner_agency=? AND name=? AND deleted_at IS NOT NULL`,
+				owner, in.Name).Scan(&binned)
+			msg := execspec.NamePoolRefusal
+			if binned > 0 {
 				msg = "a schedule with this name is in the recycle bin — restore or purge it to reuse the name"
 			}
 			httpx.Fail(w, http.StatusConflict, "conflict", msg)
@@ -278,6 +284,14 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 			// Its owner, as the create named it (§0a, question 32; until then
 			// every one was Global's). It has no repository.
 			owner); err != nil {
+			// The name taken since the question above (a sync of the same name
+			// committing between them): the index of 1890 refuses the row, and
+			// the person is told the name is in use, not a server error (the
+			// review of DS2, finding 4).
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				httpx.Fail(w, http.StatusConflict, "conflict", execspec.NamePoolRefusal)
+				return
+			}
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}

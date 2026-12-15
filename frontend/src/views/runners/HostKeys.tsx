@@ -759,8 +759,8 @@ export function HostKeysDialog({
           {source === "scope" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={prose()}>
-                The runner connects to every host of the scope from where it sits and reports the key each one presents. Hosts reached
-                through a bastion cannot be scanned and are listed for you to provide by pasting; the bastion itself is scanned.
+                The runner connects to every host of the scope from where it sits and reports the key each one presents. A host with no
+                host record has no address to scan and is listed for you to provide by pasting.
               </div>
               {scopesQ.loading ? (
                 <InlineLoading what="scopes" />
@@ -801,8 +801,7 @@ export function HostKeysDialog({
           {source === "paste" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={prose()}>
-                Paste <code>known_hosts</code> lines you already have, such as <code>ssh-keyscan</code> output you have checked or a key
-                for a host behind a bastion. One line per key: <code>host key-type key</code>. The next screen shows the fingerprint of
+                Paste <code>known_hosts</code> lines you already have, such as <code>ssh-keyscan</code> output you have checked. One line per key: <code>host key-type key</code>. The next screen shows the fingerprint of
                 each before anything is trusted.
               </div>
               <textarea
@@ -1441,12 +1440,6 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
                   </td>
                   <td style={td({ ...mono() })}>
                     {h.pattern}
-                    {/* Two hops, two keys: say so where the address is read. */}
-                    {h.viaPattern && (
-                      <div style={{ fontFamily: c.sans, fontSize: c.fontXs, color: c.textSec }}>
-                        and the bastion <span style={mono()}>{h.viaPattern}</span>
-                      </div>
-                    )}
                   </td>
                   {runners.map((r) => (
                     <td key={r.runnerId} style={td({ whiteSpace: "nowrap" })}>

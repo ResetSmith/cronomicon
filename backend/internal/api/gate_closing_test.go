@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -354,25 +352,22 @@ func TestGC_ReplacingARunnerNeedsEveryBoundScope(t *testing.T) {
 }
 
 // GC-7, LR-69 — a host record imported for a scope follows that scope; one
-// written by hand, and every bastion, belongs to an agency. Until 2.3.0 the
-// hand-written kind belonged to nobody, applied to every scope, and was a
-// global administrator's alone: an agency could not describe its own jump host.
-func TestGC_HostAndBastionRecords(t *testing.T) {
+// written by hand belongs to an agency. Until 2.3.0 the hand-written kind
+// belonged to nobody, applied to every scope, and was a global administrator's
+// alone. (Bastions were the other such record until 2.6.0 removed them.)
+func TestGC_HostRecords(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
-	// What an upgraded installation holds: hand-written records and bastions
-	// with no owner named, which are Global's.
+	// What an upgraded installation holds: hand-written records with no owner
+	// named, which are Global's.
 	for _, r := range [][3]any{{"h-manual", "db01", nil}, {"h-fin", "fin01", "sc:fin"}, {"h-tax", "tax01", "sc:tax"}} {
 		exec(`INSERT INTO ssh_hosts (id, hostname, port, source, scope_id, created_by, created_at, last_modified_by, last_modified_at)
 		      VALUES (?,?,22,'cronomicon',?,'seed','2026-01-01T00:00:00Z','seed','2026-01-01T00:00:00Z')`, r[0], r[1], r[2])
 	}
-	exec(`INSERT INTO bastions (id, name, hostname, address, port, created_by, created_at, last_modified_by, last_modified_at)
-	      VALUES ('b-old','jump-old','jump-old','10.0.0.9',22,'seed','2026-01-01T00:00:00Z','seed','2026-01-01T00:00:00Z')`)
-	if n := count(t, pool, `SELECT (SELECT COUNT(*) FROM ssh_hosts WHERE id='h-manual' AND owner_agency='global') + (SELECT COUNT(*) FROM bastions WHERE id='b-old' AND owner_agency='global')`); n != 2 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE id='h-manual' AND owner_agency='global'`); n != 1 {
 		t.Fatal("fixture: a record with no owner named is not Global's")
 	}
 	const hostBody = `{"hostname":"x01","port":22}`
-	const bastionBody = `{"name":"b","address":"10.0.0.1","port":22}`
 
 	for _, c := range []struct {
 		method, path, body string
@@ -384,12 +379,8 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 		{http.MethodPost, "/api/v1/ssh/hosts/h-manual/test", "", true},
 		{http.MethodPut, "/api/v1/ssh/hosts/h-tax", hostBody, true},
 		{http.MethodDelete, "/api/v1/ssh/hosts/h-tax", "", true},
-		{http.MethodPut, "/api/v1/ssh/bastions/b-old", bastionBody, true},
-		{http.MethodDelete, "/api/v1/ssh/bastions/b-old", "", true},
-		{http.MethodPost, "/api/v1/ssh/bastions/b-old/test", "", true},
 		// Nor may it create one in TAX (in Global: below).
 		{http.MethodPost, "/api/v1/ssh/hosts", `{"hostname":"x03","port":22,"ownerAgency":"ag:TAX"}`, true},
-		{http.MethodPost, "/api/v1/ssh/bastions", `{"name":"b3","address":"10.0.0.3","port":22,"ownerAgency":"ag:TAX"}`, true},
 		// Its own scope's imported record is its own, as since 2.2.2.
 		{http.MethodPut, "/api/v1/ssh/hosts/h-fin", `{"hostname":"fin01","port":2222}`, false},
 	} {
@@ -398,20 +389,19 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 			t.Errorf("fin admin %s %s = %d, want forbidden=%v (%s)", c.method, c.path, rec.Code, c.forbidden, rec.Body)
 		}
 	}
-	// Nor in Global: 403 until 2.5.3; since CA-4 no host record or bastion is
-	// Central's, whoever asks, and that refusal is asked first.
+	// Nor in Global: 403 until 2.5.3; since CA-4 no host record is Central's,
+	// whoever asks, and that refusal is asked first.
 	for _, c := range []struct{ path, body string }{
 		{"/api/v1/ssh/hosts", `{"hostname":"x02","port":22,"ownerAgency":"global"}`},
-		{"/api/v1/ssh/bastions", `{"name":"b2","address":"10.0.0.2","port":22,"ownerAgency":"global"}`},
 	} {
 		if rec := gateReq(t, h, http.MethodPost, c.path, gFinAdmin, c.body); rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "central_runs_nothing" {
 			t.Errorf("fin admin POST %s in Global = %d, want 422 central_runs_nothing (%s)", c.path, rec.Code, rec.Body)
 		}
 	}
-	if n := count(t, pool, `SELECT (SELECT COUNT(*) FROM ssh_hosts WHERE id IN ('h-manual','h-tax')) + (SELECT COUNT(*) FROM bastions WHERE id='b-old')`); n != 3 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE id IN ('h-manual','h-tax')`); n != 2 {
 		t.Error("a record outside the caller's agency was deleted")
 	}
-	if n := count(t, pool, `SELECT (SELECT COUNT(*) FROM ssh_hosts WHERE hostname IN ('x02','x03')) + (SELECT COUNT(*) FROM bastions WHERE name IN ('b2','b3'))`); n != 0 {
+	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE hostname IN ('x02','x03')`); n != 0 {
 		t.Error("a refused record was created")
 	}
 
@@ -429,22 +419,11 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 		t.Errorf("fin admin's host record is owned by %q, want ag:FIN", made.OwnerAgency)
 	}
 	finHost := made.ID
-	rec = gateReq(t, h, http.MethodPost, "/api/v1/ssh/bastions", gFinAdmin, bastionBody)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("fin admin creating a bastion = %d, want 201 (%s)", rec.Code, rec.Body)
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &made)
-	if made.OwnerAgency != "ag:FIN" {
-		t.Errorf("fin admin's bastion is owned by %q, want ag:FIN", made.OwnerAgency)
-	}
-	finBastion := made.ID
 
-	// TAX's administrator cannot change either; FIN's and a global administrator can.
+	// TAX's administrator cannot change it; FIN's and a global administrator can.
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodPut, "/api/v1/ssh/hosts/" + finHost, hostBody},
 		{http.MethodDelete, "/api/v1/ssh/hosts/" + finHost, ""},
-		{http.MethodPut, "/api/v1/ssh/bastions/" + finBastion, bastionBody},
-		{http.MethodDelete, "/api/v1/ssh/bastions/" + finBastion, ""},
 	} {
 		if rec := gateReq(t, h, c.method, c.path, gTaxAdmin, c.body); rec.Code != http.StatusForbidden {
 			t.Errorf("tax admin %s %s = %d, want 403 (%s)", c.method, c.path, rec.Code, rec.Body)
@@ -453,16 +432,16 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gFinAdmin, `{"hostname":"x01","port":2200}`); rec.Code != http.StatusOK {
 		t.Errorf("fin admin editing its own host record = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+finBastion, gRoot, bastionBody); rec.Code != http.StatusOK {
-		t.Errorf("root editing FIN's bastion = %d, want 200 (%s)", rec.Code, rec.Body)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gRoot, `{"hostname":"x01","port":2201}`); rec.Code != http.StatusOK {
+		t.Errorf("root editing FIN's host record = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 
 	// Giving a record to another agency is a move: authority on both sides.
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gFinAdmin, `{"hostname":"x01","port":22,"ownerAgency":"ag:TAX"}`); rec.Code != http.StatusForbidden {
 		t.Errorf("fin admin giving its host record to TAX = %d, want 403 (%s)", rec.Code, rec.Body)
 	}
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/bastions/"+finBastion, gFinAdmin, `{"name":"b","address":"10.0.0.1","port":22,"ownerAgency":"global"}`); rec.Code != http.StatusForbidden {
-		t.Errorf("fin admin making its bastion Global's = %d, want 403 (%s)", rec.Code, rec.Body)
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gFinAdmin, `{"hostname":"x01","port":22,"ownerAgency":"global"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("fin admin making its host record Global's = %d, want 403 (%s)", rec.Code, rec.Body)
 	}
 	if rec := gateReq(t, h, http.MethodPut, "/api/v1/ssh/hosts/"+finHost, gRoot, `{"hostname":"x01","port":22,"ownerAgency":"no-such-agency"}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("giving a host record to an agency that does not exist = %d, want 422 (%s)", rec.Code, rec.Body)
@@ -505,19 +484,18 @@ func TestGC_HostAndBastionRecords(t *testing.T) {
 	if n := count(t, pool, `SELECT COUNT(*) FROM ssh_hosts WHERE hostname='everyones'`); n != 0 {
 		t.Error("the refused host record was written")
 	}
-	// An agency that owns a record or a bastion cannot be deleted from under it.
+	// An agency that owns a record cannot be deleted from under it.
 	exec(`INSERT INTO agencies (id,name,created_at) VALUES ('ag:OPS','OPS','2026-01-01T00:00:00Z')`)
-	exec(`INSERT INTO bastions (id, name, hostname, address, port, created_at, owner_agency) VALUES ('b-ops','jump-ops','jump-ops','10.0.0.8',22,'2026-01-01T00:00:00Z','ag:OPS')`)
-	if rec := gateReq(t, h, http.MethodDelete, "/api/v1/agencies/ag:OPS", gRoot, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "bastion") {
-		t.Errorf("deleting an agency that owns a bastion = %d (%s), want 409 naming the bastion", rec.Code, rec.Body)
+	exec(`INSERT INTO ssh_hosts (id, hostname, port, source, created_at, owner_agency) VALUES ('h-ops','ops01',22,'cronomicon','2026-01-01T00:00:00Z','ag:OPS')`)
+	if rec := gateReq(t, h, http.MethodDelete, "/api/v1/agencies/ag:OPS", gRoot, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "host record") {
+		t.Errorf("deleting an agency that owns a host record = %d (%s), want 409 naming it", rec.Code, rec.Body)
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM agencies WHERE id='ag:OPS'`); n != 1 {
-		t.Error("the agency was deleted from under its bastion")
+		t.Error("the agency was deleted from under its host record")
 	}
 }
 
-// LR-72 — a hand-written host record and a bastion name only a key their owner
-// may use: the owner's own, or Global's. Credential ids are listed to every
+// LR-72 — a hand-written host record names only a key its owner may use: the owner's own, or Global's. Credential ids are listed to every
 // session, so the rule is what stops a record being pointed at another
 // agency's key. It binds a global administrator too.
 func TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse(t *testing.T) {
@@ -534,11 +512,7 @@ func TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse(t *testing.T) {
 		return gateReq(t, h, http.MethodPost, "/api/v1/ssh/hosts", who,
 			`{"hostname":"h-`+cred+`-`+owner+`","port":22,"authCredentialId":"`+cred+`","ownerAgency":"`+owner+`"}`).Code
 	}
-	bastion := func(who, cred, owner string) int {
-		return gateReq(t, h, http.MethodPost, "/api/v1/ssh/bastions", who,
-			`{"name":"b-`+cred+`-`+owner+`","address":"10.0.0.1","port":22,"authCredentialId":"`+cred+`","ownerAgency":"`+owner+`"}`).Code
-	}
-	for _, create := range []func(who, cred, owner string) int{host, bastion} {
+	for _, create := range []func(who, cred, owner string) int{host} {
 		for _, c := range []struct {
 			who, cred, owner string
 			want             int
@@ -556,7 +530,7 @@ func TestGC_ARecordNamesOnlyAKeyItsOwnerMayUse(t *testing.T) {
 	}
 	// A Global record named a Global key, and only one, until 2.5.3. Since CA-4
 	// no record is created as Global's, whichever key it names.
-	for _, path := range []string{"/api/v1/ssh/hosts", "/api/v1/ssh/bastions"} {
+	for _, path := range []string{"/api/v1/ssh/hosts"} {
 		for _, cred := range []string{"k-fin", "k-shared"} {
 			body := `{"hostname":"h-` + cred + `-global","name":"b-` + cred + `-global","address":"10.0.0.1","port":22,"authCredentialId":"` + cred + `","ownerAgency":"global"}`
 			if rec := gateReq(t, h, http.MethodPost, path, gRoot, body); rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "central_runs_nothing" {
@@ -631,79 +605,6 @@ func TestGC_VaultPathsAreAGlobalAdministrators(t *testing.T) {
 	}
 }
 
-func jobYAML(name, scope string) string {
-	y := "apiVersion: cronomicon.io/v1\nkind: Job\nmetadata:\n  name: " + name + "\nspec:\n  run_type: bash\n  command: echo hi\n"
-	if scope != "" {
-		y += "  scope: " + scope + "\n"
-	}
-	return y
-}
-
-func publishBody(path, content string) string {
-	b, _ := json.Marshal(map[string]any{"filePath": path, "content": content, "commitMessage": "m", "new": true})
-	return string(b)
-}
-
-// GC-9, then GR-24 — a publish is checked past the route, which only asks
-// whether the caller may publish somewhere.
-//
-// This server has one repository, Global's, and Global's takes publishes from
-// a global publisher only (2.4.0; the owner's decision of 2026-10-13). From
-// v2.2.2 to 2.3.x an agency's approver could publish there a job file of their
-// own scope (GC-9), checked per file; that check is now of an agency's own
-// repository (TestAPublishNamesARepositoryAndIsGatedByItsAgency).
-func TestGC_PublishIsCheckedPerFile(t *testing.T) {
-	clone := t.TempDir()
-	t.Setenv("CRONOMICON_GIT_CACHE_DIR", clone)
-	if err := os.MkdirAll(filepath.Join(clone, "jobs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A file already in the repository that belongs to TAX.
-	if err := os.WriteFile(filepath.Join(clone, "jobs", "tax-existing.yaml"), []byte(jobYAML("tax-existing", "tax-hosts")), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h, pool := gateServer(t)
-	mustExec(t, pool)(`INSERT INTO jobs (name,source,run_type,scope,enabled,created_at,source_path)
-	      VALUES ('tax-nightly','git','bash','tax-hosts',1,'2026-01-01T00:00:00Z','jobs/tax-nightly.yaml')`)
-
-	publish := func(who, path, content string) int {
-		req := gateReqWithHeader(t, h, http.MethodPost, "/api/v1/schedules/publish", who, publishBody(path, content), "If-Match", "deadbeef")
-		return req.Code
-	}
-	for _, c := range []struct {
-		name, path, content string
-	}{
-		{"a job in another agency's scope", "jobs/new.yaml", jobYAML("fin-new", "tax-hosts")},
-		{"a job with no scope", "jobs/new.yaml", jobYAML("fin-new", "")},
-		{"content whose scope cannot be read", "jobs/new.yaml", "::: not yaml :::"},
-		{"a schedule file", "schedules/nightly.yaml", "apiVersion: cronomicon.io/v1\nkind: Schedule\n"},
-		{"a workflow file", "workflows/wf.yaml", "apiVersion: cronomicon.io/v1\nkind: Workflow\n"},
-		{"a file that already holds another agency's job", "jobs/tax-existing.yaml", jobYAML("tax-existing", "fin-hosts")},
-		{"a job name another agency already uses", "jobs/other-file.yaml", jobYAML("tax-nightly", "fin-hosts")},
-	} {
-		if code := publish(gFinApprover, c.path, c.content); code != http.StatusForbidden {
-			t.Errorf("fin approver publishing %s = %d, want 403", c.name, code)
-		}
-	}
-	// Its own job in its own scope too: Global's repository is not an
-	// agency's to publish to. And an administrator of an agency, the same.
-	for who, name := range map[string]string{gFinApprover: "FIN's approver", gFinAdmin: "FIN's administrator"} {
-		if code := publish(who, "jobs/fin-new.yaml", jobYAML("fin-new", "fin-hosts")); code != http.StatusForbidden {
-			t.Errorf("%s publishing its own job to Global's repository = %d, want 403", name, code)
-		}
-	}
-	// A global publisher is not narrowed: any file. (What happens next depends
-	// on a real repository, which this test does not have — anything but 403.)
-	for path, content := range map[string]string{
-		"schedules/nightly.yaml": "apiVersion: cronomicon.io/v1\nkind: Schedule\n",
-		"jobs/fin-new.yaml":      jobYAML("fin-new", "fin-hosts"),
-	} {
-		if code := publish(gRoot, path, content); code == http.StatusForbidden {
-			t.Errorf("root publishing %s = 403, want the gate to pass", path)
-		}
-	}
-}
-
 // seedWorkflowPair builds a workflow that reaches a TAX job only through a
 // sub-workflow: parent → child → job tax-job. Returns the parent's row id.
 func seedWorkflowPair(t *testing.T, pool *sql.DB) (parentRowID string) {
@@ -715,8 +616,8 @@ func seedWorkflowPair(t *testing.T, pool *sql.DB) (parentRowID string) {
 	// The steps pin their jobs by uid, as the editor saves them (R2F-2): since
 	// 2.5.0 C11 a name-only step of a workflow built in the app is looked up in
 	// its own agency only (defect 79), and these jobs are another agency's.
-	exec(`INSERT INTO workflows (name, source, steps, enabled, created_at)
-	      VALUES ('tax-child','cronomicon',json_array(json_object('type','job','name','tax-job','jobUid',(SELECT uid FROM jobs WHERE name = 'tax-job'))),1,'2026-01-01T00:00:00Z')`)
+	exec(`INSERT INTO workflows (uid, name, source, steps, enabled, created_at)
+	      VALUES ('wf-tax-child','tax-child','cronomicon',json_array(json_object('type','job','name','tax-job','jobUid',(SELECT uid FROM jobs WHERE name = 'tax-job'))),1,'2026-01-01T00:00:00Z')`)
 	exec(`INSERT INTO workflows (name, source, steps, enabled, created_at)
 	      VALUES ('parent','cronomicon','[{"type":"workflow","name":"go","workflow":"tax-child"}]',1,'2026-01-01T00:00:00Z')`)
 	return rowID(t, pool, `SELECT rowid FROM workflows WHERE name='parent'`)
@@ -740,11 +641,22 @@ func TestGC_WorkflowAuthorizationFollowsSubWorkflows(t *testing.T) {
 		t.Errorf("a refused trigger started %d workflow run(s)", n)
 	}
 
-	// Compose: FIN may not author a workflow that reaches TAX's job through a child.
+	// Compose: FIN may not author a workflow that reaches TAX's job through a
+	// child. The step names the child by its identity; by its name alone a
+	// workflow FIN does not hold is unknown, in the words a name nobody holds
+	// gets (2.6.0, question 283: it was 403 naming TAX's scope).
 	rec := gateReq(t, h, http.MethodPost, "/api/v1/workflows", gFinAdmin,
-		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"tax-child"}]}`)
+		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"tax-child","workflowUid":"wf-tax-child"}]}`)
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("fin admin composing a workflow around TAX's sub-workflow = %d, want 403 (%s)", rec.Code, rec.Body)
+	}
+	byName := gateReq(t, h, http.MethodPost, "/api/v1/workflows", gFinAdmin,
+		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"tax-child"}]}`)
+	nobody := gateReq(t, h, http.MethodPost, "/api/v1/workflows", gFinAdmin,
+		`{"name":"fin-wrapper","steps":[{"type":"workflow","name":"go","workflow":"nobody-holds-this"}]}`)
+	if want := strings.ReplaceAll(nobody.Body.String(), "nobody-holds-this", "tax-child"); byName.Code != http.StatusUnprocessableEntity ||
+		nobody.Code != http.StatusUnprocessableEntity || byName.Body.String() != want {
+		t.Errorf("fin admin naming TAX's sub-workflow by name = %d %s; want what a name nobody holds gets, %d %s", byName.Code, byName.Body, nobody.Code, want)
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM workflows WHERE name='fin-wrapper'`); n != 0 {
 		t.Error("a refused workflow was saved")
@@ -891,7 +803,7 @@ func TestGC_CapabilitiesReportInstallWideAuthority(t *testing.T) {
 		t.Errorf("an unrestricted viewer who administers one agency is not a global admin, got %v", mixed)
 	}
 	root := caps(gRoot)
-	for _, k := range []string{"configureAppGlobal", "manageRolesGlobal", "manageEnvVarsGlobal", "publishScheduleGlobal", "manageFreezesGlobal", "composeAdmin"} {
+	for _, k := range []string{"configureAppGlobal", "manageRolesGlobal", "manageEnvVarsGlobal", "manageFreezesGlobal", "composeAdmin"} {
 		if !root[k] {
 			t.Errorf("a global admin must report %s", k)
 		}
@@ -934,21 +846,6 @@ func TestGC_VaultGateCannotBeSidesteppedBySourceSpelling(t *testing.T) {
 	}
 	if n := count(t, pool, `SELECT COUNT(*) FROM secrets WHERE source='vault' OR vault_ref IS NOT NULL`); n != 0 {
 		t.Errorf("%d secret(s) now name a Vault path", n)
-	}
-}
-
-// Sync names a job with no metadata.name after the base name of its
-// spec.target_host, so a nameless file could be aimed at any job's row.
-func TestGC_PublishRefusesANamelessJob(t *testing.T) {
-	t.Setenv("CRONOMICON_GIT_CACHE_DIR", t.TempDir())
-	h, pool := gateServer(t)
-	mustExec(t, pool)(`INSERT INTO jobs (name,source,run_type,scope,enabled,created_at,source_path)
-	      VALUES ('tax-nightly','git','bash','tax-hosts',1,'2026-01-01T00:00:00Z','jobs/tax-nightly.yaml')`)
-	nameless := "apiVersion: cronomicon.io/v1\nkind: Job\nspec:\n  run_type: bash\n  command: echo hi\n  scope: fin-hosts\n  target_host: tax-nightly\n"
-	rec := gateReqWithHeader(t, h, http.MethodPost, "/api/v1/schedules/publish", gFinApprover,
-		publishBody("jobs/x.yaml", nameless), "If-Match", "deadbeef")
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("fin approver publishing a nameless job aimed at TAX's job = %d, want 403 (%s)", rec.Code, rec.Body)
 	}
 }
 

@@ -3,6 +3,7 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -25,8 +26,11 @@ func TestAWorkflowBelongsToTheAgencyOfItsJobs(t *testing.T) {
 	// The steps pin their jobs by uid, as the editor saves them (R2F-2): since
 	// 2.5.0 C11 a name-only step of a workflow built in the app is looked up in
 	// its own agency only (defect 79), and these jobs are another agency's.
-	exec(`INSERT INTO workflows (name, source, steps, enabled, created_at)
-	      VALUES ('tax-child', 'cronomicon', json_array(json_object('type','job','name','tax-job','jobUid',(SELECT uid FROM jobs WHERE name = 'tax-job'))), 1, '2026-01-01T00:00:00Z')`)
+	// TAX's own, with an identity: a sub-workflow step by name is looked for
+	// in the agencies its saver composes in (2.6.0, question 283), and pinned
+	// to the one it finds.
+	exec(`INSERT INTO workflows (uid, name, source, steps, enabled, created_at, owner_agency)
+	      VALUES ('wf-tax-child', 'tax-child', 'cronomicon', json_array(json_object('type','job','name','tax-job','jobUid',(SELECT uid FROM jobs WHERE name = 'tax-job'))), 1, '2026-01-01T00:00:00Z', 'ag:TAX')`)
 	owner := func(name string) string {
 		t.Helper()
 		var o string
@@ -107,9 +111,17 @@ func TestAWorkflowBelongsToTheAgencyOfItsJobs(t *testing.T) {
 	}
 	// And the other way: FIN's workflow edited to span is refused for an
 	// administrator of both, and stays FIN's.
+	// The step names TAX's job by its identity: in FIN's workflow TAX's job
+	// is unknown by its name alone, to anyone but a global administrator
+	// (2.6.0, question 283).
 	fin := rowID(t, pool, `SELECT rowid FROM workflows WHERE name = 'fin-flow'`)
-	if rec := gateReq(t, h, http.MethodPut, "/api/v1/workflows/"+fin, both, fmt.Sprintf(spanning, "fin-flow")); rec.Code != http.StatusConflict {
+	const spanningPinned = `{"name":"fin-flow","steps":[{"type":"job","name":"fin-job"},{"type":"job","name":"tax-job","jobUid":"u-tax-job"}]}`
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/workflows/"+fin, both, spanningPinned); rec.Code != http.StatusConflict {
 		t.Errorf("an administrator of both agencies making FIN's workflow span = %d, want 409 (%s)", rec.Code, rec.Body)
+	}
+	if rec := gateReq(t, h, http.MethodPut, "/api/v1/workflows/"+fin, both, fmt.Sprintf(spanning, "fin-flow")); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "step references unknown job: tax-job") {
+		t.Errorf("the same by the job's name alone = %d (%s), want 422 unknown job", rec.Code, rec.Body)
 	}
 	if got := owner("fin-flow"); got != "ag:FIN" {
 		t.Errorf("after the refused edit the workflow is %q's", got)

@@ -52,10 +52,23 @@ func TestI4_AWorkflowChangesAgencyOnlyByARepair(t *testing.T) {
 		t.Errorf("FIN editing its workflow onto another of its jobs = %d, %s's; want 200, FIN's", c, owner("nightly-flow"))
 	}
 	// Onto TAX's jobs: refused to an administrator of both, with or without
-	// asking for a repair; 409 to a global administrator who does not.
-	for _, body := range []string{steps("nightly-flow", "tax-a"), asRepair(steps("nightly-flow", "tax-a"))} {
+	// asking for a repair; 409 to a global administrator who does not. The
+	// step names TAX's job by its identity: by its name alone a job that is
+	// not the workflow's agency's is unknown to anyone but a global
+	// administrator (2.6.0, question 283).
+	var taxA string
+	if err := pool.QueryRow(`SELECT uid FROM jobs WHERE name = 'tax-a'`).Scan(&taxA); err != nil {
+		t.Fatal(err)
+	}
+	pinnedOnTax := `{"name":"nightly-flow","steps":[{"type":"job","name":"tax-a","jobUid":"` + taxA + `"}]}`
+	for _, body := range []string{pinnedOnTax, asRepair(pinnedOnTax)} {
 		if c := req(both, http.MethodPut, path("nightly-flow"), body); c != http.StatusForbidden {
 			t.Errorf("an administrator of both agencies making FIN's workflow TAX's = %d, want 403", c)
+		}
+	}
+	for _, body := range []string{steps("nightly-flow", "tax-a"), asRepair(steps("nightly-flow", "tax-a"))} {
+		if c := req(both, http.MethodPut, path("nightly-flow"), body); c != http.StatusUnprocessableEntity {
+			t.Errorf("an administrator of both agencies naming TAX's job by name in FIN's workflow = %d, want 422 (unknown job)", c)
 		}
 	}
 	if c := req(gRoot, http.MethodPut, path("nightly-flow"), steps("nightly-flow", "tax-a")); c != http.StatusConflict {

@@ -48,7 +48,6 @@ func TestIdTypesMatchTheSpec(t *testing.T) {
 		{"EnvVar", "/env-vars"},
 		{"EnvSecret", "/env-secrets"},
 		{"SshHost", "/ssh/hosts"},
-		{"SshBastion", "/ssh/bastions"},
 		{"AlertRule", "/alerts"},
 		// Genuinely integer — rowid-keyed tables. Here so the guard fails in both
 		// directions rather than only rewarding `string`.

@@ -140,7 +140,6 @@ func (s *Server) handleSetScopeSSHAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc, err := settings.SetScopeSSHAuth(r.Context(), s.db, r.PathValue("scopeId"), in.SSHAuth, id.Email)
-	var bastion *settings.ErrBastionHostNeedsKey
 	var ungranted *settings.ErrBoundRunnerWithoutGrant
 	var notReady *settings.ErrHostsNotReady
 	switch {
@@ -148,8 +147,6 @@ func (s *Server) handleSetScopeSSHAuth(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
 	case err == nil:
 		httpx.JSON(w, http.StatusOK, sc)
-	case errors.As(err, &bastion):
-		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "bastion_host_needs_key", "message": err.Error(), "hosts": bastion.Hosts})
 	case errors.As(err, &notReady):
 		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "hosts_not_ready", "message": err.Error(), "hosts": notReady.Hosts})
 	case errors.As(err, &ungranted):

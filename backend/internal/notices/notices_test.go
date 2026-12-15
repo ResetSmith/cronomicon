@@ -338,7 +338,10 @@ func TestG2ChecksFindAndResolveTheirConditions(t *testing.T) {
 	// An imported record's key is its scope's business (checked at write and at
 	// connect against the scope's agencies), not this check's.
 	mustExec(t, pool, `INSERT INTO ssh_hosts (id, source, scope_id, hostname, port, created_at, auth_credential_id) VALUES ('h-imp', 'cronomicon', 'sc-fin', 'web01', 22, ?, 'k-fin')`, ts)
-	mustExec(t, pool, `INSERT INTO bastions (id, name, hostname, address, port, created_at, auth_credential_id, owner_agency) VALUES ('b-bad', 'jump-tax', 'jump-tax', '10.0.0.1', 22, ?, 'k-fin', 'ag-tax')`, ts)
+	// A bastion's notice from before 2.6.0 removed bastions: nothing finds it
+	// now, so the check's next pass resolves it (1880 relies on that).
+	mustExec(t, pool, `INSERT INTO notices (id, kind, agency_id, subject, detail, first_seen_at, last_seen_at)
+	                   VALUES ('n-old', 'record_key_outside_owner', 'ag-tax', 'bastion:b-old', 'd', 't', 't')`)
 
 	if err := notices.RunChecks(ctx, pool); err != nil {
 		t.Fatalf("RunChecks: %v", err)
@@ -360,8 +363,8 @@ func TestG2ChecksFindAndResolveTheirConditions(t *testing.T) {
 	keys := openOf(t, pool, notices.KindRecordKeyOutsideOwner)
 	// And, since §0a (IN-6), Tax's record that names Global's key: Global's key
 	// is not Tax's to use (until then it was).
-	if len(keys) != 4 {
-		t.Fatalf("record_key_outside_owner = %v, want the Global record and Tax's bastion that name Finance's key, Tax's record that names Global's, and Tax's that names the key Finance shares with it", keys)
+	if len(keys) != 3 {
+		t.Fatalf("record_key_outside_owner = %v, want the Global record that names Finance's key, Tax's record that names Global's, and Tax's that names the key Finance shares with it", keys)
 	}
 	if n, ok := keys["ssh-host:h-lent"]; !ok || n.AgencyID != "ag-tax" || !strings.Contains(n.Detail, "lent_key") {
 		t.Errorf("Tax's record naming Finance's shared key: %+v", n)
@@ -372,21 +375,19 @@ func TestG2ChecksFindAndResolveTheirConditions(t *testing.T) {
 	if n := keys["ssh-host:h-bad"]; n.AgencyID != "global" || !strings.Contains(n.Detail, "legacy01") || !strings.Contains(n.Detail, "fin_key") {
 		t.Errorf("the host record's notice = %+v", n)
 	}
-	if n := keys["bastion:b-bad"]; n.AgencyID != "ag-tax" || !strings.Contains(n.Detail, "jump-tax") {
-		t.Errorf("the bastion's notice = %+v, want it filed under Tax, its owner", n)
+	if _, ok := keys["bastion:b-old"]; ok {
+		t.Errorf("a bastion's notice from before 2.6.0 is still open")
 	}
 
 	// Settle each: the scope's agency is set, one job's host joins the scope and
 	// the other job is re-aimed, the record goes to the agency whose key it
-	// names, and Tax's bastion and record are given a key of Tax's own (since
-	// §0a; until then the bastion was given Global's).
+	// names, and Tax's records are given a key of Tax's own (since §0a).
 	mustExec(t, pool, `DELETE FROM scope_agencies WHERE scope_id = 'sc-two' AND agency_id = 'ag-tax'`)
 	mustExec(t, pool, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-fin', 'db99')`)
 	mustExec(t, pool, `UPDATE jobs SET target_host = 'web01' WHERE uid = 'u-two'`)
 	mustExec(t, pool, `UPDATE ssh_hosts SET owner_agency = 'ag-fin' WHERE id = 'h-bad'`)
 	mustExec(t, pool, `INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-tax', 'tax_key', 'stored', 't', 'ag-tax')`)
 	mustExec(t, pool, `INSERT OR IGNORE INTO ssh_credential_agencies (credential_id, agency_id) VALUES ('k-tax', 'ag-tax')`)
-	mustExec(t, pool, `UPDATE bastions SET auth_credential_id = 'k-tax' WHERE id = 'b-bad'`)
 	mustExec(t, pool, `UPDATE ssh_hosts SET auth_credential_id = 'k-tax' WHERE id IN ('h-ok2', 'h-lent')`)
 	if err := notices.RunChecks(ctx, pool); err != nil {
 		t.Fatalf("RunChecks: %v", err)

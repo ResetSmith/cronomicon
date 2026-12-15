@@ -42,7 +42,7 @@ vi.mock("../../api/client", async (importOriginal) => {
     ...actual,
     fetchCapabilities: vi.fn(async () => ({
       vault: true, apprise: false, compose: false, composeUnbound: false, manageRoles: false,
-      configureApp: false, manageEnvVars: true, publishSchedule: false, triggerJobs: false,
+      configureApp: false, manageEnvVars: true, triggerJobs: false,
       killJobs: false, unrestricted: true,
       ...caps,
     })),

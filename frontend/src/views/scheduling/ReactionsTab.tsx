@@ -156,8 +156,9 @@ export function ReactionsTab() {
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12, flexWrap: "wrap" }}>
         <div style={{ fontSize: c.fontSm, color: c.textSec, flex: 1, minWidth: 300 }}>
-          A reaction runs one definition when another one finishes. Authored on the definition that runs —
-          in its composer, or in <code>spec.reactions</code> for a Git-defined one.
+          A reaction runs one definition when another one finishes. It is written on the definition that runs: in
+          the app's editor for one built in the app, or as <code>spec.reactions</code> in the file of one managed in
+          Git.
         </div>
       </div>
 

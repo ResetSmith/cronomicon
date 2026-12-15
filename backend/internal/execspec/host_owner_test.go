@@ -3,7 +3,6 @@ package execspec_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,7 +107,7 @@ func TestAScopeResolvesItsOwnAgencysHostRecordsAndGlobalsOnly(t *testing.T) {
 		}
 	}
 
-	// The record says whose bastions it may route through.
+	// The record says whose it is (whose keys it may name).
 	tgt, _ := execspec.HostByName(ctx, pool, ownerOf(t, pool, "fin-prod"), "fin-prod", "web01")
 	if tgt == nil || len(tgt.Owners) != 1 || tgt.Owners[0] != "ag-fin" {
 		t.Errorf("Finance's hand-written record answers to %v, want [ag-fin]", tgt)
@@ -122,40 +121,6 @@ func TestAScopeResolvesItsOwnAgencysHostRecordsAndGlobalsOnly(t *testing.T) {
 	}
 	if got := resolve("fin-prod", "imported01"); got != "" {
 		t.Errorf("Finance's scope resolved a record imported for Tax's scope: %q", got)
-	}
-}
-
-// LR-70 — a host record routes only through its own agency's bastion. Since
-// §0a (question 33) that holds for Global's too: until then every record could
-// route through Global's, after its agency's own.
-func TestARecordRoutesThroughItsOwnAgencysBastionOnly(t *testing.T) {
-	pool, exec := hostOwnerDB(t)
-	ctx := context.Background()
-	exec(`INSERT INTO bastions (id, name, hostname, address, port, created_at, owner_agency) VALUES
-	      ('b-glob', 'jump', 'jump', '10.9.0.1', 22, 't', 'global'),
-	      ('b-glob2', 'global-jump', 'global-jump', '10.9.0.2', 22, 't', 'global'),
-	      ('b-fin', 'fin-jump', 'fin-jump', '10.9.0.3', 22, 't', 'ag-fin')`)
-	for _, c := range []struct {
-		ref    string
-		owners []string
-		want   string
-	}{
-		{"fin-jump", []string{"ag-fin"}, "b-fin"},
-		{"jump", []string{"ag-fin"}, ""},        // Global's: not Finance's records' (until §0a it was)
-		{"global-jump", []string{"ag-tax"}, ""}, // the same for Tax
-		{"fin-jump", []string{"ag-tax"}, ""},    // another agency's, as always
-		{"jump", []string{"global"}, "b-glob"},  // Global's record, Global's bastion
-		{"global-jump", nil, "b-glob2"},         // a record with no owner to name is Global's
-		{"fin-jump", nil, ""},
-	} {
-		b, err := execspec.BastionByRef(ctx, pool, c.ref, c.owners)
-		got := ""
-		if b != nil {
-			got = b.ID
-		}
-		if got != c.want || (c.want == "" && !errors.Is(err, execspec.ErrNoBastion)) || (c.want != "" && err != nil) {
-			t.Errorf("BastionByRef(%q, %v) = %q, %v; want %q", c.ref, c.owners, got, err, c.want)
-		}
 	}
 }
 

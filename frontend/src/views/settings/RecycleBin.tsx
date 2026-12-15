@@ -123,7 +123,7 @@ function RecycleBinList() {
         <div style={{ color: c.textSec, fontSize: c.fontSm, padding: "8px 0" }}>Loading…</div>
       ) : items.length === 0 ? (
         <div style={{ color: c.textSec, fontSize: c.fontSm, padding: "8px 0" }}>
-          Nothing has been deleted. Git-source definitions never appear here — their history is Git's.
+          Nothing has been deleted. Definitions managed in Git never appear here — their history is Git's.
         </div>
       ) : (
         <div style={{ overflowX: "auto" }}>

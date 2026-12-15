@@ -83,14 +83,13 @@ type CreateInput struct {
 // UpdateInput mirrors CreateInput. For stored source an empty Material means a
 // metadata-only update (relabel/redescribe) that preserves the existing key; a
 // non-empty Material rotates the key in place — the id, and therefore every
-// host/bastion FK reference, is preserved.
+// host FK reference, is preserved.
 type UpdateInput = CreateInput
 
-// Usage lists the hosts and bastions that reference a credential by FK — the
+// Usage lists the hosts that reference a credential by FK — the
 // reverse lookup the name-string model could not do. Drives the delete guard.
 type Usage struct {
-	Hosts    []Ref `json:"hosts"`
-	Bastions []Ref `json:"bastions"`
+	Hosts []Ref `json:"hosts"`
 }
 
 // Ref is a referencing row's id + display name.
@@ -99,9 +98,9 @@ type Ref struct {
 	Name string `json:"name"`
 }
 
-// ErrCredentialInUse is returned by Delete (without force) when hosts or bastions
-// still reference the credential (SK-D10). The API maps it to 409.
-var ErrCredentialInUse = errors.New("ssh credential is referenced by one or more hosts or bastions")
+// ErrCredentialInUse is returned by Delete (without force) when hosts still
+// reference the credential (SK-D10). The API maps it to 409.
+var ErrCredentialInUse = errors.New("ssh credential is referenced by one or more hosts")
 
 // Input-validation sentinels — the API maps these (and the parse sentinels in
 // parse.go) to 422 rather than 500.
@@ -320,7 +319,7 @@ func (s *Service) Update(ctx context.Context, id string, inp UpdateInput, actor 
 	return s.Get(ctx, id)
 }
 
-// Usage returns the hosts and bastions that reference the credential by FK.
+// Usage returns the hosts that reference the credential by FK.
 func (s *Service) Usage(ctx context.Context, id string) (*Usage, error) {
 	u := &Usage{}
 	hostRows, err := s.db.QueryContext(ctx,
@@ -336,23 +335,7 @@ func (s *Service) Usage(ctx context.Context, id string) (*Usage, error) {
 		}
 		u.Hosts = append(u.Hosts, r)
 	}
-	if err := hostRows.Err(); err != nil {
-		return nil, err
-	}
-	bRows, err := s.db.QueryContext(ctx,
-		`SELECT id, name FROM bastions WHERE auth_credential_id = ? ORDER BY name`, id)
-	if err != nil {
-		return nil, fmt.Errorf("usage bastions: %w", err)
-	}
-	defer bRows.Close()
-	for bRows.Next() {
-		var r Ref
-		if err := bRows.Scan(&r.ID, &r.Name); err != nil {
-			return nil, err
-		}
-		u.Bastions = append(u.Bastions, r)
-	}
-	return u, bRows.Err()
+	return u, hostRows.Err()
 }
 
 // Delete removes a credential. When it is still referenced, it returns
@@ -364,7 +347,7 @@ func (s *Service) Delete(ctx context.Context, id string, force bool) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	inUse := len(u.Hosts) > 0 || len(u.Bastions) > 0
+	inUse := len(u.Hosts) > 0
 	if inUse && !force {
 		return false, ErrCredentialInUse
 	}
@@ -384,9 +367,6 @@ func (s *Service) Delete(ctx context.Context, id string, force bool) (bool, erro
 	defer tx.Rollback() //nolint:errcheck // rollback after commit is a no-op
 	if _, err := tx.ExecContext(ctx, `UPDATE ssh_hosts SET auth_credential_id=NULL WHERE auth_credential_id=?`, id); err != nil {
 		return false, fmt.Errorf("clear host refs: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE bastions SET auth_credential_id=NULL WHERE auth_credential_id=?`, id); err != nil {
-		return false, fmt.Errorf("clear bastion refs: %w", err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM ssh_credentials WHERE id=?`, id)
 	if err != nil {

@@ -37,7 +37,6 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 	mustExec(t, pool, `INSERT INTO env_vars (id, key, value, created_at) VALUES ('ev1', 'LEFT_VAR', 'v', 't')`)
 	mustExec(t, pool, `INSERT INTO ssh_credentials (id, label, source, created_at, last_modified_at) VALUES ('k1', 'left_key', 'stored', 't', 't')`)
 	mustExec(t, pool, `INSERT INTO ssh_hosts (id, hostname, created_at) VALUES ('h1', 'left-host', 't')`)
-	mustExec(t, pool, `INSERT INTO bastions (id, name, hostname, created_at) VALUES ('b1', 'left-jump', 'jump.example', 't')`)
 	mustExec(t, pool, `INSERT INTO runners (id, name, kind, status, os, capabilities, load, max_concurrent, version, registered_at, created_at, owner_agency)
 	                   VALUES ('rn1', 'left-agent', 'agent', 'offline', 'Linux', '["bash"]', 0, 1, '1', 't', 't', 'global')`)
 	// Not held (the review of CA4): a host record imported for an agency's
@@ -66,7 +65,6 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 		"central:env-var":        {"LEFT_VAR"},
 		"central:ssh-credential": {"left_key"},
 		"central:host":           {"left-host"},
-		"central:bastion":        {"left-jump"},
 		"central:runner":         {"left-agent", "registration token minted in its agency"},
 	} {
 		n, ok := got[subject]
@@ -83,8 +81,13 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(got["central:host"].Detail, "imported-01") || strings.Contains(got["central:job"].Detail, "binned-job") {
-		t.Errorf("an imported host record or a deleted job is listed: %s / %s", got["central:host"].Detail, got["central:job"].Detail)
+	if strings.Contains(got["central:host"].Detail, "imported-01") {
+		t.Errorf("an imported host record is listed: %s", got["central:host"].Detail)
+	}
+	// A binned job holds its name against every agency (2.6.0, from DS-3): it
+	// is listed, and says it is in the recycle bin.
+	if !strings.Contains(got["central:job"].Detail, "binned-job (in the recycle bin)") {
+		t.Errorf("the binned job is not listed as in the recycle bin: %s", got["central:job"].Detail)
 	}
 
 	// A check run with no reader of the leftover leaves its finding as it was.
@@ -94,11 +97,16 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 	}
 	notices.SetCentralLeftoverRepoCheck(leftover)
 
-	// Moved out, deleted (to the recycle bin, as the app deletes), or
-	// re-enrolled: each finding clears with its kind.
+	// Moved out, deleted (a job or workflow for good: in the recycle bin it
+	// still holds its name; a schedule to the bin), or re-enrolled: each
+	// finding clears with its kind.
 	mustExec(t, pool, `UPDATE git_repos SET url = '' WHERE id = 'global'`)
 	mustExec(t, pool, `UPDATE jobs SET deleted_at = 't' WHERE uid = 'j1'`)
-	mustExec(t, pool, `UPDATE workflows SET deleted_at = 't' WHERE uid = 'w1'`)
+	if n, ok := check()["central:job"]; !ok || !strings.Contains(n.Detail, "left-job (in the recycle bin)") {
+		t.Errorf("a binned job cleared the finding: %+v (open=%v)", n, ok)
+	}
+	mustExec(t, pool, `DELETE FROM jobs WHERE uid IN ('j1', 'j-bin')`)
+	mustExec(t, pool, `DELETE FROM workflows WHERE uid = 'w1'`)
 	mustExec(t, pool, `UPDATE schedules SET deleted_at = 't' WHERE uid = 's1'`)
 	mustExec(t, pool, `DELETE FROM scope_agencies WHERE scope_id = 'sc1'`)
 	mustExec(t, pool, `INSERT INTO scope_agencies (scope_id, agency_id) VALUES ('sc1', 'ag-fin')`)
@@ -107,7 +115,6 @@ func TestCA4WhatCentralHoldsIsListedAndClearsWhenItIsGone(t *testing.T) {
 		`UPDATE env_vars SET owner_agency = 'ag-fin' WHERE id = 'ev1'`,
 		`UPDATE ssh_credentials SET owner_agency = 'ag-fin' WHERE id = 'k1'`,
 		`UPDATE ssh_hosts SET owner_agency = 'ag-fin' WHERE id = 'h1'`,
-		`UPDATE bastions SET owner_agency = 'ag-fin' WHERE id = 'b1'`,
 		`DELETE FROM runners WHERE id = 'rn1'`,
 	} {
 		mustExec(t, pool, q)

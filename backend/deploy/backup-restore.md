@@ -355,13 +355,13 @@ file of that repository fails with "cannot be read". Then check, per repository
 (Settings → Repositories):
 
 - **A token or webhook secret changed after the restore point comes back as
-  the old one.** A revoked token makes every sync and publish fail; enter the
-  current one. A rotated webhook secret makes GitLab's deliveries fail; rotate
+  the old one.** A revoked token makes every sync fail; enter the
+  current one (read access is all it needs). A rotated webhook secret makes GitLab's deliveries fail; rotate
   it again and update the hook.
-- **An assignment made after the restore point has no record.** Its files are
-  in the agency's repository (the commit was pushed), so giving the same job
-  again refuses `name_taken`. Remove the copied files from the agency's
-  repository and assign again, or leave the copy as the agency's own.
+- **A definition moved from the app to Git after the restore point is back in
+  the app.** A name is one definition per agency (2.6.0), so the file of that
+  name is not synced and is listed with the repository's problems. Delete the
+  app's definition again and purge it from the recycle bin, then sync.
 - **A repository created after the restore point** is absent from the database;
   its clone directory stays on the volume, unused. Delete it, or create the
   repository again.

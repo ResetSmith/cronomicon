@@ -289,7 +289,7 @@ func rank(state string) int {
 // a job of another scope of the agency, or any job of the key's owner or an
 // agency it is still shared with from before 2.3.0 (the review of 2.5.8, item
 // 5) (its connect-as key or a key binding, by label; a label another agency
-// also gives its own key keeps this one, the safe side), or a host record or bastion that names it (by id, as
+// also gives its own key keeps this one, the safe side), or a host record that names it (by id, as
 // sshkeys.Usage reads a key's use). Retire does not revoke such a key (SC-20,
 // RK-14), and the scope's page says so. A host record of the retiring scope
 // itself does not count; one written by hand (no scope) does, since any
@@ -299,7 +299,7 @@ func KeyUsedByAnotherScope(ctx context.Context, q rowQuerier, owner, scope, scop
 	// A job's own key (connect-as), a binding of the job by its uid or, from
 	// before the uid, by its source and name, and a binding of its script
 	// (the review of SC5: the name and script arms were missing); a host
-	// record or bastion naming the key (the review of SC5e, finding 5).
+	// record naming the key (the review of SC5e, finding 5).
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT COUNT(*) FROM jobs j
 		         WHERE (j.owner_agency = ?1
@@ -311,8 +311,7 @@ func KeyUsedByAnotherScope(ctx context.Context, q rowQuerier, owner, scope, scop
 		                            AND ((b.owner_kind = 'job' AND b.owner_uid = j.uid)
 		                              OR (b.owner_kind = 'job' AND COALESCE(b.owner_uid, '') = '' AND b.owner_source = j.source AND b.owner_name = j.name)
 		                              OR (b.owner_kind = 'script' AND COALESCE(j.script_uid, '') <> '' AND b.owner_uid = j.script_uid)))))
-		     + (SELECT COUNT(*) FROM ssh_hosts h WHERE h.auth_credential_id = ?5 AND (h.scope_id IS NULL OR h.scope_id <> ?6))
-		     + (SELECT COUNT(*) FROM bastions ba WHERE ba.auth_credential_id = ?5)`,
+		     + (SELECT COUNT(*) FROM ssh_hosts h WHERE h.auth_credential_id = ?5 AND (h.scope_id IS NULL OR h.scope_id <> ?6))`,
 		owner, scope, label, label, credentialID, scopeID).Scan(&n)
 	return n > 0, err
 }

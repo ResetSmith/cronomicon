@@ -74,7 +74,11 @@ func TestValidateRepoChecksTheReferencesToAJobOrAWorkflow(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ what, text string }{
-		{"a step job that is not in the checkout", `step job "missing-job" is not a job of this repository: when the workflow runs`},
+		{"a step job that is not in the checkout", `step job "missing-job" is not a job of this repository: it runs the agency's job of that name built in the app`},
+		// 2.6.0, question 275 (a): a step that says jobSource: cronomicon refers
+		// to a job the repository does not hold, and is warned of like the rest
+		// (until 2.6.0 it was not reported: the checkout cannot see the app).
+		{"a step job built in the app (jobSource: cronomicon)", `step job "in-app" is not a job of this repository: it runs the agency's job of that name built in the app`},
 		{"a step job, in a parallel arm, that is not in the checkout", `"nested-missing"`},
 		{"a step job pinned to Git that is not in the checkout", `step job "pinned-git" is not a job of this repository: the step fails`},
 		{"a sub-workflow that is not in the checkout", `step workflow "no-such-flow"`},
@@ -84,7 +88,7 @@ func TestValidateRepoChecksTheReferencesToAJobOrAWorkflow(t *testing.T) {
 		}
 	}
 	// Not reported: what resolves, and what a checkout cannot see.
-	for _, quiet := range []string{`"zz-later"`, `"built-in-app"`, `step job "a"`, `"in-app"`} {
+	for _, quiet := range []string{`"zz-later"`, `"built-in-app"`, `step job "a"`} {
 		for _, e := range append(errs, warnings...) {
 			if strings.Contains(e.Message, quiet) {
 				t.Errorf("%s is reported: %v", quiet, e)

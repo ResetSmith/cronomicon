@@ -492,7 +492,7 @@ describe("ScopeCertificatesField — the review of 2.5.8", () => {
     serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] });
     POST.mockResolvedValueOnce({
       data: undefined,
-      error: { code: "no_host_to_set_up", message: "no host of the scope is left for this action", skipped: [{ host: "web01", reason: "reached through a bastion" }] },
+      error: { code: "no_host_to_set_up", message: "no host of the scope is left for this action", skipped: [{ host: "web01", reason: "another scope still set to keys reaches it" }] },
     });
     renderField();
     const prepare = (await screen.findByRole("button", { name: "Prepare hosts" })) as HTMLButtonElement;
@@ -504,7 +504,7 @@ describe("ScopeCertificatesField — the review of 2.5.8", () => {
     const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
     await waitFor(() => expect(start.disabled).toBe(false));
     fireEvent.click(start);
-    expect(await screen.findByText(/web01: reached through a bastion/)).toBeTruthy();
+    expect(await screen.findByText(/web01: another scope still set to keys reaches it/)).toBeTruthy();
   });
 
   // 2.5.9 FOa (the review of 2.5.8, item 6): a certificate setup run logs in

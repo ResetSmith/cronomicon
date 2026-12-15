@@ -1,0 +1,12 @@
+-- 2.6.0 DS2 (DS-3): a name is one schedule per agency, built in the app or a
+-- file of the agency's repository. Added BESIDE the table's own
+-- UNIQUE (source, owner_agency, name) (a table constraint of 1300's rebuild:
+-- changing it would be a second rebuild), which this stricter index makes
+-- redundant. A schedule in the recycle bin is a row and holds its name
+-- (question 274): the index is not partial.
+--
+-- It does not fail here: the start refuses a database that holds a name in
+-- both sources before any migration runs (db.refuseNameCollisions, DS-6, which
+-- reads an empty owner as the built-in agency's, as 1460 rewrites it), and the
+-- database is left as it was.
+CREATE UNIQUE INDEX ux_schedules_owner_name ON schedules (owner_agency, name);

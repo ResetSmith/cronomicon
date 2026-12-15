@@ -1,7 +1,7 @@
 // Package sshkeys is the first-class store for the system SSH key credentials
 // Cronomicon uses for automated SSH (ssh-keys-update.md, SK.3/SK.4). Private key
 // material is envelope-encrypted through the shared secrets.Sealer (one crypto
-// path, KEK rotation applies uniformly) and validated on save; hosts and bastions
+// path, KEK rotation applies uniformly) and validated on save; host records
 // reference a credential by id rather than the legacy auth_key_env_var name.
 package sshkeys
 

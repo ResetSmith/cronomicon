@@ -123,8 +123,8 @@ func TestTheComposerResolvesAScriptAndAScheduleInItsAgencysRepository(t *testing
 	schedule("d-fin", "git", "nightly", "0 0 3 * * *", "repo-fin", "ag:FIN")
 	schedule("d-shared", "git", "weekly", "0 0 4 * * 1", "global", "global")
 	schedule("d-taxonly", "git", "tax-only", "0 0 5 * * *", "repo-tax", "ag:TAX")
-	schedule("d-both-git", "git", "both", "0 0 6 * * *", "repo-fin", "ag:FIN")
-	schedule("d-both-app", "cronomicon", "both", "0 0 7 * * *", nil, "ag:FIN") // FIN's own (§0a, question 32: an in-app schedule binds its agency's definitions only)
+	// Until 2.6.0 FIN also had `both` in the app and in Git, and the app's came
+	// first; an agency holds a name once now (DS-3), and DS3 removes the order.
 
 	compose := func(who, name, scope, scriptRef, scheduleRef string) int {
 		t.Helper()
@@ -147,7 +147,6 @@ func TestTheComposerResolvesAScriptAndAScheduleInItsAgencysRepository(t *testing
 	}{
 		{"FIN's job, a name every repository has", gFinAdmin, "fin-own", "fin-hosts", "deploy.sh", "nightly", "s-fin", "d-fin"},
 		{"TAX's job, the same names", gTaxAdmin, "tax-own", "tax-hosts", "deploy.sh", "nightly", "s-tax", "d-tax"},
-		{"FIN's job, a schedule the app and Git both have", gFinAdmin, "fin-both", "fin-hosts", "deploy.sh", "both", "s-fin", "d-both-app"},
 	} {
 		if code := compose(c.who, c.job, c.scope, c.script, c.schedule); code/100 != 2 {
 			t.Errorf("%s: composing = %d, want it saved", c.what, code)

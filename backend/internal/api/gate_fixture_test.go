@@ -39,7 +39,6 @@ import (
 //	gRoot         admin    on every scope   — the global administrator
 //	gFinAdmin     admin    on FIN           — an administrator of ONE agency
 //	gTaxAdmin     admin    on TAX
-//	gFinApprover  approver on FIN           — may run and publish, not configure
 //	gFinOperator  operator on FIN
 //	gFinViewer    viewer   on FIN
 //	gAllViewer    viewer   on every scope   — reaches everything, holds no verb
@@ -58,7 +57,6 @@ const (
 	gRoot        = "root-admins"
 	gFinAdmin    = "fin-admins"
 	gTaxAdmin    = "tax-admins"
-	gFinApprover = "fin-approvers"
 	gFinOperator = "fin-operators"
 	gFinViewer   = "fin-viewers"
 	gAllViewer   = "all-viewers"
@@ -105,11 +103,11 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 
 	exec(`INSERT INTO roles (name, description, builtin, rank,
 	                         trigger_jobs, kill_jobs, manage_env_vars,
-	                         publish_schedule, configure_app, manage_roles, compose, manage_freezes)
-	      VALUES ('composer','Authors jobs and workflows; nothing else.',0,2, 0,0,0, 0,0,0, 1, 0),
-	             ('full','Every permission, under a name that is not admin.',0,3, 1,1,1, 1,1,1, 1, 1),
-	             ('freezer','Manages freezes; nothing else.',0,2, 0,0,0, 0,0,0, 0, 1),
-	             ('nofreezes','Every permission but Manage freezes.',0,3, 1,1,1, 1,1,1, 1, 0)`)
+	                         configure_app, manage_roles, compose, manage_freezes)
+	      VALUES ('composer','Authors jobs and workflows; nothing else.',0,2, 0,0,0, 0,0, 1, 0),
+	             ('full','Every permission, under a name that is not admin.',0,3, 1,1,1, 1,1, 1, 1),
+	             ('freezer','Manages freezes; nothing else.',0,2, 0,0,0, 0,0, 0, 1),
+	             ('nofreezes','Every permission but Manage freezes.',0,3, 1,1,1, 1,1, 1, 0)`)
 
 	for _, a := range []string{"FIN", "TAX"} {
 		exec(`INSERT INTO agencies (id,name,created_at) VALUES (?,?,'2026-01-01T00:00:00Z')`, "ag:"+a, a)
@@ -138,7 +136,6 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 	grant(gRoot, "admin", "")
 	grant(gFinAdmin, "admin", "FIN")
 	grant(gTaxAdmin, "admin", "TAX")
-	grant(gFinApprover, "approver", "FIN")
 	grant(gFinOperator, "operator", "FIN")
 	grant(gFinViewer, "viewer", "FIN")
 	grant(gAllViewer, "viewer", "")
@@ -172,13 +169,11 @@ func gateServerSeeded(t *testing.T, adjust func(*config.Config), seed func(exec 
 }
 
 // fakeRepoTest stands in for a remote (2.4.0 Phase I3): every connection
-// answers and may push, except a URL that says it is read-only, or a token
-// that does (may not push), or a URL that says it is unreachable (does not
-// answer). The real check is the gitlab package's, tested there against git
-// http-backend.
+// answers, except a URL that says it is unreachable, or a token that does.
+// (Until 2.6.0 it also said whether the token might push.)
 func fakeRepoTest(_ context.Context, _ *config.Config, url, token, branch string) gitlab.ConnectionTest {
-	if strings.Contains(token, "read-only") {
-		url += "/read-only"
+	if strings.Contains(token, "unreachable") {
+		url += "/unreachable"
 	}
 	res := gitlab.ConnectionTest{Branch: branch, Branches: []string{branch}}
 	if strings.Contains(url, "unreachable") {
@@ -186,11 +181,6 @@ func fakeRepoTest(_ context.Context, _ *config.Config, url, token, branch string
 		return res
 	}
 	res.OK, res.BranchFound = true, true
-	if strings.Contains(url, "read-only") {
-		res.PushError = "authorization failed"
-		return res
-	}
-	res.CanPush = true
 	return res
 }
 

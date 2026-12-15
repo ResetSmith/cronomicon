@@ -89,7 +89,7 @@ var ErrReviewStale = errors.New("the keys changed after they were reviewed")
 // already trusts, or that contradicts the server's own pin for the host. A
 // guest's limit is the scope a key was scanned for, but what an approval
 // writes is the runner's trust for that host, whoever else uses it: a host can
-// be in two agencies' scopes, and a bastion serves many. So a guest adds the
+// be in two agencies' scopes. So a guest adds the
 // first key for a host and never changes one. Mapped 403 `owner_required`.
 var ErrHostKeyOwnersDecision = errors.New("this key would replace one the runner already trusts")
 
@@ -1640,18 +1640,6 @@ func (s *Service) HandleScopeHostKeyCoverage(w http.ResponseWriter, r *http.Requ
 			fail(err)
 			return
 		}
-		// Whether a runner trusts a host behind a bastion depends on how THAT
-		// runner reaches the bastion: an agent by the name it resolves, the
-		// local runner through the bastion's record. Same hosts, same order;
-		// each runner is judged on its own plan.
-		plan, err := hostkeys.PlanScopeForRunner(ctx, s.db, scopeOwner, cov.Scope, b.RunnerID)
-		if err != nil || len(plan) != len(hosts) {
-			if err == nil {
-				err = errors.New("the scope's hosts changed while its coverage was being read")
-			}
-			fail(err)
-			return
-		}
 		cr := coverageRunner{RunnerID: b.RunnerID, Name: b.Name, Registered: b.Registered, States: make([]string, len(hosts))}
 		var reported sql.NullString
 		_ = s.db.QueryRowContext(ctx, `SELECT known_hosts_reported_at FROM runners WHERE id = ?`, b.RunnerID).Scan(&reported)
@@ -1659,7 +1647,7 @@ func (s *Service) HandleScopeHostKeyCoverage(w http.ResponseWriter, r *http.Requ
 			cr.ReportedAt = &reported.String
 		}
 		for i := range hosts {
-			cr.States[i] = trusted.State(plan[i])
+			cr.States[i] = trusted.State(hosts[i])
 			if cr.States[i] == hostkeys.StateNone {
 				cr.Missing++
 			}

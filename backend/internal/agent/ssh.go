@@ -73,7 +73,7 @@ func (r *sshRunner) withCertificate(rc *runCert) *sshRunner {
 // bastion (SC-22 c): a hop would be offered the run's certificate, or a key.
 func bastionRefusal(host, via string) string {
 	return fmt.Sprintf("host %s is reached through the bastion %s, and this scope logs in with SSH certificates, "+
-		"which are never offered to a bastion (bastions are removed in 2.6.0): move the host to a scope that logs in "+
+		"which are never offered to a bastion (Cronomicon does not support bastions): move the host to a scope that logs in "+
 		"with keys, or place an agent inside its network", host, via)
 }
 
@@ -456,6 +456,13 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 
 // dial opens an SSH client to the target — directly, or jumped through its
 // bastion (ProxyJump-style via Via). The returned closer tears down both hops.
+//
+// Since 2.6.0 Cronomicon has no bastions (DS1): the server never names one.
+// Via is set only by the runner's OWN local inventory (an administrator's
+// host file), or by a 2.5.9 server. The hop is kept for it, unsupported and
+// undocumented: the owner's word (question 280, and 2026-12-11) is that a
+// jump an administrator configures and that works is not Cronomicon's to
+// break, only not advertised.
 // The bastion's address/user come from the manifest target's Via (a bastion
 // host the agent can reach); the agent uses its OWN key for both hops.
 func (r *sshRunner) dial(ctx context.Context, t runnerproto.ManifestTarget,

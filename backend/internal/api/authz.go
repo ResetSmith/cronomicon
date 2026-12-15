@@ -328,35 +328,7 @@ func (s *Server) requireHostOwner(pathVar string, next http.Handler) http.Handle
 	})
 }
 
-// requireBastionOwner wraps a write on ONE bastion (LR-69): its owner agency's
-// administrators, and a global administrator for Global's. An id that matches
-// no row falls through to the handler's own 404.
-func (s *Server) requireBastionOwner(pathVar string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := auth.IdentityFrom(r.Context())
-		if !ok {
-			httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
-			return
-		}
-		var owner string
-		err := s.db.QueryRowContext(r.Context(),
-			`SELECT owner_agency FROM bastions WHERE id = ?`, r.PathValue(pathVar)).Scan(&owner)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			next.ServeHTTP(w, r)
-			return
-		case err != nil:
-			httpx.Fail500(w, s.log, "db_error", err)
-			return
-		}
-		if !s.requireRecordOwner(w, r, id, owner, "bastion") {
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// requireRecordOwner is the owner check both wrappers share: configureApp on the
+// requireRecordOwner is the owner check of a record's wrapper: configureApp on the
 // owning agency, which for Global is the global-administrator check.
 func (s *Server) requireRecordOwner(w http.ResponseWriter, r *http.Request, id auth.Identity, owner, label string) bool {
 	if id.CanAgency(auth.PermConfigureApp, owner) {
@@ -748,7 +720,7 @@ func (s *Server) requireCreationAgencies(w http.ResponseWriter, r *http.Request,
 			agencyIDs = held
 		} else {
 			// The body field differs by route (agencyIds for a scope, secret,
-			// variable or key; ownerAgency for a host record or bastion), so the
+			// variable or key; ownerAgency for a host record), so the
 			// sentence names the thing to do, not the field.
 			msg := "your access is department-scoped: name the agency that owns this " + label +
 				", one of yours, so your department keeps ownership of it"

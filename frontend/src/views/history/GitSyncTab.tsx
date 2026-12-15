@@ -267,7 +267,7 @@ export function GitSyncTab() {
                   <EmptyRow
                     colSpan={cols.visible.length}
                     title="No Git sync events yet"
-                    hint="Sync events appear after the first pull or push."
+                    hint="Sync events appear after the repository's first sync."
                     action={
                       <Btn small onClick={syncNow} disabled={syncing || !!syncWhy} title={syncWhy || undefined}>
                         {syncing ? "Syncing…" : "Sync now"}

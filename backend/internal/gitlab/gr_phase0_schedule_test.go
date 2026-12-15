@@ -62,7 +62,9 @@ func TestAnInAppDefinitionFollowsItsGitSchedule(t *testing.T) {
 	bind("job", "j-bin", "binned-job", "yearly", 0, "yearly", sched)
 	// What must NOT follow: an entry of that name tied to ANOTHER schedule (an
 	// in-app `yearly`), and one tied to none (the ambiguous entry of 1300).
-	exec(`INSERT INTO schedules(uid, name, source, cron, content_hash, owner_agency) VALUES('s-app', 'yearly', 'cronomicon', ?, 'h', 'ag-a')`, first)
+	// Since 2.6.0 (DS-3) ag-a cannot hold an in-app `yearly` beside its Git
+	// one: the other `yearly` is the built-in agency's.
+	exec(`INSERT INTO schedules(uid, name, source, cron, content_hash, owner_agency) VALUES('s-app', 'yearly', 'cronomicon', ?, 'h', 'global')`, first)
 	exec(`INSERT INTO jobs(uid, name, source, run_type, command, schedule, synced_at, owner_agency) VALUES('j-other', 'other-job', 'cronomicon', 'bash', 'echo hi', ?, 't', 'ag-a')`, first)
 	bind("job", "j-other", "other-job", "yearly", 0, "yearly", "s-app")
 	exec(`INSERT INTO jobs(uid, name, source, run_type, command, synced_at, owner_agency) VALUES('j-untied', 'untied-job', 'cronomicon', 'bash', 'echo hi', 't', 'ag-a')`)

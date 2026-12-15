@@ -30,6 +30,7 @@ export interface Workflow {
   name: string;
   source?: string; // git | cronomicon — gates the in-app Edit affordance (cronomicon only)
   sourcePath?: string | null; // repo-relative file path, for folder browsing
+  ownerAgency?: string; // v2.4.0 — whose it is (a Git workflow's: its repository's agency)
   description?: string;
   tags?: string[];
   status?: string;

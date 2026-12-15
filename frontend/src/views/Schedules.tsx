@@ -19,6 +19,7 @@ import { fmtInAppZone } from "../utils/datetime";
 import { RefreshScope } from "../components/RefreshScope";
 import { globalAgencyName } from "../globalName";
 import { CentralGate, useInCentral } from "../components/CentralRunsNothing";
+import { ManagedInGit } from "../components/ManagedInGit";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -152,7 +153,7 @@ export function Schedules() {
 // Read-only catalog over first-class Schedules (A10a) — schedules/*.yaml synced
 // from GitLab plus operator-authored (cronomicon-source) rows. A schedule is the
 // reusable cron primitive; the "used by" reverse index makes a shared schedule's
-// blast radius visible. Git authoring is via the publish flow; cronomicon authoring
+// blast radius visible. A Git-owned schedule is changed in its repository; cronomicon authoring
 // is the Schedule Builder (+ New schedule). Rendered as the Catalog tab of the
 // Schedules surface.
 // Sortable columns (TS-8, the sorting-update plan); see the tableId note at
@@ -603,12 +604,10 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
               )}
             </>
           ) : (
-            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Cronomicon-authored — authoring requires the Compose capability.</span>
+            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
           )
         ) : (
-          <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
-            Authored in Git{s.sourcePath ? <> (<span style={{ fontFamily: c.mono }}>{s.sourcePath}</span>)</> : null} — read-only here; edit via the publish flow.
-          </span>
+          <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
         )}
         {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
       </div>

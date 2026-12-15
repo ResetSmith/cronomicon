@@ -637,11 +637,15 @@ func (s *Server) detectReactionCycle(r *http.Request, owner reactionRef, propose
 
 // definitionSource resolves which source's definition a bare name refers to.
 //
-// The two sources are disjoint namespaces, so the SAME name can exist in both.
-// 'cronomicon' sorts before 'git' and therefore wins, which is the right
-// preference for a write path: the in-app definition is the one this API can
-// own. A git-only name still resolves to 'git', and writeGuard below is what
-// stops that from becoming a silent data loss.
+// It looks across every agency (the routes name a definition by kind and name;
+// ?uid= is how one says which, reactionOwner). Within one agency a name is one
+// definition across both sources since 2.6.0 (DS-3), so where one agency holds
+// the name there is nothing to choose. Two agencies may still hold it, one in
+// each source, and then 'cronomicon' sorts before 'git' and wins, as it always
+// has: the order is a choice between agencies here, and DS-4, which deletes the
+// order within an agency, leaves it (DS-5: a reference does not change what it
+// resolves to). A git-only name resolves to 'git', and writeGuard below is
+// what stops that from becoming a silent data loss.
 func (s *Server) definitionSource(r *http.Request, kind, name string) (string, bool) {
 	table := "jobs"
 	if kind == "workflow" {

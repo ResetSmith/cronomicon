@@ -23,8 +23,8 @@ type Agency = { id: string; name: string };
 // deprecated since 2.4.0.
 //
 // Each repository: its connection (URL, token, branch, the bot's name and
-// email, the webhook), a Test that says whether the remote answers and whether
-// the token may push — and what that cannot see (a protected branch) — its
+// email, the webhook), a Test that says whether the remote answers (a token
+// that can read is enough since 2.6.0: Cronomicon never pushes), its
 // webhook URL (one per repository), a secret rotation, and what its last sync
 // had to say about its files. A repository is changed, never disconnected: it
 // goes with its agency when the agency is deleted (I3).
@@ -192,7 +192,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
   }
 
   const webhookUrl = repo.id ? `${window.location.origin}/api/v1/webhooks/gitlab/${repo.id}` : "";
-  const t = test as { ok?: boolean; branchFound?: boolean; canPush?: boolean; error?: string; pushError?: string; pushNote?: string; branches?: string[] } | null;
+  const t = test as { ok?: boolean; branchFound?: boolean; error?: string; branches?: string[] } | null;
   const errors = problems?.filter((p) => p.severity === "error").length ?? 0;
 
   return (
@@ -203,8 +203,8 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
       <div style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.7 }}>
         {unconnected ? (
           <span role="note" style={{ color: c.warning }}>
-            No repository is connected. Every agency has one: it is where its definitions live, and where its publishes and the
-            assignments it is given are committed. Connect it below.
+            No repository is connected. It is where an agency's scripts live, and the definitions it keeps as files.
+            Connect it below.
           </span>
         ) : (
           <>
@@ -239,18 +239,14 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
           <SettingRow label="Repository URL" hint={repo.agencyId === "global" ? undefined : hostsHint(hosts)}>
             <input aria-label="Repository URL" value={form.repoUrl ?? ""} onChange={(e) => patch({ repoUrl: e.target.value })} style={wide()} />
           </SettingRow>
-          <SettingRow label="Token" hint="It must be able to push. Stored masked; leave blank to keep the current token.">
+          <SettingRow label="Token" hint="Read access is enough: Cronomicon reads the repository and never pushes to it. Stored masked; leave blank to keep the current token.">
             <input aria-label="Token" type="password" value={newPat} onChange={(e) => setNewPat(e.target.value)} placeholder={unconnected ? "" : "•••• (set)"} style={wide()} />
           </SettingRow>
-          <SettingRow label="Working Branch" hint="The branch Cronomicon syncs definitions from, and publishes to.">
+          <SettingRow label="Working Branch" hint="The branch Cronomicon syncs definitions from.">
             <input aria-label="Working Branch" value={form.writeBranch ?? ""} onChange={(e) => patch({ writeBranch: e.target.value })} style={{ ...inputStyle(), width: 160 }} />
           </SettingRow>
-          <SettingRow label="Bot Name">
-            <input aria-label="Bot Name" value={form.botName ?? ""} onChange={(e) => patch({ botName: e.target.value })} style={wide()} />
-          </SettingRow>
-          <SettingRow label="Bot Email">
-            <input aria-label="Bot Email" value={form.botEmail ?? ""} onChange={(e) => patch({ botEmail: e.target.value })} style={wide()} />
-          </SettingRow>
+          {/* (The bot's name and email were who a publish committed as. Nothing
+              commits since 2.6.0; the stored values are sent back as they are.) */}
           {webhookUrl && (
             <SettingRow label="Webhook URL" hint="This repository's own; set it in GitLab → Settings → Webhooks.">
               <input readOnly value={webhookUrl} onFocus={(e) => e.target.select()} style={wide()} />
@@ -302,11 +298,6 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
               {t.ok ? (
                 <>
                   <div style={{ color: c.success }}>The repository answered{t.branchFound ? `; branch ${form.writeBranch} is there.` : `, but has no branch ${form.writeBranch}.`}</div>
-                  {t.canPush ? (
-                    <div style={{ color: c.success }}>The token may push. {t.pushNote}</div>
-                  ) : (
-                    <div style={{ color: c.danger }}>The token may not push: {t.pushError}. Saving will be refused.</div>
-                  )}
                 </>
               ) : (
                 <div style={{ color: c.danger }}>The repository did not answer: {t.error}</div>

@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -12,12 +13,11 @@ type roleRow struct {
 	Builtin     bool   `json:"builtin"`
 	Rank        int    `json:"rank"`
 	Permissions struct {
-		TriggerJobs     bool `json:"triggerJobs"`
-		KillJobs        bool `json:"killJobs"`
-		ManageEnvVars   bool `json:"manageEnvVars"`
-		PublishSchedule bool `json:"publishSchedule"`
-		ConfigureApp    bool `json:"configureApp"`
-		ManageRoles     bool `json:"manageRoles"`
+		TriggerJobs   bool `json:"triggerJobs"`
+		KillJobs      bool `json:"killJobs"`
+		ManageEnvVars bool `json:"manageEnvVars"`
+		ConfigureApp  bool `json:"configureApp"`
+		ManageRoles   bool `json:"manageRoles"`
 	} `json:"permissions"`
 }
 
@@ -43,14 +43,15 @@ func findRole(rs []roleRow, name string) (roleRow, bool) {
 	return roleRow{}, false
 }
 
-// TestRolesAreDataAndSeeded — RB-6/RB-7. The four built-ins come from migration
+// TestRolesAreDataAndSeeded — RB-6/RB-7. The built-ins come from migration
 // 800 now, not from a Go literal, and they must carry EXACTLY the matrix that was
-// compiled in (minus the two deleted permissions).
+// compiled in (minus the deleted permissions). Three since 2.6.0: approver
+// went with the permission to publish (migration 1900).
 func TestRolesAreDataAndSeeded(t *testing.T) {
 	h, _ := secretRBACServer(t, nil)
 	roles := listRoles(t, h)
-	if len(roles) != 4 {
-		t.Fatalf("got %d roles, want the 4 built-ins: %+v", len(roles), roles)
+	if len(roles) != 3 {
+		t.Fatalf("got %d roles, want the 3 built-ins: %+v", len(roles), roles)
 	}
 	// Ordered by descending rank, then name.
 	if roles[0].Name != "admin" {
@@ -65,23 +66,22 @@ func TestRolesAreDataAndSeeded(t *testing.T) {
 	if !admin.Permissions.ManageRoles || !admin.Permissions.ConfigureApp || admin.Rank != 3 {
 		t.Errorf("admin = %+v, want every permission and rank 3", admin)
 	}
-	approver, _ := findRole(roles, "approver")
-	if !approver.Permissions.PublishSchedule || approver.Permissions.ConfigureApp {
-		t.Errorf("approver = %+v, want publishSchedule and NOT configureApp", approver.Permissions)
+	// The fourth built-in role went in 2.6.0 with the one permission that
+	// told it from operator (publishSchedule; migration 1900, question 281).
+	if _, ok := findRole(roles, "approver"); ok || len(roles) != 3 {
+		t.Errorf("the built-in roles are %d (approver among them: %v), want admin, operator and viewer", len(roles), ok)
 	}
-	// approver's rank is seeded deliberately: the old hardcoded precedence map
-	// omitted it, so an approver-only user rendered a blank role.
-	if approver.Rank == 0 {
-		t.Error("approver rank is 0 — the migration must not reproduce the old rolePrecedence omission")
+	operator, _ := findRole(roles, "operator")
+	if !operator.Permissions.TriggerJobs || !operator.Permissions.KillJobs || operator.Permissions.ConfigureApp || operator.Rank != 2 {
+		t.Errorf("operator = %+v, want trigger and kill, NOT configureApp, rank 2", operator)
 	}
 	viewer, _ := findRole(roles, "viewer")
 	if viewer.Permissions != (struct {
-		TriggerJobs     bool `json:"triggerJobs"`
-		KillJobs        bool `json:"killJobs"`
-		ManageEnvVars   bool `json:"manageEnvVars"`
-		PublishSchedule bool `json:"publishSchedule"`
-		ConfigureApp    bool `json:"configureApp"`
-		ManageRoles     bool `json:"manageRoles"`
+		TriggerJobs   bool `json:"triggerJobs"`
+		KillJobs      bool `json:"killJobs"`
+		ManageEnvVars bool `json:"manageEnvVars"`
+		ConfigureApp  bool `json:"configureApp"`
+		ManageRoles   bool `json:"manageRoles"`
 	}{}) {
 		t.Errorf("viewer = %+v, want NO permissions — its only one was viewDashboard, which v0.56.1 deletes",
 			viewer.Permissions)
@@ -195,17 +195,21 @@ func TestRoleLockoutFloors(t *testing.T) {
 		}
 	}
 
-	// A built-in's other permissions ARE editable — an operator wanting Approver
-	// without publishSchedule should not have to invent a parallel role.
-	edit := `{"name":"approver","rank":2,"permissions":{"triggerJobs":true,"killJobs":true,"publishSchedule":false}}`
-	if rec := reqAs(t, h, http.MethodPut, "/api/v1/roles/approver", "sec-admins", edit); rec.Code != http.StatusOK {
-		t.Fatalf("editing a built-in = %d (%s), want 200", rec.Code, rec.Body.String())
+	// A built-in's other permissions ARE editable: an administrator wanting
+	// an operator that may not stop runs should not have to invent a parallel
+	// role. The body still sends publishSchedule, as a script written before
+	// 2.6.0 would: the key is ignored (there is nothing left for it to
+	// grant), and the answer carries no such permission.
+	edit := `{"name":"operator","rank":2,"permissions":{"triggerJobs":true,"killJobs":false,"publishSchedule":true}}`
+	rec = reqAs(t, h, http.MethodPut, "/api/v1/roles/operator", "sec-admins", edit)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "publishSchedule") {
+		t.Fatalf("editing a built-in = %d (%s), want 200 and nothing of publishSchedule", rec.Code, rec.Body.String())
 	}
-	approver, _ := findRole(listRoles(t, h), "approver")
-	if approver.Permissions.PublishSchedule {
+	operator, _ := findRole(listRoles(t, h), "operator")
+	if operator.Permissions.KillJobs || !operator.Permissions.TriggerJobs {
 		t.Error("built-in edit did not persist")
 	}
-	if !approver.Builtin {
+	if !operator.Builtin {
 		t.Error("editing a built-in cleared its builtin flag — that would make it deletable")
 	}
 }

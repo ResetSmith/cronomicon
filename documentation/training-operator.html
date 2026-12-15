@@ -638,9 +638,10 @@
             cannot edit. A job that came from Git is <em>read-only in the app</em>, on purpose: the
             repository is the source of truth, and letting the app overwrite it would mean two answers to
             "what does this job do".</p>
-        <p>Cronomicon can also hold jobs of its own, authored in the app. The two kinds live in separate
-            namespaces and never collide — that is the "source" column you will see everywhere, reading
-            either <code>git</code> or <code>cronomicon</code>.</p>
+        <p>Cronomicon can also hold jobs of its own, built in the app. A job is one kind or the other,
+            never both, and within an agency a name is one job. The "source" column you will see
+            everywhere says which kind a job is, reading either <code>git</code> or
+            <code>cronomicon</code>.</p>
     </div>
 </details>
 
@@ -1040,18 +1041,31 @@
 <div class="tr-buckets">
     <div class="tr-bucket">
         <h4>git</h4>
-        <p>Defined in a Git repository and synced in. The repository is the truth; Cronomicon holds a copy it
-            keeps up to date.</p>
+        <p>Managed in Git: a file of the agency's repository, synced in. The repository is the truth;
+            Cronomicon holds a copy it keeps up to date, read-only in the app, and never writes to the
+            repository.</p>
     </div>
     <div class="tr-bucket">
         <h4>cronomicon</h4>
-        <p>Authored in the app, stored in Cronomicon's own database. No repository involved.</p>
+        <p>Built in the app, stored in Cronomicon's own database. No repository involved.</p>
     </div>
 </div>
 
-<p>The two are separate namespaces. A git job called <code>nightly-backup</code> and an Cronomicon job called
-    <code>nightly-backup</code> are different jobs and never collide. You will see the source on every row,
-    and it is the answer to most "why can't I edit this?" moments.</p>
+<p>A definition has one owner: it is managed in Git or built in the app, never both. Within an agency a
+    name is one job, one workflow and one schedule, so there is one <code>nightly-backup</code> job, of one
+    kind or the other, and a name the agency already holds is refused with <em>name already in use</em>. You
+    will see the source on every row, and it is the answer to most "why can't I edit this?" moments.</p>
+
+<p>A job, a workflow or a schedule that is managed in Git also says so wherever you meet it, on its panel
+    and in place of the editor's form: <em>This job is managed in Git: read-only here. Change
+        <code>jobs/nightly-backup.yaml</code> in Finance's repository; the next sync brings the change
+        in.</em> The file and the repository it names are where the change is made.</p>
+
+<p>A job built in the app does not become a job managed in Git by an edit. Moving one is delete and
+    recreate: the definition is written as a file of the agency's repository, the app's is deleted and then
+    deleted for good from the Recycle Bin, because a deleted definition holds its name until then, and the
+    next sync brings the file in. The new job does not keep the old one's run history link, tags or
+    bindings. A handover that keeps them is planned for the next release.</p>
 
 <p>Scripts are a special case worth knowing up front: <strong>scripts are Git-only</strong>. There is no
     in-app script editor at all, by design. Automation content belongs in version control where it can be
@@ -1794,8 +1808,8 @@
         is where you will live. <em>Workflow Runs</em> is the same for workflows, so a five-step workflow
         reads as one row rather than five unrelated ones. <em>Analytics</em> is run statistics over time.
         <em>Change Log</em> is who changed what — a different question from what ran, and worth knowing
-        exists before you need it. <em>Schedule Pushes</em> and <em>Git Sync</em> cover definitions arriving
-        from Git.</li>
+        exists before you need it. <em>Git Sync</em> covers definitions arriving from Git. <em>Schedule
+        Pushes</em> lists the pushes made before 2.6.0: Cronomicon no longer writes to a repository.</li>
     <li id="hist-2"><strong>Search takes a job name or a trace ID.</strong> If someone hands you a trace ID
         from an alert or a ticket, paste it here and you are looking at exactly that run.</li>
     <li id="hist-3"><strong>Four filters.</strong> Type (bash, ansible, python…), Result, <em>Trigger</em> —

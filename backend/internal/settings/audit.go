@@ -1,5 +1,5 @@
 // Package settings implements all operator-config CRUD routes for B6:
-// env vars, scopes, alerts/destinations, SSH hosts/bastions, notification
+// env vars, scopes, alerts/destinations, SSH hosts, notification
 // config, global settings KV, and audit export.
 package settings
 
@@ -27,7 +27,7 @@ func RowAgency(ctx context.Context, db *sql.DB, table, column, id string) string
 // shared auditlog writer (CC.13).
 // category examples: "Env Vars", "Secrets", "Scopes", "Settings", "Alerts",
 //
-//	"SSH Hosts", "Bastions", "Alert Destinations".
+//	"SSH Hosts", "Alert Destinations" ("Bastions" until 2.6.0, kept in history).
 //
 // agency is the agency of the object changed (2.5.0 C1, question 74);
 // agencyid.Global for an installation-wide change.

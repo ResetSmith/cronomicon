@@ -33,8 +33,8 @@ func sealTestKey(t *testing.T, svc *Service, label string) {
 // with injection off, so it proved nothing about keys). With injection on, a
 // flagged runner and a real sealed key: on a key scope the job's bound key is
 // delivered; on a certificate scope no key is (bound, per-run or connect-as),
-// every target is `certificate` with no key name, a host behind a bastion is
-// refused, and the manifest says sshAuth certificate.
+// every target is `certificate` with no key name (web02 too, which was behind
+// a bastion and refused until 2.6.0), and the manifest says sshAuth certificate.
 func TestManifestOnACertificateScope(t *testing.T) {
 	svc := newTestService(t)
 	enableInjection(svc)
@@ -46,8 +46,8 @@ func TestManifestOnACertificateScope(t *testing.T) {
 
 	seedScopeHost(t, svc, "prod", "web01", "PROD_DEPLOY_KEY")
 	mustExec(t, svc, `INSERT INTO scope_hosts (scope_id, host) SELECT id, 'web02' FROM scopes WHERE name = 'prod'`)
-	mustExec(t, svc, `INSERT INTO ssh_hosts (id, hostname, port, username, via, auth_key_env_var, created_at)
-		VALUES ('h-web02', 'web02', 22, 'deploy', 'jump-1', 'PROD_DEPLOY_KEY', 't')`)
+	mustExec(t, svc, `INSERT INTO ssh_hosts (id, hostname, port, username, auth_key_env_var, created_at)
+		VALUES ('h-web02', 'web02', 22, 'deploy', 'PROD_DEPLOY_KEY', 't')`)
 	insertJobDef(t, svc, "deploy", "bash", "echo deploy", 120)
 	sealTestKey(t, svc, "deploy_key")
 	mustExec(t, svc, `INSERT INTO runner_keys (credential_id, runner_id, runner_name, granted_at)
@@ -79,11 +79,8 @@ func TestManifestOnACertificateScope(t *testing.T) {
 		if tg.Auth != "certificate" || tg.AuthKeyEnvVar != "" {
 			t.Errorf("target %s: auth %q key %q", tg.Name, tg.Auth, tg.AuthKeyEnvVar)
 		}
-		if tg.Name == "web02" && !strings.Contains(tg.ResolveErr, "bastion jump-1") {
-			t.Errorf("web02: %q", tg.ResolveErr)
-		}
-		if tg.Name == "web01" && tg.ResolveErr != "" {
-			t.Errorf("web01 refused: %s", tg.ResolveErr)
+		if tg.ResolveErr != "" {
+			t.Errorf("%s refused: %s", tg.Name, tg.ResolveErr)
 		}
 	}
 

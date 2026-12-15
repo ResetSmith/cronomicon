@@ -304,8 +304,6 @@ func (s *Service) handCertificateTest(w http.ResponseWriter, r *http.Request, ru
 		switch {
 		case t.ResolveErr != "":
 			server = append(server, answered{t.Name, t.ResolveErr})
-		case strings.TrimSpace(t.Via) != "":
-			server = append(server, answered{t.Name, certificateBastionReason(t.Name, t.Via)})
 		default:
 			handed = append(handed, runnerproto.ManifestTarget{Name: t.Name, Address: t.Address, Port: t.Port, Auth: "certificate"})
 			names = append(names, t.Name)

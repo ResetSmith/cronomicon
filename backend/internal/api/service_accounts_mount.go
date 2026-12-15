@@ -46,10 +46,11 @@ import (
 //
 // Trigger routes key on NAME, not rowid. Every other job route takes a rowid,
 // which is correct for a UI that just listed the rows and wrong for a
-// monitoring system holding a config file. Names are unique only per
-// (source, name) under the dual-source model, so `?source=` disambiguates and
-// an ambiguous bare name is a 409 that says which sources matched — never a
-// silent pick.
+// monitoring system holding a config file. A name is one definition per
+// agency (2.6.0), but a token that reaches several agencies may see two, so
+// an ambiguous bare name is a 409 that says to use a token of the agency
+// meant (`?source=` is offered only where the two differ in source) — never
+// a silent pick.
 //
 //	GET    /api/v1/service-accounts            list (hashes only, never plaintext)
 //	POST   /api/v1/service-accounts            mint — returns the token ONCE
@@ -394,9 +395,13 @@ func (s *Server) revokeServiceAccount(w http.ResponseWriter, r *http.Request) {
 // resolveDefinitionByName maps a name (+ optional ?source=) to a rowid under the
 // dual-source model. Returns ok=false having already written the response.
 //
-// The ambiguity case matters: git and cronomicon namespaces are disjoint, so the
-// SAME name can name two different definitions. Picking one silently would mean
-// a monitoring system triggering whichever the query planner returned first.
+// The ambiguity case matters: a name can name two different definitions, and
+// picking one silently would mean a monitoring system triggering whichever the
+// query planner returned first. Within one agency a name is one definition
+// across both sources since 2.6.0 (DS-3), so a token of an agency sees at most
+// one; a token that reaches every agency can see two agencies' definitions of
+// the name, and is refused. ?source= is a statement that must hold (question
+// 276): only a definition of that source answers.
 func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request, table, name string) (int64, string, bool) {
 	source := strings.TrimSpace(r.URL.Query().Get("source"))
 	if source != "" && source != "git" && source != "cronomicon" {
@@ -477,13 +482,27 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 	case 1:
 		return hits[0].id, hits[0].src, true
 	default:
-		srcs := make([]string, 0, len(hits))
+		// 2.6.0 DS3: until then this said the name "exists in more than one
+		// source", which was wrong whenever the two were of one source. The
+		// advice says what would settle it: two agencies' (a token reaching
+		// every agency), a token of the one whose definition it should run,
+		// and ?source= when each source holds exactly one; one agency's two
+		// (only built in the app, left from before a name was one per
+		// agency), deleting one (a name is fixed once a definition is built).
+		bySource, agencies := map[string]int{}, map[string]bool{}
 		for _, h := range hits {
-			srcs = append(srcs, h.src)
+			bySource[h.src]++
+			agencies[h.agency] = true
+		}
+		how := "use a token of the agency whose definition it should run"
+		if len(bySource) > 1 && bySource["git"] == 1 && bySource["cronomicon"] == 1 {
+			how += ", or pass ?source= to say which source"
+		}
+		if len(agencies) == 1 {
+			how = "they are one agency's: delete one of them (a definition built in the app cannot be renamed)"
 		}
 		httpx.Fail(w, http.StatusConflict, "ambiguous_name",
-			"the name "+strconv.Quote(name)+" exists in more than one source ("+strings.Join(srcs, ", ")+
-				"); pass ?source= to choose")
+			"the name "+strconv.Quote(name)+" is held by more than one definition this token reaches: "+how)
 		return 0, "", false
 	}
 }

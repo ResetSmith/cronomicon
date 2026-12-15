@@ -424,11 +424,11 @@ func checkNoRunnerForShellJobs(ctx context.Context, database *sql.DB) error {
 // ── The server's own host keys (2.3.0, Phase C) ──────────────────────────────
 
 const (
-	// KindHostKeyConflict — the upgrade found a host record (or bastion) whose
-	// stored host key differs from the one the server now trusts for the same
-	// address. The server trusts one key per address; before 2.3.0 each record
-	// held its own. Subject: `host:<id>` or `bastion:<id>`. Filed under the
-	// record's agency.
+	// KindHostKeyConflict — the upgrade found a host record whose stored host
+	// key differs from the one the server now trusts for the same address. The
+	// server trusts one key per address; before 2.3.0 each record held its own.
+	// Subject: `host:<id>` (`bastion:<id>` before 2.6.0 removed bastions).
+	// Filed under the record's agency.
 	KindHostKeyConflict = "host_key_conflict"
 	// KindLocalRunnerHostKeys — the local runner is on and takes a scope's
 	// runs, and has no approved key for some of the scope's hosts: its runs
@@ -474,8 +474,7 @@ func checkCarriedKeyConflicts(ctx context.Context, database *sql.DB) error {
 		                  ORDER BY l.id DESC LIMIT 1), '')
 		  FROM carried_server_host_keys c
 		 WHERE c.note = ?
-		   AND ((c.kind = 'host' AND EXISTS (SELECT 1 FROM ssh_hosts h WHERE h.id = c.record_id))
-		     OR (c.kind = 'bastion' AND EXISTS (SELECT 1 FROM bastions b WHERE b.id = c.record_id)))
+		   AND c.kind = 'host' AND EXISTS (SELECT 1 FROM ssh_hosts h WHERE h.id = c.record_id)
 		 ORDER BY c.id`, CarriedKeyConflictNote)
 	if err != nil {
 		return err
@@ -520,23 +519,19 @@ func checkCarriedKeyConflicts(ctx context.Context, database *sql.DB) error {
 				agency = a.String
 			}
 		}
-		what := "host record"
-		if c.kind == "bastion" {
-			what = "bastion"
-		}
 		found = append(found, Finding{
 			AgencyID: agency,
 			Subject:  c.kind + ":" + c.id,
-			Detail: fmt.Sprintf("Before 2.3.0 the server had its own host key stored on the %s %s (%s), and it is not the key "+
+			Detail: fmt.Sprintf("Before 2.3.0 the server had its own host key stored on the host record %s (%s), and it is not the key "+
 				"the server now trusts for that address (%s; the server trusts %s). Each record used to hold its own key; "+
 				"the server now trusts ONE key per address, and the upgrade kept the first it found. If this is the same "+
 				"machine, its key changed between the two records being used: scan it (Runners → Local runner → Host "+
 				"keys). A scan that shows a CHANGED key means the server holds the old one: approve the new key and this "+
 				"notice clears. A scan that shows the key as already trusted means the server holds the right one and "+
 				"nothing needs changing: dismiss this notice. If these are two machines that share an address in "+
-				"different networks (behind different bastions), the server can serve only one of them: run the other's "+
+				"different networks, the server can serve only one of them: run the other's "+
 				"scope on an agent inside that network, then dismiss this notice.",
-				what, c.name, c.had, c.pattern, c.trusted),
+				c.name, c.had, c.pattern, c.trusted),
 		})
 	}
 	return Reconcile(ctx, database, KindHostKeyConflict, found)

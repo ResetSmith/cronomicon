@@ -10,7 +10,7 @@ import (
 
 // SC-8: the switch to certificates is refused, in the order a person fixes
 // them, while certificates are off, while the agency has no issuer, when the
-// scope lists no hosts, when a host is behind a bastion and when a bound
+// scope lists no hosts and when a bound
 // runner holds no grant; it then passes, and switching back always does.
 func TestSC3_TheScopesSwitch(t *testing.T) {
 	f := newGrantFix(t)
@@ -38,18 +38,12 @@ func TestSC3_TheScopesSwitch(t *testing.T) {
 	ca := f.create(t, "ag-a", sshca.SlotActive, "ed25519")
 	try(ErrScopeListsNoHosts)
 	exec(`INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-a', 'web1'), ('sc-a', 'web2')`)
-	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, username, via, scope_id, owner_agency, created_at)
-		VALUES ('h-web2', 'web2', '10.0.0.2', 22, 'deploy', 'jump-1', 'sc-a', 'ag-a', 't')`)
-	_, err := SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
-	var bastion *ErrBastionHostNeedsKey
-	if !errors.As(err, &bastion) || strings.Join(bastion.Hosts, ",") != "web2" {
-		t.Fatalf("a host behind a bastion: %v", err)
-	}
-	exec(`UPDATE ssh_hosts SET via = NULL WHERE id = 'h-web2'`)
+	exec(`INSERT INTO ssh_hosts (id, hostname, address, port, username, scope_id, owner_agency, created_at)
+		VALUES ('h-web2', 'web2', '10.0.0.2', 22, 'deploy', 'sc-a', 'ag-a', 't')`)
 	// SC-19: every host ready for the active CA, by its latest test; a host
 	// in FIPS mode is not ready for an ed25519 CA whatever its test said.
 	exec(`INSERT INTO scope_readiness (scope_id, host, ca_fingerprint, state, at) VALUES ('sc-a', 'web1', ?, 'ready', 't')`, ca.Fingerprint)
-	_, err = SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
+	_, err := SetScopeSSHAuth(f.ctx, f.pool, "sc-a", SSHAuthCertificate, "alice")
 	var notReady *ErrHostsNotReady
 	if !errors.As(err, &notReady) || len(notReady.Hosts) != 1 || notReady.Hosts[0].Host != "web2" || notReady.Hosts[0].State != ReadyNotTested {
 		t.Fatalf("web2 not tested: %v", err)

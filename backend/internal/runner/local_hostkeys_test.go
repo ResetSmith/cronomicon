@@ -232,8 +232,8 @@ func TestCarryServerHostKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 4 {
-		t.Errorf("carried %d record(s), want 4 (not the unreadable key, the one already decided, the duplicate or the conflict)", n)
+	if n != 3 {
+		t.Errorf("carried %d record(s), want 3 (not the bastion's, the unreadable key, the one already decided, the duplicate or the conflict)", n)
 	}
 	type row struct{ fingerprint, source, actor, scopeID, hostName string }
 	inForce := func(pattern string) []row {
@@ -264,8 +264,6 @@ func TestCarryServerHostKeys(t *testing.T) {
 		{"10.0.0.5", row{fp(k1), "carried", "upgrade", "", "web1"}},
 		{"[10.0.0.6]:2222", row{fp(k2), "carried", "upgrade:agency:ag-fin", "sc-fin", "db1"}},
 		{"named.example", row{fp(k3), "carried", "upgrade:agency:ag-fin", "", "named.example"}},
-		// A bastion's key under its dial address — never under a name.
-		{"10.0.0.9", row{fp(k4), "carried", "upgrade", "", "jump"}},
 		// The operator's decision stands.
 		{"10.0.0.8", row{fp(decided), "pasted", "root@example.com", "", ""}},
 	} {
@@ -277,9 +275,12 @@ func TestCarryServerHostKeys(t *testing.T) {
 	if got := inForce("10.0.0.7"); len(got) != 0 {
 		t.Errorf("an unreadable stored key was carried: %+v", got)
 	}
-	for _, name := range []string{"jump", "jump.example"} {
+	// A parked bastion's key is not carried since 2.6.0 (the review of DS1,
+	// finding 1): nothing dials a bastion, and a key trusted for its address
+	// would vouch for whatever is dialled there next. Under no name either.
+	for _, name := range []string{"10.0.0.9", "jump", "jump.example"} {
 		if got := inForce(name); len(got) != 0 {
-			t.Errorf("the bastion's key was recorded under the name %q: %+v", name, got)
+			t.Errorf("the bastion's key was carried, under %q: %+v", name, got)
 		}
 	}
 	// Every parked row is handled, with the reason where it was not carried.
@@ -299,6 +300,9 @@ func TestCarryServerHostKeys(t *testing.T) {
 		notes[id] = note
 	}
 	nrows.Close()
+	if notes["b1"] != noteBastionRemoved {
+		t.Errorf("the bastion's note = %q, want %q", notes["b1"], noteBastionRemoved)
+	}
 	if !strings.Contains(notes["h4"], "could not be read") {
 		t.Errorf("the unreadable key's note = %q", notes["h4"])
 	}

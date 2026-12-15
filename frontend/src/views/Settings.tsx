@@ -213,10 +213,10 @@ export function Settings() {
           {section === "repositories" && <RepositoriesSection isGlobal={isGlobal} />}
           {section === "vault" && <VaultSection canWrite={isGlobal} />}
           {section === "observability" && <ObservabilitySection canWrite={isGlobal} />}
-          {/* 2.5.3 CA-12: Central holds no host record or bastion; while it still
-              holds some from before, they are listed for their way out. */}
+          {/* 2.5.3 CA-12: Central holds no host record; while it still holds
+              some from before, they are listed for their way out. */}
           {section === "targets" && (
-            <CentralGate holds={["host", "bastion"]}>
+            <CentralGate holds={["host"]}>
               <SshTargetsSection canWrite={isGlobal} />
             </CentralGate>
           )}

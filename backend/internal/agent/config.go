@@ -280,7 +280,7 @@ func Resolve(args []string, getenv func(string) string) (Config, error) {
 		keyDir            = fs.String("key-dir", cfg.KeyDir, "directory to search for private keys named by authKeyEnvVar")
 		keyMap            = fs.String("key-map", joinKeyMap(cfg.KeyMap), "authKeyEnvVar→keyfile map, NAME=path,NAME2=path2")
 		knownHosts        = fs.String("known-hosts", cfg.KnownHostsFile, "OpenSSH known_hosts file for host-key verification")
-		ansibleSSHArgs    = fs.String("ansible-ssh-common-args", cfg.AnsibleSSHCommonArgs, "value injected as ANSIBLE_SSH_COMMON_ARGS for ansible runs INSTEAD of the bridge default (ProxyJump/cipher estates)")
+		ansibleSSHArgs    = fs.String("ansible-ssh-common-args", cfg.AnsibleSSHCommonArgs, "value injected as ANSIBLE_SSH_COMMON_ARGS for ansible runs INSTEAD of the bridge default (for an estate that must own the whole argument string, such as a restricted cipher list)")
 		noAuthBridge      = fs.Bool("no-auth-bridge", cfg.NoAuthBridge, "disable the auth bridge (key-name→file for ansible + known_hosts injection)")
 		localInv          = fs.String("local-inventory", cfg.LocalInventoryFile, "local inventory file for 'local' mode scope resolution")
 		stateDir          = fs.String("state-dir", cfg.StateDir, "writable dir for transient run artifacts (ansible -i temp file); empty ⇒ os.TempDir()")

@@ -67,7 +67,7 @@ const TEST_WORDS: Record<string, string> = {
   connected: "Logged in. This runner can reach the host with this key.",
   host_key_untrusted: "The runner does not trust this host's key: approve it under the runner's Trusted host keys, then test again.",
   auth_refused: "The host refused the key: its public key is not in the account's authorized_keys, or the account is not the one it is in.",
-  unreachable: "The runner could not reach the host: check its address and port, a firewall, or the bastion.",
+  unreachable: "The runner could not reach the host: check its address and port, or a firewall.",
   timed_out: "No answer in time.",
   refused: "The server did not hand the key to the runner.",
 };
@@ -180,7 +180,7 @@ export function ConnectionTestDialog({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          The runner logs in to the host with the key, as a run would (its own known_hosts, the host record's bastion), runs
+          The runner logs in to the host with the key, as a run would (its own known_hosts), runs
           nothing, and says how it went. The key is handed to the runner for this test only, and the handover is recorded in
           the key's usage.
         </div>

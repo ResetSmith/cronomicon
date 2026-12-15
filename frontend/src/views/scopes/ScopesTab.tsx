@@ -378,7 +378,7 @@ export function ScopesTab({
                 href={row.gitlabUrl}
                 target="_blank"
                 rel="noreferrer"
-                title="Git-source scopes are version-controlled — edit the inventory file in GitLab."
+                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -466,7 +466,7 @@ export function ScopesTab({
         <div style={{ color: c.textSec }}>
           {scopes.length === 0 ? (
             <>
-              <div>No scopes yet. Git-source scopes appear after the first sync of an inventories/ directory.</div>
+              <div>No scopes yet. Scopes managed in Git appear after the first sync of an inventories/ directory.</div>
               {canEdit && (
                 <div style={{ marginTop: 12 }}>
                   <Btn small onClick={() => setAdding(true)}>

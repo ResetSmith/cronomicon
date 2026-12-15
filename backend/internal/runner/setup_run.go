@@ -133,7 +133,7 @@ func setupInventory(targets []runnerproto.ManifestTarget) string {
 	var b strings.Builder
 	b.WriteString("[all]\n")
 	for _, t := range targets {
-		if t.ResolveErr != "" || strings.TrimSpace(t.Via) != "" || !safeInventoryToken(t.Name, "") {
+		if t.ResolveErr != "" || !safeInventoryToken(t.Name, "") {
 			continue
 		}
 		if t.Address != "" && !safeInventoryToken(t.Address, ":") {

@@ -68,6 +68,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/jobs":                                            {"one-agency", ""},
 	"/api/v1/jobs/{jobId}":                                    {"one-agency", ""},
 	"/api/v1/jobs/{jobId}/file-sightings":                     {"one-agency", ""},
+	"/api/v1/jobs/{jobId}/download":                           {"one-agency", ""}, // 2.6.0: a read, as the job's detail
 	"/api/v1/me/agency-badges":                                {"one-agency", ""},
 	"/api/v1/notices":                                         {"one-agency", ""},
 	"/api/v1/reactions":                                       {"one-agency", ""},
@@ -107,7 +108,6 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/secret-agencies":                                 {"one-agency", ""},
 	"/api/v1/service-accounts":                                {"one-agency", ""},
 	"/api/v1/ssh-credential-agencies":                         {"one-agency", ""},
-	"/api/v1/ssh/bastions":                                    {"one-agency", ""},
 	"/api/v1/ssh/credentials":                                 {"one-agency", ""},
 	"/api/v1/ssh/credentials/{credentialId}":                  {"one-agency", ""},
 	"/api/v1/ssh/credentials/{credentialId}/usage":            {"one-agency", ""},
@@ -119,6 +119,7 @@ var routeClasses = map[string]routeClass{
 	"/api/v1/workflow-runs/{traceId}/notes":                   {"one-agency", ""},
 	"/api/v1/workflows":                                       {"one-agency", ""},
 	"/api/v1/workflows/{workflowId}":                          {"one-agency", ""},
+	"/api/v1/workflows/{workflowId}/download":                 {"one-agency", ""}, // 2.6.0: a read, as the workflow's detail
 	"/api/v1/alert-targets":                                   {"one-agency", ""},
 	"/api/v1/alerts":                                          {"one-agency", ""},
 	"/api/v1/recent-logins":                                   {"one-agency", ""},

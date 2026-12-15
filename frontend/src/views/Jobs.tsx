@@ -3,7 +3,8 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { api, csrfHeader, fetchCapabilities } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
-import { AssignDialog } from "./AssignDialog";
+import { DownloadFilesButton } from "../components/DownloadFiles";
+import { ManagedInGit } from "../components/ManagedInGit";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
@@ -197,13 +198,12 @@ export function Jobs() {
       return next;
     });
 
-  // Compose capability gates the cronomicon-only Edit affordance (D6); publish gates
-  // the "+ Publish to the repository" button on the PublishSchedule permission (PP-B1).
-  // triggerJobs/killJobs gate Run/Kill/Pause/Resume (RB-3).
+  // Compose capability gates the cronomicon-only Edit affordance (D6);
+  // triggerJobs/killJobs gate Run/Kill/Pause/Resume (RB-3). (The "+ Publish to
+  // the repository" button and its permission went in 2.6.0.)
   const [canCompose, setCanCompose] = useState(false);
   const [composeAdmin, setComposeAdmin] = useState(false);
   const composeAgency = useAgencyOptional()?.agency;
-  const [canPublish, setCanPublish] = useState(false);
   // GC (v2.2.2) — a definition's revision history is cross-agency (it can restore
   // a body that names another agency's references), so the server lists and
   // restores it only for a compose ADMINISTRATOR. A departmental composer keeps
@@ -213,16 +213,10 @@ export function Jobs() {
   // row's scope (RB-24); consuming it is what keeps the button from drifting away
   // from the answer the API will actually give.
   const [capsCanRun, setCapsCanRun] = useState(false);
-  // 2.5.0 C7.3 (IN-12): a global administrator gives a Git job to an agency.
-  const [globalAdmin, setGlobalAdmin] = useState(false);
-  const [assignFor, setAssignFor] = useState<Job | null>(null);
-  const agencyInUse = useAgencyOptional()?.agency;
   useEffect(() => {
     fetchCapabilities().then((caps) => {
-      setGlobalAdmin(!!caps.configureAppGlobal);
       setCanCompose(caps.compose);
       setComposeAdmin(!!caps.composeAdmin);
-      setCanPublish(caps.publishSchedule);
       setCapsCanRun(caps.triggerJobs);
     });
   }, []);
@@ -559,7 +553,7 @@ export function Jobs() {
       setDelBlock(null);
       const msg =
         response.status === 409
-          ? "Only cronomicon-source jobs can be deleted in-app."
+          ? "Only a job built in the app is deleted here: one managed in Git is deleted from its repository."
           : (err as { message?: string } | undefined)?.message ?? `Delete failed (${response.status}).`;
       setActionError(`Delete failed for ${job.name}: ${msg}`);
       return;
@@ -743,7 +737,7 @@ export function Jobs() {
                 onSaveAnnotation={(next) => inlineAnnotation.save(j, next)}
                 annotationErr={inlineAnnotation.errors[String(j.id)]}
                 canEdit={canComposeHere && j.source === "cronomicon"}
-                actions={(rowCanRun(j) || rowCanKill(j) || rowCanPause(j) || (canComposeHere && j.source === "cronomicon") || (globalAdmin && j.source === "git")) ? (
+                actions={(rowCanRun(j) || rowCanKill(j) || rowCanPause(j) || (canComposeHere && j.source === "cronomicon") || j.source === "git") ? (
                 <>
                   {/* Run stays available while a run is active — overlapping runs are
                       legal under the Allow policy (the default), and Forbid/Queue jobs
@@ -768,10 +762,11 @@ export function Jobs() {
                         <Btn small style={{ minWidth: 72 }} disabled={busy} onClick={() => act(j, "pause")}>Pause</Btn>
                       )
                     ))}
-                  {/* 2.5.0 C7.3 — a Git job given to another agency by one commit
-                      into its repository; the same action takes an update. */}
-                  {globalAdmin && j.source === "git" && (
-                    <Btn small onClick={() => setAssignFor(j)}>Give to an agency…</Btn>
+                  {/* 2.6.0 (question 278) — a Git-owned job's files with what it
+                      needs, to hand to another agency. A read: anyone who sees
+                      the row. It replaced "Give to an agency…". */}
+                  {j.source === "git" && j.id != null && (
+                    <DownloadFilesButton kind="job" id={j.id} name={j.name ?? "job"} />
                   )}
                   {/* Edit + Delete only for cronomicon rows the caller may compose (D6
                       hides them for git rows + non-admins). Delete was previously
@@ -889,13 +884,6 @@ export function Jobs() {
         {canComposeHere && !inCentral && (
           <Link to="/compose" style={{ textDecoration: "none" }}>
             <Btn primary style={{ padding: "8px 14px", fontSize: c.fontSm }}>+ Create</Btn>
-          </Link>
-        )}
-        {/* GitLab publish authoring (kind: Job YAML) — gated on PublishSchedule
-            (admin OR approver), matching the server requirePerm gate (PP-B1). */}
-        {canPublish && !inCentral && (
-          <Link to="/jobs/publish" style={{ textDecoration: "none" }}>
-            <Btn style={{ padding: "8px 14px", fontSize: c.fontSm }}>+ Publish to the repository</Btn>
           </Link>
         )}
         {Object.keys(cw.widths).length > 0 && (
@@ -1049,16 +1037,6 @@ export function Jobs() {
         />
       )}
 
-      {assignFor && (
-        <AssignDialog
-          kind="job"
-          uid={assignFor.uid ?? ""}
-          name={assignFor.name ?? ""}
-          originAgency={assignFor.ownerAgency ?? agencyInUse}
-          originScopes={[assignFor.scope ?? ""]}
-          onClose={() => setAssignFor(null)}
-        />
-      )}
       {historyFor && (
         <RevisionHistory kind="job" name={historyFor} onClose={() => setHistoryFor(null)} onRestored={() => setBump((n) => n + 1)} />
       )}
@@ -1105,7 +1083,7 @@ export function Jobs() {
 // stay in sync); onTagsSaved propagates an edit back up for the optimistic table
 // update. Tags are operator-owned and SQLite-only (tags-support.md D6).
 function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit, resolveAnnotation, onSaveAnnotation, annotationErr }: { jobId?: number; fallback: Job; tags: string[]; onSaveTags: (tags: string[]) => void; tagErr?: string; actions?: React.ReactNode; canEdit?: boolean; resolveAnnotation?: (base: Annotation) => Annotation; onSaveAnnotation?: (next: Annotation) => void; annotationErr?: string }) {
-  const { data } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
+  const { data, error: detailErr } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
   const j = data ?? fallback;
   const name = j.name ?? fallback.name ?? "";
   // SB — which runners this job's scope is bound to. The job says nothing about
@@ -1229,6 +1207,15 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           onSave={onSaveAnnotation}
           error={annotationErr}
         />
+      )}
+
+      {/* 2.6.0 DS5 — a Git-owned job says where it is changed, which is why
+          the strip above offers no Edit (DS-2: one owner per definition). */}
+      {/* The list row carries no ownerAgency (the detail does), so the
+          notice waits for the detail rather than change its words when it
+          arrives; a failed detail read leaves the words without the agency. */}
+      {j.source === "git" && (data || detailErr) && (
+        <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
       )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity
@@ -3042,8 +3029,7 @@ export function RunDialog({
                     identity comes from the scope's inventory and the override is
                     delivered as extra-vars, which BEAT it; naming the two inventory
                     vars is what tells an operator who wired ansible_user in Git that
-                    this wins. Bastion hops are an in-app-SSH concept and are left
-                    out there — ansible routes via the inventory's own ProxyJump. */}
+                    this wins. */}
                 This run connects as{" "}
                 <strong>{sshUser.trim() || (job.type === "ansible" ? "the inventory's user" : "each host's configured user")}</strong>{" "}
                 with{" "}
@@ -3063,9 +3049,7 @@ export function RunDialog({
                     ) : null}{" "}
                     from the scope's inventory.
                   </>
-                ) : (
-                  <> Bastion hops are unaffected.</>
-                )}
+                ) : null}
                 {sshCredential && (
                   <> When an agent takes the run, the key is delivered to it for this run only — agents not flagged for secret injection (or using a local inventory) will not take it.</>
                 )}

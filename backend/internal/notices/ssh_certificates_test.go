@@ -8,35 +8,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notices"
 )
 
-// 2.5.8 SC-22: bastion_in_use, one per owning agency, naming its bastion
-// records and the host records behind one (an imported record is its scope's
-// agency's); cleared when none is left.
-func TestBastionInUse(t *testing.T) {
-	pool := open(t)
-	mustExec(t, pool, `INSERT INTO agencies (id, name, created_at) VALUES ('ag-tax', 'Tax', 't'), ('ag-fin', 'Fin', 't')`)
-	mustExec(t, pool, `INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc-fin', 'fin-web', 'cronomicon', 't', 'ag-fin')`)
-	mustExec(t, pool, `INSERT INTO bastions (id, hostname, port, username, created_at, name, owner_agency) VALUES ('b1', 'jump.tax', 22, 'u', 't', 'tax-jump', 'ag-tax')`)
-	mustExec(t, pool, `INSERT INTO ssh_hosts (id, hostname, port, username, via, scope_id, owner_agency, created_at)
-		VALUES ('h1', 'db1', 22, 'u', 'fin-jump', 'sc-fin', 'global', 't'), ('h2', 'db2', 22, 'u', NULL, 'sc-fin', 'global', 't')`)
-	if err := notices.RunChecks(context.Background(), pool); err != nil {
-		t.Fatal(err)
-	}
-	got := openOf(t, pool, notices.KindBastionInUse)
-	if len(got) != 2 || !strings.Contains(got["ag-tax"].Detail, "bastion tax-jump") ||
-		!strings.Contains(got["ag-fin"].Detail, "host db1 (through fin-jump)") || strings.Contains(got["ag-fin"].Detail, "db2") ||
-		!strings.Contains(got["ag-fin"].Detail, "2.6.0") {
-		t.Fatalf("notices %+v", got)
-	}
-	mustExec(t, pool, `DELETE FROM bastions`)
-	mustExec(t, pool, `UPDATE ssh_hosts SET via = NULL`)
-	if err := notices.RunChecks(context.Background(), pool); err != nil {
-		t.Fatal(err)
-	}
-	if got := openOf(t, pool, notices.KindBastionInUse); len(got) != 0 {
-		t.Errorf("still open: %+v", got)
-	}
-}
-
 // 2.5.8 SC-23: key_binding_unused names the jobs on a certificate scope that
 // bind a key, by themselves or through their script; a job on a key scope,
 // or one binding only a secret, is not named.

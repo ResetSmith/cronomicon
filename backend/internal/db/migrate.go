@@ -20,8 +20,11 @@ var migrationsFS embed.FS
 // Migrate applies all pending up-migrations. Idempotent: a no-op if current.
 //
 // It first refuses, changing nothing, a database whose agency connections
-// would lose their AppRole credential to migration 1790 (2.5.8 SC2): the
-// guard is here, not in a caller, so no caller can migrate without it.
+// would lose their AppRole credential to migration 1790 (2.5.8 SC2), and one
+// that holds a name both in the app and in a repository (2.6.0 DS-6): the
+// guards are here, not in a caller, so no caller can migrate without them. A
+// database older than the name guard can read (nameGuardFloor) is brought to
+// 2.5.9's schema first, and asked there.
 func Migrate(pool *sql.DB) error {
 	if err := refuseUnconvertedStoreCredentials(pool); err != nil {
 		return err
@@ -29,6 +32,22 @@ func Migrate(pool *sql.DB) error {
 	m, err := migrator(pool)
 	if err != nil {
 		return err
+	}
+	version, _, verr := m.Version()
+	if verr != nil && !errors.Is(verr, migrate.ErrNilVersion) {
+		return fmt.Errorf("read the schema version: %w", verr)
+	}
+	if verr == nil && version < SchemaNameIndex {
+		movedTo := 0
+		if version < nameGuardFloor {
+			if err := m.Migrate(lastSchema259); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+				return fmt.Errorf("apply migrations: %w", err)
+			}
+			movedTo = lastSchema259
+		}
+		if err := refuseNameCollisions(pool, movedTo); err != nil {
+			return err
+		}
 	}
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("apply migrations: %w", err)

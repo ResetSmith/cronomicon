@@ -854,7 +854,7 @@ func TestG3_TheHostKeyExceptionIsPerScope(t *testing.T) {
 // A guest adds the first key for a host of their own scope and never changes
 // one. The limit on a guest is the scope a key was scanned for, but what an
 // approval writes is the runner's trust for that host, whoever else uses it: a
-// host can sit in two agencies' scopes, and a bastion serves many. So a key
+// host can sit in two agencies' scopes. So a key
 // that would replace a trusted one is the runner's owner's to decide.
 func TestG3_AHostKeyGuestAddsAKeyAndNeverReplacesOne(t *testing.T) {
 	h, pool := ownerCast(t)

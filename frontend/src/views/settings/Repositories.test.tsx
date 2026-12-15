@@ -4,11 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 // Settings → Repositories (2.4.0 R8; question 47). Each agency's repository,
 // Global's included: an agency's administrator sees their own, and connects
-// one when their agency has none; the Test says whether the token may push,
-// and what that cannot see (a protected branch); a save the server refuses
+// one when their agency has none; the Test says whether the repository
+// answers (a token that can read is enough since 2.6.0); a save the server refuses
 // says why. A global administrator also gets the allowed hosts.
 
 let repos: unknown[] = [];
+let problems: unknown[] = [];
 let general: Record<string, unknown> = {};
 let outside: unknown[] = [];
 const outsideAsked: unknown[] = [];
@@ -28,7 +29,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       GET: vi.fn(async (path: string, opts?: unknown) => {
         if (path === "/git-repos") return { data: { items: repos } };
         if (path === "/agencies") return { data: [{ id: "global", name: "Global" }, { id: "ag-fin", name: "Finance" }] };
-        if (path === "/git-repos/{repoId}/problems") return { data: { repoId: "x", items: [] } };
+        if (path === "/git-repos/{repoId}/problems") return { data: { repoId: "x", items: problems } };
         if (path === "/settings/general") return { data: general };
         if (path === "/settings/git-allowed-hosts/outside") {
           outsideAsked.push((opts as { params?: { query?: { host?: string[] } } } | undefined)?.params?.query?.host);
@@ -56,6 +57,7 @@ import { RepositoriesSection } from "./Repositories";
 
 beforeEach(() => {
   repos = [];
+  problems = [];
   general = { appName: "Cronomicon", gitAllowedHosts: ["gitlab.example.org"], gitAllowedHostsEnforced: true };
   outside = [];
   outsideAsked.length = 0;
@@ -72,9 +74,25 @@ const finRepo = {
 };
 
 describe("Settings → Repositories", () => {
-  it("shows an agency administrator their repository, and the Test says whether the token may push and what that cannot see", async () => {
+  it("shows a file the sync left out because the app holds its name, in the server's words (2.6.0 DS5)", async () => {
+    repos = [{ ...finRepo, lastStatus: "success" }];
+    // The row as `git_sync_problems` holds it (gitlab/sync.go, heldByApp).
+    problems = [{
+      path: "jobs/nightly.yaml", kind: "job", severity: "error",
+      message: 'the job name "nightly" is held by a job built in the app, so this file was not synced. Change the name in this file, or delete the app\'s job and purge it from the recycle bin (a deleted one holds its name until it is purged, and a job built in the app cannot be renamed)',
+      firstSeen: "2026-12-12T08:00:00Z",
+    }];
+    render(<RepositoriesSection isGlobal={false} />);
+    await waitFor(() => expect(screen.getByText(/1 problem at its last sync \(1 error\)/)).toBeTruthy());
+    expect(screen.getByText("jobs/nightly.yaml")).toBeTruthy();
+    const row = screen.getByText("jobs/nightly.yaml").closest("li")!;
+    expect(row.textContent).toMatch(/error \(job\): the job name "nightly" is held by a job built in the app, so this file was not synced\./);
+    expect(row.textContent).toMatch(/Change the name in this file, or delete the app's job and purge it from the recycle bin/);
+  });
+
+  it("shows an agency administrator their repository, and the Test says whether it answers (nothing of pushing since 2.6.0)", async () => {
     repos = [finRepo];
-    testAnswer = { ok: true, branch: "main", branchFound: true, branches: ["main"], canPush: true, pushNote: "on GitLab only Maintainers may push to the default branch" };
+    testAnswer = { ok: true, branch: "main", branchFound: true, branches: ["main"] };
     render(<RepositoriesSection isGlobal={false} />);
     await waitFor(() => expect(screen.getByText("Finance's repository")).toBeTruthy());
     expect(screen.queryByText("Allowed hosts")).toBeNull();
@@ -82,18 +100,20 @@ describe("Settings → Repositories", () => {
     fireEvent.click(screen.getByText("Edit"));
     expect((screen.getByDisplayValue(/\/api\/v1\/webhooks\/gitlab\/repo-fin$/) as HTMLInputElement).readOnly).toBe(true);
     fireEvent.click(screen.getByText("Test"));
-    await waitFor(() => expect(screen.getByText(/The token may push\./)).toBeTruthy());
-    expect(screen.getByText(/only Maintainers may push to the default branch/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/The repository answered; branch main is there\./)).toBeTruthy());
+    expect(screen.queryByText(/may push/)).toBeNull();
+    expect(screen.getByText(/Read access is enough/)).toBeTruthy();
+    expect(screen.queryByLabelText("Bot Name")).toBeNull();
   });
 
   it("says why a save is refused", async () => {
     repos = [finRepo];
-    putAnswer = { error: { code: "token_cannot_push", message: "the token can read the repository but may not push to it" }, response: { status: 422 } };
+    putAnswer = { error: { code: "connection_failed", message: "the repository did not answer with this connection: dial tcp: connection refused" }, response: { status: 422 } };
     render(<RepositoriesSection isGlobal={false} />);
     await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
     fireEvent.click(screen.getByText("Edit"));
     fireEvent.click(screen.getByText("Save"));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/may not push/));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/did not answer/));
     // The webhook is sent: a write replaces every field, and one left out is off.
     expect(puts[0].path).toBe("/agencies/{agencyId}/git-repo");
     expect((puts[0].body as { webhookEnabled?: boolean }).webhookEnabled).toBe(true);
@@ -118,7 +138,7 @@ describe("Settings → Repositories", () => {
   it("shows only the last action's answer: a passing Test clears a refused save, and a save clears the Test", async () => {
     repos = [finRepo];
     putAnswer = { error: { code: "repo_url_not_allowed", message: "no host is allowed for an agency's repository yet" }, response: { status: 422 } };
-    testAnswer = { ok: true, branch: "main", branchFound: true, branches: ["main"], canPush: true };
+    testAnswer = { ok: true, branch: "main", branchFound: true, branches: ["main"] };
     render(<RepositoriesSection isGlobal={false} />);
     await waitFor(() => expect(screen.getByText("Edit")).toBeTruthy());
     fireEvent.click(screen.getByText("Edit"));
@@ -126,13 +146,13 @@ describe("Settings → Repositories", () => {
     await waitFor(() => expect(screen.getByText(/no host is allowed/)).toBeTruthy());
 
     fireEvent.click(screen.getByText("Test"));
-    await waitFor(() => expect(screen.getByText(/The token may push\./)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/The repository answered; branch main is there\./)).toBeTruthy());
     expect(screen.queryByText(/no host is allowed/)).toBeNull();
 
     putAnswer = { data: {}, response: { status: 200 } };
     fireEvent.click(screen.getByText("Save"));
     await waitFor(() => expect(screen.getByText("Saved.")).toBeTruthy());
-    expect(screen.queryByText(/The token may push\./)).toBeNull();
+    expect(screen.queryByText(/The repository answered/)).toBeNull();
   });
 
 });

@@ -150,7 +150,6 @@ const CAPS_OFF: Capabilities = {
   manageRoles: false,
   configureApp: false,
   manageEnvVars: false,
-  publishSchedule: false,
   triggerJobs: false,
   killJobs: false,
   // 2.5.9 FO-10: freezes, somewhere and on every agency.
@@ -166,7 +165,6 @@ const CAPS_OFF: Capabilities = {
   configureAppGlobal: false,
   manageRolesGlobal: false,
   manageEnvVarsGlobal: false,
-  publishScheduleGlobal: false,
   manageFreezesGlobal: false,
   composeAdmin: false,
 };

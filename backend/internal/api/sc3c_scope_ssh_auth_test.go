@@ -76,15 +76,10 @@ func TestSC3_TheScopeSwitchOverHTTP(t *testing.T) {
 		t.Fatalf("FIN's CA = %d %s", rec.Code, rec.Body)
 	}
 	exec(`INSERT INTO scope_hosts (scope_id, host) VALUES ('sc:fin', 'fin01'), ('sc:fin', 'fin02')`)
-	exec(`INSERT INTO ssh_hosts (id, hostname, port, username, via, scope_id, owner_agency, created_at) VALUES ('h-fin02', 'fin02', 22, 'u', 'jump', 'sc:fin', 'ag:FIN', 't')`)
+	exec(`INSERT INTO ssh_hosts (id, hostname, port, username, scope_id, owner_agency, created_at) VALUES ('h-fin02', 'fin02', 22, 'u', 'sc:fin', 'ag:FIN', 't')`)
 	path := "/api/v1/scopes/sc:fin/ssh-auth"
-	rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)
-	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "bastion_host_needs_key" || !strings.Contains(rec.Body.String(), `"hosts":["fin02"]`) {
-		t.Fatalf("a host behind a bastion = %d %s", rec.Code, rec.Body)
-	}
-	exec(`UPDATE ssh_hosts SET via = NULL WHERE id = 'h-fin02'`)
 	// SC-19: the hosts not tested yet are named.
-	rec = gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)
+	rec := gateReq(t, h, http.MethodPut, path, gFinAdmin, `{"sshAuth":"certificate"}`)
 	if rec.Code != http.StatusUnprocessableEntity || errCode(rec.Body.Bytes()) != "hosts_not_ready" || !strings.Contains(rec.Body.String(), `"host":"fin02"`) {
 		t.Fatalf("hosts not ready = %d %s", rec.Code, rec.Body)
 	}

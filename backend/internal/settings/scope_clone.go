@@ -31,11 +31,10 @@ import (
 //   - runner bindings: the target agency has its own agents;
 //   - approved host keys: each runner approves its own;
 //   - jobs: they are the giving agency's;
-//   - the keys, and the bastion, of the host records. Each host's record
-//     (address, port, user, operating system) is copied into a record of the
-//     clone, which is the target agency's, with the key and the bastion left
-//     unset: the giving agency's SSH keys and bastions are not the receiving
-//     agency's to use. The clone connects to nothing until its agency sets its
+//   - the keys of the host records. Each host's record (address, port, user,
+//     operating system) is copied into a record of the clone, which is the
+//     target agency's, with the key left unset: the giving agency's SSH keys
+//     are not the receiving agency's to use. The clone connects to nothing until its agency sets its
 //     own.
 
 // ScopeCloneCounts is what a clone copied.
@@ -131,8 +130,7 @@ func CloneScope(ctx context.Context, database *sql.DB, srcID, name, targetAgency
 		}
 	}
 
-	// The host records: where each host is, and as whom. Not with what key,
-	// and not through whose bastion.
+	// The host records: where each host is, and as whom. Not with what key.
 	rows, err := tx.QueryContext(ctx,
 		`SELECT hostname, port, username, address, os FROM ssh_hosts WHERE scope_id = ? ORDER BY hostname`, srcID)
 	if err != nil {

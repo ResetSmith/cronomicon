@@ -22,6 +22,8 @@ const gets: { path: string; query?: Record<string, unknown> }[] = [];
 
 const FIN_SCHEDULE = { name: "nightly", source: "cronomicon", cron: "0 2 * * *", description: "Every night", tags: [], usedBy: [], ownerAgency: "ag-fin" };
 const TAX_SCHEDULE = { name: "weekly", source: "cronomicon", cron: "0 3 * * 1", description: "Every week", tags: [], usedBy: [], ownerAgency: "ag-tax" };
+// A Git schedule, the server's shape (DS5's test adds it; empty otherwise).
+let EXTRA: Record<string, unknown>[] = [];
 const CALENDARS = [
   { name: "holidays", description: "Finance holidays", global: false, dayCount: 3, lastDay: "2027-12-25", daysRemaining: 400, usedBy: [], days: [], ownerAgency: "ag-fin" },
   { name: "freeze", description: "Tax freeze", global: false, dayCount: 2, lastDay: "2027-12-20", daysRemaining: 390, usedBy: [], days: [], ownerAgency: "ag-tax" },
@@ -33,14 +35,14 @@ vi.mock("../../api/client", async (importOriginal) => {
     ...actual,
     fetchCapabilities: vi.fn(async () => ({
       vault: false, apprise: false, compose: false, composeUnbound: false, manageRoles: false,
-      configureApp: false, manageEnvVars: false, publishSchedule: false, triggerJobs: false,
+      configureApp: false, manageEnvVars: false, triggerJobs: false,
       killJobs: false, unrestricted: false,
       ...caps,
     })),
     api: {
       GET: vi.fn(async (path: string, init?: { params?: { path?: { name?: string }; query?: Record<string, unknown> } }) => {
         gets.push({ path, query: init?.params?.query });
-        if (path === "/schedule-defs") return { data: [FIN_SCHEDULE, TAX_SCHEDULE] };
+        if (path === "/schedule-defs") return { data: [FIN_SCHEDULE, TAX_SCHEDULE, ...EXTRA] };
         if (path === "/schedule-defs/{name}") return { data: init?.params?.path?.name === "weekly" ? TAX_SCHEDULE : FIN_SCHEDULE };
         if (path === "/calendars") return { data: { items: CALENDARS, expiryWarningDays: 30 } };
         if (path === "/calendars/{name}") return { data: CALENDARS.find((x) => x.name === init?.params?.path?.name) };
@@ -73,6 +75,7 @@ beforeEach(() => {
   caps = {};
   ACCESS = { grants: [] };
   gets.length = 0;
+  EXTRA = [];
   localStorage.clear();
 });
 afterEach(cleanup);
@@ -90,12 +93,25 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await waitFor(() => expect(screen.getByText(/Tags are stored in Cronomicon only/)).toBeTruthy());
   };
 
+  // 2.6.0 DS5: a Git schedule's detail says where it is changed, with its
+  // file; a schedule built in the app says what changing it takes.
+  it("says a Git schedule is managed in Git, naming its file", async () => {
+    caps = FIN_COMPOSER;
+    EXTRA = [{ name: "yearly", source: "git", cron: "0 0 1 1 *", tags: [], usedBy: [], ownerAgency: "ag-fin", sourcePath: "schedules/yearly.yaml" }];
+    await openCatalog();
+    fireEvent.click(screen.getByText("yearly.yaml"));
+    const note = await waitFor(() => screen.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
+    // In the same branch as the row's Edit and Delete (Schedules.tsx), so its
+    // presence is their absence for this row.
+    expect(note.textContent).toMatch(/^This schedule is managed in Git: read-only here\. Change schedules\/yearly\.yaml in /);
+  });
+
   it("hides New schedule, Edit and Delete from a caller who composes nowhere", async () => {
     await openCatalog();
     await expandRow("nightly");
     expect(screen.queryByRole("button", { name: "+ New schedule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByText(/authoring requires the Compose capability/)).toBeTruthy();
+    expect(screen.getByText(/changing it requires the Compose permission on its agency/)).toBeTruthy();
   });
 
   it("lets a Finance composer author Finance's schedule, naming the agency, and not Tax's", async () => {
@@ -134,7 +150,7 @@ describe("Schedule Builder — the page itself (I2; R8)", () => {
   it("says what it takes to a caller who composes nowhere", async () => {
     at("/schedule-builder", <ScheduleBuilder />);
     const note = await waitFor(() => screen.getByRole("note"));
-    expect(note.textContent).toMatch(/Compose<\/strong>|Compose capability on the agency the schedule belongs to/);
+    expect(note.textContent).toMatch(/Compose permission on the agency the schedule belongs to/);
     expect(screen.queryByRole("button", { name: /Create schedule|Save/ })).toBeNull();
   });
 

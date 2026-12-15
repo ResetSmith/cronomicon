@@ -11,7 +11,7 @@ import { fmtInAppZone } from "../utils/datetime";
 // object diff. That is a deliberate v1 choice: a JSON diff renderer is a project
 // in itself, and the question an operator actually asks here — "what did this
 // look like before, and what changed?" — is answered by two adjacent snapshots
-// and a +/- gutter. The renderer is the one PublishBuilder already uses for
+// and a +/- gutter. The renderer is the one the publish screen used (until 2.6.0) for
 // GitLab publish conflicts, lifted so both read the same way.
 
 type Revision = {

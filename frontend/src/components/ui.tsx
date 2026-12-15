@@ -999,7 +999,7 @@ export function Notice({ kind, onDismiss, children }: { kind: "info" | "error"; 
 // ── Modal (backdrop + centered panel) ────────────────────────────────────────
 // The one modal overlay for the app (CC.16/CC.17): a blurred 0.5 backdrop at
 // zIndex 100 with a click-outside close and a titled panel. Replaces the
-// hand-rolled overlays in Jobs/Runners/PublishBuilder.
+// hand-rolled overlays in Jobs and Runners (and, until 2.6.0, the publish screen).
 //
 // FX-10 — `footer` is the pinned action bar, and it exists because EVERY long
 // modal in the app had the same defect: the panel caps at 84vh and scrolls, so

@@ -106,7 +106,7 @@ describe("RowUsagePanel", () => {
     );
     await screen.findAllByText("fin-deploy");
     expect(paths).toContain("/ssh/credentials/{credentialId}/usage");
-    expect(screen.getByText("2 host records or bastions of other agencies, not named here.")).toBeTruthy();
+    expect(screen.getByText("2 host records of other agencies, not named here.")).toBeTruthy();
   });
 
   it("does not say nothing refers to a key that only other agencies' records name", async () => {

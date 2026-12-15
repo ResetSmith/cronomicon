@@ -43,7 +43,7 @@ func TestARepositorysSyncAndHistoryAreItsAgencys(t *testing.T) {
 		{gRoot, "", http.StatusNotFound},
 		{gRoot, "global", http.StatusNotFound},
 		{gTaxAdmin, fin, http.StatusForbidden},
-		{gFinApprover, fin, http.StatusForbidden},
+		{gFinOperator, fin, http.StatusForbidden},
 		{gAllViewer, fin, http.StatusForbidden},
 		{gFinAdmin, "", http.StatusForbidden},       // Global's
 		{gFinAdmin, "global", http.StatusForbidden}, // Global's, by name
@@ -93,7 +93,7 @@ func TestARepositorysSyncAndHistoryAreItsAgencys(t *testing.T) {
 	}
 	for _, tmpl := range reads {
 		// FIN's: FIN's people, whatever their role, and those who reach everything.
-		for _, who := range []string{gFinAdmin, gFinApprover, gFinOperator, gFinViewer, gAllViewer, gRoot} {
+		for _, who := range []string{gFinAdmin, gFinOperator, gFinViewer, gAllViewer, gRoot} {
 			if got := code(http.MethodGet, path(tmpl, fin), who); got != http.StatusOK {
 				t.Errorf("%s reading %s = %d, want 200", who, path(tmpl, fin), got)
 			}

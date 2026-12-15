@@ -10,7 +10,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/settings"
-	"github.com/ResetSmith/cronomicon/internal/sshexec"
 )
 
 func TestSeedPopulatesEveryView(t *testing.T) {
@@ -34,7 +33,7 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 		"scopes", "scope_hosts", "access_grants",
 		"recent_logins", "jobs", "workflows", "runs", "workflow_runs",
 		"activity", "change_log", "schedule_pushes", "git_sync_events",
-		"runners", "env_vars", "secrets", "ssh_hosts", "bastions", "ssh_credentials",
+		"runners", "env_vars", "secrets", "ssh_hosts", "ssh_credentials",
 		"alert_destinations", "alert_config", "settings",
 	} {
 		var n int
@@ -135,8 +134,6 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 	// upgrade can leave behind or that someone broke, and the seed must be in
 	// neither state — a scope in two agencies, a job aimed outside its scope, a
 	// record naming a key its owner may not use, a row in no agency.
-	notices.SetRecordKeyNameCheck(sshexec.BastionKeyNameFindings)
-	t.Cleanup(func() { notices.SetRecordKeyNameCheck(nil) })
 	// As the server runs them (main.go): with the reader of Central's leftover
 	// repository, which a sync recorded on Central's row would be (2.5.3 CA-6).
 	notices.SetCentralLeftoverRepoCheck(settings.CentralLeftoverRepo)
@@ -153,12 +150,6 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 		// Phase I3): the demo has no Git server to connect, and the notice
 		// says so truly. Whether a demo should seed one is the owner's to say.
 		if n.Kind == notices.KindAgencyNoRepository {
-			continue
-		}
-		// And that the demo shows bastions, which 2.5.8 announces are going in
-		// 2.6.0 (SC-22): the notice says so truly. 2.6.0 removes them from the
-		// seed with the feature.
-		if n.Kind == notices.KindBastionInUse {
 			continue
 		}
 		t.Errorf("the seed raises a %s notice: %s", n.Kind, n.Detail)

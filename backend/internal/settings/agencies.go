@@ -438,11 +438,10 @@ type AgencyInUseError struct {
 	Secrets int                // secrets.owner_agency         (RA-15)
 	EnvVars int                // env_vars.owner_agency        (RA-15)
 	Keys    int                // ssh_credentials.owner_agency (RA-19)
-	// Hosts and Bastions are the hand-written host records and the bastions the
-	// agency owns (LR-69). Unlike an owned secret they CAN be handed on: each is
-	// given another owner on its own form.
-	Hosts    int
-	Bastions int
+	// Hosts are the hand-written host records the agency owns (LR-69). Unlike
+	// an owned secret they CAN be handed on: each is given another owner on its
+	// own form.
+	Hosts int
 	// Repository is 1 when the agency has a repository connected and the
 	// delete was not given a way to take it (DeleteAgencyWith with a nil
 	// hook). Since 2.4.0 Phase I3 the route deletes an empty agency WITH its
@@ -483,8 +482,8 @@ func (e *AgencyInUseError) Unwrap() error { return ErrAgencyInUse }
 // with no clearing path short of destroying the row (RA-Q22).
 func (e *AgencyInUseError) Owned() int { return e.Secrets + e.EnvVars + e.Keys }
 
-// records is the host records and bastions the agency owns.
-func (e *AgencyInUseError) records() int { return e.Hosts + e.Bastions }
+// records is the host records the agency owns.
+func (e *AgencyInUseError) records() int { return e.Hosts }
 
 // Blockers renders one actionable phrase per non-zero reference class, ordered
 // easiest-to-clear first so the operator's next action is the first thing read.
@@ -530,7 +529,6 @@ func (e *AgencyInUseError) Blockers() []string {
 	add(e.EnvVars, "owned variable", "owned variables", "create it again in the agency that needs it and delete it here, or "+repairFix)
 	add(e.Keys, "owned SSH credential", "owned SSH credentials", repairFix+"; do NOT delete it to get past this, deleting it destroys the key material")
 	add(e.Hosts, "host record", "host records", "delete it; a global administrator can repair its agency")
-	add(e.Bastions, "bastion", "bastions", "delete it; a global administrator can repair its agency")
 	return out
 }
 
@@ -670,15 +668,11 @@ func DeleteAgencyWith(ctx context.Context, database *sql.DB, id, actor string, t
 		EnvVars: owned["env_vars"],
 		Keys:    owned["ssh_credentials"],
 	}
-	// LR-69: hand-written host records and bastions the agency owns. An imported
+	// LR-69: hand-written host records the agency owns. An imported
 	// record is its scope's and is already counted with the scope.
 	if err := database.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM ssh_hosts WHERE owner_agency = ? AND scope_id IS NULL`, id).Scan(&inUse.Hosts); err != nil {
 		return false, fmt.Errorf("delete agency: count host records: %w", err)
-	}
-	if err := database.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM bastions WHERE owner_agency = ?`, id).Scan(&inUse.Bastions); err != nil {
-		return false, fmt.Errorf("delete agency: count bastions: %w", err)
 	}
 	if err := database.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM alert_config WHERE owner_agency = ?`, id).Scan(&inUse.AlertRules); err != nil {
@@ -757,7 +751,6 @@ func DeleteAgencyWith(ctx context.Context, database *sql.DB, id, actor string, t
 			_ = database.QueryRowContext(ctx, `SELECT COUNT(*) FROM env_vars WHERE owner_agency = ?`, id).Scan(&inUse.EnvVars)
 			_ = database.QueryRowContext(ctx, `SELECT COUNT(*) FROM ssh_credentials WHERE owner_agency = ?`, id).Scan(&inUse.Keys)
 			_ = database.QueryRowContext(ctx, `SELECT COUNT(*) FROM ssh_hosts WHERE owner_agency = ?`, id).Scan(&inUse.Hosts)
-			_ = database.QueryRowContext(ctx, `SELECT COUNT(*) FROM bastions WHERE owner_agency = ?`, id).Scan(&inUse.Bastions)
 			// And what 1450 added (from the review of I3: a refusal after the
 			// repository was taken answered with no blocker named).
 			_ = database.QueryRowContext(ctx, `SELECT COUNT(*) FROM git_repos WHERE agency_id = ?`, id).Scan(&inUse.Repository)

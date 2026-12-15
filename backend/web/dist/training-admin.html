@@ -2627,7 +2627,8 @@
 <p>Hosts work the same way, and this is where it gets interesting — <strong>a single scope can contain
         hosts from both sources at once</strong>. Hosts imported from a Git inventory carry a read-only
     badge; hosts you add in the app are yours to edit. When a name exists in both, <strong>the Cronomicon
-        entry wins</strong>.</p>
+        entry wins</strong>. That is true of hosts only. A job, a workflow or a schedule is never in both:
+    a name is one definition per agency (A6).</p>
 
 <details class="tr-reveal">
     <summary>A scope belongs to one agency, and so does each host record</summary>
@@ -2643,7 +2644,7 @@
             scope's agency is left to a global administrator, as a repair of a placement that was a
             mistake, and a scope from Git cannot be repaired at all. The scope's agency decides which
             runners may take its runs, so it is not a label (A2).</p>
-        <p>Host records and bastions follow the same rule. The ones you write by hand under
+        <p>Host records follow the same rule. The ones you write by hand under
             <strong>Settings &rarr; SSH Targets</strong> belong to an agency, and only that agency's
             administrators change them; a host imported with a scope's inventory is simply its scope's. One
             placed in the wrong agency is a global administrator's repair: <strong>Edit</strong>, then
@@ -2656,7 +2657,7 @@
     <div class="tr-body">
         <p>Because it is the overlay. The repository describes the fleet as the team that owns the
             repository understands it; your overlay describes what is true for <em>this</em> Cronomicon
-            installation — a different address, a bastion, a specific credential.</p>
+            installation — a different address, a different port, a specific credential.</p>
         <p>The practical use: you do not have to get a pull request merged to fix one host's connection
             details. Add the overlay, move on, and let the repository catch up. The practical risk: an
             overlay you forget about will keep winning long after the repository was fixed. Overlays are
@@ -2712,6 +2713,9 @@
             the scope's agency (A2, the next module); which of those runners actually reaches these hosts
             is the scope's runner binding (A3). Here the server cannot reach them, so the runner has to be
             an agent the scope's agency owns, sitting on the far side of the firewall.</p>
+        <p>There is no other way through. Cronomicon has no bastion feature: bastions, and a host
+            record's <em>Connect Via</em>, were removed in 2.6.0. A host that a runner cannot reach
+            directly needs a runner placed inside its network, with the scope bound to it.</p>
     </div>
 </details>
 
@@ -2747,15 +2751,15 @@
     nothing. It holds the installation settings, the agency catalog, the installation's change log and
     Activity, the notices filed to it, the installation freeze, its alert rules (which match every agency's
     runs) with their push targets and contact, and the calendar catalogue (A6). It owns no scope, runner,
-    registration token, schedule, script, job, workflow, reaction, secret, variable, SSH key, host record,
-    bastion or repository connection.</p>
+    registration token, schedule, script, job, workflow, reaction, secret, variable, SSH key, host record
+    or repository connection.</p>
 
 <p>Everything that runs belongs to an ordinary agency. Creating any of those things in Administration is refused,
     with <em>this … would belong to the built-in administration agency, which runs nothing: switch to an
     agency, or name one, to create it there</em>. A global administrator does that work by switching into
     the agency it belongs to.</p>
 
-<p>And every scope, secret, variable, SSH key, host record, bastion and runner belongs to
+<p>And every scope, secret, variable, SSH key, host record and runner belongs to
     <strong>exactly one</strong> agency. Nothing new is shared between two departments by listing both. (A scope, secret, variable or SSH key that two departments shared before this rule existed keeps working as it was, and is listed under Notices until a global administrator settles it in one.)</p>
 
 <details class="tr-reveal">
@@ -2765,7 +2769,7 @@
             <em>All agencies</em>, as <strong>Administration</strong>. Working in Administration, the
             change log, Activity, Notices and Settings show the installation's. Its work pages — Jobs,
             Workflows, Scripts, Schedules (all but Calendars), the Scopes tab, Env Vars, Runners, SSH
-            Targets, and the composer, publisher, schedule builder and workflow editor — show one line:
+            Targets, and the composer, schedule builder and workflow editor — show one line:
             <em>Administration runs nothing. Switch to an agency to work.</em></p>
         <p>With no default of their own, such a person starts in the one agency when there is exactly one,
             and on the All-agencies Dashboard when there are more. A default they store wins.</p>
@@ -2798,11 +2802,13 @@
     <div class="tr-body">
         <p>Nothing moves between agencies. Another agency gets a scope by <strong>Clone to an
                 agency…</strong> on the scope's row; a secret, a variable or a key by creating its own;
-            and a job or workflow from a global administrator's <strong>Give to an agency…</strong>, which
-            commits a copy into that agency's repository. The copy is the agency's from then on.</p>
+            and a job or workflow that is managed in Git by <strong>Download files</strong> on its panel:
+            a zip of its files with what it needs, which the other agency's people commit to their own
+            repository. The copy is the agency's from then on. Cronomicon commits nothing, records
+            nothing, and tells nobody when the original changes (A6).</p>
         <p>What remains of a move is a global administrator's repair, for a row placed in the wrong
             agency: <strong>Repair: move to another agency…</strong> on a secret, a variable or an SSH
-            key, and on a host record or bastion under SSH Targets, with a reason that is recorded. It is
+            key, and on a host record under SSH Targets, with a reason that is recorded. It is
             refused when the target agency already owns something of that name — rather than leave two
             rows a job could not tell apart. Nothing is moved into Administration.</p>
     </div>
@@ -2842,14 +2848,14 @@
                 Env Vars, with a reason;</li>
             <li>scopes made in the app — the scope's agency, on Scopes (a repair, with a reason), or
                 <strong>Clone to an agency…</strong> for each agency that needs the hosts;</li>
-            <li>host records and bastions written by hand — SSH Targets, Edit, then <strong>Repair: move to
+            <li>host records written by hand — SSH Targets, Edit, then <strong>Repair: move to
                 another agency…</strong>;</li>
             <li>agents that serve Administration alone — deregister each and enrol it again with a token minted in
                 its agency (A3);</li>
             <li>jobs and workflows built in the app — their names are the installation's, so Administration's
                 copy is noted, deleted and then deleted for good (Settings &rarr; Recycle Bin &rarr;
-                <strong>Delete forever</strong>) before it is made again in the agency, or published into
-                its repository;</li>
+                <strong>Delete forever</strong>) before it is made again in the agency, or written as a
+                file of that agency's repository;</li>
             <li>schedules built in the app — made again in the agency, then deleted in Administration;</li>
             <li>Administration's old repository connection — Settings &rarr; Repositories, working in Administration,
                 <strong>Remove the leftover repository</strong> (a repair, with a reason); then connect the
@@ -3265,9 +3271,7 @@
             trusted.</p>
         <p>The review is the control. Compare each fingerprint with the host's own. A key that differs
             from one already trusted is marked <strong>Changed</strong> and is never ticked by select-all;
-            approving it <em>replaces</em> the old key instead of leaving both trusted. A host behind a
-            bastion cannot be scanned, so its key is pasted; the bastion itself is scanned, and is
-            verified like any other host, under its own address.</p>
+            approving it <em>replaces</em> the old key instead of leaving both trusted.</p>
         <p>Every approval, rejection and removal is recorded with the runner, the person and the source.
             For an <strong>agent</strong>, approved keys are delivered to its own <code>known_hosts</code>
             file, and the agent reports what that file really holds — so a key somebody put there by hand
@@ -3282,9 +3286,9 @@
             there; replacing or removing a key is done in the runner's Host keys dialog. The Notices
             inbox lists, scope by scope, the hosts the local runner takes runs for and has no approved
             key for.</p>
-        <p>One limit to know: the local runner holds one key per address and key type. Two different
-            machines that share an address behind two different bastions cannot both be trusted by
-            it.</p>
+        <p>One limit to know: the local runner holds one key per address and key type. It dials every
+            host directly, so two host records that use one address reach one machine, and it cannot
+            trust a different key for each.</p>
     </div>
 </details>
 
@@ -3383,7 +3387,7 @@
                 module.</li>
             <li><em>A job's target host is not in its scope</em> — fix the job, or add the host to the
                 scope.</li>
-            <li><em>A host record or bastion names a key its owner cannot use</em> — pick a key of the
+            <li><em>A host record names a key its owner cannot use</em> — pick a key of the
                 record's own agency.</li>
             <li><em>A Vault path outside its agency's prefixes</em> — add the prefix to the agency, or
                 correct the path (A5).</li>
@@ -3401,9 +3405,9 @@
             <li><em>Two records for one address had different host keys</em> — raised by the upgrade,
                 which carried the keys the server already held into the local runner's approved keys and
                 could keep only one per address. If it is one machine whose key changed, scan it and
-                approve the current key. If it is two machines sharing an address behind different
-                bastions, the server can serve only one of them: run the other's scope on an agent inside
-                that network.</li>
+                approve the current key. If the two records were two machines, the server dials that
+                address directly and reaches at most one of them: run the other's scope on an agent
+                inside its network.</li>
         </ul>
     </div>
 </details>
@@ -3440,13 +3444,12 @@
         applies to must come from the same grant.</strong> Cronomicon never combines the verb from one
     grant with the territory of another.</p>
 
-<h3>The eight permissions</h3>
+<h3>The seven permissions</h3>
 
 <ol class="tr-legend">
     <li><strong>Trigger jobs</strong> — start a run.</li>
     <li><strong>Kill jobs</strong> — stop, pause and resume.</li>
     <li><strong>Manage variables &amp; secrets</strong> — variables, secrets and their bindings.</li>
-    <li><strong>Publish to the repository</strong> — push definitions to the agency's repository.</li>
     <li><strong>Configure application</strong> — on an agency: its scopes, its repository, its host
         records, its alerts and its agents. On every agency: the installation's settings as well, except
         the installation freeze.</li>
@@ -3460,9 +3463,17 @@
         run during a freeze, with a reason, recorded and announced. New in 2.5.9.</li>
 </ol>
 
-<p>Four roles come built in — <strong>admin</strong> (all eight), <strong>approver</strong> (trigger,
-    kill, publish), <strong>operator</strong> (trigger, kill) and <strong>viewer</strong> (none,
-    read-only) — and a global administrator can define more from the same eight.</p>
+<p>Three roles come built in — <strong>admin</strong> (all seven), <strong>operator</strong> (trigger,
+    kill) and <strong>viewer</strong> (none, read-only) — and a global administrator can define more from
+    the same seven.</p>
+
+<p>Until 2.6.0 there was an eighth permission, to publish to the repository, and a fourth built-in role,
+    <strong>approver</strong>, which differed from operator only by it. Publishing is gone (A6), and the
+    permission with it. The upgrade settled approver in one of three ways: removed, where nothing named
+    it; its grants and service accounts moved to operator and the role removed, where it granted what
+    operator grants; or kept as an ordinary role that can be deleted, where an administrator had changed
+    one of the two. Nobody's access changed. The upgrade writes no change-log row for this, so the output
+    of <code>cronomicon preflight</code>, run before the upgrade, is the record of which it was.</p>
 
 <p>Manage freezes came in 2.5.9, and the upgrade gave it to the built-in <strong>admin</strong> role
     only. Until then Create jobs &amp; workflows set an agency's freeze calendars and Configure application on
@@ -3507,7 +3518,7 @@
     <div class="tr-bucket">
         <h4>An agency administrator</h4>
         <p>Manages what the agency owns: creates scopes in it, keeps its repository connection, its host
-            records and bastions and its alert rules, writes its secrets — Vault-backed ones inside the agency's Vault paths —
+            records and its alert rules, writes its secrets — Vault-backed ones inside the agency's Vault paths —
             mints its service accounts, grants its own people access, and enrols and manages
             <strong>its own agents</strong>.</p>
     </div>
@@ -3634,9 +3645,11 @@
                 zone and not a label. A global administrator creates it, together with its repository.
                 It needs a <strong>runner that serves it</strong> — an agent enrolled for it, or the
                 local runner if a global administrator gives it to this agency rather than another — or
-                the contractor's run will wait for ever. The job itself has to be the new agency's: a copy
-                in its repository, which <em>Give to an agency…</em> makes. And the secrets and keys the
-                job binds must be the new agency's own; Finance's are not usable from it, and Administration holds
+                the contractor's run will wait for ever. The job itself has to be the new agency's. If
+                Finance's job is managed in Git, <em>Download files</em> on its panel gives its files:
+                commit them to the new agency's repository with <code>spec.scope</code> set to the new
+                scope, and sync brings the job in. If it was built in the app, build it again in the new
+                agency. And the secrets and keys the job binds must be the new agency's own; Finance's are not usable from it, and Administration holds
                 none.</p>
             <p>If that feels like a lot of structure for one contractor, that is the system telling you
                 something true: one job's worth of access is unusual, and it is worth being deliberate
@@ -3849,6 +3862,46 @@
     and which deliberately do not — saves a lot of hunting.</p>
 
 <details class="tr-reveal">
+    <summary>One owner for each definition, and one name</summary>
+    <div class="tr-body">
+        <p>A job, a workflow or a schedule is <strong>managed in Git</strong> or <strong>built in the
+                app</strong>, never both. One managed in Git is a file of its agency's repository: sync
+            brings it in, the app shows it read-only, and it changes when the file changes. One built in
+            the app is made in the editors and held in the database. Scripts and playbooks are code, and
+            are managed in Git only.</p>
+        <p>Every screen that meets a definition managed in Git says so, with the file and whose
+            repository it is in: <em>This job is managed in Git: read-only here. Change
+                <code>jobs/nightly.yaml</code> in Finance's repository; the next sync brings the change
+                in.</em> The composer, the workflow editor and the schedule builder show that sentence in
+            place of the form.</p>
+        <p><strong>A name is one definition.</strong> Within an agency, a name is one job, one workflow
+            and one schedule, whichever way it was made. Two agencies may each hold the same name. A
+            definition in the recycle bin holds its name until it is deleted for good. The editors do
+            not rename a definition: its name is fixed when it is made.</p>
+        <ul>
+            <li>In the editors, a name the agency already holds is refused with <em>name already in
+                    use</em>.</li>
+            <li>A file whose name the app holds is not synced. It is listed with the repository's
+                problems (Settings &rarr; Repositories, and the notice <em>A repository's last sync
+                    reported errors</em>), and the rest of the sync goes on. Change the name in the
+                file, or delete the app's definition and purge it from the recycle bin.</li>
+            <li>2.6.0 does not start on a database where an agency holds a name twice.
+                <code>cronomicon preflight</code> lists each such name, and each pair is resolved on
+                2.5.9, before the upgrade.</li>
+        </ul>
+        <p>So there is no order between the two kinds to learn. A reference that names a kind is a
+            statement that must hold: a step of a Git workflow that says <code>jobSource: git</code>
+            resolves only when the one job of that name is managed in Git. In the workflow canvas the
+            same statement is the step's <strong>Job must be</strong> select: <em>either kind</em>,
+            <em>managed in Git</em> or <em>built in the app</em>.</p>
+        <p>A step of a workflow built in the app names its job by identity: a save pins it, and the
+            first start of 2.6.0 pinned the stored ones. A pinned step runs that job whatever the select
+            says, and it does not follow a job that is deleted and made again under the same name: pick
+            the job again in the editor.</p>
+    </div>
+</details>
+
+<details class="tr-reveal">
     <summary>What you can author in the app</summary>
     <div class="tr-body">
         <ul>
@@ -3865,7 +3918,7 @@
         </ul>
         <p>All of the authoring surfaces are permission-gated. Tags and notes are the deliberate exception:
             any signed-in user can add those to anything.</p>
-        <p>All of it is done working in an agency. Working in Administration, the composer, publisher, schedule
+        <p>All of it is done working in an agency. Working in Administration, the composer, schedule
             builder and workflow editor say <em>Administration runs nothing. Switch to an agency to work.</em> The
             one authoring surface Administration keeps is its calendar catalogue.</p>
     </div>
@@ -3939,8 +3992,43 @@
         <p>Sync brings definitions in from each agency's own repository. It deliberately leaves the
             app-owned sidecars alone: <strong>tags, notes, a scope's runner bindings and a workflow's canvas
                 layout survive every sync</strong>, because they are yours rather than the repository's.</p>
-        <p>The Git Sync and Schedule Pushes tabs in History are where you look when a definition is not
-            what you expected — before assuming the app is wrong.</p>
+        <p>The Git Sync tab in History is where you look when a definition is not what you expected —
+            before assuming the app is wrong. A file that sync could not bring in is listed with the
+            repository's problems, under Settings &rarr; Repositories. The Schedule Pushes tab lists the
+            pushes made before 2.6.0; Cronomicon makes none now.</p>
+    </div>
+</details>
+
+<details class="tr-reveal">
+    <summary>Cronomicon reads a repository and never writes to one</summary>
+    <div class="tr-body">
+        <p>From 2.6.0 Cronomicon makes no commit and no push. The Publish screen is gone, and so is the
+            permission that went with it (A4). <strong>Give to an agency…</strong> is gone too. A
+            repository's token needs read access only; one that can do more keeps working, and may be
+            replaced.</p>
+        <p>What replaces the handover is <strong>Download files</strong>, on the panel of a job or
+            workflow that is managed in Git. It gives a zip of the definition's files with what it needs
+            (its script or project, its schedules and, for a workflow, every job and sub-workflow its
+            steps reach), at their repository paths, with a <code>README.txt</code> that names what the
+            files do not carry: the secrets, variables, SSH keys and target hosts they refer to, and
+            that the scopes' hosts are not files. The other agency's people commit the files to their own repository and set
+            <code>spec.scope</code>.</p>
+        <p>A download is a read. Anyone who can read the definition may take it, and nothing is
+            recorded. The copies that <em>Give to an agency…</em> committed before 2.6.0 stay in the
+            agencies' repositories and go on syncing, but nobody is told any more when an original
+            changes.</p>
+    </div>
+</details>
+
+<details class="tr-reveal">
+    <summary>Moving a definition built in the app to Git</summary>
+    <div class="tr-body">
+        <p>It is delete and recreate. Write the definition as a file of the agency's repository, delete
+            the app's, delete it for good (Settings &rarr; Recycle Bin &rarr; <strong>Delete
+                forever</strong>, because a definition in the recycle bin holds its name), then sync.</p>
+        <p>The new definition is a new one. It does not keep the old one's identity: the link to its run
+            history, its tags and its bindings are not carried over, and a workflow step that named the
+            old job is picked again. A handover that keeps identity is planned for the next release.</p>
     </div>
 </details>
 

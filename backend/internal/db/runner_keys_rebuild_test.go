@@ -45,7 +45,7 @@ func TestRunnerKeysSurviveAnSSHCredentialsRebuild(t *testing.T) {
 	}
 	rows.Close()
 	deps = slices.Compact(deps)
-	want := []string{"bastions", "runner_keys", "ssh_credential_agencies", "ssh_hosts"}
+	want := []string{"runner_keys", "ssh_credential_agencies", "ssh_hosts"} // bastions until 2.6.0 (1880)
 	if !slices.Equal(deps, want) {
 		t.Errorf("tables referencing ssh_credentials = %v, want %v: a rebuild of ssh_credentials must stash and restore each one", deps, want)
 	}

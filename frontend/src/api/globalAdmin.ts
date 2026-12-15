@@ -7,7 +7,7 @@ import { globalAgencyName } from "../globalName";
 // permission on ANY agency". They now ask for one access grant that covers every
 // agency AND carries the permission, and GET /capabilities reports that as the
 // optional flags `configureAppGlobal`, `manageRolesGlobal`,
-// `manageEnvVarsGlobal`, `publishScheduleGlobal`, `manageFreezesGlobal` (2.5.9) and `composeAdmin`. The flat
+// `manageEnvVarsGlobal`, `manageFreezesGlobal` (2.5.9) and `composeAdmin`. The flat
 // flags beside them (`configureApp`, `compose`, …) still mean "somewhere" and are
 // still what decides whether a control is RELEVANT to the caller at all.
 //

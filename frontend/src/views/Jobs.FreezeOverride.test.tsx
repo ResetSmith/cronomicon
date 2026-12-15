@@ -32,7 +32,7 @@ vi.mock("../api/client", async (importOriginal) => {
       PUT: vi.fn(async () => ({ data: {} })),
       DELETE: vi.fn(async () => ({ data: {} })),
     } as unknown as typeof actual.api,
-    fetchCapabilities: vi.fn(async () => ({ vault: false, apprise: false, compose: false, manageRoles: false, configureApp: false, manageEnvVars: false, publishSchedule: false })),
+    fetchCapabilities: vi.fn(async () => ({ vault: false, apprise: false, compose: false, manageRoles: false, configureApp: false, manageEnvVars: false })),
   };
 });
 

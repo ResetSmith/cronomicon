@@ -29,7 +29,7 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   retired_runner_pin: { title: "A runner-tag pin that could not be converted", to: "/scopes", toLabel: "Scopes" },
   scope_several_agencies: { title: "A scope in several agencies", to: "/scopes", toLabel: "Scopes" },
   target_host_outside_scope: { title: "A job's target host is not in its scope", to: "/jobs", toLabel: "Jobs" },
-  record_key_outside_owner: { title: "A host record or bastion names a key its owner cannot use", to: "/settings?tab=targets", toLabel: "SSH Targets" },
+  record_key_outside_owner: { title: "A host record names a key its owner cannot use", to: "/settings?tab=targets", toLabel: "SSH Targets" },
   vault_path_outside_prefix: { title: "A Vault path outside its agency's prefixes", to: "/scopes?tab=agencies", toLabel: "Agencies" },
   legacy_placement: { title: "A runner that serves agencies it is not owned by", to: "/runners", toLabel: "Runners" },
   // 2.5.0 C10.3: a global administrator takes the update by assigning again;
@@ -65,8 +65,7 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   retired_key_present: { title: "A static key a scope retired is back on a host", to: "/scopes", toLabel: "Scopes" },
   // 2.5.8 SC5g: a binary KRL the setup cannot add the agency's revoked keys to.
   revoked_keys_not_applied: { title: "A scope's hosts do not apply the agency's revoked SSH keys", to: "/scopes", toLabel: "Scopes" },
-  // 2.5.8 SC-22, SC-23.
-  bastion_in_use: { title: "An agency still uses a bastion, which 2.6.0 removes", to: "/settings?tab=targets", toLabel: "SSH Targets" },
+  // 2.5.8 SC-23. (SC-22's bastion_in_use went with bastions in 2.6.0.)
   key_binding_unused: { title: "Jobs on a certificate scope still bind an SSH key", to: "/jobs", toLabel: "Jobs" },
   global_script_job: { get title() { return `A job is built on a script of ${globalAgencyName()}'s repository`; }, to: "/jobs", toLabel: "Jobs" },
   global_schedule_bound: { get title() { return `A job or workflow is bound to a schedule of ${globalAgencyName()}'s`; }, to: "/schedules", toLabel: "Schedules" },
@@ -115,7 +114,6 @@ const HELD: Record<string, { to: string; toLabel: string }> = {
   "env-var": { to: "/env-vars", toLabel: "Env Vars" },
   "ssh-credential": { to: "/env-vars", toLabel: "Env Vars" },
   host: { to: "/settings?tab=targets", toLabel: "SSH Targets" },
-  bastion: { to: "/settings?tab=targets", toLabel: "SSH Targets" },
   runner: { to: "/runners", toLabel: "Runners" },
   repository: { to: "/settings?tab=repositories", toLabel: "Repositories" },
 };

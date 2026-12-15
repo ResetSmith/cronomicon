@@ -266,15 +266,16 @@ func (e *Engine) parentContext(ctx context.Context, parentTraceID string) (workf
 // A step that pins its child (WorkflowRef.UID; every save of a workflow built
 // in the app writes it) resolves by that identity alone.
 //
-// Otherwise, by the A11 source precedence: the parent's source first, then the
-// other. home is the PARENT's (Engine.Home). For a Git parent whose home is
-// known, a Git child is its own repository's workflow of the name, and no
-// other's (§0a, IN-8; from GR-16 until then, Global's next). For a parent
-// built in the app that pins nothing (one saved before 2.4.0): a child built
-// in the app only when ONE workflow built in the app holds the name, as a
-// step's job is refused when several do; and a Git child of Global's
-// repository, the only one a parent of that age can have meant. childHome is
-// where the child's own names are then looked up: a Git child's repository.
+// Otherwise by name. home is the PARENT's (Engine.Home). A parent with a home
+// looks in its agency's two places at once (2.6.0 DS-4): its repository's
+// workflow of the name (§0a, IN-8; one that is off fails the step) or its
+// agency's live one built in the app; a name is one definition per agency, so
+// only one can answer. A parent with no home has no agency, and keeps the
+// order, the parent's source first: a child built in the app only when ONE
+// workflow built in the app holds the name, as a step's job is refused when
+// several do; and a Git child of Global's repository, the only one such a
+// parent can have meant. childHome is where the child's own names are then
+// looked up: a Git child's repository, an in-app child's agency.
 //
 // Whatever is found here runs only when it is the parent's agency's: the
 // caller refuses a child of another agency (§0a, IN-8).
@@ -306,6 +307,57 @@ func (e *Engine) loadChildWorkflow(ctx context.Context, ref WorkflowRef, parentS
 		}
 		return src, parsed, rowid, childHome, true
 	}
+	// 2.6.0 DS-4: a parent with a home looks in its agency's two places, the
+	// home's repository and the workflows built in the app by its agency, with
+	// no order between them: a name is one definition per agency across both
+	// (DS-3), so only one of them can answer. What each place answers is as
+	// before. The repository's own workflow of the name, and no other's (§0a,
+	// IN-8): one that may not run fails the step, as a step whose job is
+	// disabled does. The agency's workflow built in the app: a live one (one
+	// in the recycle bin or disabled is passed over, as it always was here).
+	// Both answering, which the start guard and every writer prevent, fails
+	// the step rather than choosing.
+	if home != "" {
+		var gitRaw, appRaw string
+		var gitRow, appRow int64
+		var gitRepo, appRepo sql.NullString
+		var gitOff bool
+		cond, arg := homeRepoSQL(home)
+		gitErr := e.db.QueryRowContext(ctx, `
+			SELECT rowid, steps, repo_id, enabled = 0 OR deleted_at IS NOT NULL FROM workflows
+			 WHERE name = ? AND source = 'git' AND `+cond,
+			name, arg).Scan(&gitRow, &gitRaw, &gitRepo, &gitOff)
+		appErr := e.db.QueryRowContext(ctx, `
+			SELECT rowid, steps, repo_id FROM workflows
+			 WHERE name = ? AND source = 'cronomicon' AND enabled = 1 AND deleted_at IS NULL
+			   AND owner_agency = ?
+			 ORDER BY rowid LIMIT 1`,
+			name, e.agencyOfHome(ctx, home)).Scan(&appRow, &appRaw, &appRepo)
+		// Whether the agency holds the name in the app at all, in any state: a
+		// binned or disabled one is passed over here, but it holds the name
+		// (question 274), so beside a file of the name it is the forbidden
+		// pair and is refused like a live one.
+		var appHeld int
+		_ = e.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflows WHERE name = ? AND source = 'cronomicon' AND owner_agency = ?`,
+			name, e.agencyOfHome(ctx, home)).Scan(&appHeld)
+		switch {
+		case gitErr == nil && appHeld > 0:
+			e.log.Error("workflow: two sub-workflows of one agency hold a name; the step fails", "child", name)
+			return "", nil, 0, "", false
+		case gitErr == nil && gitOff:
+			return "", nil, 0, "", false
+		case gitErr == nil:
+			return e.childFound(ctx, name, "git", gitRaw, gitRow, gitRepo)
+		case appErr == nil:
+			return e.childFound(ctx, name, "cronomicon", appRaw, appRow, appRepo)
+		}
+		return "", nil, 0, "", false
+	}
+	// With no home there is no agency: a name may be held by two agencies'
+	// workflows, one in each source, and the order stays, as a choice between
+	// agencies (DS-4 deletes the order within one agency only): the parent's
+	// own source first, then Git. A parent that names no source looks in Git
+	// alone, as it always did here.
 	order := []string{parentSource, "git"}
 	if parentSource == "git" {
 		order = []string{"git", "cronomicon"}
@@ -315,30 +367,7 @@ func (e *Engine) loadChildWorkflow(ctx context.Context, ref WorkflowRef, parentS
 		var rowid int64
 		var repo sql.NullString
 		err := sql.ErrNoRows
-		switch agency := e.agencyOfHome(ctx, home); {
-		case src == "git" && home != "":
-			// The repository's own workflow of the name, and no other's (§0a,
-			// IN-8; until then Global's next). One that may not run fails the
-			// step, as a step whose job is disabled does.
-			var off bool
-			cond, arg := homeRepoSQL(home)
-			err = e.db.QueryRowContext(ctx, `
-				SELECT rowid, steps, repo_id, enabled = 0 OR deleted_at IS NOT NULL FROM workflows
-				 WHERE name = ? AND source = 'git' AND `+cond,
-				name, arg).Scan(&rowid, &raw, &repo, &off)
-			if err == nil && off {
-				return "", nil, 0, "", false
-			}
-		case src == "cronomicon" && agency != "":
-			// A workflow built in the app, for a parent of a repository:
-			// that agency's, and no other's (see agencyOfHome).
-			err = e.db.QueryRowContext(ctx, `
-				SELECT rowid, steps, repo_id FROM workflows
-				 WHERE name = ? AND source = 'cronomicon' AND enabled = 1 AND deleted_at IS NULL
-				   AND owner_agency = ?
-				 ORDER BY rowid LIMIT 1`,
-				name, agency).Scan(&rowid, &raw, &repo)
-		case src == "cronomicon":
+		if src == "cronomicon" {
 			// Unpinned, among the workflows built in the app: the one that
 			// holds the name, in any state. Several (two agencies' of one
 			// name) is ambiguous and fails the step, as a step's job does; one
@@ -349,18 +378,15 @@ func (e *Engine) loadChildWorkflow(ctx context.Context, ref WorkflowRef, parentS
 				SELECT COUNT(*), COALESCE(MAX(enabled = 0 OR deleted_at IS NOT NULL), 0), COALESCE(MIN(rowid), 0)
 				  FROM workflows WHERE name = ? AND source = 'cronomicon'`, name).Scan(&n, &off, &rowid); qerr != nil {
 				err = qerr
-				break
-			}
-			if n > 1 || (n == 1 && off) {
+			} else if n > 1 || (n == 1 && off) {
 				return "", nil, 0, "", false
-			}
-			if n == 1 {
+			} else if n == 1 {
 				err = e.db.QueryRowContext(ctx, `SELECT steps, repo_id FROM workflows WHERE rowid = ?`, rowid).Scan(&raw, &repo)
 			}
-		default:
-			// Unpinned, among the Git workflows, for a parent with no home: Global's
-			// repository's, the only one such a parent can have meant; and as
-			// above, one that is off fails the step rather than being replaced.
+		} else {
+			// Unpinned, among the Git workflows: Global's repository's, the
+			// only one a parent with no home can have meant; and as above, one
+			// that is off fails the step rather than being replaced.
 			var off bool
 			err = e.db.QueryRowContext(ctx, `
 				SELECT rowid, steps, repo_id, enabled = 0 OR deleted_at IS NOT NULL FROM workflows
@@ -373,27 +399,36 @@ func (e *Engine) loadChildWorkflow(ctx context.Context, ref WorkflowRef, parentS
 		if err != nil {
 			continue
 		}
-		parsed, perr := ParseSteps(raw)
-		if perr != nil {
-			e.log.Error("workflow: sub-workflow has unparseable steps", "child", name, "source", src, "err", perr)
-			continue
+		if source, steps, wfID, childHome, ok := e.childFound(ctx, name, src, raw, rowid, repo); ok {
+			return source, steps, wfID, childHome, true
 		}
-		if src == "git" {
-			childHome = repoid.Global
-			if repo.Valid && repo.String != "" {
-				childHome = repo.String
-			}
-		} else {
-			// A child built in the app is at home in its owner agency (Home;
-			// C11, defect 79).
-			owner := agencyid.Global
-			_ = e.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE rowid = ?`,
-				agencyid.Global, rowid).Scan(&owner)
-			childHome = AgencyHome(owner)
-		}
-		return src, parsed, rowid, childHome, true
 	}
 	return "", nil, 0, "", false
+}
+
+// childFound is a sub-workflow found by name: its parsed steps and its home (a
+// Git child's repository, Global's when it records none; a child built in the
+// app is at home in its owner agency, Home, C11 defect 79). Unparseable steps
+// are logged and not found.
+func (e *Engine) childFound(ctx context.Context, name, src, raw string, rowid int64, repo sql.NullString) (string, []Step, int64, string, bool) {
+	parsed, perr := ParseSteps(raw)
+	if perr != nil {
+		e.log.Error("workflow: sub-workflow has unparseable steps", "child", name, "source", src, "err", perr)
+		return "", nil, 0, "", false
+	}
+	childHome := ""
+	if src == "git" {
+		childHome = repoid.Global
+		if repo.Valid && repo.String != "" {
+			childHome = repo.String
+		}
+	} else {
+		owner := agencyid.Global
+		_ = e.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE rowid = ?`,
+			agencyid.Global, rowid).Scan(&owner)
+		childHome = AgencyHome(owner)
+	}
+	return src, parsed, rowid, childHome, true
 }
 
 // waitForWorkflowRun polls a child workflow run to terminal.

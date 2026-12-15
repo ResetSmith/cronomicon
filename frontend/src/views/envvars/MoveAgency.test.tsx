@@ -105,7 +105,7 @@ describe("MoveAgency — a repair", () => {
     await waitFor(() => expect(puts[0]?.body).toEqual({ repair: true, reason: "left from before 2.5.3", assignments: [{ id: "s1", agencyIds: ["ag-fin"] }] }));
   });
 
-  // A host record and a bastion are moved by their own update (CA-17): the
+  // A host record is moved by its own update (CA-17): the
   // caller's send carries it, and the assignments route is not used.
   it("sends a host record's move through the caller's send", async () => {
     const send = vi.fn(async () => ({}));

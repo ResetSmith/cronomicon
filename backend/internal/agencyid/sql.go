@@ -97,7 +97,7 @@ func ScriptOwnerSQL(alias string) string {
 
 // ColumnOwnerSQL is the owner of a row that records it in a column of its own
 // (scopes, runners, schedules, secrets, variables, SSH keys and hosts,
-// bastions, calendars: owner_agency; notices, repositories, grants and service
+// calendars: owner_agency; notices, repositories, grants and service
 // accounts: agency_id), by the no-owner rule.
 func ColumnOwnerSQL(alias, column string) string {
 	if alias != "" {

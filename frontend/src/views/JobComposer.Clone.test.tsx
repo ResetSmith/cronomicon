@@ -37,7 +37,7 @@ vi.mock("../api/client", async (importOriginal) => {
         if (path === "/jobs/{jobId}") {
           if (opts?.params?.path?.jobId === 7) return { data: SOURCE_JOB };
           // id 5 is the git-sourced control for the clone guard.
-          if (opts?.params?.path?.jobId === 5) return { data: { ...SOURCE_JOB, id: 5, source: "git" } };
+          if (opts?.params?.path?.jobId === 5) return { data: { ...SOURCE_JOB, id: 5, source: "git", sourcePath: "jobs/nightly-backup.yaml", ownerAgency: "ag-ops" } };
           return { data: undefined, error: {} };
         }
         if (path === "/job-reference-bindings/{jobId}") {
@@ -71,7 +71,6 @@ vi.mock("../api/client", async (importOriginal) => {
       manageRoles: false,
       configureApp: false,
       manageEnvVars: true,
-      publishSchedule: false,
     })),
   };
 });
@@ -129,7 +128,7 @@ describe("JobComposer — ?cloneFrom= (clone into create mode)", () => {
     });
     // The original row must be untouched.
     expect(puts.filter((p) => p.path === "/jobs/{jobId}")).toHaveLength(0);
-    await waitFor(() => expect(q.getByText(/created \(cronomicon-source\)/)).toBeTruthy());
+    await waitFor(() => expect(q.getByText(/created \(built in the app\)/)).toBeTruthy());
   });
 
   it("carries the source job's SSH-key bindings onto the NEW job's id", async () => {
@@ -148,7 +147,10 @@ describe("JobComposer — ?cloneFrom= (clone into create mode)", () => {
 
   it("refuses to clone a git-sourced job (read-only notice, no form)", async () => {
     const q = renderComposer("/compose?cloneFrom=5");
-    await waitFor(() => expect(q.getByText(/Git-authored/)).toBeTruthy());
+    // 2.6.0 DS5: the shared "managed in Git" notice, naming the file.
+    await waitFor(() => expect(q.getByRole("note").textContent).toMatch(/managed in Git: read-only here/));
+    expect(q.getByText("jobs/nightly-backup.yaml")).toBeTruthy();
+    expect(q.getByRole("note").textContent).not.toMatch(/publish/i);
     expect(q.queryByRole("button", { name: "Create job" })).toBeNull();
   });
 });

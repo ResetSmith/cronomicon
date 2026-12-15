@@ -17,9 +17,8 @@ import (
 //
 // The switch to certificates is refused while the installation has them off
 // (SC-18), while the scope's agency has no active issuer, when the scope lists
-// no hosts (every host being ready would hold with nothing tested), when a
-// host names a bastion (bastions go in 2.6.0, and a hop is offered what the
-// target is offered, SC-22), and when a runner bound to the scope holds no
+// no hosts (every host being ready would hold with nothing tested), and when a
+// runner bound to the scope holds no
 // grant for it (its runs would wait for ever). That every host is READY is
 // SC5's (the readiness table). Switching back to "key" is allowed at any time.
 // A certificate scope stays in its agency, and is not renamed while runs wait
@@ -108,15 +107,6 @@ func SetupRunOfScope(ctx context.Context, q rowQuerier, traceID, scopeID, scopeN
 		return false, a, nil
 	}
 	return err == nil, a, err
-}
-
-// ErrBastionHostNeedsKey names the scope's hosts behind a bastion: 422
-// bastion_host_needs_key (SC-22).
-type ErrBastionHostNeedsKey struct{ Hosts []string }
-
-func (e *ErrBastionHostNeedsKey) Error() string {
-	return fmt.Sprintf("hosts %s are reached through a bastion, which is never offered a certificate (bastions are removed in 2.6.0): "+
-		"move them to a scope that logs in with keys, or place an agent inside their network", strings.Join(e.Hosts, ", "))
 }
 
 // ErrBoundRunnerWithoutGrant names the scope's bound runners that hold no
@@ -239,19 +229,6 @@ func certificateSwitchAllowed(ctx context.Context, database *sql.DB, scopeID, na
 	}
 	if len(hosts) == 0 {
 		return ErrScopeListsNoHosts
-	}
-	var behind []string
-	for _, h := range hosts {
-		t, err := execspec.HostByName(ctx, database, owner, name, h)
-		if err != nil {
-			return err
-		}
-		if t != nil && strings.TrimSpace(t.Via) != "" {
-			behind = append(behind, h)
-		}
-	}
-	if len(behind) > 0 {
-		return &ErrBastionHostNeedsKey{Hosts: behind}
 	}
 	// SC-19: every host ready for the active CA, as its latest certificate
 	// connection test showed.

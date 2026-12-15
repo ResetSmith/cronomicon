@@ -199,3 +199,41 @@ func TestCancel_StopsDispatch(t *testing.T) {
 		t.Error("second Cancel returned true; want false (already terminal)")
 	}
 }
+
+// 2.6.0 DS-8: a Git-owned job's own continue_on_error (its file's key, stored
+// by sync on the job's row) holds for a workflow step that runs it, as an
+// app-owned job's does: the engine reads the default from the job, whatever
+// its source, and the step did not have to say it.
+func TestDS8_AGitJobsContinueOnErrorHoldsForAStepThatRunsIt(t *testing.T) {
+	pool := openPool(t)
+	seedJob(t, pool, "flaky")
+	seedJob(t, pool, "after")
+	if _, err := pool.Exec(`UPDATE jobs SET source = 'git', continue_on_error = 1, backoff_seconds = 0 WHERE name = 'flaky'`); err != nil {
+		t.Fatal(err)
+	}
+	eng := workflow.New(pool, discardLog())
+	res, err := eng.Trigger(context.Background(), workflow.TriggerParams{
+		WorkflowName: "ds8-wf", WorkflowID: 1, TriggeredBy: "t@example.com",
+		Steps: []workflow.Step{
+			{Type: "job", Name: "flaky"},
+			{Type: "job", Name: "after"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	stop := simulateRuns(pool, res.TraceID, func(job string, _ int) string {
+		if job == "flaky" {
+			return "failure"
+		}
+		return "success"
+	})
+	defer stop()
+	if status, _ := waitWorkflowTerminal(t, pool, res.TraceID); status != "success" {
+		t.Errorf("workflow status = %q, want success: the job's own continue_on_error should not halt the walk", status)
+	}
+	var after string
+	if err := pool.QueryRow(`SELECT status FROM runs WHERE workflow_run_id=? AND job_name='after'`, res.TraceID).Scan(&after); err != nil || after != "success" {
+		t.Errorf("the step after it: %q, %v; want it run", after, err)
+	}
+}

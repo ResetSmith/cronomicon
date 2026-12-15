@@ -158,14 +158,12 @@ type Target struct {
 	Address          string // dial address (falls back to Name)
 	Port             int
 	User             string
-	Via              string // bastion id or name; empty ⇒ direct
 	AuthKeyEnvVar    string // key NAME (env-var / secret) — for inventory/git-imported + runner-resolved hosts; used when no credential
 	AuthCredentialID string // first-class ssh_credentials id; resolved before AuthKeyEnvVar (SK.5)
 	ResolveErr       string // non-empty ⇒ this target could not be resolved; reported as a per-host failure
 	// Owners are the ids of the agencies this record answers to (LR-70): its
 	// own owner for a record written by hand, its scope's agencies for one
-	// imported from an inventory. A target routes only through a bastion that
-	// one of them — or Global — owns. Empty on an unresolved target.
+	// imported from an inventory. Empty on an unresolved target.
 	Owners []string
 }
 
@@ -176,9 +174,8 @@ type Target struct {
 // cleared so the legacy fallback can't race the override, SK.5), keyEnvVar
 // (the derived CRONOMICON_KEY_<label> reference, CA-3b) on the runner path where
 // the manifest carries names only (D1). Exactly one of credentialID/keyEnvVar
-// may be non-empty. Bastion hops are untouched (CA-Q4): the override changes
-// who logs in with which key, not how the connection is routed. Unresolved
-// targets (ResolveErr) pass through unchanged.
+// may be non-empty. The override changes who logs in with which key, not where
+// the connection goes. Unresolved targets (ResolveErr) pass through unchanged.
 func ApplyIdentityOverride(targets []Target, user, credentialID, keyEnvVar string) []Target {
 	if user == "" && credentialID == "" && keyEnvVar == "" {
 		return targets
@@ -449,7 +446,7 @@ func HostByName(ctx context.Context, db *sql.DB, agency, scope, hostname string)
 	// were seen by every scope's, and won. A run with no scope (or an unknown
 	// one) of Global's sees Global's alone. agency is whose the run is (I2).
 	row := db.QueryRowContext(ctx, `
-		SELECT h.id, h.hostname, h.address, h.port, h.username, h.via, h.auth_key_env_var, h.auth_credential_id,
+		SELECT h.id, h.hostname, h.address, h.port, h.username, h.auth_key_env_var, h.auth_credential_id,
 		       h.scope_id, h.owner_agency
 		FROM ssh_hosts h
 		WHERE h.hostname = ?
@@ -457,9 +454,9 @@ func HostByName(ctx context.Context, db *sql.DB, agency, scope, hostname string)
 		ORDER BY `+HostRecordOrderSQL+`
 		LIMIT 1`, hostname, scope, ownerOrGlobal(agency), ownerOrGlobal(agency))
 	var id, name, owner string
-	var address, user, via, authKeyEnvVar, authCredentialID, scopeID sql.NullString
+	var address, user, authKeyEnvVar, authCredentialID, scopeID sql.NullString
 	var port sql.NullInt64
-	if err := row.Scan(&id, &name, &address, &port, &user, &via, &authKeyEnvVar, &authCredentialID, &scopeID, &owner); err != nil {
+	if err := row.Scan(&id, &name, &address, &port, &user, &authKeyEnvVar, &authCredentialID, &scopeID, &owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -471,7 +468,6 @@ func HostByName(ctx context.Context, db *sql.DB, agency, scope, hostname string)
 		Address:          address.String,
 		Port:             int(port.Int64),
 		User:             user.String,
-		Via:              via.String,
 		AuthKeyEnvVar:    authKeyEnvVar.String,
 		AuthCredentialID: authCredentialID.String,
 		Owners:           []string{owner},

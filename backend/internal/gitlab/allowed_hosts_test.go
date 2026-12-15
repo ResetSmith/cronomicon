@@ -10,7 +10,7 @@ import (
 // written: an agency's repository on a host that is not allowed (never was,
 // or was taken off the list since) is not fetched and not pushed to, and the
 // sync's failure says why. Global's repository is exempt.
-func TestASyncAndAPublishAreHeldToTheAllowedHosts(t *testing.T) {
+func TestASyncIsHeldToTheAllowedHosts(t *testing.T) {
 	a, _, _ := newSyncFixture(t)
 	ctx := context.Background()
 	if r := a.SyncBlocking(ctx, "manual"); r.Status == "failed" {
@@ -63,13 +63,6 @@ func TestASyncAndAPublishAreHeldToTheAllowedHosts(t *testing.T) {
 	allow(`[]`)
 	if msg := sync("http://127.0.0.1:1/b.git"); !strings.Contains(msg, "no host is allowed") {
 		t.Errorf("after its host was taken off the list the sync failed with %q, want the list's refusal", msg)
-	}
-
-	// A publish is held to it too, before anything is written.
-	b.repoURL = "http://127.0.0.1:1/b.git"
-	_, err := b.Publish(ctx, PublishRequest{FilePath: "jobs/p.yaml", Content: jobYAML("p")}, "0000", "a@example.com")
-	if err == nil || !strings.Contains(err.Error(), "no host is allowed") {
-		t.Errorf("a publish to a host that is not allowed answered %v, want the list's refusal", err)
 	}
 }
 

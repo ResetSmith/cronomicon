@@ -3,7 +3,7 @@
 // GET /capabilities answers "may I do this SOMEWHERE" (the flat flags) and "may
 // I do it for the whole installation" (the …Global flags). Since 2.3.0 a third
 // question has an answer worth showing: an agency's administrators enrol their
-// own agents, own their host records and bastions, and name the one agency a new
+// own agents, own their host records, and name the one agency a new
 // scope, secret, variable or key belongs to. A form that asks "whose is this?"
 // needs the list of agencies the caller may answer with, and that is what the
 // server reports here, grant by grant.

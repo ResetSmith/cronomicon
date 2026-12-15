@@ -52,7 +52,6 @@ vi.mock("../../api/client", async (importOriginal) => {
       manageRoles: true, // administers access…
       configureApp: false,
       manageEnvVars: false,
-      publishSchedule: false,
       triggerJobs: true,
       killJobs: true,
       unrestricted: false, // …but only for its own agencies
