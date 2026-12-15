@@ -115,6 +115,12 @@ func TestTheNameGuardOnAnOlderDatabase(t *testing.T) {
 	if !errors.Is(err, ErrNameCollisions) || !strings.Contains(err.Error(), "brought to 2.5.9's schema (1870)") {
 		t.Fatalf("Migrate = %v", err)
 	}
+	// 2.5.9 and 2.6.0 were not released on their own (2.6.1 carries them):
+	// the refusal sends nobody to a release that has no image.
+	if strings.Contains(err.Error(), "on 2.5.9") || strings.Contains(err.Error(), "start 2.5.9") ||
+		!strings.Contains(err.Error(), "restore the backup taken before this start") {
+		t.Errorf("the refusal names a release to go back to: %v", err)
+	}
 	if v, _, _ := Status(pool); v != lastSchema259 {
 		t.Fatalf("schema %d, want %d", v, lastSchema259)
 	}

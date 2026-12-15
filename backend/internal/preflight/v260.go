@@ -51,7 +51,7 @@ type Report260 struct {
 	TrustedBastions []BastionUse
 	// Collisions are the names an agency holds both in the app and in a
 	// repository (DS-6, question 273): 2.6.0 refuses to start until each is
-	// resolved on 2.5.9 (db.NameCollisions is the start's own question).
+	// resolved on the release that runs now (db.NameCollisions is the start's own question).
 	Collisions []NameCollisionReport
 	// StepsByName are the workflows built in the app with a step that names
 	// its job, or its sub-workflow, by name alone (DS3a, DS-10): what the
@@ -539,9 +539,9 @@ func (r Report260) Write(w io.Writer) {
 	} else {
 		p("!! 2.6.0 will REFUSE TO START on this database, and change nothing, because from 2.6.0 a name is one")
 		p("   definition per agency and these names are held both by a definition built in the app and by a")
-		p("   file of a repository (%d). For each pair, on 2.5.9, change the name in the repository's file (or", len(r.Collisions))
-		p("   remove the file), or delete the app's definition and purge it from the recycle bin (one built in")
-		p("   the app cannot be renamed), then run `cronomicon preflight` again.")
+		p("   file of a repository (%d). For each pair, on the release that runs now, change the name in the", len(r.Collisions))
+		p("   repository's file (or remove the file), or delete the app's definition and purge it from the")
+		p("   recycle bin (one built in the app cannot be renamed), then run `cronomicon preflight` again.")
 		p("   What refers to each name, and which of the two it takes today:")
 		for _, c := range r.Collisions {
 			binned := ""
