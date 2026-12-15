@@ -25,7 +25,7 @@ vi.mock("../../api/client", async (importOriginal) => {
   return { ...actual, api: { GET, PUT, POST } as unknown as typeof actual.api };
 });
 
-import { AssignKeyRunnersDialog, ConnectionTestDialog, KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker, RevokeKeyDialog } from "./KeyRunners";
+import { AssignKeyRunnersDialog, ConnectionTestDialog, KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker, RevokeKeyDialog, pickerRunners } from "./KeyRunners";
 
 const cred = (over: object) => ({ id: "k-1", label: "deploy", ownerAgency: "Finance", ...over }) as never;
 
@@ -258,5 +258,43 @@ describe("the create form's runners, when the agency changes", () => {
     expect(onChange).not.toHaveBeenCalled();
     rerender(<NewKeyRunnersPicker agencyName="Tax" picked={["rn-1"]} onChange={onChange} />);
     expect(onChange).toHaveBeenCalledWith([]);
+  });
+});
+
+// Found on the dev stack (2026-12-13): a host whose agent was re-enrolled
+// leaves offline rows under its name, and a picker of names alone offered
+// eleven identical rows, one of them live.
+describe("a picker's runners that share a name", () => {
+  const SAME = [
+    { id: "0190-aaaa-old111", name: "web-1", kind: "agent", status: "offline", lastHeartbeatAt: "2026-12-01T10:00:00Z", ownerAgency: { id: "ag:FIN", name: "Finance" } },
+    { id: "0190-bbbb-live22", name: "web-1", kind: "agent", status: "online", lastHeartbeatAt: "2026-12-13T10:00:00Z", ownerAgency: { id: "ag:FIN", name: "Finance" } },
+    { id: "0190-cccc-old333", name: "web-1", kind: "agent", status: "offline", lastHeartbeatAt: "2026-12-05T10:00:00Z", ownerAgency: { id: "ag:FIN", name: "Finance" } },
+    { id: "rn-db", name: "db-1", kind: "agent", status: "offline", ownerAgency: { id: "ag:FIN", name: "Finance" } },
+  ];
+
+  it("puts the live one first, says when the others were last seen, and tells them apart by id", () => {
+    const got = pickerRunners(SAME as never);
+    expect(got.map((p) => p.label)).toEqual(["web-1 (…live22)", "web-1 (…old333)", "web-1 (…old111)", "db-1"]);
+    expect(got[0].state).toBe("online");
+    expect(got[1].state).toMatch(/^offline · last seen /);
+    expect(got[3].state).toBe("offline · last seen never");
+  });
+
+  it("names each in the dialogs, so the one ticked is the one meant", async () => {
+    GET.mockImplementation(async (path: string) => (path === "/runners" ? { data: { items: SAME } } : { data: {} }));
+    const onSaved = vi.fn();
+    render(<AssignKeyRunnersDialog cred={cred({ runnerRestricted: true })} current={[]} onClose={() => {}} onSaved={onSaved} />);
+    fireEvent.click(await screen.findByLabelText("Assign web-1 (…live22)"));
+    expect(screen.getAllByText(/^offline · last seen/).length).toBe(3);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const [, init] = PUT.mock.calls[0] as unknown as [string, { body: { runnerIds: string[] } }];
+    expect(init.body.runnerIds).toEqual(["0190-bbbb-live22"]);
+    cleanup();
+
+    const onChange = vi.fn();
+    render(<NewKeyRunnersPicker agencyName="Finance" picked={[]} onChange={onChange} />);
+    fireEvent.click(await screen.findByLabelText("Hand it to web-1 (…live22)"));
+    expect(onChange).toHaveBeenCalledWith(["0190-bbbb-live22"]);
   });
 });

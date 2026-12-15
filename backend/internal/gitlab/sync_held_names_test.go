@@ -90,16 +90,26 @@ func TestAFileWhoseNameTheAppHoldsIsNotSynced(t *testing.T) {
 		t.Errorf("the problem does not say a binned definition holds its name: %q", problems["jobs/held.yaml"])
 	}
 
-	// A job naming the held schedule: not synced, and says why.
+	// A job naming the held schedule. Until 2.6.1 it was not synced; since
+	// HO-15 (question 296) a scheduleRef the repository does not hold is the
+	// agency's schedule of that name built in the app, which is the one that
+	// holds the name: the job syncs, its entry is that schedule's, and the
+	// repository's problems say it refers to a schedule it does not hold.
 	grCommitFiles(t, repo, remote, map[string]string{
 		"jobs/uses-yearly.yaml": strings.Replace(grYearlyGitJob, "git-job", "uses-yearly", 1),
 	}, "a job naming the held schedule")
 	res = grSync(t, svc, "sync with the reference")
-	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM jobs WHERE source='git' AND name='uses-yearly'`); n != 0 {
-		t.Error("the job naming the held schedule was synced")
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM jobs WHERE source='git' AND name='uses-yearly'`); n != 1 {
+		t.Errorf("the job naming the schedule built in the app was not synced: %s", res.ErrorMessage)
 	}
-	if !strings.Contains(res.ErrorMessage, `scheduleRef "yearly" names a schedule file that was not synced`) {
-		t.Errorf("the reference's error = %q", res.ErrorMessage)
+	if got := grString(t, svc.db, `SELECT COALESCE(ds.schedule_uid, '') = (SELECT uid FROM schedules WHERE source = 'cronomicon' AND name = 'yearly')
+	                                  FROM definition_schedules ds JOIN jobs j ON j.uid = ds.owner_uid
+	                                 WHERE j.name = 'uses-yearly' AND ds.source_ref = 'yearly'`); got != "1" {
+		t.Errorf("the job's entry is not the app's schedule's: %q", got)
+	}
+	if n := grCount(t, svc.db, `SELECT COUNT(*) FROM git_sync_problems WHERE severity = 'warning' AND path = 'jobs/uses-yearly.yaml'
+	                              AND message LIKE '%is the agency''s schedule of that name built in the app%'`); n != 1 {
+		t.Error("the repository's problems do not say the file refers to a schedule built in the app")
 	}
 
 	// The app's job purged: the file syncs.

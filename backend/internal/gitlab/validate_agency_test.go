@@ -32,7 +32,7 @@ func TestValidateRepoIsToldWhatTheCheckoutIs(t *testing.T) {
 	mustWrite(t, filepath.Join(repo, "inventory", "fin.ini"), "[web]\nhost1\n")
 	mustWrite(t, filepath.Join(repo, "jobs", "borrows.yaml"), job("borrows",
 		"  script_ref: global-script\n  scope: fin\n  scheduleRefs: [global-nightly]\n"+
-			"  reactions:\n    - {name: after, onKind: job, onName: global-job, onOutcome: success}\n"))
+			"  reactions:\n    - {name: after, onKind: job, onName: global-job, onSource: git, onOutcome: success}\n"))
 	mustWrite(t, filepath.Join(repo, "jobs", "noscope.yaml"), job("noscope", "  run_type: bash\n  command: echo\n"))
 	mustWrite(t, filepath.Join(repo, "jobs", "other.yaml"), job("other", "  run_type: bash\n  command: echo\n  scope: built-in-app\n"))
 	mustWrite(t, filepath.Join(repo, "jobs", "dangling.yaml"), job("dangling", "  script_ref: nowhere\n  scope: fin\n"))
@@ -69,11 +69,17 @@ func TestValidateRepoIsToldWhatTheCheckoutIs(t *testing.T) {
 	// ── No option (until 2.5.3 read as Global's repository).
 	g := run(ValidateOptions{})
 	for _, c := range []struct{ field, text string }{
-		{"spec.script_ref", `"global-script"`}, {"spec.scheduleRefs", `"global-nightly"`}, {"spec.reactions[after].onName", `no such job "global-job"`},
+		{"spec.script_ref", `"global-script"`}, {"spec.reactions[after].onName", `no such job "global-job"`},
 	} {
 		if !in(g.errs, "jobs/borrows.yaml", c.field, c.text) {
 			t.Errorf("a checkout with no option: %s is not an error (it has nothing to borrow from): %v", c.text, g.errs)
 		}
+	}
+	// 2.6.1 HO-15 (question 296): a scheduleRef the checkout does not hold is
+	// the agency's schedule built in the app, which sync looks for and this
+	// check cannot: a warning, as a step's job is.
+	if !in(g.warnings, "jobs/borrows.yaml", "spec.scheduleRefs", `"global-nightly"`) || in(g.errs, "jobs/borrows.yaml", "spec.scheduleRefs", "") {
+		t.Errorf("a checkout with no option: a scheduleRef it does not hold is not the warning: %v %v", g.errs, g.warnings)
 	}
 	if !in(g.errs, "jobs/dangling.yaml", "spec.script_ref", `"nowhere"`) {
 		t.Errorf("a checkout with no option: a dangling script_ref is not an error: %v", g.errs)
@@ -104,7 +110,6 @@ func TestValidateRepoIsToldWhatTheCheckoutIs(t *testing.T) {
 	}
 	for _, c := range []struct{ file, field, text string }{
 		{"jobs/borrows.yaml", "spec.script_ref", `"global-script"`},
-		{"jobs/borrows.yaml", "spec.scheduleRefs", `"global-nightly"`},
 		{"jobs/borrows.yaml", "spec.reactions[after].onName", `no such job "global-job"`},
 		{"jobs/dangling.yaml", "spec.script_ref", `"nowhere"`},
 	} {

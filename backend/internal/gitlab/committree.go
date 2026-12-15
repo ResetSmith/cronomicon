@@ -63,6 +63,36 @@ type TreeRead struct {
 	FileOnly bool
 }
 
+// CommitHasPath reports whether commit sha of the repository cloned at
+// cloneDir holds anything at rel: a file, a directory, a link or a submodule.
+func CommitHasPath(cloneDir, sha, rel string) (bool, error) {
+	if err := validateCommitPath(rel); err != nil {
+		return false, err
+	}
+	if !plumbing.IsHash(sha) {
+		return false, fmt.Errorf("%q is not a commit", sha)
+	}
+	repo, err := gogit.PlainOpen(cloneDir)
+	if err != nil {
+		return false, errors.New("the repository has no clone on this server to read from")
+	}
+	commit, err := repo.CommitObject(plumbing.NewHash(sha))
+	if err != nil {
+		return false, fmt.Errorf("commit %s is not in the clone", sha)
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return false, fmt.Errorf("commit %s has no readable tree", sha)
+	}
+	if _, err := tree.FindEntry(rel); err != nil {
+		if errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrDirectoryNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // ReadCommitTree reads rel as commit sha of the repository cloned at cloneDir
 // holds it: the file, or every file under the directory, in path order. It
 // reads the commit's objects and never the working tree, so nothing outside

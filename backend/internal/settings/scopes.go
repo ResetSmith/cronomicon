@@ -123,26 +123,25 @@ type BrokenReference struct {
 	Name   string `json:"name"`
 }
 
-// repoLinkSet is every repository's URL and branch, for building the link to
-// a file of one of them.
-type repoLinkSet map[string][2]string
+// repoLinkSet is every repository's URL, branch and kind, for building the
+// link to a file of one of them (its shape is its host's, 2.6.1 HO-17).
+type repoLinkSet map[string]repoLink
+
+type repoLink struct{ base, branch, kind string }
 
 // repoLinks reads them. A read that fails yields none, and no scope gets a
 // link: the link is a convenience, and a scope list must not fail for it.
 func repoLinks(ctx context.Context, database *sql.DB) repoLinkSet {
 	out := repoLinkSet{}
-	rows, err := database.QueryContext(ctx, `SELECT id, url, branch FROM git_repos`)
+	rows, err := database.QueryContext(ctx, `SELECT id, url, branch, kind FROM git_repos`)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, url, branch string
-		if rows.Scan(&id, &url, &branch) == nil {
-			if branch == "" {
-				branch = "main"
-			}
-			out[id] = [2]string{strings.TrimSuffix(url, ".git"), branch}
+		var id, url, branch, kind string
+		if rows.Scan(&id, &url, &branch, &kind) == nil {
+			out[id] = repoLink{strings.TrimSuffix(strings.TrimSuffix(url, "/"), ".git"), branch, kind}
 		}
 	}
 	return out
@@ -156,10 +155,10 @@ func (l repoLinkSet) fileURL(repoID, path string) string {
 		repoID = repoid.Global
 	}
 	r, ok := l[repoID]
-	if !ok || r[0] == "" {
+	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("%s/-/blob/%s/%s", r[0], r[1], path)
+	return RepoFileURL(r.kind, r.base, r.branch, path)
 }
 
 // ListScopes returns scopes. If sourceFilter is provided, it filters by source ('git' or 'cronomicon').

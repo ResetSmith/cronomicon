@@ -121,6 +121,9 @@ type reactionRow struct {
 	minIntervalSeconds      int
 	includeWorkflowChildren bool
 	enabled                 bool
+	// watchFrom is when the reaction began watching ("" for always: a row
+	// from before 2.6.1). A completion before it is not this reaction's.
+	watchFrom string
 }
 
 // ScanReactions runs one reactor pass. Exported for tests, which drive it
@@ -304,9 +307,17 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT owner_source, owner_kind, owner_name, name, on_outcome,
 		       delay_seconds, min_interval_seconds, include_workflow_children, enabled,
-		       COALESCE(owner_uid,'')
+		       COALESCE(owner_uid,''), COALESCE(watch_from,'')
 		  FROM reactions
-		 WHERE on_kind = ? AND on_source = ? AND on_name = ?
+		 WHERE on_kind = ?
+		   -- 2.6.1 HO-5: the identity arm asks the identity alone. A run carries
+		   -- its definition's source and name as COPIES made when it was
+		   -- created; a definition handed over (or returned) while the run waited
+		   -- or ran ends it with the old source, and the reactions that watch it
+		   -- were rewritten to the new one by the move. Asked of the source and
+		   -- name first, as it was until 2.6.1, the run's end matched nothing.
+		   -- The name arm keeps them: with no identity to compare there is
+		   -- nothing else to go by.
 		   -- GC-13: names are per-agency since R2, so two departments may each
 		   -- hold a cronomicon job called "nightly-load". Matching on the name
 		   -- alone let one department's run fire the reaction authored against
@@ -342,7 +353,8 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 		   AND (
 		         (COALESCE(on_uid,'') <> '' AND ? <> '' AND on_uid = ?)
 		      OR (
-		            (COALESCE(on_uid,'') = '' OR ? = ''
+		            on_source = ? AND on_name = ?
+		        AND (COALESCE(on_uid,'') = '' OR ? = ''
 		              OR (NOT EXISTS (SELECT 1 FROM jobs      WHERE uid = reactions.on_uid)
 		              AND NOT EXISTS (SELECT 1 FROM workflows WHERE uid = reactions.on_uid)))
 		        AND CASE
@@ -359,7 +371,7 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 		            END
 		         )
 		       )`,
-		ev.kind, ev.source, ev.name, ev.uid, ev.uid, ev.uid, ev.uid, ev.uid)
+		ev.kind, ev.uid, ev.uid, ev.source, ev.name, ev.uid, ev.uid, ev.uid)
 	if err != nil {
 		s.log.Error("reactor: match reactions", "kind", ev.kind, "name", ev.name, "err", err)
 		return
@@ -369,7 +381,7 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 		var r reactionRow
 		var includeChildren, enabled int
 		if err := rows.Scan(&r.ownerSource, &r.ownerKind, &r.ownerName, &r.name, &r.onOutcome,
-			&r.delaySeconds, &r.minIntervalSeconds, &includeChildren, &enabled, &r.ownerUID); err != nil {
+			&r.delaySeconds, &r.minIntervalSeconds, &includeChildren, &enabled, &r.ownerUID, &r.watchFrom); err != nil {
 			continue
 		}
 		r.includeWorkflowChildren = includeChildren == 1
@@ -380,6 +392,16 @@ func (s *Scheduler) deliverEvent(ctx context.Context, ev srcEvent, now time.Time
 		// §2.5 — a workflow's child run does not emit a job reaction unless this
 		// reaction explicitly opted in.
 		if ev.inWorkflow && !r.includeWorkflowChildren {
+			continue
+		}
+		// §2.1: a reaction fires on the NEXT matching completion, never on one
+		// that happened before it began watching. The overlap window re-reads
+		// the last reactionLookback of completions on every pass, and a
+		// reaction that has never claimed one of them would otherwise fire for
+		// each (2.6.1, found on the dev stack: a reaction made after four
+		// upstream runs started its job four times). Dropped before the claim,
+		// as the first scan drops history: nothing was decided about it.
+		if reaction.Predates(ev.completedAt, r.watchFrom) {
 			continue
 		}
 		matched = append(matched, r)
@@ -865,17 +887,24 @@ func (s *Scheduler) globalCalendarVerdict(ctx context.Context, agency string, b 
 }
 
 // lastFiredAt returns when this reaction last actually fired (RX-21's anchor).
+//
+// By its owner's identity when it has one (2.6.1 HO-4): a delivery row keeps
+// the owner's source as it was when the row was written, and a handover or a
+// return changes it, so asked by source and name the brake lost its anchor at
+// every move and the next event fired at once. A reaction whose owner records
+// no uid (from before 1050) is still found by its source and name.
 func (s *Scheduler) lastFiredAt(ctx context.Context, r reactionRow) (time.Time, bool) {
-	var ts string
+	var ts sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT MAX(delivered_at) FROM reaction_deliveries
-		 WHERE owner_source = ? AND owner_kind = ? AND owner_name = ? AND name = ?
-		   AND result = 'fired'`,
-		r.ownerSource, r.ownerKind, r.ownerName, r.name).Scan(&ts)
-	if err != nil || ts == "" {
+		 WHERE owner_kind = ? AND name = ? AND result = 'fired'
+		   AND (CASE WHEN ? <> '' THEN owner_uid = ?
+		             ELSE owner_source = ? AND owner_name = ? AND owner_uid IS NULL END)`,
+		r.ownerKind, r.name, r.ownerUID, r.ownerUID, r.ownerSource, r.ownerName).Scan(&ts)
+	if err != nil || !ts.Valid || ts.String == "" {
 		return time.Time{}, false
 	}
-	t, perr := time.Parse(time.RFC3339, ts)
+	t, perr := time.Parse(time.RFC3339, ts.String)
 	if perr != nil {
 		return time.Time{}, false
 	}

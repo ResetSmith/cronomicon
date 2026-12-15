@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,42 @@ type certSigner struct {
 	signer  ssh.Signer // the certificate signer the Go client logs in with
 	resp    runnerproto.RunCertificateResponse
 }
+
+// certSourceAddresses is the certificate's source-address critical option
+// (the runner's source addresses, 2.5.8 SC), "" when it has none.
+func certSourceAddresses(c *ssh.Certificate) string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.CriticalOptions["source-address"])
+}
+
+// sourceAddressNote says what a certificate held to source addresses means
+// for a host that sees the runner from elsewhere. A host's refusal of one
+// reaches the client only as "unable to authenticate": the address the host
+// saw is in its own sshd log and nowhere else (found behind NAT, 2026-12-14).
+func sourceAddressNote(from string) string {
+	return "the certificate is held to the source address(es) " + from +
+		": a host that sees this runner from another address (through NAT or a proxy) refuses it, and its sshd log names the address it saw." +
+		" Set the runner's source addresses to the addresses the hosts see"
+}
+
+// certUsesEd25519 reports whether a certificate's key or its CA's is ed25519.
+func certUsesEd25519(c *ssh.Certificate) bool {
+	if c == nil {
+		return false
+	}
+	return c.Key != nil && c.Key.Type() == ssh.KeyAlgoED25519 ||
+		c.SignatureKey != nil && c.SignatureKey.Type() == ssh.KeyAlgoED25519
+}
+
+// fipsEd25519Note names the likely cause when a host refuses an ed25519
+// certificate. A host in FIPS mode refuses every one, and says so only in its
+// own sshd log; Cronomicon reads a host's FIPS mode only in a setup run, so a
+// host its agency prepares itself was refused with nothing but "unable to
+// authenticate" (found on a RHEL 9.9 FIPS machine, 2026-12-15).
+const fipsEd25519Note = "the certificate is ed25519 (its key or its CA): a host in FIPS mode refuses every ed25519 certificate, " +
+	"and its sshd log says \"Ed25519 keys are not allowed in FIPS mode\". For such hosts the agency's CA must be ECDSA or RSA"
 
 // runCert holds a run's (or a test's) certificate and renews it.
 type runCert struct {

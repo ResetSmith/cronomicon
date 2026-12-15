@@ -66,7 +66,7 @@ function Stat({ label, value, tone, hint }: { label: string; value: string; tone
   );
 }
 
-export function RunAnalytics({ job, source }: { job?: string; source?: "git" | "cronomicon" }) {
+export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "git" | "cronomicon"; jobUid?: string }) {
   const [days, setDays] = useState(30);
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,7 +75,9 @@ export function RunAnalytics({ job, source }: { job?: string; source?: "git" | "
     let cancelled = false;
     setLoading(true);
     api
-      .GET("/analytics/runs", { params: { query: { job, source, window: `${days}d` } } })
+      // 2.6.1: by the job's identity when it has one, so a job that changed
+      // owner shows all of its runs (each keeps the source it had then).
+      .GET("/analytics/runs", { params: { query: jobUid ? { jobUid, window: `${days}d` } : { job, source, window: `${days}d` } } })
       .then(({ data: d }) => {
         if (cancelled) return;
         setData((d as Analytics) ?? null);
@@ -84,7 +86,7 @@ export function RunAnalytics({ job, source }: { job?: string; source?: "git" | "
     return () => {
       cancelled = true;
     };
-  }, [job, source, days]);
+  }, [job, source, jobUid, days]);
 
   const rate = data?.successRate;
   // Tone the rate rather than always printing it green: a number that is always

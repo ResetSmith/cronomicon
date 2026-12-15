@@ -143,7 +143,9 @@ func TestADownloadOfAWorkflowFollowsItsSteps(t *testing.T) {
 		t.Errorf("the files:\n%s\nwant:\n%s", got, want)
 	}
 	for _, s := range []string{
-		"the job app-job, built in the app, which a step of the workflow chain runs",
+		// No job of that name is the agency's (2.6.1: one built in the app
+		// would come as a rendered file, TestHO7_*).
+		"the job app-job, which a step of the workflow chain runs",
 		"scripts/proj/leak", // the link: left out, and named
 		"jobs/elsewhere.yaml  scope: second",
 	} {
@@ -183,18 +185,24 @@ func TestADownloadIsRefusedWhereThereAreNoFiles(t *testing.T) {
 		}
 		return ""
 	}
-	if _, err := f.svc.db.Exec(`INSERT INTO jobs (uid, name, source, run_type, command, enabled, scope, synced_at, owner_agency)
-	                            VALUES ('u-app', 'app-job', 'cronomicon', 'bash', 'true', 1, ?, 't', ?)`, fixtureScope, fixtureAgency); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.reg.Download(ctx, DownloadRequest{Kind: "job", UID: "u-app"}); code(err) != "not_in_git" {
-		t.Errorf("a job built in the app: %v, want not_in_git", err)
-	}
+	// A job built in the app had no files until 2.6.1 (422 not_in_git); it is
+	// rendered now (HO-7, TestHO7_*).
 	if _, err := f.reg.Download(ctx, DownloadRequest{Kind: "job", UID: "no-such"}); code(err) != "not_found" {
 		t.Errorf("no such job: %v, want not_found", err)
 	}
-	if _, err := f.reg.Download(ctx, DownloadRequest{Kind: "schedule", UID: "x"}); code(err) != "validation_failed" {
+	if _, err := f.reg.Download(ctx, DownloadRequest{Kind: "schedule", UID: "no-such"}); code(err) != "not_found" {
+		t.Errorf("no such schedule: %v, want not_found", err)
+	}
+	if _, err := f.reg.Download(ctx, DownloadRequest{Kind: "script", UID: "x"}); code(err) != "validation_failed" {
 		t.Errorf("another kind: %v, want validation_failed", err)
+	}
+	// A Git row that records no file (damage): refused, not rendered.
+	if _, err := f.svc.db.Exec(`INSERT INTO jobs (uid, name, source, run_type, command, enabled, scope, synced_at, owner_agency, repo_id)
+	                            VALUES ('u-nofile', 'no-file', 'git', 'bash', 'true', 1, ?, 't', ?, ?)`, fixtureScope, fixtureAgency, fixtureRepo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Download(ctx, DownloadRequest{Kind: "job", UID: "u-nofile"}); code(err) != "unreadable" {
+		t.Errorf("a Git job with no file: %v, want unreadable", err)
 	}
 	// The repository has no synced commit to read.
 	uid := f.uid("jobs", "nightly")

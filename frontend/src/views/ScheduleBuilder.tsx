@@ -20,6 +20,7 @@ import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } fro
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
 import { EnvRowsEditor } from "../components/ui";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MoveEditorNote } from "../components/MoveMark";
 
 type Schedule = components["schemas"]["Schedule"];
 type EnvRow = { key: string; value: string };
@@ -40,6 +41,8 @@ export function ScheduleBuilder() {
   // 2.4.4 (SW-8) — a link to another agency's schedule switches to its agency.
   useEnsureAgency(editAgency);
   const isEdit = !!editName;
+  // The uid of the schedule being edited, for what its move says (2.6.1 HO5).
+  const [editUid, setEditUid] = useState<string | null>(null);
 
   // 2.4.0 (I2) — an in-app schedule belongs to one agency (`ownerAgency`), and
   // its writes take Compose on that agency. Until then a schedule belonged to
@@ -99,6 +102,7 @@ export function ScheduleBuilder() {
         return;
       }
       const s = data as Schedule;
+      setEditUid(s.uid || null);
       setName(s.name ?? editName);
       setCron(s.cron ?? "");
       setDescription(s.description ?? "");
@@ -211,6 +215,7 @@ export function ScheduleBuilder() {
         padding: 24,
       }}
     >
+      {editUid && <MoveEditorNote kind="schedule" uid={editUid} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>

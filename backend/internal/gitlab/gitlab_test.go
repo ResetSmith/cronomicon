@@ -219,6 +219,10 @@ CREATE TABLE IF NOT EXISTS reactions (
     -- R2-2 (migration 1020).
     owner_uid     TEXT,
     on_uid        TEXT,
+    -- 2.6.1 HO4 (migration 1950).
+    on_source_stated INTEGER NOT NULL DEFAULT 1 CHECK (on_source_stated IN (0, 1)),
+    -- 2.6.1 (migration 1990).
+    watch_from    TEXT,
     PRIMARY KEY (owner_source, owner_kind, owner_name, name)
 );
 

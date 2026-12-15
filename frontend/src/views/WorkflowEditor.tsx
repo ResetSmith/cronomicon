@@ -23,6 +23,7 @@ import { deleteBlockedNote, reactionsWatchingRefusal } from "./scheduling/reacti
 import type { components } from "../api/schema";
 import { useAgencyOptional } from "../agency";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MoveEditorNote } from "../components/MoveMark";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -259,6 +260,11 @@ export function WorkflowEditor() {
   const navigate = useNavigate();
   const editId = useSearchParams()[0].get("id");
   const isEdit = !!editId;
+  // The uid of the workflow being edited, for what its move says (2.6.1 HO5).
+  const [editUid, setEditUid] = useState<string | null>(null);
+  // Counts the saves of an edit: the editor's note reads the move again (a
+  // save clears what the workflow had to check).
+  const [saves, setSaves] = useState(0);
   // RX-15 — reactions are their own resource with their own endpoint, so they
   // load and save alongside the workflow rather than inside its body.
   const [reactionErr, setReactionErr] = useState<string | null>(null);
@@ -348,6 +354,7 @@ export function WorkflowEditor() {
       }
       const loaded = (wf.steps ?? []) as WorkflowStep[];
       setWfAgency(wf.ownerAgency || undefined);
+      setEditUid(wf.uid || null);
       setName(wf.name ?? "");
       setDescription(wf.description ?? "");
       setEnabled(!wf.disabled);
@@ -521,6 +528,7 @@ export function WorkflowEditor() {
         askRepair(body, async () => {
           await persistReactions();
           setOkMsg(`Workflow "${name.trim()}" updated (built in the app).`);
+          setSaves((n) => n + 1);
         });
         return;
       }
@@ -529,7 +537,10 @@ export function WorkflowEditor() {
     }
     await persistReactions();
     setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
-    if (isEdit) return;
+    if (isEdit) {
+      setSaves((n) => n + 1);
+      return;
+    }
     setName("");
     setDescription("");
     setSteps([]);
@@ -623,6 +634,7 @@ export function WorkflowEditor() {
           await persistReactions();
           setOkMsg(`Workflow "${name.trim()}" updated (built in the app).`);
           setCanvasDirty(false);
+          setSaves((n) => n + 1);
         });
         return;
       }
@@ -632,6 +644,7 @@ export function WorkflowEditor() {
     await persistReactions();
     setOkMsg(`Workflow "${name.trim()}" ${isEdit ? "updated" : "created"} (built in the app).`);
     setCanvasDirty(false);
+    if (isEdit) setSaves((n) => n + 1);
     if (!isEdit) {
       setName("");
       setDescription("");
@@ -685,6 +698,12 @@ export function WorkflowEditor() {
       // VC.12: the graph canvas expands to full content width; the intro and the
       // metadata form stay width-capped (carded) so their inputs don't stretch.
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {/* 2.6.1 HO5 — the graph editor says it too (the review of HO5). */}
+        {editUid && (
+          <div style={{ maxWidth: 760 }}>
+            <MoveEditorNote kind="workflow" uid={editUid} refreshKey={saves} />
+          </div>
+        )}
         <div style={{ color: c.textSec, fontSize: c.fontSm, maxWidth: 760 }}>
           {isEdit ? (
             <>Editing the <strong>in-app</strong> workflow <span style={{ fontFamily: c.mono }}>{name}</span> in the <strong>graph editor</strong>.</>
@@ -781,6 +800,7 @@ export function WorkflowEditor() {
         padding: 24,
       }}
     >
+      {editUid && <MoveEditorNote kind="workflow" uid={editUid} refreshKey={saves} />}
       <div style={{ color: c.textSec, fontSize: c.fontSm }}>
         {isEdit ? (
           <>

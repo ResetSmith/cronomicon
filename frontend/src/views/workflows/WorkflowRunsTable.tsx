@@ -114,7 +114,7 @@ export function WorkflowRunsTable({
   traceFocus,
 }: {
   title?: string;
-  filterWorkflow?: { id: number; name: string; source?: string } | null;
+  filterWorkflow?: { id: number; name: string; source?: string; uid?: string } | null;
   onClearFilter?: () => void;
   refresh?: number;
   storageKey: string;
@@ -169,7 +169,10 @@ export function WorkflowRunsTable({
             pageSize: pager.pageSize,
             // WB-D2: filter by the stable workflow name (+source) rather than the
             // reusable rowid, so renames/recreates don't strand or mis-attribute runs.
-            ...(filterWorkflow ? { workflowName: filterWorkflow.name, ...(filterWorkflow.source ? { workflowSource: filterWorkflow.source as "git" | "cronomicon" } : {}) } : {}),
+            // 2.6.1: by the workflow's identity when it has one: a workflow that
+            // changed owner keeps its runs, which carry the source it had then.
+            ...(filterWorkflow?.uid ? { workflowUid: filterWorkflow.uid } : {}),
+            ...(filterWorkflow && !filterWorkflow.uid ? { workflowName: filterWorkflow.name, ...(filterWorkflow.source ? { workflowSource: filterWorkflow.source as "git" | "cronomicon" } : {}) } : {}),
             ...(wireFor(status) ? { status: wireFor(status) } : {}),
             // "*" matches any calendar suppression; a name matches one.
             ...(calendarFilter ? { calendar: calendarFilter } : {}),
@@ -186,7 +189,7 @@ export function WorkflowRunsTable({
           },
         },
       }),
-    [pager.page, pager.pageSize, status, calendarFilter, filterWorkflow?.name, filterWorkflow?.source, refresh, localRefresh, sort.sortKey, sort.sortDir],
+    [pager.page, pager.pageSize, status, calendarFilter, filterWorkflow?.name, filterWorkflow?.source, filterWorkflow?.uid, refresh, localRefresh, sort.sortKey, sort.sortDir],
     (d) => paged<WorkflowRun>(d).items.some((w) => w.status === "running" || w.status === "queued"),
   );
   const pg = paged<WorkflowRun>(data);

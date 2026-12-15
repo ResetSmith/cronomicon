@@ -2802,10 +2802,12 @@
     <div class="tr-body">
         <p>Nothing moves between agencies. Another agency gets a scope by <strong>Clone to an
                 agency…</strong> on the scope's row; a secret, a variable or a key by creating its own;
-            and a job or workflow that is managed in Git by <strong>Download files</strong> on its panel:
-            a zip of its files with what it needs, which the other agency's people commit to their own
-            repository. The copy is the agency's from then on. Cronomicon commits nothing, records
-            nothing, and tells nobody when the original changes (A6).</p>
+            and a job, a workflow or a schedule by <strong>Download files</strong> on its panel: a zip of
+            its files with what it needs, which the other agency's people commit to their own repository.
+            Since 2.6.1 that works for one built in the app too: Cronomicon writes its file. The copy is
+            the agency's from then on, a new definition with none of the original's runs or tags.
+            Cronomicon commits nothing, records nothing, and tells nobody when the original changes
+            (A6).</p>
         <p>What remains of a move is a global administrator's repair, for a row placed in the wrong
             agency: <strong>Repair: move to another agency…</strong> on a secret, a variable or an SSH
             key, and on a host record under SSH Targets, with a reason that is recorded. It is
@@ -3646,10 +3648,10 @@
                 It needs a <strong>runner that serves it</strong> — an agent enrolled for it, or the
                 local runner if a global administrator gives it to this agency rather than another — or
                 the contractor's run will wait for ever. The job itself has to be the new agency's. If
-                Finance's job is managed in Git, <em>Download files</em> on its panel gives its files:
-                commit them to the new agency's repository with <code>spec.scope</code> set to the new
-                scope, and sync brings the job in. If it was built in the app, build it again in the new
-                agency. And the secrets and keys the job binds must be the new agency's own; Finance's are not usable from it, and Administration holds
+                <em>Download files</em> on Finance's job's panel gives its files, whether it is managed in
+                Git or built in the app: commit them to the new agency's repository with
+                <code>spec.scope</code> set to the new scope, and sync brings the job in, as a new job of
+                the new agency. And the secrets and keys the job binds must be the new agency's own; Finance's are not usable from it, and Administration holds
                 none.</p>
             <p>If that feels like a lot of structure for one contractor, that is the system telling you
                 something true: one job's worth of access is unusual, and it is worth being deliberate
@@ -3884,7 +3886,8 @@
             <li>A file whose name the app holds is not synced. It is listed with the repository's
                 problems (Settings &rarr; Repositories, and the notice <em>A repository's last sync
                     reported errors</em>), and the rest of the sync goes on. Change the name in the
-                file, or delete the app's definition and purge it from the recycle bin.</li>
+                file, or delete the app's definition and purge it from the recycle bin. The one
+                exception is a definition marked to be handed over: its file takes it over (below).</li>
             <li>2.6.0 does not start on a database where an agency holds a name twice.
                 <code>cronomicon preflight</code> lists each such name, and each pair is resolved on
                 2.5.9, before the upgrade.</li>
@@ -4006,8 +4009,9 @@
             permission that went with it (A4). <strong>Give to an agency…</strong> is gone too. A
             repository's token needs read access only; one that can do more keeps working, and may be
             replaced.</p>
-        <p>What replaces the handover is <strong>Download files</strong>, on the panel of a job or
-            workflow that is managed in Git. It gives a zip of the definition's files with what it needs
+        <p>What replaced <em>Give to an agency…</em> is <strong>Download files</strong>, on the panel of
+            every job, workflow and schedule (one built in the app too, since 2.6.1, which Cronomicon
+            writes as the file a repository would hold). It gives a zip of the definition's files with what it needs
             (its script or project, its schedules and, for a workflow, every job and sub-workflow its
             steps reach), at their repository paths, with a <code>README.txt</code> that names what the
             files do not carry: the secrets, variables, SSH keys and target hosts they refer to, and
@@ -4021,14 +4025,30 @@
 </details>
 
 <details class="tr-reveal">
-    <summary>Moving a definition built in the app to Git</summary>
+    <summary>Moving a definition between the app and Git</summary>
     <div class="tr-body">
-        <p>It is delete and recreate. Write the definition as a file of the agency's repository, delete
-            the app's, delete it for good (Settings &rarr; Recycle Bin &rarr; <strong>Delete
-                forever</strong>, because a definition in the recycle bin holds its name), then sync.</p>
-        <p>The new definition is a new one. It does not keep the old one's identity: the link to its run
-            history, its tags and its bindings are not carried over, and a workflow step that named the
-            old job is picked again. A handover that keeps identity is planned for the next release.</p>
+        <p>Since 2.6.1 a job, a workflow or a schedule changes owner and <strong>stays itself</strong>:
+            its run history, tags, notes, bindings and pause, the reactions that watch it and the
+            workflow steps that run it all stay with it. Both directions need Create jobs &amp;
+            workflows on its agency, as deleting it would. Before 2.6.1 the only way was delete and
+            recreate, which made a new definition.</p>
+        <p><strong>The handover</strong>, to the agency's own repository: <strong>Hand over to its
+                repository…</strong> on the panel of one built in the app. The dialog lists what it uses
+            that is built in the app, each ticked to go with it, and any file of the repository that
+            says it is built in the app, to change in the same commit. <strong>Mark to hand
+                over</strong>, then <strong>Download files</strong> in the dialog: that zip holds the files
+            of what is marked and nothing else. Commit them, and the sync that finds the file takes the
+            definition over. From then the file is the truth: an edit made in the app after the download
+            is replaced by it, so download again after any edit. A mark lasts until it is taken up or
+            withdrawn; one still waiting after 14 days is the notice <code>handover_waiting</code>.</p>
+        <p><strong>The return</strong>: <strong>Keep in the app when its file is removed…</strong> on
+            the panel of one managed in Git, judged when it is set by the editor's own checks (one the
+            app cannot hold as its file says it is refused, with what the file must stop saying). Then
+            remove the file: the sync that finds it gone keeps it, built in the app, instead of deleting
+            it. A file changed after the mark still moves, with something to check, which a save in the
+            editor clears (notice <code>returned_to_check</code>).</p>
+        <p><strong>To undo a handover, mark the return and remove the file.</strong> Do not revert the
+            commit: a revert removes the file without a mark, and the sync deletes the definition.</p>
     </div>
 </details>
 

@@ -356,6 +356,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	s.mountOverview(mux)             // 2.4.4 S5: /overview, /overview/search, /me/agency-badges
 	s.mountGit(mux)                  // B3: /schedules/*, /git/*, /webhooks/gitlab, scopes-from-git
 	s.mountDownload(mux)             // 2.6.0: Download files (question 278), a read of a repository
+	s.mountMoves(mux)                // 2.6.1: the marks of a definition that changes owner (HO-2)
 	s.mountRunners(mux)              // B4: /runners/*, /runs/{traceId}/log (ingest + stream)
 	execEng := s.mountExecution(mux) // B5: /jobs/*, /workflows/*, /runs, /history, /activity, /change-log
 	s.mountScripts(mux)              // B-Git: /scripts, /scripts/{name} (read-only catalog)

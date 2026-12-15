@@ -370,6 +370,14 @@ func (r *sshRunner) runTarget(ctx context.Context, t runnerproto.ManifestTarget,
 			return hostResult{host: t.Name, exitCode: -1, err: err, hostKeyUnverified: true, scanTarget: scan}
 		}
 		emit(t.Name, "cronomicon: connect: "+err.Error())
+		if r.cert != nil && isAuthError(err) {
+			if from := certSourceAddresses(r.cert.current().cert); from != "" {
+				emit(t.Name, "cronomicon: connect: refused; "+sourceAddressNote(from))
+			}
+			if certUsesEd25519(r.cert.current().cert) {
+				emit(t.Name, "cronomicon: connect: refused; "+fipsEd25519Note)
+			}
+		}
 		return hostResult{host: t.Name, exitCode: -1, err: err}
 	}
 	defer closeFn()

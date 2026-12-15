@@ -60,6 +60,57 @@ export function useAgencyRunners(ownerName: string | undefined, dep = 0): { runn
   return { runners: all.filter((r) => r.ownerAgency?.name === ownerName), loading: q.loading };
 }
 
+const STATUS_RANK: Record<string, number> = { online: 0, degraded: 1, draining: 2 };
+
+/**
+ * A runner as a picker offers it. A re-enrolled agent leaves its old rows,
+ * offline, under the same name (found on the dev stack, 2026-12-13: eleven
+ * runners named for one host, one of them live), so a name alone cannot tell
+ * which to tick. Live runners come first, then by last heartbeat; each says
+ * whether it is online and, when not, when it was last seen; and a name more
+ * than one runner holds carries the end of each one's id.
+ */
+export interface PickerRunner {
+  runner: Runner;
+  /** The name, with the end of the id when the name is shared. */
+  label: string;
+  /** Online, or the status and when it was last seen. */
+  state: string;
+}
+
+export function pickerRunners(runners: Runner[]): PickerRunner[] {
+  const count = new Map<string, number>();
+  for (const r of runners) count.set(r.name ?? "", (count.get(r.name ?? "") ?? 0) + 1);
+  const rank = (r: Runner) => STATUS_RANK[r.status ?? ""] ?? 3;
+  return [...runners]
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (b.lastHeartbeatAt ?? "").localeCompare(a.lastHeartbeatAt ?? "") ||
+        (a.name ?? "").localeCompare(b.name ?? ""),
+    )
+    .map((r) => {
+      const name = r.name ?? "";
+      const shared = (count.get(name) ?? 0) > 1 && !!r.id;
+      const status = r.status ?? "status unknown";
+      return {
+        runner: r,
+        label: shared ? `${name} (…${r.id!.slice(-6)})` : name,
+        state: r.status === "online" ? "online" : `${status} · last seen ${r.lastHeartbeatAt ? fmtDate(r.lastHeartbeatAt) : "never"}`,
+      };
+    });
+}
+
+/** The words beside a picker's runner. */
+function RunnerPickState({ p }: { p: PickerRunner }) {
+  return (
+    <span style={{ color: c.textSec, fontSize: c.fontXs }}>
+      {p.runner.kind === "server" ? "the local runner · " : ""}
+      {p.state}
+    </span>
+  );
+}
+
 const TEST_WORDS: Record<string, string> = {
   queued: "Waiting for the runner to ask for its work (an idle runner asks about once a minute).",
   delivered: "The runner has been told; waiting for it to fetch the key.",
@@ -249,7 +300,8 @@ export function AssignKeyRunnersDialog({
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const gone = current.filter((r) => r.gone);
   const restricting = !cred.runnerRestricted && picked.length > 0;
-  const losing = runners.filter((r) => r.id && !picked.includes(r.id)).map((r) => r.name);
+  const offered = pickerRunners(runners);
+  const losing = offered.filter((p) => p.runner.id && !picked.includes(p.runner.id)).map((p) => p.label);
 
   const save = async () => {
     if (restricting && !confirming) {
@@ -295,11 +347,16 @@ export function AssignKeyRunnersDialog({
         </div>
         {loading && <div style={{ color: c.textSec }}>Loading runners…</div>}
         {!loading && runners.length === 0 && <div style={{ color: c.textSec }}>{cred.ownerAgency ?? "This agency"} has no runner.</div>}
-        {runners.map((r) => (
-          <label key={r.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: c.fontSm }}>
-            <input type="checkbox" checked={!!r.id && picked.includes(r.id)} onChange={() => r.id && toggle(r.id)} aria-label={`Assign ${r.name}`} />
-            {r.name}
-            {r.kind === "server" && <span style={{ color: c.textSec }}>(the local runner)</span>}
+        {offered.map((p) => (
+          <label key={p.runner.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: c.fontSm }}>
+            <input
+              type="checkbox"
+              checked={!!p.runner.id && picked.includes(p.runner.id)}
+              onChange={() => p.runner.id && toggle(p.runner.id)}
+              aria-label={`Assign ${p.label}`}
+            />
+            {p.label}
+            <RunnerPickState p={p} />
           </label>
         ))}
         {gone.map((g) => (
@@ -608,18 +665,22 @@ export function NewKeyRunnersPicker({
       <label style={labelStyle()}>Runners that may be handed it</label>
       {loading && <div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading runners…</div>}
       {!loading && runners.length === 0 && <div style={{ color: c.textSec, fontSize: c.fontSm }}>{agencyName} has no runner yet.</div>}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-        {runners.map((r) => (
-          <label key={r.id} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: c.fontSm }}>
-            <input
-              type="checkbox"
-              checked={!!r.id && picked.includes(r.id)}
-              onChange={() => r.id && onChange(picked.includes(r.id) ? picked.filter((x) => x !== r.id) : [...picked, r.id])}
-              aria-label={`Hand it to ${r.name}`}
-            />
-            {r.name}
-          </label>
-        ))}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        {pickerRunners(runners).map((p) => {
+          const id = p.runner.id;
+          return (
+            <label key={id} style={{ display: "flex", gap: 6, alignItems: "center", fontSize: c.fontSm }}>
+              <input
+                type="checkbox"
+                checked={!!id && picked.includes(id)}
+                onChange={() => id && onChange(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])}
+                aria-label={`Hand it to ${p.label}`}
+              />
+              {p.label}
+              <RunnerPickState p={p} />
+            </label>
+          );
+        })}
       </div>
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
         A new key reaches only the runners picked here; with none picked, no runner is handed it until you assign one.

@@ -345,7 +345,8 @@ func (s *Server) handleListRepoProblems(w http.ResponseWriter, r *http.Request) 
 // handleRotateAgencyWebhookSecret rotates the webhook secret of an agency's
 // repository (GR-9, GR-20: one secret set per repository). The answer carries
 // the new secret, once: it is what the repository's hook is to send, at
-// /api/v1/webhooks/gitlab/{the repository's id}.
+// /api/v1/webhooks/gitlab/{the repository's id} (/webhooks/github/{id} for a
+// GitHub repository, 2.6.1).
 func (s *Server) handleRotateAgencyWebhookSecret(w http.ResponseWriter, r *http.Request) {
 	agencyID := r.PathValue("agencyId")
 	id, ok := s.requireRepoAgency(w, r, agencyID)

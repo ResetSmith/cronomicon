@@ -118,6 +118,66 @@ type ScheduleEntry struct {
 // scheduleNameRe constrains schedule entry names to a slug form.
 var scheduleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// ScheduleFileError is what refuses a schedule FILE for how it fires.
+//
+// A file with a cron is judged as 2.6.0 judged it: by its cron. A window that
+// does not read, or an interval beside the cron, is sync's warning
+// (resolveSchedules, AW-8: advisory; the schedule is stored and fires
+// unbounded), never a refusal of a file that synced before (the review of
+// HO1, finding 2). A file with no cron is an interval or a once schedule,
+// which no file could be before 2.6.1, and is held to the editor's whole rule
+// (ScheduleSpecError). So whatever the editor accepts a file accepts, and a
+// file accepts more than the editor only where 2.6.0 already did.
+func ScheduleFileError(cron, interval, startAt, endAt string) (field string, err error) {
+	if c := strings.TrimSpace(cron); c != "" {
+		if !cronutil.Valid(c) {
+			return "spec.cron", fmt.Errorf("invalid cron expression %q", c)
+		}
+		return "", nil
+	}
+	return ScheduleSpecError(cron, interval, startAt, endAt)
+}
+
+// ScheduleSpecError judges how a first-class schedule fires, as the schedule
+// editor does (api.scheduleInput.specOf, then cronutil.Spec.Validate): a cron
+// expression, or an interval with a start to anchor it, or a start alone for a
+// schedule that fires once. It returns the field at fault with the error. A
+// file and the editor are held to one rule (2.6.0 DS-8, completed by HO-16):
+// what the editor accepts as a schedule, a file accepts, and the reverse.
+//
+// The window is read as written here (a bound that does not parse is the
+// error), where resolveSchedules, at sync, drops a malformed window with a
+// warning and goes on: this is the check that decides whether the file is
+// read at all.
+func ScheduleSpecError(cron, interval, startAt, endAt string) (field string, err error) {
+	start, end, werr := NormalizeWindow(startAt, endAt)
+	if werr != nil {
+		field := "spec.startAt"
+		if strings.Contains(werr.Error(), "invalid endAt") {
+			field = "spec.endAt"
+		}
+		return field, werr
+	}
+	spec := cronutil.Spec{
+		Cron: strings.TrimSpace(cron), Interval: strings.TrimSpace(interval),
+		Window: cronutil.NewWindow(parseRFC3339Ptr(start), parseRFC3339Ptr(end)),
+	}
+	if serr := spec.Validate(); serr != nil {
+		switch spec.Mode() {
+		case cronutil.ModeCron:
+			if spec.Interval != "" {
+				return "spec.interval", serr
+			}
+			return "spec.cron", serr
+		case cronutil.ModeInterval:
+			return "spec.interval", serr
+		default:
+			return "spec.cron", fmt.Errorf("a Schedule must say how it fires: spec.cron, or spec.interval with spec.startAt, or spec.startAt alone for one that fires once (%w)", serr)
+		}
+	}
+	return "", nil
+}
+
 // ReactionEntry is one named entry in a Job/Workflow spec's `reactions:` list
 // (RX-13): "when the named upstream finishes with onOutcome, run me".
 //
@@ -153,8 +213,13 @@ type ReactionEntry struct {
 // EnabledOrDefault reports the entry's enabled flag, defaulting to true.
 func (r ReactionEntry) EnabledOrDefault() bool { return r.Enabled == nil || *r.Enabled }
 
-// OnSourceOrDefault defaults the watched definition's source to 'git', matching
-// the column default.
+// OnSourceOrDefault is the watched definition's source as a reaction states
+// it, or 'git' when it states none. Since 2.6.1 (HO4, question 287) an
+// omitted onSource no longer MEANS git: it means the agency's definition of
+// that name, whichever owns it (OnSourceStated is false, and the sync and the
+// API resolve it: a file of the agency's repository, else the definition
+// built in the app). 'git' remains the answer for the questions that cannot
+// tell the two apart, a reaction to its own name above all.
 func (r ReactionEntry) OnSourceOrDefault() string {
 	if r.OnSource == "" {
 		return "git"
@@ -162,12 +227,16 @@ func (r ReactionEntry) OnSourceOrDefault() string {
 	return r.OnSource
 }
 
+// OnSourceStated reports whether the reaction states its upstream's source.
+// A stated source is a statement that must hold (2.6.0, question 276).
+func (r ReactionEntry) OnSourceStated() bool { return r.OnSource != "" }
+
 // NormalizeReactions validates a definition's reaction list SHAPE — everything
 // checkable without a database, so `cronomicon validate` can catch it at MR time
 // rather than at sync. Cross-reference checks (does the upstream exist, does it
 // close a cycle) need the DB and live in sync.go.
 //
-// Returns the entries with defaults applied, plus any structural errors.
+// Returns the entries, names trimmed and an omitted onSource left omitted, plus any structural errors.
 func NormalizeReactions(in []ReactionEntry) ([]ReactionEntry, []ValidationError) {
 	var errs []ValidationError
 	out := make([]ReactionEntry, 0, len(in))
@@ -239,7 +308,8 @@ func NormalizeReactions(in []ReactionEntry) ([]ReactionEntry, []ValidationError)
 		}
 
 		e.Name = name
-		e.OnSource = e.OnSourceOrDefault()
+		// An omitted onSource stays omitted (2.6.1 HO4): what it means is the
+		// sync's to resolve, which knows what the agency holds.
 		out = append(out, e)
 	}
 	return out, errs
@@ -988,7 +1058,13 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 		}
 	}
 
-	// A10a — first-class Schedule validation: a name slug, exactly one valid cron.
+	// A10a — first-class Schedule validation: a name slug, and a spec the
+	// schedule editor would take. Until 2.6.1 this asked for spec.cron, so a
+	// schedule that fires by interval or once, which the editor has always
+	// made, had no file form (HO-16, question 297; found by the survey for
+	// 2.6.1). The rule is the composer's own, cronutil.Spec.Validate, which
+	// resolveSchedules already asked at sync, after this check had refused the
+	// file.
 	if kindVal == "Schedule" {
 		var sd ScheduleYAML
 		if err := yaml.Unmarshal(data, &sd); err == nil {
@@ -999,13 +1075,8 @@ func validateYAMLBytes(file string, data []byte) ([]ValidationError, error) {
 				errs = append(errs, ValidationError{File: file, Field: "metadata.name",
 					Message: fmt.Sprintf("invalid schedule name %q (want %s)", name, scheduleNameRe.String())})
 			}
-			cron := strings.TrimSpace(sd.Spec.Cron)
-			if cron == "" {
-				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
-					Message: "a Schedule must define spec.cron"})
-			} else if !cronutil.Valid(cron) {
-				errs = append(errs, ValidationError{File: file, Field: "spec.cron",
-					Message: fmt.Sprintf("invalid cron expression %q", cron)})
+			if field, serr := ScheduleFileError(sd.Spec.Cron, sd.Spec.Interval, sd.Spec.StartAt, sd.Spec.EndAt); serr != nil {
+				errs = append(errs, ValidationError{File: file, Field: field, Message: serr.Error()})
 			}
 		} else {
 			// A value of the wrong shape (retries: many). Sync refuses the
@@ -1178,11 +1249,15 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 	// been read (a job's reaction may name a workflow read after it).
 	//
 	//   - A reaction's upstream (spec.reactions[].onName), as sync checks it
-	//     (badReactions): a definition of this repository, of the kind named; one
-	//     that names none is an ERROR, and sync does not write the definition. One
-	//     whose onSource is `cronomicon` names a definition built in the app, which
-	//     a checkout cannot see, and is not checked. A definition that reacts to
-	//     itself is an error, as at sync.
+	//     (badReactions): one that says onSource: git names a definition of this
+	//     repository, of the kind named, and one that names none is an ERROR, as
+	//     sync does not write the definition. One that states no source (2.6.1
+	//     HO4, question 287) is the agency's definition of the name, whichever
+	//     owns it, so one the checkout does not hold is a WARNING (sync refuses it
+	//     only when the agency builds none in the app). One whose onSource is
+	//     `cronomicon` names a definition built in the app, which a checkout
+	//     cannot see, and is not checked. A definition that reacts to itself is an
+	//     error, as at sync.
 	//   - A workflow's step: its job (collectStepRefs) and its sub-workflow
 	//     (collectWorkflowRefs). Sync does not check these; the engine resolves
 	//     them when the workflow runs, and a step whose source is not given falls
@@ -1195,6 +1270,9 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 		file, field, kind, name string
 		step, sourceGiven       bool
 		sourceApp               bool // a step's jobSource: cronomicon (question 275)
+		// omitted: a reaction that states no onSource (2.6.1 HO4, question
+		// 287): the agency's definition of the name, whichever owns it.
+		omitted bool
 	}
 	var pending []pendingRef
 	pendReactions := func(file, ownerKind, ownerName string, rs []ReactionEntry) {
@@ -1205,10 +1283,12 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			}
 			field := "spec.reactions[" + e.Name + "].onName"
 			if e.OnKind == ownerKind && e.OnName == ownerName {
+				// A name is one definition per agency, so with no source stated
+				// it is this one too.
 				errs = append(errs, ValidationError{File: file, Field: field, Message: "a definition cannot react to itself"})
 				continue
 			}
-			pending = append(pending, pendingRef{file: file, field: field, kind: e.OnKind, name: e.OnName})
+			pending = append(pending, pendingRef{file: file, field: field, kind: e.OnKind, name: e.OnName, omitted: !e.OnSourceStated()})
 		}
 	}
 	pendSteps := func(file string, raw []any) {
@@ -1265,6 +1345,14 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 				continue
 			}
 			switch {
+			case !p.step && p.omitted:
+				// 2.6.1 HO4 (question 287): it states no source, so sync takes
+				// the agency's definition of the name built in the app when the
+				// repository holds none, and refuses the file only when there is
+				// none at all, which needs the database this check has not.
+				warnings = append(warnings, ValidationError{File: p.file, Field: p.field,
+					Message: fmt.Sprintf("reaction to %s %q: it is not a %s of this repository, so it watches the agency's %s of that "+
+						"name built in the app (managed in the app, not here), and the file is refused if there is none", p.kind, p.name, p.kind, p.kind)})
 			case !p.step:
 				unresolved(p.file, p.field, fmt.Sprintf("no such %s %q (source git)", p.kind, p.name))
 			case p.sourceGiven:
@@ -1278,13 +1366,19 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 		}
 	}
 
-	// resolveScheduleRefs validates each scheduleRef of an owner against the
-	// collected schedule set (dangling = hard error), marking each referenced.
+	// resolveScheduleRefs checks each scheduleRef of an owner against the
+	// collected schedule set, marking each referenced. One the checkout does
+	// not hold is a WARNING since 2.6.1 (HO-15, question 296): sync resolves it
+	// to the agency's schedule of that name built in the app, and refuses the
+	// file only when there is none, which needs the database this check does
+	// not have (a step's job is judged the same way, above).
 	resolveScheduleRefs := func(path string, refs []string) {
 		for _, ref := range refs {
 			referencedSchedules[ref] = true
 			if !scheduleNames[ref] {
-				unresolved(path, "spec.scheduleRefs", fmt.Sprintf("scheduleRef %q does not resolve to any schedules/*.yaml", ref))
+				warnings = append(warnings, ValidationError{File: path, Field: "spec.scheduleRefs", Message: fmt.Sprintf(
+					"scheduleRef %q is not a schedule of this repository: it is the agency's schedule of that name built in the app "+
+						"(managed in the app, not here), and the file is refused if there is none", ref)})
 			}
 		}
 	}

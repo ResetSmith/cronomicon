@@ -392,7 +392,7 @@ func TestSettingsEndpointsIntegration(t *testing.T) {
 	json.NewDecoder(r.Body).Decode(&gitlabCfg)
 	r.Body.Close()
 
-	gitlabCfg.BotName = "custom-bot-name"
+	gitlabCfg.WriteBranch = "main"
 	gitlabCfg.Pat = "new-pat-token"
 	b, _ := json.Marshal(gitlabCfg)
 	req, _ = http.NewRequest(http.MethodPut, repoRoute, bytes.NewReader(b))

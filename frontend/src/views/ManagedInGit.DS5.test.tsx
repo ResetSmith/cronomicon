@@ -127,10 +127,10 @@ describe("ManagedInGit — the one sentence", () => {
         "repository (Download files gives it with what it needs).",
     );
     cleanup();
-    // A schedule has no Download files.
+    // A schedule has Download files too since 2.6.1 (HO-7): its one file.
     render(<ManagedInGit kind="schedule" sourcePath="schedules/old.yaml" agencyId="global" />);
-    expect(note()).not.toMatch(/next sync|Download files/);
-    expect(note()).toMatch(/adds the file to its own repository\.$/);
+    expect(note()).not.toMatch(/next sync/);
+    expect(note()).toMatch(/adds the file to its own repository \(Download files gives it\)\.$/);
   });
 
   it("says, in an editor, that only a definition built in the app is edited there (or copied, for a clone)", () => {

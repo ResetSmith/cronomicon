@@ -222,12 +222,6 @@ func PutAgencyRepo(ctx context.Context, database *sql.DB, appCfg *config.Config,
 	if strings.TrimSpace(inp.WriteBranch) == "" {
 		inp.WriteBranch = "main"
 	}
-	if strings.TrimSpace(inp.BotName) == "" {
-		inp.BotName = "cronomicon-bot"
-	}
-	if strings.TrimSpace(inp.BotEmail) == "" {
-		inp.BotEmail = "cronomicon-bot@cronomicon.io"
-	}
 	if inp.TokenExpiryNotifyDays <= 0 {
 		inp.TokenExpiryNotifyDays = 7
 	}
@@ -241,6 +235,13 @@ func PutAgencyRepo(ctx context.Context, database *sql.DB, appCfg *config.Config,
 	}
 	if err := CheckRepoURL(ctx, database, repoID, inp.RepoUrl); err != nil {
 		return nil, false, err
+	}
+	// A first connection that names no kind takes the one its address names
+	// (2.6.1, question 298); an edit that names none keeps the stored one
+	// (UpdateGitlabConfig), so that a repository an administrator said is
+	// GitHub Enterprise's is not turned back into GitLab's.
+	if created && strings.TrimSpace(inp.Kind) == "" {
+		inp.Kind = RepoKindFromURL(inp.RepoUrl)
 	}
 	if created {
 		now := time.Now().UTC().Format(time.RFC3339)

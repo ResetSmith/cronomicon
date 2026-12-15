@@ -87,6 +87,9 @@ func (s *Service) AuditDenied(r *http.Request, actor, reason, target, details st
 	if r != nil {
 		ctx = r.Context()
 	}
+	if quietDenials(ctx) {
+		return
+	}
 	s.auditAuth(ctx, r, auditlog.AuthEventParams{
 		Kind:    auditlog.AuthDenied,
 		Outcome: auditlog.OutcomeFailure,
@@ -95,4 +98,21 @@ func (s *Service) AuditDenied(r *http.Request, actor, reason, target, details st
 		Target:  target,
 		Details: details,
 	})
+}
+
+// quietDenialsKey marks a request that ASKS a gate whether the caller may do
+// something, for a screen to offer or disable it, rather than one that tries
+// it: its refusal is an answer, not a denied attempt, and is not written to
+// the audit stream (2.6.1 HO5: the read of a definition's move asks the
+// mark's own gate).
+type quietDenialsKey struct{}
+
+// WithQuietDenials marks ctx so that AuditDenied writes nothing for it.
+func WithQuietDenials(ctx context.Context) context.Context {
+	return context.WithValue(ctx, quietDenialsKey{}, true)
+}
+
+func quietDenials(ctx context.Context) bool {
+	v, _ := ctx.Value(quietDenialsKey{}).(bool)
+	return v
 }

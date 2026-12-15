@@ -103,13 +103,23 @@ func parseWindowDays(v string) int {
 func (s *Server) runAnalytics(w http.ResponseWriter, r *http.Request) {
 	job := strings.TrimSpace(r.URL.Query().Get("job"))
 	source := strings.TrimSpace(r.URL.Query().Get("source"))
+	jobUID := strings.TrimSpace(r.URL.Query().Get("jobUid"))
 	days := parseWindowDays(r.URL.Query().Get("window"))
 	loc := s.appLocation()
 	from := time.Now().UTC().AddDate(0, 0, -days)
 
 	where := " WHERE created_at >= ? AND kind = 'job'"
 	args := []any{from.Format(time.RFC3339)}
-	if job != "" {
+	switch {
+	case jobUID != "":
+		// 2.6.1 HO-1: by the job's identity. A run keeps its job's name and
+		// source as they were when it was made; a job handed over to its
+		// repository (or returned) changes source and stays itself, and its
+		// history is all of its runs. job/source stay for a caller that has no
+		// identity to give.
+		where += " AND job_uid = ?"
+		args = append(args, jobUID)
+	case job != "":
 		where += " AND job_name = ?"
 		args = append(args, job)
 		if source != "" {

@@ -506,6 +506,10 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 		layoutJSON = string(in.Layout)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	if composeDryRun(r.Context()) {
+		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
+		return
+	}
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -575,6 +579,10 @@ func (s *Server) writeComposedWorkflow(w http.ResponseWriter, r *http.Request, i
 
 	if _, err := tx.ExecContext(r.Context(),
 		`DELETE FROM definition_schedules WHERE owner_kind='workflow' AND owner_uid=?`, uid); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if err := clearReturnCheck(r.Context(), tx, "workflow", uid); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}

@@ -901,6 +901,10 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		continueOnErr = 1
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	if composeDryRun(r.Context()) {
+		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
+		return
+	}
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -1007,6 +1011,10 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 	// Replace the cronomicon-source schedule bindings (source-scoped, like sync's git path).
 	if _, err := tx.ExecContext(r.Context(),
 		`DELETE FROM definition_schedules WHERE owner_kind='job' AND owner_uid=?`, uid); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if err := clearReturnCheck(r.Context(), tx, "job", uid); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}

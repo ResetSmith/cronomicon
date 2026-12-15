@@ -13,7 +13,236 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.6.1] - 2026-12-13
+
+A definition changes owner and stays itself. A job, a workflow or a schedule
+built in the app can be **handed over** to its agency's repository, and one
+managed in Git **kept in the app** when its file is removed, without losing
+its identity: its runs, tags, notes, bindings, pause state and reactions stay
+with it. Until now the only move was to delete and recreate. GitHub
+repositories sync on a push. And three kinds of file a 2.6.0 sync refused
+are accepted.
+
+### Upgrading from 2.5.8
+
+**2.5.9 and 2.6.0 were not released on their own: 2.6.1 carries them.** The
+last release before this one is 2.5.8, and the 2.6.0 and 2.5.9 sections
+below are part of this release. Read the Upgrading part of all three; in
+short:
+
+- **Back up first.** Migrations **1870** to **1990** (schema v1990), and
+  going back is lossy at every step. The runner protocol stays **15**: a
+  2.5.8 agent serves a 2.6.1 server.
+- **Run `cronomicon preflight` with the 2.6.1 image first, and keep its
+  output.** It reports the 2.5.9, 2.6.0 and 2.6.1 sections in one pass, and
+  for the built-in role `approver` it is the only record of what the
+  upgrade did.
+- **2.6.1 does not start while an agency holds a name twice**, once built in
+  the app and once in a file of its repository (2.6.0). `preflight` exits 4
+  and lists each such name; the server refuses at start and leaves a 2.5.8
+  database as it was. Resolve each pair on 2.5.8 (where the 2.6.0 section
+  and the refusal say "on 2.5.9", read the release you run now), then
+  upgrade.
+- **Freezes are the permission Manage freezes**, given to `admin` only;
+  other roles' grants lose setting freezes, and a script that writes roles
+  must send `manageFreezes`. A queued run a freeze stops is ended as
+  skipped (2.5.9).
+- **Bastions are removed**: a host reached through one is dialled directly;
+  put a runner inside its network first (2.6.0).
+- **Cronomicon never writes to a repository**: Publish and "Give to an
+  agency…" are removed, a read-only token is enough, and the role
+  `approver` is settled (2.6.0).
+- **Workflows built in the app have their steps pinned** at the first start,
+  and **`cronomicon validate`** is stricter (2.6.0).
+- **An omitted `onSource` changes meaning**, and **GitHub repositories'
+  webhooks move route** (below).
+
+### Upgrading
+
+**Run `cronomicon preflight` with the new image first.** Its 2.6.1 section
+has two parts. The first lists the files a 2.6.0 sync refused that 2.6.1
+accepts, read from what each repository's last sync stored (so it can list a
+file that stays refused for something else): a job's or workflow's
+`scheduleRefs` naming a schedule its agency built in the app; a schedule file
+with no cron that states an interval, or a start alone; and a reaction that
+states no `onSource` and names a definition only the app holds. **Each such
+file starts to sync at the first sync after the upgrade**: its definition
+appears and its schedules begin to fire. Where every refusal of a kind of
+file in a repository is accepted, that repository's pruning of the kind comes
+back on, and a definition whose file was removed while it was off is deleted
+at that sync. The second part names the repositories on github.com, whose
+webhook moves route (below). The first start logs both once. Migrations
+**1920** to **1990** (schema v1990). The runner protocol stays **15**.
+
+**An omitted `onSource` changes meaning.** A reaction that states no
+`onSource` now names the agency's definition of that name, whichever owns
+it. Until 2.6.1 it meant `git`. A stated `onSource` is still a statement
+that must hold. `cronomicon validate` warns where it failed.
+
+**Repositories on github.com are recorded as GitHub's.** Each repository now
+records whose it is, GitLab's or GitHub's, filled at the upgrade from its
+address (github.com is GitHub's, any other host GitLab's; change it under
+Settings → Repositories, **Host**). A GitHub repository's deliveries are
+taken only at `POST /api/v1/webhooks/github/{repoId}`, signed with its
+webhook secret: a hook or relay that posted `X-Gitlab-Token` to
+`/webhooks/gitlab/{repoId}` for one is refused afterwards (401), and the
+repository syncs on its timetable until the hook is moved. GitHub's own
+hooks were never taken before.
+
+**Going back to 2.6.0** is lossy: the marks, the record of what a return left
+to check, each repository's kind and when each reaction began watching are
+dropped, a definition already moved stays where it went, and the bot name and
+email come back as their defaults.
+
+### Added
+
+- **The handover.** On the panel of a job, workflow or schedule built in the
+  app, **Hand over to its repository…** (Create jobs & workflows on its
+  agency, as deleting it). The dialog lists what it uses that is built in the
+  app, each ticked and marked on its own; the files of the repository that
+  state its source as the app's (they change in the same commit); and callers
+  that name `?source=cronomicon`. Then **Download files**, commit the files to
+  the agency's repository and sync: the sync that finds a marked definition's
+  file takes it over, on the same row. The app's last state is kept as a final
+  revision, readable and not restorable while it is managed in Git. A file
+  that differs from the app's last state still takes it over, and the
+  repository's problems and the change log name each `spec.` key it changed.
+  A mark lasts until it is taken up or withdrawn; one waiting 14 days is the
+  notice `handover_waiting`. The panel and the editor of a marked definition
+  say to download again after any edit.
+- **The return.** On the panel of a definition managed in Git, **Keep in the
+  app when its file is removed…**, then remove the file: the sync that finds
+  it gone keeps the definition, built in the app, instead of deleting it. The
+  mark is judged when it is set by the editor's own checks, and refused, with
+  what the file must stop saying, for a definition the app cannot hold. A file
+  changed after its mark is still kept, with a warning, and listed as having
+  **something to check** (the notice `returned_to_check`, and a note on its
+  panel and in its editor) until it is saved in its editor. This is how a
+  handover is undone: a revert of the commit removes the file without a mark,
+  and the sync deletes the definition.
+- **Reactions and references follow a move**, in both directions: a reaction
+  matches its upstream by identity, workflow steps, schedules and bindings
+  stay attached, and a run under way when a definition moves still fires what
+  watches it.
+- **Download files for a definition built in the app, and for a schedule.**
+  Cronomicon writes it as the file a repository would hold, and the README
+  marks each such file. The handover dialog's download (`?handover=1`) holds
+  only the definitions marked to go, and names in its README what stays in the
+  app and any script the repository lacks.
+- **Files can say more.** A job's or workflow's `scheduleRefs` may name a
+  schedule its agency built in the app (with a warning that the repository
+  refers to something it does not hold), and a schedule file may state an
+  `interval`, or a start alone, as the editor can.
+- **GitHub webhooks.** `POST /api/v1/webhooks/github/{repoId}` verifies
+  `X-Hub-Signature-256` (HMAC-SHA256 of the raw body) with the repository's
+  webhook secret, or the previous one inside a rotation's overlap; `ping` is
+  200 and `push` starts a sync when the Push event is on. Before the body is
+  read, a declared body over 25 MiB is 413, a missing or malformed signature
+  401, and a body that takes more than 30 seconds 408. Rotating a GitHub
+  repository's secret never touches GitHub: the new secret is shown once, to
+  be typed into the hook's form.
+- **The repository's kind** (`kind`, `gitlab` or `github`), chosen as
+  **Host** on the repository's form and pre-filled from its address. It
+  decides the webhook route and address shown, whether a rotation updates a
+  hook at GitLab, and the shape of a link to one of its files.
+- **A repository with no webhook secret says so.** A repository is connected
+  without one, and every delivery is refused until **Rotate secret** makes
+  one; its card says so (`webhookSecretSet` on the API). For a GitLab
+  repository whose token may only read (enough to sync), a rotation that
+  cannot update the hook offers **Rotate, and set it in GitLab by hand**.
+- `GET`/`PUT`/`DELETE /api/v1/moves/{kind}/{uid}`: a definition's move, its
+  mark, and what the screens need to show it.
+
+### Changed
+
+- **A repository address that redirects** is named: the connection's Test
+  and every sync say that Cronomicon does not follow a redirect and where it
+  pointed (for GitLab, end the address with `.git`), instead of
+  "status code: 301". A redirect to another host is not offered as the
+  address.
+
+### Removed
+
+- **Bot Name and Bot Email** (`botName`, `botEmail`), who a publish committed
+  as. Nothing has committed since 2.6.0; a write that still sends them has
+  the keys ignored.
+
+### Fixed
+
+- **A new reaction no longer fires for runs that finished before it.** A
+  reaction fires on the next matching completion, as the manuals say, but
+  the reactor re-reads every completion of the last 15 minutes on each pass,
+  and a reaction made or changed within that time fired once for each match
+  it found there. A reaction made just after four runs of its upstream
+  started its job four times. Each reaction now records when it began
+  watching (migration 1990) and fires on nothing that finished before. A
+  save or a sync that leaves what it watches as it was (the upstream, the
+  outcome, whether a workflow's steps count) keeps that moment; one that
+  changes it starts again. Reactions that exist at the upgrade are as they
+  were.
+- **A key's runner pickers tell runners apart.** *Assign runners…* and the
+  new key form listed runners by name only, offline ones included, so an
+  agent enrolled again (which leaves its old row under the same name) showed
+  as several identical rows, one of them live. Each runner now says whether
+  it is online and, when not, when it was last seen; live runners come
+  first; and a name more than one runner holds carries the end of each one's
+  id.
+- **Test signing's advice on a CA of the wrong type names every one it
+  accepts.** A store CA Cronomicon does not sign with (RSA below 3072 bits,
+  for one) was told to use ed25519, `ec` with `key_bits` 256, or RSA 3072 or
+  more, leaving out the P-384 and P-521 CAs that are accepted too. It now
+  says `key_bits` 256, 384 or 521.
+- **A store certificate whose start is still to come is discarded.** A
+  Vault / OpenBao issuer stamps a certificate's start from its own clock,
+  less its role's `not_before_duration`. A store a few seconds ahead of
+  Cronomicon with that duration shortened (to 0, say) issued certificates
+  that passed Test signing but were not yet valid on a host on the right
+  time, so the login was refused. Cronomicon now refuses a start more than a
+  second ahead of its own clock, and Test signing says *the certificate
+  starts in the future*, naming the clocks and `not_before_duration`.
+- **A store whose clock is behind is told so.** A certificate that starts
+  more than 5 minutes back was put down to the role's `not_before_duration`
+  alone; a store whose clock is behind Cronomicon's gives the same start.
+  Test signing now names both causes (found with OpenBao 6 minutes behind on
+  a RHEL 8 host).
+- **A run that a store's clock stops says so.** A certificate a Vault /
+  OpenBao issuer signs from a clock out of step with Cronomicon's (ending
+  later than asked, starting in the future, or starting more than 5 minutes
+  back) failed the run with "the issuer returned a certificate wider than
+  was asked", which reads as the role's policy, and the notice
+  `agency_ssh_issuer_failing` said the same. Both now give Test signing's
+  words, naming the store's clock and the fix, followed by the certificate's
+  own (found by real runs through OpenBao and HashiCorp Vault with the
+  store's clock moved on a RHEL 8 host).
+- **A certificate refused for its source address is named in the run's
+  log.** A host that sees the runner from another address than the
+  runner's source addresses (through NAT or a proxy) refuses its
+  certificate, and the runner hears only "unable to authenticate". A
+  certificate run's log now names the addresses the certificate is held
+  to, at the start and beside each refused login, and points at the host's
+  `sshd` log, which names the address it saw (found behind NAT on a RHEL 8
+  host).
+- **A refused ed25519 certificate names FIPS mode.** A host in FIPS mode
+  refuses every ed25519 certificate (its key or its CA), and the runner
+  heard only "unable to authenticate"; Cronomicon reads a host's FIPS mode
+  only in a setup run, so a host its agency prepares itself showed *Does not
+  trust the CA yet*. A refused login of an ed25519 certificate now says so,
+  in the run's log and in a certificate test's detail (shown beside the
+  readiness state), and points at the agency's CA: ECDSA or RSA for such
+  hosts (found on a RHEL 9.9 machine in FIPS mode).
+
+### Security
+
+- **Vite 7.3.8** (CVE-2026-140097, GHSA-p4f5-76q4-ffq7, critical). The flaw
+  is in Vite's dev server when it is opened to the network (`--host` or
+  `server.host`). Cronomicon's dev server is not opened, and the published
+  images only run `vite build`, so no released image was affected.
+
+---
+
 ## [2.6.0] - 2026-12-12
+
+*Not released on its own: shipped in 2.6.1.*
 
 One owner per definition. A job, a workflow or a schedule is **managed in
 Git** (a file of its agency's repository, read-only in the app) or **built in
@@ -249,6 +478,8 @@ service accounts moved to `operator` stay there).
 - Dependencies: `github.com/klauspost/compress` 1.20.2 (govulncheck).
 
 ## [2.5.9] - 2026-12-10
+
+*Not released on its own: shipped in 2.6.1.*
 
 ### Upgrading
 

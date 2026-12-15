@@ -215,7 +215,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download the files of a Git-owned job
+         * Download the files of a job
          * @description v2.6.0 (question 278). A zip of the job's files WITH what it needs,
          *     laid out as its repository holds them, and a `README.txt` beside
          *     them: the job's file, its script (a script document's body file or project
@@ -243,10 +243,33 @@ export interface paths {
          *     backslash, a `.git` directory). One file is read where one is meant:
          *     only a script's project directory is copied whole.
          *
-         *     422 `not_in_git` for a job built in the app (it has no files), 409
-         *     `unsynced` when its repository has no synced commit, 422 `unreadable`
-         *     when a file is not in that commit or is a directory where a file is
-         *     meant, 422 `too_large` over 64 MiB (judged before anything is read).
+         *     **A job built in the app (v2.6.1).** It has files too: Cronomicon
+         *     writes it as the file a repository would hold (`jobs/<name>.yaml`:
+         *     by reference, `script_ref` and `scheduleRefs`, stating no source and
+         *     carrying no identity), beside its script from its agency's
+         *     repository, the files of the Git schedules it names and a rendering
+         *     of each schedule built in the app. The README marks each file
+         *     written by Cronomicon: it is in no repository. Until 2.6.1 this
+         *     answered 422 `not_in_git`. A rendered file never takes the path of
+         *     a file its agency's repository holds (`jobs/<name>-2.yaml`); its
+         *     name in Cronomicon is its `metadata.name`.
+         *
+         *     **The handover's download (v2.6.1, `handover=1`).** The files a
+         *     handover commits, and only those: the definition (built in the app
+         *     and marked to be handed over, `PUT /moves/{kind}/{uid}`) and each
+         *     definition built in the app it uses that is marked as well, each
+         *     written by Cronomicon. Nothing of the repository's is in it (its
+         *     scripts, and the definitions it uses that are managed in Git, are
+         *     there already), and a definition it uses that is not marked stays
+         *     built in the app: it is left out and named in the README. 409
+         *     `not_marked` when the definition is not marked to be handed over;
+         *     422 `not_built_in_app` when it is managed in Git. The workflow and
+         *     schedule downloads take the parameter too.
+         *
+         *     409 `unsynced` when the repository the files are read from has no
+         *     synced commit, 422 `unreadable` when a file is not in that commit or
+         *     is a directory where a file is meant, 422 `too_large` over 64 MiB
+         *     (judged before anything is read).
          */
         get: operations["downloadJobFiles"];
         put?: never;
@@ -928,6 +951,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moves/{kind}/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A definition's mark, and what a move of it means
+         * @description v2.6.1 (HO-2, HO-5, HO-8, HO-9). A definition changes owner and stays
+         *     itself: a job, a workflow or a schedule built in the app is HANDED
+         *     OVER to its agency's repository when a composer marks it (`PUT`) and
+         *     a sync of that repository finds its file (Download files gives it).
+         *     The sync takes the row over: its identity, runs, tags, notes,
+         *     bindings and pause are kept, and from that sync the file is the truth.
+         *     One managed in Git is KEPT IN THE APP (the return) when a composer
+         *     marks it and a sync finds its file removed: where the sync would
+         *     delete it, it keeps it, built in the app, with the same identity.
+         *     The mark is spent then; it lasts until it is taken up or withdrawn.
+         *
+         *     This read answers the dialog's questions: the mark, if any; whether a
+         *     handover is allowed and why not (`handover.refusal`); what the
+         *     definition uses that is built in the app (`uses`: each is marked and
+         *     taken over on its own); what in the agency's repository states its
+         *     source as the app's (`statedBy`: a reaction's `onSource: cronomicon`,
+         *     a step's `jobSource: cronomicon`), which a handover makes false and
+         *     which change in the commit that adds the file; and the callers it
+         *     cannot see (`callers`). `handover` is null for a definition managed in
+         *     Git, and `return` null for one built in the app: for one managed in
+         *     Git, `return` says whether it may be marked to be kept in the app and
+         *     why not, as the app's editor would answer a save of it as its file
+         *     says it (asked of a caller who composes on its agency). Read by whoever
+         *     reads the definition; 404 otherwise, as its detail is.
+         */
+        get: operations["getDefinitionMove"];
+        /**
+         * Mark a definition to be handed over to its repository, or kept in the app
+         * @description v2.6.1 (HO-2, HO-9). Sets the mark; answers the definition's move as
+         *     `GET` does. `direction: handover` marks a definition built in the app
+         *     to be handed over to its agency's repository; `direction: return`
+         *     marks one managed in Git to be kept in the app when its file is
+         *     removed. Marking a marked definition again changes nothing and
+         *     records nothing, unless a return's is judged on another state of its
+         *     file than before. Gated as the definition's delete is (question 291:
+         *     compose on its agency, the job's scope, a workflow's steps' scopes).
+         *     Recorded in the change log and Activity under the definition's
+         *     agency.
+         *
+         *     A handover: 409 `managed_in_git` for a definition managed in Git; 409
+         *     `in_recycle_bin` for one in the recycle bin (restore it first); 422
+         *     `no_repository` when its agency has no repository to hand it to (the
+         *     built-in agency has none).
+         *
+         *     A return (question 295): the app's editor is asked whether it would
+         *     accept the definition as its file says it, saved unchanged, and
+         *     nothing is written; 422 `cannot_keep_in_app` with the editor's reason
+         *     when it would not (a job that holds its own body with no script, a
+         *     value the editor refuses), and 403 when the editor's own permission
+         *     question refuses the caller. What was judged is kept with the mark: a
+         *     file changed after it is kept in the app all the same, and the sync
+         *     says, in the repository's problems and the change log, that the
+         *     editor was not asked about what it says now. 409 `built_in_app` for a
+         *     definition built in the app; 422 `no_repository` for one of the
+         *     built-in agency.
+         *
+         *     422 `validation_failed` for another direction.
+         */
+        put: operations["markDefinitionMove"];
+        post?: never;
+        /**
+         * Withdraw a definition's mark
+         * @description v2.6.1 (HO-2, HO-9). The definition stays as it is: built in the app
+         *     after a handover's mark is withdrawn, managed in Git (and deleted
+         *     when its file goes) after a return's. Gated as `PUT`; recorded. 404
+         *     `not_marked` when it carries no mark.
+         */
+        delete: operations["withdrawDefinitionMove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/schedule-defs/{name}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the file of a schedule
+         * @description v2.6.1 (HO-7). A zip of the schedule's file and a `README.txt`: the
+         *     repository's file at its synced commit for a schedule managed in
+         *     Git, and the file a repository would hold, written by Cronomicon,
+         *     for one built in the app (`schedules/<name>.yaml`). A schedule is a
+         *     definition like a job or a workflow and is handed to another agency,
+         *     or to its own repository, the same way; `GET /jobs/{jobId}/download`
+         *     describes the README and what a download does not do (nothing is
+         *     written, stamped or recorded).
+         *
+         *     **A read.** The schedule is the one `GET /schedule-defs/{name}`
+         *     means (`source`, default git, and `agencyId` when more than one
+         *     agency the caller reads holds the name), and is downloaded by
+         *     whoever reads that detail; one the caller may not read answers 404.
+         *
+         *     409 `unsynced` when its repository has no synced commit, 422
+         *     `unreadable` when its file is not in that commit.
+         */
+        get: operations["downloadScheduleFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/schedule-defs/{name}": {
         parameters: {
             query?: never;
@@ -1107,7 +1251,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download the files of a Git-owned workflow
+         * Download the files of a workflow
          * @description v2.6.0 (question 278). A zip of the workflow's files WITH what it needs,
          *     laid out as its repository holds them, and a `README.txt` beside
          *     them: the workflow's file, its schedules, and every job and sub-workflow
@@ -1135,10 +1279,23 @@ export interface paths {
          *     backslash, a `.git` directory). One file is read where one is meant:
          *     only a script's project directory is copied whole. A job a step runs on a scope the caller does not read is left out and named too.
          *
-         *     422 `not_in_git` for a workflow built in the app (it has no files), 409
-         *     `unsynced` when its repository has no synced commit, 422 `unreadable`
-         *     when a file is not in that commit or is a directory where a file is
-         *     meant, 422 `too_large` over 64 MiB (judged before anything is read).
+         *     **Whoever owns what (v2.6.1).** Each job, sub-workflow and schedule
+         *     is found by its name in the workflow's agency, and comes as the
+         *     repository's file when it is managed in Git and as a file written by
+         *     Cronomicon when it was built in the app (as `GET /jobs/{jobId}/download`
+         *     describes): a workflow built in the app is itself rendered, its steps
+         *     written by name with no identity and no `jobSource`. Until 2.6.1 a
+         *     workflow built in the app answered 422 `not_in_git`, and a job built
+         *     in the app that a Git workflow's step runs was only named in the
+         *     README. 422 `no_file_form` when the workflow was built in the app and
+         *     cannot be written as a file (a step pinned to a job that is gone, or
+         *     to another agency's); one that a step reaches and that has no file
+         *     form is left out and named in the README.
+         *
+         *     409 `unsynced` when the repository the files are read from has no
+         *     synced commit, 422 `unreadable` when a file is not in that commit or
+         *     is a directory where a file is meant, 422 `too_large` over 64 MiB
+         *     (judged before anything is read).
          */
         get: operations["downloadWorkflowFiles"];
         put?: never;
@@ -5406,8 +5563,8 @@ export interface paths {
          *     and an edit that names another URL, token or branch, is tested first
          *     (as `POST …/git-repo/test` tests): 422 `connection_failed` when the
          *     remote does not answer, and nothing is stored. An edit that changes
-         *     neither (the bot's name, the webhook, the expiry warning) is not
-         *     tested again.
+         *     neither (the kind, the webhook, the expiry warning) is not tested
+         *     again.
          *
          *     **A token that can read is enough (v2.6.0).** Cronomicon reads an
          *     agency's repository and never pushes to one. From v2.4.0 to v2.5.9 a
@@ -5415,11 +5572,11 @@ export interface paths {
          *     because a publish and an assignment pushed; both are removed.
          *
          *     Omit `pat` to keep the stored token; the masked value a read returns is
-         *     taken the same way when it is sent back. `writeBranch`, `botName`,
-         *     `botEmail` and `tokenExpiryNotifyDays` take their defaults when left
-         *     out of a first write. (`botName` and `botEmail` were who a publish
-         *     committed as; since v2.6.0 nothing commits, and they are stored and
-         *     read by nothing.) The connection is applied when it is saved: the
+         *     taken the same way when it is sent back. `writeBranch` and
+         *     `tokenExpiryNotifyDays` take their defaults when left out of a first
+         *     write, and `kind` the one the address names. (`botName` and `botEmail`,
+         *     who a publish committed as, were removed in v2.6.1; a write that
+         *     sends them has the keys ignored.) The connection is applied when it is saved: the
          *     repository's sync service is started (or rebuilt) from it and syncs at
          *     once.
          *
@@ -5503,7 +5660,8 @@ export interface paths {
         /**
          * Rotate an agency's repository's webhook secret (v2.4.0)
          * @description Each repository has its own webhook route,
-         *     `/webhooks/gitlab/{repoId}`, and its own secret (GR-20). This rotates
+         *     `/webhooks/gitlab/{repoId}` (`/webhooks/github/{repoId}` for one
+         *     whose `kind` is `github`, v2.6.1), and its own secret (GR-20). This rotates
          *     the secret of the agency's repository, exactly as
          *     `POST /settings/gitlab/webhook-secret/rotate` rotates Global's: the
          *     answer carries the new secret, once; the previous one goes on being
@@ -5515,7 +5673,9 @@ export interface paths {
          *     an agency's repository that host is held to GR-10 (422
          *     `repo_url_not_allowed`), and it is GitLab's hooks API that is called.
          *     With `updateGitlab: false` only the stored secret changes, and the hook
-         *     is set by hand from the answer.
+         *     is set by hand from the answer. A GitHub repository's hook is never
+         *     updated from here, whatever `updateGitlab` says (`gitlabUpdated` is
+         *     false): the secret is typed into GitHub's form.
          */
         post: operations["rotateAgencyGitRepoWebhookSecret"];
         delete?: never;
@@ -7085,7 +7245,8 @@ export interface paths {
          *
          *     A repository that does not exist answers 401, exactly as a wrong token
          *     does: the route is unauthenticated, and would otherwise tell a caller
-         *     which ids exist. The environment's webhook secret
+         *     which ids exist. So does a repository whose `kind` is `github` (v2.6.1):
+         *     its deliveries come to `/webhooks/github/{repoId}`. The environment's webhook secret
          *     (`CRONOMICON_GITLAB_WEBHOOK_SECRET`) is the installation's own
          *     repository's and opens no other.
          */
@@ -7096,10 +7257,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/github/{repoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * GitHub webhook receiver of one repository (v2.6.1)
+         * @description A GitHub repository's deliveries (question 292). Verified by
+         *     `X-Hub-Signature-256`: `sha256=` and the hex HMAC-SHA256 of the raw
+         *     body under the repository's webhook secret (and the previous one,
+         *     during a rotation's overlap), the secret `POST
+         *     /agencies/{agencyId}/git-repo/webhook-secret/rotate` answers once, typed
+         *     into GitHub's form. The body is read under 25 MiB (GitHub's payload
+         *     cap) and not parsed, so a hook of either content type verifies; the
+         *     sync fetches the repository's configured branch whatever a delivery
+         *     says.
+         *
+         *     A wrong or absent signature, a repository that does not exist and a
+         *     repository whose `kind` is not `github` all answer 401, alike: the
+         *     route is unauthenticated. Then the repository's Webhook Enabled
+         *     setting (403 when off). `ping` (sent when a hook is made) answers
+         *     200; `push` starts a sync when the Push event is on (202 either way);
+         *     any other event is 202 and nothing is done. The answer is given
+         *     before the sync runs.
+         *
+         *     Before the body is read: a declared `Content-Length` over 25 MiB is
+         *     413, and a signature header that is absent or not of GitHub's shape
+         *     (`sha256=` and 64 hex digits) is the same 401, with nothing read. The
+         *     body must arrive within 30 seconds of the headers, or the answer is
+         *     408.
+         */
+        post: operations["receiveGitHubWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description v2.6.1 (HO-2, HO-9) — a definition's mark, and what a move of it means. */
+        DefinitionMove: {
+            /** @enum {string} */
+            kind: "job" | "workflow" | "schedule";
+            uid: string;
+            name: string;
+            /** @enum {string} */
+            source: "git" | "cronomicon";
+            agencyId: string;
+            mark: null | {
+                /** @enum {string} */
+                direction: "handover" | "return";
+                markedBy: string;
+                /** Format: date-time */
+                markedAt: string;
+            };
+            /** @description The caller may set and withdraw this definition's mark (its delete gate), asked without auditing a refusal. */
+            canMark: boolean;
+            /**
+             * @description For a definition a sync kept in the app (a return) with something
+             *     the app's editor was not asked about: what to check. Empty
+             *     otherwise, and once it is saved in its editor.
+             */
+            toCheck: string[];
+            /** @description Null for a definition managed in Git. */
+            handover: null | {
+                allowed: boolean;
+                refusal?: {
+                    /** @enum {string} */
+                    code: "managed_in_git" | "in_recycle_bin" | "no_repository";
+                    message: string;
+                };
+                /** @description The definitions built in the app this one uses (HO-8). */
+                uses: components["schemas"]["DefinitionMoveRef"][];
+                /** @description What in the agency's repository states this definition's source as the app's (HO-5). */
+                statedBy: components["schemas"]["DefinitionMoveRef"][];
+                /** @description The callers Cronomicon cannot see */
+                callers: string;
+            };
+            /** @description Null for a definition built in the app. */
+            return: null | {
+                allowed: boolean;
+                refusal?: {
+                    /** @enum {string} */
+                    code: "built_in_app" | "no_repository" | "cannot_keep_in_app" | "forbidden";
+                    message: string;
+                };
+                /**
+                 * @description What in the agency's repository states this definition's
+                 *     source as the repository's (a reaction's `onSource: git`,
+                 *     a step's `jobSource: git`), which a return makes false.
+                 */
+                statedBy: components["schemas"]["DefinitionMoveRef"][];
+                /** @description The callers Cronomicon cannot see */
+                callers: string;
+            };
+        };
+        DefinitionMoveRef: {
+            /** @enum {string} */
+            kind: "job" | "workflow" | "schedule";
+            name: string;
+            uid?: string;
+            /** @description What in it states the source (statedBy only). */
+            what?: string;
+            /** @description For `uses`: it is marked to be handed over already. */
+            marked?: boolean;
+        };
         /** @description v2.5.9 (FO-4) — start this run now through the freezes in force, with why. */
         FreezeOverrideRequest: {
             reason: string;
@@ -8417,12 +8687,15 @@ export interface components {
             onKind: "job" | "workflow";
             onName: string;
             /**
-             * @description The watched definition's source. Settable rather than assumed, so a
-             *     reaction can cross the Git/in-app boundary in either direction.
-             * @default git
+             * @description The watched definition's source, as a statement that must hold
+             *     (2.6.0, question 276). Omitted (v2.6.1, HO4, question 287), it is
+             *     the owner's agency's definition of that name, whichever owns it:
+             *     its repository's, else the one built in the app. The source it
+             *     resolved to is what is stored and served; until 2.6.1 an omitted
+             *     source meant `git`.
              * @enum {string}
              */
-            onSource: "git" | "cronomicon";
+            onSource?: "git" | "cronomicon";
             onOutcome: components["schemas"]["ReactionOutcome"];
             /**
              * @description Defer the resulting run by this many seconds after the upstream finishes.
@@ -9880,6 +10153,21 @@ export interface components {
              *       detail names the jobs (the first ten, and how many more). Subject:
              *       the agency's id. Filed under that agency. It clears when the
              *       agency has none.
+             *     - `handover_waiting` — v2.6.1: an agency's definitions built in the
+             *       app that were marked to be handed over to its repository 14 days
+             *       ago or more and whose files no sync has taken up. A reminder: a
+             *       mark lasts until it is taken up or withdrawn, and nothing changes
+             *       while it waits. The detail names them (the first ten, and how
+             *       many more). Subject: the agency's id. Filed under that agency. It
+             *       clears when none has waited that long.
+             *     - `returned_to_check` — v2.6.1: an agency's definitions a sync kept
+             *       in the app when their files were removed (a return) with
+             *       something the app's editor was not asked about: the file
+             *       changed after the mark to keep it, its script's run type
+             *       changed, or a script or schedule it names went in the same
+             *       commit. Saving each in its editor runs every check and clears
+             *       it. The detail names them and what to check (the first ten).
+             *       Subject: the agency's id. Filed under that agency.
              *     - `runner_vault_file_ignored` — v2.5.7: an agent is still
              *       configured with an Ansible Vault password file of its own, which
              *       it ignores (it says so at every start). The file is unused and
@@ -12045,14 +12333,19 @@ export interface components {
         GitlabConfig: {
             /** @description Bot PAT. Masked on read; omit on write to keep stored value. */
             pat?: string;
-            botName?: string;
-            botEmail?: string;
             writeBranch?: string;
             repoUrl?: string;
+            /**
+             * @description v2.6.1 (question 298): whose the repository is. It decides the webhook route that takes its deliveries (`/webhooks/gitlab/{repoId}` or `/webhooks/github/{repoId}`; a delivery to the other is answered 401, as a wrong secret is), whether rotating the webhook secret updates the hook at GitLab (never at GitHub), and the shape of a link to one of its files. Always present when read. On a write, omitting it keeps the stored kind, and a repository's first write takes the one its address names (`github.com` is GitHub, any other host GitLab). (`botName` and `botEmail` were removed in v2.6.1: a write that still sends them has the keys ignored.)
+             * @enum {string}
+             */
+            kind?: "gitlab" | "github";
             tokenExpiryNotifyDays?: number;
             webhookEnabled?: boolean;
             /** @description Read-only. True when the webhook secret is pinned by the CRONOMICON_GITLAB_WEBHOOK_SECRET env var; rotation via the API is rejected (409) while pinned. */
             readonly webhookSecretEnvPinned?: boolean;
+            /** @description Read-only (v2.6.1). Whether the repository has a webhook secret. Connecting a repository makes none: until one is made (`POST …/git-repo/webhook-secret/rotate`) every delivery to its webhook is answered 401. */
+            readonly webhookSecretSet?: boolean;
             webhookEvents?: {
                 push?: boolean;
                 mr?: boolean;
@@ -13010,6 +13303,8 @@ export interface components {
          *     name.
          */
         reactionOwnerUid: string;
+        /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+        downloadHandover: "1";
         /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
         csrf: string;
         page: number;
@@ -13360,7 +13655,10 @@ export interface operations {
     };
     downloadJobFiles: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
             header?: never;
             path: {
                 jobId: components["parameters"]["jobId"];
@@ -14593,6 +14891,128 @@ export interface operations {
             422: components["responses"]["Validation"];
         };
     };
+    getDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark and the handover. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionMove"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    markDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    direction: "handover" | "return";
+                };
+            };
+        };
+        responses: {
+            /** @description Marked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionMove"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    withdrawDefinitionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "job" | "workflow" | "schedule";
+                /** @description The definition's identity. */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    downloadScheduleFiles: {
+        parameters: {
+            query?: {
+                source?: "git" | "cronomicon";
+                /** @description Whose schedule of the name (v2.4.0): required when more than one agency has one of the source (409 ambiguous_schedule otherwise); a live one is meant before one in the recycle bin. */
+                agencyId?: components["parameters"]["scheduleAgencyId"];
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
+            header?: never;
+            path: {
+                /** @description First-class schedule name (metadata.name); disambiguated by ?source when both origins exist, and by ?agencyId when more than one agency has one of the name (v2.4.0). */
+                name: components["parameters"]["scheduleDefName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zip (`schedule-<name>.zip`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
     getScheduleDef: {
         parameters: {
             query?: {
@@ -14907,7 +15327,10 @@ export interface operations {
     };
     downloadWorkflowFiles: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `1`: the files a handover commits (v2.6.1): the definition, marked to be handed over, and the definitions built in the app it uses that are marked too; nothing of the repository's. See `GET /jobs/{jobId}/download`. */
+                handover?: components["parameters"]["downloadHandover"];
+            };
             header?: never;
             path: {
                 workflowId: components["parameters"]["workflowId"];
@@ -16802,6 +17225,13 @@ export interface operations {
             query?: {
                 job?: string;
                 source?: "git" | "cronomicon";
+                /**
+                 * @description v2.6.1: the job's identity. Outranks `job` and `source`: a job that
+                 *     changes owner (handed over to its repository, or returned to the
+                 *     app) keeps its identity and its runs, which carry the source it had
+                 *     when each was made.
+                 */
+                jobUid?: string;
                 /** @description Window as a day count ("7d", "30"). Default 30, capped at 365. */
                 window?: string;
             };
@@ -24044,6 +24474,78 @@ export interface operations {
             };
             /** @description Webhook delivery is disabled for this repository. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    receiveGitHubWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Hub-Signature-256": string;
+                /** @description GitHub's event name: `ping` or `push` are acted on; any other is accepted and ignored. */
+                "X-GitHub-Event"?: string;
+            };
+            path: {
+                repoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+                "application/x-www-form-urlencoded": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description A `ping`: the hook reaches this repository and its secret is right. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Delivery accepted. A `push` started a sync unless the Push event is off; any other event is ignored. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid X-Hub-Signature-256, no such repository, or a repository that is not GitHub's. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Webhook delivery is disabled for this repository in Settings → Repositories (Webhook Enabled). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body did not arrive within 30 seconds of the headers. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body is larger than a GitHub payload may be (25 MiB). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

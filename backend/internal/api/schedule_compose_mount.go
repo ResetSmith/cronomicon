@@ -209,6 +209,10 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", cerr)
 		return
 	}
+	if composeDryRun(r.Context()) {
+		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
+		return
+	}
 
 	if isCreate {
 		// A name is one schedule per agency, built in the app or a file of the
@@ -349,9 +353,18 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 		action = revActionCreated
 	}
 	var schedUID string
-	_ = tx.QueryRowContext(r.Context(),
-		`SELECT uid FROM schedules WHERE source='cronomicon' AND owner_agency=? AND name=?`, owner, in.Name).Scan(&schedUID)
+	if err := tx.QueryRowContext(r.Context(),
+		`SELECT uid FROM schedules WHERE source='cronomicon' AND owner_agency=? AND name=?`, owner, in.Name).Scan(&schedUID); err != nil {
+		// The row this save has just written: not finding it is a fault, and
+		// the revision and what the schedule has to check need its uid.
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	if err := snapshotRevision(r.Context(), tx, revKindSchedule, "cronomicon", in.Name, schedUID, actor, action, in); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	if err := clearReturnCheck(r.Context(), tx, "schedule", schedUID); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}

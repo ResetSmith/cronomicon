@@ -1061,11 +1061,13 @@
         <code>jobs/nightly-backup.yaml</code> in Finance's repository; the next sync brings the change
         in.</em> The file and the repository it names are where the change is made.</p>
 
-<p>A job built in the app does not become a job managed in Git by an edit. Moving one is delete and
-    recreate: the definition is written as a file of the agency's repository, the app's is deleted and then
-    deleted for good from the Recycle Bin, because a deleted definition holds its name until then, and the
-    next sync brings the file in. The new job does not keep the old one's run history link, tags or
-    bindings. A handover that keeps them is planned for the next release.</p>
+<p>A job built in the app does not become a job managed in Git by an edit. It is <strong>handed
+        over</strong>: someone who may create jobs in the agency presses <strong>Hand over to its
+        repository…</strong> on its panel, downloads its file, commits it to the agency's repository, and the
+    next sync takes the job over. It stays the same job, with its run history, tags, notes and bindings;
+    from then it is changed in its file. The other way, <strong>Keep in the app when its file is
+        removed…</strong> on a job managed in Git, then removing its file, keeps the job, built in the app,
+    where removing the file would otherwise delete it. The same works for a workflow and a schedule.</p>
 
 <p>Scripts are a special case worth knowing up front: <strong>scripts are Git-only</strong>. There is no
     in-app script editor at all, by design. Automation content belongs in version control where it can be

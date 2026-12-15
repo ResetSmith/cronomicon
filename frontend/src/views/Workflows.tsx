@@ -5,6 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MovePanel } from "../components/MoveMark";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -710,10 +711,11 @@ export function Workflows() {
                       {w.disabled ? "Resume" : "Pause"}
                     </Btn>
                   )}
-                  {/* 2.6.0 (question 278) — a Git-owned workflow's files with what
-                      it runs, to hand to another agency. A read: anyone who sees
-                      the row. It replaced "Give to an agency…". */}
-                  {w.source === "git" && w.id != null && (
+                  {/* 2.6.0 (question 278) — a workflow's files with what it runs,
+                      to hand to another agency. A read: anyone who sees the row.
+                      It replaced "Give to an agency…". Since 2.6.1 (HO-7) a
+                      workflow built in the app has them too. */}
+                  {w.id != null && (
                     <DownloadFilesButton kind="workflow" id={w.id} name={w.name ?? "workflow"} />
                   )}
                   {/* Delete was previously editor-only; it is now also a row action
@@ -751,6 +753,11 @@ export function Workflows() {
                   {/* 2.6.0 DS5 — a Git-owned workflow says where it is changed,
                       which is why the strip above offers no Edit (DS-2). */}
                   {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
+                  {/* 2.6.1 HO5 — handed over to its repository, or kept in
+                      the app when its file is removed, staying itself. */}
+                  {w.uid && w.id != null && (
+                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} source={w.source} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
+                  )}
 
                   <Section title={`Steps (${(w.steps ?? []).length})`}>
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;
@@ -808,7 +815,7 @@ export function Workflows() {
                     <WorkflowRunsTable
                       compact
                       refresh={refresh}
-                      filterWorkflow={{ id: w.id, name: w.name, source: w.source }}
+                      filterWorkflow={{ id: w.id, name: w.name, source: w.source, uid: w.uid || undefined }}
                       storageKey="workflow-detail-runs"
                     />
                   </Section>

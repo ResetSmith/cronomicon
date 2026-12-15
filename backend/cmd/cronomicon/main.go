@@ -62,7 +62,7 @@ var errIdentityNotReady = errors.New("identity provider not ready")
 // tags); a release build still overrides all three via -ldflags. Kept in sync with
 // the top CHANGELOG.md entry.
 var (
-	version   = "2.6.0"
+	version   = "2.6.1"
 	commit    = "none"
 	buildDate = "unknown"
 )
@@ -241,6 +241,9 @@ func run() error {
 	logUpgradeReport(context.Background(), pool, logger)
 	// 2.5.9 FO-12: the grants that lost freeze abilities, once.
 	logFreezeReport(context.Background(), pool, logger)
+	// 2.6.1 HO-14: the refused files 2.6.1 accepts, once, before the first
+	// sync replaces the problems it reads.
+	logAcceptsReport(context.Background(), pool, logger)
 
 	// LR-85: bring the notices inbox up to date before anything serves, so what
 	// an upgrade left for a person to settle is there on the first page load and

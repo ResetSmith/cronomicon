@@ -5,6 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { MovePanel } from "../components/MoveMark";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
@@ -762,10 +763,11 @@ export function Jobs() {
                         <Btn small style={{ minWidth: 72 }} disabled={busy} onClick={() => act(j, "pause")}>Pause</Btn>
                       )
                     ))}
-                  {/* 2.6.0 (question 278) — a Git-owned job's files with what it
-                      needs, to hand to another agency. A read: anyone who sees
-                      the row. It replaced "Give to an agency…". */}
-                  {j.source === "git" && j.id != null && (
+                  {/* 2.6.0 (question 278) — a job's files with what it needs, to
+                      hand to another agency. A read: anyone who sees the row. It
+                      replaced "Give to an agency…". Since 2.6.1 (HO-7) a job
+                      built in the app has them too, written by the server. */}
+                  {j.id != null && (
                     <DownloadFilesButton kind="job" id={j.id} name={j.name ?? "job"} />
                   )}
                   {/* Edit + Delete only for cronomicon rows the caller may compose (D6
@@ -1217,6 +1219,13 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       {j.source === "git" && (data || detailErr) && (
         <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
       )}
+      {/* 2.6.1 HO5 — the job changes owner and stays itself: handed over to
+          its repository, or kept in the app when its file is removed. Read
+          when the panel opens (the read runs the editor's checks for a Git
+          job), never per row. */}
+      {j.uid && j.id != null && (
+        <MovePanel kind="job" uid={j.uid} name={j.name ?? "job"} source={j.source} download={{ kind: "job", id: j.id, name: j.name ?? "job" }} />
+      )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity
           (right). The flex-basis wrap collapses to one column when narrow. */}
@@ -1336,7 +1345,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           {/* SL-E — the windowed view. DurationTrend answers "what did the last
               twenty runs do"; this answers "is this getting worse". */}
           <Section title="Analytics">
-            <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} />
+            <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
           <Section title="Recent runs">
             <RecentRuns

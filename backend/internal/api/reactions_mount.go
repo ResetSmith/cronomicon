@@ -11,9 +11,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
+	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
@@ -312,6 +314,33 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 	}
 
 	ownerRef := reactionRef{Source: source, Kind: kind, Name: name, UID: owner.uid}
+	// 2.6.1 HO4 (question 287): an omitted onSource is the owner agency's
+	// definition of the name, whichever owns it: its repository's, else one
+	// built in the app. Resolved once, here, so that the self-reference, the
+	// upstream check, the cycle check and the row all read the same source;
+	// whether it was stated is kept (reactions.on_source_stated).
+	stated := make([]int, len(body.Reactions))
+	for i := range body.Reactions {
+		stated[i] = 1
+		if body.Reactions[i].OnSource != "" {
+			continue
+		}
+		stated[i] = 0
+		src, found, err := s.omittedOnSource(r, ownerRef, body.Reactions[i].OnKind, body.Reactions[i].OnName)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if !found && (body.Reactions[i].OnKind == "job" || body.Reactions[i].OnKind == "workflow") && strings.TrimSpace(body.Reactions[i].OnName) != "" {
+			// Said as sync says it. Another agency's definition of the name is
+			// answered as one nobody holds (question 283).
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", fmt.Sprintf(
+				"%s: no such %s %s: neither its agency's repository nor its app holds one of that name",
+				body.Reactions[i].Name, body.Reactions[i].OnKind, body.Reactions[i].OnName))
+			return
+		}
+		body.Reactions[i].OnSource = src
+	}
 	if err := s.validateReactions(r, ownerRef, body.Reactions); err != nil {
 		if ve, ok := errors.AsType[*reactionValidationError](err); ok {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", ve.Error())
@@ -330,40 +359,59 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 
 	// THIS definition's rows, and no other definition's of the name.
 	mine, mineArgs := owner.rowsSQL(kind, name)
+	// When each entry began watching is carried across this rewrite where it
+	// watches what it did; a new entry, or one that watches something else
+	// now, begins at this save and fires on no completion before it
+	// (reactions.watch_from, 2.6.1).
+	prior, err := gitlab.PriorReactionWatches(r.Context(), tx, mine, mineArgs...)
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
+	now := time.Now()
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM reactions WHERE `+mine, mineArgs...); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
+	// The upstream built in the app is the OWNER's agency's (upstreamExistsFor
+	// asked it so): two agencies may each build one of the name, and "the one
+	// definition of the name" across agencies left such a reaction with no
+	// identity, so it never fired (the review of HO4, finding 4). A Git one is
+	// pointed at below, by the engine's own expression.
+	upAgency := s.reactionOwnerAgency(r.Context(), ownerRef)
 	for i, in := range body.Reactions {
 		enabled := 1
 		if in.Enabled != nil && !*in.Enabled {
 			enabled = 0
 		}
-		onSource := in.OnSource
-		if onSource == "" {
-			onSource = "git"
-		}
+		onSource := in.OnSource // resolved above when it was omitted
+		watchFrom := reaction.WatchFrom(prior, in.Name, reaction.Watch{
+			OnKind: in.OnKind, OnName: in.OnName, OnOutcome: in.OnOutcome,
+			IncludeWorkflowChildren: in.IncludeWorkflowChildren,
+		}, now)
 		if _, err := tx.ExecContext(r.Context(), `
 			INSERT INTO reactions (owner_source, owner_kind, owner_name, name,
 			                       on_source, on_kind, on_name, on_outcome,
 			                       delay_seconds, min_interval_seconds,
-			                       include_workflow_children, enabled, position,
-			                       owner_uid, on_uid)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,
+			                       include_workflow_children, enabled, position, on_source_stated,
+			                       watch_from, owner_uid, on_uid)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 				-- The owner is the definition the route addressed, by its
 				-- identity. (It was "the one definition of the name", and NULL
 				-- when two held it.)
 				NULLIF(?, ''),
 				CASE ?
-				  WHEN 'job'      THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM jobs      WHERE name = ? AND source = ?)
-				  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?)
+				  WHEN 'job'      THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM jobs      WHERE name = ? AND source = ?
+				                          AND (source = 'git' OR `+inAppJobAgencySQL+` = ?))
+				  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?
+				                          AND (source = 'git' OR COALESCE(NULLIF(owner_agency, ''), 'global') = ?))
 				END)`,
 			source, kind, name, in.Name,
 			onSource, in.OnKind, in.OnName, in.OnOutcome,
 			in.DelaySeconds, in.MinIntervalSeconds,
-			boolToInt(in.IncludeWorkflowChildren), enabled, i,
-			owner.uid,
-			in.OnKind, in.OnName, onSource, in.OnName, onSource); err != nil {
+			boolToInt(in.IncludeWorkflowChildren), enabled, i, stated[i],
+			watchFrom, owner.uid,
+			in.OnKind, in.OnName, onSource, upAgency, in.OnName, onSource, upAgency); err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}
@@ -762,6 +810,23 @@ func (s *Server) upstreamExistsFor(r *http.Request, owner, upstream reactionRef)
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// omittedOnSource is what a reaction that states no onSource watches, as its
+// owner's agency finds it (2.6.1 HO4, question 287): 'git' when the agency's
+// repository holds the definition, else 'cronomicon' when the agency builds it
+// in the app; found false when neither holds it.
+func (s *Server) omittedOnSource(r *http.Request, owner reactionRef, kind, name string) (source string, found bool, err error) {
+	for _, src := range []string{"git", "cronomicon"} {
+		ok, err := s.upstreamExistsFor(r, owner, reactionRef{Source: src, Kind: kind, Name: name})
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			return src, true, nil
+		}
+	}
+	return "git", false, nil
 }
 
 // inAppJobAgencySQL is the agency of the row `jobs` (agencyid.JobSQL; an

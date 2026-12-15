@@ -3,6 +3,7 @@ package gitlab
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"os"
@@ -192,7 +193,8 @@ func (h *Handlers) ListGitHistoryOf(repoID string, w http.ResponseWriter, r *htt
 //
 // A repository that does not exist answers exactly as a wrong token does. The
 // route is unauthenticated, and "no such repository" would tell anyone who can
-// reach it which ids are real.
+// reach it which ids are real. So does a repository recorded as GitHub's
+// (2.6.1, question 292): its deliveries come to /webhooks/github/{repoId}.
 func (h *Handlers) WebhookGitLab(w http.ResponseWriter, r *http.Request) {
 	repoID := r.PathValue("repoId")
 	if repoID == "" {
@@ -208,10 +210,10 @@ func (h *Handlers) WebhookGitLab(w http.ResponseWriter, r *http.Request) {
 		// The read a real repository's check makes, made for one that is not
 		// there: without it "no such repository" answers sooner than "wrong
 		// token", and the clock says what the status does not.
-		var a, b, c sql.NullString
+		var a, b, c, d sql.NullString
 		_ = h.reg.db.QueryRowContext(r.Context(), `
-			SELECT webhook_secret_enc, webhook_secret_prev_enc, webhook_overlap_until
-			FROM git_repos WHERE id=?`, repoID).Scan(&a, &b, &c)
+			SELECT webhook_secret_enc, webhook_secret_prev_enc, webhook_overlap_until, kind
+			FROM git_repos WHERE id=?`, repoID).Scan(&a, &b, &c, &d)
 	}
 	if svc == nil || token == "" || !svc.ValidateWebhookToken(r.Context(), token) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid X-Gitlab-Token")
@@ -232,6 +234,109 @@ func (h *Handlers) WebhookGitLab(w http.ResponseWriter, r *http.Request) {
 	svc.TriggerSync(r.Context(), "webhook")
 	metrics.WebhookSync("ok") // C.2
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// POST /api/v1/webhooks/github/{repoId} — GitHub webhook (2.6.1 HO-12)
+// ──────────────────────────────────────────────────────────────────────────────
+
+// WebhookGitHub takes a GitHub delivery for the repository the path names
+// (question 292: a route of its own). GitHub signs the raw body
+// (X-Hub-Signature-256: "sha256=" and the hex HMAC-SHA256 under the hook's
+// secret) and names its event in X-GitHub-Event.
+//
+// The repository's webhook secret is the one its GitLab deliveries carry (the
+// same rotation and overlap: the previous secret is taken while the overlap
+// lasts), typed into GitHub's form; Cronomicon never changes a hook at GitHub.
+// The body is read under MaxGitHubDelivery and verified before anything else
+// is looked at, and it is never parsed: which branch was pushed is not read,
+// because a sync fetches the repository's configured branch whatever a
+// delivery says.
+//
+// The answers, as GitLab's route gives them: every failure of the signature,
+// an unknown repository and a repository recorded as GitLab's are one 401
+// (the route is unauthenticated, and none of the three may be told from the
+// others); then the policy, 403 while the repository's webhook is turned off.
+// After that, `ping` (sent when a hook is made) is 200, `push` starts a sync
+// when the policy takes pushes (202), and any other event is 202 and nothing
+// is done. The answer is given before the sync runs: GitHub wants one within
+// ten seconds.
+//
+// Three checks come before the body is read (the owner, 2026-12-13, after the
+// review of HO6 noted that any caller could make the server hash 25 MiB):
+// a declared length over the cap is 413; a signature header that is absent or
+// not of GitHub's shape ("sha256=" and 64 hex digits, as GitHub documents it)
+// is the one 401, with nothing read; and the body must arrive within
+// githubBodyDeadline, or the request is 408. The server's own timeout covers
+// the headers only, so without it a sender trickling a body could hold a
+// handler for as long as it liked; GitHub sends at once and wants an answer
+// within ten seconds.
+func (h *Handlers) WebhookGitHub(w http.ResponseWriter, r *http.Request) {
+	repoID := r.PathValue("repoId")
+	signature := r.Header.Get("X-Hub-Signature-256")
+	if r.ContentLength > MaxGitHubDelivery {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery's body is larger than a GitHub payload may be")
+		return
+	}
+	if !githubSignatureShaped(signature) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid X-Hub-Signature-256")
+		return
+	}
+	// Not every writer can take a deadline (a test's recorder cannot); where
+	// one cannot, the body is read without it.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(githubBodyDeadline))
+	svc := h.serviceOf(repoID)
+	var ok bool
+	var err error
+	if svc != nil {
+		ok, err = svc.ValidateWebhookSignature(r.Context(), r.Body, signature)
+	} else {
+		// The read and the hashing a real repository's check makes, made for
+		// one that is not there, so the clock says what the status does not.
+		if h.reg != nil && h.reg.db != nil {
+			var a, b, c, d sql.NullString
+			_ = h.reg.db.QueryRowContext(r.Context(), `
+				SELECT webhook_secret_enc, webhook_secret_prev_enc, webhook_overlap_until, kind
+				FROM git_repos WHERE id=?`, repoID).Scan(&a, &b, &c, &d)
+		}
+		_, err = verifyGitHubSignature(nil, r.Body, signature)
+	}
+	if errors.Is(err, errDeliveryTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "the delivery's body is larger than a GitHub payload may be")
+		return
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		writeError(w, http.StatusRequestTimeout, "request_timeout", "the delivery's body did not arrive in time")
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid X-Hub-Signature-256")
+		return
+	}
+	policy := settings.GetWebhookPolicy(r.Context(), svc.db, svc.repo())
+	if !policy.Enabled {
+		metrics.WebhookSync("disabled")
+		writeError(w, http.StatusForbidden, "webhook_disabled",
+			"webhook delivery is turned off for this repository in Cronomicon (Settings → Repositories → Webhook Enabled)")
+		return
+	}
+	switch r.Header.Get("X-GitHub-Event") {
+	case "ping":
+		metrics.WebhookSync("ping")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	case "push":
+		if !policy.Events.Push {
+			metrics.WebhookSync("ignored")
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		svc.TriggerSync(r.Context(), "webhook")
+		metrics.WebhookSync("ok")
+		w.WriteHeader(http.StatusAccepted)
+	default:
+		metrics.WebhookSync("ignored")
+		w.WriteHeader(http.StatusAccepted)
+	}
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
