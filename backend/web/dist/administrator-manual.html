@@ -7544,10 +7544,15 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         cannot load (an ed25519 key), and then refuses <em>every</em> certificate. So an ed25519 line
                         comes after every other line, and a host in FIPS mode gets no ed25519 line at all; the setup
                         playbook writes it that way. If your own configuration management or images write the file,
-                        do the same. A host that later enters FIPS mode is then not locked out by the file. (Seen on a
-                        rebuild of RHEL 9.6 in FIPS mode; OpenSSH 8.0 on EL8 refuses only what that CA signed. The rule
-                        is kept for every FIPS host, since a host upgraded from 8 to 9 keeps its file. The certified
-                        RHEL product has not yet been tried.)</p>
+                        do the same. A host that later enters FIPS mode is then not locked out by the file. (Seen on
+                        RHEL 9.9 in FIPS mode, OpenSSH 9.9, and on a rebuild of RHEL 9.6; OpenSSH 8.0 on EL8 refuses
+                        only what that CA signed. The rule is kept for every FIPS host, since a host upgraded from 8 to
+                        9 keeps its file.)</p>
+                    <p>A host in FIPS mode tells the runner only that the login failed, and Cronomicon learns a host is
+                        in FIPS mode only from a setup run. Since 2.6.1 a refused login of an ed25519 certificate (its
+                        key or its CA) says FIPS mode may be the cause, in the run's log and in the connection test's
+                        detail beside the readiness state; the host's own <code>sshd</code> log says <em>Ed25519 keys
+                        are not allowed in FIPS mode</em>.</p>
                 </div>
 
                 <h4 id="cert-emergency">Retiring a CA in an emergency</h4>
@@ -7677,8 +7682,10 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         destroyed and nobody holds it after; a store's CA stays in the store, unused. The hosts trust
                         their lines until the lines are removed: remove them first, with a setup run or your own
                         configuration management. The delete's confirmation names the CAs.</li>
-                    <li>The FIPS results in this section come from rebuilds of RHEL 9.6 and 8.10 in FIPS mode, not from
-                        the certified product.</li>
+                    <li>The FIPS results in this section come from RHEL 9.9 in FIPS mode (OpenSSH 9.9) and from
+                        rebuilds of RHEL 9.6 and 8.10 in FIPS mode. On RHEL 9.9 a second <code>sshd</code> run under
+                        the machine's FIPS policy was used: what the setup playbook writes on a FIPS host, and the
+                        readiness state it reads, were tried on the rebuilds only.</li>
                     <li>In 2.5.8: no certificates on the local runner, no host certificates, no Windows targets.</li>
                 </ul>
 

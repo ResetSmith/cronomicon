@@ -68,6 +68,23 @@ func sourceAddressNote(from string) string {
 		" Set the runner's source addresses to the addresses the hosts see"
 }
 
+// certUsesEd25519 reports whether a certificate's key or its CA's is ed25519.
+func certUsesEd25519(c *ssh.Certificate) bool {
+	if c == nil {
+		return false
+	}
+	return c.Key != nil && c.Key.Type() == ssh.KeyAlgoED25519 ||
+		c.SignatureKey != nil && c.SignatureKey.Type() == ssh.KeyAlgoED25519
+}
+
+// fipsEd25519Note names the likely cause when a host refuses an ed25519
+// certificate. A host in FIPS mode refuses every one, and says so only in its
+// own sshd log; Cronomicon reads a host's FIPS mode only in a setup run, so a
+// host its agency prepares itself was refused with nothing but "unable to
+// authenticate" (found on a RHEL 9.9 FIPS machine, 2026-12-15).
+const fipsEd25519Note = "the certificate is ed25519 (its key or its CA): a host in FIPS mode refuses every ed25519 certificate, " +
+	"and its sshd log says \"Ed25519 keys are not allowed in FIPS mode\". For such hosts the agency's CA must be ECDSA or RSA"
+
 // runCert holds a run's (or a test's) certificate and renews it.
 type runCert struct {
 	ask askCertFunc

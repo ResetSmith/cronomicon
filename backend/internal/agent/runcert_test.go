@@ -788,3 +788,42 @@ func TestARefusedCertificateNamesItsSourceAddresses(t *testing.T) {
 		t.Errorf("a certificate with no source address: exit %d, log:\n%s", code, buf.buf.String())
 	}
 }
+
+// A host in FIPS mode refuses an ed25519 certificate with nothing but "unable
+// to authenticate" at the client, so a refused login of an ed25519
+// certificate names FIPS mode, in the run's log and in a certificate test's
+// detail (which the readiness table shows); an ECDSA one does not (found on a
+// RHEL 9.9 FIPS machine, 2026-12-15). The host here trusts another CA.
+func TestARefusedEd25519CertificateNamesFIPSMode(t *testing.T) {
+	for _, kt := range []string{sshca.KeyEd25519, sshca.KeyECDSAP256} {
+		ca := testCA(t, kt)
+		h := newCertHost(t, testCA(t, kt).PublicKey(), nil, "")
+		a := &certAsker{ca: ca, principals: []string{"deploy"}, life: time.Hour}
+		e := &executor{ssh: &sshRunner{knownHostsFile: knownHosts(t, h)}, settings: &settingsStore{},
+			askCert: func(ctx context.Context, trace string, pub ssh.PublicKey) (*signedCertificate, error) {
+				return a.ask(ctx, pub)
+			}}
+		run := &runnerproto.ManifestResponse{TraceID: "t1", RunType: "bash", Body: "true", SSHAuth: "certificate",
+			SSHKeyType: kt, Targets: []runnerproto.ManifestTarget{h.target("web01", "deploy")}}
+		buf := &logBuffer{}
+		code := e.run(context.Background(), run, buf)
+		log := buf.buf.String()
+		named := strings.Contains(log, "cronomicon: connect: refused; the certificate is ed25519") &&
+			strings.Contains(log, "Ed25519 keys are not allowed in FIPS mode")
+		if code == 0 || named != (kt == sshca.KeyEd25519) {
+			t.Errorf("%s: exit %d, FIPS named %v, log:\n%s", kt, code, named, log)
+		}
+
+		rc, err := obtainCert(context.Background(), kt, a.ask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := (&sshRunner{knownHostsFile: knownHosts(t, h)}).withCertificate(rc).
+			tryCertificate(context.Background(), []runnerproto.ManifestTarget{h.target("web01", "")}, rc.principals())
+		if len(res.Hosts) != 1 || res.Hosts[0].Result != runnerproto.TestAuthRefused ||
+			strings.Contains(res.Hosts[0].Detail, "FIPS mode") != (kt == sshca.KeyEd25519) ||
+			!strings.Contains(res.Hosts[0].Detail, "unable to authenticate") {
+			t.Errorf("%s: the test's answer %+v", kt, res.Hosts)
+		}
+	}
+}

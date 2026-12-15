@@ -191,6 +191,9 @@ func (r *sshRunner) tryCertificate(ctx context.Context, targets []runnerproto.Ma
 				closeFn()
 			} else {
 				res = classifyTestError(pctx, t, err)
+				if res.Result == runnerproto.TestAuthRefused && certUsesEd25519(r.cert.current().cert) {
+					res.Detail = clipDetail(res.Detail + "; " + fipsEd25519Note)
+				}
 			}
 			if res.Result != runnerproto.TestConnected && cutOff() {
 				return // cut off by the window: not an answer

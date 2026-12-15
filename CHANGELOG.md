@@ -188,6 +188,14 @@ email come back as their defaults.
   to, at the start and beside each refused login, and points at the host's
   `sshd` log, which names the address it saw (found behind NAT on a RHEL 8
   host).
+- **A refused ed25519 certificate names FIPS mode.** A host in FIPS mode
+  refuses every ed25519 certificate (its key or its CA), and the runner
+  heard only "unable to authenticate"; Cronomicon reads a host's FIPS mode
+  only in a setup run, so a host its agency prepares itself showed *Does not
+  trust the CA yet*. A refused login of an ed25519 certificate now says so,
+  in the run's log and in a certificate test's detail (shown beside the
+  readiness state), and points at the agency's CA: ECDSA or RSA for such
+  hosts (found on a RHEL 9.9 machine in FIPS mode).
 
 ### Security
 
