@@ -23,6 +23,40 @@ with it. Until now the only move was to delete and recreate. GitHub
 repositories sync on a push. And three kinds of file a 2.6.0 sync refused
 are accepted.
 
+### Upgrading from 2.5.8
+
+**2.5.9 and 2.6.0 were not released on their own: 2.6.1 carries them.** The
+last release before this one is 2.5.8, and the 2.6.0 and 2.5.9 sections
+below are part of this release. Read the Upgrading part of all three; in
+short:
+
+- **Back up first.** Migrations **1870** to **1990** (schema v1990), and
+  going back is lossy at every step. The runner protocol stays **15**: a
+  2.5.8 agent serves a 2.6.1 server.
+- **Run `cronomicon preflight` with the 2.6.1 image first, and keep its
+  output.** It reports the 2.5.9, 2.6.0 and 2.6.1 sections in one pass, and
+  for the built-in role `approver` it is the only record of what the
+  upgrade did.
+- **2.6.1 does not start while an agency holds a name twice**, once built in
+  the app and once in a file of its repository (2.6.0). `preflight` exits 4
+  and lists each such name; the server refuses at start and leaves a 2.5.8
+  database as it was. Resolve each pair on 2.5.8 (where the 2.6.0 section
+  and the refusal say "on 2.5.9", read the release you run now), then
+  upgrade.
+- **Freezes are the permission Manage freezes**, given to `admin` only;
+  other roles' grants lose setting freezes, and a script that writes roles
+  must send `manageFreezes`. A queued run a freeze stops is ended as
+  skipped (2.5.9).
+- **Bastions are removed**: a host reached through one is dialled directly;
+  put a runner inside its network first (2.6.0).
+- **Cronomicon never writes to a repository**: Publish and "Give to an
+  agency…" are removed, a read-only token is enough, and the role
+  `approver` is settled (2.6.0).
+- **Workflows built in the app have their steps pinned** at the first start,
+  and **`cronomicon validate`** is stricter (2.6.0).
+- **An omitted `onSource` changes meaning**, and **GitHub repositories'
+  webhooks move route** (below).
+
 ### Upgrading
 
 **Run `cronomicon preflight` with the new image first.** Its 2.6.1 section
@@ -207,6 +241,8 @@ email come back as their defaults.
 ---
 
 ## [2.6.0] - 2026-12-12
+
+*Not released on its own: shipped in 2.6.1.*
 
 One owner per definition. A job, a workflow or a schedule is **managed in
 Git** (a file of its agency's repository, read-only in the app) or **built in
@@ -442,6 +478,8 @@ service accounts moved to `operator` stay there).
 - Dependencies: `github.com/klauspost/compress` 1.20.2 (govulncheck).
 
 ## [2.5.9] - 2026-12-10
+
+*Not released on its own: shipped in 2.6.1.*
 
 ### Upgrading
 
