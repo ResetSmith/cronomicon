@@ -1,0 +1,65 @@
+# Upgrading Cronomicon
+
+This page collects what to know before you move an installation to a newer release. The [README](README.md) covers a first deployment. The [administrator manual](https://cronomicon.io/docs/administrator-manual.html) (§8.7, also in the app under **Help**) has the full steps for each release, and the [CHANGELOG](CHANGELOG.md) lists everything that changed.
+
+## Before you start
+
+- **Coming from a release before 2.5.1? That upgrade is one-way.** Read [From a release before 2.5.1](#from-a-release-before-251-including-223) before anything else.
+- **Migrations run automatically and cannot be rolled back.** The new version converts the database at its first start. The only way back is a snapshot taken before the upgrade.
+- **Run `preflight` with the new image first.** It reads the existing database without changing it and lists, for this installation, what the upgrade will stop, move or change. Lines marked `!!` need action before you upgrade. You can run it while the old server is still up:
+
+  ```bash
+  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.1 \
+    preflight -db /var/lib/cronomicon/cronomicon.db
+  ```
+
+- **Upgrade every runner with the server.** The server refuses agents that speak an older protocol version.
+- **Read the notes below** for every release between the one you run and the one you are moving to.
+
+## The upgrade procedure
+
+1. **Snapshot the data.** Stop the container and archive the volume:
+
+   ```bash
+   docker stop cronomicon
+   docker run --rm -v cronomicon-data:/data:ro -v "$PWD":/backup busybox \
+     tar czf /backup/cronomicon-before-upgrade.tgz -C /data .
+   ```
+
+2. **Start the new version.** Remove the old container (`docker rm cronomicon`) and run the `docker run` command from the README's [Step 3: Start the container](README.md#step-3-start-the-container) with the new version tag.
+3. **Confirm** that `/readyz` returns 200 and `/version` shows the new version.
+4. **Upgrade your runners** to the same version.
+
+To roll back, restore the volume from the archive and start the previous version. Anything changed since the snapshot is lost.
+
+After an upgrade, a global administrator should read the **Notices** page, which lists by agency anything that needs a person.
+
+## Notes by release
+
+### To 2.6.1 from 2.5.8
+
+> [!IMPORTANT]
+> **2.5.9 and 2.6.0 were not released on their own: 2.6.1 carries them.** If you run 2.5.8, read all three notes below. Run `preflight` first and keep its output: it reports all three releases in one pass, and for the built-in role `approver` it is the only record of what the upgrade did. The runner protocol stays 15, so a 2.5.8 agent serves a 2.6.1 server.
+
+**2.6.1: files a 2.6.0 sync refused are accepted.** Three kinds of file are now synced: a `scheduleRef` to a schedule built in the app, a schedule with an interval or a start and no cron, and a reaction with no `onSource` that names a definition only the app holds (an omitted `onSource` now means the agency's definition of that name, whichever owns it). Each such file starts to sync at the first sync after the upgrade: its definition appears and its schedules begin to fire, and its repository's pruning of that kind comes back on. `preflight` lists them. Every repository on github.com is recorded as GitHub's, and its webhook deliveries are taken only at the new GitHub route, signed with its webhook secret; `preflight` names each. See the administrator manual's [*From 2.6.0 to 2.6.1*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-1).
+
+**2.6.0: one owner per definition, and Cronomicon does not start while an agency holds a name twice.** A job, a workflow or a schedule is managed in Git or built in the app, never both, and a name is one definition per agency. A database where an agency holds a name both in the app and in a file of its repository is refused at start and left as it was; `preflight` exits with status 4 and lists each pair. Resolve them on the release you run now, then upgrade. Bastions are removed, and nothing is refused for them: a host that was reached through one is dialled directly afterwards, so put a runner inside each such network and bind the scope to it before you upgrade. On 2.5.8 the **Notices** page lists what still uses a bastion. There are seven permissions: the permission to publish is gone, and `preflight` says what becomes of the built-in role `approver`. Cronomicon no longer pushes to a repository, so a repository's token needs read access only. See [*From 2.5.9 to 2.6.0*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-0).
+
+**2.5.9: freezes become their own permission, Manage freezes**, given to the built-in `admin` role only. Until now compose set an agency's freeze calendars and configureApp on every agency the installation freeze; other roles lose that. `preflight`'s 2.5.9 section lists every grant that loses something, and **Settings → Users & Access → Roles** gives the permission back where it belongs. A run waiting for a runner when a freeze comes into force is no longer started; it is ended as skipped, with the reason. See [*From 2.5.8 to 2.5.9*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-5-9).
+
+### To 2.5.8
+
+**An installation still on 2.5.4 or earlier with an agency secret store connected goes through 2.5.6 or 2.5.7 first.** 2.5.8 drops the columns that held such a connection's AppRole credential before 2.5.5, and only the start-up pass of 2.5.5 to 2.5.7 moves it to where 2.5.8 reads it. Where a connection was never moved, 2.5.8 refuses to start, changes nothing and names the agencies; `preflight` reports the same ahead of time and exits with status 4.
+
+SSH certificates start off on an upgraded installation (a global administrator turns them on in **Settings → General**), and the runner protocol stays 15. An Ansible or Terraform run's `ssh` offers the agent account's own `~/.ssh` keys, which no setting stops; with that limit, a runner enrolled from now on starts with *Allow keys kept on this runner* off. See [*From 2.5.7 to 2.5.8*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-5-8).
+
+### To 2.5.7
+
+**Run `preflight` first, and upgrade every runner with the server.** A job that uses Ansible Vault now decrypts only with the password it names (`spec.vault_password_secret`, or the composer's *Ansible Vault password*), delivered to each run; the runner's own password file is no longer read, and a job that names none fails. With `CRONOMICON_SECRETS_INJECTION_ENABLED` off, a job that names a Vault or a become password is refused instead of running without it. The runner protocol is 15, so a 2.5.6 runner is refused until it is upgraded. `preflight` lists, for this installation, the jobs that will fail and why. See [*From 2.5.6 to 2.5.7*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-5-7).
+
+### From a release before 2.5.1, including 2.2.3
+
+> [!CAUTION]
+> **This upgrade is one-way: back up before you start it.** The first start of any release from 2.5.1 onward re-encrypts every stored secret, SSH key and sealed setting so that each value is bound to its own row. After that, **the release you came from cannot open them**: starting it again on the same data leaves every secret, key, repository token and Vault credential unreadable. The only way back is the snapshot from the procedure above, and anything changed since is lost.
+
+From 2.2.3 the upgrade has several steps, some of them before you stop the old server; the administrator manual's [*Upgrading from 2.2.3*](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-5-1) lists them. Run `preflight` before anything else: it lists what stops or moves at the first start. Git jobs on an agency's scope stop running until each agency has its own repository, and an agency's shell jobs need an agent of that agency. Versions 2.3.x, 2.4.x, 2.5.0 and 2.5.1 were development builds and were not published as releases.
