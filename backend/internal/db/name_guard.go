@@ -12,8 +12,10 @@ import (
 // agency and kind, across both sources (DS-3). A database that holds a name
 // both as a definition built in the app and as a file of a repository is not
 // upgraded: 2.6.0 refuses to start and the database is left as it was, until
-// the person renames or deletes one of the two on 2.5.9 (an in-app one that is
-// only in the recycle bin is purged).
+// the person renames or deletes one of the two on the release they upgrade
+// from (an in-app one that is only in the recycle bin is purged). 2.5.9 and
+// 2.6.0 were not released on their own (2.6.1 carries them), so the messages
+// name no release to go back to.
 //
 // The guard's test is DS-3's predicate (execspec.NameConflicts) for every pair
 // of one in-app and one Git definition, rows in the recycle bin included
@@ -143,12 +145,14 @@ func refuseNameCollisions(pool *sql.DB, movedTo int) error {
 	}
 	left := "Nothing was changed."
 	if movedTo > 0 {
-		left = fmt.Sprintf("The database was brought to 2.5.9's schema (%d) and no further: start 2.5.9 on it.", movedTo)
+		left = fmt.Sprintf("The database was brought to 2.5.9's schema (%d) and no further, which the release that "+
+			"wrote it does not know: restore the backup taken before this start, resolve the names on that release, "+
+			"then start again.", movedTo)
 	}
 	return fmt.Errorf("%w: from 2.6.0 a name is one definition per agency, and these names are held both by a "+
-		"definition built in the app and by a file of a repository: %s. For each pair, on 2.5.9, change the name in the "+
+		"definition built in the app and by a file of a repository: %s. For each pair, on the release you upgrade from, change the name in the "+
 		"repository's file (or remove the file), or delete the app's definition and purge it from the recycle bin "+
-		"(one built in the app cannot be renamed), then start 2.6.0 again. "+
+		"(one built in the app cannot be renamed), then start again. "+
 		"%s `cronomicon preflight` lists the same names, with what refers to each",
 		ErrNameCollisions, strings.Join(list, "; "), left)
 }

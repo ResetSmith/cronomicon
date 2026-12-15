@@ -178,7 +178,8 @@ live database.`)
 	case schema < preflight.MinSchema260:
 		fmt.Println("Cronomicon 2.6.0 — not reported for a database before 2.4.0: run `cronomicon preflight` again once it is on 2.4.0 or later.")
 		fmt.Println("Note: started on this database, 2.6.0 first brings it to 2.5.9's schema (1870), then checks that no agency holds a")
-		fmt.Println("name both in the app and in a repository, and stops there if one does (start 2.5.9 on it then to resolve it).")
+		fmt.Println("name both in the app and in a repository, and stops there if one does: restore the backup taken before that")
+		fmt.Println("start and resolve the names on the release that wrote it.")
 	default:
 		rep260, err := preflight.Build260(ctx, pool)
 		if err != nil {

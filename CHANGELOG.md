@@ -40,9 +40,8 @@ short:
 - **2.6.1 does not start while an agency holds a name twice**, once built in
   the app and once in a file of its repository (2.6.0). `preflight` exits 4
   and lists each such name; the server refuses at start and leaves a 2.5.8
-  database as it was. Resolve each pair on 2.5.8 (where the 2.6.0 section
-  and the refusal say "on 2.5.9", read the release you run now), then
-  upgrade.
+  database as it was. Resolve each pair on 2.5.8, then upgrade (the 2.6.0
+  section's "on 2.5.9" means the release you run before upgrading).
 - **Freezes are the permission Manage freezes**, given to `admin` only;
   other roles' grants lose setting freezes, and a script that writes roles
   must send `manageFreezes`. A queued run a freeze stops is ended as

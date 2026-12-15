@@ -9731,7 +9731,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         is in the recycle bin, and what refers to the name with which of the two it takes today (a
                         workflow step, a reaction, a schedule binding; the trigger route refuses the name).
                         <ul>
-                            <li>Resolve each pair <strong>on 2.5.9</strong>: change the name in the file (or
+                            <li>Resolve each pair <strong>on the release you upgrade from</strong> (2.5.9 and 2.6.0
+                                were not released on their own: from 2.5.8, on 2.5.8): change the name in the file (or
                                 remove the file) in its repository and sync, or delete the app's definition and
                                 purge it. The editors do not rename a definition built in the app. Then run
                                 <code>cronomicon preflight</code> again.</li>
@@ -9742,8 +9743,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                 as their names always have (<code>central_holds_work</code> lists them, &sect;8.10).
                                 Schedules are judged for each agency alone.</li>
                             <li>A database older than 2.4.0 is first brought to 2.5.9's schema (1870) and asked
-                                there. If it is refused, it stays at 1870, and the message says to start 2.5.9 on
-                                it. <code>preflight</code> does not report the section for such a database: run it
+                                there. If it is refused, it stays at 1870, which the release that wrote it does not
+                                know: restore the backup taken before the start, resolve the names on that release,
+                                and start again. <code>preflight</code> does not report the section for such a database: run it
                                 again once the database is on 2.4.0 or later.</li>
                         </ul>
                     </li>
