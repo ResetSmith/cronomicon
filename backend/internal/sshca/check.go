@@ -118,14 +118,14 @@ func Check(r Request, ca ssh.PublicKey, c *ssh.Certificate, now time.Time) error
 		}
 	}
 	if c.ValidBefore == ssh.CertTimeInfinity || c.ValidBefore > uint64(r.ValidBefore.Unix()) {
-		return fmt.Errorf("%w: it is valid until after the end asked", ErrIssued)
+		return fmt.Errorf("%w: %w", ErrIssued, ErrEndsAfterAsked)
 	}
 	earliest := now.Add(-StartTolerance).Unix()
 	if earliest < 0 || c.ValidAfter < uint64(earliest) {
-		return fmt.Errorf("%w: it is valid from more than %s ago", ErrIssued, StartTolerance)
+		return fmt.Errorf("%w: %w", ErrIssued, ErrStartsTooEarly)
 	}
 	if c.ValidAfter > uint64(now.Add(StartAheadTolerance).Unix()) {
-		return fmt.Errorf("%w: it is not valid until %ds from now", ErrIssued, int64(c.ValidAfter)-now.Unix())
+		return fmt.Errorf("%w: %w", ErrIssued, startsLater(int64(c.ValidAfter)-now.Unix()))
 	}
 	if c.ValidAfter >= c.ValidBefore {
 		return fmt.Errorf("%w: its validity is empty", ErrIssued)
@@ -178,3 +178,12 @@ func verifySignature(c *ssh.Certificate) error {
 	}
 	return checker.CheckCert(c.ValidPrincipals[0], c)
 }
+
+// startsLater is ErrStartsLater with how long until the certificate starts,
+// in the words Check has always used.
+type startsLater int64
+
+func (s startsLater) Error() string {
+	return fmt.Sprintf("it is not valid until %ds from now", int64(s))
+}
+func (startsLater) Is(target error) bool { return target == ErrStartsLater }

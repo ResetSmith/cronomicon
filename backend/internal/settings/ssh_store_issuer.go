@@ -370,17 +370,8 @@ func describeSigningFailure(err error, in StoreSSHIssuerInput, maxValidity time.
 			"that names none), and a certificate wider than asked is discarded. Clear the role's default_extensions."
 	case has("critical options are not those asked"):
 		return "the role's default_critical_options added options Cronomicon did not ask for. Clear them."
-	case has("valid from more than"):
-		// Either cause gives the same start: a long not_before_duration, or the
-		// store's clock BEHIND Cronomicon's (6 minutes behind was told only of
-		// the former on the RHEL 8 VM, 2026-12-14).
-		return fmt.Sprintf("the certificate starts more than %s back: the role's not_before_duration is longer than %s, or the store's clock is behind Cronomicon's. Set not_before_duration to %s or less (the default is 30s), and correct the clocks.", sshca.StartTolerance, sshca.StartTolerance, sshca.StartTolerance)
-	case has("not valid until") && has("from now"):
-		return "the certificate starts in the future: the store's clock is ahead of Cronomicon's by more than the " +
-			"role's not_before_duration, and a host on the right time refuses the certificate until then. Correct the " +
-			"clocks, and leave not_before_duration at its default (30s)."
-	case has("valid until after the end asked"):
-		return "the certificate ends later than asked: the store's clock is ahead of Cronomicon's. Correct the clocks."
+	case storeClockAdvice(err) != "":
+		return storeClockAdvice(err)
 	case has("an RSA CA must sign with"):
 		return "the role signs with ssh-rsa (SHA-1), which OpenSSH 8.2 and later and every FIPS host refuse. Set the " +
 			"role's algorithm_signer to rsa-sha2-256 or rsa-sha2-512."
@@ -603,4 +594,57 @@ func SetSSHMaxValidity(ctx context.Context, database *sql.DB, cfg *config.Config
 func AgencyHasOwnHashicorpStore(ctx context.Context, database *sql.DB, agency string) (bool, error) {
 	provider, exists, err := agencyVaultProvider(ctx, database, agency)
 	return exists && provider == hashicorp.ID, err
+}
+
+// storeClockAdvice is what a store's clock out of step with Cronomicon's does
+// to a certificate, in words with the fix, for each of sshca.Check's three
+// refusals of the validity window; "" for any other error. A store sets the
+// window from its own clock. Test signing's finding, a run's failure and the
+// notice agency_ssh_issuer_failing all say it: until 2026-12-15 a run and
+// the notice said only "a certificate wider than was asked", which reads as
+// a role's policy (found by real runs through a store on the RHEL 8 VM).
+func storeClockAdvice(err error) string {
+	switch {
+	case errors.Is(err, sshca.ErrStartsTooEarly):
+		// Either cause gives the same start: a long not_before_duration, or the
+		// store's clock BEHIND Cronomicon's (6 minutes behind was told only of
+		// the former on the RHEL 8 VM, 2026-12-14).
+		return fmt.Sprintf("the certificate starts more than %s back: the role's not_before_duration is longer than %s, "+
+			"or the store's clock is behind Cronomicon's. Set not_before_duration to %s or less (the default is 30s), "+
+			"and correct the clocks.", sshca.StartTolerance, sshca.StartTolerance, sshca.StartTolerance)
+	case errors.Is(err, sshca.ErrStartsLater):
+		return "the certificate starts in the future: the store's clock is ahead of Cronomicon's by more than the " +
+			"role's not_before_duration, and a host on the right time refuses the certificate until then. Correct the " +
+			"clocks, and leave not_before_duration at its default (30s)."
+	case errors.Is(err, sshca.ErrEndsAfterAsked):
+		return "the certificate ends later than asked: the store's clock is ahead of Cronomicon's. Correct the clocks."
+	}
+	return ""
+}
+
+// storeClockError is a store's certificate refused for its validity window,
+// said as the clock advice with Check's own words after it, for a run's log
+// and the notice (which add their own full stop). It is still ErrIssued.
+type storeClockError struct {
+	advice string
+	err    error
+}
+
+func (e *storeClockError) Error() string {
+	return strings.TrimSuffix(e.advice, ".") + " (the certificate as signed: " +
+		strings.TrimPrefix(e.err.Error(), sshca.ErrIssued.Error()+": ") + ")"
+}
+
+func (e *storeClockError) Unwrap() error { return e.err }
+
+// withStoreClockAdvice names the clock in a store issuer's refused
+// certificate; any other issuer's error, or any other error, is as it was.
+func withStoreClockAdvice(issuer string, err error) error {
+	if issuer != sshca.KindHashicorp {
+		return err
+	}
+	if advice := storeClockAdvice(err); advice != "" {
+		return &storeClockError{advice: advice, err: err}
+	}
+	return err
 }

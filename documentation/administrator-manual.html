@@ -7442,7 +7442,8 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         every signature, and Test signing says <em>the certificate starts in the future</em>. A start
                         more than 5 minutes back is discarded as well, and that is either a long
                         <code>not_before_duration</code> or a store whose clock is <em>behind</em> Cronomicon's; Test
-                        signing names both. Keep both clocks on NTP, and leave <code>not_before_duration</code> at its
+                        signing names both. A run that fails for any of these says the same in its log, as does the
+                        notice <code>agency_ssh_issuer_failing</code>. Keep both clocks on NTP, and leave <code>not_before_duration</code> at its
                         default.</p>
                 </div>
                 <p class="muted"><code>agency_ssh_issuer_failing</code> is held in the server's memory: after a
@@ -11186,7 +11187,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                     (<code>agency_ssh_issuer_failing</code>, since 2.5.8)</td>
                                 <td>An issuer slot (<code>active</code> or <code>next</code>) could not sign: its CA could
                                     not be opened, its store refused, or it returned a certificate wider than asked or
-                                    signed by another CA than the slot records. Runs that need a certificate from it fail;
+                                    signed by another CA than the slot records (a store whose clock is out of step with
+                                    Cronomicon's: the notice and the run's log then name the clock). Runs that need a certificate from it fail;
                                     they never fall back. Held in memory: after a restart the next failing signature raises
                                     it again. The agency's.</td>
                                 <td>Fix the issuer (its findings: Test signing on Settings &rarr; SSH certificates,

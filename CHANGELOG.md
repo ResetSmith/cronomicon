@@ -171,6 +171,15 @@ email come back as their defaults.
   alone; a store whose clock is behind Cronomicon's gives the same start.
   Test signing now names both causes (found with OpenBao 6 minutes behind on
   a RHEL 8 host).
+- **A run that a store's clock stops says so.** A certificate a Vault /
+  OpenBao issuer signs from a clock out of step with Cronomicon's (ending
+  later than asked, starting in the future, or starting more than 5 minutes
+  back) failed the run with "the issuer returned a certificate wider than
+  was asked", which reads as the role's policy, and the notice
+  `agency_ssh_issuer_failing` said the same. Both now give Test signing's
+  words, naming the store's clock and the fix, followed by the certificate's
+  own (found by real runs through OpenBao and HashiCorp Vault with the
+  store's clock moved on a RHEL 8 host).
 - **A certificate refused for its source address is named in the run's
   log.** A host that sees the runner from another address than the
   runner's source addresses (through NAT or a proxy) refuses its

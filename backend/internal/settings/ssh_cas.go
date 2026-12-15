@@ -456,7 +456,9 @@ func IssueSSHCertificate(ctx context.Context, database *sql.DB, cfg *config.Conf
 		return fail(err)
 	}
 	if err := sshca.Check(r, recorded, cert.Cert, time.Now()); err != nil {
-		return fail(err)
+		// A store sets the validity window from its own clock: a run's log and
+		// the notice name the clock, as Test signing does (2026-12-15).
+		return fail(withStoreClockAdvice(sl.Issuer, err))
 	}
 	forgetSSHIssuerFailure(agency, slot)
 	// Recorded before it is handed out: a certificate the ledger does not
