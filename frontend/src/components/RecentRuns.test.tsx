@@ -101,3 +101,42 @@ describe("RecentRuns", () => {
     });
   });
 });
+
+// A runner's Recent jobs (2026-12-15): the list spans jobs, fills its column
+// and pages 25 at a time with no other size offered.
+describe("RecentRuns — a list that spans jobs and fills its column", () => {
+  const pager: PagerState = { page: 0, setPage: vi.fn(), pageSize: 25, setPageSize: vi.fn() };
+  const heads = () => Array.from(document.querySelectorAll("thead th")).map((th) => th.textContent);
+
+  it("names each run's job, and puts a failed run's exit code beside its result instead of in a column", () => {
+    render(<RecentRuns runs={RUNS} loading={false} error={null} showJob />);
+    expect(heads()).toEqual(["Trace", "Job", "Result", "Started", "Duration", "By"]);
+    expect(screen.getByText("deploy-web")).toBeTruthy();
+    expect(screen.getByText("db-migrate")).toBeTruthy();
+    expect(screen.getByTitle("Exit code 1").textContent).toBe("1");
+    // Without it the columns are as they were.
+    cleanup();
+    render(<RecentRuns runs={RUNS} loading={false} error={null} />);
+    expect(heads()).toEqual(["Trace", "Result", "Started", "Duration", "Exit", "By"]);
+  });
+
+  it("keeps its footer when filling, with one page size and so no size chooser", () => {
+    render(<RecentRuns runs={RUNS} loading={false} error={null} pager={pager} page={0} total={2} noun="jobs" fill sizes={[25]} />);
+    expect(screen.getByText(/1–2 of 2 jobs/)).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Rows per page" })).toBeNull();
+    // Not filling, a single page carries no footer (as before).
+    cleanup();
+    render(<RecentRuns runs={RUNS} loading={false} error={null} pager={pager} page={0} total={2} />);
+    expect(screen.queryByText(/of 2 runs/)).toBeNull();
+  });
+
+  it("holds its space when filling with no rows, and grows to an expanded log", () => {
+    const { container, rerender } = render(<RecentRuns runs={[]} loading={false} error={null} emptyText="None yet." fill />);
+    expect((screen.getByText("None yet.").parentElement as HTMLElement).style.minHeight).toBe("340px");
+    rerender(<RecentRuns runs={RUNS} loading={false} error={null} fill />);
+    // Collapsed, the rows sit in an absolutely placed scroller, so the column sets the height.
+    expect(container.querySelector<HTMLElement>("table")!.parentElement!.style.position).toBe("absolute");
+    fireEvent.click(screen.getByText("Success"));
+    expect(container.querySelector<HTMLElement>("table")!.parentElement!.style.position).toBe("");
+  });
+});

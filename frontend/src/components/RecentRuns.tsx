@@ -36,7 +36,7 @@ function fmtWhen(iso?: string | null): string {
 // scrollport gone, a sticky header would pin against the PAGE scroll and paint
 // over the log the operator just opened.
 const runTh = (sticky: boolean): React.CSSProperties => ({ textAlign: "left", padding: "7px 12px", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, whiteSpace: "nowrap", ...(sticky ? { position: "sticky" as const, top: 0, zIndex: 1 } : null), background: c.panel2 });
-const runTd: React.CSSProperties = { padding: "7px 12px", whiteSpace: "nowrap" };
+const runTdBase: React.CSSProperties = { padding: "7px 12px", whiteSpace: "nowrap" };
 
 function runDotColor(status?: Run["status"]): string {
   if (status === "danger") return c.danger;
@@ -140,6 +140,9 @@ export function RecentRuns({
   page = 0,
   total = 0,
   noun = "runs",
+  showJob = false,
+  fill = false,
+  sizes,
 }: {
   runs: Run[];
   loading: boolean;
@@ -155,20 +158,48 @@ export function RecentRuns({
   page?: number;
   total?: number;
   noun?: string;
+  /** Adds a Job column: for a list that spans jobs (a runner's), not one job's own runs. */
+  showJob?: boolean;
+  /**
+   * Fill the height the parent gives (a flex column), instead of the fixed
+   * ~10-row cap: the box runs to the bottom of its column, the rows scroll
+   * inside it when they do not fit, and the footer stays at the bottom. The
+   * loading, error and empty states sit in the same box, so the space is the
+   * list's whether or not it has rows. An expanded log still grows the box
+   * (FX-11). Never shorter than the fixed cap.
+   */
+  fill?: boolean;
+  /** The page sizes the footer offers (Pager's own default when omitted); one size means no chooser. */
+  sizes?: number[];
 }) {
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   // Keyed off a row that is actually present, not merely off a remembered trace
   // id: a refetch that drops the expanded run must restore the cap with it.
   const expanded = runs.some((r) => r.traceId === openTrace);
-  const showPager = !!pager && (total > pager.pageSize || page > 0);
+  // A filling list always carries its footer once it has rows: it anchors the
+  // bottom of the box and says how many there are.
+  const showPager = !!pager && (total > pager.pageSize || page > 0 || (fill && runs.length > 0));
+  // With a Job column the exit code rides beside the result (shown when it is
+  // not zero) instead of holding a column, and the widths are fixed: Trace,
+  // Result, Started and Duration take what they need, Job and By share the
+  // rest and shorten with an ellipsis, so the table never scrolls sideways.
+  const colCount = 6;
+  const clip: React.CSSProperties = { overflow: "hidden", textOverflow: "ellipsis" };
+  const runTd: React.CSSProperties = showJob ? { ...runTdBase, padding: "7px 8px 7px 12px" } : runTdBase;
+  const box: React.CSSProperties = { border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" };
+  // Filling: the box is a flex column as tall as its parent allows.
+  const fillBox: React.CSSProperties = { ...box, flex: 1, display: "flex", flexDirection: "column", minHeight: RECENT_RUNS_MAX_H };
+  const blocked = (node: React.ReactNode) => (
+    <div style={{ ...fillBox, alignItems: "center", justifyContent: "center", padding: 16, textAlign: "center" }}>{node}</div>
+  );
   return (
-    <div>
+    <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
       {loading ? (
-        <InlineLoading what="runs" />
+        fill ? blocked(<InlineLoading what="runs" />) : <InlineLoading what="runs" />
       ) : error ? (
-        <div style={{ fontSize: c.fontSm, color: c.danger, padding: "8px 0" }}>{error}</div>
+        fill ? blocked(<span style={{ fontSize: c.fontSm, color: c.danger }}>{error}</span>) : <div style={{ fontSize: c.fontSm, color: c.danger, padding: "8px 0" }}>{error}</div>
       ) : runs.length === 0 ? (
-        <div style={{ fontSize: c.fontSm, color: c.textMuted, padding: "8px 0" }}>{emptyText}</div>
+        fill ? blocked(<span style={{ fontSize: c.fontSm, color: c.textMuted }}>{emptyText}</span>) : <div style={{ fontSize: c.fontSm, color: c.textMuted, padding: "8px 0" }}>{emptyText}</div>
       ) : (
         // Cap the list at ~10 rows tall and scroll the rest. The header is sticky
         // so the columns stay labelled while scrolling.
@@ -179,16 +210,38 @@ export function RecentRuns({
         // expansion, and let the sticky <th> paint over the top of the log. A log
         // you deliberately expanded is the thing you came to read, so the container
         // grows to it instead.
-        <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
-        <div style={{ maxHeight: expanded ? undefined : RECENT_RUNS_MAX_H, overflowY: expanded ? "visible" : "auto", overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm }}>
+        //
+        // Filling (`fill`): the scrollport takes what is left of the box and the
+        // table sits in it absolutely, so the rows never set the box's height:
+        // the parent's column does, and rows past it scroll.
+        <div style={fill ? fillBox : box}>
+        {((table: React.ReactNode) =>
+          fill && !expanded ? (
+            <div style={{ flex: "1 1 0", minHeight: 0, position: "relative" }}>
+              <div style={{ position: "absolute", inset: 0, overflow: "auto" }}>{table}</div>
+            </div>
+          ) : (
+            <div style={{ maxHeight: expanded || fill ? undefined : RECENT_RUNS_MAX_H, overflowY: expanded ? "visible" : "auto", overflowX: "auto" }}>{table}</div>
+          ))(
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm, tableLayout: showJob ? "fixed" : "auto" }}>
+            {showJob && (
+              <colgroup>
+                <col style={{ width: 138 }} />
+                <col />
+                <col style={{ width: 118 }} />
+                <col style={{ width: 74 }} />
+                <col style={{ width: 80 }} />
+                <col style={{ width: 104 }} />
+              </colgroup>
+            )}
             <thead>
               <tr style={{ background: c.panel2 }}>
                 <th style={runTh(!expanded)}>Trace</th>
+                {showJob && <th style={runTh(!expanded)}>Job</th>}
                 <th style={runTh(!expanded)}>Result</th>
                 <th style={runTh(!expanded)}>Started</th>
                 <th style={runTh(!expanded)}>Duration</th>
-                <th style={runTh(!expanded)}>Exit</th>
+                {!showJob && <th style={runTh(!expanded)}>Exit</th>}
                 <th style={runTh(!expanded)}>By</th>
               </tr>
             </thead>
@@ -203,15 +256,29 @@ export function RecentRuns({
                       hoverTint={open ? c.primaryBg : c.panelHover}
                     >
                       <td style={runTd}><TraceId id={r.traceId} color={c.accent} /></td>
-                      <td style={runTd}>{r.status ? <Badge status={r.status} label={statusLabel(r.status)} /> : "—"}</td>
+                      {showJob && (
+                        <td style={{ ...runTd, ...clip }} title={r.jobName ?? undefined}>
+                          {r.jobName ?? "—"}
+                        </td>
+                      )}
+                      <td style={runTd}>
+                        {r.status ? <Badge status={r.status} label={statusLabel(r.status)} /> : "—"}
+                        {showJob && !!r.exitCode && (
+                          <span title={`Exit code ${r.exitCode}`} style={{ marginLeft: 6, fontFamily: c.mono, fontSize: c.fontXs, color: c.danger }}>
+                            {r.exitCode}
+                          </span>
+                        )}
+                      </td>
                       <td style={{ ...runTd, color: c.textSec }}>{fmtWhen(r.startedAt)}</td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
-                      <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>
-                      <td style={{ ...runTd, color: c.textSec }}>{r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}</td>
+                      {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
+                      <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
+                        {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
+                      </td>
                     </HoverTr>
                     {open && r.traceId && (
                       <tr>
-                        <DetailCell colSpan={6} padding="10px 14px" background={c.panel} cellStyle={{ borderBottom: `1px solid ${c.border}` }}>
+                        <DetailCell colSpan={colCount} padding="10px 14px" background={c.panel} cellStyle={{ borderBottom: `1px solid ${c.border}` }}>
                           {/* width:0 + minWidth:100% collapses this cell's intrinsic
                               width so an unbreakable log line (a long path, a URL, a
                               base64 blob) can never inflate the table and drag the
@@ -235,8 +302,8 @@ export function RecentRuns({
               })}
             </tbody>
           </table>
-        </div>
-        {showPager && <Pager pager={pager!} page={page} total={total} noun={noun} shown={runs.length} />}
+        )}
+        {showPager && <Pager pager={pager!} page={page} total={total} noun={noun} shown={runs.length} sizes={sizes} />}
         </div>
       )}
     </div>

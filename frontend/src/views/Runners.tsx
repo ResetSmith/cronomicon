@@ -848,6 +848,9 @@ function SecretInjectionEditor({ runner, canConfig, onSaved }: { runner: Runner;
 // read-only managed-settings summary, an agent version/upgrade hint, the
 // currently-running list, reliability mini-stats, and the recent-jobs history.
 // It fetches the runner's recent job runs on mount (i.e. on expand).
+/** A runner's Recent jobs shows this many a page, with no other size offered. */
+const RECENT_JOBS_PAGE_SIZE = 25;
+
 function RunnerDetail({
   runner,
   serverVersion,
@@ -884,7 +887,7 @@ function RunnerDetail({
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so the runner's full job history stays reachable past the former
   // 20-row cap.
-  const runsPager = usePager();
+  const runsPager = usePager(RECENT_JOBS_PAGE_SIZE);
   const runsQ = useGet<unknown>(
     () => api.GET("/runs", { params: { query: { runnerId: runner.id!, kind: "job", page: runsPager.page + 1, pageSize: runsPager.pageSize } } }),
     [runner.id, runsPager.page, runsPager.pageSize],
@@ -994,8 +997,10 @@ function RunnerDetail({
 
       {/* R2 — two columns at wide viewports: configuration (left), activity
           (right). Flex-basis wrap collapses this to one column when narrow. */}
-      <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+      {/* The columns end level (2026-12-15): they stretch to the taller one, and
+          Recent jobs, last in the activity column, fills what is left of it. */}
+      <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "stretch" }}>
+        <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           {/* Overview facts — populated fields only (R5), in an aligned grid so
               labels form scanning columns. FX-14: Protocol and Registered stay in
               the Registration section, the one place that carries them. */}
@@ -1180,7 +1185,7 @@ function RunnerDetail({
         </div>
 
         {/* Activity column — what has this runner been doing. */}
-        <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+        <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           {inflight.length > 0 && (
             <Section title={`Currently running (${inflight.length})`}>
               {/* R7 — hairline rows, the same frameless treatment as every other
@@ -1212,7 +1217,9 @@ function RunnerDetail({
             </Section>
           )}
 
-          <Section title="Recent jobs">
+          {/* 25 a page, fixed: the box is as tall as the column allows, and a
+              page's rows scroll inside it when they do not fit. */}
+          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill>
             <RecentRuns
               runs={runs}
               loading={runsQ.loading}
@@ -1221,6 +1228,10 @@ function RunnerDetail({
               pager={runsPager}
               page={runsPager.page}
               total={runsPg.totalItems}
+              noun="jobs"
+              showJob
+              fill
+              sizes={[RECENT_JOBS_PAGE_SIZE]}
             />
           </Section>
         </div>

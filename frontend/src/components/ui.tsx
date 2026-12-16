@@ -2442,15 +2442,18 @@ export function Section({
   info,
   actions,
   children,
+  fill,
 }: {
   title: ReactNode;
   info?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
+  /** The last section of a flex column: it takes the column's remaining height and hands it to its content. */
+  fill?: boolean;
 }) {
   const [showInfo, setShowInfo] = useState(false);
   return (
-    <div>
+    <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }}>
         <span style={{ fontSize: c.fontSm, fontWeight: 600, color: c.text }}>{title}</span>
         {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
