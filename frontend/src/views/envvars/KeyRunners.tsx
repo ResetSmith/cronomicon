@@ -52,10 +52,18 @@ export function KeyRunnersCell({ cred }: { cred: Credential }) {
       </span>
     );
   }
+  // Restricted and assigned to no runner: no run is handed it, so it stands
+  // out in the warning colour.
+  if (names.length === 0) {
+    return (
+      <span title="Restricted, and assigned to no runner: no run is handed it. Assign runners to use it." style={chip(`${c.warning}22`, c.warning)}>
+        Restricted · none
+      </span>
+    );
+  }
   // The runners it is assigned to are in the title; the panel lists them.
-  const title = names.length === 0 ? "Restricted, and assigned to no runner: no run is handed it." : `Restricted to ${names.join(", ")}`;
   return (
-    <span title={title} style={chip(`${c.primary}22`, c.primary)}>
+    <span title={`Restricted to ${names.join(", ")}`} style={chip(`${c.primary}22`, c.primary)}>
       Restricted
     </span>
   );

@@ -7037,7 +7037,8 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                         to pick from; a key created with none, in the form or through the API, is restricted and
                         reaches no runner until it is assigned. The <em>Runners</em> column of the SSH Keys tab marks
                         each key <em>Restricted</em> (its runners are named when you hover over it, and listed when
-                        you expand the key) or <em>Unrestricted</em>.</li>
+                        you expand the key), <em>Restricted · none</em> in the warning colour when it is assigned
+                        to no runner (no run is handed it), or <em>Unrestricted</em>.</li>
                     <li><strong>A key from before 2.5.7 is unrestricted</strong>, as it always was: any runner of
                         its agency may be handed it. The column marks it <em>Unrestricted</em>, and the notice
                         <code>key_unrestricted</code> (one per agency, with the count, &sect;8.10) lists them until

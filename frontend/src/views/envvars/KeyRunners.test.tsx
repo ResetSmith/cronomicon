@@ -47,7 +47,7 @@ describe("KeyRunnersCell", () => {
     const { rerender } = render(<KeyRunnersCell cred={cred({ runnerRestricted: false, runners: [] })} />);
     expect(screen.getByText("Unrestricted")).toBeTruthy();
     rerender(<KeyRunnersCell cred={cred({ runnerRestricted: true, runners: [] })} />);
-    expect(screen.getByText("Restricted").getAttribute("title")).toMatch(/assigned to no runner/);
+    expect(screen.getByText("Restricted · none").getAttribute("title")).toMatch(/assigned to no runner/);
     rerender(<KeyRunnersCell cred={cred({ runnerRestricted: true, runners: ["fin-1", "fin-2", "fin-3 (gone)"] })} />);
     expect(screen.getByText("Restricted").getAttribute("title")).toBe("Restricted to fin-1, fin-2, fin-3 (gone)");
   });

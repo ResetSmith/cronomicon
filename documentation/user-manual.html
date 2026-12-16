@@ -6974,8 +6974,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         that detaches it from its host records first (they fall back to no key until reassigned).
                     </li>
                     <li><strong>Runners</strong> (since 2.5.7): the column says whether the key is <em>Restricted</em> to
-                        the runners it is assigned to (hover over it for their names) or <em>Unrestricted</em>, as a
-                        key from before 2.5.7 is. A key you
+                        the runners it is assigned to (hover over it for their names), <em>Restricted · none</em> in
+                        the warning colour when it is assigned to no runner and so no run can use it, or
+                        <em>Unrestricted</em>, as a key from before 2.5.7 is. A key you
                         add picks its runners in the same form, and reaches only those. Expand a key to see each
                         runner's last run with the key and its last connection test, and, with <strong>Configure
                             app</strong>: <strong>Assign runners…</strong> (the first assignment of an <em>Any
