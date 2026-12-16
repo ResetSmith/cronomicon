@@ -679,11 +679,10 @@ export function ScopesTab({
                                 </div>
 
                                 {/* The scope's own content. */}
-                                {(showHosts || showInventory) && (
-                                  <Section title="Hosts & inventory">
-                                    {showHosts && (
+                                {showHosts && (
+                                  <Section title={`Hosts (${s.hosts!.length})`}>
+                                    {(
                                       <div>
-                                        <div style={{ ...labelStyle(), marginBottom: 6 }}>Hosts ({s.hosts!.length})</div>
                                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                                           {s.hosts!.map((h) => (
                                             <code
@@ -704,8 +703,24 @@ export function ScopesTab({
                                         </div>
                                       </div>
                                     )}
-                                    {showInventory && <InventoryPanel scopeId={s.id as string} sayEmpty={!showHosts} />}
                                   </Section>
+                                )}
+
+                                {/* 2.6.2 — what opens or runs long comes last in a panel
+                                    (the owner): the inventory's groups and host variables
+                                    are a section that opens on demand, with the two below.
+                                    It is read (one request) only when it is opened. */}
+                                {showInventory && (
+                                  <Disclosure
+                                    title="Inventory"
+                                    summary="Groups and host variables"
+                                    open={sectionIsOpen("inventory", false)}
+                                    onToggle={() => toggleSection("inventory", false)}
+                                  >
+                                    <div style={{ padding: "10px 12px 4px" }}>
+                                      <InventoryPanel scopeId={s.id as string} sayEmpty />
+                                    </div>
+                                  </Disclosure>
                                 )}
 
                                 {/* Where it runs. A scope belongs to ONE agency

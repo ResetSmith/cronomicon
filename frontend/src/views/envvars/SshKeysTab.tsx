@@ -470,7 +470,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               }}
                             />
                           )}
-                          {v.id && <RowUsagePanel kind="key" id={v.id} />}
                           </DetailPanel>
                           <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
                           <div style={{ marginTop: 12 }}>
@@ -480,6 +479,9 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
                             )}
                           </div>
+                          {/* 2.6.2 — what grows or opens comes last in a panel (the owner):
+                              the usage history sat between Details and the reference. */}
+                          {v.id && <RowUsagePanel kind="key" id={v.id} />}
                         </DetailCell>
                       </tr>
                     )}

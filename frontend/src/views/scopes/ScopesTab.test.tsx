@@ -652,7 +652,11 @@ describe("ScopesTab — the expanded panel's layout", () => {
     const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1 }], true);
     const q = within(container);
     expand(q, "edge-lab");
-    await waitFor(() => expect(q.getByText("Hosts & inventory")).toBeTruthy());
+    await waitFor(() => expect(q.getByText("host1.internal")).toBeTruthy());
+    // 2.6.2: the inventory is a section that opens on demand, with the settings.
+    const inventory = q.getByRole("button", { name: /^Inventory/ });
+    expect(inventory.getAttribute("aria-expanded")).toBe("false");
+    expect(inventory.textContent).toMatch(/Groups and host variables/);
     // The summary: the agency, where it runs, how it logs in, and the way to bind runners.
     expect(q.getByText("Any runner of Finance")).toBeTruthy();
     expect(q.getByText("Keys")).toBeTruthy();
@@ -660,7 +664,11 @@ describe("ScopesTab — the expanded panel's layout", () => {
     expect(q.getByText("host1.internal")).toBeTruthy();
     // The settings are closed, each header saying its state.
     const placement = q.getByRole("button", { name: PLACEMENT });
-    expect(placement.getAttribute("aria-expanded")).toBe("false");
+// What opens comes last, in one order: Inventory, Placement, SSH logins.
+    const named = /(Inventory|Placement|SSH logins)/;
+    const heads = q.getAllByRole("button").filter((b) => b.hasAttribute("aria-expanded") && named.test(b.textContent ?? ""));
+    expect(heads.map((b) => (b.textContent ?? "").match(named)![0])).toEqual(["Inventory", "Placement", "SSH logins"]);
+        expect(placement.getAttribute("aria-expanded")).toBe("false");
     expect(placement.textContent).toMatch(/Not bound to named runners/);
     expect(q.getByRole("button", { name: SSH_SECTION }).getAttribute("aria-expanded")).toBe("false");
     expect(q.queryByLabelText("Agency for edge-lab")).toBeNull();

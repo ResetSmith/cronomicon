@@ -53,10 +53,9 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
 - **A scope's expanded panel** is in three parts instead of one stack of
   paragraphs: a summary (Agency, Runners with **Bind runners…**, SSH logins,
   the number of hosts, tags, and a Git scope's owner and files), then
-  **Hosts & inventory** (the inventory's groups side by side, host variables
-  in two columns), then **Placement & host keys** and **SSH logins &
-  certificates** as sections that open when clicked, each header saying its
-  state. Placement opens by itself when no bound runner can claim work or
+  **Hosts**, then **Inventory** (its groups side by side, host variables in
+  two columns), **Placement & host keys** and **SSH logins & certificates**
+  as sections that open when clicked, each header saying its state. Placement opens by itself when no bound runner can claim work or
   the scope is in no agency or several. The SSH section is shown to those
   who configure the scope; everyone else reads *Keys* or *Certificates* in
   the summary.
@@ -93,6 +92,10 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
 - **History hides Completed until it is asked for** (Started and Duration say
   the same), on a browser with no column choice of its own for that table. It
   is in the **Columns** menu, which now reads *1 hidden*.
+- **What opens or runs long comes last in an expanded row.** A secret's and
+  an SSH key's **Usage** history is below the reference and the tags instead
+  of between them and the details, and a scope's inventory is one of the
+  sections at the foot of its panel, read when it is opened.
 - **Notices of one kind are said once.** Several notices of the same kind in
   one agency (five hosts with the same condition were five paragraphs that
   differed by a name) are one entry with a count, the first of them shown, and

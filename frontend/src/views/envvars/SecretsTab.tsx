@@ -564,7 +564,6 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                               </div>
                             </div>
                           </DetailGrid>
-                          {v.id && <RowUsagePanel kind="secret" id={v.id} />}
                           </DetailPanel>
                           <ReferenceField reference={v.reference} semantics="Resolves to the secret value at run time (always redacted in logs)." />
                           <div style={{ marginTop: 12 }}>
@@ -574,6 +573,9 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                               <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(v.id)]}</div>
                             )}
                           </div>
+                          {/* 2.6.2 — what grows or opens comes last in a panel (the owner):
+                              the usage history sat between Details and the reference. */}
+                          {v.id && <RowUsagePanel kind="secret" id={v.id} />}
                         </DetailCell>
                       </tr>
                     )}
