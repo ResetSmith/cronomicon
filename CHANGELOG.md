@@ -13,6 +13,143 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.6.2] - 2026-12-16
+
+The screens, tidied. SSH Targets finds a host among many; an expanded row
+opens with one strip of its actions, puts its content first and keeps its
+long lists in check; the column a table is read for stays on screen; and
+the administration agency offers only what works there. **Edit and Delete
+are no longer on the rows of Env Vars, Scopes, Agencies and Schedules: open
+the row.** Nothing changes in the API, the database or the runner protocol.
+
+### Upgrading
+
+From 2.6.1 this is a change of image: no migration (schema v1990), no
+`preflight` section, protocol **15**. From 2.5.8 or earlier, read
+"Upgrading from 2.5.8" under 2.6.1 below first. Tell the people who use it
+two things: **Edit** and **Delete** for a variable, secret, SSH key, scope,
+agency and schedule are now in the strip at the top of the item's expanded
+row, not on the row; and the administration agency's sidebar is shorter.
+
+### Added
+
+- **SSH Targets: a view by scope.** The Host Registry opens **By scope**: a
+  section for each scope its records were imported for, by name, with its
+  number of hosts and how many failed their last test; then *Other scopes*
+  (a scope the list cannot name) and *Written by hand*. Past 25 records
+  shown the sections open collapsed, with **Expand all** and **Collapse
+  all**. **List** is the one table as before; the browser remembers the
+  view.
+- **SSH Targets: filters.** The status tiles filter the registry (click
+  *Errors* for the records that failed; click it again, or *Total*, for
+  every status) and count what the other filters keep. **OS**, **Key** (a
+  key the records name, or *No key*) and **Origin** (imported for a scope,
+  or written by hand) filter too, and the search also matches the user, the
+  key and the scope's name. **Clear filters** shows everything again;
+  filters are not remembered.
+- **A link to a scope.** A section's **Open scope** opens the Scopes page on
+  that scope, expanded and in view (`/scopes?scope=<id>`); a scope that is
+  not in the agency's list says so.
+- **Runners: a Job column in Recent jobs**, which listed runs of every job
+  without naming one.
+
+### Changed
+
+- **A scope's expanded panel** is in three parts instead of one stack of
+  paragraphs: a summary (Agency, Runners with **Bind runners…**, SSH logins,
+  the number of hosts, tags, and a Git scope's owner and files), then
+  **Hosts**, then **Inventory** (its groups side by side, host variables in
+  two columns), **Placement & host keys** and **SSH logins & certificates**
+  as sections that open when clicked, each header saying its state.
+  Placement opens by itself when no bound runner can claim work or the scope
+  is in no agency or several. The SSH section is shown to those
+  who configure the scope; everyone else reads *Keys* or *Certificates* in
+  the summary.
+- **A runner's expanded panel** ends level: Recent jobs fills its column
+  (it was capped at about ten rows above empty space), 25 a page with no
+  other size offered, its rows scrolling inside the box when they do not
+  fit. A failed run's exit code sits beside its result instead of in a
+  column of its own.
+- **SSH Keys: the Runners column** says **Unrestricted**, **Restricted**
+  (its runners on hover), or **Restricted · none** in the warning colour for
+  a key assigned to no runner, which no run is handed. It used to list the
+  runners' names, *No runner* or *Any runner*.
+- **SSH Keys: the public key** is larger and its panel as tall as Details
+  beside it; **Download public key files** (OpenSSH, RFC4716) sits directly
+  under it. The line about `authorized_keys` is gone.
+- **Moving a secret, a variable, an SSH key or a host record to another
+  agency** is a **Move to another agency…** button (it was a drop-down
+  named *Repair: move to another agency…*). Its dialog says the row is
+  moved, not copied, asks which agency, says whose runs stop finding it and
+  asks for the reason. Still a global administrator's repair.
+- **The Columns button** is as tall as the buttons and filters beside it,
+  on every page that has one.
+- **The column a table is read for, or acted through, stays on screen.** A
+  table wider than its window scrolls sideways, and what sat at its right end
+  sat off screen: History's **Result** at any width below about 1,800px, and
+  the row's buttons on Runners and SSH Targets on a narrower window. That last
+  column now stays at the table's right edge while the others scroll beneath
+  it. In History,
+  Result is the last column by default, with Notes before it, and it may still
+  be moved or hidden from **Columns**: it holds the edge only while it is
+  last, so a browser that already keeps a column order for History has Result
+  where that order puts it until it is moved last or the menu's *Reset to
+  defaults* is used.
+- **History hides Completed until it is asked for** (Started and Duration say
+  the same), on a browser with no column choice of its own for that table. It
+  is in the **Columns** menu, which now reads *1 hidden*.
+- **What opens or runs long comes last in an expanded row.** A secret's and
+  an SSH key's **Usage** history is below the reference and the tags instead
+  of between them and the details, and a scope's inventory is one of the
+  sections at the foot of its panel, read when it is opened.
+- **The administration agency offers only what does something there.**
+  Working in it, the sidebar leaves out Scripts, Jobs, Workflows, Env Vars
+  and Runners, which could only say that it runs nothing; Schedules shows
+  its Calendars tab and Scopes its Agencies tab; and Settings leaves out the
+  agency's own Secret store, SSH certificates and Runner storage (each only
+  said to switch to an agency), SSH Targets, and the Recycle Bin when it is
+  empty. A page, tab or section stays while the administration still holds
+  rows of its kind from before 2.5.3, since that is where they are moved out
+  or deleted, and its address still opens it. Nothing changes in any other
+  agency.
+- **Refresh is the size of the buttons beside it** in every expanded row's
+  strip (it was a step shorter), and every small button states one face and
+  one line height, so a strip's buttons are one height.
+- **A list inside an expanded row no longer grows without end.** A secret's
+  or key's **Usage** reads *Referred to by* and *Changes* 25 at a time, and
+  says when *Changes* is the latest 100 (the most the server sends; older
+  ones are in History → Change Log). A scope shows its first 50 hosts and
+  **Show all N**; its inventory's groups and its host variables each scroll
+  within a fixed height. An opened group of notices is read 25 at a time. A
+  runner's **Capabilities** shows what it runs and the first collections, 20
+  in all, and **Show all N**: an Ansible agent declares every collection it
+  has, a hundred on the fat image.
+- **Notices of one kind are said once.** Several notices of the same kind in
+  one agency (five hosts with the same condition were five paragraphs that
+  differed by a name) are one entry with a count, the first of them shown, and
+  the rest behind **Show all**; each keeps its own text and its own
+  **Dismiss**, and **Dismiss all** hides the group in one step. The way to
+  the page where a notice is put right is a button beside it. What the
+  administration still holds stays one entry per kind of row, since each has
+  its own page.
+- **An item's actions are one strip at the top of its expanded row**, beside
+  **Refresh**, as a job's and a workflow's already were: on Env Vars
+  (Variables, Secrets, SSH Keys: **Edit**, **Move to another agency…**,
+  **Delete**), Scopes (**Edit** or *Edit in GitLab*, **Clone to an agency…**,
+  **Delete**), Scopes → Agencies (**Edit**, **Delete**) and Schedules
+  (**Download files**, **Edit**, **Delete**). The rows of those tables carry
+  no buttons and have no last column for them, so each table is narrower; the
+  buttons were on the row (Edit, Delete), inside the Details box (Move) or at
+  the foot of the panel (Clone, Delete Scope, a schedule's three). Open the
+  row to edit or delete. Who may do each, the reason a disabled one gives,
+  and every confirmation are as they were.
+- **Settings → Freezes says what a freeze does as a list**: what it stops,
+  what happens to runs that are waiting, what is already running, who may
+  start a run during one, and how one agency freezes its own work. The words
+  are the ones it had as a single sentence.
+
+---
+
 ## [2.6.1] - 2026-12-13
 
 A definition changes owner and stays itself. A job, a workflow or a schedule

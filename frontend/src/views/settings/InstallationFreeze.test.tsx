@@ -110,6 +110,25 @@ describe("the installation freeze (C11)", () => {
 });
 
 // 2.5.2 FZ-1 to FZ-6 — a freeze with a window.
+// 2.6.2: the card's explanation was one sentence of six clauses. It is a
+// labelled list now, and it still says every one of them.
+describe("the freeze card says what a freeze does, as a list (2.6.2)", () => {
+  it("keeps every clause under its label", async () => {
+    render(<InstallationFreezeCard canWrite />);
+    const list = await screen.findByLabelText("What an installation freeze does");
+    const said = (label: string) => {
+      const dt = [...list.querySelectorAll("dt")].find((el) => el.textContent === label);
+      return dt?.nextElementSibling?.textContent ?? "";
+    };
+    expect(said("Stops")).toMatch(/Schedules, reactions and file arrivals are skipped, with the reason\. Run and tokens are refused/);
+    expect(said("Waiting runs")).toMatch(/deferred run waits .* missed if that is more than a day .* waiting for a runner .* ended as skipped/);
+    expect(said("Already running")).toMatch(/Runs already going finish, and so do a running workflow's steps/);
+    expect(said("Running during a freeze")).toMatch(/Manage freezes and the run's own permission on one grant that reaches every agency .* with a reason, recorded and announced/);
+    expect(said("One agency only")).toMatch(/freeze calendar of its own \(Schedules → Calendars\)/);
+    expect(list.querySelectorAll("dt")).toHaveLength(5);
+  });
+});
+
 describe("a scheduled installation freeze (2.5.2 FZ)", () => {
   beforeEach(() => setAppZone("America/Los_Angeles"));
   afterEach(() => setAppZone(undefined));

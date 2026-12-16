@@ -51,7 +51,6 @@ const COL_W: Record<string, number> = {
   runners: 150,
   agencies: 150,
   tags: 150,
-  actions: 150,
 };
 
 // Copy text to the clipboard, best-effort.
@@ -76,7 +75,7 @@ function shortFp(fp?: string | null): string {
  * Only rendered where a public key exists; a Vault-source credential has none
  * stored (it resolves at run time), so it has nothing to download.
  */
-function PubKeyDownload({ publicKey, label, onError }: { publicKey: string; label: string; onError: (text: string) => void }) {
+function PubKeyDownload({ publicKey, label, onError, large }: { publicKey: string; label: string; onError: (text: string) => void; large?: boolean }) {
   const save = (format: "openssh" | "rfc4716") => {
     let text: string;
     try {
@@ -94,12 +93,12 @@ function PubKeyDownload({ publicKey, label, onError }: { publicKey: string; labe
   };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-      <span style={{ fontSize: c.fontXs, color: c.textSec }}>Download as</span>
-      <Btn small onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
+      <span style={{ fontSize: large ? c.fontBody : c.fontXs, color: c.textSec }}>Download public key files</span>
+      <Btn small={!large} onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
         OpenSSH
       </Btn>
-      <Btn small onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
-        RFC 4716
+      <Btn small={!large} onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
+        RFC4716
       </Btn>
     </div>
   );
@@ -242,37 +241,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
     { key: "runners", label: "Runners", width: COL_W.runners, cell: (v) => <KeyRunnersCell cred={v} /> },
     { key: "agencies", label: "Agencies", width: COL_W.agencies, cell: (v) => <AgencyCell names={v.id ? entityAgencies[v.id] : undefined} /> },
     { key: "tags", label: "Tags", width: COL_W.tags, cell: (v) => <InlineTags tags={tagState.tagsFor(v)} max={2} /> },
-    {
-      key: "actions",
-      label: "",
-      menuLabel: "Actions",
-      width: COL_W.actions,
-      fixed: true,
-      pin: "last",
-      cell: (v) => (
-        <span onClick={(e) => e.stopPropagation()}>
-          {canEdit && (
-            <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-              <Btn
-                onClick={() => setEditing(v)}
-                disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key")}
-                title={rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key") || undefined}
-              >
-                Edit
-              </Btn>
-              <Btn
-                dangerQuiet
-                onClick={() => setDeleting(v)}
-                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key")}
-                title={rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key") || undefined}
-              >
-                Delete
-              </Btn>
-            </div>
-          )}
-        </span>
-      ),
-    },
   ]);
 
   const doDelete = async (force: boolean) => {
@@ -388,9 +356,53 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               reloadList, not refetch: refetch also collapses the
                               expansion, which would close the panel the button
                               was asked to refresh. */}
-                          <DetailPanel also={reloadList}>
+                          <DetailPanel
+                            also={reloadList}
+                            // 2.6.2 — every action on the item, in one strip at the top of its
+                            // panel, as a job's are: the row carries none (the owner).
+                            actions={
+                              canEdit && (
+                                <>
+                                  <Btn
+                                    small
+                                    onClick={() => setEditing(v)}
+                                    disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key")}
+                                    title={rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key") || undefined}
+                                  >
+                                    Edit
+                                  </Btn>
+                                  {v.id && (
+                                    <MoveAgency
+                                      inline
+                                      kind="ssh-credential"
+                                      id={v.id}
+                                      name={v.label}
+                                      ownerName={v.ownerAgency}
+                                      canRepair={v.canRepair}
+                                      onMoved={(text) => {
+                                      setNotice({ kind: "info", text });
+                                      refetch();
+                                      }}
+                                      onError={(text) => setNotice({ kind: "error", text })}
+                                    />
+                                  )}
+                                  <Btn
+                                    small
+                                    dangerQuiet
+                                    onClick={() => setDeleting(v)}
+                                    disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key")}
+                                    title={rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key") || undefined}
+                                  >
+                                    Delete
+                                  </Btn>
+                                </>
+                              )
+                            }
+                          >
                           <DetailGrid>
-                            <div>
+                            {/* The public key fills its column, so the box
+                                runs as long as Details beside it. */}
+                            <div style={{ display: "flex", flexDirection: "column" }}>
                               <DetailLabel
                                 action={
                                   v.publicKey ? (
@@ -406,12 +418,21 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               >
                                 Public Key
                               </DetailLabel>
-                              <div style={{ ...valueBoxStyle(), fontFamily: c.mono, fontSize: c.fontXs, color: v.publicKey ? c.text : c.textMuted, lineHeight: 1.5 }}>
+                              <div
+                                style={{
+                                  ...valueBoxStyle(),
+                                  flex: 1,
+                                  maxHeight: "none",
+                                  fontFamily: c.mono,
+                                  fontSize: c.fontBody,
+                                  color: v.publicKey ? c.text : c.textMuted,
+                                  lineHeight: 1.6,
+                                }}
+                              >
                                 {v.publicKey || (isVault ? "(resolved from the secret store at run time)" : "—")}
                               </div>
-                              <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>Add this line to the target account's authorized_keys.</div>
                               {v.publicKey && (
-                                <PubKeyDownload publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
+                                <PubKeyDownload large publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
                               )}
                             </div>
                             <div>
@@ -436,20 +457,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
                                 <DetailRow label="Last Rotated" value={fmtDate(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
-                                {canEdit && v.id && (
-                                  <MoveAgency
-                                    kind="ssh-credential"
-                                    id={v.id}
-                                    name={v.label}
-                                    ownerName={v.ownerAgency}
-                                    canRepair={v.canRepair}
-                                    onMoved={(text) => {
-                                      setNotice({ kind: "info", text });
-                                      refetch();
-                                    }}
-                                    onError={(text) => setNotice({ kind: "error", text })}
-                                  />
-                                )}
                               </div>
                             </div>
                           </DetailGrid>
@@ -463,7 +470,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               }}
                             />
                           )}
-                          {v.id && <RowUsagePanel kind="key" id={v.id} />}
                           </DetailPanel>
                           <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
                           <div style={{ marginTop: 12 }}>
@@ -473,6 +479,9 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
                             )}
                           </div>
+                          {/* 2.6.2 — what grows or opens comes last in a panel (the owner):
+                              the usage history sat between Details and the reference. */}
+                          {v.id && <RowUsagePanel kind="key" id={v.id} />}
                         </DetailCell>
                       </tr>
                     )}

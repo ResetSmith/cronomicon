@@ -44,6 +44,31 @@ export function useCentralHolds(kinds: string[]): { held: string[]; known: boole
   return { held, known: !q.loading };
 }
 
+// 2.6.2 — in Central a page that can only say "runs nothing" is not offered:
+// the sidebar leaves it out, and so do the tab bars and Settings. A page stays
+// while Central still holds rows of a kind it lists (CA-17: that page is where
+// they are moved out or deleted), and its address still opens it, so a link
+// lands on the empty state rather than nowhere.
+
+/** The sidebar entries that are work pages, and the kinds each lists. */
+export const CENTRAL_WORK_PAGES: Record<string, string[]> = {
+  "/scripts": [],
+  "/jobs": ["job"],
+  "/workflows": ["workflow"],
+  "/env-vars": ["secret", "env-var", "ssh-credential"],
+  "/runners": ["runner"],
+};
+
+/** useCentralHides answers which sidebar entries to leave out: none outside
+ * Central; in Central, every work page holding nothing (all of them until
+ * what Central holds is known, so a held page appears and nothing vanishes). */
+export function useCentralHides(): Set<string> {
+  const inCentral = useInCentral();
+  const { held } = useCentralHolds(inCentral ? [...new Set(Object.values(CENTRAL_WORK_PAGES).flat())] : []);
+  if (!inCentral) return new Set();
+  return new Set(Object.entries(CENTRAL_WORK_PAGES).filter(([, kinds]) => !kinds.some((k) => held.includes(k))).map(([to]) => to));
+}
+
 /** CentralRunsNothing is the empty state of a work page while in Central. */
 export function CentralRunsNothing() {
   const ag = useAgencyOptional();

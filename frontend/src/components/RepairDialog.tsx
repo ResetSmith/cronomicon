@@ -87,6 +87,7 @@ export function RepairDialog({
   busy,
   error,
   vaultChanges,
+  confirmDisabled,
   onConfirm,
   onCancel,
 }: {
@@ -102,6 +103,8 @@ export function RepairDialog({
    * repair again with `confirmVaultChange`.
    */
   vaultChanges?: VaultChange[] | null;
+  /** Keeps the confirm off for a reason of the caller's (an agency not yet picked). */
+  confirmDisabled?: boolean;
   onConfirm: (repair: RepairBody) => void;
   onCancel: () => void;
 }) {
@@ -122,7 +125,7 @@ export function RepairDialog({
           <Btn
             danger
             onClick={() => onConfirm(confirmVault ? { repair: true, reason: trimmed, confirmVaultChange: true } : { repair: true, reason: trimmed })}
-            disabled={busy || !ready}
+            disabled={busy || !ready || !!confirmDisabled}
           >
             {busy ? "Working…" : confirmVault ? "Move anyway" : confirmLabel}
           </Btn>

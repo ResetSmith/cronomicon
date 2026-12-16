@@ -77,14 +77,30 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
   return (
     <div style={{ marginTop: 16 }}>
     <Card title="Installation freeze">
-      <div style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 12 }}>
-        While the installation is frozen, no run starts in any agency: schedules, reactions and file arrivals are
-        skipped, with the reason; Run and tokens are refused; a deferred run waits for the freeze to end (and is
-        recorded as missed if that is more than a day after its time); and a run already waiting for a runner when the
-        freeze comes into force is not started and is ended as skipped. Runs already going finish, and so do a running workflow's
-        steps. Someone holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and
-        announced. An agency freezes its own work with a freeze calendar of its own (Schedules → Calendars).
-      </div>
+      {/* 2.6.2: what was one sentence of six clauses, as the six things it says. Every clause is kept. */}
+      <div style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 8 }}>While the installation is frozen, no run starts in any agency.</div>
+      <dl aria-label="What an installation freeze does" style={{ display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", columnGap: 16, rowGap: 6, margin: "0 0 12px", fontSize: c.fontSm }}>
+        {(
+          [
+            ["Stops", "Schedules, reactions and file arrivals are skipped, with the reason. Run and tokens are refused."],
+            [
+              "Waiting runs",
+              "A deferred run waits for the freeze to end (and is recorded as missed if that is more than a day after its time). A run already waiting for a runner when the freeze comes into force is not started and is ended as skipped.",
+            ],
+            ["Already running", "Runs already going finish, and so do a running workflow's steps."],
+            [
+              "Running during a freeze",
+              "Someone holding Manage freezes and the run's own permission on one grant that reaches every agency may start one run through it, with a reason, recorded and announced.",
+            ],
+            ["One agency only", "An agency freezes its own work with a freeze calendar of its own (Schedules → Calendars)."],
+          ] as const
+        ).map(([label, text]) => (
+          <div key={label} style={{ display: "contents" }}>
+            <dt style={{ fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.6, fontSize: c.fontXs, fontWeight: 600, color: c.textMuted, paddingTop: 2 }}>{label}</dt>
+            <dd style={{ margin: 0, color: c.textSec, maxWidth: "88ch", lineHeight: 1.5 }}>{text}</dd>
+          </div>
+        ))}
+      </dl>
       {!canWrite && (
         <div role="note" style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 12, fontStyle: "italic" }}>
           Read-only: setting, scheduling and lifting the installation freeze takes Manage freezes on a grant that reaches

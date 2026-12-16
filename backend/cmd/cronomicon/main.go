@@ -62,7 +62,7 @@ var errIdentityNotReady = errors.New("identity provider not ready")
 // tags); a release build still overrides all three via -ldflags. Kept in sync with
 // the top CHANGELOG.md entry.
 var (
-	version   = "2.6.1"
+	version   = "2.6.2"
 	commit    = "none"
 	buildDate = "unknown"
 )

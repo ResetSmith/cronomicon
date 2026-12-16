@@ -38,8 +38,42 @@ const renderAt = (url: string) =>
     </MemoryRouter>,
   );
 
-beforeEach(() => GET.mockClear());
+beforeEach(() => {
+  GET.mockClear();
+  localStorage.clear();
+});
 afterEach(cleanup);
+
+// 2.6.2 — Result was the last of 1,520px of columns, off screen on most windows.
+describe("ExecutionsTab — the columns (2.6.2)", () => {
+  const heads = async () => {
+    await waitFor(() => expect(GET).toHaveBeenCalled());
+    await screen.findByText("No runs recorded yet");
+    return [...document.querySelectorAll<HTMLElement>("thead th")];
+  };
+
+  it("puts Result last by default and holds it at the table's right edge", async () => {
+    renderAt("/runs");
+    const ths = await heads();
+    expect(ths.at(-1)!.textContent).toContain("Result");
+    expect(ths.at(-1)!.style.position).toBe("sticky");
+    expect(ths.at(-2)!.textContent).toContain("Notes");
+  });
+
+  it("hides Completed until it is asked for", async () => {
+    renderAt("/runs");
+    expect((await heads()).some((el) => el.textContent?.includes("Completed"))).toBe(false);
+  });
+
+  it("leaves Result where a reader moved it, unstuck, and keeps the Completed they had", async () => {
+    localStorage.setItem("cols:history-executions", JSON.stringify({ order: ["job", "status", "completed", "trace"], hidden: [] }));
+    renderAt("/runs");
+    const ths = await heads();
+    expect(ths.some((el) => el.textContent?.includes("Completed"))).toBe(true);
+    expect(ths[1].textContent).toContain("Result");
+    expect(ths.some((el) => el.style.position === "sticky")).toBe(false);
+  });
+});
 
 describe("ExecutionsTab — job deep link (CS-2)", () => {
   it("sends ?job= to the server rather than filtering the fetched page", async () => {

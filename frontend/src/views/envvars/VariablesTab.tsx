@@ -72,7 +72,6 @@ const COL_W: Record<string, number> = {
   agencies: 150,
   description: 200,
   tags: 150,
-  actions: 140,
 };
 
 export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; canEdit: boolean }) {
@@ -219,37 +218,6 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
     { key: "agencies", label: "Agencies", width: COL_W.agencies, cell: (v) => <AgencyCell names={v.id ? entityAgencies[v.id] : undefined} owner={v.ownerAgency} /> },
     { key: "description", label: "Description", width: COL_W.description, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (v) => v.description || <EmptyCell /> },
     { key: "tags", label: "Tags", width: COL_W.tags, cell: (v) => <InlineTags tags={tagState.tagsFor(v)} max={2} /> },
-    {
-      key: "actions",
-      label: "",
-      menuLabel: "Actions",
-      width: COL_W.actions,
-      fixed: true,
-      pin: "last",
-      cell: (v) => (
-        <span onClick={(e) => e.stopPropagation()}>
-          {canEdit && (
-            <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-              <Btn
-                onClick={() => setEditing(v)}
-                disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "variable")}
-                title={rowFlagWhy(v.canEdit, v.ownerAgency, "variable") || undefined}
-              >
-                Edit
-              </Btn>
-              <Btn
-                dangerQuiet
-                onClick={() => setDeleting(v)}
-                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "variable")}
-                title={rowFlagWhy(v.canDelete, v.ownerAgency, "variable") || undefined}
-              >
-                Delete
-              </Btn>
-            </div>
-          )}
-        </span>
-      ),
-    },
   ]);
 
   const doDelete = async () => {
@@ -357,7 +325,49 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                               reloadList, not refetch: refetch also collapses the
                               expansion, which would close the panel the button
                               was asked to refresh. */}
-                          <DetailPanel also={reloadList}>
+                          <DetailPanel
+                            also={reloadList}
+                            // 2.6.2 — every action on the item, in one strip at the top of its
+                            // panel, as a job's are: the row carries none (the owner).
+                            actions={
+                              canEdit && (
+                                <>
+                                  <Btn
+                                    small
+                                    onClick={() => setEditing(v)}
+                                    disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "variable")}
+                                    title={rowFlagWhy(v.canEdit, v.ownerAgency, "variable") || undefined}
+                                  >
+                                    Edit
+                                  </Btn>
+                                  {v.id && (
+                                    <MoveAgency
+                                      inline
+                                      kind="env-var"
+                                      id={v.id}
+                                      name={v.key}
+                                      ownerName={v.ownerAgency}
+                                      canRepair={v.canRepair}
+                                      onMoved={(text) => {
+                                      setNotice({ kind: "info", text });
+                                      refetch();
+                                      }}
+                                      onError={(text) => setNotice({ kind: "error", text })}
+                                    />
+                                  )}
+                                  <Btn
+                                    small
+                                    dangerQuiet
+                                    onClick={() => setDeleting(v)}
+                                    disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "variable")}
+                                    title={rowFlagWhy(v.canDelete, v.ownerAgency, "variable") || undefined}
+                                  >
+                                    Delete
+                                  </Btn>
+                                </>
+                              )
+                            }
+                          >
                           <DetailGrid>
                             <div>
                               <DetailLabel>Value</DetailLabel>
@@ -376,20 +386,6 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                                 <DetailRow label="Description" value={v.description || "—"} />
                                 <DetailRow label="Last Modified" value={fmtDate(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
-                                {canEdit && v.id && (
-                                  <MoveAgency
-                                    kind="env-var"
-                                    id={v.id}
-                                    name={v.key}
-                                    ownerName={v.ownerAgency}
-                                    canRepair={v.canRepair}
-                                    onMoved={(text) => {
-                                      setNotice({ kind: "info", text });
-                                      refetch();
-                                    }}
-                                    onError={(text) => setNotice({ kind: "error", text })}
-                                  />
-                                )}
                               </div>
                             </div>
                           </DetailGrid>

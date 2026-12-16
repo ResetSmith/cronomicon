@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // 2.5.3 CA-12: Central is the installation's administration and runs nothing.
@@ -30,7 +30,7 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
-import { CentralGate, CentralHoldsBanner } from "./CentralRunsNothing";
+import { CentralGate, CentralHoldsBanner, useCentralHides } from "./CentralRunsNothing";
 
 const CHOICES = [
   { id: "overview", name: "All agencies", kind: "overview" },
@@ -141,5 +141,43 @@ describe("CentralHoldsBanner", () => {
     showBanner();
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("central-holds-banner")).toBeNull();
+  });
+});
+
+// 2.6.2: in Central the sidebar leaves out a work page that can only say "runs
+// nothing", and keeps one whose kind Central still holds (its way out is there).
+describe("useCentralHides", () => {
+  it("hides nothing in an agency, and asks nothing", () => {
+    inUse.current = { agency: "ag-ops", agencyName: "Operations", onOverview: false, choices: CHOICES };
+    const { result } = renderHook(() => useCentralHides());
+    expect(result.current.size).toBe(0);
+    expect(gets).not.toContain("/notices");
+  });
+
+  it("hides nothing on the All-agencies Dashboard", () => {
+    inUse.current = { ...central(), onOverview: true };
+    const { result } = renderHook(() => useCentralHides());
+    expect(result.current.size).toBe(0);
+  });
+
+  it("hides every work page in Central while it holds nothing", async () => {
+    inUse.current = central();
+    const { result } = renderHook(() => useCentralHides());
+    await waitFor(() => expect(gets).toContain("/notices"));
+    expect([...result.current].sort()).toEqual(["/env-vars", "/jobs", "/runners", "/scripts", "/workflows"]);
+  });
+
+  it("keeps the page of a kind Central still holds", async () => {
+    inUse.current = central();
+    NOTICES = [
+      { kind: "central_holds_work", subject: "central:secret" },
+      { kind: "central_holds_work", subject: "central:runner" },
+      { kind: "central_holds_work", subject: "central:job", resolvedAt: "2026-12-01T00:00:00Z" },
+    ];
+    const { result } = renderHook(() => useCentralHides());
+    await waitFor(() => expect(result.current.has("/env-vars")).toBe(false));
+    expect(result.current.has("/runners")).toBe(false);
+    // Scripts has no kind to hold; a resolved finding holds nothing.
+    expect([...result.current].sort()).toEqual(["/jobs", "/scripts", "/workflows"]);
   });
 });

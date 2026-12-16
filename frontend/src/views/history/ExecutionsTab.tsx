@@ -652,7 +652,8 @@ export function ExecutionsTab() {
       cell: (r) => r.scheduleName || <EmptyCell />,
     },
     { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.startedAt) },
-    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.completedAt) },
+    // 2.6.2 — hidden until asked for: Started and Duration say the same.
+    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.completedAt) },
     {
       key: "user",
       label: "User",
@@ -670,12 +671,21 @@ export function ExecutionsTab() {
       tdStyle: { ...mono(), fontSize: c.fontSm, textAlign: "right" },
       cell: (r) => fmtDuration(r.durationMs),
     },
+    // 2.5.2 OP-18 — whether someone has the run in hand, and how many notes.
+    { key: "notes", label: "Notes", width: COL_W.notes, fixed: true, cell: (r) => <RunNotesCell notes={r.notes} status={r.status} /> },
+    // 2.6.2 — Result is what a run's row is read for, and it was the last of
+    // 1,520px of columns: off screen, behind a sideways scroll, on any window
+    // narrower than about 1,800px. It is last by default and sticks to the
+    // table's right edge while it is last. It is NOT pinned: the reader may
+    // move or hide it (the owner, 2026-12-16), so a browser with a stored
+    // order keeps Result where that order has it.
     {
       key: "status",
       label: "Result",
       sortKey: "status",
       width: COL_W.status,
       fixed: true,
+      stick: "end",
       cell: (r) => (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <StatusBadge status={r.status} />
@@ -687,8 +697,6 @@ export function ExecutionsTab() {
         </span>
       ),
     },
-    // 2.5.2 OP-18 — whether someone has the run in hand, and how many notes.
-    { key: "notes", label: "Notes", width: COL_W.notes, fixed: true, cell: (r) => <RunNotesCell notes={r.notes} status={r.status} /> },
   ]);
 
   return (

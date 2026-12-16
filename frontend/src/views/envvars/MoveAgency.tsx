@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { GLOBAL_AGENCY, type AgencyRef } from "../../api/access";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
 import { useGet, rows } from "../../hooks";
+import { Btn } from "../../components/ui";
 import { c } from "../../theme";
 import { inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
@@ -45,6 +46,7 @@ export function MoveAgency({
   send,
   onMoved,
   onError,
+  inline,
 }: {
   kind: Kind;
   id: string;
@@ -58,11 +60,16 @@ export function MoveAgency({
   send?: (targetId: string, repair: RepairBody) => Promise<{ error?: unknown }>;
   onMoved: (message: string) => void;
   onError: (message: string) => void;
+  /** 2.6.2 — the button alone, for a panel's action strip; the sentence beside it becomes its tooltip. */
+  inline?: boolean;
 }) {
   const globalAdmin = useRepairAllowed();
   const allowed = canRepair ?? globalAdmin;
   const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
   const catalog = rows<{ id: string; name: string }>(catalogQ.data);
+  // The dialog is open from the button until a move or a cancel; the agency
+  // is picked inside it.
+  const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<AgencyRef | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState("");
@@ -101,57 +108,79 @@ export function MoveAgency({
       return;
     }
     const to = target.name;
+    setOpen(false);
     setTarget(null);
     setVaultChanges(null);
     onMoved(`${name} now belongs to ${to}`);
   };
 
+  const close = () => {
+    setOpen(false);
+    setTarget(null);
+    setRefusal("");
+    setVaultChanges(null);
+  };
+
+  const why = `Owned by ${owner}. Moving it is a repair of a placement that was a mistake.`;
+  const Wrap = inline ? Fragment : "div";
+  const wrapProps = inline
+    ? {}
+    : { style: { marginTop: 10, paddingTop: 10, borderTop: `1px solid ${c.borderLight}`, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } as const };
   return (
-    <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${c.borderLight}`, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-      <select
-        aria-label={`Repair: move ${name} to another agency`}
-        value=""
-        disabled={busy}
-        onChange={(e) => {
-          const a = candidates.find((x) => x.id === e.target.value);
-          if (a) {
-            setRefusal("");
-            setVaultChanges(null);
-            setTarget(a);
-          }
-        }}
-        style={{ ...inputStyle(), width: "auto", maxWidth: 260, fontSize: c.fontSm, cursor: "pointer" }}
-      >
-        <option value="">Repair: move to another agency…</option>
-        {candidates.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name}
-          </option>
-        ))}
-      </select>
-      <span style={{ fontSize: c.fontXs, color: c.textMuted }}>Owned by {owner}. Moving it is a repair of a placement that was a mistake.</span>
-      {target && (
+    <Wrap {...wrapProps}>
+      <Btn small onClick={() => setOpen(true)} disabled={busy} ariaLabel={`Move ${name} to another agency`} title={inline ? why : undefined}>
+        Move to another agency…
+      </Btn>
+      {!inline && <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{why}</span>}
+      {open && (
         <RepairDialog
-          title={`Move ${name} to ${target.name}?`}
+          title={`Move ${name} to another agency`}
           message={
             <>
-              {target.name}'s administrators will manage it, and only {target.name}'s runs will use it.{" "}
-              {ownerId === GLOBAL_AGENCY
-                ? `No run uses it while ${owner} holds it.`
-                : `${owner}'s runs that use this ${NOUN[kind]} will stop finding it the next time they start. Check where it is used before moving it.`}
+              <p style={{ margin: "0 0 10px" }}>
+                This moves the {NOUN[kind]}: it is not copied. It leaves {owner} and belongs to the agency you pick. To give another agency its own
+                copy, that agency adds its own {NOUN[kind]}.
+              </p>
+              <label style={{ display: "block", fontSize: c.fontXs, color: c.textSec, marginBottom: 10 }}>
+                Move to
+                <select
+                  aria-label="Move to"
+                  value={target?.id ?? ""}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setRefusal("");
+                    setVaultChanges(null);
+                    setTarget(candidates.find((x) => x.id === e.target.value) ?? null);
+                  }}
+                  style={{ ...inputStyle(), display: "block", marginTop: 4, fontSize: c.fontSm, cursor: "pointer" }}
+                >
+                  <option value="">Pick an agency…</option>
+                  {candidates.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {target && (
+                <>
+                  {target.name}'s administrators will manage it, and only {target.name}'s runs will use it.{" "}
+                  {ownerId === GLOBAL_AGENCY
+                    ? `No run uses it while ${owner} holds it.`
+                    : `${owner}'s runs that use this ${NOUN[kind]} will stop finding it the next time they start. Check where it is used before moving it.`}
+                </>
+              )}
             </>
           }
-          confirmLabel={`Move to ${target.name}`}
+          confirmLabel={target ? `Move to ${target.name}` : "Move"}
+          confirmDisabled={!target}
           busy={busy}
           error={refusal}
           vaultChanges={vaultChanges}
-          onCancel={() => {
-            setTarget(null);
-            setVaultChanges(null);
-          }}
+          onCancel={close}
           onConfirm={move}
         />
       )}
-    </div>
+    </Wrap>
   );
 }

@@ -48,11 +48,10 @@ describe("Agencies — the row's own flags (R8)", () => {
   it("offers a global administrator Edit and Delete on an agency, and only Edit on the built-in one (2.5.2 GR)", async () => {
     render(<AgenciesTab canEdit globalAdmin />);
     await waitFor(() => expect(screen.getByText("Finance")).toBeTruthy());
-    const rowOf = (name: string) =>
-      within(screen.getAllByText(name).map((el) => el.closest("tr")).find((tr) => tr && within(tr).queryByRole("button", { name: "Edit" })) as HTMLElement);
-    for (const label of ["Edit", "Delete"]) {
-      expect((rowOf("Finance").getByRole("button", { name: label }) as HTMLButtonElement).disabled, label).toBe(false);
-    }
+    // 2.6.2: an agency's Edit and Delete are in the strip at the top of its own
+    // panel, not on its row (AgenciesTab.Members.test.tsx opens one and holds them).
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
     // 2.5.3 CA-16: the built-in agency is shown apart as the administration, not
     // as an agency row; renamed there since 2.5.2 (GR), never deleted (no Delete).
     expect(screen.getAllByRole("row").some((tr) => within(tr).queryByText("Global"))).toBe(false);

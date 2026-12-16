@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.6.1-blue" alt="Version 2.6.1"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.6.2-blue" alt="Version 2.6.2"></a>
   <a href="https://cronomicon.io/docs/"><img src="https://img.shields.io/badge/docs-cronomicon.io-blue" alt="Documentation"></a>
   <a href="https://github.com/ResetSmith/cronomicon/pkgs/container/cronomicon"><img src="https://img.shields.io/badge/image-ghcr.io-blue" alt="Container image"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
@@ -59,7 +59,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e CRONOMICON_DEV_AUTH=true \
   -e CRONOMICON_DEV_SEED=true \
   -e CRONOMICON_COOKIE_SECURE=false \
-  ghcr.io/resetsmith/cronomicon:2.6.1
+  ghcr.io/resetsmith/cronomicon:2.6.2
 ```
 
 Open <http://localhost:8080> and choose **Developer login**. The data disappears when the container stops.
@@ -100,15 +100,15 @@ Every release publishes four images to the GitHub Container Registry. They are p
 | `ghcr.io/resetsmith/cronomicon-runner-fat` | Runner agent with Ansible and Git installed |
 | `ghcr.io/resetsmith/cronomicon-validate` | `cronomicon validate` for a CI pipeline that checks a definitions repository ([`backend/deploy/ci-validate-template.yml`](backend/deploy/ci-validate-template.yml)) |
 
-Each image is tagged with its full version (`2.6.1`), its minor version (`2.6`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
+Each image is tagged with its full version (`2.6.2`), its minor version (`2.6`) and `latest`. **Pin the full version** in production so that upgrades happen only when you choose.
 
 **Verifying a release.** Every image carries a build-provenance attestation and a signed SBOM made by this repository's release workflow. To check them with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.1 --repo ResetSmith/cronomicon
-gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.1 --repo ResetSmith/cronomicon \
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.2 --repo ResetSmith/cronomicon
+gh attestation verify oci://ghcr.io/resetsmith/cronomicon:2.6.2 --repo ResetSmith/cronomicon \
   --predicate-type https://spdx.dev/Document/v2.3          # the SBOM
-gh attestation verify cronomicon-docs-2.6.1.zip --repo ResetSmith/cronomicon
+gh attestation verify cronomicon-docs-2.6.2.zip --repo ResetSmith/cronomicon
 ```
 
 Each [release](https://github.com/ResetSmith/cronomicon/releases) also carries its notes, SBOMs, docs zip and vulnerability scan reports (Trivy, `govulncheck`, `npm audit`). The reports are as of the release; scan the image again for anything found since.
@@ -171,14 +171,14 @@ docker run -d --name cronomicon --restart unless-stopped \
   -v cronomicon-data:/var/lib/cronomicon \
   -v /etc/cronomicon/kek:/run/secrets/cronomicon_kek:ro \
   --env-file /etc/cronomicon/cronomicon.env \
-  ghcr.io/resetsmith/cronomicon:2.6.1
+  ghcr.io/resetsmith/cronomicon:2.6.2
 ```
 
 Database migrations run automatically at startup. Confirm the server is ready:
 
 ```bash
 curl -s http://localhost:8080/readyz     # 200 once the database is ready
-curl -s http://localhost:8080/version    # {"version":"2.6.1", ...}
+curl -s http://localhost:8080/version    # {"version":"2.6.2", ...}
 ```
 
 <details>
@@ -187,7 +187,7 @@ curl -s http://localhost:8080/version    # {"version":"2.6.1", ...}
 ```yaml
 services:
   cronomicon:
-    image: ghcr.io/resetsmith/cronomicon:2.6.1
+    image: ghcr.io/resetsmith/cronomicon:2.6.2
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -223,7 +223,7 @@ Cronomicon grants nothing by default, so the first step is to make someone an ad
 
 ```bash
 docker stop cronomicon
-docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.1 \
+docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.2 \
   grant-admin -db /var/lib/cronomicon/cronomicon.db cronomicon-admins
 docker start cronomicon
 ```
@@ -255,7 +255,7 @@ Check out the release you want to run:
 ```bash
 git clone https://github.com/ResetSmith/cronomicon.git
 cd cronomicon
-git checkout v2.6.1
+git checkout v2.6.2
 ```
 
 #### Step 2: Build the server image
@@ -264,10 +264,10 @@ Run the build from the repository root, since the Dockerfile uses both `frontend
 
 ```bash
 docker build -f backend/Dockerfile \
-  --build-arg VERSION=2.6.1 \
+  --build-arg VERSION=2.6.2 \
   --build-arg COMMIT=$(git rev-parse --short HEAD) \
   --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-  -t cronomicon:2.6.1 .
+  -t cronomicon:2.6.2 .
 ```
 
 The version arguments are optional. They appear in the interface and at `/version`.
@@ -277,15 +277,15 @@ The version arguments are optional. They appear in the interface and at `/versio
 You need these only if you run agents as containers:
 
 ```bash
-docker build -f backend/Dockerfile.runner     --build-arg VERSION=2.6.1 -t cronomicon-runner:2.6.1 .
-docker build -f backend/Dockerfile.runner.fat --build-arg VERSION=2.6.1 -t cronomicon-runner-fat:2.6.1 .
+docker build -f backend/Dockerfile.runner     --build-arg VERSION=2.6.2 -t cronomicon-runner:2.6.2 .
+docker build -f backend/Dockerfile.runner.fat --build-arg VERSION=2.6.2 -t cronomicon-runner-fat:2.6.2 .
 ```
 
 The fat image's Ansible version is a build argument (`ANSIBLE_VERSION`). To add Ansible collections or other tools, build a derived image from it.
 
 #### Step 4: Deploy
 
-Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.6.1` with `cronomicon:2.6.1`. To run the image on another host, push it to your own registry first.
+Follow [Option 1](#option-1-deploy-the-published-image) from Step 1, replacing `ghcr.io/resetsmith/cronomicon:2.6.2` with `cronomicon:2.6.2`. To run the image on another host, push it to your own registry first.
 
 ### Adding runners
 
@@ -461,7 +461,7 @@ The other step types are `branch` (choose a path from an earlier step's result),
 **4. Validate before you push.** The `cronomicon` binary checks syntax and cross-references with the same parser the server uses. You can run it from the image without installing anything:
 
 ```bash
-docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.6.1 validate /repo
+docker run --rm -v "$PWD":/repo:ro ghcr.io/resetsmith/cronomicon:2.6.2 validate /repo
 ```
 
 **5. Push.** A GitLab or GitHub webhook triggers a sync automatically (the repository's form under **Settings → Repositories** shows its address and makes its secret), or choose **Resync** on the repository under **Settings → Repositories**. A definition managed in Git is read-only in the app, and every screen that shows one says so and names its file: change the file. A file whose name a definition built in the app already holds is not synced, and is listed with the repository's problems.

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, csrfHeader, errMsg } from "../api/client";
 import { useGet } from "../hooks";
-import { AlertBanner, Btn, InlineLoading } from "../components/ui";
+import { AlertBanner, Btn, Disclosure, InlineLoading, Pager } from "../components/ui";
 import { fmtInAppZone } from "../utils/datetime";
 import { c } from "../theme";
 import type { components } from "../api/schema";
@@ -22,16 +22,16 @@ import { globalAgencyName } from "../globalName";
 type Notice = components["schemas"]["Notice"];
 
 /** What a kind is called, and where its remedy is made. Unknown kinds show their detail under a neutral title. */
-const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = {
+const KINDS: Record<string, { title: string; to?: string; toLabel?: string; noun?: string }> = {
   agency_renamed: { title: "An agency was renamed by the upgrade", to: "/scopes?tab=agencies", toLabel: "Agencies" },
-  shared_ownership: { title: "Shared by several agencies", to: "/scopes?tab=agencies", toLabel: "Agencies" },
-  orphaned: { title: "In no agency", to: "/scopes?tab=agencies", toLabel: "Agencies" },
+  shared_ownership: { title: "Shared by several agencies", to: "/scopes?tab=agencies", toLabel: "Agencies", noun: "row" },
+  orphaned: { title: "In no agency", to: "/scopes?tab=agencies", toLabel: "Agencies", noun: "row" },
   retired_runner_pin: { title: "A runner-tag pin that could not be converted", to: "/scopes", toLabel: "Scopes" },
   scope_several_agencies: { title: "A scope in several agencies", to: "/scopes", toLabel: "Scopes" },
-  target_host_outside_scope: { title: "A job's target host is not in its scope", to: "/jobs", toLabel: "Jobs" },
-  record_key_outside_owner: { title: "A host record names a key its owner cannot use", to: "/settings?tab=targets", toLabel: "SSH Targets" },
+  target_host_outside_scope: { title: "A job's target host is not in its scope", to: "/jobs", toLabel: "Jobs", noun: "job" },
+  record_key_outside_owner: { title: "A host record names a key its owner cannot use", to: "/settings?tab=targets", toLabel: "SSH Targets", noun: "host record" },
   vault_path_outside_prefix: { title: "A Vault path outside its agency's prefixes", to: "/scopes?tab=agencies", toLabel: "Agencies" },
-  legacy_placement: { title: "A runner that serves agencies it is not owned by", to: "/runners", toLabel: "Runners" },
+  legacy_placement: { title: "A runner that serves agencies it is not owned by", to: "/runners", toLabel: "Runners", noun: "runner" },
   // 2.5.0 C10.3: a global administrator takes the update by assigning again;
   // the detail names the files and those the agency changed in its copy.
   assignment_update_available: { title: "An assigned definition has changed in its origin", to: "/jobs", toLabel: "Jobs" },
@@ -47,12 +47,12 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   // The built-in agency's name is read when the title is shown (a getter): this
   // table is built at import, before the name is known.
   global_credential_bound: { get title() { return `A job binds a secret, variable or key only ${globalAgencyName()} has`; }, to: "/env-vars", toLabel: "Env Vars" },
-  global_host_record: { get title() { return `A host only ${globalAgencyName()} has a record for`; }, to: "/settings?tab=targets", toLabel: "SSH Targets" },
+  global_host_record: { get title() { return `A host only ${globalAgencyName()} has a record for`; }, to: "/settings?tab=targets", toLabel: "SSH Targets", noun: "host" },
   // 2.5.1 SG-40: an agency may be created without one; its administrator connects it.
   agency_no_repository: { title: "An agency has no repository connected", to: "/settings?tab=repositories", toLabel: "Repositories" },
   // 2.5.0 C5 (GA-2): its delegates delete it in Users & Access; a global
   // administrator lists the group on Scopes → Agencies.
-  grant_group_unlisted: { title: "A grant names a group its agency does not list", to: "/settings?tab=users", toLabel: "Users & Access" },
+  grant_group_unlisted: { title: "A grant names a group its agency does not list", to: "/settings?tab=users", toLabel: "Users & Access", noun: "grant" },
   // 2.5.1 SG-28: the agency's own Vault did not answer.
   agency_vault_unreachable: { title: "An agency's own secret store cannot be used", to: "/settings?tab=agencyvault", toLabel: "Secret store" },
   // 2.5.8 SC-7: the agency's SSH certificate issuer could not sign. The link
@@ -90,11 +90,11 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string }> = 
   returned_to_check: { title: "Definitions kept in the app have something to check in the editor", to: "/jobs", toLabel: "Jobs" },
   // 2.5.7 RK3: keys by runner.
   key_unrestricted: { title: "SSH keys can be handed to any of the agency's runners", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
-  key_unassigned_in_use: { title: "An SSH key in use is assigned to no runner", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
-  key_runner_gone: { title: "An SSH key is assigned to a runner that is gone", to: "/env-vars?tab=keys", toLabel: "SSH Keys" },
-  runner_storage_on_disk: { title: "A runner writes delivered keys and secret files to disk", to: "/runners", toLabel: "Runners" },
-  runner_local_keys: { title: "A runner keeps SSH keys of its own", to: "/runners", toLabel: "Runners" },
-  runner_vault_file_ignored: { title: "A runner's own Ansible Vault password file is ignored", to: "/runners", toLabel: "Runners" },
+  key_unassigned_in_use: { title: "An SSH key in use is assigned to no runner", to: "/env-vars?tab=keys", toLabel: "SSH Keys", noun: "key" },
+  key_runner_gone: { title: "An SSH key is assigned to a runner that is gone", to: "/env-vars?tab=keys", toLabel: "SSH Keys", noun: "key" },
+  runner_storage_on_disk: { title: "A runner writes delivered keys and secret files to disk", to: "/runners", toLabel: "Runners", noun: "runner" },
+  runner_local_keys: { title: "A runner keeps SSH keys of its own", to: "/runners", toLabel: "Runners", noun: "runner" },
+  runner_vault_file_ignored: { title: "A runner's own Ansible Vault password file is ignored", to: "/runners", toLabel: "Runners", noun: "runner" },
   // 2.5.3 (CA-17): one finding per kind of row Central still holds; its way
   // out is on the page of that kind (see HELD).
   central_holds_work: { title: "The administration still holds work that no longer runs" },
@@ -123,11 +123,35 @@ const HELD: Record<string, { to: string; toLabel: string }> = {
 };
 
 /** kindOf is a notice's title and the page its remedy is made on. */
-function kindOf(n: Notice): { title: string; to?: string; toLabel?: string } | undefined {
+function kindOf(n: Notice): { title: string; to?: string; toLabel?: string; noun?: string } | undefined {
   const k = KINDS[n.kind];
   if (n.kind === "central_holds_work" && k) return { ...k, ...HELD[n.subject.replace(/^central:/, "")] };
   return k;
 }
+
+/**
+ * bundles puts an agency's notices of one kind together, in the order the
+ * kinds first appear (2.6.2): five hosts with the same condition were five
+ * paragraphs that differed by a name. central_holds_work is never bundled:
+ * each of its findings is a different kind of row with its own page (HELD).
+ */
+export function bundles(items: Notice[]): Notice[][] {
+  const out = new Map<string, Notice[]>();
+  for (const n of items) {
+    const key = n.kind === "central_holds_work" ? `${n.kind}\u0000${n.id}` : n.kind;
+    const b = out.get(key);
+    if (b) b.push(n);
+    else out.set(key, [n]);
+  }
+  return [...out.values()];
+}
+
+// A line of prose is held to a readable length; the card is as wide as it was.
+const detailStyle = () => ({ fontSize: c.fontSm, color: c.text, lineHeight: 1.6, marginTop: 4, overflowWrap: "anywhere", maxWidth: "88ch" }) as const;
+const seenStyle = () => ({ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }) as const;
+
+/** How many of an opened bundle's notices are shown at once. */
+const BUNDLE_PAGE = 25;
 
 export function Notices() {
   const [dep, setDep] = useState(0);
@@ -136,14 +160,36 @@ export function Notices() {
   const [err, setErr] = useState<string | null>(null);
   const list = Array.isArray(q.data) ? q.data : [];
 
-  const dismiss = async (n: Notice) => {
-    setBusy(n.id);
+  // Which bundles of same-kind notices are open, by `<agency>:<kind>`.
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  // An opened bundle is read a page at a time (2.6.2): its page, by the same key.
+  const [pages, setPages] = useState<Record<string, number>>({});
+
+  const dismiss = async (ns: Notice[]) => {
+    setBusy(ns[0].id);
     setErr(null);
-    const { error } = await api.POST("/notices/dismiss", { params: { header: csrfHeader }, body: { ids: [n.id] } });
+    const { error } = await api.POST("/notices/dismiss", { params: { header: csrfHeader }, body: { ids: ns.map((n) => n.id) } });
     setBusy(null);
     if (error) setErr(errMsg(error));
     else setDep((d) => d + 1);
   };
+
+  const actions = { display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch", flexShrink: 0 } as const;
+  const dismissBtn = (ns: Notice[], ariaLabel: string, label: string) => (
+    <Btn
+      small
+      onClick={() => dismiss(ns)}
+      disabled={busy != null}
+      ariaLabel={ariaLabel}
+      title={
+        ns.length === 1
+          ? "Hide this notice and record that you did. It does not fix the condition, and it comes back if the condition does."
+          : "Hide these notices and record that you did. It does not fix the conditions, and each comes back if its condition does."
+      }
+    >
+      {busy === ns[0].id ? "Dismissing…" : label}
+    </Btn>
+  );
 
   // Grouped by agency, Global first: its notices are about the installation.
   const groups = new Map<string, { name: string; items: Notice[] }>();
@@ -179,31 +225,96 @@ export function Notices() {
           <div style={{ padding: "10px 16px", borderBottom: `1px solid ${c.border}`, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.6, fontSize: c.fontXs, color: c.textSec }}>
             {g.name} · {g.items.length}
           </div>
-          {g.items.map((n, i) => {
-            const k = kindOf(n);
-            return (
-              <div key={n.id} style={{ padding: "12px 16px", borderTop: i === 0 ? "none" : `1px solid ${c.borderLight}`, display: "flex", gap: 14, alignItems: "flex-start" }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text }}>{k?.title ?? "Notice"}</div>
-                  <div style={{ fontSize: c.fontSm, color: c.text, lineHeight: 1.6, marginTop: 4, overflowWrap: "anywhere" }}>{n.detail}</div>
-                  <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
-                    <span>First seen {n.firstSeenAt ? fmtInAppZone(n.firstSeenAt) : "—"}</span>
-                    {k?.to && (
-                      <Link to={k.to} style={{ color: c.primary }}>
-                        Open {k.toLabel}
-                      </Link>
-                    )}
+          {bundles(g.items).map((b, i) => {
+            const first = b[0];
+            const k = kindOf(first);
+            const title = k?.title ?? "Notice";
+            const top = { padding: "12px 16px", borderTop: i === 0 ? "none" : `1px solid ${c.borderLight}`, display: "flex", gap: 14, alignItems: "flex-start" } as const;
+            const remedy = k?.to && (
+              <Link to={k.to} style={{ textDecoration: "none" }} aria-label={`Open ${k.toLabel}`}>
+                <Btn small>Open {k.toLabel}</Btn>
+              </Link>
+            );
+            if (b.length === 1) {
+              return (
+                <div key={first.id} style={top}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text }}>{title}</div>
+                    <div style={detailStyle()}>{first.detail}</div>
+                    <div style={seenStyle()}>First seen {first.firstSeenAt ? fmtInAppZone(first.firstSeenAt) : "—"}</div>
+                  </div>
+                  <div style={actions}>
+                    {remedy}
+                    {dismissBtn([first], `Dismiss: ${title}, ${g.name}`, "Dismiss")}
                   </div>
                 </div>
-                <Btn
-                  small
-                  onClick={() => dismiss(n)}
-                  disabled={busy != null}
-                  ariaLabel={`Dismiss: ${k?.title ?? "notice"}, ${g.name}`}
-                  title="Hide this notice and record that you did. It does not fix the condition, and it comes back if the condition does."
-                >
-                  {busy === n.id ? "Dismissing…" : "Dismiss"}
-                </Btn>
+              );
+            }
+            // Several notices of one kind: said once, counted, the rest behind
+            // a disclosure. Each keeps its own detail and its own Dismiss.
+            const key = `${agencyId}:${first.kind}`;
+            const isOpen = open.has(key);
+            const count = `${b.length} ${k?.noun ? `${k.noun}s` : "notices"}`;
+            const page = Math.min(pages[key] ?? 0, Math.ceil(b.length / BUNDLE_PAGE) - 1);
+            const from = page * BUNDLE_PAGE;
+            return (
+              <div key={key} style={{ ...top, flexDirection: "column", gap: 8 }} data-testid="notice-bundle">
+                <div style={{ display: "flex", gap: 14, alignItems: "flex-start", width: "100%" }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text, display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                      {title}
+                      <span style={{ fontSize: c.fontXs, fontWeight: 600, color: c.textSec, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "1px 6px" }}>{count}</span>
+                    </div>
+                    {!isOpen && (
+                      <>
+                        <div style={detailStyle()}>{first.detail}</div>
+                        <div style={seenStyle()}>The first of {b.length}. The others say the same of their own {k?.noun ?? "subject"}.</div>
+                      </>
+                    )}
+                  </div>
+                  <div style={actions}>
+                    {remedy}
+                    {dismissBtn(b, `Dismiss all ${b.length}: ${title}, ${g.name}`, `Dismiss all ${b.length}`)}
+                  </div>
+                </div>
+                <div style={{ width: "100%" }}>
+                  <Disclosure
+                    title={isOpen ? `All ${b.length}` : `Show all ${b.length}`}
+                    summary={isOpen ? "" : `${b.length - 1} more`}
+                    tone="quiet"
+                    open={isOpen}
+                    onToggle={() =>
+                      setOpen((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(key)) next.delete(key);
+                        else next.add(key);
+                        return next;
+                      })
+                    }
+                  >
+                    {b.slice(from, from + BUNDLE_PAGE).map((n, i) => {
+                      const bi = from + i;
+                      return (
+                      <div key={n.id} style={{ display: "flex", gap: 14, alignItems: "flex-start", padding: "8px 10px", borderTop: i === 0 ? "none" : `1px solid ${c.borderLight}` }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ ...detailStyle(), marginTop: 0 }}>{n.detail}</div>
+                          <div style={seenStyle()}>First seen {n.firstSeenAt ? fmtInAppZone(n.firstSeenAt) : "—"}</div>
+                        </div>
+                        {dismissBtn([n], `Dismiss: ${title}, ${g.name}, ${bi + 1} of ${b.length}`, "Dismiss")}
+                      </div>
+                      );
+                    })}
+                    {b.length > BUNDLE_PAGE && (
+                      <Pager
+                        pager={{ page, pageSize: BUNDLE_PAGE, setPage: (p) => setPages((prev) => ({ ...prev, [key]: p })), setPageSize: () => {} }}
+                        page={page}
+                        total={b.length}
+                        noun={k?.noun ? `${k.noun}s` : "notices"}
+                        sizes={[BUNDLE_PAGE]}
+                      />
+                    )}
+                  </Disclosure>
+                </div>
               </div>
             );
           })}
