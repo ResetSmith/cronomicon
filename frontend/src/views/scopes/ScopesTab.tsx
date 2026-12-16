@@ -104,7 +104,6 @@ const COL_W: Record<string, number> = {
   agencies: 150,
   runners: 140,
   updated: 150,
-  actions: 140,
 };
 // The defaults sum to 1334px, which is what fits beside the sidebar at 1600 —
 // Scope and Description gave up 50px between them when the Runners column
@@ -390,47 +389,6 @@ export function ScopesTab({
       tdStyle: { textAlign: "right", color: c.textSec, fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
       cell: (row) => fmtDate(row.lastChangedAt),
     },
-    {
-      key: "actions",
-      label: "",
-      menuLabel: "Actions",
-      width: COL_W.actions,
-      fixed: true,
-      pin: "last",
-      stick: "end",
-      cell: (row) => (
-        <span onClick={(e) => e.stopPropagation()}>
-          <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-            {row.source === "cronomicon" ? (
-              // The row's own flag (2.5.9 FOa): configureApp somewhere is not
-              // configureApp on this scope's agency. An older server sends none.
-              (row.canEdit ?? canEdit) ? <Btn onClick={() => setEditing(row)}>Edit</Btn> : null
-            ) : row.gitlabUrl ? (
-              <a
-                href={row.gitlabUrl}
-                target="_blank"
-                rel="noreferrer"
-                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  padding: "6px 12px",
-                  border: `1px solid ${c.border}`,
-                  borderRadius: c.radiusChip,
-                  background: c.panel2,
-                  color: c.textSec,
-                  fontSize: c.fontSm,
-                  fontWeight: 600,
-                  textDecoration: "none",
-                }}
-              >
-                Edit in GitLab ↗
-              </a>
-            ) : null}
-          </div>
-        </span>
-      ),
-    },
   ]);
 
   const doDelete = async () => {
@@ -520,7 +478,7 @@ export function ScopesTab({
         </div>
       )}
       {filtered.length > 0 && (
-        <div style={{ overflowX: "auto", ["--am-table-bg" as string]: c.bg }}>
+        <div style={{ overflowX: "auto" }}>
           {/* The table's own sideways scroll, which an open row's DetailCell holds itself to (2.5.2). */}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontBody, tableLayout: "fixed" }}>
             <thead>
@@ -553,7 +511,48 @@ export function ScopesTab({
                           {/* EP-4 Shape B — the panel renders list-row data, so its
                               Refresh drives the view's list reload. `refetch` here is a
                               pure dep bump in Scopes.tsx (it does not collapse the row). */}
-                          <DetailPanel also={refetch}>
+                          <DetailPanel
+                            also={refetch}
+                            // 2.6.2 — every action on the scope, in one strip at the top of its
+                            // panel (the owner); the row carries none. Edit is the row's own
+                            // flag (2.5.9 FOa; an older server sends none); a scope managed in
+                            // Git is changed in its repository. Clone (2.4.0 R8): another agency
+                            // gets a scope by a clone. Delete: scopes built in the app only.
+                            actions={
+                              <>
+                                {isLocal ? (
+                                  (s.canEdit ?? canEdit) ? <Btn small onClick={() => setEditing(s)}>Edit</Btn> : null
+                                ) : s.gitlabUrl ? (
+                                <a
+                                href={s.gitlabUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
+                                style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                padding: "6px 12px",
+                                border: `1px solid ${c.border}`,
+                                borderRadius: c.radiusChip,
+                                background: c.panel2,
+                                color: c.textSec,
+                                fontSize: c.fontSm,
+                                fontWeight: 600,
+                                textDecoration: "none",
+                                }}
+                                >
+                                Edit in GitLab ↗
+                                </a>
+                                ) : null}
+                                {canEdit && s.id != null && s.canEdit !== false && <Btn small onClick={() => setCloning(s)}>Clone to an agency…</Btn>}
+                                {canEdit && s.id != null && isLocal && s.canDelete !== false && (
+                                  <Btn small dangerQuiet onClick={() => setDeleting(s)}>
+                                    Delete
+                                  </Btn>
+                                )}
+                              </>
+                            }
+                          >
                           {pragmaErrors.length > 0 && (
                             <div
                               style={{
@@ -840,22 +839,6 @@ export function ScopesTab({
                               </div>
                             );
                           })()}
-                          {/* Cronomicon-authored scopes only, and only for callers who
-                              may configure the app — every other mutation control in
-                              this view is canEdit-gated, and without it a viewer saw a
-                              Delete button that could only ever 403. Quiet danger here;
-                              the solid fill is reserved for the confirm (VC.6). */}
-                          {canEdit && s.id != null && (
-                            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
-                              {/* 2.4.0 (R8) — another agency gets a scope by a clone; the scope stays. */}
-                              {s.canEdit !== false && <Btn onClick={() => setCloning(s)}>Clone to an agency…</Btn>}
-                              {isLocal && s.canDelete !== false && (
-                                <Btn dangerQuiet onClick={() => setDeleting(s)}>
-                                  Delete Scope
-                                </Btn>
-                              )}
-                            </div>
-                          )}
                           </DetailPanel>
                         </DetailCell>
                       </tr>

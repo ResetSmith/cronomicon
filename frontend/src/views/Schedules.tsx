@@ -523,7 +523,52 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
 
   return (
     // EP-4 Shape A — the schedule's own detail fetch.
-    <DetailPanel style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <DetailPanel
+      style={{ display: "flex", flexDirection: "column", gap: 14 }}
+      // 2.6.2 — every action on the schedule, in one strip at the top of its
+      // panel, as a job's are (the owner). They were a row at its foot.
+      actions={
+        <>
+          {/* 2.6.1 (HO-7) — a schedule is a definition and has its file, like a
+              job's: the repository's for one managed in Git, written by the
+              server for one built in the app. A read: anyone who sees the row. */}
+          {s.name && (
+            <DownloadFilesButton
+              kind="schedule"
+              name={s.name}
+              source={isCronomicon ? "cronomicon" : "git"}
+              agencyId={s.ownerAgency || undefined}
+            />
+          )}
+          {isCronomicon && canCompose && authorWhy ? (
+            <>
+              <Btn small disabled title={authorWhy}>Edit</Btn>
+              <Btn small dangerQuiet disabled title={authorWhy}>Delete</Btn>
+            </>
+          ) : isCronomicon && canCompose ? (
+            <>
+              <Link to={`/schedule-builder?name=${encodeURIComponent(name)}${agencyId ? `&agencyId=${encodeURIComponent(agencyId)}` : ""}`} style={{ textDecoration: "none" }}>
+                <Btn small>Edit</Btn>
+              </Link>
+              {pendingForce ? (
+                <>
+                  <Btn small danger disabled={deleting} onClick={() => del(true)}>
+                    Force delete ({usedBy.length} ref{usedBy.length !== 1 ? "s" : ""})
+                  </Btn>
+                  <Btn small disabled={deleting} onClick={() => { setPendingForce(false); setDelErr(null); }}>
+                    Cancel
+                  </Btn>
+                </>
+              ) : (
+                <Btn small dangerQuiet disabled={deleting} onClick={() => del(false)}>
+                  Delete
+                </Btn>
+              )}
+            </>
+          ) : null}
+        </>
+      }
+    >
       <div style={{ display: "flex", gap: 28, flexWrap: "wrap", fontSize: c.fontSm }}>
         <Field label="Cron" value={s.cron ?? "—"} mono />
         <Field label="Source" value={s.source ?? "—"} />
@@ -577,53 +622,22 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         </div>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${c.border}`, paddingTop: 12 }}>
-        {/* 2.6.1 (HO-7) — a schedule is a definition and has its file, like a
-            job's: the repository's for one managed in Git, written by the
-            server for one built in the app. A read: anyone who sees the row. */}
-        {s.name && (
-          <DownloadFilesButton
-            kind="schedule"
-            name={s.name}
-            source={isCronomicon ? "cronomicon" : "git"}
-            agencyId={s.ownerAgency || undefined}
-          />
-        )}
-        {isCronomicon ? (
-          canCompose && authorWhy ? (
-            <>
-              <Btn small disabled title={authorWhy}>Edit</Btn>
-              <Btn small danger disabled title={authorWhy}>Delete</Btn>
+      {/* What the strip's buttons cannot say for themselves: why they are
+          off, whose the schedule is, what a refused delete answered. */}
+      {(isCronomicon ? (canCompose ? !!authorWhy : true) : true) || delErr ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${c.border}`, paddingTop: 12 }}>
+          {isCronomicon ? (
+            canCompose && authorWhy ? (
               <span role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>{authorWhy}</span>
-            </>
-          ) : canCompose ? (
-            <>
-              <Link to={`/schedule-builder?name=${encodeURIComponent(name)}${agencyId ? `&agencyId=${encodeURIComponent(agencyId)}` : ""}`} style={{ textDecoration: "none" }}>
-                <Btn small>Edit</Btn>
-              </Link>
-              {pendingForce ? (
-                <>
-                  <Btn small danger disabled={deleting} onClick={() => del(true)}>
-                    Force delete ({usedBy.length} ref{usedBy.length !== 1 ? "s" : ""})
-                  </Btn>
-                  <Btn small disabled={deleting} onClick={() => { setPendingForce(false); setDelErr(null); }}>
-                    Cancel
-                  </Btn>
-                </>
-              ) : (
-                <Btn small danger disabled={deleting} onClick={() => del(false)}>
-                  Delete
-                </Btn>
-              )}
-            </>
+            ) : canCompose ? null : (
+              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
+            )
           ) : (
-            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
-          )
-        ) : (
-          <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
-        )}
-        {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
-      </div>
+            <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
+          )}
+          {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
+        </div>
+      ) : null}
       {/* 2.6.1 HO5 — a schedule moves too: handed over to its repository, or
           kept in the app when its file is removed, staying itself. */}
       {s.uid && s.name && (

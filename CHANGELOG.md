@@ -82,8 +82,8 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
 - **The column a table is read for, or acted through, stays on screen.** A
   table wider than its window scrolls sideways, and what sat at its right end
   sat off screen: History's **Result** at any width below about 1,800px, and
-  **Edit** / **Delete** on Env Vars (Variables, Secrets, SSH Keys), Scopes,
-  Runners and SSH Targets on a narrower window. That last column now stays at
+  the row's buttons on Runners and SSH Targets on a narrower window. That last
+  column now stays at
   the table's right edge while the others scroll beneath it. In History,
   Result is the last column by default, with Notes before it, and it may still
   be moved or hidden from **Columns**: it holds the edge only while it is
@@ -101,12 +101,17 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   the page where a notice is put right is a button beside it. What the
   administration still holds stays one entry per kind of row, since each has
   its own page.
-- **Delete is in an item's expanded row, not on the row itself**, for a
-  variable, a secret, an SSH key (Env Vars) and an agency (Scopes → Agencies):
-  **Delete Variable**, **Delete Secret**, **Delete SSH Key** and **Delete
-  Agency** sit at the foot of the panel, where a scope's **Delete Scope**
-  already was. The row keeps **Edit**. Who may delete, and each confirmation,
-  are as they were.
+- **An item's actions are one strip at the top of its expanded row**, beside
+  **Refresh**, as a job's and a workflow's already were: on Env Vars
+  (Variables, Secrets, SSH Keys: **Edit**, **Move to another agency…**,
+  **Delete**), Scopes (**Edit** or *Edit in GitLab*, **Clone to an agency…**,
+  **Delete**), Scopes → Agencies (**Edit**, **Delete**) and Schedules
+  (**Download files**, **Edit**, **Delete**). The rows of those tables carry
+  no buttons and have no last column for them, so each table is narrower; the
+  buttons were on the row (Edit, Delete), inside the Details box (Move) or at
+  the foot of the panel (Clone, Delete Scope, a schedule's three). Open the
+  row to edit or delete. Who may do each, the reason a disabled one gives,
+  and every confirmation are as they were.
 - **Settings → Freezes says what a freeze does as a list**: what it stops,
   what happens to runs that are waiting, what is already running, who may
   start a run during one, and how one agency freezes its own work. The words

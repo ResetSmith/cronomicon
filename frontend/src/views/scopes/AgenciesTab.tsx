@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { allReadable, api } from "../../api/client";
 import { GLOBAL_AGENCY } from "../../api/access";
@@ -243,7 +243,6 @@ export function AgenciesTab({
                 >
                   <SortableLabel label="Last Modified" active={sort.isActive("modified")} dir={sort.sortDir} />
                 </th>
-                <th style={thStyle()}></th>
               </tr>
             </thead>
             <tbody>
@@ -270,33 +269,30 @@ export function AgenciesTab({
                         )}
                       </td>
                       <td style={{ ...tdStyle(), borderBottom: "none", color: c.textSec, fontSize: c.fontSm }}>{fmtDate(a.lastModifiedAt)}</td>
-                      <td style={{ ...tdStyle(), borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
-                        {canEdit && (
-                          <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                            {/* R8 — the row says what the caller may do with it;
-                                the built-in agency is renamed (2.5.2 GR), never deleted. */}
-                            <Btn onClick={() => setEditing(a)} disabled={!!rowWhy(a, a.canEdit)} title={rowWhy(a, a.canEdit) || undefined}>
-                              Edit
-                            </Btn>
-                          </div>
-                        )}
-                      </td>
                     </tr>
                     {isExp && a.id != null && (
                       <tr style={{ background: c.primaryBg, borderBottom: `1px solid ${c.border}` }}>
                         <td style={{ borderBottom: "none" }} />
-                        <DetailCell colSpan={5} padding="2px 16px 16px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
+                        <DetailCell colSpan={4} padding="2px 16px 16px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
                           <RefreshScope>
-                          <AgencyDetailPanel agencyId={a.id} canEdit={canEdit} globalAdmin={globalAdmin} rolesAdmin={rolesAdmin} maxConcurrent={a.maxConcurrent ?? null} onMembersChanged={() => setDep((n) => n + 1)} />
+                          <AgencyDetailPanel agencyId={a.id} canEdit={canEdit} globalAdmin={globalAdmin} rolesAdmin={rolesAdmin} maxConcurrent={a.maxConcurrent ?? null} onMembersChanged={() => setDep((n) => n + 1)}
+                            // 2.6.2 — every action on the agency, in one strip at the top of
+                            // its panel (the owner). R8: the row's own flags say what the
+                            // caller may do; the built-in agency is renamed (2.5.2 GR), never deleted.
+                            actions={
+                              canEdit && (
+                                <>
+                                  <Btn small onClick={() => setEditing(a)} disabled={!!rowWhy(a, a.canEdit)} title={rowWhy(a, a.canEdit) || undefined}>
+                                    Edit
+                                  </Btn>
+                                  <Btn small dangerQuiet onClick={() => setDeleting(a)} disabled={!!rowWhy(a, a.canDelete)} title={rowWhy(a, a.canDelete) || undefined}>
+                                    Delete
+                                  </Btn>
+                                </>
+                              )
+                            }
+                          />
                           </RefreshScope>
-                          {/* 2.6.2 — Delete is here and not on the row (the owner), as a scope's is. */}
-                          {canEdit && (
-                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-                              <Btn dangerQuiet onClick={() => setDeleting(a)} disabled={!!rowWhy(a, a.canDelete)} title={rowWhy(a, a.canDelete) || undefined}>
-                                Delete Agency
-                              </Btn>
-                            </div>
-                          )}
                         </DetailCell>
                       </tr>
                     )}
@@ -559,8 +555,10 @@ export function AgencyFormModal({
 // touches only this agency's rows, so two admins editing two different
 // departments cannot race on the same entity — the lost-update hazard a
 // read-modify-write through the entity-centric setters would reintroduce.
-function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false, maxConcurrent = null, onMembersChanged }: {
+function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false, maxConcurrent = null, onMembersChanged, actions }: {
   agencyId: string;
+  /** The agency's own actions (Edit, Delete), for the strip beside Refresh. */
+  actions?: ReactNode;
   canEdit: boolean;
   /** The agency's own concurrency cap, from its row (2.5.0 C6); null is none. */
   maxConcurrent?: number | null;
@@ -694,7 +692,7 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
 
   return (
     // EP-4 Shape A — the agency detail plus the runner-agency matrix behind it.
-    <DetailPanel style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <DetailPanel actions={actions} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {err && (
         <Notice kind="error" onDismiss={() => setErr(null)}>
           {err}

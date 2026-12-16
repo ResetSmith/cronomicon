@@ -6428,7 +6428,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         the bound runners and their host keys) and <strong>SSH logins &amp; certificates</strong>
                         (for those who configure the scope). Placement opens by itself when something needs
                         attention: no bound runner can claim work, or the scope is in no agency or several. A
-                        Cronomicon scope has a <strong>Delete Scope</strong> button at the bottom. <strong>Clone to an agency…</strong> copies
+                        The scope's actions are one strip at the top of the panel, beside <strong>Refresh</strong>:
+                        <strong>Edit</strong> (a scope managed in Git links to its file instead),
+                        <strong>Clone to an agency…</strong> and, for a Cronomicon scope, <strong>Delete</strong>. <strong>Clone to an agency…</strong> copies
                         the scope's hosts into a new scope of another agency you administer &mdash; the way another
                         agency gets them. The agency itself does not change: for a global administrator the Agency line
                         (under <strong>Placement &amp; host keys</strong>) is a select that <em>repairs</em> a placement that was a mistake (a confirmation with a reason;
@@ -6979,10 +6981,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         each target account's <code>authorized_keys</code>.</li>
                     <li><strong>Edit</strong> can <strong>rotate in place</strong>: leave <em>New Private Key
                             (rotate)</em> blank to change only metadata, or paste fresh material to re-key.
-                        <strong>Delete SSH Key</strong> is at the foot of the key's expanded row, as
-                        <strong>Delete Variable</strong> and <strong>Delete Secret</strong> are on their tabs and
-                        <strong>Delete Agency</strong> is on Scopes &rarr; Agencies: a row itself carries only
-                        <strong>Edit</strong>. Deleting a key is guarded — a key still in use forces a <strong>Force Delete</strong>
+                        <strong>Edit</strong>, <strong>Move to another agency…</strong> and <strong>Delete</strong> are
+                        one strip at the top of the key's expanded row, beside <strong>Refresh</strong>, as they are
+                        for a variable and a secret (and for a scope, an agency and a schedule on their pages): a row
+                        itself carries no buttons. Deleting a key is guarded — a key still in use forces a <strong>Force Delete</strong>
                         that detaches it from its host records first (they fall back to no key until reassigned).
                     </li>
                     <li><strong>Runners</strong> (since 2.5.7): the column says whether the key is <em>Restricted</em> to

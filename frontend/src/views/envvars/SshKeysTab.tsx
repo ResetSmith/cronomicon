@@ -51,7 +51,6 @@ const COL_W: Record<string, number> = {
   runners: 150,
   agencies: 150,
   tags: 150,
-  actions: 84,
 };
 
 // Copy text to the clipboard, best-effort.
@@ -242,30 +241,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
     { key: "runners", label: "Runners", width: COL_W.runners, cell: (v) => <KeyRunnersCell cred={v} /> },
     { key: "agencies", label: "Agencies", width: COL_W.agencies, cell: (v) => <AgencyCell names={v.id ? entityAgencies[v.id] : undefined} /> },
     { key: "tags", label: "Tags", width: COL_W.tags, cell: (v) => <InlineTags tags={tagState.tagsFor(v)} max={2} /> },
-    {
-      key: "actions",
-      label: "",
-      menuLabel: "Actions",
-      width: COL_W.actions,
-      fixed: true,
-      pin: "last",
-      stick: "end",
-      cell: (v) => (
-        <span onClick={(e) => e.stopPropagation()}>
-          {canEdit && (
-            <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-              <Btn
-                onClick={() => setEditing(v)}
-                disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key")}
-                title={rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key") || undefined}
-              >
-                Edit
-              </Btn>
-            </div>
-          )}
-        </span>
-      ),
-    },
   ]);
 
   const doDelete = async (force: boolean) => {
@@ -344,7 +319,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
         </div>
       )}
       {filtered.length > 0 && (
-        <div style={{ overflowX: "auto", ["--am-table-bg" as string]: c.bg }}>
+        <div style={{ overflowX: "auto" }}>
           {/* The table's own sideways scroll, which an open row's DetailCell holds itself to (2.5.2). */}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontBody, tableLayout: "fixed" }}>
             <thead>
@@ -366,10 +341,9 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                   <Fragment key={v.id}>
                     <tr
                       onClick={toggle}
-                      // `--am-row-bg` beside the background: the sticky actions cell paints it (2.6.2).
-                      onMouseEnter={(e) => { if (!isExp) { e.currentTarget.style.background = c.panelHover; e.currentTarget.style.setProperty("--am-row-bg", c.panelHover); } }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = rowBg; e.currentTarget.style.setProperty("--am-row-bg", rowBg); }}
-                      style={{ borderBottom: isExp ? "none" : `1px solid ${c.border}`, background: rowBg, ["--am-row-bg" as string]: rowBg, cursor: "pointer", transition: "background 0.15s" }}
+                      onMouseEnter={(e) => { if (!isExp) e.currentTarget.style.background = c.panelHover; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = rowBg; }}
+                      style={{ borderBottom: isExp ? "none" : `1px solid ${c.border}`, background: rowBg, cursor: "pointer", transition: "background 0.15s" }}
                     >
                       {renderCells(cols.visible, v, { rowStyle: { borderBottom: "none" } })}
                     </tr>
@@ -382,7 +356,49 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               reloadList, not refetch: refetch also collapses the
                               expansion, which would close the panel the button
                               was asked to refresh. */}
-                          <DetailPanel also={reloadList}>
+                          <DetailPanel
+                            also={reloadList}
+                            // 2.6.2 — every action on the item, in one strip at the top of its
+                            // panel, as a job's are: the row carries none (the owner).
+                            actions={
+                              canEdit && (
+                                <>
+                                  <Btn
+                                    small
+                                    onClick={() => setEditing(v)}
+                                    disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key")}
+                                    title={rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key") || undefined}
+                                  >
+                                    Edit
+                                  </Btn>
+                                  {v.id && (
+                                    <MoveAgency
+                                      inline
+                                      kind="ssh-credential"
+                                      id={v.id}
+                                      name={v.label}
+                                      ownerName={v.ownerAgency}
+                                      canRepair={v.canRepair}
+                                      onMoved={(text) => {
+                                      setNotice({ kind: "info", text });
+                                      refetch();
+                                      }}
+                                      onError={(text) => setNotice({ kind: "error", text })}
+                                    />
+                                  )}
+                                  <Btn
+                                    small
+                                    dangerQuiet
+                                    onClick={() => setDeleting(v)}
+                                    disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key")}
+                                    title={rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key") || undefined}
+                                  >
+                                    Delete
+                                  </Btn>
+                                </>
+                              )
+                            }
+                          >
                           <DetailGrid>
                             {/* The public key fills its column, so the box
                                 runs as long as Details beside it. */}
@@ -441,20 +457,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
                                 <DetailRow label="Last Rotated" value={fmtDate(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
-                                {canEdit && v.id && (
-                                  <MoveAgency
-                                    kind="ssh-credential"
-                                    id={v.id}
-                                    name={v.label}
-                                    ownerName={v.ownerAgency}
-                                    canRepair={v.canRepair}
-                                    onMoved={(text) => {
-                                      setNotice({ kind: "info", text });
-                                      refetch();
-                                    }}
-                                    onError={(text) => setNotice({ kind: "error", text })}
-                                  />
-                                )}
                               </div>
                             </div>
                           </DetailGrid>
@@ -478,21 +480,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
                             )}
                           </div>
-                          {/* 2.6.2 — Delete is here and not on the row (the owner): a
-                              destructive act is taken from the item's own panel, as a
-                              scope's is. Quiet danger; the solid fill is the confirm's (VC.6). */}
-                          {canEdit && (
-                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-                              <Btn
-                                dangerQuiet
-                                onClick={() => setDeleting(v)}
-                                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key")}
-                                title={rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key") || undefined}
-                              >
-                                Delete SSH Key
-                              </Btn>
-                            </div>
-                          )}
                         </DetailCell>
                       </tr>
                     )}

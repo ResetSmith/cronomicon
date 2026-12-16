@@ -334,7 +334,7 @@ const stickStyle = (): CSSProperties => ({
   right: 0,
   zIndex: 1,
   // The surface the table lies on: a panel unless the table's scroll box says
-  // otherwise (`--am-table-bg`; Env Vars and Scopes lie on the page itself).
+  // otherwise (`--am-table-bg`, for a table that lies on the page itself).
   backgroundColor: `var(--am-table-bg, ${c.panel})`,
   backgroundImage: "linear-gradient(var(--am-row-bg, transparent), var(--am-row-bg, transparent))",
   boxShadow: `inset 1px 0 0 ${c.border}`,

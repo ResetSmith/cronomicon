@@ -110,7 +110,8 @@ const openSection = (q: ReturnType<typeof within>, name: RegExp) => {
 const PLACEMENT = /Placement & host keys/;
 const SSH_SECTION = /SSH logins & certificates/;
 
-const deleteButtons = (q: ReturnType<typeof within>) => q.queryAllByRole("button", { name: "Delete Scope" });
+// 2.6.2: the panel's strip says Delete; the confirmation says Delete Scope.
+const deleteButtons = (q: ReturnType<typeof within>) => q.queryAllByRole("button", { name: /^Delete( Scope)?$/ });
 
 beforeEach(() => {
   ACCESS = null;
@@ -427,8 +428,8 @@ describe("ScopesTab — global-administrator controls (GC)", () => {
     // agency by the server, and this view does not guess at that — they stay.
     expect((q.getByRole("button", { name: "+ Add Scope" }) as HTMLButtonElement).disabled).toBe(false);
     expand(q, "edge-lab");
-    await waitFor(() => q.getByRole("button", { name: "Delete Scope" }));
-    expect((q.getByRole("button", { name: "Delete Scope" }) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => q.getByRole("button", { name: "Delete" }));
+    expect((q.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   // 2.4.0 I4 (IN-7; question 48) — changing a scope's agency is a global

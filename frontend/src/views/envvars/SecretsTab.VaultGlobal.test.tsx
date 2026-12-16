@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // Vault-backed secrets, by owner (GC-8 in v2.2.2; LR-80 in v2.3.0).
@@ -97,6 +97,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const open = async () => {
+  opened = null;
   render(
     <MemoryRouter>
       <SecretsTab scopeNames={["All", "Prod"]} canEdit />
@@ -106,8 +107,19 @@ const open = async () => {
   // Let the capabilities read land before judging what is disabled.
   await new Promise((r) => setTimeout(r, 20));
 };
-const rowOf = (key: string) => within(screen.getByText(key).closest("tr") as HTMLElement);
-const editOf = (key: string) => rowOf(key).getByRole("button", { name: "Edit" }) as HTMLButtonElement;
+// 2.6.2: a secret's Edit and Delete are in the strip at the top of its own
+// panel, so a row is opened (one at a time) before its buttons are read.
+let opened: string | null = null;
+const panelOf = (key: string) => {
+  if (opened !== key) {
+    fireEvent.click(screen.getByText(key));
+    opened = key;
+  }
+};
+const editOf = (key: string) => {
+  panelOf(key);
+  return screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement;
+};
 
 describe("Secrets — Global's Vault-backed rows are a global administrator's (GC-8)", () => {
   beforeEach(() => {
@@ -117,15 +129,15 @@ describe("Secrets — Global's Vault-backed rows are a global administrator's (G
 
   it("disables Edit on a Vault-backed row with the reason, and leaves a stored row's Edit and both Deletes live", async () => {
     await open();
+    // No row carries a button.
+    expect(screen.queryByRole("button", { name: /^(Edit|Delete)$/ })).toBeNull();
     expect(editOf("API_TOKEN").disabled).toBe(true);
     expect(editOf("API_TOKEN").title).toBe(WHY);
     expect(editOf("DB_PASS").disabled).toBe(false);
     expect(editOf("DB_PASS").title).toBe("");
-    // 2.6.2: Delete is in the secret's own panel, not on its row.
-    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
     for (const key of ["API_TOKEN", "DB_PASS"]) {
-      fireEvent.click(screen.getByText(key));
-      expect(((await screen.findByRole("button", { name: "Delete Secret" })) as HTMLButtonElement).disabled, key).toBe(false);
+      panelOf(key);
+      expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled, key).toBe(false);
     }
   });
 

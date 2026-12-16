@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { GLOBAL_AGENCY, type AgencyRef } from "../../api/access";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
@@ -46,6 +46,7 @@ export function MoveAgency({
   send,
   onMoved,
   onError,
+  inline,
 }: {
   kind: Kind;
   id: string;
@@ -59,6 +60,8 @@ export function MoveAgency({
   send?: (targetId: string, repair: RepairBody) => Promise<{ error?: unknown }>;
   onMoved: (message: string) => void;
   onError: (message: string) => void;
+  /** 2.6.2 — the button alone, for a panel's action strip; the sentence beside it becomes its tooltip. */
+  inline?: boolean;
 }) {
   const globalAdmin = useRepairAllowed();
   const allowed = canRepair ?? globalAdmin;
@@ -118,12 +121,17 @@ export function MoveAgency({
     setVaultChanges(null);
   };
 
+  const why = `Owned by ${owner}. Moving it is a repair of a placement that was a mistake.`;
+  const Wrap = inline ? Fragment : "div";
+  const wrapProps = inline
+    ? {}
+    : { style: { marginTop: 10, paddingTop: 10, borderTop: `1px solid ${c.borderLight}`, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } as const };
   return (
-    <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${c.borderLight}`, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-      <Btn small onClick={() => setOpen(true)} disabled={busy} ariaLabel={`Move ${name} to another agency`}>
+    <Wrap {...wrapProps}>
+      <Btn small onClick={() => setOpen(true)} disabled={busy} ariaLabel={`Move ${name} to another agency`} title={inline ? why : undefined}>
         Move to another agency…
       </Btn>
-      <span style={{ fontSize: c.fontXs, color: c.textMuted }}>Owned by {owner}. Moving it is a repair of a placement that was a mistake.</span>
+      {!inline && <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{why}</span>}
       {open && (
         <RepairDialog
           title={`Move ${name} to another agency`}
@@ -173,6 +181,6 @@ export function MoveAgency({
           onConfirm={move}
         />
       )}
-    </div>
+    </Wrap>
   );
 }
