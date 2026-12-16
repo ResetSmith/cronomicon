@@ -27,7 +27,9 @@ const SERVING = {
   canManage: true,
   canReviewHostKeys: true,
 };
-const IDLE = { ...SERVING, id: "019f0000-0000-0000-0000-00000000bbbb", name: "runner-fin-02" };
+// An Ansible agent's list: what it runs, then every collection it has.
+const COLLECTIONS = Array.from({ length: 60 }, (_, i) => `collection:vendor.c${String(i).padStart(2, "0")}`);
+const IDLE = { ...SERVING, id: "019f0000-0000-0000-0000-00000000bbbb", name: "runner-fin-02", capabilities: [...COLLECTIONS.slice(0, 30), "ansible", "bash", ...COLLECTIONS.slice(30)] };
 // Re-enrolled as Global's own agent: it already serves Global, and what there
 // is to restore is the Global scope its old id still holds.
 const REENROLLED = {
@@ -158,5 +160,34 @@ describe("Runners — restore offer for a Global runner (SB, MA-32)", () => {
     expect(screen.getByText(/already serves\s+Global; restoring changes nothing about that/)).toBeTruthy();
     const waiting = screen.getByText(/still bound to it/);
     expect(waiting.textContent).toMatch(/Scope shared-hosts is still bound to it, so its runs are waiting\. Restoring re-points it at this runner\./);
+  });
+});
+
+// 2.6.2: an Ansible agent declares every collection it has, and its panel
+// showed all of them, a screen longer than the column beside it.
+describe("Runners — a long capability list (2.6.2)", () => {
+  const chips = (section: HTMLElement) => within(section).queryAllByText(/^(collection:vendor\.c\d\d|ansible|bash)$/);
+
+  it("shows what the runner runs and the first collections, and the rest when asked", async () => {
+    renderRunners();
+    await expand("runner-fin-02");
+    const heading = await screen.findByText("Capabilities (62)");
+    const section = heading.parentElement!.parentElement as HTMLElement;
+    // 20 shown: the two run types first, wherever the agent listed them.
+    expect(chips(section)).toHaveLength(20);
+    expect(within(section).getByText("ansible")).toBeTruthy();
+    expect(within(section).getByText("collection:vendor.c17")).toBeTruthy();
+    expect(within(section).queryByText("collection:vendor.c18")).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "Show all 62" }));
+    expect(chips(section)).toHaveLength(62);
+    fireEvent.click(within(section).getByRole("button", { name: "Show fewer" }));
+    expect(chips(section)).toHaveLength(20);
+  });
+
+  it("offers nothing to open on a short list", async () => {
+    renderRunners();
+    await expand("runner-dmz-01");
+    await screen.findByText("Capabilities (1)");
+    expect(screen.queryByRole("button", { name: /^Show all \d+$/ })).toBeNull();
   });
 });

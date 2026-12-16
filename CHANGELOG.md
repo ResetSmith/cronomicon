@@ -114,7 +114,10 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   says when *Changes* is the latest 100 (the most the server sends; older
   ones are in History → Change Log). A scope shows its first 50 hosts and
   **Show all N**; its inventory's groups and its host variables each scroll
-  within a fixed height. An opened group of notices is read 25 at a time.
+  within a fixed height. An opened group of notices is read 25 at a time. A
+  runner's **Capabilities** shows what it runs and the first collections, 20
+  in all, and **Show all N**: an Ansible agent declares every collection it
+  has, a hundred on the fat image.
 - **Notices of one kind are said once.** Several notices of the same kind in
   one agency (five hosts with the same condition were five paragraphs that
   differed by a name) are one entry with a count, the first of them shown, and

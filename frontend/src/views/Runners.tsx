@@ -851,6 +851,9 @@ function SecretInjectionEditor({ runner, canConfig, onSaved }: { runner: Runner;
 /** A runner's Recent jobs shows this many a page, with no other size offered. */
 const RECENT_JOBS_PAGE_SIZE = 25;
 
+/** How many of a runner's capabilities its panel shows before it is asked for all of them. */
+const CAPS_SHOWN = 20;
+
 function RunnerDetail({
   runner,
   serverVersion,
@@ -922,6 +925,13 @@ function RunnerDetail({
   const pendingAck = (runner.settingsVersion ?? 0) > (runner.settingsAckedVersion ?? 0);
   const behind = !!(runner.version && serverVersion && runner.version !== serverVersion);
   const caps = runner.capabilities ?? [];
+  // 2.6.2 — an Ansible agent declares every collection it has (a hundred on
+  // the fat image), and all of them were shown: the panel's left column ran a
+  // screen longer than its right. What a runner RUNS comes first and is always
+  // shown; the collections fill up to CAPS_SHOWN, the rest on request.
+  const [allCaps, setAllCaps] = useState(false);
+  const capsOrdered = [...caps.filter((cap) => !cap.startsWith("collection:")), ...caps.filter((cap) => cap.startsWith("collection:"))];
+  const capsShown = allCaps ? capsOrdered : capsOrdered.slice(0, Math.max(CAPS_SHOWN, caps.length - caps.filter((cap) => cap.startsWith("collection:")).length));
   const keyNames = tc?.keyNames ?? [];
 
   // Overview facts, populated-only (R5): a label over "—" costs the same
@@ -1096,9 +1106,16 @@ function RunnerDetail({
               <span style={{ color: c.textMuted }}>None declared</span>
             ) : (
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                {caps.map((cap) => (
+                {capsShown.map((cap) => (
                   <TypeBadge key={cap} type={cap} withLabel title={capabilityHint(cap)} />
                 ))}
+                {capsOrdered.length > capsShown.length || allCaps ? (
+                  capsOrdered.length > CAPS_SHOWN && (
+                    <Btn small onClick={() => setAllCaps((v) => !v)} ariaExpanded={allCaps}>
+                      {allCaps ? "Show fewer" : `Show all ${caps.length}`}
+                    </Btn>
+                  )
+                ) : null}
               </div>
             )}
           </Section>
