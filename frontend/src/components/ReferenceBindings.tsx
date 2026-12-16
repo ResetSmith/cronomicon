@@ -210,7 +210,7 @@ function BindingChip({ b, onRemove, v }: { b: ReferenceBinding; onRemove?: () =>
 // BindingChip stays: ReferencePreflightPanel and RunReferences render chips with no
 // list beneath them, so they never had the duplication and have nothing to fall
 // back on.
-function ReferenceRow({
+export function ReferenceRow({
   b,
   v,
   onRemove,
@@ -913,6 +913,8 @@ export function ComposeKeyPicker({
   scope,
   runType,
   canManage,
+  part,
+  trailing,
 }: {
   keys: string[];
   onChange: (keys: string[]) => void;
@@ -920,11 +922,19 @@ export function ComposeKeyPicker({
   /** The chosen script's run type, for the delivery caveat (see KEY_NEEDS_AGENT). */
   runType?: string | null;
   canManage: boolean;
+  /** 2.6.3 — the composer draws everything a script receives as ONE list with
+   *  one Add control, so it takes this picker in halves: "rows" is the declared
+   *  keys and their caveat (nothing when there are none), "add" the control
+   *  that assigns one. Omitted, both and the empty-state sentence, as before. */
+  part?: "rows" | "add";
+  /** With part "rows": what each row says after its name (the kind, in words). */
+  trailing?: React.ReactNode;
 }) {
   const labels = useKnownKeys();
-  const sig = keys.join("|");
+  const sig = part === "add" ? "" : keys.join("|");
   const bindings = useMemo<ReferenceBinding[]>(
-    () => keys.map((name) => ({ kind: "key", name, reference: derived("key", name) })),
+    // The "add" half draws no rows, so it validates none.
+    () => (part === "add" ? [] : keys.map((name) => ({ kind: "key", name, reference: derived("key", name) }))),
     // keys is a fresh array each render; its joined signature is its identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sig],
@@ -932,10 +942,11 @@ export function ComposeKeyPicker({
   const effScope = scope === undefined ? null : (scope ?? "");
   const { byKey: verdicts } = useReferenceValidation(bindings, effScope);
   const unbound = labels.filter((l) => !keys.includes(l));
+  if (part === "rows" && keys.length === 0) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      {keys.length === 0 ? (
+      {part === "add" ? null : keys.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
           None declared — the connection to a host uses the host record&rsquo;s own key, not one declared here.
         </div>
@@ -947,16 +958,17 @@ export function ComposeKeyPicker({
               b={b}
               v={verdicts[bkey(b)]}
               onRemove={canManage ? () => onChange(keys.filter((k) => k !== b.name)) : undefined}
+              trailing={trailing}
             />
           ))}
         </ul>
       )}
       {/* LR-47 — same consequence as JobKeyField: only an agent materializes a
           declared key. */}
-      {keys.length > 0 && !isRunnerOnly(runType) && (
+      {part !== "add" && keys.length > 0 && !isRunnerOnly(runType) && (
         <div style={{ fontSize: c.fontXs, color: c.warning, maxWidth: "70ch" }}>{KEY_NEEDS_AGENT}</div>
       )}
-      {canManage && (
+      {canManage && part !== "rows" && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
           {labels.length === 0 ? (
             <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
@@ -989,6 +1001,9 @@ export function ComposeKeyPicker({
   );
 }
 
+// A stable empty list, so a hook keyed on its references is not re-run every render.
+const NO_REFS: ReferenceBinding[] = [];
+
 // ── ComposeReferencePicker — the Job Composer's secrets/variables section (JP-4a) ──
 // The controlled sibling of ReferenceBindingsEditor, standing in the same relation
 // to it as ComposeKeyPicker does to JobKeyField: same rows, same add controls, but
@@ -1007,6 +1022,9 @@ export function ComposeReferencePicker({
   scope,
   canManage,
   runType,
+  part,
+  initialKind,
+  trailing,
 }: {
   bindings: ReferenceBinding[];
   onChange: (bindings: ReferenceBinding[]) => void;
@@ -1014,9 +1032,16 @@ export function ComposeReferencePicker({
   canManage: boolean;
   /** The chosen script's run type, for "Deliver as" (2.5.7 RK-12). */
   runType?: string | null;
+  /** 2.6.3 — in halves, as ComposeKeyPicker: "rows" is the declared references
+   *  (nothing when there are none), "add" the form that declares one. */
+  part?: "rows" | "add";
+  /** With part "add": the kind the form opens on. */
+  initialKind?: "secret" | "var";
+  /** With part "rows": what a row says after its name (the kind, in words). */
+  trailing?: (b: ReferenceBinding) => React.ReactNode;
 }) {
   const KINDS_HERE: Kind[] = ["secret", "var"];
-  const [addKind, setAddKind] = useState<Kind>("secret");
+  const [addKind, setAddKind] = useState<Kind>(initialKind ?? "secret");
   const [addName, setAddName] = useState("");
   const [addAs, setAddAs] = useState("");
   const [addDelivery, setAddDelivery] = useState<"env" | "file">("env");
@@ -1033,7 +1058,8 @@ export function ComposeReferencePicker({
   }, [secQ.data, varQ.data]);
 
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(bindings, effScope);
+  // The "add" half draws no rows, so it validates none.
+  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope);
 
   const add = (kind: Kind, name: string, as?: string) => {
     const n = name.trim();
@@ -1054,10 +1080,11 @@ export function ComposeReferencePicker({
   const remove = (b: ReferenceBinding) =>
     onChange(bindings.filter((x) => !(x.kind === b.kind && x.name === b.name && (x.as ?? "") === (b.as ?? ""))));
   const unknown = (b: ReferenceBinding): boolean => !(known[b.kind] ?? []).includes(b.name);
+  if (part === "rows" && bindings.length === 0) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      {bindings.length === 0 ? (
+      {part === "add" ? null : bindings.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
           None declared — this job's runs receive no stored secrets or variables.
         </div>
@@ -1074,11 +1101,12 @@ export function ComposeReferencePicker({
               // carries yet. A verdict, when the validator returns one, is richer
               // and renders alongside.
               unsavedUnknown={unknown(b)}
+              trailing={trailing?.(b)}
             />
           ))}
         </ul>
       )}
-      {canManage && (
+      {canManage && part !== "rows" && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 2 }}>
           <select
             value={addKind}
@@ -1139,7 +1167,7 @@ export function ComposeReferencePicker({
           </Btn>
         </div>
       )}
-      {fileOnShell && (
+      {fileOnShell && part !== "add" && (
         <div role="alert" style={{ fontSize: c.fontXs, color: c.danger, maxWidth: "70ch" }}>
           A secret here is delivered as a file, which a {runType} job cannot take. Remove it and add it again as a variable. {FILE_DELIVERY_LOCAL_ONLY}
         </div>

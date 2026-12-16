@@ -102,6 +102,8 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
 
+    // 2.6.3 — one Add for everything the script receives: say which kind first.
+    fireEvent.change(q.getByLabelText("Add something the script receives"), { target: { value: "secret" } });
     fireEvent.change(q.getByLabelText("Reference name"), { target: { value: "API_TOKEN" } });
     fireEvent.click(q.getAllByRole("button", { name: "Add" })[0]);
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_API_TOKEN")).toBeTruthy());
@@ -121,6 +123,8 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
 
+    // 2.6.3 — one Add for everything the script receives: say which kind first.
+    fireEvent.change(q.getByLabelText("Add something the script receives"), { target: { value: "secret" } });
     fireEvent.change(q.getByLabelText("Reference name"), { target: { value: "API_TOKEN" } });
     fireEvent.change(q.getByLabelText(/^Alias/), { target: { value: "TOKEN" } });
     fireEvent.click(q.getAllByRole("button", { name: "Add" })[0]);
@@ -147,5 +151,15 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     // Rows still render (they are the job's declared set) but nothing can edit them.
     expect(q.queryByLabelText("Reference name")).toBeNull();
     expect(q.queryByRole("button", { name: /^Remove reference/ })).toBeNull();
+    // The kinds that need the permission are offered disabled, with the reason
+    // (a precondition disables with an explanation; only irrelevance hides).
+    const add = within(q.getByLabelText("Add something the script receives"));
+    for (const kind of [/^Stored secret/, /^Stored variable/, /^SSH key file/]) {
+      const opt = add.getByRole("option", { name: kind }) as HTMLOptionElement;
+      expect(opt.disabled).toBe(true);
+      expect(opt.textContent).toMatch(/needs the Manage Env Vars permission/);
+    }
+    // What needs only the permission to build jobs is still offered.
+    expect((add.getByRole("option", { name: /^Fixed value/ }) as HTMLOptionElement).disabled).toBe(false);
   });
 });

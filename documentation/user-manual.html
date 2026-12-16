@@ -5761,6 +5761,49 @@
                         link. The Workflow Editor's Reactions section behaves the same way.</p>
                 </div>
 
+                <h4>The form, part by part</h4>
+                <p>Since 2.6.3 the form has six parts, each with a heading and one line that says what it is for:</p>
+                <ol>
+                    <li><strong>What runs</strong>: the name, the script, the description, and Enabled.</li>
+                    <li><strong>Where it runs</strong>: the scope, the target host or target groups, and the Runs on
+                        note.</li>
+                    <li><strong>How it logs in</strong>: Connect as and <strong>Log in with key</strong>, and for an
+                        Ansible job the become password and the Ansible Vault password. Cronomicon and Ansible use
+                        these to reach the host and to open files. The script does not receive them. A Terraform
+                        job has no such part.</li>
+                    <li><strong>What the script receives</strong>: one list of each value and key file that the
+                        script gets, with one <strong>+ Add…</strong> control. See below.</li>
+                    <li><strong>When it runs</strong>: schedules, calendars, reactions, file arrival, and
+                        Externally triggerable.</li>
+                    <li><strong>Limits, retries and tags</strong> (closed until you open it): timeout, retries,
+                        deadlines, concurrency, and tags.</li>
+                </ol>
+                <p><strong>What the script receives</strong> replaces five fields of the earlier form (SSH keys,
+                    Secrets &amp; variables, Environment, Run inputs, and Runner environment passthrough). Each row
+                    shows the name that the script reads, and a tag that says the kind:</p>
+                <ul>
+                    <li><strong>Stored secret</strong> and <strong>Stored variable</strong>: an Env Vars row, by
+                        name. The script reads <code>CRONOMICON_SECRET_&lt;name&gt;</code> or
+                        <code>CRONOMICON_VAR_&lt;name&gt;</code>, or the name that you type in <em>inject as</em>.</li>
+                    <li><strong>SSH key file</strong>: a stored key written to a file for the run, for a script that
+                        makes its own SSH connections. <code>CRONOMICON_KEY_&lt;label&gt;</code> holds the path of
+                        the file. This is not the key that the run logs in with.</li>
+                    <li><strong>Fixed value</strong>: a name and a value that you type in the row. The value is
+                        the same on every run.</li>
+                    <li><strong>Asked at run time</strong>: a run input. The row shows if it is required and its
+                        default; <strong>Details</strong> opens the label, the default, the options, and
+                        <em>required</em>.</li>
+                    <li><strong>From the runner's environment</strong>: a name that the runner reads from its own
+                        environment (Ansible and Terraform jobs only).</li>
+                    <li>Rows marked <em>from the script</em> are what the script declares on the Scripts page. You
+                        cannot remove them in this form.</li>
+                </ul>
+                <p>To add a row, choose its kind in <strong>+ Add…</strong>. A kind that needs the <strong>Manage
+                        Env Vars</strong> permission (stored secret, stored variable, SSH key file) is shown
+                    disabled, with the reason, if you do not have it. The form tells you when a fixed value is
+                    named twice (the last one is kept) and when a fixed value has the same name as a run input
+                    (the fixed value answers the input when nobody does). What is saved did not change: each kind
+                    is stored where it was before 2.6.3.</p>
                 <h4>The form, field by field</h4>
                 <div class="tbl-wrap">
                     <table>
@@ -5835,8 +5878,9 @@
                             </tr>
                             <tr>
                                 <td><strong>Runner environment passthrough (optional)</strong></td>
-                                <td>Under <strong>Advanced</strong>, and only for <strong>ansible</strong>
-                                    jobs. Environment-variable <strong>names</strong> the runner agent reads from
+                                <td>Since 2.6.3 a kind in <strong>What the script receives</strong>
+                                    (<strong>+ Add…</strong> &rarr; <em>From the runner's environment</em>), for
+                                    Ansible and Terraform jobs. Environment-variable <strong>names</strong> the runner agent reads from
                                     <em>its own environment</em> and passes into this job's process — for a value the
                                     agent host holds and Cronomicon does not (a site licence key, a locally-injected
                                     token). Names only; the value never leaves the runner, and an unset name fails the
@@ -5881,7 +5925,8 @@
                                 </td>
                             </tr>
                             <tr>
-                                <td><strong>Connect as / SSH key (optional)</strong></td>
+                                <td><strong>Connect as / Log in with key (optional)</strong> <span class="muted">(the
+                                        key field was <em>SSH key</em> before 2.6.3)</span></td>
                                 <td>The job's standing <strong>connect-as identity</strong>: a username and/or a stored
                                     <a href="#envvars">SSH key</a> (picked by label) that replace each target host's
                                     configured login/key on <strong>every</strong> run of this job — manual, scheduled
@@ -5900,12 +5945,14 @@
                             </tr>
                             <tr>
                                 <td><strong>Environment (job-level)</strong></td>
-                                <td>Plaintext key/value rows applied to <em>every</em> run, plus the script-variables
-                                    hint panel. See below.</td>
+                                <td>Plaintext key/value rows applied to <em>every</em> run: since 2.6.3 the
+                                    <strong>Fixed value</strong> rows of <strong>What the script receives</strong>,
+                                    with the script-variables hint panel below the list. See below.</td>
                             </tr>
                             <tr>
                                 <td><strong>Run inputs (asked at run time)</strong></td>
-                                <td>Declare the values an operator supplies — or confirms the default of — in the ad-hoc
+                                <td>Since 2.6.3 the <strong>Asked at run time</strong> rows of <strong>What the script
+                                        receives</strong>. Declare the values an operator supplies — or confirms the default of — in the ad-hoc
                                     <a href="#jobs">Run dialog</a> before a manual run. Auto-seeded from the selected
                                     Script's own declared inputs; also carries an <strong>Import detected
                                         variables</strong> seed and an advisory drift lint. See below.
@@ -5932,7 +5979,8 @@
                                     schedule).</td>
                             </tr>
                             <tr>
-                                <td><strong>Advanced</strong></td>
+                                <td><strong>Limits, retries and tags</strong> <span class="muted">(<em>Advanced</em>
+                                        before 2.6.3)</span></td>
                                 <td>A collapsed disclosure for timeout, retries, concurrency, and tags. See below.</td>
                             </tr>
                             <tr>
@@ -6003,7 +6051,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     editor is a <code>name</code> (the bind key) plus an optional <strong>label</strong>,
                     <strong>default</strong>, and a comma/newline <strong>options</strong> list (a non-empty list
                     renders the Run-dialog field as a <code>&lt;select&gt;</code>), and a <strong>required</strong>
-                    toggle. <strong>+ run input</strong> adds a row; <strong>✕</strong> removes one.
+                    toggle. Since 2.6.3 <strong>+ Add…</strong> &rarr; <em>Value asked at run time</em> adds a
+                    row, <strong>Details</strong> opens its label, default, options and required toggle, and
+                    <strong>&times;</strong> removes it.
                 </p>
                 <p>This is a different surface from <strong>Environment (fixed values, applied to every run)</strong>
                     above it, and the distinction is the one most often got wrong: a job-level env row is a value
@@ -6114,7 +6164,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         which are used only for SSH-key resolution and log redaction and are <strong>never</strong>
                         auto-added to the process env. Secret <em>keys</em> are read via <code>GET /env-secrets</code>;
                         values are never revealed here.</li>
-                    <li><strong>Advanced</strong> (collapsed disclosure) exposes <strong>Timeout (seconds)</strong>
+                    <li><strong>Limits, retries and tags</strong> (collapsed disclosure; <em>Advanced</em> before
+                        2.6.3) exposes <strong>Timeout (seconds)</strong>
                         (<code>0 = none</code>), <strong>Retries</strong>, <strong>Concurrency policy</strong>
                         (<em>Allow — run overlapping</em> / <em>Forbid — skip if already running</em> / <em>Replace —
                             cancel the running one</em>) with a <strong>Concurrency key</strong> box that appears only

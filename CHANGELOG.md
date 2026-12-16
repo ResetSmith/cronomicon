@@ -96,6 +96,34 @@ search for `[REDACTED` instead.
     no run whose readers a name could be judged against.
   - A name inside a mask has no brackets or control characters and is cut at
     80 characters.
+- **The job composer is in six parts, and everything a script receives is
+  one list.** The form was a single column of about twenty fields under
+  identical labels, and asked for credentials in five places and variables in
+  four. It is now *What runs*, *Where it runs*, *How it logs in*, *What the
+  script receives*, *When it runs* and *Limits, retries and tags*, each with a
+  heading and a line saying what it is for.
+  - *What the script receives* replaces five fields (SSH keys, Secrets &
+    variables, Environment, Run inputs, and Runner environment passthrough
+    from Advanced) with one list and one **+ Add…** control that asks for the
+    kind: stored secret, stored variable, SSH key file, fixed value, value
+    asked at run time, from the runner's environment. Each row shows the name
+    the script reads and its kind; a run input's label, default, options and
+    *required* are behind **Details**; what the script itself declares is
+    listed, marked *from the script*.
+  - *How it logs in* holds what the script is never handed: Connect as, the
+    login key, the become password and the Ansible Vault password. The login
+    key's field is **Log in with key** (it was *SSH key*, beside a field
+    called *SSH keys* that meant something else). A Terraform job has no such
+    part.
+  - A kind that needs the Manage Env Vars permission, or that the job's run
+    type cannot take, is offered disabled with the reason. A fixed value
+    named twice says which is kept; a fixed value that shares a run input's
+    name says it answers the input.
+  - *Run when a file arrives* and *Externally triggerable* moved from
+    Advanced to *When it runs*. *Advanced* is *Limits, retries and tags*.
+  - Nothing that is saved changed: every kind is stored where it was, and a
+    job opened and saved untouched sends what it did (held by a test written
+    against the old form).
 - **A runner's expanded row is shorter and its columns end level.** *SSH
   keys* and *SSH certificates* were the last two sections of the left
   column, which ran a screen longer than the right one, so *Recent jobs*
