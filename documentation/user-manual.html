@@ -6830,8 +6830,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     owner (<em>Owned by …</em>). Ownership is what you are reasoning about when two departments hold
                     rows under the same key name and a run gets its own department's value. It is not changed
                     afterwards: another agency that needs the value creates its own row. A global administrator alone
-                    has <strong>Repair: move to another agency…</strong> in the expanded row, for a row placed by
-                    mistake; the confirmation says whose runs will stop resolving the row and asks for a reason (<a
+                    has the <strong>Move to another agency…</strong> button in the expanded row, for a row placed by
+                    mistake; its pop-up says the row is moved, not copied, asks which agency to move it to, says whose
+                    runs will stop resolving the row and asks for a reason (<a
                         href="#agencies">§11.2</a>). A Vault-backed secret or key moved to an agency on another Vault
                     (since 2.5.1) is asked about once more: the dialog says which Vault it would be read from, and
                     <strong>Move anyway</strong> moves it.</p>
@@ -6942,7 +6943,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     uses and reveals in the window, references, and changes made from outside the agency. It never holds a
                     value. <strong>Held by Administration</strong>, under each tab, lists the agency's former secrets and keys
                     that several agencies shared before 2.3.0 and that Administration holds now: Administration runs nothing, so no
-                    run uses them (a global administrator can give one to your agency with <em>Repair: move to another agency…</em>;
+                    run uses them (a global administrator can give one to your agency with <em>Move to another agency…</em>;
                     until then, create your own if your jobs need one), and each
                     opens its Usage. They are read only: revealing one, making it unrevealable, editing or deleting it
                     is a global administrator's. In the Agencies column such a row also names its owner, marked
@@ -6972,8 +6973,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         <strong>Delete</strong> is guarded — a key still in use forces a <strong>Force Delete</strong>
                         that detaches it from its host records first (they fall back to no key until reassigned).
                     </li>
-                    <li><strong>Runners</strong> (since 2.5.7): the column says which runners may be handed the key —
-                        their names, <em>No runner</em>, or <em>Any runner</em> for a key from before 2.5.7. A key you
+                    <li><strong>Runners</strong> (since 2.5.7): the column says whether the key is <em>Restricted</em> to
+                        the runners it is assigned to (hover over it for their names) or <em>Unrestricted</em>, as a
+                        key from before 2.5.7 is. A key you
                         add picks its runners in the same form, and reaches only those. Expand a key to see each
                         runner's last run with the key and its last connection test, and, with <strong>Configure
                             app</strong>: <strong>Assign runners…</strong> (the first assignment of an <em>Any

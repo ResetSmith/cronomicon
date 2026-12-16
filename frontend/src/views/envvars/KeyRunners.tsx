@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { components } from "../../api/schema";
@@ -36,20 +36,29 @@ export interface KeyRunner {
  */
 export function KeyRunnersCell({ cred }: { cred: Credential }) {
   const names = cred.runners ?? [];
+  const chip = (background: string, color: string): CSSProperties => ({
+    display: "inline-flex",
+    padding: "2px 8px",
+    borderRadius: c.radiusChip,
+    fontSize: c.fontXs,
+    fontWeight: 600,
+    background,
+    color,
+  });
   if (!cred.runnerRestricted) {
     return (
-      <span
-        title="Any runner of its agency can be handed this key. Assign runners to restrict it (this cannot be undone)."
-        style={{ display: "inline-flex", padding: "2px 8px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontWeight: 600, background: `${c.warning}22`, color: c.warning }}
-      >
-        Any runner
+      <span title="Any runner of its agency can be handed this key. Assign runners to restrict it (this cannot be undone)." style={chip(`${c.warning}22`, c.warning)}>
+        Unrestricted
       </span>
     );
   }
-  if (names.length === 0) {
-    return <span style={{ color: c.textMuted, fontSize: c.fontSm }} title="Restricted, and assigned to no runner: no run is handed it.">No runner</span>;
-  }
-  return <span style={{ fontSize: c.fontSm }} title={names.join(", ")}>{names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ")}</span>;
+  // The runners it is assigned to are in the title; the panel lists them.
+  const title = names.length === 0 ? "Restricted, and assigned to no runner: no run is handed it." : `Restricted to ${names.join(", ")}`;
+  return (
+    <span title={title} style={chip(`${c.primary}22`, c.primary)}>
+      Restricted
+    </span>
+  );
 }
 
 /** The runners of one agency (by name, as a key row names its owner), the

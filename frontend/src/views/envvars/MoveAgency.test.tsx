@@ -42,7 +42,12 @@ const moved = vi.fn();
 const failed = vi.fn();
 const show = (over: Partial<Parameters<typeof MoveAgency>[0]> = {}) =>
   render(<MoveAgency kind="secret" id="s1" name="DB_PASS" ownerName="Finance" onMoved={moved} onError={failed} {...over} />);
-const select = () => screen.findByRole("combobox", { name: "Repair: move DB_PASS to another agency" }) as Promise<HTMLSelectElement>;
+const openMove = async (name = "DB_PASS") => fireEvent.click(await screen.findByRole("button", { name: `Move ${name} to another agency` }));
+// Opens the dialog from the button and returns its agency picker.
+const select = async (name = "DB_PASS") => {
+  await openMove(name);
+  return (await screen.findByRole("combobox", { name: "Move to" })) as HTMLSelectElement;
+};
 const options = (el: HTMLSelectElement) => Array.from(el.options).map((o) => o.textContent);
 const repair = async (reason: string, confirm: string) => {
   fireEvent.change(await screen.findByLabelText("Reason"), { target: { value: reason } });
@@ -63,7 +68,10 @@ describe("MoveAgency — a repair", () => {
   it("offers a global administrator every other agency, never Global, and sends the repair with its reason", async () => {
     show();
     const el = await select();
-    await waitFor(() => expect(options(el)).toEqual(["Repair: move to another agency…", "Tax"]));
+    await waitFor(() => expect(options(el)).toEqual(["Pick an agency…", "Tax"]));
+    // It says it is a move, not a copy, and moves nothing until an agency is picked.
+    expect(screen.getByText(/This moves the secret: it is not copied/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.change(el, { target: { value: "ag-tax" } });
     expect(puts).toHaveLength(0);
@@ -98,7 +106,7 @@ describe("MoveAgency — a repair", () => {
   it("moves what Global still holds to an agency, and says no run uses it there", async () => {
     show({ ownerName: "Global" });
     const el = await select();
-    await waitFor(() => expect(options(el)).toEqual(["Repair: move to another agency…", "Finance", "Tax"]));
+    await waitFor(() => expect(options(el)).toEqual(["Pick an agency…", "Finance", "Tax"]));
     fireEvent.change(el, { target: { value: "ag-fin" } });
     expect(await screen.findByText(/No run uses it while Global holds it\./)).toBeTruthy();
     await repair("left from before 2.5.3", "Move to Finance");
@@ -110,7 +118,7 @@ describe("MoveAgency — a repair", () => {
   it("sends a host record's move through the caller's send", async () => {
     const send = vi.fn(async () => ({}));
     show({ kind: "host", id: "h1", name: "app-01", ownerName: "Global", send });
-    fireEvent.change(await screen.findByRole("combobox", { name: "Repair: move app-01 to another agency" }), { target: { value: "ag-tax" } });
+    fireEvent.change(await select("app-01"), { target: { value: "ag-tax" } });
     expect(await screen.findByText(/Tax's administrators will manage it/)).toBeTruthy();
     fireEvent.change(await screen.findByLabelText("Reason"), { target: { value: "its scope is Tax's" } });
     fireEvent.click(screen.getByRole("button", { name: "Move to Tax" }));
@@ -123,7 +131,7 @@ describe("MoveAgency — a repair", () => {
     CAPS = {};
     show();
     expect(await screen.findByText(/Its agency does not change: another agency gets one by a copy/)).toBeTruthy();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /to another agency/ })).toBeNull();
   });
 
   it("follows the row's own canRepair over the capability", async () => {

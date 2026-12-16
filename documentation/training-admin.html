@@ -640,7 +640,7 @@
             <strong>Settings &rarr; SSH Targets</strong> belong to an agency, and only that agency's
             administrators change them; a host imported with a scope's inventory is simply its scope's. One
             placed in the wrong agency is a global administrator's repair: <strong>Edit</strong>, then
-            <strong>Repair: move to another agency…</strong>, with a reason that is recorded.</p>
+            <strong>Move to another agency…</strong>, with a reason that is recorded.</p>
     </div>
 </details>
 
@@ -801,7 +801,7 @@
             Cronomicon commits nothing, records nothing, and tells nobody when the original changes
             (A6).</p>
         <p>What remains of a move is a global administrator's repair, for a row placed in the wrong
-            agency: <strong>Repair: move to another agency…</strong> on a secret, a variable or an SSH
+            agency: <strong>Move to another agency…</strong> on a secret, a variable or an SSH
             key, and on a host record under SSH Targets, with a reason that is recorded. It is
             refused when the target agency already owns something of that name — rather than leave two
             rows a job could not tell apart. Nothing is moved into Administration.</p>
@@ -838,7 +838,7 @@
             holds work that no longer runs</em>, one finding per kind, naming the rows and the way
             out:</p>
         <ul>
-            <li>secrets, variables and SSH keys — <strong>Repair: move to another agency…</strong> on
+            <li>secrets, variables and SSH keys — <strong>Move to another agency…</strong> on
                 Env Vars, with a reason;</li>
             <li>scopes made in the app — the scope's agency, on Scopes (a repair, with a reason), or
                 <strong>Clone to an agency…</strong> for each agency that needs the hosts;</li>
@@ -1758,7 +1758,7 @@
         <p>Nothing is handed to another department. An agency that needs the same value creates its own
             row. For a secret two agencies need, a global administrator can give both the same Vault
             prefix, and each keeps its own row naming the same Vault path. Moving a row between agencies
-            is a global administrator's repair, <strong>Repair: move to another agency…</strong> on the
+            is a global administrator's repair, <strong>Move to another agency…</strong> on the
             row, for one placed in the wrong agency.</p>
         <p>The consequence for a run: a job resolves a reference from its own agency only. A run with no
             scope belongs to its job's agency and resolves that agency's rows, so a job that binds a row of

@@ -76,7 +76,7 @@ function shortFp(fp?: string | null): string {
  * Only rendered where a public key exists; a Vault-source credential has none
  * stored (it resolves at run time), so it has nothing to download.
  */
-function PubKeyDownload({ publicKey, label, onError }: { publicKey: string; label: string; onError: (text: string) => void }) {
+function PubKeyDownload({ publicKey, label, onError, large }: { publicKey: string; label: string; onError: (text: string) => void; large?: boolean }) {
   const save = (format: "openssh" | "rfc4716") => {
     let text: string;
     try {
@@ -94,12 +94,12 @@ function PubKeyDownload({ publicKey, label, onError }: { publicKey: string; labe
   };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-      <span style={{ fontSize: c.fontXs, color: c.textSec }}>Download as</span>
-      <Btn small onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
+      <span style={{ fontSize: large ? c.fontBody : c.fontXs, color: c.textSec }}>Download public key files</span>
+      <Btn small={!large} onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
         OpenSSH
       </Btn>
-      <Btn small onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
-        RFC 4716
+      <Btn small={!large} onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
+        RFC4716
       </Btn>
     </div>
   );
@@ -390,7 +390,9 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               was asked to refresh. */}
                           <DetailPanel also={reloadList}>
                           <DetailGrid>
-                            <div>
+                            {/* The public key fills its column, so the box
+                                runs as long as Details beside it. */}
+                            <div style={{ display: "flex", flexDirection: "column" }}>
                               <DetailLabel
                                 action={
                                   v.publicKey ? (
@@ -406,12 +408,21 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               >
                                 Public Key
                               </DetailLabel>
-                              <div style={{ ...valueBoxStyle(), fontFamily: c.mono, fontSize: c.fontXs, color: v.publicKey ? c.text : c.textMuted, lineHeight: 1.5 }}>
+                              <div
+                                style={{
+                                  ...valueBoxStyle(),
+                                  flex: 1,
+                                  maxHeight: "none",
+                                  fontFamily: c.mono,
+                                  fontSize: c.fontBody,
+                                  color: v.publicKey ? c.text : c.textMuted,
+                                  lineHeight: 1.6,
+                                }}
+                              >
                                 {v.publicKey || (isVault ? "(resolved from the secret store at run time)" : "—")}
                               </div>
-                              <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>Add this line to the target account's authorized_keys.</div>
                               {v.publicKey && (
-                                <PubKeyDownload publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
+                                <PubKeyDownload large publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
                               )}
                             </div>
                             <div>

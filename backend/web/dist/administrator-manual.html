@@ -7035,10 +7035,11 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                     <li><strong>A key created from 2.5.7 on is restricted.</strong> The create form
                         (<strong>Env Vars &rarr; SSH Keys &rarr; + Add SSH Key</strong>) lists the agency's runners
                         to pick from; a key created with none, in the form or through the API, is restricted and
-                        reaches no runner until it is assigned. The <em>Runners</em> column of the SSH Keys tab shows
-                        each key's runners, <em>No runner</em>, or <em>Any runner</em>.</li>
+                        reaches no runner until it is assigned. The <em>Runners</em> column of the SSH Keys tab marks
+                        each key <em>Restricted</em> (its runners are named when you hover over it, and listed when
+                        you expand the key) or <em>Unrestricted</em>.</li>
                     <li><strong>A key from before 2.5.7 is unrestricted</strong>, as it always was: any runner of
-                        its agency may be handed it. The column marks it <em>Any runner</em>, and the notice
+                        its agency may be handed it. The column marks it <em>Unrestricted</em>, and the notice
                         <code>key_unrestricted</code> (one per agency, with the count, &sect;8.10) lists them until
                         none is left.</li>
                     <li><strong>Assign runners&hellip;</strong> (expand the key) sets the list: the agency's agents,
@@ -10163,7 +10164,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                 repair, with a reason), or clone it into each agency that needs it.</li>
                             <li><strong>Hand-written host records</strong> (and, until 2.6.0 removed them,
                                 bastions)<strong>:</strong> SSH Targets &rarr;
-                                <strong>Edit</strong> &rarr; <em>Repair: move to another agency&hellip;</em>, or
+                                <strong>Edit</strong> &rarr; <em>Move to another agency&hellip;</em>, or
                                 make them again in the agency. A record imported for a scope follows its scope.</li>
                             <li><strong>Agents that serve Administration alone</strong> (an agent enrolled with the
                                 bootstrap token is one): they take no work. Deregister each and enrol it again with

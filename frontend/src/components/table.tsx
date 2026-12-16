@@ -519,8 +519,8 @@ export function ColumnsMenu<T>({ cols, cw, label = "Columns" }: { cols: TableCol
   return (
     <div ref={ref} style={{ position: "relative", display: "inline-flex" }}>
       <div ref={triggerRef}>
+        {/* Full size, so it stands as tall as the toolbar's other buttons and filters. */}
         <Btn
-          small
           onClick={() => setOpen((o) => !o)}
           ariaExpanded={open}
           // A preference silently in force on a shared workstation is
