@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+// 2.6.3 — the composer's sections were regrouped and everything a script
+// receives became one list. That is a different drawing of the same form: what
+// a save SENDS must not move. This file was written against the form as it was
+// before the regrouping and its snapshot is the proof: a fully populated job
+// opened and saved untouched sends exactly what it did, to the same routes, in
+// the same order.
+
+const SCOPES = [
+  { id: "sc1", scope: "Prod", hosts: ["db-01", "web-01"], groups: [{ name: "web", hostCount: 1 }], agencies: ["FIN"] },
+];
+
+const FULL_JOB = {
+  id: 7,
+  uid: "uid-7",
+  name: "full-job",
+  source: "cronomicon",
+  type: "ansible",
+  scriptRef: "plays/site.yml",
+  scope: "Prod",
+  host: "",
+  targetGroups: ["web"],
+  sshUser: "deploy",
+  sshCredential: "login_key",
+  becomePasswordSecret: "BECOME",
+  vaultPasswords: [{ id: "", secret: "VP_MAIN" }],
+  env: { REGION: "eu-west-1", EMPTY: "" },
+  prompts: [
+    { name: "TICKET", label: "Change ticket", required: true, default: "", options: [] },
+    { name: "MODE", label: "", required: false, default: "dry", options: ["dry", "live"] },
+  ],
+  promptEnforcement: "block",
+  envPassthrough: ["SITE_LICENCE_KEY", "VAULT_ADDR"],
+  description: "Everything set.",
+  enabled: true,
+  timeoutSeconds: 600,
+  retries: 2,
+  backoffSeconds: 30,
+  continueOnError: true,
+  concurrencyPolicy: "Queue",
+  concurrencyKey: "site",
+  tags: ["a", "b"],
+  requestable: true,
+  warnAfterSeconds: 300,
+  mustFinishBy: "06:00",
+  watch: [{ path: "/drop/*.csv", stableSeconds: 20 }],
+  forbidCalendars: ["holidays"],
+  allowCalendars: [],
+  requires: ["collection:community.general"],
+  schedules: [
+    { name: "nightly", cron: "0 2 * * *", sourceRef: "nightly", env: {} },
+    { name: "own", cron: "30 1 * * *", sourceRef: null, env: { MODE: "own" }, skipCalendars: ["holidays"], onlyCalendars: [] },
+  ],
+};
+
+const BINDINGS = [
+  { kind: "secret", name: "DB_PASSWORD", reference: "CRONOMICON_SECRET_DB_PASSWORD" },
+  { kind: "secret", name: "TLS_CERT", as: "CERT", reference: "CRONOMICON_SECRET_TLS_CERT", delivery: "file" },
+  { kind: "var", name: "REGION_URL", reference: "CRONOMICON_VAR_REGION_URL" },
+  { kind: "key", name: "deploy_key", reference: "CRONOMICON_KEY_deploy_key" },
+];
+
+const writes: { method: string; path: string; body: unknown }[] = [];
+
+vi.mock("../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/client")>();
+  const record = (method: string) =>
+    vi.fn(async (path: string, opts?: { body?: unknown }) => {
+      writes.push({ method, path, body: opts?.body });
+      if (path === "/references/validate") return { data: { results: [] }, response: { ok: true, status: 200 } };
+      return { data: { id: 99 }, response: { ok: true, status: 200 } };
+    });
+  return {
+    ...actual,
+    api: {
+      GET: vi.fn(async (path: string) => {
+        if (path === "/jobs/{jobId}") return { data: FULL_JOB };
+        if (path === "/scopes") return { data: SCOPES };
+        if (path === "/job-reference-bindings/{jobId}") return { data: { bindings: BINDINGS } };
+        if (path === "/script-reference-bindings/{name}") return { data: { bindings: [] } };
+        if (path === "/scripts/{name}") return { data: { name: "plays/site.yml", runType: "ansible", variables: [], prompts: [] } };
+        if (path === "/env-secrets") return { data: [{ id: "1", key: "DB_PASSWORD" }, { id: "2", key: "TLS_CERT" }, { id: "3", key: "BECOME" }, { id: "4", key: "VP_MAIN" }] };
+        if (path === "/env-vars") return { data: [{ id: "1", key: "REGION_URL" }] };
+        if (path === "/ssh/credentials") return { data: [{ id: "1", label: "deploy_key" }, { id: "2", label: "login_key" }] };
+        return { data: [] };
+      }),
+      POST: record("POST"),
+      PUT: record("PUT"),
+      DELETE: record("DELETE"),
+    } as unknown as typeof actual.api,
+    fetchCapabilities: vi.fn(async () => ({
+      vault: false,
+      apprise: false,
+      compose: true,
+      composeUnbound: true,
+      manageRoles: false,
+      configureApp: false,
+      manageEnvVars: true,
+    })),
+  };
+});
+
+import { JobComposer } from "./JobComposer";
+
+beforeEach(() => {
+  writes.length = 0;
+});
+afterEach(cleanup);
+
+const renderComposer = (url: string) => {
+  const { container } = render(
+    <MemoryRouter initialEntries={[url]}>
+      <JobComposer />
+    </MemoryRouter>,
+  );
+  return within(container);
+};
+
+// What was sent that changes something: the validator's POSTs are questions.
+const sent = () => writes.filter((w) => w.path !== "/references/validate");
+
+describe("JobComposer — what a save sends does not move (2.6.3)", () => {
+  it("a fully populated job, opened and saved untouched", async () => {
+    const q = renderComposer("/compose?id=7");
+    // Loaded: the job's own values are in the form.
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    await waitFor(() => expect(q.getAllByText(/CRONOMICON_SECRET_DB_PASSWORD/).length).toBeGreaterThan(0));
+    // And its script is known to be Ansible: the become password, the Vault
+    // password and the runner passthrough are sent only for one.
+    await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
+    fireEvent.click(q.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(sent().some((w) => w.method === "PUT" && w.path === "/jobs/{jobId}")).toBe(true));
+    // Nothing was changed, so the bindings are not written again: saving a job
+    // needs the permission to manage variables only when they were edited.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent().map((w) => `${w.method} ${w.path}`)).toEqual(["PUT /jobs/{jobId}"]);
+    expect(sent()).toMatchSnapshot();
+  });
+});
