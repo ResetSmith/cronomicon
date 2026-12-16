@@ -1,6 +1,6 @@
 # Security review
 
-As of 2.6.1. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
+As of 2.6.2. Each control, how it's enforced, and how it's verified. "Automated" = a Go test
 that fails `make test` if the control regresses. "Operator" = a check you run
 against your live deployment from outside the trust boundary; the probes are in
 the administrator manual, section 8.4 ("Health, persistence & verification").

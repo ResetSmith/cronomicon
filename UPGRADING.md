@@ -9,7 +9,7 @@ This page collects what to know before you move an installation to a newer relea
 - **Run `preflight` with the new image first.** It reads the existing database without changing it and lists, for this installation, what the upgrade will stop, move or change. Lines marked `!!` need action before you upgrade. You can run it while the old server is still up:
 
   ```bash
-  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.1 \
+  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.2 \
     preflight -db /var/lib/cronomicon/cronomicon.db
   ```
 
@@ -35,6 +35,10 @@ To roll back, restore the volume from the archive and start the previous version
 After an upgrade, a global administrator should read the **Notices** page, which lists by agency anything that needs a person.
 
 ## Notes by release
+
+### To 2.6.2 from 2.6.1
+
+A change of image. 2.6.2 changes screens only (SSH Targets, Scopes, Runners, SSH Keys): no migration, no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. See the administrator manual, [From 2.6.1 to 2.6.2](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-2). From 2.5.8 or earlier, the 2.6.1 note below applies to 2.6.2 as well: read it first.
 
 ### To 2.6.1 from 2.5.8
 

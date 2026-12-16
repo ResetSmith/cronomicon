@@ -13,6 +13,75 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.6.2] - 2026-12-15
+
+The screens, tidied. SSH Targets finds a host among many, a scope's and a
+runner's expanded panels put their content first, and SSH Keys says more
+plainly what a key is and who may be handed it. Nothing changes in the API,
+the database or the runner protocol.
+
+### Upgrading
+
+From 2.6.1 this is a change of image: no migration (schema v1990), no
+`preflight` section, protocol **15**. From 2.5.8 or earlier, read
+"Upgrading from 2.5.8" under 2.6.1 below first.
+
+### Added
+
+- **SSH Targets: a view by scope.** The Host Registry opens **By scope**: a
+  section for each scope its records were imported for, by name, with its
+  number of hosts and how many failed their last test; then *Other scopes*
+  (a scope the list cannot name) and *Written by hand*. Past 25 records
+  shown the sections open collapsed, with **Expand all** and **Collapse
+  all**. **List** is the one table as before; the browser remembers the
+  view.
+- **SSH Targets: filters.** The status tiles filter the registry (click
+  *Errors* for the records that failed; click it again, or *Total*, for
+  every status) and count what the other filters keep. **OS**, **Key** (a
+  key the records name, or *No key*) and **Origin** (imported for a scope,
+  or written by hand) filter too, and the search also matches the user, the
+  key and the scope's name. **Clear filters** shows everything again;
+  filters are not remembered.
+- **A link to a scope.** A section's **Open scope** opens the Scopes page on
+  that scope, expanded and in view (`/scopes?scope=<id>`); a scope that is
+  not in the agency's list says so.
+- **Runners: a Job column in Recent jobs**, which listed runs of every job
+  without naming one.
+
+### Changed
+
+- **A scope's expanded panel** is in three parts instead of one stack of
+  paragraphs: a summary (Agency, Runners with **Bind runners…**, SSH logins,
+  the number of hosts, tags, and a Git scope's owner and files), then
+  **Hosts & inventory** (the inventory's groups side by side, host variables
+  in two columns), then **Placement & host keys** and **SSH logins &
+  certificates** as sections that open when clicked, each header saying its
+  state. Placement opens by itself when no bound runner can claim work or
+  the scope is in no agency or several. The SSH section is shown to those
+  who configure the scope; everyone else reads *Keys* or *Certificates* in
+  the summary.
+- **A runner's expanded panel** ends level: Recent jobs fills its column
+  (it was capped at about ten rows above empty space), 25 a page with no
+  other size offered, its rows scrolling inside the box when they do not
+  fit. A failed run's exit code sits beside its result instead of in a
+  column of its own.
+- **SSH Keys: the Runners column** says **Unrestricted**, **Restricted**
+  (its runners on hover), or **Restricted · none** in the warning colour for
+  a key assigned to no runner, which no run is handed. It used to list the
+  runners' names, *No runner* or *Any runner*.
+- **SSH Keys: the public key** is larger and its panel as tall as Details
+  beside it; **Download public key files** (OpenSSH, RFC4716) sits directly
+  under it. The line about `authorized_keys` is gone.
+- **Moving a secret, a variable, an SSH key or a host record to another
+  agency** is a **Move to another agency…** button (it was a drop-down
+  named *Repair: move to another agency…*). Its dialog says the row is
+  moved, not copied, asks which agency, says whose runs stop finding it and
+  asks for the reason. Still a global administrator's repair.
+- **The Columns button** is as tall as the buttons and filters beside it,
+  on every page that has one.
+
+---
+
 ## [2.6.1] - 2026-12-13
 
 A definition changes owner and stays itself. A job, a workflow or a schedule
