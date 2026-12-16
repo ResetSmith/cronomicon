@@ -56,7 +56,7 @@ vi.mock("../../api/client", async (importOriginal) => {
         paths.push(path);
         if (path === "/agencies/{agencyId}/held-by-global") return { data: { items: HELD } };
         if (path === "/ssh/credentials/{credentialId}/usage") return { data: KEY_USAGE };
-        return { data: USAGE };
+        return { data: BIG ?? USAGE };
       }),
     } as unknown as typeof actual.api,
   };
@@ -64,7 +64,50 @@ vi.mock("../../api/client", async (importOriginal) => {
 
 import { HeldByGlobal, RowUsagePanel } from "./RowUsage";
 
-afterEach(cleanup);
+// 2.6.2: a usage answer with long lists, when a test sets one.
+let BIG: unknown = null;
+afterEach(() => {
+  cleanup();
+  BIG = null;
+});
+
+// 2.6.2: the lists grow with the installation; each is read 25 at a time.
+describe("RowUsagePanel — long lists (2.6.2)", () => {
+  const refs = (n: number) => Array.from({ length: n }, (_, i) => ({ via: "host", ownerKind: "host", ownerId: `h${i}`, name: `node-${String(i).padStart(3, "0")}` }));
+  const changes = (n: number) => Array.from({ length: n }, (_, i) => ({ at: `2026-10-21T09:00:${String(i % 60).padStart(2, "0")}Z`, actor: `user${i}@corp`, action: "updated", actorRelation: "member" }));
+  const open = () =>
+    render(
+      <MemoryRouter>
+        <RowUsagePanel kind="secret" id="s1" />
+      </MemoryRouter>,
+    );
+
+  it("shows 25 references at a time and pages to the rest", async () => {
+    BIG = { ...USAGE, references: refs(60), changes: [] };
+    open();
+    expect(await screen.findByText("node-000")).toBeTruthy();
+    expect(screen.getByText("node-024")).toBeTruthy();
+    expect(screen.queryByText("node-025")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Next/ }));
+    expect(screen.getByText("node-025")).toBeTruthy();
+    expect(screen.queryByText("node-000")).toBeNull();
+  });
+
+  it("pages the changes and says they are the latest 100 when the server sent its limit", async () => {
+    BIG = { ...USAGE, references: [], changes: changes(100) };
+    open();
+    expect(await screen.findByText(/user0@corp/)).toBeTruthy();
+    expect(screen.queryByText(/user25@corp/)).toBeNull();
+    expect(screen.getByRole("note").textContent).toMatch(/latest 100 changes\. Older ones are in History → Change Log/);
+  });
+
+  it("shows no pager and no note for short lists", async () => {
+    open();
+    await screen.findByText("fin-play");
+    expect(screen.queryByRole("button", { name: /Next/ })).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+});
 
 describe("RowUsagePanel", () => {
   it("shows the references, the runs and the changes, and marks a global administrator", async () => {

@@ -648,6 +648,20 @@ describe("ScopesTab — the expanded panel's layout", () => {
   const FIN = { id: "ag-fin", name: "Finance" };
   const runner = (over: object) => ({ runnerId: "r1", name: "fin-agent-1", registered: true, eligible: true, status: "online", ...over });
 
+  // 2.6.2: a scope of hundreds of hosts showed every one.
+  it("shows the first 50 hosts and the rest when asked", async () => {
+    const hosts = Array.from({ length: 120 }, (_, i) => `node-${String(i).padStart(3, "0")}.internal`);
+    const { container } = renderTab([{ ...LOCAL, hosts, agencies: [FIN], hostCount: 120 }], true);
+    const q = within(container);
+    expand(q, "edge-lab");
+    await waitFor(() => expect(q.getByText("node-049.internal")).toBeTruthy());
+    expect(q.queryByText("node-050.internal")).toBeNull();
+    fireEvent.click(q.getByRole("button", { name: "Show all 120" }));
+    expect(q.getByText("node-119.internal")).toBeTruthy();
+    fireEvent.click(q.getByRole("button", { name: "Show the first 50" }));
+    expect(q.queryByText("node-050.internal")).toBeNull();
+  });
+
   it("summarizes the scope, shows its hosts, and keeps the settings closed until asked", async () => {
     const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1 }], true);
     const q = within(container);

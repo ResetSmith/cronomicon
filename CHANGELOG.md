@@ -96,6 +96,12 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   an SSH key's **Usage** history is below the reference and the tags instead
   of between them and the details, and a scope's inventory is one of the
   sections at the foot of its panel, read when it is opened.
+- **A list inside an expanded row no longer grows without end.** A secret's
+  or key's **Usage** reads *Referred to by* and *Changes* 25 at a time, and
+  says when *Changes* is the latest 100 (the most the server sends; older
+  ones are in History → Change Log). A scope shows its first 50 hosts and
+  **Show all N**; its inventory's groups and its host variables each scroll
+  within a fixed height. An opened group of notices is read 25 at a time.
 - **Notices of one kind are said once.** Several notices of the same kind in
   one agency (five hosts with the same condition were five paragraphs that
   differed by a name) are one entry with a count, the first of them shown, and

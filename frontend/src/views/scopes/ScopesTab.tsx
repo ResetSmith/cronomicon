@@ -684,7 +684,8 @@ export function ScopesTab({
                                     {(
                                       <div>
                                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                          {s.hosts!.map((h) => (
+                                          {/* 2.6.2 — a scope of hundreds of hosts showed every one. */}
+                                          {(sectionIsOpen("allhosts", false) ? s.hosts! : s.hosts!.slice(0, HOSTS_SHOWN)).map((h) => (
                                             <code
                                               key={h}
                                               style={{
@@ -700,6 +701,11 @@ export function ScopesTab({
                                               {h}
                                             </code>
                                           ))}
+                                          {s.hosts!.length > HOSTS_SHOWN && (
+                                            <Btn small onClick={() => toggleSection("allhosts", false)} ariaExpanded={sectionIsOpen("allhosts", false)}>
+                                              {sectionIsOpen("allhosts", false) ? `Show the first ${HOSTS_SHOWN}` : `Show all ${s.hosts!.length}`}
+                                            </Btn>
+                                          )}
                                         </div>
                                       </div>
                                     )}
@@ -958,6 +964,13 @@ export function ScopesTab({
 // InventoryPanel fetches a scope's inventory + advisory parsed projection and
 // renders the group tree, host_vars, and the loud "preview unavailable" state.
 // Mounted only inside an expanded row, so the GET fires lazily on expand.
+/** How many of a scope's hosts its panel shows before it is asked for all of them. */
+const HOSTS_SHOWN = 50;
+
+// 2.6.2 — the inventory's two lists grow with the inventory, so each is held
+// to a height and scrolls within it: a reference view that is scanned, not paged.
+const scrollBox = (maxHeight: number): React.CSSProperties => ({ maxHeight, overflowY: "auto", paddingRight: 4 });
+
 function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boolean }) {
   const [doc, setDoc] = useState<InventoryDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -1200,6 +1213,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
           )}
           {/* The groups as cards side by side: one full-width card a group read
               as a second list under the first. */}
+          <div role="region" aria-label="Inventory groups" tabIndex={0} style={scrollBox(420)}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10, alignItems: "start" }}>
           {groups.map((g) => (
             <div key={g.name} style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "8px 10px", background: c.bg, minWidth: 0 }}>
@@ -1220,11 +1234,12 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </div>
           ))}
           </div>
+          </div>
           {hostsWithVars.length > 0 && (
             <div>
-              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host vars</div>
+              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host vars ({hostsWithVars.length})</div>
               {/* Host and its variables in two aligned columns. */}
-              <div style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "3px 16px", fontSize: c.fontXs, fontFamily: c.mono }}>
+              <div role="region" aria-label="Host variables" tabIndex={0} style={{ ...scrollBox(260), display: "grid", gridTemplateColumns: "max-content 1fr", gap: "3px 16px", fontSize: c.fontXs, fontFamily: c.mono }}>
                 {hostsWithVars.map((h) => (
                   <Fragment key={h.name}>
                     <span style={{ color: c.text }}>{h.name}</span>

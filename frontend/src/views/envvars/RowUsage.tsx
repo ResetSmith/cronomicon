@@ -6,7 +6,7 @@ import { globalAgencyName } from "../../globalName";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ExpandChevron, InlineLoading, SectionLabel } from "../../components/ui";
+import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState } from "../../components/ui";
 import { detailBoxStyle, fmtDate } from "./ui";
 
 type RowUsage = components["schemas"]["RowUsage"];
@@ -127,6 +127,10 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
         : api.GET("/ssh/credentials/{credentialId}/usage", { params: { path: { credentialId: id } } }),
     [kind, id],
   );
+  // 2.6.2 — a list here grows with the installation (every host record that
+  // names a key; a hundred changes), so each is read a page at a time.
+  const refsPager = usePager(USAGE_PAGE);
+  const changesPager = usePager(USAGE_PAGE);
   if (q.loading && !q.data) return <InlineLoading what="usage" />;
   if (q.error || !q.data) return <div style={{ color: c.danger, fontSize: c.fontSm }}>Could not read the usage: {q.error ?? "no data"}</div>;
   // A partial answer (an older server, a test's mock) shows as empty lists.
@@ -140,6 +144,8 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
     others: q.data.otherAgencyRecords ?? 0,
   };
   const muted = { color: c.textMuted, fontSize: c.fontSm } as const;
+  const refs = pageOf(u.references, refsPager);
+  const changes = pageOf(u.changes, changesPager);
 
   return (
     <div style={{ marginTop: 12 }} aria-label="Usage">
@@ -150,7 +156,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
           {u.references.length === 0 && u.others === 0 && <div style={muted}>Nothing refers to it.</div>}
           {u.references.length > 0 && (
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
-              {u.references.map((r) => (
+              {refs.rows.map((r) => (
                 <li key={`${r.via}:${r.ownerKind}:${r.ownerId}`}>
                   {r.ownerKind === "job" ? <Link to={`/runs?jobUid=${encodeURIComponent(r.ownerId)}`} title="Its runs in History">{r.name}</Link> : r.name}{" "}
                   <span style={{ color: c.textMuted }}>
@@ -162,6 +168,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
               ))}
             </ul>
           )}
+          {u.references.length > USAGE_PAGE && <Pager pager={refsPager} page={refs.page} total={u.references.length} noun="references" sizes={[USAGE_PAGE]} />}
           {u.others > 0 && (
             <div style={muted}>
               {u.others === 1 ? "1 host record" : `${u.others} host records`} of other agencies, not named here.
@@ -210,7 +217,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
             <div style={muted}>No change recorded.</div>
           ) : (
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
-              {u.changes.map((ch, i) => {
+              {changes.rows.map((ch, i) => {
                 const mark = ch.actorRelation ? RELATION[ch.actorRelation] : undefined;
                 return (
                   <li key={`${ch.at}:${i}`}>
@@ -238,8 +245,26 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
               })}
             </ul>
           )}
+          {u.changes.length > USAGE_PAGE && <Pager pager={changesPager} page={changes.page} total={u.changes.length} noun="changes" sizes={[USAGE_PAGE]} />}
+          {/* The server sends the latest 100 (usageChangesLimit) and no count of the rest. */}
+          {u.changes.length >= CHANGES_SENT && (
+            <div role="note" style={{ ...muted, fontSize: c.fontXs, marginTop: 4 }}>
+              These are the latest {CHANGES_SENT} changes. Older ones are in History → Change Log.
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
+}
+
+/** How many of a usage list are shown at once. */
+const USAGE_PAGE = 25;
+/** The most changes the server sends for one row (api `usageChangesLimit`). */
+const CHANGES_SENT = 100;
+
+/** One page of a list, the page held inside the list when it has shrunk. */
+function pageOf<T>(items: T[], pager: PagerState): { rows: T[]; page: number } {
+  const page = Math.min(pager.page, Math.max(0, Math.ceil(items.length / pager.pageSize) - 1));
+  return { rows: items.slice(page * pager.pageSize, (page + 1) * pager.pageSize), page };
 }

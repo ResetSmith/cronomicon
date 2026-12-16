@@ -191,6 +191,18 @@ describe("Notices (LR-85)", () => {
       await waitFor(() => expect(screen.getAllByText("2 hosts").length).toBeGreaterThan(0));
     });
 
+    it("reads an opened bundle 25 at a time", async () => {
+      NOTICES = Array.from({ length: 30 }, (_, i) => host(`n-${String(i).padStart(2, "0")}`));
+      open();
+      fireEvent.click(await screen.findByRole("button", { name: /Show all 30/ }));
+      expect(screen.getByText(/The host n-24 has/)).toBeTruthy();
+      expect(screen.queryByText(/The host n-25 has/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Next/ }));
+      expect(screen.getByText(/The host n-25 has/)).toBeTruthy();
+      // The count in a Dismiss names its place in the whole bundle, not the page.
+      expect(screen.getByRole("button", { name: /^Dismiss: .*26 of 30$/ })).toBeTruthy();
+    });
+
     it("keeps one agency's notices apart from another's of the same kind", async () => {
       NOTICES = [host("db-01"), { ...host("x-01"), id: "h-other", agencyId: "ag-b", agencyName: "Beta" }];
       open();

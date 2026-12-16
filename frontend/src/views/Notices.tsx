@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, csrfHeader, errMsg } from "../api/client";
 import { useGet } from "../hooks";
-import { AlertBanner, Btn, Disclosure, InlineLoading } from "../components/ui";
+import { AlertBanner, Btn, Disclosure, InlineLoading, Pager } from "../components/ui";
 import { fmtInAppZone } from "../utils/datetime";
 import { c } from "../theme";
 import type { components } from "../api/schema";
@@ -150,6 +150,9 @@ export function bundles(items: Notice[]): Notice[][] {
 const detailStyle = () => ({ fontSize: c.fontSm, color: c.text, lineHeight: 1.6, marginTop: 4, overflowWrap: "anywhere", maxWidth: "88ch" }) as const;
 const seenStyle = () => ({ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }) as const;
 
+/** How many of an opened bundle's notices are shown at once. */
+const BUNDLE_PAGE = 25;
+
 export function Notices() {
   const [dep, setDep] = useState(0);
   const q = useGet<Notice[]>(() => api.GET("/notices"), [dep]);
@@ -159,6 +162,8 @@ export function Notices() {
 
   // Which bundles of same-kind notices are open, by `<agency>:<kind>`.
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // An opened bundle is read a page at a time (2.6.2): its page, by the same key.
+  const [pages, setPages] = useState<Record<string, number>>({});
 
   const dismiss = async (ns: Notice[]) => {
     setBusy(ns[0].id);
@@ -250,6 +255,8 @@ export function Notices() {
             const key = `${agencyId}:${first.kind}`;
             const isOpen = open.has(key);
             const count = `${b.length} ${k?.noun ? `${k.noun}s` : "notices"}`;
+            const page = Math.min(pages[key] ?? 0, Math.ceil(b.length / BUNDLE_PAGE) - 1);
+            const from = page * BUNDLE_PAGE;
             return (
               <div key={key} style={{ ...top, flexDirection: "column", gap: 8 }} data-testid="notice-bundle">
                 <div style={{ display: "flex", gap: 14, alignItems: "flex-start", width: "100%" }}>
@@ -285,15 +292,27 @@ export function Notices() {
                       })
                     }
                   >
-                    {b.map((n, bi) => (
-                      <div key={n.id} style={{ display: "flex", gap: 14, alignItems: "flex-start", padding: "8px 10px", borderTop: bi === 0 ? "none" : `1px solid ${c.borderLight}` }}>
+                    {b.slice(from, from + BUNDLE_PAGE).map((n, i) => {
+                      const bi = from + i;
+                      return (
+                      <div key={n.id} style={{ display: "flex", gap: 14, alignItems: "flex-start", padding: "8px 10px", borderTop: i === 0 ? "none" : `1px solid ${c.borderLight}` }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ ...detailStyle(), marginTop: 0 }}>{n.detail}</div>
                           <div style={seenStyle()}>First seen {n.firstSeenAt ? fmtInAppZone(n.firstSeenAt) : "—"}</div>
                         </div>
                         {dismissBtn([n], `Dismiss: ${title}, ${g.name}, ${bi + 1} of ${b.length}`, "Dismiss")}
                       </div>
-                    ))}
+                      );
+                    })}
+                    {b.length > BUNDLE_PAGE && (
+                      <Pager
+                        pager={{ page, pageSize: BUNDLE_PAGE, setPage: (p) => setPages((prev) => ({ ...prev, [key]: p })), setPageSize: () => {} }}
+                        page={page}
+                        total={b.length}
+                        noun={k?.noun ? `${k.noun}s` : "notices"}
+                        sizes={[BUNDLE_PAGE]}
+                      />
+                    )}
                   </Disclosure>
                 </div>
               </div>
