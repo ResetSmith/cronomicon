@@ -826,7 +826,9 @@ export function JobKeyField({
   return (
     <div style={{ gridColumn: "span 2", minWidth: 0 }}>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
-        SSH key
+        {/* 2.6.3: "SSH key files", as the composer calls this kind. "SSH key"
+            read as the key the run logs in with, which is another field. */}
+        SSH key files
       </div>
       {keys.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>

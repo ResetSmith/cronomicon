@@ -62,8 +62,8 @@ const renderDialog = (job: Job, onRunImpl?: OnRun, onDone: () => void = vi.fn())
     return buttons[buttons.length - 1] as HTMLButtonElement;
   };
   const openOptions = () => {
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
   };
   // What the old executor cards were: buttons whose first line is the label.
   const card = (label: "SSH" | "Runner") => q.getAllByRole("button").find((b) => b.textContent?.startsWith(label));

@@ -52,9 +52,11 @@ const group = (i: RunSummaryInput, key: string) => buildRunSummary(i).find((g) =
 const row = (i: RunSummaryInput, gk: string, rk: string) => group(i, gk)?.rows.find((r) => r.key === rk);
 
 describe("buildRunSummary — groups", () => {
-  it("always returns Inputs, Targets, Method and Timing, in that order", () => {
-    const keys = buildRunSummary(base()).map((g) => g.key);
-    expect(keys).toEqual(["inputs", "targets", "method", "timing"]);
+  it("always returns the four always-on groups, in that order, titled as the composer's parts", () => {
+    const groups = buildRunSummary(base());
+    // The keys are the pre-2.6.3 names on purpose (the audit keys follow the same rule).
+    expect(groups.map((g) => g.key)).toEqual(["inputs", "targets", "method", "timing"]);
+    expect(groups.map((g) => g.title)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs"]);
   });
 
   it("keeps the Answers header even when the job declares nothing", () => {

@@ -293,7 +293,7 @@ describe("promoted SSH key field", () => {
     const q = within(container);
     await waitFor(() => expect(q.getByText("CRONOMICON_KEY_ANSIBLE_RH8")).toBeTruthy());
     expect(q.getByText("✓")).toBeTruthy();
-    expect(q.getByText("SSH key")).toBeTruthy();
+    expect(q.getByText("SSH key files")).toBeTruthy();
     // The secret belongs to the other surface and must not appear in this one.
     expect(q.queryByText("CRONOMICON_SECRET_DB_PASS")).toBeNull();
   });
@@ -321,7 +321,7 @@ describe("promoted SSH key field", () => {
     getResponses["/job-reference-bindings/{jobId}"] = { bindings: [] };
     const { container } = render(<JobKeyField jobId={1} scope="" runType="ansible" />);
     const q = within(container);
-    await waitFor(() => expect(q.getByText("SSH key")).toBeTruthy());
+    await waitFor(() => expect(q.getByText("SSH key files")).toBeTruthy());
     expect(q.getByText(/None declared/)).toBeTruthy();
   });
 

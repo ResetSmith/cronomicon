@@ -313,10 +313,11 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
   const targets = where.filter((r) => r.key === "scope" || r.key === "targets");
   const method = where.filter((r) => r.key !== "scope" && r.key !== "targets");
   const groups: SummaryGroup[] = [
-    { key: "inputs", title: "Inputs", rows: answers },
-    { key: "targets", title: "Targets", rows: targets },
-    { key: "method", title: "Method", rows: method },
-    { key: "timing", title: "Timing", rows: when },
+    // 2.6.3: titled as the composer's parts and the dialog's sections are.
+    { key: "inputs", title: "What the script receives", rows: answers },
+    { key: "targets", title: "Where it runs", rows: targets },
+    { key: "method", title: "How it logs in", rows: method },
+    { key: "timing", title: "When it runs", rows: when },
   ];
   if (advanced.length > 0) groups.push({ key: "advanced", title: "Advanced", rows: advanced });
   return groups;

@@ -1960,6 +1960,11 @@ export function RunDialog({
         // History can then tell a reviewed manual run from an API call. The
         // variables section defaults open, so its entry means "was on screen",
         // exactly like the others.
+        // 2.6.3: the KEYS are the sections' names before they were aligned with
+        // the composer (variables = What the script receives, targets = Where
+        // it runs, method = How it logs in, when-to-run = When it runs). Titles
+        // rename, keys don't (RU-8): the server accepts this set, and History
+        // reads runs from before and after alike.
         reviewedSections: [
           ...(requireReview ? ["variables"] : []),
           ...(targetsVisited ? ["targets"] : []),
@@ -2727,7 +2732,7 @@ export function RunDialog({
           overrides editor lived in Advanced and must not disappear with the
           panel. The audit key stays `variables` (RU-8: titles rename, keys don't). */}
       <Disclosure
-        title="Inputs"
+        title="What the script receives"
         summary={varsSummary}
         open={varsOpen}
         onToggle={() => setVarsOpen((o) => !o)}
@@ -2827,7 +2832,7 @@ export function RunDialog({
           the classification wrong. */}
       <div style={{ marginTop: 14 }}>
         <Disclosure
-          title="Targets"
+          title="Where it runs"
           summary={targetsSummary}
           open={targetsOpen}
           onToggle={() => setTargetsOpen((o) => !o)}
@@ -2984,7 +2989,7 @@ export function RunDialog({
           Connection half of "Where it runs". */}
       <div style={{ marginTop: 14 }}>
         <Disclosure
-          title="Method"
+          title="How it logs in"
           summary={methodSummary}
           open={methodOpen}
           onToggle={() => setMethodOpen((o) => !o)}
@@ -3102,7 +3107,9 @@ export function RunDialog({
       )}
       {identityCapable && !certScope && (
         <FormField
-          label="Connect as"
+          // 2.6.3: the two controls are the composer's two fields, Connect as
+          // and Log in with key, and are named as they are there.
+          label="Connect as · Log in with key"
           helperMode="engaged"
           active={!!(sshUser.trim() || sshCredential || jobDetail.sshUser || jobDetail.sshCredential)}
           helper={
@@ -3152,16 +3159,18 @@ export function RunDialog({
         >
           <div style={{ display: "flex", gap: 8 }}>
             <input
+              aria-label="Connect as"
               value={sshUser}
               onChange={(e) => setSshUser(e.target.value)}
               placeholder={jobDetail.sshUser ? `${jobDetail.sshUser} (from job)` : job.type === "ansible" ? "Inventory default user" : "Per-host default user"}
               style={{ ...inputStyle(), flex: 1, fontFamily: c.mono }}
             />
             <select
+              aria-label="Log in with key"
               value={sshCredential}
               onChange={(e) => setSshCredential(e.target.value)}
               disabled={!canPickKey}
-              title={canPickKey ? undefined : "Selecting an SSH key for a run requires the Manage Env Vars permission."}
+              title={canPickKey ? undefined : "Choosing the key a run logs in with requires the Manage Env Vars permission."}
               style={{ ...inputStyle(), flex: 1, cursor: canPickKey ? "pointer" : "not-allowed", opacity: canPickKey ? 1 : 0.6 }}
             >
               <option value="">
@@ -3208,7 +3217,7 @@ export function RunDialog({
           at its instant. Everything set above is frozen at Run, not at fire. */}
       <div style={{ marginTop: 14 }}>
         <Disclosure
-          title="Timing"
+          title="When it runs"
           summary={runAt ? `SCHEDULED · ${fmtInAppZone(runAt, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : "now"}
           open={whenOpen}
           onToggle={() => setWhenOpen((o) => !o)}
@@ -3295,7 +3304,7 @@ export function RunDialog({
               onChange={(e) => setAnsibleLimit(e.target.value)}
               placeholder="e.g. webservers:&staged:!quarantine"
               disabled={chipsActive}
-              title={chipsActive ? "Untick the host/group limits in Targets to use a raw pattern." : undefined}
+              title={chipsActive ? "Untick the host/group limits in Where it runs to use a raw pattern." : undefined}
               style={{ ...inputStyle(), fontFamily: c.mono, cursor: chipsActive ? "not-allowed" : undefined, opacity: chipsActive ? 0.6 : 1 }}
             />
           </FormField>

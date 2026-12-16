@@ -141,10 +141,10 @@ describe("RunDialog — what a run sends does not move (2.6.3)", () => {
     await addRunReference(q, "key", "deploy");
     await q.findByText("CRONOMICON_KEY_deploy");
     // Where and as whom: one host, a login.
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
     fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
     fireEvent.click(q.getByRole("checkbox", { name: "web-2" }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.change(q.getByPlaceholderText("Per-host default user"), { target: { value: "deploy" } });
 
     fireEvent.click(runBtn());

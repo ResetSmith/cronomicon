@@ -85,9 +85,9 @@ const renderDialog = (job: Job) => {
   // RD5 — "Where it runs" is now two sections. openOptions opens BOTH (the old
   // fold's whole content), which satisfies the RV gate (Targets) and reaches the
   // runner/identity statements (Method). openInputs reaches References.
-  const openTargets = () => fireEvent.click(q.getByRole("button", { name: /^▶ Targets|Targets/ }));
-  const openMethod = () => fireEvent.click(q.getByRole("button", { name: /Method/ }));
-  const openInputs = () => fireEvent.click(q.getByRole("button", { name: /^▶ Inputs|Inputs/ }));
+  const openTargets = () => fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+  const openMethod = () => fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
+  const openInputs = () => fireEvent.click(q.getByRole("button", { name: /What the script receives/ }));
   const openOptions = () => {
     openTargets();
     openMethod();
@@ -200,7 +200,7 @@ describe("RunDialog — run inputs", () => {
   it("renders no answers panel, and no gate, when the job declares none", () => {
     const { q, runBtn } = renderDialog(makeJob([]));
 
-    expect(q.getByText("Inputs")).toBeTruthy();
+    expect(q.getByText("What the script receives")).toBeTruthy();
     expect(q.getByText("none declared")).toBeTruthy();
     expect(q.queryByText(/ready$/)).toBeNull();
     expect(runBtn().disabled).toBe(false);
@@ -388,7 +388,7 @@ describe("RunDialog — commit bar layout", () => {
   it("keeps the targeting fold in the scrolling body, expanded or not", () => {
     const { q, openOptions } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
-    const fold = q.getByRole("button", { name: /Targets/ });
+    const fold = q.getByRole("button", { name: /Where it runs/ });
     expect(scrollport(fold)).not.toBeNull();
 
     openOptions();
@@ -430,7 +430,7 @@ describe("RunDialog — commit bar layout", () => {
     // …while the commit zone stays outside the scrollport, bounded.
     expect(scrollport(runBtn())).toBeNull();
     // The answers panel is still in the scrolling body, not underneath a bar.
-    expect(scrollport(q.getByText("Inputs"))).not.toBeNull();
+    expect(scrollport(q.getByText("What the script receives"))).not.toBeNull();
     // The recap carries only the compact count, never the list.
     expect(q.getByText("12 answers missing")).toBeTruthy();
   });
@@ -483,7 +483,7 @@ describe("RunDialog — the recap line", () => {
 describe("RunDialog — section structure (RU)", () => {
   // Disclosure bars render as buttons whose text is "▶ <title><summary>", so match
   // the title anywhere and report it in DOM order.
-  const NAMES = ["Inputs", "Targets", "Method", "Timing", "Advanced"];
+  const NAMES = ["What the script receives", "Where it runs", "How it logs in", "When it runs", "Advanced"];
   const sectionTitles = (q: ReturnType<typeof within>): string[] =>
     q
       .getAllByRole("button")
@@ -495,7 +495,7 @@ describe("RunDialog — section structure (RU)", () => {
   it("orders the five sections inputs → targets → method → timing → advanced", () => {
     const { q } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
-    expect(sectionTitles(q)).toEqual(["Inputs", "Targets", "Method", "Timing", "Advanced"]);
+    expect(sectionTitles(q)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs", "Advanced"]);
   });
 
   // RD5 — RU-7's Targeting/Connection subheadings became the Targets and Method
@@ -525,7 +525,7 @@ describe("RunDialog — section structure (RU)", () => {
   it("records when-to-run in the audit once the section is opened", async () => {
     const { onRun, q, runBtn } = renderDialog(makeJob([]));
 
-    fireEvent.click(q.getByRole("button", { name: /Timing/ }));
+    fireEvent.click(q.getByRole("button", { name: /When it runs/ }));
     fireEvent.click(runBtn());
     fireEvent.click(runBtn());
     await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
@@ -563,8 +563,8 @@ describe("RunDialog — helper visibility (RU)", () => {
       />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     return q;
   };
 
@@ -688,17 +688,16 @@ describe("RunDialog — rail layout (RU)", () => {
     const r = rail();
 
     // All three always-on groups, on a run where nothing was touched.
-    expect(r.getByText("Inputs")).toBeTruthy();
-    // "Targets" is both the group title and its row label, so match by count.
-    expect(r.getAllByText("Targets").length).toBeGreaterThan(0);
-    expect(r.getByText("Method")).toBeTruthy();
-    expect(r.getByText("Timing")).toBeTruthy();
+    expect(r.getByText("What the script receives")).toBeTruthy();
+    expect(r.getByText("Where it runs")).toBeTruthy();
+    expect(r.getByText("How it logs in")).toBeTruthy();
+    expect(r.getByText("When it runs")).toBeTruthy();
     // Advanced is the one group that vanishes when unused.
     expect(r.queryByText("Advanced")).toBeNull();
     // ...and it says what it will actually use, not merely that nothing changed.
     // Scoped to the group: the recap sentence above the summary also says "now",
     // which is the point — they answer from one state and agree.
-    const whenGroup = within(r.getByText("Timing").parentElement as HTMLElement);
+    const whenGroup = within(r.getByText("When it runs").parentElement as HTMLElement);
     expect(whenGroup.getByText("now")).toBeTruthy();
     expect(r.getByText("Prod")).toBeTruthy();
   });
@@ -774,8 +773,8 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
       const buttons = q.getAllByRole("button");
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     // RU-6 — the raw --limit moved to Advanced (it was labelled "(advanced)" while
     // living in Where it runs); its mutual exclusion with the chips is state-level,
     // so the guard has to keep working ACROSS the two folds. Opening both is what
@@ -992,8 +991,11 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
   it("offers the connect-as identity fields to an ansible run", () => {
     const { q } = renderFor(ansibleJob());
 
-    expect(q.getByText("Connect as")).toBeTruthy();
+    expect(q.getByText("Connect as · Log in with key")).toBeTruthy();
     expect(q.getByPlaceholderText("Inventory default user")).toBeTruthy();
+    // 2.6.3: the two controls are named as the composer's two fields are.
+    expect(q.getByRole("textbox", { name: "Connect as" })).toBeTruthy();
+    expect(q.getByRole("combobox", { name: "Log in with key" })).toBeTruthy();
 
     // RU-11 — the RP-10 precedence copy is "what the control does", so it is
     // engaged rather than always-on: hidden while the field sits at its default,
@@ -1022,7 +1024,7 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
     const tf = { id: 3, name: "infra", type: "terraform", scope: "Prod", executor: "runner", prompts: [] } as unknown as Job;
     const { q } = renderFor(tf);
 
-    expect(q.queryByText("Connect as")).toBeNull();
+    expect(q.queryByText(/^Connect as/)).toBeNull();
   });
 
   // LR-50 — the Method section states the claim rule and offers no choice. A
@@ -1067,8 +1069,8 @@ describe("RunDialog — advanced ansible options (Phase 3)", () => {
       const buttons = q.getAllByRole("button");
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     return { onRun, q, runBtn };
   };
 
@@ -1239,8 +1241,8 @@ describe("RunDialog — run confirmation (RC)", () => {
       <RunDialog job={makeJob([])} scopes={scopes} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
     fireEvent.click(q.getByRole("checkbox", { name: "web-1" }));
 
@@ -1313,8 +1315,8 @@ describe("RunDialog — run confirmation (RC)", () => {
       <RunDialog job={makeJob([])} scopes={scopes} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
     fireEvent.click(q.getByRole("checkbox", { name: "web-1" }));
     const buttons = () => q.getAllByRole("button");
@@ -1371,7 +1373,7 @@ describe("RunDialog — reference preflight (T1.7)", () => {
       resolvedScope: "",
     };
     const { q } = renderDialog(makeJob([]));
-    await waitFor(() => expect(q.getByRole("button", { name: /Targets/ })).toBeTruthy());
+    await waitFor(() => expect(q.getByRole("button", { name: /Where it runs/ })).toBeTruthy());
     expect(q.queryByText(/unresolved/)).toBeNull();
   });
 });
@@ -1617,8 +1619,8 @@ describe("RunDialog — a certificate scope", () => {
       const buttons = q.getAllByRole("button");
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     return { onRun, q, runBtn };
   };
   const job = (scope: string) =>
@@ -1661,8 +1663,8 @@ describe("RunDialog — a certificate scope", () => {
       <RunDialog job={job("Keys")} scopes={withKeyScope} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.change(q.getByPlaceholderText("Inventory default user"), { target: { value: "root" } });
     const scopeSelect = q
       .getAllByRole("combobox")
@@ -1755,7 +1757,7 @@ describe("RunDialog — a freeze across scopes and instants (2.5.9, the review o
     return { q, onRun, runBtn: () => buttons()[buttons().length - 1] as HTMLButtonElement };
   };
   const pickScope = (q: ReturnType<typeof within>, value: string) => {
-    if (q.queryAllByRole("combobox").length === 0) fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    if (q.queryAllByRole("combobox").length === 0) fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
     const select = q.getAllByRole("combobox").find((s: HTMLElement) => [...(s as HTMLSelectElement).options].some((o) => o.value === "Dev")) as HTMLSelectElement;
     fireEvent.change(select, { target: { value } });
   };
@@ -1790,7 +1792,7 @@ describe("RunDialog — a freeze across scopes and instants (2.5.9, the review o
     fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
     fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
-    fireEvent.click(q.getByRole("button", { name: /Timing/ }));
+    fireEvent.click(q.getByRole("button", { name: /When it runs/ }));
     fireEvent.click(q.getByRole("radio", { name: "At a specific time" }));
     expect(q.queryByTestId("freeze-note")).toBeNull();
     fireEvent.click(q.getByRole("radio", { name: /Now/ }));
