@@ -515,6 +515,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
       width: HOST_COL_W.actions,
       fixed: true,
       pin: "last",
+      stick: "end",
       tdStyle: { whiteSpace: "nowrap" },
       cell: (h) => {
         const editing = editHostId === (h.id ?? "");
@@ -629,7 +630,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     const editing = editHostId === (h.id ?? "");
     return (
       <Fragment key={h.id ?? h.hostname}>
-        <tr style={{ borderBottom: `1px solid ${c.border}`, background: editing ? `${c.primary}0d` : "transparent" }}>
+        <tr style={{ borderBottom: `1px solid ${c.border}`, background: editing ? `${c.primary}0d` : "transparent", ["--am-row-bg" as string]: editing ? `${c.primary}0d` : "transparent" }}>
           {renderCells(hostCols.visible, h, {})}
         </tr>
         {editing && (

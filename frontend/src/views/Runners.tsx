@@ -1591,6 +1591,7 @@ export function Runners() {
       width: COL_W.actions,
       fixed: true,
       pin: "last",
+      stick: "end",
       cell: (r) => (
         // Compact row keeps only Test + Deregister; the rest moved into the
         // expanded detail (v0.47.20). stopPropagation so a button click doesn't

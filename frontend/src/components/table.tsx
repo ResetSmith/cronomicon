@@ -56,7 +56,10 @@ export type TableColumn<T> = {
    *
    * The cell paints the table's surface and, over it, the row's own tint,
    * which HoverTr publishes as `--am-row-bg` (a tint may be translucent, and a
-   * see-through cell would show the columns passing under it).
+   * see-through cell would show the columns passing under it). A row that is a
+   * plain <tr> with a tint of its own sets `--am-row-bg` beside its background,
+   * and a table that does not lie on a panel names its surface in
+   * `--am-table-bg` on its scroll box.
    */
   stick?: "end";
   /**
@@ -330,7 +333,9 @@ const stickStyle = (): CSSProperties => ({
   position: "sticky",
   right: 0,
   zIndex: 1,
-  backgroundColor: c.panel,
+  // The surface the table lies on: a panel unless the table's scroll box says
+  // otherwise (`--am-table-bg`; Env Vars and Scopes lie on the page itself).
+  backgroundColor: `var(--am-table-bg, ${c.panel})`,
   backgroundImage: "linear-gradient(var(--am-row-bg, transparent), var(--am-row-bg, transparent))",
   boxShadow: `inset 1px 0 0 ${c.border}`,
 });

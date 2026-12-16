@@ -249,6 +249,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
       width: COL_W.actions,
       fixed: true,
       pin: "last",
+      stick: "end",
       cell: (v) => (
         <span onClick={(e) => e.stopPropagation()}>
           {canEdit && (
@@ -351,7 +352,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
         </div>
       )}
       {filtered.length > 0 && (
-        <div style={{ overflowX: "auto" }}>
+        <div style={{ overflowX: "auto", ["--am-table-bg" as string]: c.bg }}>
           {/* The table's own sideways scroll, which an open row's DetailCell holds itself to (2.5.2). */}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontBody, tableLayout: "fixed" }}>
             <thead>
@@ -373,9 +374,10 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                   <Fragment key={v.id}>
                     <tr
                       onClick={toggle}
-                      onMouseEnter={(e) => { if (!isExp) e.currentTarget.style.background = c.panelHover; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = rowBg; }}
-                      style={{ borderBottom: isExp ? "none" : `1px solid ${c.border}`, background: rowBg, cursor: "pointer", transition: "background 0.15s" }}
+                      // `--am-row-bg` beside the background: the sticky actions cell paints it (2.6.2).
+                      onMouseEnter={(e) => { if (!isExp) { e.currentTarget.style.background = c.panelHover; e.currentTarget.style.setProperty("--am-row-bg", c.panelHover); } }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = rowBg; e.currentTarget.style.setProperty("--am-row-bg", rowBg); }}
+                      style={{ borderBottom: isExp ? "none" : `1px solid ${c.border}`, background: rowBg, ["--am-row-bg" as string]: rowBg, cursor: "pointer", transition: "background 0.15s" }}
                     >
                       {renderCells(cols.visible, v, { rowStyle: { borderBottom: "none" } })}
                     </tr>

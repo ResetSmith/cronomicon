@@ -79,6 +79,20 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   asks for the reason. Still a global administrator's repair.
 - **The Columns button** is as tall as the buttons and filters beside it,
   on every page that has one.
+- **The column a table is read for, or acted through, stays on screen.** A
+  table wider than its window scrolls sideways, and what sat at its right end
+  sat off screen: History's **Result** at any width below about 1,800px, and
+  **Edit** / **Delete** on Env Vars (Variables, Secrets, SSH Keys), Scopes,
+  Runners and SSH Targets on a narrower window. That last column now stays at
+  the table's right edge while the others scroll beneath it. In History,
+  Result is the last column by default, with Notes before it, and it may still
+  be moved or hidden from **Columns**: it holds the edge only while it is
+  last, so a browser that already keeps a column order for History has Result
+  where that order puts it until it is moved last or the menu's *Reset to
+  defaults* is used.
+- **History hides Completed until it is asked for** (Started and Duration say
+  the same), on a browser with no column choice of its own for that table. It
+  is in the **Columns** menu, which now reads *1 hidden*.
 
 ---
 

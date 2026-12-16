@@ -397,6 +397,7 @@ export function ScopesTab({
       width: COL_W.actions,
       fixed: true,
       pin: "last",
+      stick: "end",
       cell: (row) => (
         <span onClick={(e) => e.stopPropagation()}>
           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
@@ -519,7 +520,7 @@ export function ScopesTab({
         </div>
       )}
       {filtered.length > 0 && (
-        <div style={{ overflowX: "auto" }}>
+        <div style={{ overflowX: "auto", ["--am-table-bg" as string]: c.bg }}>
           {/* The table's own sideways scroll, which an open row's DetailCell holds itself to (2.5.2). */}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontBody, tableLayout: "fixed" }}>
             <thead>
