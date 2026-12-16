@@ -72,7 +72,7 @@ const COL_W: Record<string, number> = {
   agencies: 150,
   description: 200,
   tags: 150,
-  actions: 140,
+  actions: 84,
 };
 
 export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; canEdit: boolean }) {
@@ -238,14 +238,6 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
               >
                 Edit
               </Btn>
-              <Btn
-                dangerQuiet
-                onClick={() => setDeleting(v)}
-                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "variable")}
-                title={rowFlagWhy(v.canDelete, v.ownerAgency, "variable") || undefined}
-              >
-                Delete
-              </Btn>
             </div>
           )}
         </span>
@@ -404,6 +396,21 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                               <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(v.id)]}</div>
                             )}
                           </div>
+                          {/* 2.6.2 — Delete is here and not on the row (the owner): a
+                              destructive act is taken from the item's own panel, as a
+                              scope's is. Quiet danger; the solid fill is the confirm's (VC.6). */}
+                          {canEdit && (
+                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                              <Btn
+                                dangerQuiet
+                                onClick={() => setDeleting(v)}
+                                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "variable")}
+                                title={rowFlagWhy(v.canDelete, v.ownerAgency, "variable") || undefined}
+                              >
+                                Delete Variable
+                              </Btn>
+                            </div>
+                          )}
                         </DetailCell>
                       </tr>
                     )}

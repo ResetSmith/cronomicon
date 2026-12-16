@@ -50,9 +50,10 @@ describe("Agencies — the row's own flags (R8)", () => {
     await waitFor(() => expect(screen.getByText("Finance")).toBeTruthy());
     const rowOf = (name: string) =>
       within(screen.getAllByText(name).map((el) => el.closest("tr")).find((tr) => tr && within(tr).queryByRole("button", { name: "Edit" })) as HTMLElement);
-    for (const label of ["Edit", "Delete"]) {
-      expect((rowOf("Finance").getByRole("button", { name: label }) as HTMLButtonElement).disabled, label).toBe(false);
-    }
+    expect((rowOf("Finance").getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled).toBe(false);
+    // 2.6.2: Delete is in the agency's own panel, not on its row (the panel's
+    // button is held by AgenciesTab.Members.test.tsx, which opens one).
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
     // 2.5.3 CA-16: the built-in agency is shown apart as the administration, not
     // as an agency row; renamed there since 2.5.2 (GR), never deleted (no Delete).
     expect(screen.getAllByRole("row").some((tr) => within(tr).queryByText("Global"))).toBe(false);

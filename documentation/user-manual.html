@@ -6979,7 +6979,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         each target account's <code>authorized_keys</code>.</li>
                     <li><strong>Edit</strong> can <strong>rotate in place</strong>: leave <em>New Private Key
                             (rotate)</em> blank to change only metadata, or paste fresh material to re-key.
-                        <strong>Delete</strong> is guarded — a key still in use forces a <strong>Force Delete</strong>
+                        <strong>Delete SSH Key</strong> is at the foot of the key's expanded row, as
+                        <strong>Delete Variable</strong> and <strong>Delete Secret</strong> are on their tabs and
+                        <strong>Delete Agency</strong> is on Scopes &rarr; Agencies: a row itself carries only
+                        <strong>Edit</strong>. Deleting a key is guarded — a key still in use forces a <strong>Force Delete</strong>
                         that detaches it from its host records first (they fall back to no key until reassigned).
                     </li>
                     <li><strong>Runners</strong> (since 2.5.7): the column says whether the key is <em>Restricted</em> to

@@ -307,7 +307,7 @@ describe("agency catalog — global-administrator controls (GC)", () => {
 
   it("disables Add, Edit and Delete Agency for an administrator of one agency, with the reason", async () => {
     await openAgency(true, false);
-    for (const name of ["+ Add Agency", "Edit", "Delete"]) {
+    for (const name of ["+ Add Agency", "Edit", "Delete Agency"]) {
       const b = screen.getByRole("button", { name }) as HTMLButtonElement;
       expect(b.disabled, name).toBe(true);
       expect(b.title, name).toBe(WHY);
@@ -343,7 +343,7 @@ describe("agency catalog — global-administrator controls (GC)", () => {
   // so their lines come off the hosts first.
   it("names the agency's SSH CAs in the delete confirmation", async () => {
     await openAgency(true, true);
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Agency" }));
     expect(await screen.findByText(/The ones Cronomicon keeps are destroyed, and nobody holds them after: ed25519 SHA256:taxca \(active\)\./)).toBeTruthy();
     expect(screen.queryByText(/SHA256:wiped/)).toBeNull();
   });
@@ -351,7 +351,7 @@ describe("agency catalog — global-administrator controls (GC)", () => {
   it("leaves all of it enabled for a global administrator", async () => {
     withScopes();
     await openAgency(true, true);
-    for (const name of ["+ Add Agency", "Edit", "Delete"]) {
+    for (const name of ["+ Add Agency", "Edit", "Delete Agency"]) {
       const b = screen.getByRole("button", { name }) as HTMLButtonElement;
       expect(b.disabled, name).toBe(false);
       expect(b.title, name).toBe("");

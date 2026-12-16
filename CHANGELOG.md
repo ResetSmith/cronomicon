@@ -101,6 +101,12 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   the page where a notice is put right is a button beside it. What the
   administration still holds stays one entry per kind of row, since each has
   its own page.
+- **Delete is in an item's expanded row, not on the row itself**, for a
+  variable, a secret, an SSH key (Env Vars) and an agency (Scopes → Agencies):
+  **Delete Variable**, **Delete Secret**, **Delete SSH Key** and **Delete
+  Agency** sit at the foot of the panel, where a scope's **Delete Scope**
+  already was. The row keeps **Edit**. Who may delete, and each confirmation,
+  are as they were.
 - **Settings → Freezes says what a freeze does as a list**: what it stops,
   what happens to runs that are waiting, what is already running, who may
   start a run during one, and how one agency freezes its own work. The words

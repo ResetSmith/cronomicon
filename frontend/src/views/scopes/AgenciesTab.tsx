@@ -278,9 +278,6 @@ export function AgenciesTab({
                             <Btn onClick={() => setEditing(a)} disabled={!!rowWhy(a, a.canEdit)} title={rowWhy(a, a.canEdit) || undefined}>
                               Edit
                             </Btn>
-                            <Btn danger onClick={() => setDeleting(a)} disabled={!!rowWhy(a, a.canDelete)} title={rowWhy(a, a.canDelete) || undefined}>
-                              Delete
-                            </Btn>
                           </div>
                         )}
                       </td>
@@ -292,6 +289,14 @@ export function AgenciesTab({
                           <RefreshScope>
                           <AgencyDetailPanel agencyId={a.id} canEdit={canEdit} globalAdmin={globalAdmin} rolesAdmin={rolesAdmin} maxConcurrent={a.maxConcurrent ?? null} onMembersChanged={() => setDep((n) => n + 1)} />
                           </RefreshScope>
+                          {/* 2.6.2 — Delete is here and not on the row (the owner), as a scope's is. */}
+                          {canEdit && (
+                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                              <Btn dangerQuiet onClick={() => setDeleting(a)} disabled={!!rowWhy(a, a.canDelete)} title={rowWhy(a, a.canDelete) || undefined}>
+                                Delete Agency
+                              </Btn>
+                            </div>
+                          )}
                         </DetailCell>
                       </tr>
                     )}

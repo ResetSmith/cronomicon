@@ -121,8 +121,11 @@ describe("Secrets — Global's Vault-backed rows are a global administrator's (G
     expect(editOf("API_TOKEN").title).toBe(WHY);
     expect(editOf("DB_PASS").disabled).toBe(false);
     expect(editOf("DB_PASS").title).toBe("");
+    // 2.6.2: Delete is in the secret's own panel, not on its row.
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
     for (const key of ["API_TOKEN", "DB_PASS"]) {
-      expect((rowOf(key).getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled, key).toBe(false);
+      fireEvent.click(screen.getByText(key));
+      expect(((await screen.findByRole("button", { name: "Delete Secret" })) as HTMLButtonElement).disabled, key).toBe(false);
     }
   });
 

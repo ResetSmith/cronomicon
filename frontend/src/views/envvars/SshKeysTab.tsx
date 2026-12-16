@@ -51,7 +51,7 @@ const COL_W: Record<string, number> = {
   runners: 150,
   agencies: 150,
   tags: 150,
-  actions: 150,
+  actions: 84,
 };
 
 // Copy text to the clipboard, best-effort.
@@ -260,14 +260,6 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                 title={rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key") || undefined}
               >
                 Edit
-              </Btn>
-              <Btn
-                dangerQuiet
-                onClick={() => setDeleting(v)}
-                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key")}
-                title={rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key") || undefined}
-              >
-                Delete
               </Btn>
             </div>
           )}
@@ -486,6 +478,21 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
                             )}
                           </div>
+                          {/* 2.6.2 — Delete is here and not on the row (the owner): a
+                              destructive act is taken from the item's own panel, as a
+                              scope's is. Quiet danger; the solid fill is the confirm's (VC.6). */}
+                          {canEdit && (
+                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                              <Btn
+                                dangerQuiet
+                                onClick={() => setDeleting(v)}
+                                disabled={!!rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key")}
+                                title={rowFlagWhy(v.canDelete, v.ownerAgency, "SSH key") || undefined}
+                              >
+                                Delete SSH Key
+                              </Btn>
+                            </div>
+                          )}
                         </DetailCell>
                       </tr>
                     )}
