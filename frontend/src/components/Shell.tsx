@@ -9,6 +9,7 @@ import { useOfferAlertLinkAddress } from "../alertLink";
 import { UserMenu } from "./UserMenu";
 import { AgencySwitcher } from "./AgencySwitcher";
 import { useAgencyOptional } from "../agency";
+import { useCentralHides } from "./CentralRunsNothing";
 import { useSidebarCollapsed } from "../hooks";
 // ONE emblem asset, both themes (LG-Q2). The wordmark used to be baked into the
 // bitmap, which forced two assets — a white-lettered one for the dark rail and a
@@ -88,6 +89,9 @@ export function Shell() {
   const { pathname } = useLocation();
   const current = meta[pathname] ?? { label: "Cronomicon", subtitle: "", icon: null };
   const ag = useAgencyOptional();
+  // 2.6.2 — in the administration agency a work page that can only say "runs
+  // nothing" is left out (its address still opens it; the page a person is on stays).
+  const centralHides = useCentralHides();
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [build, setBuild] = useState<BuildInfo | null>(null);
   useEffect(() => {
@@ -140,7 +144,7 @@ export function Shell() {
           </div>
         )}
         <nav style={{ display: "flex", flexDirection: "column", gap: 2, padding: collapsed ? "0 8px" : "0 10px" }}>
-          {nav.map((n) => (
+          {nav.filter((n) => !centralHides.has(n.to) || n.to === pathname).map((n) => (
             <NavItem
               key={n.to}
               to={n.to}

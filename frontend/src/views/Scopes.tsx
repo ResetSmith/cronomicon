@@ -5,7 +5,7 @@ import { useGet, rows } from "../hooks";
 import { TabBar } from "./envvars/ui";
 import { ScopesTab, type ScopeRow } from "./scopes/ScopesTab";
 import { AgenciesTab } from "./scopes/AgenciesTab";
-import { CentralGate, useInCentral } from "../components/CentralRunsNothing";
+import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 
 // Scopes — the WHERE primitive (hosts / execution environments). Promoted from a
 // tab on Env Vars to its own top-level page (SC1); the Agencies catalog moved
@@ -86,9 +86,17 @@ export function Scopes() {
       { replace: true },
     );
 
+  const holdsScopes = useCentralHolds(inCentral ? ["scope"] : []).held.length > 0;
+
   return (
     <div>
-      <TabBar tabs={["Scopes", "Agencies"]} active={tab} onChange={select} />
+      {/* 2.6.2 — in Central the Scopes tab can only say "runs nothing": it is
+          offered while Central still holds scopes, or when the address names it. */}
+      {inCentral && tab === 1 && !holdsScopes ? (
+        <TabBar tabs={["Agencies"]} active={0} onChange={() => {}} />
+      ) : (
+        <TabBar tabs={["Scopes", "Agencies"]} active={tab} onChange={select} />
+      )}
       {tab === 0 && (
         <CentralGate holds={["scope"]}>
           <ScopesTab scopes={scopes} loading={loading} error={error} refetch={() => setScopesDep((n) => n + 1)} canEdit={canConfig} globalAdmin={globalAdmin} dep={scopesDep} focusId={focusScope} onFocused={scopeFocused} />

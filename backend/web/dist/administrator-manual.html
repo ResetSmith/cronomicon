@@ -2561,7 +2561,12 @@
                             way out.&rdquo;</em>) with only the actions that clear them (move to an agency, delete,
                         deregister) and no create. Schedules &rarr; Calendars in Administration is the calendar catalogue
                         (&sect;4.4b). Its Change Log, Activity, Notices and Settings show the installation's. Before
-                        the first agency exists, the work pages say <em>There is no agency yet.</em></li>
+                        the first agency exists, the work pages say <em>There is no agency yet.</em> Since 2.6.2
+                        a page that could only show that message is not offered in Administration: the sidebar
+                        leaves out Scripts, Jobs, Workflows, Env Vars and Runners, Schedules shows Calendars,
+                        Scopes shows Agencies, and Settings leaves out the agency's own Secret store, SSH
+                        certificates and Runner storage, SSH Targets and an empty Recycle Bin. Each stays while
+                        Administration still holds rows of its kind, and its address still opens it.</li>
                     <li><strong>What is created is the agency in use's.</strong> A create form says where, and has
                         no agency picker. A request that names another agency is refused (<code>422
                             agency_context_mismatch</code>). A global administrator creates for another agency by

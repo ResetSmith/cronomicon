@@ -18,7 +18,7 @@ import { GlobalCalendarBanner } from "./scheduling/GlobalCalendarBanner";
 import { fmtInAppZone } from "../utils/datetime";
 import { RefreshScope } from "../components/RefreshScope";
 import { globalAgencyName } from "../globalName";
-import { CentralGate, useInCentral } from "../components/CentralRunsNothing";
+import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { MovePanel } from "../components/MoveMark";
@@ -113,6 +113,13 @@ export function Schedules() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inCentral]);
 
+  // 2.6.2 — in Central only Calendars does anything, so only it is offered;
+  // Catalog too while Central still holds schedules (their way out is there),
+  // and the tab the address names, so a link still lands.
+  const holdsSchedules = useCentralHolds(inCentral ? ["schedule"] : []).held.length > 0;
+  const hiddenInCentral = (i: number) =>
+    inCentral && i !== tab && SLUGS[i] !== "calendars" && !(holdsSchedules && SLUGS[i] === "catalog");
+
   return (
     <div>
       {/* CAL-28 — a global suppression nobody can see is this feature's worst
@@ -120,7 +127,8 @@ export function Schedules() {
           whichever tab happens to be open. */}
       <GlobalCalendarBanner onGoToCalendars={() => select(SLUGS.indexOf("calendars"))} />
       <div style={{ display: "flex", gap: 4, borderBottom: `1px solid ${c.border}`, marginBottom: 16 }}>
-        {TABS.map((t, i) => (
+        {TABS.map((t, i) =>
+          hiddenInCentral(i) ? null : (
           <button
             key={t}
             onClick={() => select(i)}
@@ -139,7 +147,8 @@ export function Schedules() {
           >
             {t}
           </button>
-        ))}
+          ),
+        )}
       </div>
       {PANELS.map((Panel, i) =>
         seen.includes(i) ? (

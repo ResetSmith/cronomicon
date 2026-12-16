@@ -96,6 +96,16 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   an SSH key's **Usage** history is below the reference and the tags instead
   of between them and the details, and a scope's inventory is one of the
   sections at the foot of its panel, read when it is opened.
+- **The administration agency offers only what does something there.**
+  Working in it, the sidebar leaves out Scripts, Jobs, Workflows, Env Vars
+  and Runners, which could only say that it runs nothing; Schedules shows
+  its Calendars tab and Scopes its Agencies tab; and Settings leaves out the
+  agency's own Secret store, SSH certificates and Runner storage (each only
+  said to switch to an agency), SSH Targets, and the Recycle Bin when it is
+  empty. A page, tab or section stays while the administration still holds
+  rows of its kind from before 2.5.3, since that is where they are moved out
+  or deleted, and its address still opens it. Nothing changes in any other
+  agency.
 - **Refresh is the size of the buttons beside it** in every expanded row's
   strip (it was a step shorter), and every small button states one face and
   one line height, so a strip's buttons are one height.

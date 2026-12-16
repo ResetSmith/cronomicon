@@ -4,7 +4,8 @@ import { useSearchParams } from "react-router-dom";
 import { c } from "../theme";
 import { InlineLoading } from "../components/ui";
 import { accessChip } from "../components/UserMenu";
-import { fetchCapabilities, type Capabilities } from "../api/client";
+import { api, fetchCapabilities, type Capabilities } from "../api/client";
+import { useGet } from "../hooks";
 import { useMyAccess } from "../api/access";
 import { GeneralSection } from "./settings/General";
 import { InstallationFreezeCard } from "./settings/InstallationFreeze";
@@ -22,7 +23,7 @@ import { BackupsSection } from "./settings/Backups";
 import { AgencyVaultSection } from "./settings/AgencyVault";
 import { SshCertificatesSection } from "./settings/SshCertificates";
 import { TimezoneAlert } from "./settings/TimezoneAlert";
-import { CentralGate } from "../components/CentralRunsNothing";
+import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 
 // Settings — two groups since v2.3.0 (LR-86).
 //
@@ -93,6 +94,9 @@ const SECTIONS = [
   { group: "Agency", key: "recyclebin", label: "Recycle Bin", requires: "compose", global: "composeAdmin" },
 ] as const;
 
+/** Agency sections that, in Central, only say "switch to an agency" (2.6.2). */
+const CENTRAL_POINTERS = ["agencyvault", "sshcerts", "runnerstorage"];
+
 type SectionKey = (typeof SECTIONS)[number]["key"];
 type CapKey = (typeof SECTIONS)[number]["requires"] | "configureAppGlobal";
 type GlobalKey = (typeof SECTIONS)[number]["global"];
@@ -106,12 +110,30 @@ export function Settings() {
     fetchCapabilities().then(setCaps);
   }, []);
 
+  // 2.6.2 — in Central, a section that can only point somewhere else is not
+  // offered: an agency's own secret store, certificates and runner storage
+  // (Central has none; the installation's are in the group above), SSH Targets
+  // once Central holds no host record, and the Recycle Bin once it is empty.
+  // The section the address names is always kept, so a link still lands.
+  const inCentral = useInCentral();
+  const holdsHosts = useCentralHolds(inCentral ? ["host"] : []);
+  const binQ = useGet<{ items?: unknown[] }>(
+    () => (inCentral ? api.GET("/recycle-bin") : Promise.resolve({ data: { items: [] } })) as never,
+    [inCentral],
+  );
+  const deadInCentral = new Set<string>(inCentral ? CENTRAL_POINTERS : []);
+  if (inCentral && holdsHosts.known && holdsHosts.held.length === 0) deadInCentral.add("targets");
+  if (inCentral && !binQ.loading && !binQ.error && (binQ.data?.items ?? []).length === 0) deadInCentral.add("recyclebin");
+
   if (caps == null) {
     return <InlineLoading style={{ padding: 16 }} />;
   }
 
   const visible = SECTIONS.filter(
-    (s) => (caps[s.requires as CapKey] || ("alsoFor" in s && caps[s.alsoFor])) && !("unless" in s && caps[s.unless]),
+    (s) =>
+      (caps[s.requires as CapKey] || ("alsoFor" in s && caps[s.alsoFor])) &&
+      !("unless" in s && caps[s.unless]) &&
+      (!deadInCentral.has(s.key) || s.key === params.get("tab")),
   );
   if (visible.length === 0) {
     return (
@@ -174,6 +196,7 @@ export function Settings() {
                   </div>
                 )}
                 <div
+                  data-section={s.key}
                   onClick={() => setSection(s.key)}
                   style={{
                     padding: "9px 14px",
