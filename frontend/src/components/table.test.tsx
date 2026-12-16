@@ -245,6 +245,80 @@ describe("renderCells / TableHead", () => {
   });
 });
 
+// 2.6.2 — a table wider than its window: the column a row is read for stays
+// at the right edge, and a column may start hidden.
+describe("stick and defaultHidden (2.6.2)", () => {
+  const sort = { sortDir: "asc" as const, toggle: () => {}, isActive: () => false, ariaSort: () => undefined };
+  const cw = { widths: {}, setWidth: () => {} };
+  const STICKY = (): TableColumn<Row>[] =>
+    COLS().map((col) => (col.key === "actions" ? { ...col, stick: "end" as const } : col.key === "host" ? { ...col, defaultHidden: true } : col));
+  const table = (cols: TableColumn<Row>[]) =>
+    render(
+      <table>
+        <thead>
+          <TableHead columns={cols} sort={sort} cw={cw} />
+        </thead>
+        <tbody>
+          <tr>{renderCells(cols, ROW)}</tr>
+        </tbody>
+      </table>,
+    );
+
+  it("sticks the last column's head and cell to the right edge, and no other", () => {
+    const { container } = table(STICKY());
+    const cells = [...container.querySelectorAll<HTMLElement>("tbody td")];
+    const heads = [...container.querySelectorAll<HTMLElement>("thead th")];
+    expect(cells.at(-1)!.style.position).toBe("sticky");
+    expect(cells.at(-1)!.style.right).toBe("0px");
+    expect(heads.at(-1)!.style.position).toBe("sticky");
+    expect(cells.filter((el) => el.style.position === "sticky")).toHaveLength(1);
+    // It paints the row's tint itself: a see-through cell shows what passes under it.
+    expect(cells.at(-1)!.style.backgroundImage).toContain("--am-row-bg");
+  });
+
+  it("does not stick a column that is not last", () => {
+    const cols = COLS().map((col) => (col.key === "host" ? { ...col, stick: "end" as const } : col));
+    const { container } = table(cols);
+    expect([...container.querySelectorAll<HTMLElement>("tbody td")].some((el) => el.style.position === "sticky")).toBe(false);
+  });
+
+  it("is not a pin: the column moves and hides, and stops sticking once it is not last", () => {
+    const loose = (): TableColumn<Row>[] => [
+      { key: "name", label: "Name", width: 180, pin: "first", cell: (r) => r.name },
+      { key: "host", label: "Host", width: 130, cell: (r) => r.host },
+      { key: "result", label: "Result", width: 100, stick: "end", cell: () => "Success" },
+    ];
+    const { result } = renderHook(() => useTableColumns("t", loose()));
+    expect(result.current.canMove("result", -1)).toBe(true);
+    act(() => result.current.move("result", -1));
+    expect(keysOf(result.current.visible)).toEqual(["name", "result", "host"]);
+    const { container } = table(result.current.visible);
+    expect([...container.querySelectorAll<HTMLElement>("tbody td")].some((el) => el.style.position === "sticky")).toBe(false);
+    act(() => result.current.setHidden("result", true));
+    expect(result.current.isHidden("result")).toBe(true);
+  });
+
+  it("hides a defaultHidden column on a browser with no stored choice", () => {
+    const { result } = renderHook(() => useTableColumns("t", STICKY()));
+    expect(keysOf(result.current.visible)).toEqual(["expand", "name", "status", "actions"]);
+    expect(result.current.isHidden("host")).toBe(true);
+  });
+
+  it("lets a stored choice outrank defaultHidden, even an empty one", () => {
+    store({ hidden: [] });
+    const { result } = renderHook(() => useTableColumns("t", STICKY()));
+    expect(result.current.isHidden("host")).toBe(false);
+  });
+
+  it("shows a defaultHidden column when asked, and Reset hides it again", () => {
+    const { result } = renderHook(() => useTableColumns("t", STICKY()));
+    act(() => result.current.setHidden("host", false));
+    expect(result.current.isHidden("host")).toBe(false);
+    act(() => result.current.reset());
+    expect(result.current.isHidden("host")).toBe(true);
+  });
+});
+
 describe("minWidthOf", () => {
   it("sums declared widths and tolerates a column with none", () => {
     expect(minWidthOf(COLS())).toBe(574);

@@ -1902,6 +1902,9 @@ export function HoverTr({
       style={{
         cursor: onClick ? "pointer" : "default",
         background: h ? hoverTint ?? c.panelHover : tint ?? "transparent",
+        // 2.6.2 — the row's tint, for a cell that sticks to the table's edge
+        // and so must paint it itself (components/table.tsx, `stick`).
+        ["--am-row-bg" as string]: h ? hoverTint ?? c.panelHover : tint ?? "transparent",
         transition: "background 0.15s",
         ...style,
       }}

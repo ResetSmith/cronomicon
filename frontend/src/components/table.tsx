@@ -44,6 +44,27 @@ export type TableColumn<T> = {
    * UI should not offer.
    */
   pin?: "first" | "last";
+  /**
+   * 2.6.2 — this column stays at the table's right edge while the others
+   * scroll sideways beneath it (`position: sticky`). For the ONE column a row
+   * is read for, or acted through, on a table wider than the window: History's
+   * Result sat behind a sideways scroll at every width below about 1,800px.
+   * It sticks only while it is the LAST visible column (a sticky cell in the
+   * middle of a row would cover its neighbours). It is not a pin: the reader
+   * may move or hide it, and a column moved off the end simply stops sticking,
+   * which is their choice (the owner, 2026-12-16).
+   *
+   * The cell paints the table's surface and, over it, the row's own tint,
+   * which HoverTr publishes as `--am-row-bg` (a tint may be translucent, and a
+   * see-through cell would show the columns passing under it).
+   */
+  stick?: "end";
+  /**
+   * 2.6.2 — hidden until the reader shows it, on a browser with no stored
+   * choice for this table. A stored `hidden` list, even an empty one, is the
+   * reader's own answer and outranks it; Reset returns to it.
+   */
+  defaultHidden?: boolean;
   /** The <td> body. */
   cell: (row: T) => ReactNode;
   /** Per-column cell style — mono, nowrap, right-align. */
@@ -196,7 +217,9 @@ export function useTableColumns<T>(
   // A pinned column can never be hidden, whatever storage says (CO-Q4) — so a
   // pin added after someone hid that column un-hides it rather than leaving an
   // unreachable preference no menu row can clear.
-  const hidden = new Set((stored.hidden ?? []).filter((k) => byKey.has(k) && !byKey.get(k)!.pin));
+  const hidden = new Set(
+    (stored.hidden ?? columns.filter((col) => col.defaultHidden).map((col) => col.key)).filter((k) => byKey.has(k) && !byKey.get(k)!.pin),
+  );
 
   const all = order.map((k) => byKey.get(k)!).filter(Boolean);
   const visible = all.filter((col) => !hidden.has(col.key));
@@ -294,6 +317,24 @@ export function useTableColumns<T>(
  * hidden column's width reserved, and the table would refuse to compress into
  * the space hiding it was supposed to free.
  */
+/**
+ * stuck — whether this column is the one that sticks to the right edge: the
+ * LAST visible column, when it asks to. One per table.
+ */
+function stuck<T>(columns: TableColumn<T>[], col: TableColumn<T>): boolean {
+  return col.stick === "end" && columns[columns.length - 1] === col;
+}
+
+/** The sticky cell's own style; the hairline is its left edge. */
+const stickStyle = (): CSSProperties => ({
+  position: "sticky",
+  right: 0,
+  zIndex: 1,
+  backgroundColor: c.panel,
+  backgroundImage: "linear-gradient(var(--am-row-bg, transparent), var(--am-row-bg, transparent))",
+  boxShadow: `inset 1px 0 0 ${c.border}`,
+});
+
 export function minWidthOf<T>(columns: TableColumn<T>[]): number {
   return columns.reduce((sum, col) => sum + (col.width ?? 0), 0);
 }
@@ -361,6 +402,7 @@ export function TableHead<T>({
           color: sortKey ? (active ? c.text : c.textSec) : undefined,
         };
         const label = <SortableLabel label={col.label} active={active} dir={sort.sortDir} />;
+        if (stuck(columns, col)) Object.assign(shared, stickStyle());
 
         // A fixed column is a plain <th>: no drag handle, explicit width (V1.1-7
         // Q5/Q6). A stored width still wins if one was somehow recorded.
@@ -414,7 +456,7 @@ export function renderCells<T>(
 ): ReactNode[] {
   const base = opts?.base ?? defaultTdStyle();
   return columns.map((col) => (
-    <td key={col.key} style={{ ...base, ...col.tdStyle, ...opts?.rowStyle }}>
+    <td key={col.key} style={{ ...base, ...col.tdStyle, ...opts?.rowStyle, ...(stuck(columns, col) ? stickStyle() : null) }}>
       {col.cell(row)}
     </td>
   ));
