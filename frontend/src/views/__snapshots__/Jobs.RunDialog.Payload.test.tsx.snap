@@ -1,0 +1,52 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`RunDialog — what a run sends does not move (2.6.3) > an answer, a value for this run, one added reference of each kind, a login and a host 1`] = `
+[
+  undefined,
+  {
+    "EXTRA": "1",
+    "MODE": "dry",
+    "REGION": "us-2",
+    "TICKET": "CHG-42",
+  },
+  [
+    "web-2",
+  ],
+  undefined,
+  undefined,
+  {
+    "freezeOverride": undefined,
+    "promptAcknowledged": false,
+    "promptAnswers": {
+      "MODE": "default",
+      "TICKET": "you",
+    },
+    "reviewedSections": [
+      "variables",
+      "targets",
+      "method",
+      "confirmation",
+    ],
+    "runAt": undefined,
+  },
+  [
+    {
+      "kind": "var",
+      "name": "EXTRA_VAR",
+    },
+    {
+      "kind": "secret",
+      "name": "EXTRA_SECRET",
+    },
+    {
+      "kind": "key",
+      "name": "deploy",
+    },
+  ],
+  {
+    "sshCredential": undefined,
+    "sshUser": "deploy",
+  },
+  undefined,
+]
+`;
