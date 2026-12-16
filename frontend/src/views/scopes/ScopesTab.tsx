@@ -9,7 +9,7 @@ import { useColumnWidths, useGet, useInlineTags, rows, useTableSort } from "../.
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, DetailPanel, EmptyCell, ExpandChevron, HoverTr, InlineLoading, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
+import { DetailCell, DetailPanel, Disclosure, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
 import {
   Btn,
   ConfirmDialog,
@@ -23,7 +23,7 @@ import {
   labelStyle,
   tdStyle,
   } from "../envvars/ui";
-import { BindingNotices, BoundRunnersCell, ScopeRunnersField, UnboundHostKeysNote, type BoundRunner } from "./ScopeRunners";
+import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
 import { ScopeCertificatesField } from "./ScopeCertificates";
 import { ScopeKeyCoverage } from "../runners/HostKeys";
 import { useInCentral } from "../../components/CentralRunsNothing";
@@ -161,6 +161,11 @@ export function ScopesTab({
   const [busy, setBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  // The expanded panel's sections a person opened or closed (key
+  // "<scope id>:<section>"), and the scope whose runners are being bound from
+  // its summary.
+  const [sectionsOpen, setSectionsOpen] = useState<Record<string, boolean>>({});
+  const [binding, setBinding] = useState<ScopeRow | null>(null);
   // The scope a link asked for (ST-O, Q5): once the list is read, clear the
   // search and tag filter that could hide it, expand it and bring it into
   // view; a scope not in this agency's list says so.
@@ -569,199 +574,278 @@ export function ScopesTab({
                               ))}
                             </div>
                           )}
-                          <div style={{ display: "grid", gridTemplateColumns: "140px 1fr", gap: "6px 16px", fontSize: c.fontSm }}>
-                            {s.owner && (
-                              <>
-                                <span style={{ color: c.textSec }}>Owner</span>
-                                <span>{s.owner}</span>
-                              </>
-                            )}
-                            {s.name && (
-                              <>
-                                <span style={{ color: c.textSec }}>Inventory file</span>
-                                <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{s.name}</span>
-                              </>
-                            )}
-                            {s.sidecarPath && (
-                              <>
-                                <span style={{ color: c.textSec }}>Sidecar</span>
-                                <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{s.sidecarPath}</span>
-                              </>
-                            )}
-                          </div>
-                          {/* T3.8 — a scope's FULL agency membership. The selector
-                              below is the 1:1 affordance this view has always had and
-                              still covers the common case; when a scope belongs to
-                              SEVERAL agencies it would silently truncate the set, so
-                              it is replaced by a read-only summary that names them and
-                              points at the matrix. */}
-                          {/* A scope belongs to ONE agency (v2.3.0, LR-7). Since
-                              2.4.0 changing it is a global administrator's repair,
-                              with a reason (I4, IN-7; question 48), and so is
-                              settling a scope still in several agencies from before
-                              2.3.0 on its one agency. Anyone else reads its agency. */}
-                          {s.id != null && (s.agencies?.length ?? 0) > 1 && (
-                            <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                              <span style={{ ...labelStyle(), margin: 0 }}>Agencies</span>
-                              {(s.agencies ?? []).map((a) => (
-                                <span
-                                  key={a.id}
-                                  style={{ padding: "2px 9px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontFamily: c.mono, background: `${c.primary}1a`, border: `1px solid ${c.primary}55`, color: c.text }}
-                                >
-                                  {a.name}
-                                </span>
-                              ))}
-                              <span style={{ color: c.warning, fontSize: c.fontSm }}>
-                                This scope is still in several agencies, from before 2.3.0. It runs for each of them until a
-                                global administrator settles its one agency, a repair.
-                              </span>
-                            </div>
-                          )}
-                          {s.id != null && (() => {
+                          {/* The panel in three bands (2026-12-15; it had grown
+                              into one long stack of labelled paragraphs with the
+                              scope's own content at the bottom): a summary of
+                              the facts, the hosts and inventory, then the
+                              settings as sections that open on demand, each
+                              header saying its state. A consequence is never
+                              behind a closed section: one with a problem opens. */}
+                          {(() => {
                             const current = s.agencies ?? [];
+                            const bound = s.boundRunners ?? [];
+                            const serving = bound.filter(canServe).length;
+                            const mayConfigure = s.canConfigure ?? canEdit;
+                            const tags = tagState.tagsFor(s);
+                            const hostTotal = s.hostCount ?? s.hosts?.length;
+                            const certificate = s.sshAuth === "certificate";
+                            const pool = scopePoolName(s);
                             const single = current.length === 1 ? current[0].id : "";
                             const effect =
                               "Only a runner that serves this agency can execute this scope's jobs, and only this agency's secrets and keys are injectable.";
-                            if (!mayRepair(s)) {
-                              return (
-                                <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                  <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
-                                  <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
-                                  <span style={{ color: c.textSec, fontSize: c.fontSm }}>
-                                    {effect} {REPAIR_HINT}
-                                  </span>
-                                </div>
-                              );
-                            }
-                            const options = agencyOptionsFor(current);
+                            const placementProblem = current.length !== 1 || (bound.length > 0 && serving === 0);
+                            const placementSummary =
+                              current.length > 1
+                                ? "In several agencies: needs a repair"
+                                : current.length === 0
+                                  ? "No agency"
+                                  : bound.length === 0
+                                    ? "Not bound to named runners"
+                                    : serving === 0
+                                      ? `${bound.length} bound, none can claim work`
+                                      : `${bound.length} bound runner${bound.length === 1 ? "" : "s"}`;
+                            const sectionKey = (name: string) => `${s.id ?? s.scope}:${name}`;
+                            const sectionIsOpen = (name: string, fallback: boolean) => sectionsOpen[sectionKey(name)] ?? fallback;
+                            const toggleSection = (name: string, fallback: boolean) =>
+                              setSectionsOpen((m) => ({ ...m, [sectionKey(name)]: !(m[sectionKey(name)] ?? fallback) }));
+                            const showHosts = isLocal && (s.hosts?.length ?? 0) > 0;
+                            const showInventory = mayConfigure && s.id != null;
                             return (
-                              <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
-                                <select
-                                  aria-label={`Agency for ${s.scope}`}
-                                  value={single}
-                                  onChange={(e) => {
-                                    if (!e.target.value || e.target.value === single) return;
-                                    const target = options.find((a) => a.id === e.target.value);
-                                    if (!target) return;
-                                    setRepairError("");
-                                    setScopeRepair({ scope: s, target });
+                              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                                {/* Summary: what this scope is, at a glance. */}
+                                <div
+                                  style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                                    gap: "14px 24px",
+                                    padding: "12px 14px",
+                                    background: c.bg,
+                                    border: `1px solid ${c.border}`,
+                                    borderRadius: c.radiusSurface,
                                   }}
-                                  style={{ ...inputStyle(), cursor: "pointer", maxWidth: 260 }}
                                 >
-                                  {current.length !== 1 && <option value="">Choose its one agency…</option>}
-                                  {options.map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                      {a.name}
-                                    </option>
-                                  ))}
-                                </select>
-                                <span style={{ color: c.textSec, fontSize: c.fontSm }}>
-                                  {effect} Changing it is a repair of a placement that was a mistake.
-                                </span>
+                                  <Field
+                                    label={current.length > 1 ? "Agencies" : "Agency"}
+                                    value={
+                                      current.length === 0 ? (
+                                        <span style={{ color: c.warning }}>none</span>
+                                      ) : (
+                                        <span style={{ color: current.length > 1 ? c.warning : c.text }}>{current.map((a) => a.name).join(", ")}</span>
+                                      )
+                                    }
+                                  />
+                                  <Field
+                                    label={`Runners${bound.length ? ` (${bound.length})` : ""}`}
+                                    value={
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                        {bound.length === 0 ? <span>Any runner of {pool}</span> : <BoundRunnersCell bound={bound} />}
+                                        {mayConfigure && s.id != null && (
+                                          <Btn small onClick={() => setBinding(s)}>
+                                            {bound.length === 0 ? "Bind runners…" : "Change…"}
+                                          </Btn>
+                                        )}
+                                      </span>
+                                    }
+                                  />
+                                  <Field label="SSH logins" value={certificate ? "Certificates" : "Keys"} />
+                                  <Field label="Hosts" value={hostTotal ?? "—"} />
+                                  {s.owner && <Field label="Owner" value={s.owner} />}
+                                  {s.name && <Field label="Inventory file" value={s.name} mono breakAll />}
+                                  {s.sidecarPath && <Field label="Sidecar" value={s.sidecarPath} mono breakAll />}
+                                  {/* Tags are shown to everyone who can see the scope and
+                                      edited only with ConfigureApp, like every other scope
+                                      write. A missing permission is not a precondition the
+                                      reader can fix, so the editor goes read-only rather
+                                      than disabled-with-a-reason. */}
+                                  {s.id != null && (
+                                    <div style={{ gridColumn: "1 / -1" }}>
+                                      <Field
+                                        label={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+                                        value={
+                                          <>
+                                            {mayConfigure || tags.length > 0 ? (
+                                              <TagEditor tags={tags} onChange={(next) => tagState.save(s, next)} disabled={!mayConfigure} />
+                                            ) : (
+                                              <span style={{ color: c.textSec, fontStyle: "italic" }}>No tags</span>
+                                            )}
+                                            {tagState.errors[String(s.id)] && (
+                                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(s.id)]}</div>
+                                            )}
+                                          </>
+                                        }
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* The scope's own content. */}
+                                {(showHosts || showInventory) && (
+                                  <Section title="Hosts & inventory">
+                                    {showHosts && (
+                                      <div>
+                                        <div style={{ ...labelStyle(), marginBottom: 6 }}>Hosts ({s.hosts!.length})</div>
+                                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                          {s.hosts!.map((h) => (
+                                            <code
+                                              key={h}
+                                              style={{
+                                                padding: "3px 8px",
+                                                background: c.panel2,
+                                                border: `1px solid ${c.border}`,
+                                                borderRadius: c.radiusChip,
+                                                fontSize: c.fontXs,
+                                                fontFamily: c.mono,
+                                                color: c.textSec,
+                                              }}
+                                            >
+                                              {h}
+                                            </code>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                    {showInventory && <InventoryPanel scopeId={s.id as string} sayEmpty={!showHosts} />}
+                                  </Section>
+                                )}
+
+                                {/* Where it runs. A scope belongs to ONE agency
+                                    (v2.3.0, LR-7). Since 2.4.0 changing it is a
+                                    global administrator's repair, with a reason
+                                    (I4, IN-7; question 48), and so is settling a
+                                    scope still in several agencies from before
+                                    2.3.0 on its one agency. Anyone else reads its
+                                    agency. */}
+                                {s.id != null && (
+                                  <Disclosure
+                                    title="Placement & host keys"
+                                    summary={placementSummary}
+                                    open={sectionIsOpen("placement", placementProblem)}
+                                    onToggle={() => toggleSection("placement", placementProblem)}
+                                  >
+                                    <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: "10px 12px 4px" }}>
+                                      {current.length > 1 && (
+                                        <div style={{ color: c.warning, fontSize: c.fontSm }}>
+                                          This scope is still in several agencies, from before 2.3.0. It runs for each of them until a
+                                          global administrator settles its one agency, a repair.
+                                        </div>
+                                      )}
+                                      {!mayRepair(s) ? (
+                                        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                          <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
+                                          <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
+                                          <span style={{ color: c.textSec, fontSize: c.fontSm }}>
+                                            {effect} {REPAIR_HINT}
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        (() => {
+                                          const options = agencyOptionsFor(current);
+                                          return (
+                                            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                              <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
+                                              <select
+                                                aria-label={`Agency for ${s.scope}`}
+                                                value={single}
+                                                onChange={(e) => {
+                                                  if (!e.target.value || e.target.value === single) return;
+                                                  const target = options.find((a) => a.id === e.target.value);
+                                                  if (!target) return;
+                                                  setRepairError("");
+                                                  setScopeRepair({ scope: s, target });
+                                                }}
+                                                style={{ ...inputStyle(), cursor: "pointer", maxWidth: 260 }}
+                                              >
+                                                {current.length !== 1 && <option value="">Choose its one agency…</option>}
+                                                {options.map((a) => (
+                                                  <option key={a.id} value={a.id}>
+                                                    {a.name}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                              <span style={{ color: c.textSec, fontSize: c.fontSm, flex: "1 1 320px" }}>
+                                                {effect} Changing it is a repair of a placement that was a mistake.
+                                              </span>
+                                            </div>
+                                          );
+                                        })()
+                                      )}
+                                      {/* SB — the runners this scope is bound to, directly under
+                                          its agency: department first, then which of that
+                                          department's runners can reach these hosts. Shown to
+                                          everyone who can see the scope; changed (from the
+                                          summary above) only with ConfigureApp. */}
+                                      <ScopeRunnersField
+                                        scope={s}
+                                        canEdit={mayConfigure}
+                                        showEdit={false}
+                                        onSaved={(text) => {
+                                          setNotice({ kind: "info", text });
+                                          refetch();
+                                        }}
+                                      />
+                                      {/* SB — a bound runner uses ITS OWN known_hosts, so a
+                                          host it has never been told to trust is a run that
+                                          fails at the first connection. Shown only where the
+                                          server will answer: the route needs ConfigureApp.
+                                          The coverage is read by whoever reads the scope with
+                                          ConfigureApp somewhere; acting on it is the scope's
+                                          agency's (2.5.9 FOa: the row's flag). */}
+                                      {canEdit && bound.length > 0 && (
+                                        <div>
+                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys on the bound runners</div>
+                                          <ScopeKeyCoverage scopeId={String(s.id)} bound={bound.length} canConfig={mayConfigure} />
+                                        </div>
+                                      )}
+                                      {/* An unbound scope has no fixed set of runners to show
+                                          coverage for. Say instead who reviews which runner's
+                                          keys — to everyone who can open the row, because the
+                                          reader who needs it is the one who cannot act. */}
+                                      {bound.length === 0 && (
+                                        <div>
+                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys</div>
+                                          <UnboundHostKeysNote />
+                                        </div>
+                                      )}
+                                    </div>
+                                  </Disclosure>
+                                )}
+
+                                {/* 2.5.8 SC6b: keys or certificates, the readiness
+                                    table, the break-glass key and the setup runs. An
+                                    operator overlay, so a Git scope has it too (its
+                                    row's canEdit is false for the definition only),
+                                    gated as its tags and runners are: the row's own
+                                    flag (the review of 2.5.8, item 16), since
+                                    configureApp somewhere is not configureApp on this
+                                    scope's agency. Someone who cannot configure it
+                                    reads which it is in the summary; the section's
+                                    controls are not theirs. */}
+                                {s.id != null && mayConfigure && (
+                                  <Disclosure
+                                    title="SSH logins & certificates"
+                                    summary={
+                                      certificate
+                                        ? "Certificates: each run logs in with one the agency's CA signs"
+                                        : "Keys: runs log in with the keys their jobs and host records name"
+                                    }
+                                    open={sectionIsOpen("ssh", false)}
+                                    onToggle={() => toggleSection("ssh", false)}
+                                  >
+                                    <div style={{ padding: "6px 12px 4px" }}>
+                                      <ScopeCertificatesField scope={s} canEdit={mayConfigure} onChanged={refetch} heading={false} />
+                                    </div>
+                                  </Disclosure>
+                                )}
                               </div>
                             );
                           })()}
-                          {/* SB — the runners this scope is bound to, directly under
-                              its agency: department first, then which of that
-                              department's runners can reach these hosts. Shown to
-                              everyone who can see the scope; changed only with
-                              ConfigureApp. */}
-                          {s.id != null && (
-                            <ScopeRunnersField
-                              scope={s}
-                              canEdit={s.canConfigure ?? canEdit}
-                              onSaved={(text) => {
-                                setNotice({ kind: "info", text });
-                                refetch();
-                              }}
-                            />
-                          )}
-                          {/* SB — a bound runner uses ITS OWN known_hosts, so a
-                              host it has never been told to trust is a run that
-                              fails at the first connection. Shown only where the
-                              server will answer: the route needs ConfigureApp. */}
-                          {/* The coverage is read by whoever reads the scope with
-                              ConfigureApp somewhere; acting on it is the scope's
-                              agency's (2.5.9 FOa: the row's flag). */}
-                          {s.id != null && canEdit && (s.boundRunners ?? []).length > 0 && (
-                            <div style={{ marginTop: 12 }}>
-                              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys on the bound runners</div>
-                              <ScopeKeyCoverage scopeId={String(s.id)} bound={(s.boundRunners ?? []).length} canConfig={s.canConfigure ?? canEdit} />
-                            </div>
-                          )}
-                          {/* An unbound scope has no fixed set of runners to show
-                              coverage for. Say instead who reviews which runner's
-                              keys — to everyone who can open the row, because the
-                              reader who needs it is the one who cannot act. */}
-                          {s.id != null && (s.boundRunners ?? []).length === 0 && (
-                            <div style={{ marginTop: 12 }}>
-                              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys</div>
-                              <UnboundHostKeysNote />
-                            </div>
-                          )}
-                          {/* 2.5.8 SC6b: keys or certificates, the readiness
-                              table, the break-glass key and the setup runs. An
-                              operator overlay, so a Git scope has it too (its
-                              row's canEdit is false for the definition only),
-                              gated as its tags and runners are. */}
-                          {s.id != null && (
-                            // The row's own flag (the review of 2.5.8, item 16):
-                            // configureApp somewhere is not configureApp on this
-                            // scope's agency. An older server sends none.
-                            <ScopeCertificatesField scope={s} canEdit={s.canConfigure ?? canEdit} onChanged={refetch} />
-                          )}
-                          {/* Tags are shown to everyone who can see the scope and
-                              edited only with ConfigureApp, like every other scope
-                              write. A missing permission is not a precondition the
-                              reader can fix, so the editor goes read-only rather
-                              than disabled-with-a-reason. */}
-                          {s.id != null && (
-                            <div style={{ marginTop: 12 }}>
-                              <div style={{ ...labelStyle(), marginBottom: 6 }}>
-                                Tags{tagState.tagsFor(s).length ? ` (${tagState.tagsFor(s).length})` : ""}
-                              </div>
-                              {(s.canConfigure ?? canEdit) || tagState.tagsFor(s).length > 0 ? (
-                                <TagEditor tags={tagState.tagsFor(s)} onChange={(next) => tagState.save(s, next)} disabled={!(s.canConfigure ?? canEdit)} />
-                              ) : (
-                                <span style={{ color: c.textSec, fontSize: c.fontSm, fontStyle: "italic" }}>No tags</span>
-                              )}
-                              {tagState.errors[String(s.id)] && (
-                                <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(s.id)]}</div>
-                              )}
-                            </div>
-                          )}
-                          {(s.canConfigure ?? canEdit) && s.id != null && <InventoryPanel scopeId={s.id} />}
-                          {isLocal && (s.hosts?.length ?? 0) > 0 && (
-                            <div style={{ marginTop: 12 }}>
-                              <div style={{ ...labelStyle(), marginBottom: 6 }}>Hosts ({s.hosts!.length})</div>
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                {s.hosts!.map((h) => (
-                                  <code
-                                    key={h}
-                                    style={{
-                                      padding: "3px 8px",
-                                      background: c.panel2,
-                                      border: `1px solid ${c.border}`,
-                                      borderRadius: c.radiusChip,
-                                      fontSize: c.fontXs,
-                                      fontFamily: c.mono,
-                                      color: c.textSec,
-                                    }}
-                                  >
-                                    {h}
-                                  </code>
-                                ))}
-                              </div>
-                            </div>
-                          )}
                           {/* Cronomicon-authored scopes only, and only for callers who
                               may configure the app — every other mutation control in
                               this view is canEdit-gated, and without it a viewer saw a
                               Delete button that could only ever 403. Quiet danger here;
                               the solid fill is reserved for the confirm (VC.6). */}
                           {canEdit && s.id != null && (
-                            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
+                            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
                               {/* 2.4.0 (R8) — another agency gets a scope by a clone; the scope stays. */}
                               {s.canEdit !== false && <Btn onClick={() => setCloning(s)}>Clone to an agency…</Btn>}
                               {isLocal && s.canDelete !== false && (
@@ -789,6 +873,17 @@ export function ScopesTab({
         not cascade — references must be updated manually.
       </div>
 
+      {binding && binding.id != null && (
+        <ScopeRunnersDialog
+          scope={binding}
+          onClose={() => setBinding(null)}
+          onSaved={(text) => {
+            setBinding(null);
+            setNotice({ kind: "info", text });
+            refetch();
+          }}
+        />
+      )}
       {(adding || editing) && (
         <ScopeFormModal
           initial={editing}
@@ -864,7 +959,7 @@ export function ScopesTab({
 // InventoryPanel fetches a scope's inventory + advisory parsed projection and
 // renders the group tree, host_vars, and the loud "preview unavailable" state.
 // Mounted only inside an expanded row, so the GET fires lazily on expand.
-function InventoryPanel({ scopeId }: { scopeId: string }) {
+function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boolean }) {
   const [doc, setDoc] = useState<InventoryDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -903,7 +998,10 @@ function InventoryPanel({ scopeId }: { scopeId: string }) {
   const editable = !!doc.editable; // cronomicon-source — operator can author in-app
   // A git scope with no inventory has nothing to show; an cronomicon scope always
   // offers the authoring affordance even when empty.
-  if (!editable && !doc.hasInventory) return null;
+  if (!editable && !doc.hasInventory) {
+    // Under a "Hosts & inventory" heading with nothing else beneath it, say so.
+    return sayEmpty ? <div style={{ color: c.textSec, fontSize: c.fontSm }}>This scope has no inventory file.</div> : null;
+  }
 
   const save = async () => {
     setBusy(true);
@@ -1101,8 +1199,11 @@ function InventoryPanel({ scopeId }: { scopeId: string }) {
           {groups.length === 0 && (
             <div style={{ fontSize: c.fontSm, color: c.textSec }}>No groups — flat host list (see Hosts above).</div>
           )}
+          {/* The groups as cards side by side: one full-width card a group read
+              as a second list under the first. */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10, alignItems: "start" }}>
           {groups.map((g) => (
-            <div key={g.name} style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "8px 10px" }}>
+            <div key={g.name} style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "8px 10px", background: c.bg, minWidth: 0 }}>
               <div style={{ fontSize: c.fontSm, fontWeight: 600, color: c.text, marginBottom: (g.hosts?.length ?? 0) > 0 ? 6 : 0 }}>
                 <span style={{ fontFamily: c.mono }}>[{g.name}]</span>
                 {g.children && g.children.length > 0 && (
@@ -1115,18 +1216,21 @@ function InventoryPanel({ scopeId }: { scopeId: string }) {
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{(g.hosts ?? []).map((h) => chip(h))}</div>
               )}
               {varsLine(g.vars) && (
-                <div style={{ fontSize: c.fontXs, color: c.textSec, fontFamily: c.mono, marginTop: 6 }}>{varsLine(g.vars)}</div>
+                <div style={{ fontSize: c.fontXs, color: c.textSec, fontFamily: c.mono, marginTop: 6, overflowWrap: "anywhere" }}>{varsLine(g.vars)}</div>
               )}
             </div>
           ))}
+          </div>
           {hostsWithVars.length > 0 && (
             <div>
-              <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>Host vars</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host vars</div>
+              {/* Host and its variables in two aligned columns. */}
+              <div style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "3px 16px", fontSize: c.fontXs, fontFamily: c.mono }}>
                 {hostsWithVars.map((h) => (
-                  <div key={h.name} style={{ fontSize: c.fontXs, fontFamily: c.mono, color: c.textSec }}>
-                    <span style={{ color: c.text }}>{h.name}</span> {varsLine(h.vars)}
-                  </div>
+                  <Fragment key={h.name}>
+                    <span style={{ color: c.text }}>{h.name}</span>
+                    <span style={{ color: c.textSec, overflowWrap: "anywhere" }}>{varsLine(h.vars)}</span>
+                  </Fragment>
                 ))}
               </div>
             </div>

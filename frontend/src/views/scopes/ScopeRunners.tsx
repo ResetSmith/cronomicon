@@ -137,10 +137,13 @@ export function ScopeRunnersField({
   scope,
   canEdit,
   onSaved,
+  showEdit = true,
 }: {
   scope: BindableScope;
   canEdit: boolean;
   onSaved: (message: string) => void;
+  /** False where the caller offers Bind / Change itself (the Scopes panel's summary). */
+  showEdit?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [replacing, setReplacing] = useState<BoundRunner | null>(null);
@@ -148,7 +151,7 @@ export function ScopeRunnersField({
   const serving = bound.filter(canServe).length;
 
   return (
-    <div style={{ marginTop: 12 }}>
+    <div style={{ marginTop: showEdit ? 12 : 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <span style={{ fontFamily: c.sansCond, textTransform: "uppercase", fontSize: c.fontXs, letterSpacing: 0.5, color: c.textSec }}>
           Runners{bound.length ? ` (${bound.length})` : ""}
@@ -178,7 +181,7 @@ export function ScopeRunnersField({
             );
           })
         )}
-        {canEdit && scope.id != null && (
+        {showEdit && canEdit && scope.id != null && (
           <Btn small onClick={() => setEditing(true)}>
             {bound.length === 0 ? "Bind runners…" : "Change…"}
           </Btn>

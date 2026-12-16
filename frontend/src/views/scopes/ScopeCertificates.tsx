@@ -202,16 +202,31 @@ function Mono({ children }: { children: ReactNode }) {
   return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
 }
 
-export function ScopeCertificatesField({ scope, canEdit, onChanged }: { scope: Scope; canEdit: boolean; onChanged: () => void }) {
+export function ScopeCertificatesField({
+  scope,
+  canEdit,
+  onChanged,
+  heading = true,
+}: {
+  scope: Scope;
+  canEdit: boolean;
+  onChanged: () => void;
+  /** False where the caller's own section header already says which it is (the Scopes panel). */
+  heading?: boolean;
+}) {
   const mode = scope.sshAuth === "certificate" ? "certificate" : "key";
   return (
-    <div style={{ marginTop: 12 }}>
-      <Label>SSH logins</Label>
-      <Para>
-        {mode === "certificate"
-          ? "SSH certificates: each run logs in with a certificate the agency's CA signs for it."
-          : "SSH keys: runs log in with the keys their jobs and host records name."}
-      </Para>
+    <div style={{ marginTop: heading ? 12 : 0 }}>
+      {heading && (
+        <>
+          <Label>SSH logins</Label>
+          <Para>
+            {mode === "certificate"
+              ? "SSH certificates: each run logs in with a certificate the agency's CA signs for it."
+              : "SSH keys: runs log in with the keys their jobs and host records name."}
+          </Para>
+        </>
+      )}
       {canEdit && scope.id != null && <CertificatesPanel scope={scope} mode={mode} onChanged={onChanged} />}
     </div>
   );

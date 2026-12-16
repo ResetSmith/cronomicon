@@ -53,6 +53,12 @@ vi.mock("../../api/client", async (importOriginal) => {
       }),
       POST: vi.fn(async (path: string, opts: { body?: unknown }) => {
         posts.push({ path, body: opts.body });
+        // The runner dialog previews a selection before it saves.
+        if (path === "/scopes/{scopeId}/runners/preview") {
+          return {
+            data: { scope: "edge-lab", currentlyBound: false, willBeBound: false, runnersLosing: [], runnersGaining: [], jobsNeedingAgent: [], runTypes: [], jobsNeedingInjection: 0, scopeHosts: 0, runners: [] },
+          };
+        }
         return { data: {} };
       }),
       // The scope-tags write answers with the scope carrying its normalized tags.
@@ -93,6 +99,16 @@ const renderTab = (scopes: ScopeRow[], canEdit: boolean, globalAdmin: boolean = 
 
 // Expanding is a click on the row itself (the actions cell stops propagation).
 const expand = (q: ReturnType<typeof within>, scope: string) => fireEvent.click(q.getByText(scope));
+
+// The panel's settings are sections that open on demand (2026-12-15); one with
+// a problem (a scope in no agency or several, a binding nobody serves) is open
+// already. openSection opens one that is closed.
+const openSection = (q: ReturnType<typeof within>, name: RegExp) => {
+  const head = q.getByRole("button", { name });
+  if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
+};
+const PLACEMENT = /Placement & host keys/;
+const SSH_SECTION = /SSH logins & certificates/;
 
 const deleteButtons = (q: ReturnType<typeof within>) => q.queryAllByRole("button", { name: "Delete Scope" });
 
@@ -231,6 +247,7 @@ describe("ScopesTab — tags", () => {
     const { container } = renderTab([{ ...TAGGED_GIT, canEdit: false }], true);
     const q = within(container);
     expand(q, "prod-web");
+    openSection(q, SSH_SECTION);
     await waitFor(() => expect(q.getByRole("button", { name: "Record the break-glass key" })).toBeTruthy());
   });
 
@@ -241,8 +258,9 @@ describe("ScopesTab — tags", () => {
     const { container } = renderTab([{ ...TAGGED_GIT, canEdit: false, canConfigure: false }], true);
     const q = within(container);
     expand(q, "prod-web");
-    // The field's sentence renders synchronously; the panel would mount beside it.
-    await waitFor(() => expect(q.getByText(/SSH keys: runs log in with the keys/)).toBeTruthy());
+    // The summary says which it is; the section and its controls are not theirs.
+    await waitFor(() => expect(q.getByText("Keys")).toBeTruthy());
+    expect(q.queryByRole("button", { name: SSH_SECTION })).toBeNull();
     await new Promise((r) => setTimeout(r, 50));
     expect(q.queryByRole("button", { name: "Record the break-glass key" })).toBeNull();
   });
@@ -422,6 +440,7 @@ describe("ScopesTab — global-administrator controls (GC)", () => {
     const { container } = renderTab([scope], true, global);
     const q = within(container);
     expand(q, scope.scope);
+    openSection(q, PLACEMENT);
     return (await waitFor(() => q.getByLabelText(`Agency for ${scope.scope}`))) as HTMLSelectElement;
   };
   const texts = (el: HTMLSelectElement) => Array.from(el.options).map((o) => o.textContent);
@@ -431,6 +450,7 @@ describe("ScopesTab — global-administrator controls (GC)", () => {
     const { container } = renderTab([{ ...LOCAL, agencies: [TAX] }], true, false);
     const q = within(container);
     expand(q, "edge-lab");
+    openSection(q, PLACEMENT);
     await waitFor(() => expect(q.getByText(/Its agency does not change: another agency gets one by a copy/)).toBeTruthy());
     expect(q.queryByLabelText("Agency for edge-lab")).toBeNull();
     expect(q.getAllByText("Tax").length).toBeGreaterThan(0);
@@ -444,6 +464,7 @@ describe("ScopesTab — global-administrator controls (GC)", () => {
     const { container } = renderTab([{ ...LOCAL, agencies: [TAX], canRepair: false }], true, true);
     const q = within(container);
     expand(q, "edge-lab");
+    openSection(q, PLACEMENT);
     await waitFor(() => expect(q.getByText(/Its agency does not change/)).toBeTruthy());
   });
 
@@ -616,5 +637,72 @@ describe("ScopesTab — a scope a link asks for", () => {
     await waitFor(() => expect(screen.getByText("That scope is not in this agency's list.")).toBeTruthy());
     expect(onFocused).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("host1.internal")).toBeNull();
+  });
+});
+
+// The expanded panel (2026-12-15): a summary of the scope's facts, its hosts
+// and inventory, then the settings as sections that open on demand. A section
+// with a problem is open when the panel is.
+describe("ScopesTab — the expanded panel's layout", () => {
+  const FIN = { id: "ag-fin", name: "Finance" };
+  const runner = (over: object) => ({ runnerId: "r1", name: "fin-agent-1", registered: true, eligible: true, status: "online", ...over });
+
+  it("summarizes the scope, shows its hosts, and keeps the settings closed until asked", async () => {
+    const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1 }], true);
+    const q = within(container);
+    expand(q, "edge-lab");
+    await waitFor(() => expect(q.getByText("Hosts & inventory")).toBeTruthy());
+    // The summary: the agency, where it runs, how it logs in, and the way to bind runners.
+    expect(q.getByText("Any runner of Finance")).toBeTruthy();
+    expect(q.getByText("Keys")).toBeTruthy();
+    expect(q.getByRole("button", { name: "Bind runners…" })).toBeTruthy();
+    expect(q.getByText("host1.internal")).toBeTruthy();
+    // The settings are closed, each header saying its state.
+    const placement = q.getByRole("button", { name: PLACEMENT });
+    expect(placement.getAttribute("aria-expanded")).toBe("false");
+    expect(placement.textContent).toMatch(/Not bound to named runners/);
+    expect(q.getByRole("button", { name: SSH_SECTION }).getAttribute("aria-expanded")).toBe("false");
+    expect(q.queryByLabelText("Agency for edge-lab")).toBeNull();
+    expect(q.queryByText(/No runner is named for this scope/)).toBeNull();
+    // Opened, the explanation and the controls are there.
+    fireEvent.click(placement);
+    expect(q.getByLabelText("Agency for edge-lab")).toBeTruthy();
+    expect(q.getByText(/No runner is named for this scope/)).toBeTruthy();
+    // One way to bind: the summary's, not a second button in the section.
+    expect(q.getAllByRole("button", { name: "Bind runners…" })).toHaveLength(1);
+  });
+
+  it("opens Placement by itself when no bound runner can claim work, or the scope is in several agencies", async () => {
+    const stuck = { ...LOCAL, agencies: [FIN], boundRunners: [runner({ status: "offline" })] as never };
+    const { container } = renderTab([stuck], true);
+    const q = within(container);
+    expand(q, "edge-lab");
+    const placement = await waitFor(() => q.getByRole("button", { name: PLACEMENT }));
+    expect(placement.getAttribute("aria-expanded")).toBe("true");
+    expect(placement.textContent).toMatch(/1 bound, none can claim work/);
+    expect(q.getByText(/No bound runner can claim work right now/)).toBeTruthy();
+    expect(q.getByRole("button", { name: "Change…" })).toBeTruthy();
+    cleanup();
+
+    const healthy = renderTab([{ ...LOCAL, agencies: [FIN], boundRunners: [runner({})] as never }], true);
+    const h = within(healthy.container);
+    expand(h, "edge-lab");
+    const closed = await waitFor(() => h.getByRole("button", { name: PLACEMENT }));
+    expect(closed.getAttribute("aria-expanded")).toBe("false");
+    expect(closed.textContent).toMatch(/1 bound runner$/);
+    cleanup();
+
+    const several = renderTab([{ ...LOCAL, agencies: [FIN, { id: "ag-tax", name: "Tax" }] }], true);
+    const m = within(several.container);
+    expand(m, "edge-lab");
+    await waitFor(() => expect(m.getByText(/still in several agencies, from before 2\.3\.0/)).toBeTruthy());
+  });
+
+  it("opens the runner dialog from the summary", async () => {
+    const { container } = renderTab([{ ...LOCAL, agencies: [FIN] }], true);
+    const q = within(container);
+    expand(q, "edge-lab");
+    fireEvent.click(await waitFor(() => q.getByRole("button", { name: "Bind runners…" })));
+    expect(await screen.findByText("Runners for edge-lab")).toBeTruthy();
   });
 });

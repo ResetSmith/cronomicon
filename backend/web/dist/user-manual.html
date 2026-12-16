@@ -6417,13 +6417,21 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         read-only. Tags are stored in Cronomicon only and never come from Git, so a
                         <strong>Git</strong> scope is taggable too and a re-sync leaves its tags alone. A tag is a
                         label and nothing more: no tag changes where or whether a job runs.</li>
-                    <li>The expanded row also shows, for a Git scope, the <strong>Owner</strong> its sidecar or pragma
-                        declares, the inventory file and the sidecar path; then the scope's <strong>Agency</strong>
-                        (<a href="#agencies">§11.2</a>) and inventory panel below, and (Cronomicon scopes only) the host
-                        chips and a <strong>Delete Scope</strong> button. <strong>Clone to an agency…</strong> copies
+                    <li>The expanded row is in three parts. A <strong>summary</strong> at the top: the scope's
+                        <strong>Agency</strong> (<a href="#agencies">§11.2</a>), its <strong>Runners</strong> (with
+                        <strong>Bind runners…</strong>), how its runs log in (<em>Keys</em> or
+                        <em>Certificates</em>), the number of hosts, its tags and, for a Git scope, the
+                        <strong>Owner</strong> its sidecar or pragma declares, the inventory file and the sidecar
+                        path. Then <strong>Hosts &amp; inventory</strong>: the host chips (Cronomicon scopes only)
+                        and the inventory, its groups side by side. Then two sections that open when you click them,
+                        each header saying its state: <strong>Placement &amp; host keys</strong> (the Agency line,
+                        the bound runners and their host keys) and <strong>SSH logins &amp; certificates</strong>
+                        (for those who configure the scope). Placement opens by itself when something needs
+                        attention: no bound runner can claim work, or the scope is in no agency or several. A
+                        Cronomicon scope has a <strong>Delete Scope</strong> button at the bottom. <strong>Clone to an agency…</strong> copies
                         the scope's hosts into a new scope of another agency you administer &mdash; the way another
                         agency gets them. The agency itself does not change: for a global administrator the Agency line
-                        is a select that <em>repairs</em> a placement that was a mistake (a confirmation with a reason;
+                        (under <strong>Placement &amp; host keys</strong>) is a select that <em>repairs</em> a placement that was a mistake (a confirmation with a reason;
                         a scope from a repository cannot be repaired, <code>409 scope_agency_fixed</code>), and for
                         everyone else it is read-only. A pragma that does not parse flags the row with <span
                             style="color:var(--warning)">⚠</span> beside the scope name, and the expanded row lists
@@ -6458,9 +6466,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         a runner able: a scope bound only to the local runner cannot run ansible or a job
                         that binds an SSH key.</li>
                 </ul>
-                <p>The expanded row's <strong>Runners</strong> line lists each bound runner as a chip; a runner that is
-                    not serving says why on the chip (<em>offline</em>, <em>deregistered</em>, <em>not in this scope's
-                        agency</em>). <strong>Bind runners…</strong> (or <strong>Change…</strong> once there is a
+                <p>The <strong>Runners</strong> line under <strong>Placement &amp; host keys</strong> lists each bound
+                    runner as a chip; a runner that is not serving says why on the chip (<em>offline</em>,
+                    <em>deregistered</em>, <em>not in this scope's agency</em>). In the summary at the top of the
+                    expanded row, <strong>Bind runners…</strong> (or <strong>Change…</strong> once there is a
                     binding) opens <em>Runners for &lt;scope&gt;</em>. It needs <strong>Configure app</strong> on the
                     scope's agency, and each runner you add must <em>serve</em> that agency — you do not need authority
                     over the runner itself. Without the permission the line is read-only. Like the agency and the
@@ -6560,10 +6569,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     the ones where running on any eligible runner is fine; it is recorded with your name.</p>
 
                 <h4 id="scope-certificates">SSH logins &mdash; a scope that logs in with certificates (since 2.5.8)</h4>
-                <p>A scope's expanded row has an <strong>SSH logins</strong> line. It reads <em>SSH keys: runs log in
-                        with the keys their jobs and host records name.</em> (the default) or <em>SSH certificates: each
-                        run logs in with a certificate the agency's CA signs for it.</em> Everyone who can see the scope
-                    reads it. Choosing it, preparing the hosts, the readiness table and retiring the old keys are an
+                <p>A scope's expanded row says how its runs log in: <strong>SSH logins</strong> in the summary reads
+                    <em>Keys</em> (the default) or <em>Certificates</em>, where each run logs in with a certificate
+                    the agency's CA signs for it. Everyone who can see the scope reads it. The controls are in the
+                    <strong>SSH logins &amp; certificates</strong> section below. Choosing it, preparing the hosts, the readiness table and retiring the old keys are an
                     administrator's (<em>Configure app</em> on the scope's agency; the <a
                         href="administrator-manual.html#ssh-certificates">Administrator Manual &sect;7.5d</a> covers
                     them). What it means for the

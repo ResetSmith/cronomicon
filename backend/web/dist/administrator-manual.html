@@ -7694,7 +7694,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 <h3 id="scope-certificates">7.5e Moving a scope to SSH certificates (2.5.8)</h3>
                 <p>A scope chooses how its hosts are reached: <strong>keys</strong> (the default) or
                     <strong>certificates</strong> (Scopes &rarr; expand the scope &rarr; <strong>SSH
-                        logins</strong>). It is an operator overlay, like the scope's tags and runners: Git never sets
+                        logins &amp; certificates</strong>). It is an operator overlay, like the scope's tags and runners: Git never sets
                     it, and a sync keeps it. <strong>Every host of a certificate scope logs in with a
                         certificate.</strong> Only the CA's <em>public</em> key goes to the hosts, once, into the file
                     <code>sshd</code> reads (<code>TrustedUserCAKeys</code>), with a revoked-keys file
@@ -7794,7 +7794,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                 </ul>
 
                 <h4 id="setup-runs">Setup runs</h4>
-                <p>Scopes &rarr; expand the scope &rarr; <strong>SSH logins</strong> &rarr; <strong>Setup
+                <p>Scopes &rarr; expand the scope &rarr; <strong>SSH logins &amp; certificates</strong> &rarr; <strong>Setup
                         runs</strong> (<code>POST /api/v1/scopes/{scopeId}/setup-runs</code>). <strong>Configure
                         app</strong> on the scope's agency; naming a key or a become secret also needs <strong>Manage
                         Env Vars</strong> on its agency.</p>
