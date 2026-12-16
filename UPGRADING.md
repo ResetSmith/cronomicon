@@ -38,7 +38,7 @@ After an upgrade, a global administrator should read the **Notices** page, which
 
 ### To 2.6.2 from 2.6.1
 
-A change of image. 2.6.2 changes screens only (SSH Targets, Scopes, Runners, SSH Keys): no migration, no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. See the administrator manual, [From 2.6.1 to 2.6.2](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-2). From 2.5.8 or earlier, the 2.6.1 note below applies to 2.6.2 as well: read it first.
+A change of image. 2.6.2 changes screens only: no migration, no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. Two things people will notice: **Edit** and **Delete** for a variable, a secret, an SSH key, a scope, an agency and a schedule moved from the row to a strip at the top of the item's expanded row (open the row to edit or delete), and working in the administration agency the sidebar leaves out the pages that could only say it runs nothing. See the administrator manual, [From 2.6.1 to 2.6.2](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-2). From 2.5.8 or earlier, the 2.6.1 note below applies to 2.6.2 as well: read it first.
 
 ### To 2.6.1 from 2.5.8
 

@@ -13,18 +13,23 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.6.2] - 2026-12-15
+## [2.6.2] - 2026-12-16
 
-The screens, tidied. SSH Targets finds a host among many, a scope's and a
-runner's expanded panels put their content first, and SSH Keys says more
-plainly what a key is and who may be handed it. Nothing changes in the API,
-the database or the runner protocol.
+The screens, tidied. SSH Targets finds a host among many; an expanded row
+opens with one strip of its actions, puts its content first and keeps its
+long lists in check; the column a table is read for stays on screen; and
+the administration agency offers only what works there. **Edit and Delete
+are no longer on the rows of Env Vars, Scopes, Agencies and Schedules: open
+the row.** Nothing changes in the API, the database or the runner protocol.
 
 ### Upgrading
 
 From 2.6.1 this is a change of image: no migration (schema v1990), no
 `preflight` section, protocol **15**. From 2.5.8 or earlier, read
-"Upgrading from 2.5.8" under 2.6.1 below first.
+"Upgrading from 2.5.8" under 2.6.1 below first. Tell the people who use it
+two things: **Edit** and **Delete** for a variable, secret, SSH key, scope,
+agency and schedule are now in the strip at the top of the item's expanded
+row, not on the row; and the administration agency's sidebar is shorter.
 
 ### Added
 
@@ -55,8 +60,9 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   the number of hosts, tags, and a Git scope's owner and files), then
   **Hosts**, then **Inventory** (its groups side by side, host variables in
   two columns), **Placement & host keys** and **SSH logins & certificates**
-  as sections that open when clicked, each header saying its state. Placement opens by itself when no bound runner can claim work or
-  the scope is in no agency or several. The SSH section is shown to those
+  as sections that open when clicked, each header saying its state.
+  Placement opens by itself when no bound runner can claim work or the scope
+  is in no agency or several. The SSH section is shown to those
   who configure the scope; everyone else reads *Keys* or *Certificates* in
   the summary.
 - **A runner's expanded panel** ends level: Recent jobs fills its column
@@ -82,8 +88,8 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   table wider than its window scrolls sideways, and what sat at its right end
   sat off screen: History's **Result** at any width below about 1,800px, and
   the row's buttons on Runners and SSH Targets on a narrower window. That last
-  column now stays at
-  the table's right edge while the others scroll beneath it. In History,
+  column now stays at the table's right edge while the others scroll beneath
+  it. In History,
   Result is the last column by default, with Notes before it, and it may still
   be moved or hidden from **Columns**: it holds the edge only while it is
   last, so a browser that already keeps a column order for History has Result
