@@ -96,6 +96,9 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
   an SSH key's **Usage** history is below the reference and the tags instead
   of between them and the details, and a scope's inventory is one of the
   sections at the foot of its panel, read when it is opened.
+- **Refresh is the size of the buttons beside it** in every expanded row's
+  strip (it was a step shorter), and every small button states one face and
+  one line height, so a strip's buttons are one height.
 - **A list inside an expanded row no longer grows without end.** A secret's
   or key's **Usage** reads *Referred to by* and *Changes* 25 at a time, and
   says when *Changes* is the latest 100 (the most the server sends; older

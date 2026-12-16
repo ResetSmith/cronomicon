@@ -802,6 +802,9 @@ export function SourceBadge({ source, owner }: { source?: string; owner?: string
 }
 
 // ── Btn ──────────────────────────────────────────────────────────────────────
+/** One line height for every small button, so a strip's buttons are one height whatever they hold. */
+const STRIP_LINE = "16px";
+
 export function Btn({
   children,
   onClick,
@@ -864,6 +867,12 @@ export function Btn({
       onMouseLeave={() => setHover(false)}
       style={{
         padding: small ? "5px 12px" : "8px 18px",
+        // The face and line are stated, not inherited: a <button> does not take
+        // its parent's font by default, and a strip's buttons must agree (2.6.2).
+        fontFamily: c.sans,
+        // The small size only: a full-size button's height is matched to the
+        // filters beside it and is left as it was.
+        ...(small ? { lineHeight: STRIP_LINE } : null),
         fontSize: small ? c.fontXs : c.fontSm,
         fontWeight: solid || dangerQuiet ? 600 : 400,
         border: dangerQuiet ? `1px solid ${c.danger}` : solid ? "none" : `1px solid ${c.border}`,
@@ -1529,13 +1538,18 @@ export function RefreshButton({ also, title }: { also?: () => void; title?: stri
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        padding: "3px 9px",
+        // 2.6.2 — the same box and type as the small Btn it leads the strip of
+        // (it was 3px 9px, a step shorter than every button beside it).
+        padding: "5px 12px",
+        lineHeight: STRIP_LINE,
         borderRadius: c.radiusChip,
         border: `1px solid ${c.border}`,
         background: "transparent",
-        color: busy ? c.textMuted : c.textSec,
+        color: busy ? c.textMuted : c.text,
         fontFamily: c.sans,
         fontSize: c.fontXs,
+        fontWeight: 400,
+        whiteSpace: "nowrap",
         cursor: busy ? "default" : "pointer",
       }}
     >

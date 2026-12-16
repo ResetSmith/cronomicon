@@ -531,13 +531,14 @@ export function ScopesTab({
                                 style={{
                                 display: "inline-flex",
                                 alignItems: "center",
-                                padding: "6px 12px",
+                                padding: "5px 12px",
+                                    lineHeight: "16px",
                                 border: `1px solid ${c.border}`,
                                 borderRadius: c.radiusChip,
-                                background: c.panel2,
-                                color: c.textSec,
-                                fontSize: c.fontSm,
-                                fontWeight: 600,
+                                background: "transparent",
+                                color: c.text,
+                                fontSize: c.fontXs,
+                                fontWeight: 400,
                                 textDecoration: "none",
                                 }}
                                 >
