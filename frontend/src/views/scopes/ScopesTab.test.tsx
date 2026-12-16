@@ -585,3 +585,36 @@ describe("ScopesTab — Add Scope names its agency (GC-6, LR-7)", () => {
     expect(sent.agencyIds).toEqual(["ag-tax"]);
   });
 });
+
+// ST-O (2026-12-15, the owner's Q5): SSH Targets' "Open scope" links here with
+// ?scope=<id>; the tab expands that scope once the list is read and tells the
+// parent the link is served.
+describe("ScopesTab — a scope a link asks for", () => {
+  const renderFocused = (focusId: string, onFocused: () => void, loading = false) =>
+    render(
+      <MemoryRouter>
+        <ScopesTab scopes={[LOCAL, GIT]} loading={loading} error={null} refetch={vi.fn()} canEdit={false} globalAdmin={false} focusId={focusId} onFocused={onFocused} />
+      </MemoryRouter>,
+    );
+
+  it("expands the scope and says the link is served", async () => {
+    const onFocused = vi.fn();
+    renderFocused(LOCAL.id as string, onFocused);
+    await waitFor(() => expect(screen.getByText("host1.internal")).toBeTruthy());
+    expect(onFocused).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the list, and says when the scope is not in it", async () => {
+    const onFocused = vi.fn();
+    const { rerender } = renderFocused("not-here", onFocused, true);
+    expect(onFocused).not.toHaveBeenCalled();
+    rerender(
+      <MemoryRouter>
+        <ScopesTab scopes={[LOCAL, GIT]} loading={false} error={null} refetch={vi.fn()} canEdit={false} globalAdmin={false} focusId="not-here" onFocused={onFocused} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByText("That scope is not in this agency's list.")).toBeTruthy());
+    expect(onFocused).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("host1.internal")).toBeNull();
+  });
+});

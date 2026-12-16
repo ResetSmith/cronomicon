@@ -129,6 +129,8 @@ export function ScopesTab({
   canEdit,
   globalAdmin,
   dep = 0,
+  focusId,
+  onFocused,
 }: {
   scopes: ScopeRow[];
   loading: boolean;
@@ -142,6 +144,10 @@ export function ScopesTab({
   globalAdmin: boolean;
   /** The parent's list-load counter. A fresh load drops the optimistic tag overrides. */
   dep?: number;
+  /** A scope a link asked for (`?scope=<id>`): expanded and scrolled to once the list is read. */
+  focusId?: string;
+  /** Called once the link is served (found or not), so the parent drops the parameter. */
+  onFocused?: () => void;
 }) {
   const inCentral = useInCentral(); // 2.5.3 CA-12: Central has no create actions
   const [search, setSearch] = useState("");
@@ -155,6 +161,26 @@ export function ScopesTab({
   const [busy, setBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  // The scope a link asked for (ST-O, Q5): once the list is read, clear the
+  // search and tag filter that could hide it, expand it and bring it into
+  // view; a scope not in this agency's list says so.
+  const [focusShown, setFocusShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusId || loading) return;
+    if (scopes.some((x) => x.id === focusId)) {
+      setSearch("");
+      setTagFilter([]);
+      setExpanded(focusId);
+      setFocusShown(focusId);
+    } else if (!error) {
+      setNotice({ kind: "info", text: "That scope is not in this agency's list." });
+    }
+    onFocused?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId, loading]);
+  useEffect(() => {
+    if (focusShown) document.getElementById(`scope-detail-${focusShown}`)?.scrollIntoView?.({ block: "center" });
+  }, [focusShown]);
   // Agency options for the per-scope binding selector (agency-support.md M1).
   const { data: agencyData } = useGet<unknown>(() => api.GET("/agencies"), []);
   // Changing a scope's agency is a global administrator's repair since 2.4.0
@@ -515,7 +541,7 @@ export function ScopesTab({
                       {renderCells(cols.visible, s, {})}
                     </HoverTr>
                     {isExp && (
-                      <tr style={{ borderBottom: `1px solid ${c.border}`, background: c.primaryBg }}>
+                      <tr id={`scope-detail-${s.id}`} style={{ borderBottom: `1px solid ${c.border}`, background: c.primaryBg }}>
                         <td style={tdStyle()}></td>
                         <DetailCell colSpan={cols.visible.length - 1} padding="10px 16px 18px" cellStyle={tdStyle()}>
                           {/* EP-4 Shape B — the panel renders list-row data, so its

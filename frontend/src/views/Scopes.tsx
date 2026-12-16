@@ -27,7 +27,7 @@ export function Scopes() {
   // the page opens on Agencies.
   const inCentral = useInCentral();
   const [tab, setTab] = useState(() => {
-    const slug = params.get("tab") ?? (inCentral ? "agencies" : SLUGS[0]);
+    const slug = params.get("tab") ?? (inCentral && !params.get("scope") ? "agencies" : SLUGS[0]);
     if (slug === "membership") return 1; // RB-22: the matrix's successor lives on Agencies
     return Math.max(0, SLUGS.indexOf(slug));
   });
@@ -71,13 +71,27 @@ export function Scopes() {
   const [scopesDep, setScopesDep] = useState(0);
   const { data, error, loading } = useGet<unknown>(() => api.GET("/scopes"), [scopesDep]);
   const scopes = rows<ScopeRow>(data);
+  // ?scope=<id> (ST-O, Q5): SSH Targets' "Open scope" link. The tab expands
+  // that scope's row and brings it into view; the parameter is then dropped so
+  // the page is the person's again (Jobs' ?job=, 2.5.2 OP-3). A switch of
+  // agency drops it too: it is not a view parameter.
+  const focusScope = params.get("scope") ?? undefined;
+  const scopeFocused = () =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("scope");
+        return next;
+      },
+      { replace: true },
+    );
 
   return (
     <div>
       <TabBar tabs={["Scopes", "Agencies"]} active={tab} onChange={select} />
       {tab === 0 && (
         <CentralGate holds={["scope"]}>
-          <ScopesTab scopes={scopes} loading={loading} error={error} refetch={() => setScopesDep((n) => n + 1)} canEdit={canConfig} globalAdmin={globalAdmin} dep={scopesDep} />
+          <ScopesTab scopes={scopes} loading={loading} error={error} refetch={() => setScopesDep((n) => n + 1)} canEdit={canConfig} globalAdmin={globalAdmin} dep={scopesDep} focusId={focusScope} onFocused={scopeFocused} />
         </CentralGate>
       )}
       {/* RB-22 — the Membership matrix tab is gone. It was rows × 24 agency

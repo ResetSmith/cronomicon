@@ -1,17 +1,31 @@
 import { Fragment, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet, rows, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, SkeletonRows } from "../../components/ui";
+import { DetailCell, ExpandChevron, SkeletonRows } from "../../components/ui";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess, type AgencyRef } from "../../api/access";
 import { useAgencyOptional } from "../../agency";
 import { Btn, Card, StatusBadge, csrfHeader, errMsg, fmtDateTime, inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { MoveAgency } from "../envvars/MoveAgency";
+import {
+  COLLAPSE_SECTIONS_OVER,
+  NO_FILTERS,
+  NO_KEY,
+  filtersSet,
+  groupByScope,
+  keyName,
+  matchesHost,
+  statusBucket,
+  type HostFilters,
+  type OriginFilter,
+  type StatusBucket,
+} from "./sshTargets/organize";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -171,6 +185,27 @@ const HOST_COL_W: Record<string, number> = {
   actions: 200,
 };
 
+// The registry's two views (ST-O, 2026-12-15): the flat list, or a section per
+// scope the records were imported for. By scope is the default (the owner,
+// Q1); the choice is remembered per browser, and a failed read or write
+// (private browsing) falls back to it.
+type HostView = "list" | "scope";
+export const SSH_TARGETS_VIEW_KEY = "am_ssh_targets_view";
+function readHostView(): HostView {
+  try {
+    return localStorage.getItem(SSH_TARGETS_VIEW_KEY) === "list" ? "list" : "scope";
+  } catch {
+    return "scope";
+  }
+}
+function storeHostView(v: HostView) {
+  try {
+    localStorage.setItem(SSH_TARGETS_VIEW_KEY, v);
+  } catch {
+    /* the choice holds for this page */
+  }
+}
+
 // Status rank (the sorting-update plan §3.2): worst first when ascending, per
 // TS-Q5. `reachable` and `verified` share a rank ON PURPOSE — v0.55.8 gave the
 // two good outcomes equal weight — so the tiebreak falls through to text order.
@@ -259,6 +294,12 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   const credsQ = useGet<unknown>(() => api.GET("/ssh/credentials"), [bump]);
   const creds = rows<Credential>(credsQ.data);
   const credById = new Map(creds.map((cr) => [cr.id, cr]));
+  // The scopes' names, for the By scope sections and the search (ST-O-11):
+  // a record carries its scope's id only. A scope's name is `scope`, never the
+  // file name (the 2.5.8 review, item 2). Unread, a record's scope is "other".
+  const scopesQ = useGet<unknown>(() => api.GET("/scopes"), [bump]);
+  const scopeNames = new Map<string, string>();
+  for (const sc of rows<{ id?: string | null; scope?: string }>(scopesQ.data)) if (sc.id && sc.scope) scopeNames.set(sc.id, sc.scope);
 
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [actionOk, setActionOk] = useState<string | null>(null);
@@ -268,7 +309,16 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   const hostCw = useColumnWidths("ssh-hosts");
 
   // host state
-  const [hostSearch, setHostSearch] = useState("");
+  // ST-O: the filters (not remembered, ST-O-6), the view (remembered), and
+  // the By scope sections the person opened or closed (key → open).
+  const [filters, setFilters] = useState<HostFilters>(NO_FILTERS);
+  const setFilter = (p: Partial<HostFilters>) => setFilters((f) => ({ ...f, ...p }));
+  const [view, setViewState] = useState<HostView>(readHostView);
+  const setView = (v: HostView) => {
+    setViewState(v);
+    storeHostView(v);
+  };
+  const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({});
   const [showAddHost, setShowAddHost] = useState(false);
   const [addHostForm, setAddHostForm] = useState<HostForm>({ ...EMPTY_HOST });
   const [editHostId, setEditHostId] = useState<string | null>(null);
@@ -349,23 +399,26 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     setBump((b) => b + 1); // re-pull list so status + Last Checked + the host-key badge reflect server truth
   }
 
-  const filteredHosts = hosts.filter(
-    (h) =>
-      !hostSearch ||
-      h.hostname.toLowerCase().includes(hostSearch.toLowerCase()) ||
-      (h.address ?? "").toLowerCase().includes(hostSearch.toLowerCase()),
-  );
+  // What a record is filtered on beside its own fields: its key's name as the
+  // Auth Key cell shows it, and its scope's name.
+  const labelOf = (id: string) => credById.get(id)?.label;
+  const ctxOf = (h: SshHost) => ({ key: keyName(h, labelOf), scopeName: h.scopeId ? (scopeNames.get(h.scopeId) ?? "") : "" });
+  const filteredHosts = hosts.filter((h) => matchesHost(h, filters, ctxOf(h)));
+  // The tiles count what the OTHER filters keep (ST-O-3, the owner's Q2).
+  const tileHosts = hosts.filter((h) => matchesHost(h, filters, ctxOf(h), { ignoreStatus: true }));
+  // The Key filter offers every key the records name, and "No key" when one names none.
+  const keyOptions = [...new Set(hosts.map((h) => keyName(h, labelOf)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const someHaveNoKey = hosts.some((h) => keyName(h, labelOf) === "");
+  const anyFilter = filtersSet(filters);
 
   // Sortable columns (the sorting-update plan §3.2). Built inside the component
   // because Auth Key sorts by its DISPLAYED value: the credential's label when
   // the id resolves via credById, else the raw env-var name (matching the cell).
-  const authKeyDisplay = (credId?: string | null, envVar?: string | null): string =>
-    (credId ? credById.get(credId)?.label : undefined) ?? envVar ?? "";
   const hostSortCols: SortColumn<SshHost>[] = [
     { key: "hostname", get: (h) => h.hostname, type: "text" },
     { key: "address", get: (h) => h.address, type: "text" },
     { key: "os", get: (h) => h.os, type: "text" },
-    { key: "authKey", get: (h) => authKeyDisplay(h.authCredentialId, h.authKeyEnvVar), type: "text" },
+    { key: "authKey", get: (h) => keyName(h, labelOf), type: "text" },
     { key: "user", get: (h) => h.user, type: "text" },
     { key: "owner", get: (h) => (h.scopeId ? "" : ownerName(h.ownerAgency, h.ownerAgencyName)), type: "text" },
     { key: "status", get: (h) => h.status, type: "rank", rank: SSH_STATUS_RANK },
@@ -514,10 +567,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     },
   ]);
 
-  const verified = hosts.filter((h) => h.status === "verified").length;
-  const reachable = hosts.filter((h) => h.status === "reachable").length;
-  const errored = hosts.filter((h) => h.status === "cred_error" || h.status === "conn_error").length;
-  const unverified = hosts.filter((h) => h.status === "unverified" || !h.status).length;
+  const countOf = (b: StatusBucket) => tileHosts.filter((h) => statusBucket(h.status) === b).length;
 
   // The keys a record may name: its owner's (§0a, IN-6: Global's are Global's
   // records' only; until 2.4.2 they were offered to every agency's, and the
@@ -573,27 +623,136 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
     </>
   );
 
+  // One record's row, and its edit row under it when it is being edited:
+  // the same in every view (ST-O-12).
+  const renderHostRow = (h: SshHost) => {
+    const editing = editHostId === (h.id ?? "");
+    return (
+      <Fragment key={h.id ?? h.hostname}>
+        <tr style={{ borderBottom: `1px solid ${c.border}`, background: editing ? `${c.primary}0d` : "transparent" }}>
+          {renderCells(hostCols.visible, h, {})}
+        </tr>
+        {editing && (
+          <tr style={{ borderBottom: `1px solid ${c.border}` }}>
+            <DetailCell colSpan={hostCols.visible.length} padding="10px 14px" background={`${c.primary}0d`}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                {hostFields(editHostForm, (p) => setEditHostForm((f) => ({ ...f, ...p })), false)}
+              </div>
+              {/* 2.5.3 CA-17: a hand-written record is given to another
+                  agency by a repair; one imported for a scope follows it. */}
+              {!h.scopeId && h.source !== "git" && h.id != null && (
+                <MoveAgency
+                  kind="host"
+                  id={h.id}
+                  name={h.hostname}
+                  ownerName={h.ownerAgencyName || ownerName(h.ownerAgency)}
+                  canRepair={(h as { canRepair?: boolean }).canRepair}
+                  send={(to, repair) =>
+                    api.PUT("/ssh/hosts/{hostId}", {
+                      params: { path: { hostId: h.id as string }, header: csrfHeader },
+                      body: { ...hostToInput(hostToForm(h)), ownerAgency: to, ...repair },
+                    })
+                  }
+                  onMoved={(m) => {
+                    setActionOk(m);
+                    setEditHostId(null);
+                    setBump((n) => n + 1);
+                  }}
+                  onError={setActionErr}
+                />
+              )}
+            </DetailCell>
+          </tr>
+        )}
+      </Fragment>
+    );
+  };
+
+  const tiles: { l: string; bucket: StatusBucket | null; v: number; color: string }[] = [
+    { l: "Total", bucket: null, v: tileHosts.length, color: c.text },
+    { l: "Verified", bucket: "verified", v: countOf("verified"), color: c.success },
+    { l: "Reachable", bucket: "reachable", v: countOf("reachable"), color: c.success },
+    { l: "Errors", bucket: "errors", v: countOf("errors"), color: c.danger },
+    { l: "Unverified", bucket: "unverified", v: countOf("unverified"), color: c.textSec },
+  ];
+
+  // By scope (ST-O-7): sections in name order over the sorted, filtered rows.
+  // Past COLLAPSE_SECTIONS_OVER records shown they open collapsed, else
+  // expanded (the owner, Q3); a section the person opened or closed keeps it.
+  const groups = groupByScope(hostSort.sorted, scopeNames);
+  const collapsedFirst = filteredHosts.length > COLLAPSE_SECTIONS_OVER;
+  const isOpen = (key: string) => sectionOpen[key] ?? !collapsedFirst;
+  const setAllSections = (open: boolean) => setSectionOpen(Object.fromEntries(groups.map((g) => [g.key, open])));
+
+  const viewButton = (v: HostView, label: string) => (
+    <button
+      key={v}
+      aria-pressed={view === v}
+      onClick={() => setView(v)}
+      style={{
+        padding: "7px 12px",
+        borderRadius: c.radiusChip,
+        cursor: "pointer",
+        fontFamily: c.sans,
+        fontSize: c.fontSm,
+        fontWeight: view === v ? 600 : 400,
+        background: view === v ? `${c.primary}1a` : "transparent",
+        color: view === v ? c.primary : c.textSec,
+        border: `1px solid ${view === v ? `${c.primary}40` : c.border}`,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {label}
+    </button>
+  );
+  const filterSelect = (label: string, value: string, set: (v: string) => void, options: [string, string][]) => (
+    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)} style={smallInput({ cursor: "pointer", width: "auto", maxWidth: 170 })}>
+      {options.map(([v, text]) => (
+        <option key={v} value={v}>
+          {text}
+        </option>
+      ))}
+    </select>
+  );
+  const textBtn = (label: string, onClick: () => void) => (
+    <button onClick={onClick} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: c.primary, fontSize: c.fontSm, fontFamily: c.sans, whiteSpace: "nowrap" }}>
+      {label}
+    </button>
+  );
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* Summary tiles */}
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        {[
-          { l: "Total", v: hosts.length, color: c.text },
-          { l: "Verified", v: verified, color: c.success },
-          { l: "Reachable", v: reachable, color: c.success },
-          { l: "Errors", v: errored, color: c.danger },
-          { l: "Unverified", v: unverified, color: c.textSec },
-        ].map((s) => (
-          <div
-            key={s.l}
-            style={{ flex: "1 1 90px", padding: "10px 14px", background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface }}
-          >
-            <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, color: c.textSec, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
-              {s.l}
-            </div>
-            <div style={{ fontSize: c.fontTitle, fontWeight: 700, color: s.color }}>{s.v}</div>
-          </div>
-        ))}
+      {/* Summary tiles: each filters the registry to its status (ST-O-3); a
+          second click, or Total, shows every status again. */}
+      <div role="group" aria-label="Filter by status" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        {tiles.map((s) => {
+          const pressed = s.bucket !== null && filters.status === s.bucket;
+          return (
+            <button
+              key={s.l}
+              aria-pressed={s.bucket === null ? undefined : pressed}
+              aria-label={s.bucket === null ? `Total ${s.v}: show every status` : `${s.l} ${s.v}`}
+              title={s.bucket === null ? "Show every status" : pressed ? "Show every status" : `Show only ${s.l.toLowerCase()} hosts`}
+              onClick={() => setFilter({ status: s.bucket === null || pressed ? null : s.bucket })}
+              style={{
+                flex: "1 1 90px",
+                textAlign: "left",
+                cursor: "pointer",
+                fontFamily: c.sans,
+                padding: "10px 14px",
+                background: pressed ? c.panelHover : c.panel,
+                border: `1px solid ${pressed ? c.borderStrong : c.border}`,
+                boxShadow: pressed ? `inset 3px 0 0 ${s.color}` : "none",
+                borderRadius: c.radiusSurface,
+              }}
+            >
+              <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, color: c.textSec, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
+                {s.l}
+              </div>
+              <div style={{ fontSize: c.fontTitle, fontWeight: 700, color: s.color }}>{s.v}</div>
+            </button>
+          );
+        })}
       </div>
 
       {actionErr && <div style={{ color: c.danger, fontSize: c.fontSm }}>Error: {actionErr}</div>}
@@ -605,12 +764,6 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
         noPad
         action={
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <input
-              value={hostSearch}
-              onChange={(e) => setHostSearch(e.target.value)}
-              placeholder="Search hosts…"
-              style={smallInput({ width: 160 })}
-            />
             <ColumnsMenu cols={hostCols} cw={hostCw} />
             {!inCentral && (
               <Btn
@@ -628,6 +781,47 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
           </div>
         }
       >
+        {/* ST-O: the view and the filters. */}
+        <div style={{ padding: "10px 14px", borderBottom: `1px solid ${c.border}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <div role="group" aria-label="View" style={{ display: "flex", gap: 4 }}>
+            {viewButton("scope", "By scope")}
+            {viewButton("list", "List")}
+          </div>
+          <input
+            aria-label="Search hosts"
+            value={filters.search}
+            onChange={(e) => setFilter({ search: e.target.value })}
+            placeholder="Search host, address, user, key or scope…"
+            style={smallInput({ width: 260 })}
+          />
+          {filterSelect("OS", filters.os, (os) => setFilter({ os }), [
+            ["", "Any OS"],
+            ["Linux", "Linux"],
+            ["Windows", "Windows"],
+          ])}
+          {filterSelect("Key", filters.key, (key) => setFilter({ key }), [
+            ["", "Any key"],
+            ...(someHaveNoKey ? ([[NO_KEY, "No key"]] as [string, string][]) : []),
+            ...keyOptions.map((k): [string, string] => [k, k]),
+          ])}
+          {filterSelect("Origin", filters.origin, (origin) => setFilter({ origin: origin as OriginFilter }), [
+            ["", "Imported or by hand"],
+            ["imported", "Imported for a scope"],
+            ["hand", "Written by hand"],
+          ])}
+          {anyFilter && textBtn("Clear filters", () => setFilters(NO_FILTERS))}
+          {view === "scope" && groups.length > 1 && (
+            <span style={{ marginLeft: "auto", display: "flex", gap: 12 }}>
+              {textBtn("Expand all", () => setAllSections(true))}
+              {textBtn("Collapse all", () => setAllSections(false))}
+            </span>
+          )}
+        </div>
+        {view === "scope" && scopesQ.error && (
+          <div style={{ padding: "8px 14px", fontSize: c.fontXs, color: c.textSec, borderBottom: `1px solid ${c.border}` }}>
+            The scopes' names could not be read, so records imported for a scope are under Other scopes.
+          </div>
+        )}
         {showAddHost && (
           <div style={{ padding: 14, borderBottom: `1px solid ${c.border}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", background: `${c.primary}0d` }}>
             {hostFields(addHostForm, (p) => setAddHostForm((f) => ({ ...f, ...p })), true)}
@@ -639,10 +833,15 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
         {hostsQ.loading && <div style={{ padding: 16 }}><SkeletonRows rows={5} /></div>}
         {hostsQ.error && <div style={{ color: c.danger, padding: 16 }}>Error: {hostsQ.error}</div>}
         {!hostsQ.loading && !hostsQ.error && filteredHosts.length === 0 && (
-          <div style={{ color: c.textSec, padding: 16 }}>
-            {hosts.length === 0
-              ? "No hosts registered yet. Choose + Add Host above to register the first one."
-              : `No hosts match “${hostSearch}”. Clear the search to see all ${hosts.length}.`}
+          <div style={{ color: c.textSec, padding: 16, display: "flex", gap: 12, alignItems: "center" }}>
+            {hosts.length === 0 ? (
+              "No hosts registered yet. Choose + Add Host above to register the first one."
+            ) : (
+              <>
+                <span>No hosts match the filters.</span>
+                {textBtn(`Clear filters to see all ${hosts.length}`, () => setFilters(NO_FILTERS))}
+              </>
+            )}
           </div>
         )}
         {!hostsQ.loading && !hostsQ.error && filteredHosts.length > 0 && (
@@ -651,51 +850,49 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
               <thead>
                 <TableHead columns={hostCols.visible} sort={hostSort} cw={hostCw} />
               </thead>
-              <tbody>
-                {hostSort.sorted.map((h) => {
-                  // isGit/keyCred moved INTO their column cells (CO-4).
-                  const editing = editHostId === (h.id ?? "");
+              {view === "list" ? (
+                <tbody>{hostSort.sorted.map(renderHostRow)}</tbody>
+              ) : (
+                // One <tbody> per section: its header row, then its records.
+                groups.map((g) => {
+                  const open = isOpen(g.key);
                   return (
-                    <Fragment key={h.id ?? h.hostname}>
-                      <tr style={{ borderBottom: `1px solid ${c.border}`, background: editing ? `${c.primary}0d` : "transparent" }}>
-                        {renderCells(hostCols.visible, h, {})}
-                      </tr>
-                      {editing && (
-                        <tr style={{ borderBottom: `1px solid ${c.border}` }}>
-                          <DetailCell colSpan={hostCols.visible.length} padding="10px 14px" background={`${c.primary}0d`}>
-                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                              {hostFields(editHostForm, (p) => setEditHostForm((f) => ({ ...f, ...p })), false)}
-                            </div>
-                            {/* 2.5.3 CA-17: a hand-written record is given to another
-                                agency by a repair; one imported for a scope follows it. */}
-                            {!h.scopeId && h.source !== "git" && h.id != null && (
-                              <MoveAgency
-                                kind="host"
-                                id={h.id}
-                                name={h.hostname}
-                                ownerName={h.ownerAgencyName || ownerName(h.ownerAgency)}
-                                canRepair={(h as { canRepair?: boolean }).canRepair}
-                                send={(to, repair) =>
-                                  api.PUT("/ssh/hosts/{hostId}", {
-                                    params: { path: { hostId: h.id as string }, header: csrfHeader },
-                                    body: { ...hostToInput(hostToForm(h)), ownerAgency: to, ...repair },
-                                  })
-                                }
-                                onMoved={(m) => {
-                                  setActionOk(m);
-                                  setEditHostId(null);
-                                  setBump((n) => n + 1);
-                                }}
-                                onError={setActionErr}
-                              />
+                    <tbody key={g.key}>
+                      <tr style={{ borderBottom: `1px solid ${c.border}`, background: c.panel2 }}>
+                        <td colSpan={hostCols.visible.length} style={{ padding: "8px 14px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                            <button
+                              aria-expanded={open}
+                              onClick={() => setSectionOpen((m) => ({ ...m, [g.key]: !open }))}
+                              style={{ display: "inline-flex", alignItems: "center", gap: 8, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: c.sans, color: c.text }}
+                            >
+                              <ExpandChevron open={open} />
+                              <span style={{ fontSize: c.fontSm, fontWeight: 600 }}>{g.title}</span>
+                            </button>
+                            <span style={{ fontSize: c.fontXs, color: c.textSec }}>
+                              {g.hosts.length} host{g.hosts.length === 1 ? "" : "s"}
+                            </span>
+                            {g.errors > 0 && (
+                              <span style={{ fontSize: c.fontXs, color: c.danger, fontWeight: 600 }}>
+                                {g.errors} with errors
+                              </span>
                             )}
-                          </DetailCell>
-                        </tr>
-                      )}
-                    </Fragment>
+                            {g.kind === "scope" && g.scopeId && (
+                              <Link to={`/scopes?scope=${encodeURIComponent(g.scopeId)}`} style={{ fontSize: c.fontXs, color: c.primary }}>
+                                Open scope
+                              </Link>
+                            )}
+                            {g.kind === "other" && (
+                              <span style={{ fontSize: c.fontXs, color: c.textMuted }}>Imported for scopes this list cannot name.</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {open && g.hosts.map(renderHostRow)}
+                    </tbody>
                   );
-                })}
-              </tbody>
+                })
+              )}
             </table>
           </div>
         )}
