@@ -30,8 +30,21 @@ import (
 // inert — this redactor never consulted them and the agent never read the manifest
 // field — so they were removed in PP-M9. Every run's known secret/env values are
 // always masked.
+//
+// 2.6.3: a value the dictionary knows by name is masked under it,
+// "[REDACTED:DB_PASSWORD]" or "[REDACTED:key deploy]", whoever owns the secret
+// (the owner's decision: a log is read to find a fault, and "which secret was
+// that" is the question). A value with no name (a settings token, a multi-line
+// variable) is "[REDACTED]" as before. The names are those of the run's own
+// agency's rows and the built-in agency's, the rows whose values the
+// dictionary holds: another agency's secret is not in it, so it is neither
+// matched nor named.
 type Redactor struct {
 	dict *redactdict.Dictionary
+	// entries are what dict was built from, kept so WithNames can add to them.
+	entries []redactdict.Entry
+	// agencyNames is agency id to name, for an owner shown beside a name.
+	agencyNames map[string]string
 }
 
 // redactMask is the replacement text — one constant, owned by redactdict.
@@ -74,6 +87,7 @@ func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope stri
 	}
 	defer rows.Close()
 
+	var entries []redactdict.Entry
 	var vals []string
 	for rows.Next() {
 		var v string
@@ -93,19 +107,14 @@ func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope stri
 
 	// Append stored-secret plaintext values (S14 envelope-decrypted by B6) so
 	// they're masked too (S7). Best-effort: a nil cfg or missing KEK yields none.
+	agencyNames := agencyNamesByID(ctx, db)
 	if cfg != nil {
-		var secretVals []string
-		var err error
-		if agencies != nil {
-			secretVals, err = secrets.RedactionValuesFor(ctx, db, cfg, agencies)
-		} else {
-			secretVals, err = secrets.RedactionValues(ctx, db, cfg)
-		}
+		named, err := secrets.RedactionNamedFor(ctx, db, cfg, agencies)
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range secretVals {
-			vals = addRedactionValue(vals, v)
+		for _, n := range named {
+			entries = redactdict.AddEntry(entries, namedEntry(n, agencyNames))
 		}
 	}
 
@@ -118,11 +127,70 @@ func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope stri
 		vals = addRedactionValue(vals, v)
 	}
 
-	// Longest-first ordering and the greedy loop live in redactdict.
-	return &Redactor{dict: redactdict.FromValues(vals)}, nil
+	// The unnamed values: multi-line variables above, and extra.
+	for _, v := range vals {
+		entries = append(entries, redactdict.Entry{Value: v})
+	}
+
+	// Longest-first ordering and the matching live in redactdict.
+	return &Redactor{dict: redactdict.FromEntries(entries), entries: entries, agencyNames: agencyNames}, nil
 }
 
-// Redact replaces all known sensitive values in p with [REDACTED].
+// WithNames returns the redactor with these values added under their names
+// (2.6.3): what the run was handed, as the resolver named it
+// (runref.Resolved.RedactNames). A value already in the dictionary gains the
+// name; one that was not (a secret read from an external store) is added. The
+// receiver is not changed, since one redactor may be cached for several runs.
+func (r *Redactor) WithNames(named []secrets.NamedValue) *Redactor {
+	if r == nil || len(named) == 0 {
+		return r
+	}
+	entries := make([]redactdict.Entry, len(r.entries), len(r.entries)+len(named))
+	copy(entries, r.entries)
+	for _, n := range named {
+		entries = redactdict.AddEntry(entries, namedEntry(n, r.agencyNames))
+	}
+	return &Redactor{dict: redactdict.FromEntries(entries), entries: entries, agencyNames: r.agencyNames}
+}
+
+// namedEntry is a stored value as the dictionary shows it: a secret by its
+// key, an SSH key as "key <label>", its owner by the agency's name.
+func namedEntry(n secrets.NamedValue, agencyNames map[string]string) redactdict.Entry {
+	name := n.Name
+	if name != "" && n.Kind == secrets.NamedKey {
+		name = "key " + name
+	}
+	owner := n.Owner
+	if owner == "" {
+		owner = "global"
+	}
+	if known, ok := agencyNames[owner]; ok {
+		owner = known
+	}
+	return redactdict.Entry{Value: n.Value, Name: name, Owner: owner}
+}
+
+// agencyNamesByID reads every agency's name by id, the built-in agency's
+// included (its name is data: agencyid.CurrentGlobalName). Best-effort: with
+// no names an owner is shown by id, and only where two owners hold one value.
+func agencyNamesByID(ctx context.Context, db *sql.DB) map[string]string {
+	out := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SELECT id, name FROM agencies`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if rows.Scan(&id, &name) == nil && name != "" {
+			out[id] = name
+		}
+	}
+	return out
+}
+
+// Redact replaces all known sensitive values in p with their mask: [REDACTED],
+// or [REDACTED:<name>] for a value the dictionary knows by name.
 // Returns the redacted bytes. Never logs the original content (S7).
 func (r *Redactor) Redact(p []byte) []byte {
 	if r == nil {

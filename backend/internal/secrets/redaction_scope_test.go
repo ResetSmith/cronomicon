@@ -68,6 +68,44 @@ func TestRedactionValuesForKeepsOtherAgenciesOut(t *testing.T) {
 			t.Errorf("FIN's run masks TAX's %q (a value one agency can test another's guess against)", v)
 		}
 	}
+	// 2.6.3: the same rows, each with its name. A secret is called by its key
+	// and a key by its label, with the owner's id; a settings token has no
+	// name; and another agency's rows are still not there to be named.
+	named, err := RedactionNamedFor(ctx, pool, cfg, []string{"ag-tax"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]NamedValue{}
+	for _, n := range named {
+		got[n.Value] = n
+	}
+	for value, want := range map[string]NamedValue{
+		"tax-secret-value":    {Kind: NamedSecret, Name: "s-tax", Owner: "ag-tax"},
+		"global-secret-value": {Kind: NamedSecret, Name: "s-glob", Owner: "global"},
+		"tax-key-material":    {Kind: NamedKey, Name: "k-tax", Owner: "ag-tax"},
+		"tax-repo-token":      {},
+	} {
+		n, ok := got[value]
+		if !ok {
+			t.Errorf("TAX's named dictionary lacks %q", value)
+			continue
+		}
+		want.Value = value
+		if n != want {
+			t.Errorf("%q is named %+v, want %+v", value, n, want)
+		}
+	}
+	if _, ok := got["fin-secret-value"]; ok {
+		t.Errorf("TAX's named dictionary holds FIN's secret")
+	}
+	everyone, err := RedactionNamedFor(ctx, pool, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(everyone) < 6 {
+		t.Errorf("nil agencies is every agency's: got %d values", len(everyone))
+	}
+
 	all, _, err := RedactionReport(ctx, pool, cfg)
 	if err != nil {
 		t.Fatal(err)

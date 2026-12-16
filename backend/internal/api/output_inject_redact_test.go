@@ -98,7 +98,7 @@ func TestRunDetailMasksInjectedOutputValue(t *testing.T) {
 	}
 
 	out := fetchRunOutputs(t, client, ts, trace)
-	if out["LEAK"] != "[REDACTED]" {
+	if out["LEAK"] != "[REDACTED:DB_PASS]" {
 		t.Errorf("injected secret value not masked in run detail: LEAK=%q", out["LEAK"])
 	}
 	if out["CLEAN"] != "pg-prod-01" {

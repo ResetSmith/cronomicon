@@ -561,7 +561,7 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 		} else {
 			reason = refusal.Reason
 		}
-		if sink, err := s.openLog(runCtx, r, nil); err == nil {
+		if sink, err := s.openLog(runCtx, r, nil, nil); err == nil {
 			sink.line("", "cronomicon: "+reason)
 			sink.close()
 		}
@@ -580,11 +580,13 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 		resolved, rerr = s.resolveReferences(runCtx, r)
 	}
 	var extraRedact []string
+	var extraNames []secrets.NamedValue
 	if resolved != nil {
 		extraRedact = resolved.Redact
+		extraNames = resolved.RedactNames
 	}
 
-	sink, err := s.openLog(runCtx, r, extraRedact)
+	sink, err := s.openLog(runCtx, r, extraRedact, extraNames)
 	if err != nil {
 		// Fail-closed: openLog returns an error when it holds injected secret values
 		// but cannot build the redactor — running would risk those values surfacing
@@ -1362,7 +1364,7 @@ type logSink struct {
 	outputs  map[string]string // A12 captured inter-job outputs (raw values, for downstream injection)
 }
 
-func (s *Service) openLog(ctx context.Context, r claimedRun, extraRedact []string) (*logSink, error) {
+func (s *Service) openLog(ctx context.Context, r claimedRun, extraRedact []string, extraNames []secrets.NamedValue) (*logSink, error) {
 	// LU-12: the trace ID comes from the runs row, but it reaches a filename here
 	// with no shape check anywhere upstream. runner.LogPath validates both the
 	// trace id and the entity code before joining them.
@@ -1398,6 +1400,8 @@ func (s *Service) openLog(ctx context.Context, r claimedRun, extraRedact []strin
 		}
 		red = nil
 	}
+	// 2.6.3: what the run was handed is masked under its name.
+	red = red.WithNames(extraNames)
 	return &logSink{f: f, redactor: red, outputs: map[string]string{}}, nil
 }
 

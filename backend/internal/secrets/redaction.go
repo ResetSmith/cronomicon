@@ -137,6 +137,43 @@ func RedactionReport(ctx context.Context, database *sql.DB, cfg *config.Config) 
 	return redactionReport(ctx, database, cfg, nil)
 }
 
+// NamedValue is one value to mask and what it is called (2.6.3): a stored
+// secret's key (Kind "secret") or an SSH key's label (Kind "key"), with the id
+// of the agency that owns the row. Kind and Name are empty for a value with no
+// name a log should show: an encrypted settings column (a repository's token,
+// the mail relay's password).
+type NamedValue struct {
+	Value string
+	Kind  string
+	Name  string
+	Owner string
+}
+
+// Kinds of a NamedValue.
+const (
+	NamedSecret = "secret"
+	NamedKey    = "key"
+)
+
+// RedactionNamedFor is RedactionValuesFor with each stored secret's and SSH
+// key's name (2.6.3), for a run's own log: a masked value says which secret it
+// is. nil agencyIDs is every agency's, as RedactionValues is.
+//
+// IMPORTANT: never log or persist the returned values (S7).
+func RedactionNamedFor(ctx context.Context, database *sql.DB, cfg *config.Config, agencyIDs []string) ([]NamedValue, error) {
+	var owners map[string]bool
+	if agencyIDs != nil {
+		owners = map[string]bool{"global": true}
+		for _, a := range agencyIDs {
+			if a != "" {
+				owners[a] = true
+			}
+		}
+	}
+	named, _, err := redactionNamed(ctx, database, cfg, owners)
+	return named, err
+}
+
 // RedactionValuesFor is the dictionary for ONE run of the given agencies (ids)
 // (2.5.1 SG2.8, SG-18): the stored secrets and SSH keys those agencies and
 // Global own, the installation's encrypted settings, and of the per-agency
@@ -176,6 +213,19 @@ func settingsRowOwner(ctx context.Context, database *sql.DB, sc SettingsColumn, 
 // redactionReport is RedactionReport, limited to the rows owners own when
 // owners is not nil.
 func redactionReport(ctx context.Context, database *sql.DB, cfg *config.Config, owners map[string]bool) (values []string, undecryptable int, err error) {
+	named, undecryptable, err := redactionNamed(ctx, database, cfg, owners)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, n := range named {
+		values = append(values, n.Value)
+	}
+	return values, undecryptable, nil
+}
+
+// redactionNamed is the one reader behind every redaction dictionary: each
+// value with the name of its row, where the row has one a log may show.
+func redactionNamed(ctx context.Context, database *sql.DB, cfg *config.Config, owners map[string]bool) (values []NamedValue, undecryptable int, err error) {
 	kekCache := map[int][]byte{}
 	kekFor := func(ver int) []byte {
 		if k, ok := kekCache[ver]; ok {
@@ -194,8 +244,12 @@ func redactionReport(ctx context.Context, database *sql.DB, cfg *config.Config, 
 	// directly as a credential has NO backing secret row, so without the second
 	// table that private key would never enter the dictionary.
 	for _, table := range []string{"secrets", "ssh_credentials"} {
+		nameCol, kind := "key", NamedSecret
+		if table == "ssh_credentials" {
+			nameCol, kind = "label", NamedKey
+		}
 		rows, qerr := database.QueryContext(ctx,
-			`SELECT id, ciphertext, nonce, wrapped_dek, COALESCE(kek_version, 1), COALESCE(NULLIF(owner_agency, ''), 'global'), seal_format FROM `+table+
+			`SELECT id, ciphertext, nonce, wrapped_dek, COALESCE(kek_version, 1), COALESCE(NULLIF(owner_agency, ''), 'global'), seal_format, COALESCE(`+nameCol+`, '') FROM `+table+
 				` WHERE source='stored' AND ciphertext IS NOT NULL`)
 		if qerr != nil {
 			if table == "secrets" {
@@ -206,8 +260,8 @@ func redactionReport(ctx context.Context, database *sql.DB, cfg *config.Config, 
 		for rows.Next() {
 			var ciphertext, nonce, wrappedDEK []byte
 			var kekVer, format int
-			var id, owner string
-			if serr := rows.Scan(&id, &ciphertext, &nonce, &wrappedDEK, &kekVer, &owner, &format); serr != nil {
+			var id, owner, name string
+			if serr := rows.Scan(&id, &ciphertext, &nonce, &wrappedDEK, &kekVer, &owner, &format, &name); serr != nil {
 				undecryptable++
 				continue
 			}
@@ -232,7 +286,7 @@ func redactionReport(ctx context.Context, database *sql.DB, cfg *config.Config, 
 				continue
 			}
 			if len(plain) > 0 {
-				values = append(values, string(plain))
+				values = append(values, NamedValue{Value: string(plain), Kind: kind, Name: name, Owner: owner})
 			}
 		}
 		rerr := rows.Err()
@@ -262,7 +316,11 @@ func redactionReport(ctx context.Context, database *sql.DB, cfg *config.Config, 
 				undecryptable++
 				continue
 			}
-			values = append(values, settingsValues(sc, plain)...)
+			// Unnamed on purpose: a settings token is no secret of the Env Vars
+			// page, and its label is a dotted path with a row id in it.
+			for _, v := range settingsValues(sc, plain) {
+				values = append(values, NamedValue{Value: v})
+			}
 		}
 	}
 	return values, undecryptable, nil

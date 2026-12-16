@@ -151,7 +151,7 @@ func TestIngestMasksDeliveredKeyMaterial(t *testing.T) {
 	if strings.Contains(string(data), keyMaterial) {
 		t.Errorf("delivered key material leaked into persisted log:\n%s", data)
 	}
-	if !strings.Contains(string(data), "[REDACTED]") {
+	if !strings.Contains(string(data), "cat key: [REDACTED:key deploy_key]") {
 		t.Errorf("expected redaction marker in persisted log:\n%s", data)
 	}
 }

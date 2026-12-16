@@ -5863,7 +5863,16 @@ cronomicon validate .                # any checkout, without the -agency checks
                         override values</strong>. (Until 2.5.1 it held every agency's secrets, which let a run test a
                     guess at another agency's secret by printing it and seeing whether it was masked.) Thus a secret pasted into a run override in error is also masked.
                     Matches become <code>[REDACTED]</code>, longest value first, so a shorter value cannot show part of
-                    a longer one. A <strong>multi-line</strong> secret, such as a PEM key, is split, and each line goes
+                    a longer one. Since 2.6.3 a match that is a stored secret or SSH key is masked <strong>under its
+                        name</strong>: <code>[REDACTED:DB_PASSWORD]</code>, or <code>[REDACTED:key deploy]</code> for
+                    a key. This holds for every secret in the dictionary, also one that the run was not given and one
+                    that Administration owns. Thus a person who can read a run can see the <em>name</em> of an
+                    Administration secret when its value is in that run's output; the value is never shown. One
+                    value that several secrets hold shows each name (three at most, then a count), with the owner
+                    agency where the owners are different. A value with no name (a sealed setting, a multi-line
+                    variable, a line that more than one key has) stays <code>[REDACTED]</code>. Another agency's
+                    secret is not in the dictionary: it is not masked and not named. The audit stream and logs
+                    written before 2.6.3 keep the plain form. A <strong>multi-line</strong> secret, such as a PEM key, is split, and each line goes
                     into the dictionary. Redaction runs on each single log line, and a multi-line blob would never
                     match.</p>
                 <p>Through the <strong>reference-injection</strong> subsystem, the redactor also gets, for each run, the
@@ -12837,8 +12846,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dt>Redacted log / [REDACTED]</dt>
                     <dd>Run output in which scope env values, decrypted stored-secret values, and stored <a
                             href="user-manual.html#envvars">SSH-credential</a> key material are masked as
-                        <code>[REDACTED]</code> at server-side ingest (multi-line PEM keys are masked line by line). No
-                        UI control reveals the raw log. Values under 5 characters, common literals, Vault values, and
+                        <code>[REDACTED]</code> at server-side ingest (multi-line PEM keys are masked line by line).
+                        Since 2.6.3 a stored secret or key is masked under its name,
+                        <code>[REDACTED:DB_PASSWORD]</code> (&sect;6.2). No UI control reveals the raw log. Values under 5 characters, common literals, Vault values, and
                         schedule env are <em>not</em> masked.</dd>
                     <dt>Registration token (crn_reg_*)</dt>
                     <dd>A single-use bearer token (24h expiry), minted per install from the Runners view, <strong>for

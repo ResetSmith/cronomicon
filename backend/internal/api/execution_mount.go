@@ -5155,9 +5155,10 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 	scope := rr.scope.String
 
 	var injected []string
+	var injectedNames []secrets.NamedValue
 	injectOK := true
 	if c.detail {
-		injected, injectOK = c.injectedRedactionValues(rr)
+		injected, injectedNames, injectOK = c.injectedRedactionValues(rr)
 	}
 
 	// With injected values, build a one-off redactor seeded with both the per-scope
@@ -5167,7 +5168,8 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 	var red *runner.Redactor
 	if len(injected) > 0 {
 		if r, err := newRunRedactor(c.ctx, c.s.db, c.s.cfg, scope, runAgencyIDs(rr.ownerAgency.String), injected...); err == nil {
-			red = r
+			// 2.6.3: under its name, as the run's log shows it.
+			red = r.WithNames(injectedNames)
 		}
 	} else {
 		red = c.redactor(scope, rr.ownerAgency.String)
@@ -5196,10 +5198,10 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 // false only when resolution genuinely failed for a run that declared secrets, so
 // the caller can fail closed. A run with injection off or no secret bindings
 // returns (nil, true).
-func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, bool) {
+func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, []secrets.NamedValue, bool) {
 	res := c.injectedResolver()
 	if res == nil {
-		return nil, true // injection disabled — nothing to add
+		return nil, nil, true // injection disabled — nothing to add
 	}
 	jobSrc := rr.jobSource.String
 	if jobSrc == "" {
@@ -5207,7 +5209,7 @@ func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, bool) {
 	}
 	bindings, err := collectRunBindings(c.ctx, c.s.db, rr.jobName, jobSrc, rr.jobUID.String, rr.scriptRef.String, rr.scriptUID.String, rr.overrideJSON.String)
 	if err != nil {
-		return nil, false // kinds unknown → fail closed
+		return nil, nil, false // kinds unknown → fail closed
 	}
 	var injectable []runref.Binding
 	for _, b := range bindings {
@@ -5217,17 +5219,17 @@ func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, bool) {
 		injectable = append(injectable, b)
 	}
 	if len(injectable) == 0 {
-		return nil, true
+		return nil, nil, true
 	}
 	runAgencies, aerr := runref.RunAgencies(c.ctx, c.s.db, rr.id)
 	if aerr != nil {
-		return nil, false // snapshot unreadable → fail closed, like the binding read above
+		return nil, nil, false // snapshot unreadable → fail closed, like the binding read above
 	}
 	resolved, err := res.Resolve(c.ctx, nil, rr.scope.String, runAgencies, injectable)
 	if err != nil {
-		return nil, false // e.g. Vault outage → fail closed
+		return nil, nil, false // e.g. Vault outage → fail closed
 	}
-	return resolved.Redact, true
+	return resolved.Redact, resolved.RedactNames, true
 }
 
 // injectedResolver lazily builds the Vault-wired resolver used for H2 output

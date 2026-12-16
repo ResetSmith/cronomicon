@@ -7582,7 +7582,12 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             By</strong> if present.
                     </li>
                     <li>Read the <strong>“Log Output (redacted)”</strong> pane — secret/env values are masked as
-                        <code>[REDACTED]</code> but error text is intact. <em>“No log output recorded”</em> means the
+                        <code>[REDACTED]</code> but error text is intact. A value that is one of your agency's (or
+                        Administration's) stored secrets or SSH keys is masked under its name, for example
+                        <code>[REDACTED:DB_PASSWORD]</code> or <code>[REDACTED:key deploy]</code>, so you can see
+                        which secret the script printed or passed on. This is also true for a secret that the job
+                        was not given: a password written in a script shows the name of the stored secret that
+                        holds the same value. <em>“No log output recorded”</em> means the
                         process produced no captured output. A host line reading <code>host_key_unverified</code>
                         (or, on an Ansible run, <em>unreachable … Host key verification failed</em>)
                         means the runner has no approved host key for that host:
@@ -10694,8 +10699,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <dt>Redacted log / [REDACTED]</dt>
                     <dd>Run output with scope env values, decrypted stored-secret values, and stored <a
                             href="#envvars">SSH-credential</a> key material masked as <code>[REDACTED]</code> at
-                        server-side ingest (multi-line PEM keys are masked line by line). No UI toggle reveals the raw
-                        log. Values under 5 chars, common literals, Vault values and schedule env are <em>not</em>
+                        server-side ingest (multi-line PEM keys are masked line by line). A stored secret or key is
+                        masked under its name, <code>[REDACTED:DB_PASSWORD]</code>; a value with no name stays
+                        <code>[REDACTED]</code>. No UI toggle reveals the raw log. Values under 5 chars, common literals, Vault values and schedule env are <em>not</em>
                         masked.</dd>
                     <dt>Reference binding (run injection)</dt>
                     <dd>A declaration on a Job or Script naming the Secrets, Variables and SSH keys it consumes, by

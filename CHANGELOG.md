@@ -13,6 +13,65 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.6.3] - Unreleased
+
+A run's log says which secret it masked, and the Run dialog says what a job
+with its own target will run against. No change to the database or the runner
+protocol.
+
+### Upgrading
+
+From 2.6.2 this is a change of image: no migration (schema v1990), no
+`preflight` section, protocol **15**. **A run's log now shows the name of
+each secret it masks.** That includes the administration agency's secrets:
+a person who can read an agency's run can see the name, never the value, of
+an administration-agency secret whose value appears in that run's output.
+Anything that searches a run's log for the exact text `[REDACTED]` should
+search for `[REDACTED` instead.
+
+### Changed
+
+- **A masked value is named.** Where a run's log said `[REDACTED]` for a
+  stored secret or SSH key, it says which one: `[REDACTED:DB_PASSWORD]`, or
+  `[REDACTED:key deploy]` for a key. This is for finding a fault: which
+  variable a script printed, a password written into a script that is also a
+  stored secret, the wrong secret reaching a command.
+  - *Which values.* Every stored secret and key in the run's dictionary: the
+    run's own agency's and the administration agency's, whether or not the
+    run was given them, and whatever their scope. A secret read from an
+    external store is named when the run was given it. Another agency's
+    secrets are not in a run's dictionary (2.5.1), so they are neither masked
+    nor named.
+  - *One value under several names* shows each, three at most and then
+    `+N more`, with the owner agency beside a name where the owners differ:
+    `[REDACTED:API_TOKEN (Administration), API_TOKEN (Finance)]`.
+  - *What stays `[REDACTED]`.* A value with no name: a sealed setting (a
+    repository's token, the mail relay's password), a multi-line variable,
+    and a line that more than one stored key has (the `BEGIN` line of every
+    key would otherwise print every label).
+  - *Where.* A run's log on an agent and on the local runner, and the
+    outputs and step context a run's detail shows. Logs written before the
+    upgrade are not rewritten. The audit stream keeps the plain form: it has
+    no run whose readers a name could be judged against.
+  - A name inside a mask has no brackets or control characters and is cut at
+    80 characters.
+- **Masking is one pass over the line** (`redactdict.Dictionary.Redact`): every
+  match is found in the original text, then the line is written once. A
+  value that is part of another secret's name is no longer masked inside the
+  mask, and two values that partly overlap are masked as one stretch, where
+  the second one's tail used to stay in clear.
+
+### Fixed
+
+- **The Run dialog states a job's own target.** A job that names a target
+  runs against it whenever the run picks no hosts or groups, and for Ansible
+  it is passed as `--limit`. The dialog read only its own pickers, so its
+  Targets line, the text under Hosts, the recap and the confirmation said
+  "all N hosts" and "the whole inventory" about such a run. They now name
+  the target, say that a subset or a raw `--limit` replaces it for this run,
+  and say the run is refused when the scope lists hosts and none has that
+  name.
+
 ## [2.6.2] - 2026-12-16
 
 The screens, tidied. SSH Targets finds a host among many; an expanded row

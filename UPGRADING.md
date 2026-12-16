@@ -36,6 +36,10 @@ After an upgrade, a global administrator should read the **Notices** page, which
 
 ## Notes by release
 
+### To 2.6.3 from 2.6.2
+
+A change of image: no migration, no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. One thing changes what people see. **A run's log names the secret behind a masked value**: `[REDACTED:DB_PASSWORD]`, or `[REDACTED:key deploy]` for an SSH key, where it said `[REDACTED]`. Every stored secret and key that a run's log is masked against is named, also one the run was not given and one the administration agency owns, so a person who can read a run can now see the *name* (never the value) of an administration-agency secret whose value appears in that run's output. If the names of the administration agency's secrets are themselves sensitive, rename them before you upgrade. A value with no name stays `[REDACTED]`, logs written before the upgrade are not rewritten, and the audit stream is unchanged. A tool that looks for the exact text `[REDACTED]` in a run's log should look for `[REDACTED` instead.
+
 ### To 2.6.2 from 2.6.1
 
 A change of image. 2.6.2 changes screens only: no migration, no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. Two things people will notice: **Edit** and **Delete** for a variable, a secret, an SSH key, a scope, an agency and a schedule moved from the row to a strip at the top of the item's expanded row (open the row to edit or delete), and working in the administration agency the sidebar leaves out the pages that could only say it runs nothing. See the administrator manual, [From 2.6.1 to 2.6.2](https://cronomicon.io/docs/administrator-manual.html#upgrade-2-6-2). From 2.5.8 or earlier, the 2.6.1 note below applies to 2.6.2 as well: read it first.
