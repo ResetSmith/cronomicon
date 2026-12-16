@@ -8510,6 +8510,18 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
 
                 <h4 id="ssh-targets">SSH Targets: owners, host keys and Test connection</h4>
                 <ul>
+                    <li><strong>Finding a record.</strong> The Host Registry opens <strong>By scope</strong>: a
+                        section for each scope its records were imported for, by name, with the number of hosts,
+                        how many failed their last test, and <em>Open scope</em>, which opens that scope on the
+                        Scopes page. Records written by hand are last, under <em>Written by hand</em>; a record
+                        whose scope you cannot see is under <em>Other scopes</em>. Past 25 records shown, the
+                        sections open collapsed (<em>Expand all</em> opens them). <strong>List</strong> shows the
+                        records as one table; your browser remembers which view you chose. The status tiles above
+                        are filters: click <em>Errors</em> to see only the records that failed, and click it again,
+                        or <em>Total</em>, to see every status. Their counts follow the other filters:
+                        <strong>OS</strong>, <strong>Key</strong> (a key the records name, or <em>No key</em>) and
+                        <strong>Origin</strong> (imported for a scope, or written by hand). The search matches the
+                        hostname, address, user, key and scope name. Filters reset when you leave the page.</li>
                     <li><strong>Every host record has an Owner</strong> — one agency, chosen when the
                         record is added and fixed afterwards (the <strong>Owner</strong> column). An agency
                         administrator adds and changes records for their own agency, and a record that is not yours
