@@ -3188,6 +3188,25 @@
                 </ul>
                 <p><strong>If you want a job to fan out on its full scope</strong>, leave its target host empty: the
                     fan-out is then intentional. A pin only ever decreases the blast radius.</p>
+                <p id="target-groups"><strong>A job can name inventory groups in place of one host (2.6.3).</strong>
+                    <code>targetGroups</code> in the Composer, <code>spec.target_groups</code> in a Git job: a list
+                    of plain group names of the job's scope, at most 32, and never together with a target host.
+                    The job's row holds the names (<code>jobs.target_groups</code>). The one run writer copies them
+                    to each run (<code>runs.target_groups</code>) from the job's row, so no producer can omit them:
+                    a manual run, a cron fire, a token, a reaction, a file arrival, a deferred run and a workflow
+                    step are all limited. A run that names its own targeting (a target host, a host subset,
+                    groups or a raw <code>--limit</code>) does not take the job's groups. One rule reads the groups
+                    for the local runner's host set, for an agent's target set and for the
+                    <code>--limit</code>, so the three agree. Group membership is read when the run starts.</p>
+                <p><strong>A run does not widen when a group is gone.</strong> If the scope's inventory no longer
+                    holds a group that the job names, a manual or token run is refused with <code>422
+                        group_membership</code>, each other run fails for that group with the reason in its log,
+                    and the notice <code>target_group_outside_scope</code> lists the job. A group name that
+                    cannot go into a limit pattern is refused by the Composer and by <code>cronomicon
+                        validate</code>; sync stores it as written with a warning, and the run is refused (409
+                    <code>invalid_target_group</code>). A stored value that cannot be read is treated as a group
+                    that does not exist, not as no groups. A scope that lists no groups has no membership to
+                    check: the names go to the runner's own inventory as its limit.</p>
                 <p><strong>A pin that cannot go into a limit pattern fails with a clear message. It does not widen
                         the run.</strong> Ansible limit patterns have metacharacters, and the limit builder refuses
                     each name that has one. The trigger boundary rejects those first for per-run overrides, but a
@@ -5853,7 +5872,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                     collision inside
                     your own visibility renders the name agency-qualified (<code>deploy &middot; FIN</code>).</p>
 
-                <h3>6.2 Log redaction &amp; its gaps</h3>
+                <h3 id="redaction">6.2 Log redaction &amp; its gaps</h3>
                 <p>The server redacts run output <strong>at ingest, server-side</strong>, before it touches the disk.
                     This is identical for every runner. The dictionary contains: each <strong>env-var value in the
                         run's scope, plus the global <code>*</code>/&ldquo;All&rdquo; scope</strong>; the
@@ -9548,7 +9567,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                             </tr>
                             <tr>
                                 <td>Upgrade</td>
-                                <td><strong>From 2.6.1, <a href="#upgrade-2-6-2">2.6.2</a> is a change of
+                                <td><strong>From 2.6.2, <a href="#upgrade-2-6-3">2.6.3</a> is a change of image
+                                        with one migration that applies at the first start.</strong>
+                                    <strong>From 2.6.1, <a href="#upgrade-2-6-2">2.6.2</a> is a change of
                                         image.</strong> <strong>From 2.6.0, follow <a href="#upgrade-2-6-1">From 2.6.0 to 2.6.1</a>: run
                                         <code>cronomicon preflight</code> and read its 2.6.1 section (the refused files
                                         that start to sync, and the github.com repositories whose webhook moves), then
@@ -9634,6 +9655,20 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         </tbody>
                     </table>
                 </div>
+
+                <h4 id="upgrade-2-6-3">From 2.6.2 to 2.6.3</h4>
+                <p>2.6.3 adds one migration, <code>2000_target_groups</code> (schema v2000): a column on
+                    <code>jobs</code> and one on <code>runs</code> for a job's target groups
+                    (<a href="#target-groups">&sect;4.3</a>). It applies at the first start and changes no
+                    existing job or run. Its down migration drops the two columns: after a return to 2.6.2 a job
+                    that named groups runs on its full scope, so give such a job a target host, or pause it,
+                    first. <code>cronomicon preflight</code> has no section for 2.6.3, and the runner protocol stays
+                    <strong>15</strong>. One more change is visible: a run's log names the secret behind a masked
+                    value, <code>[REDACTED:DB_PASSWORD]</code> (<a href="#redaction">&sect;6.2</a>). This includes
+                    secrets that Administration owns, so a person who can read an agency's run can see the name
+                    (not the value) of an Administration secret when its value is in that run's output. A tool
+                    that looks for the exact text <code>[REDACTED]</code> in a run's log must look for
+                    <code>[REDACTED</code>.</p>
 
                 <h4 id="upgrade-2-6-2">From 2.6.1 to 2.6.2</h4>
                 <p>2.6.2 changes screens only: SSH Targets gains a view by scope and filters, a scope's and a
@@ -11047,6 +11082,15 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                     that host.</td>
                                 <td>Add the host to the scope, or change the job to name one of the scope's
                                     hosts.</td>
+                            </tr>
+                            <tr>
+                                <td><em>A job's target group is not in its scope's inventory</em>
+                                    (<code>target_group_outside_scope</code>)</td>
+                                <td>A job names a target group (<code>target_groups</code>, 2.6.3) that the
+                                    inventory of its scope does not hold. The job cannot be started manually or by
+                                    a token, and its other runs fail for that group. No run widens to the scope.</td>
+                                <td>Put the group back in the inventory, or change the job to name groups that
+                                    the scope has.</td>
                             </tr>
                             <tr>
                                 <td><em>Jobs in Git still declare an executor, which is ignored</em>

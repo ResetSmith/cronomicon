@@ -3372,6 +3372,28 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 					"job", j.Metadata.Name, "source_path", j.SourcePath, "scope", j.Spec.Scope, "target_host", th)
 			}
 		}
+		// 2.6.3: target groups. Stored AS WRITTEN whatever is wrong with them,
+		// and warned about: a name that cannot be a --limit, or groups beside a
+		// host, is refused where the run starts (the manifest's 409,
+		// execspec.ResolveRun) or goes to the host alone, and neither is wider
+		// than the file meant. Storing "no groups" instead would run the job
+		// against its whole scope. A group the scope does not hold is the
+		// notice target_group_outside_scope; this line is for the sync log.
+		for _, problem := range TargetGroupProblems(j.Spec.TargetHost, j.Spec.TargetGroups) {
+			s.logWarn("git sync: job target_groups: "+problem, "job", j.Metadata.Name, "source_path", j.SourcePath)
+		}
+		if groups := NormalizeTargetGroups(j.Spec.TargetGroups); len(groups) > 0 && strings.TrimSpace(j.Spec.Scope) != "" {
+			for _, g := range groups {
+				var member bool
+				if err := tx.QueryRowContext(ctx, `
+					SELECT EXISTS (SELECT 1 FROM scope_groups sg WHERE sg.scope_id = sc.id AND sg.name = ?)
+					    OR NOT EXISTS (SELECT 1 FROM scope_groups sg WHERE sg.scope_id = sc.id)
+					  FROM scopes sc WHERE sc.name = ? AND sc.owner_agency = ?`, g, j.Spec.Scope, s.agency()).Scan(&member); err == nil && !member {
+					s.logWarn("git sync: job target group is not a group of its scope's inventory; its runs will fail until the group is in the inventory or the job names one of the scope's groups",
+						"job", j.Metadata.Name, "source_path", j.SourcePath, "scope", j.Spec.Scope, "target_group", g)
+				}
+			}
+		}
 		// CA-8 — advisory warnings for the declarative "connect as" identity;
 		// like TG-4, a sync must never wedge a repo over one field, and both
 		// conditions fail loudly at the run boundary anyway (422 at trigger /
@@ -3526,8 +3548,8 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			                 ssh_user, ssh_credential, become_password_secret,
 			                 warn_after_seconds, must_finish_by, watch_json, uid, script_uid, repo_id,
 			                 forbid_calendars, allow_calendars, vault_passwords_json,
-			                 env_json, backoff_seconds, continue_on_error)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			                 env_json, backoff_seconds, continue_on_error, target_groups)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(repo_id, name) WHERE source = 'git' DO UPDATE SET
 				run_type=excluded.run_type,
 				description=excluded.description,
@@ -3565,7 +3587,8 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 				vault_passwords_json=excluded.vault_passwords_json,
 				env_json=excluded.env_json,
 				backoff_seconds=excluded.backoff_seconds,
-				continue_on_error=excluded.continue_on_error`,
+				continue_on_error=excluded.continue_on_error,
+				target_groups=excluded.target_groups`,
 			name, runType, j.Spec.Description, j.Spec.Scope, j.Spec.TargetHost,
 			nullStr(legacyMirror), enabled,
 			j.Spec.TimeoutSeconds, j.Spec.Retries, requestable,
@@ -3594,7 +3617,9 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			MarshalVaultPasswords(vaultPasswords),
 			// DS-8: read at every fire and by every workflow step, whatever
 			// the job's source (scheduler.go, workflow/engine.go).
-			MarshalJobEnv(jobEnv), jobBackoff, jobContinue)
+			MarshalJobEnv(jobEnv), jobBackoff, jobContinue,
+			// 2.6.3: the groups its runs are limited to, as the file names them.
+			MarshalTargetGroups(j.Spec.TargetGroups))
 		if err != nil {
 			return fmt.Errorf("upsert job %q: %w", name, err)
 		}

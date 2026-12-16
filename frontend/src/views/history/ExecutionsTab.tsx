@@ -43,6 +43,8 @@ import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords"
 import { fmtInAppZone } from "../../utils/datetime";
 
 interface Run {
+  /** 2.6.3 — the job's own target groups this run was limited to; absent on a run with none. */
+  targetGroups?: string[];
   traceId: string;
   jobId?: number;
   // R2-1 — the job's permanent identity, frozen at enqueue; NULL on rows the
@@ -1058,6 +1060,16 @@ export function RunDetail({ traceId }: { traceId: string }) {
               </code>
             </div>
           )}
+        </div>
+      )}
+      {/* 2.6.3 — the job's own target groups this run was limited to. Apart
+          from the overrides below: nobody picked these for this run. */}
+      {d?.targetGroups && d.targetGroups.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 8 }}>
+            Target groups (the job's own)
+          </div>
+          <div style={{ fontSize: c.fontSm, color: c.text, fontFamily: c.mono }}>{d.targetGroups.join(", ")}</div>
         </div>
       )}
       {d?.overrides && ((d.overrides.env && Object.keys(d.overrides.env).length > 0) || (d.overrides.hosts && d.overrides.hosts.length > 0) || (d.overrides.groups && d.overrides.groups.length > 0) || d.overrides.ansibleLimit || d.overrides.sshUser || d.overrides.sshCredential || hasAnsibleOpts(d.overrides)) && (

@@ -83,7 +83,7 @@ func TestRunLimit(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := execspec.RunLimit(tc.overrideJSON, tc.targetHost); got != tc.want {
+			if got := execspec.RunLimit(tc.overrideJSON, tc.targetHost, ""); got != tc.want {
 				t.Errorf("RunLimit(%q,%q) = %q, want %q", tc.overrideJSON, tc.targetHost, got, tc.want)
 			}
 		})

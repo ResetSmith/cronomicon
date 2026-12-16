@@ -324,6 +324,13 @@ func TestG2ChecksFindAndResolveTheirConditions(t *testing.T) {
 	job("u-none", "unscoped", "", "db99")            // no scope: no membership to ask about
 	job("u-ghost", "ghost-scope", "no-such", "db99") // a scope the catalog does not hold: the same
 	job("u-all", "whole-scope", "fin-prod", "")
+	// 2.6.3: target groups. fin-prod's inventory holds the group web and not
+	// retired; a scope that lists no groups has no membership to be outside of.
+	mustExec(t, pool, `INSERT INTO scope_groups (scope_id, name) VALUES ('sc-fin', 'web')`)
+	mustExec(t, pool, `UPDATE jobs SET target_host = NULL, target_groups = '["web"]' WHERE uid = 'u-all'`)
+	mustExec(t, pool, `INSERT INTO jobs (uid, name, source, run_type, scope, target_groups, concurrency_policy, enabled, synced_at)
+	                   VALUES ('u-grp', 'group-gone', 'cronomicon', 'bash', 'fin-prod', '["web","retired"]', 'Allow', 1, 't'),
+	                          ('u-grp-none', 'group-unlisted', 'git', 'bash', 'legacy', '["anything"]', 'Allow', 1, 't')`)
 	mustExec(t, pool, `INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-fin', 'fin_key', 'stored', ?, 'ag-fin'), ('k-glob', 'shared_key', 'stored', ?, 'global')`, ts, ts)
 	mustExec(t, pool, `INSERT INTO ssh_credential_agencies VALUES ('k-fin', 'ag-fin')`)
 	// Finance's key, shared into Tax by membership: still Finance's (§0a, IN-6;
@@ -349,6 +356,14 @@ func TestG2ChecksFindAndResolveTheirConditions(t *testing.T) {
 	several := openOf(t, pool, notices.KindScopeSeveralAgencies)
 	if len(several) != 1 || several["sc-two"].AgencyID != "global" || !strings.Contains(several["sc-two"].Detail, "Finance, Tax") {
 		t.Errorf("scope_several_agencies = %v, want the legacy scope, under Global, naming both agencies", several)
+	}
+	groups := openOf(t, pool, notices.KindTargetGroupOutsideScope)
+	if len(groups) != 1 {
+		t.Fatalf("target_group_outside_scope = %v, want the one job whose group the inventory lacks", groups)
+	}
+	if n := groups["u-grp"]; n.AgencyID != "ag-fin" || !strings.Contains(n.Detail, "retired") || strings.Contains(n.Detail, "web,") ||
+		!strings.Contains(n.Detail, "fin-prod") || !strings.Contains(n.Detail, "edit the job") {
+		t.Errorf("the notice for the job with a missing group = %+v, want it under Finance, naming only the missing group and the scope", n)
 	}
 	targets := openOf(t, pool, notices.KindTargetHostOutsideScope)
 	if len(targets) != 2 {

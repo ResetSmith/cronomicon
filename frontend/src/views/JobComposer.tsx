@@ -279,6 +279,11 @@ export function JobComposer() {
   // field defaulted to "" and an unanswered form silently produced a global job.
   const [scope, setScope] = useState<string | null>(null);
   const [targetHost, setTargetHost] = useState("");
+  // 2.6.3 — inventory groups of the scope the job's runs are limited to, in
+  // place of one host. The server refuses both together, so picking one
+  // clears the other here.
+  const [targetGroups, setTargetGroups] = useState<string[]>([]);
+  const [targetGroupsText, setTargetGroupsText] = useState("");
   // CA Phase B — declarative "connect as" identity (username + credential LABEL).
   // The credential picker follows the reference-binding rule (CA-Q1): setting or
   // changing it needs ManageEnvVars server-side, so it renders disabled without.
@@ -381,6 +386,9 @@ export function JobComposer() {
       // ScopePicker renders it whether or not it's a known suggestion.
       setScope(j.scope ?? "");
       setTargetHost(j.host ?? "");
+      // The save is a full replace: what is not loaded here is cleared by it.
+      setTargetGroups(j.targetGroups ?? []);
+      setTargetGroupsText((j.targetGroups ?? []).join(", "));
       setSshUser(j.sshUser ?? "");
       setSshCredential(j.sshCredential ?? "");
       setBecomePasswordSecret(j.becomePasswordSecret ?? "");
@@ -507,6 +515,14 @@ export function JobComposer() {
   const jobAgency =
     scope === "" ? inAgency?.agency : (chosenScope?.agencies ?? []).length === 1 ? chosenScope!.agencies![0].id : undefined;
   const scopeHosts = chosenScope?.hosts ?? [];
+  const scopeGroups = (chosenScope?.groups ?? []).map((g) => ({ name: g.name ?? "", hostCount: g.hostCount ?? 0 })).filter((g) => g.name);
+  // A group the job names that this scope does not list (the scope was
+  // changed, or the inventory lost it): still shown, so it can be unticked.
+  const strayGroups = scopeGroups.length > 0 ? targetGroups.filter((g) => !scopeGroups.some((sg) => sg.name === g)) : [];
+  const toggleTargetGroup = (g: string) => {
+    setTargetHost("");
+    setTargetGroups((cur) => (cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g]));
+  };
 
   // JC-P4 — env context for the chosen scope. '*'/empty scope = a global (mirrors the
   // backend redactor's `scope = ? OR scope = '*'`). injectedKeys = the env actually
@@ -721,6 +737,7 @@ export function JobComposer() {
       // (the guard above), and the server 422s an absent field as a backstop.
       scope: (scope ?? "").trim(),
       targetHost: targetHost.trim(),
+      targetGroups: targetGroups.map((g) => g.trim()).filter(Boolean),
       // CA — always sent (even "") so the full-replace PUT clears a removed
       // identity rather than silently keeping it.
       sshUser: sshUser.trim(),
@@ -842,6 +859,8 @@ export function JobComposer() {
     // Not chosen yet, not "" (a job with no scope; CA7).
     setScope(null);
     setTargetHost("");
+    setTargetGroups([]);
+    setTargetGroupsText("");
     setSshUser("");
     setSshCredential("");
     setSshKeys([]);
@@ -992,8 +1011,18 @@ export function JobComposer() {
         </Field>
         <Field label="Target host (optional)" style={{ flex: 1 }}>
           {scopeHosts.length > 0 ? (
-            <Select style={input()} value={targetHost} onChange={(e) => setTargetHost(e.target.value)}>
-              <option value="">— all hosts in {scope} —</option>
+            <Select
+              style={input()}
+              value={targetHost}
+              onChange={(e) => {
+                setTargetHost(e.target.value);
+                if (e.target.value) {
+                  setTargetGroups([]);
+                  setTargetGroupsText("");
+                }
+              }}
+            >
+              <option value="">{targetGroups.length > 0 ? "— none: the groups below —" : `— all hosts in ${scope} —`}</option>
               {scopeHosts.map((h) => (
                 <option key={h} value={h}>
                   {h}
@@ -1004,10 +1033,76 @@ export function JobComposer() {
               )}
             </Select>
           ) : (
-            <Input style={input()} value={targetHost} onChange={(e) => setTargetHost(e.target.value)} placeholder="host-01" />
+            <Input
+              style={input()}
+              value={targetHost}
+              onChange={(e) => {
+                setTargetHost(e.target.value);
+                if (e.target.value.trim()) {
+                  setTargetGroups([]);
+                  setTargetGroupsText("");
+                }
+              }}
+              placeholder="host-01"
+            />
           )}
         </Field>
       </div>
+
+      {/* 2.6.3 — target groups: the scope's inventory groups, as the Run dialog
+          offers them for one run, saved on the job. Shown when the scope lists
+          groups, and for a job that already names some. A scope that lists no
+          groups (its hosts are in a runner's own inventory) takes the names
+          as typed, as it takes a host. */}
+      {(scopeGroups.length > 0 || targetGroups.length > 0 || (scope != null && scope !== "" && scopeHosts.length === 0)) && (
+        <Field label="Target groups (optional)">
+          {scopeGroups.length > 0 ? (
+            <div role="group" aria-label="Target groups" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {scopeGroups.map((g) => {
+                const on = targetGroups.includes(g.name);
+                return (
+                  <label
+                    key={g.name}
+                    style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, border: `1px solid ${on ? c.primary : c.border}`, background: on ? `${c.primary}18` : "transparent", borderRadius: c.radiusChip, padding: "4px 8px", cursor: "pointer" }}
+                  >
+                    <input type="checkbox" checked={on} onChange={() => toggleTargetGroup(g.name)} />
+                    {g.name} <span style={{ color: c.textSec }}>({g.hostCount})</span>
+                  </label>
+                );
+              })}
+              {strayGroups.map((g) => (
+                <label
+                  key={g}
+                  style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, border: `1px solid ${c.warning}`, borderRadius: c.radiusChip, padding: "4px 8px", cursor: "pointer", color: c.warning }}
+                >
+                  <input type="checkbox" checked onChange={() => toggleTargetGroup(g)} />
+                  {g} (not in {scope})
+                </label>
+              ))}
+            </div>
+          ) : (
+            <Input
+              style={input()}
+              aria-label="Target groups"
+              value={targetGroupsText}
+              onChange={(e) => {
+                // The text is its own state: rebuilt from the list, "a," would
+                // come back as "a, " and the comma could not be typed past.
+                setTargetGroupsText(e.target.value);
+                const next = e.target.value.split(",").map((g) => g.trim()).filter(Boolean);
+                setTargetGroups(next);
+                if (next.length > 0) setTargetHost("");
+              }}
+              placeholder="webservers, dbservers"
+            />
+          )}
+          <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
+            {targetGroups.length > 0
+              ? `Every run of this job is limited to ${targetGroups.length === 1 ? "this group" : "these groups"}: Ansible is given the name${targetGroups.length === 1 ? "" : "s"} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
+              : "Limit every run of this job to inventory groups of the scope, in place of one target host."}
+          </div>
+        </Field>
+      )}
 
       {/* CA Phase B — declarative "connect as" identity. RP-10: offered for
           ssh-family AND ansible jobs (ansible applies it as connection

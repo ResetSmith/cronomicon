@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/calendar"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 )
 
@@ -99,6 +100,7 @@ func jobComposeInputOf(ctx context.Context, q RenderQuerier, uid string) (map[st
 		vaultPasswordsJSON, envJSON                     string
 		enabled, requestable, continueOnError           int
 		timeoutSeconds, retries, backoff, warnAfter     int64
+		targetGroupsJSON                                string
 	)
 	err := q.QueryRowContext(ctx, `
 		SELECT name, COALESCE(script_ref, ''), COALESCE(description, ''), COALESCE(scope, ''), COALESCE(target_host, ''),
@@ -112,7 +114,7 @@ func jobComposeInputOf(ctx context.Context, q RenderQuerier, uid string) (map[st
 		       COALESCE(vault_passwords_json, ''), COALESCE(env_json, ''),
 		       enabled, COALESCE(requestable, 0), COALESCE(continue_on_error, 0),
 		       COALESCE(timeout_seconds, 0), COALESCE(retries, 0), COALESCE(backoff_seconds, 0),
-		       COALESCE(warn_after_seconds, 0)
+		       COALESCE(warn_after_seconds, 0), COALESCE(target_groups, '')
 		  FROM jobs WHERE uid = ?`, uid).Scan(
 		&name, &scriptRef, &description, &scope, &targetHost,
 		&command, &script, &scriptPath,
@@ -125,7 +127,7 @@ func jobComposeInputOf(ctx context.Context, q RenderQuerier, uid string) (map[st
 		&vaultPasswordsJSON, &envJSON,
 		&enabled, &requestable, &continueOnError,
 		&timeoutSeconds, &retries, &backoff,
-		&warnAfter)
+		&warnAfter, &targetGroupsJSON)
 	if err != nil {
 		return nil, "", err
 	}
@@ -152,6 +154,17 @@ func jobComposeInputOf(ctx context.Context, q RenderQuerier, uid string) (map[st
 		"promptEnforcement": NormalizePromptEnforcement(promptEnforcement),
 		"sshUser":           sshUser, "sshCredential": sshCred, "becomePasswordSecret": become,
 		"forbidCalendars": nonNil(calendar.ParseNames(forbidCals)), "allowCalendars": nonNil(calendar.ParseNames(allowCals)),
+	}
+	// 2.6.3: written only when the job names groups. Every other key is
+	// written with its zero value, but this one is new: written empty, it would
+	// change the digest of every definition a return mark was judged on before
+	// the upgrade (ReturnDigest), and each would read as changed since.
+	targetGroups, gerr := execspec.ParseTargetGroups(targetGroupsJSON)
+	if gerr != nil {
+		return nil, "", fmt.Errorf("the job %s's target groups: %w", name, gerr)
+	}
+	if len(targetGroups) > 0 {
+		in["targetGroups"] = targetGroups
 	}
 	if in["env"], err = renderEnv(envJSON); err != nil {
 		return nil, "", fmt.Errorf("the job %s's env: %w", name, err)

@@ -2447,7 +2447,8 @@
                                     options) that surface as fillable fields in the ad-hoc Run dialog — inherited from
                                     the referenced Script when it declares its own.
                                 </td>
-                                <td><code>script_ref</code>, <code>scope</code>/<code>target_host</code>,
+                                <td><code>script_ref</code>, <code>scope</code>/<code>target_host</code> or
+                                    <code>target_groups</code>,
                                     <code>scheduleRefs</code>, inline <code>schedules[]</code>, <code>env</code>
                                     (job-level), <code>prompts[]</code>, <code>timeout_seconds</code>,
                                     <code>retries</code>, <code>concurrency_policy</code>
@@ -5817,6 +5818,22 @@
                                 </td>
                             </tr>
                             <tr>
+                                <td><strong>Target groups (optional)</strong></td>
+                                <td>Since 2.6.3. The inventory groups of the chosen scope, each with its number of
+                                    hosts: tick one or more to limit <strong>every</strong> run of the job to those
+                                    groups. Ansible is given the group names as <code>--limit</code>; a shell job
+                                    runs on the hosts that are in the groups when the run starts, so a host added
+                                    to a group later is included. A job names one target host <em>or</em> groups:
+                                    when you tick a group, the target host is cleared, and when you choose a host,
+                                    the groups are cleared. On a scope that lists no groups (its hosts are in a
+                                    runner's own inventory), type the group names with commas between them. Hosts
+                                    or groups that you pick in the Run dialog replace the job's groups for that one
+                                    run. If the inventory later loses a group that the job names, the job's runs
+                                    are refused and a notice tells you: the runs do not widen to the full scope.
+                                    A job in Git says the same with <code>spec.target_groups</code>.
+                                </td>
+                            </tr>
+                            <tr>
                                 <td><strong>Runner environment passthrough (optional)</strong></td>
                                 <td>Under <strong>Advanced</strong>, and only for <strong>ansible</strong>
                                     jobs. Environment-variable <strong>names</strong> the runner agent reads from
@@ -8817,6 +8834,14 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                                     hosts.</td>
                             </tr>
                             <tr>
+                                <td>A job's target group is not in its scope's inventory</td>
+                                <td>A job names a target group that the inventory of its scope does not hold (the
+                                    group was removed from the file). The job cannot be started by hand or by a
+                                    token, and its other runs fail. They do not widen to the full scope.</td>
+                                <td>Put the group back in the inventory, or change the job to name groups that the
+                                    scope has.</td>
+                            </tr>
+                            <tr>
                                 <td>A host record names a key its owner cannot use</td>
                                 <td>The record's SSH key is not its owner agency's.</td>
                                 <td>Pick a key of the owner's (create one in that agency if it has none).</td>
@@ -10889,6 +10914,13 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         HashiCorp Vault, fetched live using the configured Vault auth method (AppRole or a token), and
                         cannot be revealed in Cronomicon.
                     </dd>
+                    <dt>Target groups (job)</dt>
+                    <dd>The inventory groups of its scope that a job limits each of its runs to
+                        (<code>targetGroups</code>, set in <a href="#compose">Compose</a>;
+                        <code>spec.target_groups</code> in Git), since 2.6.3. A job names one target host or groups,
+                        not both. The groups apply on every run path. Hosts, groups or a raw <code>--limit</code>
+                        picked for one run replace them for that run. A run does not widen to the full scope when a
+                        group is gone: it is refused.</dd>
                     <dt>Target host (job pin)</dt>
                     <dd>The optional single host a job definition pins itself to (<code>targetHost</code>, set in <a
                             href="#compose">Compose</a>). Left empty, the run fans out across every host in its scope.

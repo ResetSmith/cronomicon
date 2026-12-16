@@ -192,8 +192,12 @@ type jobComposeInput struct {
 	// its scope is looked for in (I2). Optional: absent, the one agency among
 	// those holding a scope of that name in which the actor may compose
 	// (composeOwnerFor). An edit keeps the job's owner.
-	OwnerAgency  string                 `json:"ownerAgency,omitempty"`
-	TargetHost   string                 `json:"targetHost"`
+	OwnerAgency string `json:"ownerAgency,omitempty"`
+	TargetHost  string `json:"targetHost"`
+	// TargetGroups (2.6.3): inventory groups of the scope the job's runs are
+	// limited to, in place of one target host. Full replace, as every field of
+	// this input: absent or empty clears them.
+	TargetGroups []string               `json:"targetGroups,omitempty"`
 	Env          map[string]string      `json:"env,omitempty"` // job-level env (JC10); merged beneath schedule + per-run override env at run time
 	ScheduleRefs []string               `json:"scheduleRefs"`
 	Schedules    []composeScheduleEntry `json:"schedules"` // inline schedules
@@ -644,6 +648,30 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		}
 	}
 
+	// 2.6.3: target groups. One host or groups, never both; plain names (for
+	// every run type: a shell run expands a group by its exact name, and a name
+	// with a pattern character is no group's); and each a group of the scope's
+	// inventory where the scope lists groups. A job is stored with nothing
+	// that would refuse its runs.
+	in.TargetGroups = gitlab.NormalizeTargetGroups(in.TargetGroups)
+	if problems := gitlab.TargetGroupProblems(in.TargetHost, in.TargetGroups); len(problems) > 0 {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", problems[0])
+		return
+	}
+	if len(in.TargetGroups) > 0 && in.Scope != nil && *in.Scope != "" {
+		missing, known, gerr := execspec.MissingGroups(r.Context(), s.db, owner, *in.Scope, in.TargetGroups)
+		if gerr != nil {
+			httpx.Fail500(w, s.log, "db_error", gerr)
+			return
+		}
+		if known && len(missing) > 0 {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "group_membership",
+				"target group "+strings.Join(missing, ", ")+" is not a group of scope "+*in.Scope+
+					"'s inventory; choose one of its groups, or add the group to the inventory")
+			return
+		}
+	}
+
 	// RP-14 — env_passthrough: NAMES only, POSIX env-name charset, and never an
 	// CRONOMICON_* name (those are Cronomicon's own injected references, not the
 	// runner's environment — the ValidateOperatorEnv rule, same rationale).
@@ -942,8 +970,8 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		                 created_by, created_at, last_modified_by, last_modified_at, env_json, prompts_json,
 		                 requires_json, prompt_enforcement, ssh_user, ssh_credential, env_passthrough,
 		                 become_password_secret, uid, script_uid, project_root, owner_agency,
-		                 forbid_calendars, allow_calendars, vault_passwords_json)
-		VALUES(?, 'cronomicon', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		                 forbid_calendars, allow_calendars, vault_passwords_json, target_groups)
+		VALUES(?, 'cronomicon', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(uid) DO UPDATE SET
 			owner_agency=excluded.owner_agency,
 			run_type=excluded.run_type, description=excluded.description, scope=excluded.scope,
@@ -964,7 +992,8 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 			become_password_secret=excluded.become_password_secret,
 			env_passthrough=excluded.env_passthrough,
 			forbid_calendars=excluded.forbid_calendars, allow_calendars=excluded.allow_calendars,
-			vault_passwords_json=excluded.vault_passwords_json`,
+			vault_passwords_json=excluded.vault_passwords_json,
+			target_groups=excluded.target_groups`,
 		in.Name, sc.runType, nullStrIf(in.Description), nullStrIf(in.scopeOf()), nullStrIf(in.TargetHost),
 		nullStrIf(legacyMirror), string(tagsJSON), enabled, in.TimeoutSeconds, in.Retries, in.BackoffSeconds, continueOnErr, requestable,
 		nullIfZeroInt(in.WarnAfterSeconds), nullStrIf(strings.TrimSpace(in.MustFinishBy)), watchspec.Marshal(watches),
@@ -980,7 +1009,7 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		// it can no longer be what an edit converges on.
 		uid, nullStrIf(sc.uid), nullStrIf(sc.projectRoot), owner,
 		nullStrIf(calendar.MarshalNames(in.ForbidCalendars)), nullStrIf(calendar.MarshalNames(in.AllowCalendars)),
-		gitlab.MarshalVaultPasswords(vaultPasswords))
+		gitlab.MarshalVaultPasswords(vaultPasswords), gitlab.MarshalTargetGroups(in.TargetGroups))
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return

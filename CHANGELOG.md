@@ -15,19 +15,60 @@ before 1.0.0 are kept in their original prose form.
 
 ## [2.6.3] - Unreleased
 
-A run's log says which secret it masked, and the Run dialog says what a job
-with its own target will run against. No change to the database or the runner
-protocol.
+A job can target inventory groups; a run's log says which secret it masked;
+and the Run dialog says what a job with its own target will run against. One
+migration; the runner protocol is unchanged.
 
 ### Upgrading
 
-From 2.6.2 this is a change of image: no migration (schema v1990), no
-`preflight` section, protocol **15**. **A run's log now shows the name of
+From 2.6.2 this is a change of image with one migration,
+`2000_target_groups` (schema **v2000**), which applies at the first start and
+changes no existing job or run; no `preflight` section, protocol **15**. Its
+down is lossy: back on 2.6.2 a job that named groups runs on its whole scope,
+so give such a job a target host, or pause it, first. **A run's log now shows
+the name of
 each secret it masks.** That includes the administration agency's secrets:
 a person who can read an agency's run can see the name, never the value, of
 an administration-agency secret whose value appears in that run's output.
 Anything that searches a run's log for the exact text `[REDACTED]` should
 search for `[REDACTED` instead.
+
+### Added
+
+- **A job targets inventory groups.** A job could name one host of its scope
+  or none (the whole scope); groups could only be picked in the Run dialog,
+  one run at a time. A job now names groups itself: **Target groups** in the
+  composer (the scope's groups, each with its host count), `targetGroups` on
+  the compose request, `spec.target_groups` in a Git job.
+  - *Every run is limited to them*, however it starts: Run, a schedule, a
+    token, a reaction, a file arrival, a deferred run, a workflow step. The
+    one run writer copies the names from the job's row to the run
+    (`runs.target_groups`), so no producer can leave them out.
+  - *What a run gets.* Ansible is given the names as `--limit`; a shell run
+    goes to the groups' member hosts. Membership is read when the run starts,
+    so a host added to a group later is included.
+  - *One host or groups.* A job names a target host or groups, never both
+    (422 `validation_failed`; `cronomicon validate` refuses the file). At most
+    32, each a plain group name.
+  - *For one run.* Hosts, groups or a raw `--limit` picked in the Run dialog
+    replace the job's groups for that run, and the dialog says so.
+  - *A run never widens.* If the inventory no longer holds a group the job
+    names, Run and a token are refused (422 `group_membership`), every other
+    run fails for that group with the reason in its log, and the notice
+    **A job's target group is not in its scope's inventory**
+    (`target_group_outside_scope`) lists the job. A name that cannot be a
+    `--limit` reaching a run some other way is refused there (409
+    `invalid_target_group`), and a stored value that cannot be read counts as
+    a group that does not exist, never as "no groups". A scope that lists no
+    groups (its hosts are in a runner's own inventory) has no membership to
+    check: the names go to that inventory as its limit.
+  - *Screens.* The Jobs list's **Host** column is **Target** and shows the
+    groups; the job's panel has **Target groups**; History shows a run's
+    under *Target groups (the job's own)*, apart from the overrides of the
+    run.
+  - *API.* `targetGroups` on a job (list rows and the detail, `[]` for none),
+    on the compose request, and on a run that was limited by them. Migration
+    `2000_target_groups`.
 
 ### Changed
 

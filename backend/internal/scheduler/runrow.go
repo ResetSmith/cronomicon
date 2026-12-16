@@ -8,6 +8,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
 // RunRow is the ONE shape a `runs` row is written from (RR-2,
@@ -126,6 +127,23 @@ func SetupRequires(becomeSecret string) string {
 	return ""
 }
 
+// takesJobGroups reports (1 or 0) whether the run targets its job's own groups
+// (2.6.3): it does unless it names targeting of its own, which replaces them
+// for the run. That is a target host (the job's, which a job names instead of
+// groups, or one given for this run), or a host subset, groups or a raw
+// --limit picked for this run. execspec.RunGroups asks the same of the row at
+// dispatch. A setup run has no job.
+func (r RunRow) takesJobGroups() int {
+	if r.NoDefinition || r.SetupAction != "" || r.TargetHost != "" {
+		return 0
+	}
+	if len(execspec.OverrideHosts(r.OverrideJSON)) > 0 || len(execspec.OverrideGroups(r.OverrideJSON)) > 0 ||
+		execspec.OverrideAnsibleLimit(r.OverrideJSON) != "" {
+		return 0
+	}
+	return 1
+}
+
 // freezeOverrideOrNone is the run's override record (2.5.9 FO-6): written at
 // insert only, and never on a terminal row (a skip or a refusal overrode
 // nothing).
@@ -208,7 +226,8 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			 entity_code, script_ref, content_hash,
 			 checkout_repo, checkout_sha, checkout_entry, requires_json,
 			 reaction_depth, reacted_to_run_id, priority, scheduled_for,
-			 job_uid, script_uid, setup_action, become_secret, freeze_override)
+			 job_uid, script_uid, setup_action, become_secret, freeze_override,
+			 target_groups)
 		VALUES (?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?, ?,
@@ -328,7 +347,15 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			-- name is a script in every repository that has one. NULL for a job
 			-- with no script, and for one whose script has gone.
 			(SELECT script_uid FROM jobs WHERE uid = ?),
-			NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))
+			NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
+			-- 2.6.3: the job's target groups, the run's own copy, taken HERE from
+			-- the job's row and not from a field each producer fills: a producer
+			-- that forgot it would run its job against the whole scope (the
+			-- workflow engine's hand-built column list once lost target_host that
+			-- way). Only for a run that names no targeting of its own
+			-- (takesJobGroups); NULL for a job with none, so such a run's row is
+			-- what it was.
+			CASE WHEN ? = 1 THEN (SELECT NULLIF(target_groups, '[]') FROM jobs WHERE uid = ?) END)
 	`,
 		traceID, r.kindOrDefault(), r.JobName, src, r.RunType, nullStr(r.Scope), nullStr(r.TargetHost),
 		r.statusOrDefault(), nullStr(r.QueuedReason), r.TriggeredBy, r.TriggerKind,
@@ -338,7 +365,8 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 		r.EntityCode, uid, uid, uid,
 		snap, uid, snap, uid, snap, uid, r.setupRequires(), snap, uid,
 		r.ReactionDepth, nullStr(r.ReactedToRunID), r.Priority, nullStr(r.ScheduledFor),
-		uid, uid, r.SetupAction, r.BecomeSecret, r.freezeOverrideOrNone())
+		uid, uid, r.SetupAction, r.BecomeSecret, r.freezeOverrideOrNone(),
+		r.takesJobGroups(), uid)
 	if err != nil {
 		return "", fmt.Errorf("insert run: %w", err)
 	}

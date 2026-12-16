@@ -868,6 +868,40 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
       expect(q.getByText(/names webservers as its target, and Prod lists no host of that name: the run is refused/)).toBeTruthy();
     });
 
+    // 2.6.3 — a job may name inventory groups in place of one host.
+    const grouped = (type: string, groups: string[]) =>
+      ({ id: 5, name: "site-playbook", type, scope: "Prod", targetGroups: groups, executor: "runner", prompts: [] }) as unknown as Job;
+
+    it("says an ansible run is limited to the job's groups", () => {
+      const { q } = renderFor(grouped("ansible", ["webservers"]));
+
+      expect(q.getByText(/Targets webservers only: the group this job names, passed as --limit/)).toBeTruthy();
+      expect(q.queryByText(/all 2 hosts/)).toBeNull();
+      expect(recap(q).some((t: string) => t.includes("webservers in Prod (the job's own target)"))).toBe(true);
+    });
+
+    it("says a shell run goes to the groups' hosts", () => {
+      const { q } = renderFor(grouped("bash", ["webservers"]));
+
+      expect(q.getByText(/Runs on the hosts of webservers only: the group this job names/)).toBeTruthy();
+    });
+
+    it("says the run is refused when the inventory has no such group", () => {
+      const { q } = renderFor(grouped("ansible", ["webservers", "retired"]));
+
+      expect(q.getByText(/targets the group retired, and Prod's inventory has no group of that name: the run is refused/)).toBeTruthy();
+    });
+
+    it("gives way to groups picked for this run", () => {
+      const { q, runBtn } = renderFor(grouped("ansible", ["webservers"]));
+
+      fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
+      fireEvent.click(q.getByRole("checkbox", { name: "web-2" }));
+      expect(q.queryByText(/Targets webservers only/)).toBeNull();
+      fireEvent.click(runBtn());
+      expect(q.getAllByText(/replaces the job's own target, webservers, for this run/).length).toBeGreaterThan(0);
+    });
+
     it("leaves a terraform run's wording alone", () => {
       const { q } = renderFor(pinned("terraform"));
 

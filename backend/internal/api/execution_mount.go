@@ -168,7 +168,11 @@ type jobRow struct {
 	RepoID string  `json:"repoId,omitempty"`
 	Type   string  `json:"type"`
 	Host   *string `json:"host"`
-	Scope  *string `json:"scope"`
+	// TargetGroups (2.6.3): the inventory groups of its scope the job's runs
+	// are limited to, in place of one host. Always an array ([] for none), on
+	// the list row too: the Run dialog opens from it.
+	TargetGroups []string `json:"targetGroups"`
+	Scope        *string  `json:"scope"`
 	// OwnerAgency is whose the job is (agencyid.JobSQL): the agency its scope is
 	// looked for in, and whose grant is asked of it (I2). Set by fetchJobDetail,
 	// and sent with the detail since 2.4.2 (present defect 68: the Run dialog's
@@ -377,7 +381,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		SELECT
 			j.rowid AS rowid, j.name AS name, j.source AS source, j.run_type AS run_type,
 			j.description AS description,
-			j.target_host AS target_host, j.scope AS scope,
+			j.target_host AS target_host, j.target_groups AS target_groups, j.scope AS scope,
 			j.schedule AS schedule, j.enabled AS enabled,
 			j.concurrency_policy AS concurrency_policy, j.tags AS tags,
 			j.synced_at AS synced_at, j.created_at AS created_at, j.last_modified_at AS last_modified_at, j.source_path AS source_path,
@@ -505,7 +509,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 
 	query := `SELECT
 			rowid, name, source, run_type, description,
-			target_host, scope, schedule, enabled,
+			target_host, target_groups, scope, schedule, enabled,
 			concurrency_policy, tags,
 			synced_at, created_at, last_modified_at, source_path,
 			uid, repo_id,
@@ -530,6 +534,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		name, source, runType string
 		description           sql.NullString
 		targetHost            sql.NullString
+		targetGroups          sql.NullString
 		scope                 sql.NullString
 		schedule              sql.NullString
 		enabled               int
@@ -564,7 +569,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		var j jobBase
 		if err := rows.Scan(&j.rowid, &j.name, &j.source, &j.runType,
 			&j.description,
-			&j.targetHost, &j.scope, &j.schedule, &j.enabled,
+			&j.targetHost, &j.targetGroups, &j.scope, &j.schedule, &j.enabled,
 			&j.concPolicy, &j.tags, &j.syncedAt,
 			&j.createdAt, &j.lastModifiedAt, &j.sourcePath,
 			&j.uid, &j.repoID,
@@ -605,6 +610,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		if j.targetHost.Valid {
 			jr.Host = &j.targetHost.String
 		}
+		jr.TargetGroups = storedTargetGroups(j.targetGroups.String)
 		if j.scope.Valid {
 			jr.Scope = &j.scope.String
 		}
@@ -702,6 +708,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		name, source, runType                 string
 		description                           sql.NullString
 		targetHost, scope, schedule           sql.NullString
+		targetGroups                          sql.NullString
 		enabled                               int
 		concPolicy                            string
 		concKey                               sql.NullString
@@ -730,7 +737,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		vaultPasswordsJSON                    string
 	}
 	err := s.db.QueryRowContext(r.Context(), `
-		SELECT rowid, name, source, run_type, description, target_host, scope, schedule, enabled,
+		SELECT rowid, name, source, run_type, description, target_host, target_groups, scope, schedule, enabled,
 		       concurrency_policy, concurrency_key, tags,
 		       command, script, script_path, executor, script_ref, script_uid,
 		       timeout_seconds, retries,
@@ -742,7 +749,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		       forbid_calendars, allow_calendars, COALESCE(vault_passwords_json, '[]'),
 		       become_password_secret
 		FROM jobs WHERE `+whereCol+` = ?
-	`, arg).Scan(&j.rowid, &j.name, &j.source, &j.runType, &j.description, &j.targetHost, &j.scope, &j.schedule,
+	`, arg).Scan(&j.rowid, &j.name, &j.source, &j.runType, &j.description, &j.targetHost, &j.targetGroups, &j.scope, &j.schedule,
 		&j.enabled, &j.concPolicy, &j.concKey, &j.tags,
 		&j.command, &j.script, &j.scriptPath, &j.executor, &j.scriptRef, &j.scriptUID,
 		&j.timeoutSeconds, &j.retries,
@@ -810,6 +817,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	if j.targetHost.Valid {
 		jr.Host = &j.targetHost.String
 	}
+	jr.TargetGroups = storedTargetGroups(j.targetGroups.String)
 	if j.sourcePath.Valid {
 		jr.SourcePath = &j.sourcePath.String
 	}
@@ -1270,6 +1278,29 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		if known && !in {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "scope_membership",
 				"host "+targetHost+" is not a member of scope "+scope)
+			return
+		}
+	}
+
+	// 2.6.3: the job's own target groups, asked the same question early. They
+	// are this run's targets unless it names its own (a host, a host subset,
+	// groups or a raw --limit: scheduler.RunRow.takesJobGroups, the rule the
+	// run is written under). A group the effective scope's inventory does not
+	// hold (the job's group was removed from the file, or this run names
+	// another scope) would fail the run where it starts; here the click gets a
+	// 422 that says so. A scope that lists no groups has no membership to ask
+	// about, as with a host.
+	if targetHost == "" && len(body.TargetHosts) == 0 && len(body.TargetGroups) == 0 &&
+		strings.TrimSpace(body.AnsibleLimit) == "" && len(jr.TargetGroups) > 0 && scope != "" {
+		missing, known, err := execspec.MissingGroups(r.Context(), s.db, runAgency, scope, jr.TargetGroups)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if known && len(missing) > 0 {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "group_membership",
+				"this job targets the group "+strings.Join(missing, ", ")+", which is not a group of scope "+scope+
+					"'s inventory; the run is refused rather than widened to the scope. Pick hosts or groups for this run, or change the job's target groups")
 			return
 		}
 	}
@@ -4178,6 +4209,21 @@ func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfC
 	return out, rows.Err()
 }
 
+// storedTargetGroups is a stored target_groups value as the API shows it: the
+// names, [] for none. A value that cannot be read is shown as the one name
+// that says so, never as none: a screen that showed "the whole scope" would
+// misstate a job whose runs are refused.
+func storedTargetGroups(stored string) []string {
+	groups, err := execspec.ParseTargetGroups(stored)
+	if err != nil {
+		return []string{"(unreadable)"}
+	}
+	if groups == nil {
+		return []string{}
+	}
+	return groups
+}
+
 // workflowRunSteps builds the flat step timeline from pre-loaded child runs. Each
 // row carries its real step kind (WB-O3, from the snapshot's node→container map),
 // the child trace id (so the UI fetches GET /runs/{id}/log — no new endpoint, WB-O1
@@ -4587,7 +4633,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency, setup_action, freeze_override ` +
+		runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups ` +
 		base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -4709,7 +4755,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency, setup_action, freeze_override
+		       runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
@@ -4744,6 +4790,7 @@ type runRaw struct {
 	jobSource                                     sql.NullString // A9 run origin (NULL ⇒ git)
 	outputsJSON                                   sql.NullString // A12 captured inter-job outputs (JSON map)
 	overrideJSON                                  sql.NullString // F3 ad-hoc override envelope (JSON object)
+	targetGroups                                  sql.NullString // 2.6.3 the run's copy of its job's target groups (JSON array; NULL = none)
 	agenciesJSON                                  sql.NullString // T3.6 — the run's frozen agency SET snapshot (mig. 680); "[]" = general pool
 	runnerID                                      sql.NullString // UUID of the executing runner; NULL for SSH runs / deregistered runners
 	// runnerName is the run's own copy of that runner's name, stamped at the
@@ -4799,7 +4846,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride, &rr.targetGroups); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -5071,6 +5118,14 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	// every other run (so the run rows' goldens and answers stand).
 	if o, ok := scheduler.ParseFreezeOverride(rr.freezeOverride.String); ok {
 		out["freezeOverride"] = o
+	}
+	// 2.6.3: the job's own target groups this run was limited to; absent on a
+	// run with none (the goldens again). Not under "overrides": nobody picked
+	// them for this run.
+	if rr.targetGroups.Valid && rr.targetGroups.String != "" {
+		if groups := storedTargetGroups(rr.targetGroups.String); len(groups) > 0 {
+			out["targetGroups"] = groups
+		}
 	}
 	return out
 }

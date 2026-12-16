@@ -29,6 +29,7 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string; noun
   retired_runner_pin: { title: "A runner-tag pin that could not be converted", to: "/scopes", toLabel: "Scopes" },
   scope_several_agencies: { title: "A scope in several agencies", to: "/scopes", toLabel: "Scopes" },
   target_host_outside_scope: { title: "A job's target host is not in its scope", to: "/jobs", toLabel: "Jobs", noun: "job" },
+  target_group_outside_scope: { title: "A job's target group is not in its scope's inventory", to: "/jobs", toLabel: "Jobs", noun: "job" },
   record_key_outside_owner: { title: "A host record names a key its owner cannot use", to: "/settings?tab=targets", toLabel: "SSH Targets", noun: "host record" },
   vault_path_outside_prefix: { title: "A Vault path outside its agency's prefixes", to: "/scopes?tab=agencies", toLabel: "Agencies" },
   legacy_placement: { title: "A runner that serves agencies it is not owned by", to: "/runners", toLabel: "Runners", noun: "runner" },

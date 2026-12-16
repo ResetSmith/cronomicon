@@ -451,6 +451,7 @@ type claimedRun struct {
 	runType      string
 	scope        string
 	targetHost   string
+	targetGroups string    // 2.6.3: the run's copy of its job's target groups (JSON), read through execspec.RunGroups
 	triggeredBy  string    // actor that triggered the run (→ CRONOMICON_RUN_TRIGGERED_BY)
 	envJSON      string    // schedule env snapshot (JSON object string); injected at exec
 	overrideJSON string    // F3 ad-hoc override envelope (hosts/groups/bindings; env values are log-visible)
@@ -493,13 +494,13 @@ func (s *Service) claim(ctx context.Context) (*claimedRun, error) {
 	// The rest of the row, by id. The run is already 'running' and this
 	// process is its only worker, so a failed read must not return an error
 	// and walk away: it is finalized here, with the cause.
-	var targetHost, envJSON, overrideJSON, jobSource, jobUID, scriptRef, scriptUID, triggeredBy, entityCode, sshUser, sshCred sql.NullString
+	var targetHost, envJSON, overrideJSON, jobSource, jobUID, scriptRef, scriptUID, triggeredBy, entityCode, sshUser, sshCred, targetGroups sql.NullString
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT job_source, job_uid, script_ref, script_uid, target_host, triggered_by, env_json, override_json,
-		       entity_code, ssh_user, ssh_credential
+		       entity_code, ssh_user, ssh_credential, target_groups
 		  FROM runs WHERE id = ?`, c.TraceID).
 		Scan(&jobSource, &jobUID, &scriptRef, &scriptUID, &targetHost, &triggeredBy, &envJSON, &overrideJSON,
-			&entityCode, &sshUser, &sshCred); err != nil {
+			&entityCode, &sshUser, &sshCred, &targetGroups); err != nil {
 		s.log.Error("local runner: claimed a run and could not read it; failing it", "trace_id", c.TraceID, "error", err)
 		s.finalizeReason(ctx, r, "failure", nil, "local_runner_read_failed")
 		return nil, nil
@@ -509,6 +510,7 @@ func (s *Service) claim(ctx context.Context) (*claimedRun, error) {
 	r.scriptRef = scriptRef.String
 	r.scriptUID = scriptUID.String
 	r.targetHost = targetHost.String
+	r.targetGroups = targetGroups.String
 	r.triggeredBy = triggeredBy.String
 	r.envJSON = envJSON.String
 	r.overrideJSON = overrideJSON.String
@@ -690,7 +692,7 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 		return
 	}
 	targets, _, err := execspec.ResolveRun(runCtx, s.db, scopeOwner, r.scope, r.targetHost,
-		execspec.OverrideHosts(r.overrideJSON), execspec.OverrideGroups(r.overrideJSON))
+		execspec.OverrideHosts(r.overrideJSON), execspec.RunGroups(r.overrideJSON, r.targetHost, r.targetGroups))
 	if err != nil {
 		sink.line("", "cronomicon: target resolution failed: "+err.Error())
 		s.finalize(ctx, r, "failure", nil)

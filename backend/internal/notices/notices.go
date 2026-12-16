@@ -47,6 +47,12 @@ const (
 	// its scope's hosts (LR-71). Its runs fail for that host. Subject: the job's
 	// uid. Filed under the scope's agency.
 	KindTargetHostOutsideScope = "target_host_outside_scope"
+	// KindTargetGroupOutsideScope — a job that names a target group its
+	// scope's inventory does not hold (2.6.3): the group was removed from the
+	// file, or the job's file names one that was never there. Its runs are
+	// refused or fail; they never widen to the scope. Subject: the job's uid.
+	// Filed under the scope's agency.
+	KindTargetGroupOutsideScope = "target_group_outside_scope"
 	// KindRecordKeyOutsideOwner — a hand-written host record that names an
 	// SSH key its owner may not use (LR-72): one that predates 2.3.0, when such
 	// a record belonged to nobody. A run that reaches it fails for that host.

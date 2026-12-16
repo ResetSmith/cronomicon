@@ -48,6 +48,7 @@ ssh_user = <NULL>
 started_at = <ts>
 status = failure
 suppressed_by_calendar = <NULL>
+target_groups = <NULL>
 target_host = goldenhost
 trigger_kind = manual
 triggered_by = developer@cronomicon.local

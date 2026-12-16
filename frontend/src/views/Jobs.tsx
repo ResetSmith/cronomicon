@@ -363,7 +363,7 @@ export function Jobs() {
     if (!matchesTags(inlineTags.tagsFor(j), tagFilter, tagMatch)) return false;
     if (!search) return true;
     const q = search.toLowerCase();
-    return (j.name ?? "").toLowerCase().includes(q) || (j.scope ?? "").toLowerCase().includes(q) || (j.host ?? "").toLowerCase().includes(q) || (j.agencies ?? []).some((a) => a.toLowerCase().includes(q));
+    return (j.name ?? "").toLowerCase().includes(q) || (j.scope ?? "").toLowerCase().includes(q) || (j.host ?? "").toLowerCase().includes(q) || (j.targetGroups ?? []).some((g) => g.toLowerCase().includes(q)) || (j.agencies ?? []).some((a) => a.toLowerCase().includes(q));
   });
 
   // Column sort (TS-8, TS-24) — feeds BOTH render modes: the flat/search table
@@ -613,7 +613,26 @@ export function Jobs() {
         <DerivedAgencies agencies={j.agencies ?? []} scope={j.scope ?? ""} derivedFrom={`Derived from scope ${j.scope ?? ""}`} />
       ),
     },
-    { key: "host", label: "Host", sortKey: "host", width: JOB_COL_W.host, cell: ({ job: j }) => j.host ?? <EmptyCell /> },
+    // 2.6.3 — the column is the job's TARGET: its one host, or the inventory
+    // groups it names. The key and the sort stay "host" (a stored column
+    // order and the server's sort name it).
+    {
+      key: "host",
+      label: "Target",
+      sortKey: "host",
+      width: JOB_COL_W.host,
+      cell: ({ job: j }) =>
+        j.host ? (
+          j.host
+        ) : (j.targetGroups ?? []).length > 0 ? (
+          <span title={`Inventory group${(j.targetGroups ?? []).length === 1 ? "" : "s"} of ${j.scope ?? "the scope"}: every run is limited to ${(j.targetGroups ?? []).length === 1 ? "it" : "them"}`}>
+            <span style={{ color: c.textSec }}>{(j.targetGroups ?? []).length === 1 ? "group " : "groups "}</span>
+            {(j.targetGroups ?? []).join(", ")}
+          </span>
+        ) : (
+          <EmptyCell />
+        ),
+    },
     {
       key: "schedule",
       label: "Schedule",
@@ -1173,6 +1192,9 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // vault_password_unnamed counts); absent otherwise, so a job that has no
     // use for one is not told it is "not recorded".
     ...vaultPasswordEntry(j),
+    // 2.6.3 — the groups the job's runs are limited to. Present-only: a job
+    // with a host or none says so on its row.
+    { label: "Target groups", value: (j.targetGroups ?? []).join(", "), mono: true, present: (j.targetGroups ?? []).length > 0 },
     { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
     { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
   ];
@@ -1864,7 +1886,9 @@ export function RunDialog({
   // read only its own pickers said "the whole inventory" about a run that is
   // limited to it. It is "the target", never "the host": nothing here knows
   // whether the name is a host. Terraform takes no host targeting at all.
-  const jobTarget = (job.host ?? "").trim();
+  // 2.6.3: the job's target is one host or its inventory groups (never both).
+  const jobGroups = (job.host ?? "").trim() === "" ? (job.targetGroups ?? []) : [];
+  const jobTarget = (job.host ?? "").trim() || jobGroups.join(", ");
   const hostSubsetPicked = canPickHosts && limitHosts && pickedHosts.length > 0;
   const groupSubsetPicked = canPickGroups && limitGroups && pickedGroups.length > 0;
   const jobTargetApplies =
@@ -1875,7 +1899,17 @@ export function RunDialog({
     !(rawLimitActive && job.type === "ansible");
   // A scope that lists hosts refuses a single target that is not one of them
   // (execspec.HostInScope, 422 scope_membership): say so before the click.
-  const jobTargetOutside = jobTargetApplies && canPickHosts && !scopeHosts.includes(jobTarget);
+  // The same for a group the scope's inventory does not hold (422
+  // group_membership): a job's group that was removed, or another scope
+  // chosen for this run.
+  const jobGroupsOutside = jobGroups.filter((g) => !scopeGroups.some((sg) => sg.name === g));
+  const jobTargetOutside =
+    jobTargetApplies && (jobGroups.length > 0 ? canPickGroups && jobGroupsOutside.length > 0 : canPickHosts && !scopeHosts.includes(jobTarget));
+  const jobTargetOutsideWhy =
+    jobGroups.length > 0
+      ? `This job targets the group${jobGroupsOutside.length === 1 ? "" : "s"} ${jobGroupsOutside.join(", ")}, and ${effScope}'s inventory has no group of that name: the run is refused. Tick to choose hosts or groups for this run, or change the job's target groups.`
+      : `This job names ${jobTarget} as its target, and ${effScope} lists no host of that name: the run is refused. Tick to choose hosts for this run, or change the job's target.`;
+  const jobTargetNoun = jobGroups.length > 1 ? "the groups this job names" : jobGroups.length === 1 ? "the group this job names" : "the target this job names";
   const replacesJobTarget =
     jobTarget !== "" && job.type !== "terraform" ? ` — replaces the job's own target, ${jobTarget}, for this run` : "";
   const chipsActive = limitHosts || limitGroups;
@@ -2848,11 +2882,13 @@ export function RunDialog({
               ? job.type === "terraform"
                 ? "Terraform decides its own targets from its configuration; the scope chooses which runner takes the run."
                 : jobTargetOutside
-                  ? `This job names ${jobTarget} as its target, and ${effScope} lists no host of that name: the run is refused. Tick to choose hosts for this run, or change the job's target.`
+                  ? jobTargetOutsideWhy
                   : jobTargetApplies
                     ? job.type === "ansible"
-                      ? `Targets ${jobTarget} only: the target this job names, passed as --limit. Tick to choose other hosts for this run instead.`
-                      : `Runs on ${jobTarget} only: the target this job names. Tick to choose other hosts for this run instead.`
+                      ? `Targets ${jobTarget} only: ${jobTargetNoun}, passed as --limit. Tick to choose other hosts for this run instead.`
+                      : jobGroups.length > 0
+                        ? `Runs on the hosts of ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
+                        : `Runs on ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
                 : job.type === "ansible"
                   ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}); the playbook's hosts pattern applies.`
                   : `Runs on all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}.`

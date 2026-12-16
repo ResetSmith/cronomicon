@@ -14,6 +14,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/calendar"
+	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 )
 
@@ -196,6 +197,7 @@ func renderJob(ctx context.Context, q RenderQuerier, uid string, asStored bool) 
 		vaultPasswordsJSON, envJSON                        string
 		enabled, requestable, continueOnError              int
 		timeoutSeconds, retries, backoffSeconds, warnAfter int64
+		targetGroupsJSON                                   string
 	)
 	err := q.QueryRowContext(ctx, `
 		SELECT name, source, run_type,
@@ -210,7 +212,7 @@ func renderJob(ctx context.Context, q RenderQuerier, uid string, asStored bool) 
 		       COALESCE(vault_passwords_json, ''), COALESCE(env_json, ''),
 		       enabled, COALESCE(requestable, 0), COALESCE(continue_on_error, 0),
 		       COALESCE(timeout_seconds, 0), COALESCE(retries, 0), COALESCE(backoff_seconds, 0),
-		       COALESCE(warn_after_seconds, 0)
+		       COALESCE(warn_after_seconds, 0), COALESCE(target_groups, '')
 		  FROM jobs WHERE uid = ?`, uid).Scan(
 		&name, &source, &runType,
 		&description, &scope, &targetHost,
@@ -224,7 +226,7 @@ func renderJob(ctx context.Context, q RenderQuerier, uid string, asStored bool) 
 		&vaultPasswordsJSON, &envJSON,
 		&enabled, &requestable, &continueOnError,
 		&timeoutSeconds, &retries, &backoffSeconds,
-		&warnAfter)
+		&warnAfter, &targetGroupsJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +238,13 @@ func renderJob(ctx context.Context, q RenderQuerier, uid string, asStored bool) 
 	spec.putStr("description", description)
 	spec.putStr("scope", scope)
 	spec.putStr("target_host", targetHost)
+	// 2.6.3. A stored value that cannot be read is an error, never an omitted
+	// key: the file would say "the whole scope".
+	targetGroups, gerr := execspec.ParseTargetGroups(targetGroupsJSON)
+	if gerr != nil {
+		return nil, fmt.Errorf("the job %s's target groups: %w", name, gerr)
+	}
+	spec.putList("target_groups", targetGroups)
 	if scriptRef != "" {
 		// The reference. The run type, the body and the project directory on
 		// the row are the script's, copied for the engine; sync copies them

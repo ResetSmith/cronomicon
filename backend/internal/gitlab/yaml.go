@@ -336,6 +336,11 @@ type JobYAML struct {
 		AllowCalendars  []string `yaml:"allowCalendars"`
 		Scope           string   `yaml:"scope"`
 		TargetHost      string   `yaml:"target_host"`
+		// TargetGroups (2.6.3): inventory groups of the job's scope its runs are
+		// limited to, in place of one target_host. A typed list on purpose: a
+		// value of another shape fails the file's decode, which is the file's
+		// problem, and is never read as "no groups" (the whole scope).
+		TargetGroups []string `yaml:"target_groups"`
 		Tags            []string `yaml:"tags"`
 		Enabled         *bool    `yaml:"enabled"` // nil → default true
 		TimeoutSeconds  int      `yaml:"timeout_seconds"`
@@ -1465,6 +1470,12 @@ func ValidateRepoWith(dir string, opt ValidateOptions) (errs []ValidationError, 
 			if runType == "ansible" && j.Spec.TargetHost != "" && !inventory.ValidName(j.Spec.TargetHost) {
 				warnings = append(warnings, ValidationError{File: path, Field: "spec.target_host",
 					Message: fmt.Sprintf("target_host %q contains an ansible pattern character; it cannot be expressed as a --limit, so runs of this job will be REFUSED (409) rather than silently targeting the full inventory", j.Spec.TargetHost)})
+			}
+			// 2.6.3: target groups. Errors here: a file that names a host and
+			// groups, or a name no --limit can hold, is one whose runs are
+			// refused, so it should not pass a merge check.
+			for _, problem := range TargetGroupProblems(j.Spec.TargetHost, j.Spec.TargetGroups) {
+				errs = append(errs, ValidationError{File: path, Field: "spec.target_groups", Message: problem})
 			}
 			resolveScheduleRefs(path, j.Spec.ScheduleRefs)
 			pendReactions(path, "job", j.Metadata.Name, j.Spec.Reactions)

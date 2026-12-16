@@ -18,6 +18,8 @@ package gitlab
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"github.com/ResetSmith/cronomicon/internal/inventory"
 	"regexp"
 	"sort"
 	"strings"
@@ -192,6 +194,56 @@ func MarshalEnvPassthrough(names []string) string {
 // jobs.requires_json column, same shape/defaulting as MarshalEnvPassthrough.
 func MarshalRequires(tokens []string) string {
 	return marshalStringList(tokens)
+}
+
+// MaxTargetGroups bounds how many inventory groups one job names.
+const MaxTargetGroups = 32
+
+// NormalizeTargetGroups is a job's target groups as they are stored (2.6.3):
+// trimmed, blanks dropped, each name once, in the order given.
+func NormalizeTargetGroups(groups []string) []string {
+	out := make([]string, 0, len(groups))
+	seen := map[string]bool{}
+	for _, g := range groups {
+		if g = strings.TrimSpace(g); g != "" && !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// MarshalTargetGroups is the stored form (jobs.target_groups): a JSON array,
+// "[]" for none.
+func MarshalTargetGroups(groups []string) string {
+	return marshalStringList(NormalizeTargetGroups(groups))
+}
+
+// TargetGroupProblems is what is wrong with a job's target groups as written,
+// the same list for the composer (which refuses each), `cronomicon validate`
+// (an error each) and sync (a warning each: the row is stored AS WRITTEN and
+// its runs are refused, never stored as "no groups", which would run the job
+// against its whole scope). Whether a group is one of the scope's is not asked
+// here: that needs the catalog.
+func TargetGroupProblems(targetHost string, groups []string) []string {
+	groups = NormalizeTargetGroups(groups)
+	if len(groups) == 0 {
+		return nil
+	}
+	var out []string
+	if strings.TrimSpace(targetHost) != "" {
+		out = append(out, "a job names one target host or target groups, not both: with both, its runs go to the host alone")
+	}
+	if len(groups) > MaxTargetGroups {
+		out = append(out, fmt.Sprintf("a job names at most %d target groups (%d given)", MaxTargetGroups, len(groups)))
+	}
+	for _, g := range groups {
+		if !inventory.ValidName(g) {
+			out = append(out, fmt.Sprintf("target group %q is not a plain group name (it holds an ansible pattern character or a space): "+
+				"it cannot be expressed as a --limit, so runs of this job are refused rather than run wider than the group", g))
+		}
+	}
+	return out
 }
 
 // marshalStringList trims + drops blanks and JSON-encodes to a non-null array

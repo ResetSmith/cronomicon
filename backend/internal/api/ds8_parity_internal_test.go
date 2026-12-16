@@ -40,6 +40,7 @@ var jobParity = shapeParity{
 		"scope":                "scope",
 		"ownerAgency":          appData + "whose a file is, is its repository's agency",
 		"targetHost":           "target_host",
+		"targetGroups":         "target_groups",
 		"env":                  "env", // DS-8
 		"scheduleRefs":         "scheduleRefs",
 		"schedules":            "schedules",
