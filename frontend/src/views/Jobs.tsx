@@ -1858,6 +1858,26 @@ export function RunDialog({
     ansVerbosity > 0 || ansBecome || ansBecomeUser.trim() !== "" || Object.keys(ansExtraVarMap).length > 0;
 
   const rawLimitActive = ansibleLimit.trim() !== "";
+  // The job's own target (jobs.target_host). The server falls back to it for
+  // every run that names no subset (execution_mount.go: a subset clears it, a
+  // raw --limit wins outright for Ansible; execspec.RunLimit), so a dialog that
+  // read only its own pickers said "the whole inventory" about a run that is
+  // limited to it. It is "the target", never "the host": nothing here knows
+  // whether the name is a host. Terraform takes no host targeting at all.
+  const jobTarget = (job.host ?? "").trim();
+  const hostSubsetPicked = canPickHosts && limitHosts && pickedHosts.length > 0;
+  const groupSubsetPicked = canPickGroups && limitGroups && pickedGroups.length > 0;
+  const jobTargetApplies =
+    jobTarget !== "" &&
+    job.type !== "terraform" &&
+    !hostSubsetPicked &&
+    !groupSubsetPicked &&
+    !(rawLimitActive && job.type === "ansible");
+  // A scope that lists hosts refuses a single target that is not one of them
+  // (execspec.HostInScope, 422 scope_membership): say so before the click.
+  const jobTargetOutside = jobTargetApplies && canPickHosts && !scopeHosts.includes(jobTarget);
+  const replacesJobTarget =
+    jobTarget !== "" && job.type !== "terraform" ? ` — replaces the job's own target, ${jobTarget}, for this run` : "";
   const chipsActive = limitHosts || limitGroups;
   const limitConflict = rawLimitActive && chipsActive;
 
@@ -2102,9 +2122,11 @@ export function RunDialog({
       ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"}`
       : canPickHosts && limitHosts && pickedHosts.length > 0
         ? `${pickedHosts.length} host${pickedHosts.length === 1 ? "" : "s"}`
-        : scopeHosts.length > 0
-          ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
-          : "",
+        : jobTargetApplies
+          ? `${jobTarget} (the job's target)`
+          : scopeHosts.length > 0
+            ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
+            : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -2183,13 +2205,13 @@ export function RunDialog({
     deviations.push({ label: "Scope", detail: `${scope} — job default: ${job.scope || "(none)"}` });
   }
   if (canPickHosts && limitHosts && pickedHosts.length > 0 && !rawLimitActive) {
-    deviations.push({ label: "Host subset", detail: `${pickedHosts.length} of ${scopeHosts.length}: ${pickedHosts.join(", ")}` });
+    deviations.push({ label: "Host subset", detail: `${pickedHosts.length} of ${scopeHosts.length}: ${pickedHosts.join(", ")}${replacesJobTarget}` });
   }
   if (canPickGroups && limitGroups && pickedGroups.length > 0 && !rawLimitActive) {
-    deviations.push({ label: "Group subset", detail: pickedGroups.join(", ") });
+    deviations.push({ label: "Group subset", detail: `${pickedGroups.join(", ")}${replacesJobTarget}` });
   }
   if (rawLimitActive && job.type === "ansible") {
-    deviations.push({ label: "Raw --limit", detail: ansibleLimit.trim() });
+    deviations.push({ label: "Raw --limit", detail: `${ansibleLimit.trim()}${replacesJobTarget}` });
   }
   if (sshUser.trim() || sshCredential) {
     deviations.push({
@@ -2240,11 +2262,13 @@ export function RunDialog({
         ? `${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} in ${effScope}`
         : canPickGroups && limitGroups && pickedGroups.length > 0
           ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} in ${effScope}`
-          : scopeHosts.length > 0
-            ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}`
-            : effScope
-              ? `its targets in ${effScope}`
-              : "its targets";
+          : jobTargetApplies
+            ? `${jobTarget}${effScope ? ` in ${effScope}` : ""} (the job's own target)`
+            : scopeHosts.length > 0
+              ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}`
+              : effScope
+                ? `its targets in ${effScope}`
+                : "its targets";
 
   // RU-1 — the remaining recap fragments, and the two "is this a deviation?" tests
   // that decide whether a fragment is muted or accented. Both mirror the matching
@@ -2815,17 +2839,27 @@ export function RunDialog({
         <FormField
           label="Hosts"
           helperMode="engaged"
-          active={limitHosts}
-          helperTone={subsetInvalid ? "danger" : undefined}
+          // The job's own target narrows the run with nothing ticked: a fact
+          // about this run, so it shows without the field being engaged.
+          active={limitHosts || jobTargetApplies}
+          helperTone={subsetInvalid || (!limitHosts && jobTargetOutside) ? "danger" : undefined}
           helper={
             !limitHosts
               ? job.type === "terraform"
                 ? "Terraform decides its own targets from its configuration; the scope chooses which runner takes the run."
+                : jobTargetOutside
+                  ? `This job names ${jobTarget} as its target, and ${effScope} lists no host of that name: the run is refused. Tick to choose hosts for this run, or change the job's target.`
+                  : jobTargetApplies
+                    ? job.type === "ansible"
+                      ? `Targets ${jobTarget} only: the target this job names, passed as --limit. Tick to choose other hosts for this run instead.`
+                      : `Runs on ${jobTarget} only: the target this job names. Tick to choose other hosts for this run instead.`
                 : job.type === "ansible"
                   ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}); the playbook's hosts pattern applies.`
                   : `Runs on all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}.`
               : subsetInvalid
-                ? "Select at least one host, or untick to run on the whole scope."
+                ? jobTarget !== "" && job.type !== "terraform"
+                  ? `Select at least one host, or untick to run on ${jobTarget}, the job's own target.`
+                  : "Select at least one host, or untick to run on the whole scope."
                 : job.type === "ansible"
                   ? `Ansible: passes the ${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} as --limit.`
                   : job.type === "terraform"
@@ -2866,9 +2900,13 @@ export function RunDialog({
           helperTone={groupSubsetInvalid ? "danger" : undefined}
           helper={
             !limitGroups
-              ? "Target whole inventory groups instead of individual hosts."
+              ? jobTargetApplies
+                ? `Target whole inventory groups instead of ${jobTarget}, the job's own target.`
+                : "Target whole inventory groups instead of individual hosts."
               : groupSubsetInvalid
-                ? "Select at least one group, or untick to run on the whole scope."
+                ? jobTarget !== "" && job.type !== "terraform"
+                  ? `Select at least one group, or untick to run on ${jobTarget}, the job's own target.`
+                  : "Select at least one group, or untick to run on the whole scope."
                 : job.type === "ansible"
                   ? `Ansible: passes ${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} as --limit.`
                   : job.type === "terraform"

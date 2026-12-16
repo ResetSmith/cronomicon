@@ -813,6 +813,76 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
     expect(onRun.mock.calls[0][2]).toEqual(["web-2"]);
   });
 
+  // 2.6.3 — the job's own target (jobs.target_host) is what the server falls
+  // back to when a run names no subset. The dialog read only its own pickers
+  // and said "the whole inventory" about a run limited to it.
+  describe("a job that names its own target", () => {
+    const pinned = (type: string, host = "web-1") =>
+      ({ id: 4, name: "site-playbook", type, scope: "Prod", host, executor: "runner", prompts: [] }) as unknown as Job;
+    const recap = (q: ReturnType<typeof within>) => q.getAllByText(/the job's own target/).map((n: HTMLElement) => n.textContent ?? "");
+
+    it("says the run targets it, with nothing ticked", () => {
+      const { q } = renderFor(pinned("ansible"));
+
+      expect(q.getByText(/Targets web-1 only: the target this job names, passed as --limit/)).toBeTruthy();
+      expect(q.queryByText(/Targets the whole Prod inventory/)).toBeNull();
+      expect(q.queryByText(/all 2 hosts/)).toBeNull();
+      expect(recap(q).some((t: string) => t.includes("web-1 in Prod (the job's own target)"))).toBe(true);
+      expect(q.getByText(/web-1 \(the job's target\)/)).toBeTruthy();
+    });
+
+    it("words a shell run as running on it", () => {
+      const { q } = renderFor(pinned("bash"));
+
+      expect(q.getByText(/Runs on web-1 only: the target this job names/)).toBeTruthy();
+      expect(q.queryByText(/Runs on all 2 hosts/)).toBeNull();
+    });
+
+    it("gives way to a subset picked for this run, and says what it replaced", () => {
+      const { q, runBtn } = renderFor(pinned("ansible"));
+
+      fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
+      expect(q.getByText(/or untick to run on web-1, the job's own target/)).toBeTruthy();
+      fireEvent.click(q.getByRole("checkbox", { name: "web-2" }));
+
+      expect(q.getByText(/Ansible: passes the 1 selected host as --limit/)).toBeTruthy();
+      expect(q.queryByText(/Targets web-1 only/)).toBeNull();
+      expect(q.getAllByText(/1 selected host in Prod/).length).toBeGreaterThan(0);
+      fireEvent.click(runBtn()); // the confirmation window lists what this run changes
+      expect(q.getAllByText(/replaces the job's own target, web-1, for this run/).length).toBeGreaterThan(0);
+    });
+
+    it("gives way to a raw --limit on an ansible run", () => {
+      const { q, openAdv } = renderFor(pinned("ansible"));
+
+      openAdv();
+      fireEvent.change(q.getByPlaceholderText(/webservers:&staged/), { target: { value: "web-2" } });
+
+      expect(q.queryByText(/Targets web-1 only/)).toBeNull();
+      expect(q.getAllByText(/--limit web-2 in Prod/).length).toBeGreaterThan(0);
+    });
+
+    it("says the run is refused when the scope lists no host of that name", () => {
+      const { q } = renderFor(pinned("ansible", "webservers"));
+
+      expect(q.getByText(/names webservers as its target, and Prod lists no host of that name: the run is refused/)).toBeTruthy();
+    });
+
+    it("leaves a terraform run's wording alone", () => {
+      const { q } = renderFor(pinned("terraform"));
+
+      expect(q.queryByText(/the job's own target/)).toBeNull();
+      expect(q.queryByText(/the job's target/)).toBeNull();
+    });
+
+    it("changes nothing for a job that names none", () => {
+      const { q } = renderFor(ansibleJob());
+
+      expect(q.queryByText(/the job's own target/)).toBeNull();
+      expect(q.getAllByText(/all 2 hosts in Prod/).length).toBeGreaterThan(0);
+    });
+  });
+
   // RP-2 — the group helper hardcoded "Ansible:" for every runner run, so a
   // terraform run claimed it was passing groups to a tool that never sees them.
   it("does not tell a terraform run it is passing groups to ansible", () => {
