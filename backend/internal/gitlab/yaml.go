@@ -340,12 +340,12 @@ type JobYAML struct {
 		// limited to, in place of one target_host. A typed list on purpose: a
 		// value of another shape fails the file's decode, which is the file's
 		// problem, and is never read as "no groups" (the whole scope).
-		TargetGroups []string `yaml:"target_groups"`
-		Tags            []string `yaml:"tags"`
-		Enabled         *bool    `yaml:"enabled"` // nil → default true
-		TimeoutSeconds  int      `yaml:"timeout_seconds"`
-		Retries         int      `yaml:"retries"`
-		Requestable     bool     `yaml:"requestable"`
+		TargetGroups   []string `yaml:"target_groups"`
+		Tags           []string `yaml:"tags"`
+		Enabled        *bool    `yaml:"enabled"` // nil → default true
+		TimeoutSeconds int      `yaml:"timeout_seconds"`
+		Retries        int      `yaml:"retries"`
+		Requestable    bool     `yaml:"requestable"`
 		// 2.6.0 DS-8 — what a job built in the app could say and a file could
 		// not, so that a Git-owned job can say what an app-owned one can. Env
 		// is the job's own plaintext environment, merged beneath a schedule's
