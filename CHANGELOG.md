@@ -93,6 +93,18 @@ From 2.6.1 this is a change of image: no migration (schema v1990), no
 - **History hides Completed until it is asked for** (Started and Duration say
   the same), on a browser with no column choice of its own for that table. It
   is in the **Columns** menu, which now reads *1 hidden*.
+- **Notices of one kind are said once.** Several notices of the same kind in
+  one agency (five hosts with the same condition were five paragraphs that
+  differed by a name) are one entry with a count, the first of them shown, and
+  the rest behind **Show all**; each keeps its own text and its own
+  **Dismiss**, and **Dismiss all** hides the group in one step. The way to
+  the page where a notice is put right is a button beside it. What the
+  administration still holds stays one entry per kind of row, since each has
+  its own page.
+- **Settings → Freezes says what a freeze does as a list**: what it stops,
+  what happens to runs that are waiting, what is already running, who may
+  start a run during one, and how one agency freezes its own work. The words
+  are the ones it had as a single sentence.
 
 ---
 

@@ -134,7 +134,8 @@ describe("Notices (LR-85)", () => {
     ];
     open();
     await screen.findByText("Central still holds job");
-    const rowOf = (detail: string) => screen.getByText(detail).parentElement as HTMLElement;
+    // The row: the text block's parent, which also holds the row's buttons.
+    const rowOf = (detail: string) => screen.getByText(detail).parentElement!.parentElement as HTMLElement;
     const link = (detail: string) => within(rowOf(detail)).getByRole("link");
     expect(within(rowOf("Central still holds job")).getByText("The administration still holds work that no longer runs")).toBeTruthy();
     expect(link("Central still holds job").getAttribute("href")).toBe("/jobs");
@@ -144,5 +145,66 @@ describe("Notices (LR-85)", () => {
     expect(link("holidays has an update from Central.").getAttribute("href")).toBe("/schedules?tab=calendars");
     // A retired kind has no title of its own any more.
     expect(within(rowOf("A notice from before 2.5.3.")).getByText("Notice")).toBeTruthy();
+  });
+
+  // 2.6.2: several notices of one kind in one agency are said once, counted,
+  // and listed behind a disclosure; each keeps its own Dismiss.
+  describe("notices of one kind together (2.6.2)", () => {
+    const host = (h: string) => notice(`h-${h}`, "global_host_record", "ag-a", "Alpha", `The host ${h} has a host record only Global has.`);
+    beforeEach(() => {
+      NOTICES = [host("db-01"), notice("n-repo", "agency_no_repository", "ag-a", "Alpha", "Alpha has no repository."), host("lb-01"), host("web-01")];
+    });
+
+    it("says the condition once, counts it, and shows the first until opened", async () => {
+      open();
+      const section = within(await screen.findByRole("region", { name: "Notices for Alpha" }));
+      const bundle = within(section.getByTestId("notice-bundle"));
+      expect(bundle.getAllByText("3 hosts").length).toBeGreaterThan(0);
+      expect(bundle.getByText(/The host db-01 has/)).toBeTruthy();
+      expect(bundle.queryByText(/The host lb-01 has/)).toBeNull();
+      // The single notice of another kind is as it was, and after the bundle
+      // only because its kind came second.
+      expect(section.getByText("Alpha has no repository.")).toBeTruthy();
+      expect(section.queryAllByTestId("notice-bundle")).toHaveLength(1);
+
+      fireEvent.click(bundle.getByRole("button", { name: /Show all 3/ }));
+      expect(bundle.getByText(/The host lb-01 has/)).toBeTruthy();
+      expect(bundle.getByText(/The host web-01 has/)).toBeTruthy();
+      expect(bundle.getAllByText(/The host db-01 has/)).toHaveLength(1);
+      expect(bundle.getAllByRole("button", { name: /^Dismiss: .*of 3$/ })).toHaveLength(3);
+    });
+
+    it("dismisses every notice of the bundle in one request", async () => {
+      open();
+      fireEvent.click(await screen.findByRole("button", { name: /^Dismiss all 3: / }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]).toEqual({ path: "/notices/dismiss", body: { ids: ["h-db-01", "h-lb-01", "h-web-01"] } });
+      await waitFor(() => expect(screen.queryByTestId("notice-bundle")).toBeNull());
+      expect(screen.getByText("Alpha has no repository.")).toBeTruthy();
+    });
+
+    it("dismisses one of a bundle and leaves the others", async () => {
+      open();
+      fireEvent.click(await screen.findByRole("button", { name: /Show all 3/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Dismiss: .*2 of 3$/ }));
+      await waitFor(() => expect(posts[0]).toEqual({ path: "/notices/dismiss", body: { ids: ["h-lb-01"] } }));
+      await waitFor(() => expect(screen.getAllByText("2 hosts").length).toBeGreaterThan(0));
+    });
+
+    it("keeps one agency's notices apart from another's of the same kind", async () => {
+      NOTICES = [host("db-01"), { ...host("x-01"), id: "h-other", agencyId: "ag-b", agencyName: "Beta" }];
+      open();
+      await screen.findByRole("region", { name: "Notices for Alpha" });
+      expect(screen.queryByTestId("notice-bundle")).toBeNull();
+    });
+
+    it("never bundles what the administration still holds: each has its own page", async () => {
+      const held = (kind: string) => ({ ...notice(`c-${kind}`, "central_holds_work", "global", "Central", "Central still holds " + kind), subject: "central:" + kind });
+      NOTICES = [held("job"), held("host")];
+      open();
+      await screen.findByText("Central still holds job");
+      expect(screen.queryByTestId("notice-bundle")).toBeNull();
+      expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/jobs", "/settings?tab=targets"]);
+    });
   });
 });
