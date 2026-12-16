@@ -14,7 +14,7 @@ import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
 import { HostKeysDialog, PendingKeysBanner, TrustedHostKeys, type KeyRunner } from "./runners/HostKeys";
 import { LOCAL_KEYS_LIMIT, RunnerKeysSection } from "./runners/RunnerKeys";
-import { RunnerCertGrantsSection } from "./runners/CertGrants";
+import { RunnerCertGrantsSection, runnerShowsCertGrants } from "./runners/CertGrants";
 import { ConnectionTestDialog } from "./envvars/KeyRunners";
 import type { components } from "../api/schema";
 import { c } from "../theme";
@@ -1192,13 +1192,6 @@ function RunnerDetail({
             )}
           </Section>
 
-          {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
-          <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
-
-          {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
-          {runner.id != null && (
-            <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
-          )}
         </div>
 
         {/* Activity column — what has this runner been doing. */}
@@ -1252,6 +1245,26 @@ function RunnerDetail({
             />
           </Section>
         </div>
+      </div>
+
+      {/* 2.6.3 — keys and certificates, side by side below the two columns.
+          They were the last two sections of the configuration column, which
+          ran a screen longer than the activity column: Recent jobs, which
+          fills what is left of its column, was mostly an empty box. Here the
+          two columns above end about level with a page of 25 runs, and
+          nothing is behind a click (each carries a warning that must show).
+          Keys takes the row when there is no certificates section. */}
+      <div style={{ display: "flex", gap: "22px 36px", flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+          {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
+          <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
+        </div>
+        {runner.id != null && runnerShowsCertGrants({ kind: runner.kind, ownerAgencyId: runner.ownerAgency?.id, canConfig }) && (
+          <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+            {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
+            <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
+          </div>
+        )}
       </div>
 
       {/* SB — what this runner trusts. Two lists that are deliberately not

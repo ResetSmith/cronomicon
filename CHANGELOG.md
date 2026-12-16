@@ -55,6 +55,16 @@ search for `[REDACTED` instead.
     no run whose readers a name could be judged against.
   - A name inside a mask has no brackets or control characters and is cut at
     80 characters.
+- **A runner's expanded row is shorter and its columns end level.** *SSH
+  keys* and *SSH certificates* were the last two sections of the left
+  column, which ran a screen longer than the right one, so *Recent jobs*
+  (which fills its column) was mostly an empty box. They now sit side by
+  side in a row of their own below the two columns, above *Trusted host
+  keys*. *SSH keys* is a labelled list (Storage, Assigned, Unrestricted, Kept
+  on this runner) where it was five run-in paragraphs, every sentence kept;
+  the two explanations in *SSH certificates* are behind an ⓘ beside their
+  headings, with one line of guidance under the addresses box. What a save
+  will do, and every warning, still shows without a click.
 - **Masking is one pass over the line** (`redactdict.Dictionary.Redact`): every
   match is found in the original text, then the line is written once. A
   value that is part of another secret's name is no longer masked inside the

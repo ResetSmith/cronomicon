@@ -1,3 +1,4 @@
+import type React from "react";
 import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet, rows } from "../../hooks";
@@ -40,6 +41,17 @@ interface LocalKey {
 export const LOCAL_KEYS_LIMIT =
   "It cannot stop an Ansible or Terraform run's ssh from offering the agent account's own default keys in ~/.ssh " +
   "(for an installed agent, its state directory, e.g. /var/lib/cronomicon-runner/.ssh): check that directory holds no private key.";
+
+/** The label of one row of the section's list: the detail panels' field-label type. */
+const rowLabel = (): React.CSSProperties => ({
+  fontSize: c.fontXs,
+  fontFamily: c.sansCond,
+  fontWeight: 600,
+  color: c.textMuted,
+  textTransform: "uppercase",
+  letterSpacing: 0.7,
+  paddingTop: 2,
+});
 
 /** Words for the runner's reported storage. */
 export function storageWords(runner: Runner): { text: string; warn: boolean } {
@@ -104,33 +116,43 @@ export function RunnerKeysSection({
         ) : undefined
       }
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: c.fontSm }}>
+      {/* 2.6.3 — a labelled list, one fact a row, where five run-in
+          paragraphs each began with a bold word. Every sentence is kept. */}
+      <dl aria-label="This runner's SSH keys" style={{ display: "grid", gridTemplateColumns: "minmax(96px, max-content) minmax(0, 1fr)", gap: "10px 16px", margin: 0, fontSize: c.fontSm }}>
         {!local && (
-          <div>
-            <strong>Storage</strong>{" "}
-            <span style={{ color: storage.warn ? c.warning : c.textSec }}>{storage.text}</span>
-            {runner.registeredAt && <span style={{ color: c.textMuted }}> Last reported {fmtInAppZone(runner.registeredAt)}.</span>}
-          </div>
+          <>
+            <dt style={rowLabel()}>Storage</dt>
+            <dd style={{ margin: 0 }}>
+              <span style={{ color: storage.warn ? c.warning : c.textSec }}>{storage.text}</span>
+              {runner.registeredAt && <div style={{ color: c.textMuted, fontSize: c.fontXs, marginTop: 2 }}>Last reported {fmtInAppZone(runner.registeredAt)}.</div>}
+            </dd>
+          </>
         )}
         {canConfig && (
-          <div>
-            <strong>Assigned</strong>{" "}
-            {assigned.length > 0 ? assigned.map((k) => k.label).join(", ") : <span style={{ color: c.textMuted }}>none</span>}
-          </div>
+          <>
+            <dt style={rowLabel()}>Assigned</dt>
+            <dd style={{ margin: 0 }}>
+              {assigned.length > 0 ? assigned.map((k) => k.label).join(", ") : <span style={{ color: c.textMuted }}>none</span>}
+            </dd>
+          </>
         )}
         {unrestricted.length > 0 && (
-          <div style={{ color: c.warning }}>
-            {unrestricted.length === 1 ? "One key" : `${unrestricted.length} keys`} of {runner.ownerAgency?.name ?? "its agency"} can also be handed to it, as to any of
-            its runners ({unrestricted.map((k) => k.label).join(", ")}): assign them to restrict them.
-          </div>
+          <>
+            <dt style={rowLabel()}>Unrestricted</dt>
+            <dd style={{ margin: 0, color: c.warning }}>
+              {unrestricted.length === 1 ? "One key" : `${unrestricted.length} keys`} of {runner.ownerAgency?.name ?? "its agency"} can also be handed to it, as to any of
+              its runners ({unrestricted.map((k) => k.label).join(", ")}): assign them to restrict them.
+            </dd>
+          </>
         )}
         {!local && (
-          <div>
-            <strong>Kept on this runner</strong>{" "}
+          <>
+            <dt style={rowLabel()}>Kept on this runner</dt>
+            <dd style={{ margin: 0 }}>
             {localKeys.length === 0 ? (
               <span style={{ color: c.textMuted }}>none reported</span>
             ) : (
-              <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {localKeys.map((k) => {
                   const match = byFingerprint.get(k.fingerprint);
                   return (
@@ -148,9 +170,10 @@ export function RunnerKeysSection({
                 : "Allow keys kept on this runner: on. Cronomicon does not seal, record or revoke these keys; switch them off in the managed settings."}
             </div>
             <div style={{ color: c.textMuted, fontSize: c.fontXs, marginTop: 2 }}>{LOCAL_KEYS_LIMIT}</div>
-          </div>
+            </dd>
+          </>
         )}
-      </div>
+      </dl>
     </Section>
   );
 }
