@@ -98,4 +98,26 @@ func TestRunRedactorNamesTheSecretsItRecognises(t *testing.T) {
 	if got := (*Redactor)(nil).WithNames(nil); got != nil {
 		t.Errorf("a nil redactor stays nil")
 	}
+
+	// A caller that cannot say whose the run is (RunAgencyIDs could not read
+	// it) gets every agency's values, and names none of them: a name could be
+	// another agency's. What the run was handed is still named.
+	all, err := NewRedactor(ctx, pool, cfg, "prod", nil)
+	if err != nil {
+		t.Fatalf("NewRedactor(nil): %v", err)
+	}
+	for in, want := range map[string]string{
+		"t=tax-only-secret-4":      "t=[REDACTED]",
+		"pw=fin-db-password-1":     "pw=[REDACTED]",
+		"s=one-value-two-owners-5": "s=[REDACTED]",
+		"m=relay-smtp-setting-6":   "m=[REDACTED]",
+	} {
+		if got := string(all.Redact([]byte(in))); got != want {
+			t.Errorf("unknown agency, %q: got %q, want %q", in, got, want)
+		}
+	}
+	handed := all.WithNames([]secrets.NamedValue{{Value: "fin-db-password-1", Kind: secrets.NamedSecret, Name: "DB_PASSWORD", Owner: "ag-fin"}})
+	if got, want := string(handed.Redact([]byte("pw=fin-db-password-1"))), "pw=[REDACTED:DB_PASSWORD]"; got != want {
+		t.Errorf("unknown agency, handed: got %q, want %q", got, want)
+	}
 }

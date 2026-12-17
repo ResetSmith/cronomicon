@@ -4762,7 +4762,11 @@
                         group/host selection. The <code>--limit</code> field and the other Advanced ansible options
                         are <strong>ansible only</strong> —
                         supplying one on a run of another type is rejected <code>422 ansible_only</code>; an unknown
-                        group is rejected <code>422 group_membership</code>.
+                        group is rejected <code>422 group_membership</code>. A runner that uses its
+                        <strong>own</strong> inventory cannot narrow a <strong>shell</strong> run to groups, so it
+                        refuses one that targets groups (<code>409 target_groups_local_inventory</code>) rather
+                        than run it on every host of the scope; an ansible run there still gets the
+                        <code>--limit</code>.
                     </p>
                 </div>
                 <div class="callout warn">

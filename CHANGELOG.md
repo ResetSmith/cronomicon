@@ -49,6 +49,10 @@ describes 2.6.3.
   - *What a run gets.* Ansible is given the names as `--limit`; a shell run
     goes to the groups' member hosts. Membership is read when the run starts,
     so a host added to a group later is included.
+    A runner that uses its own inventory cannot narrow a shell run to groups
+    (it reads no `--limit` for one), so it refuses such a run (409
+    `target_groups_local_inventory`) rather than run it on every host of the
+    scope; an Ansible run there still gets the names as `--limit`.
   - *One host or groups.* A job names a target host or groups, never both
     (422 `validation_failed`; `cronomicon validate` refuses the file). At most
     32, each a plain group name.
@@ -63,7 +67,7 @@ describes 2.6.3.
     `invalid_target_group`), and a stored value that cannot be read counts as
     a group that does not exist, never as "no groups". A scope that lists no
     groups (its hosts are in a runner's own inventory) has no membership to
-    check: the names go to that inventory as its limit.
+    check: an Ansible run's names go to that inventory as its limit.
   - *Screens.* The Jobs list's **Host** column is **Target** and shows the
     groups; the job's panel has **Target groups**; History shows a run's
     under *Target groups (the job's own)*, apart from the overrides of the

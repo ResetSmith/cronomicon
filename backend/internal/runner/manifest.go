@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -258,6 +259,15 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	certScope, cerr := execspec.RunScopeIsCertificate(r.Context(), s.db, traceID)
 	if cerr != nil {
 		httpx.Fail500(w, s.log, "db_error", cerr)
+		return
+	}
+	// 2.6.3: a shell run that targets groups cannot be narrowed by an agent
+	// on its own inventory: it resolves the scope to every host it lists and
+	// reads no --limit (an Ansible run does, so it is not refused). Refused,
+	// in the tone above: a run that named groups never widens to the scope.
+	if inventoryMode != "cronomicon" && runType != "ansible" && runType != "terraform" && len(runGroups) > 0 {
+		httpx.Fail(w, http.StatusConflict, "target_groups_local_inventory",
+			fmt.Sprintf("this run targets the inventory groups %s, which a runner using its own inventory cannot apply to a %s run: it would run on every host of the scope; run it on a runner that uses Cronomicon's inventory, or remove the groups", strings.Join(runGroups, ", "), runType))
 		return
 	}
 	// SC-13: the per-run key's type, the active CA's. An agency with no

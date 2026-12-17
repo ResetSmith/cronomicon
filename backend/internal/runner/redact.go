@@ -58,7 +58,8 @@ func addRedactionValue(vals []string, v string) []string { return redactdict.Add
 
 // RunAgencyIDs is the run's owner agency, as NewRedactor takes it (2.5.1
 // SG2.8). nil when it cannot be read: the dictionary then keeps every
-// agency's values, which masks more, never less.
+// agency's values, which masks more, never less, and names none of them
+// (2.6.3), since a name could be another agency's.
 func RunAgencyIDs(ctx context.Context, db *sql.DB, traceID string) []string {
 	var owner sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT owner_agency FROM runs WHERE id = ?`, traceID).Scan(&owner); err != nil {
@@ -78,7 +79,10 @@ func RunAgencyIDs(ctx context.Context, db *sql.DB, traceID string) []string {
 //
 // agencies are the run's (agency ids): only those agencies' and Global's
 // stored values are in its dictionary (2.5.1 SG2.8). nil keeps every agency's,
-// for a caller that cannot say whose the run is.
+// for a caller that cannot say whose the run is, and masks them all as plain
+// [REDACTED] (2.6.3): with every agency's values in the dictionary, a name
+// would show the run's readers another agency's secret names. What the run
+// was handed is still named (WithNames), since that is the run's own.
 func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope string, agencies []string, extra ...string) (*Redactor, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT value FROM env_vars WHERE scope = ? OR scope = '*'`, scope)
@@ -114,7 +118,11 @@ func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope stri
 			return nil, err
 		}
 		for _, n := range named {
-			entries = redactdict.AddEntry(entries, namedEntry(n, agencyNames))
+			e := namedEntry(n, agencyNames)
+			if agencies == nil {
+				e.Name, e.Owner = "", ""
+			}
+			entries = redactdict.AddEntry(entries, e)
 		}
 	}
 

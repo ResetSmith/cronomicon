@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
@@ -352,5 +353,54 @@ func TestManifestNoAnsibleOptionsOldAgentStillRuns(t *testing.T) {
 	m := getManifest(t, svc, as, traceID, tok)
 	if m.AnsibleOptions != nil {
 		t.Errorf("plain run grew an options block: %+v", m.AnsibleOptions)
+	}
+}
+
+// 2.6.3: a shell run that targets inventory groups is refused by a runner on
+// its own inventory, which would run it on every host of the scope (the agent
+// reads no --limit for a shell run). The job's own groups and a run's picked
+// groups alike; a run with no groups still gets its manifest.
+func TestManifestTargetGroupsLocalInventoryRefused(t *testing.T) {
+	svc := newTestService(t)
+	enableInjection(svc)
+	as := authSvc(t, svc)
+	runnerID, tok := "runner-tg1", "crn_run_tg1"
+	insertRunner(t, svc, runnerID, "tg1", "online", []string{"bash"})
+	bindRunnerToken(t, svc, tok, runnerID)
+	if _, err := svc.db.Exec(`UPDATE runners SET inventory='local', protocol_version=?, allow_secret_injection=1 WHERE id=?`, runnerproto.ProtocolVersion, runnerID); err != nil {
+		t.Fatalf("set local inventory: %v", err)
+	}
+	manifest := func(traceID string) *httptest.ResponseRecorder {
+		h := as.RequireRunner(http.HandlerFunc(svc.HandleGetManifest))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/runs/"+traceID+"/manifest", nil)
+		req.SetPathValue("traceId", traceID)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	plain := seedIdentityRun(t, svc, runnerID, "", "")
+	if rec := manifest(plain); rec.Code != http.StatusOK {
+		t.Fatalf("a run with no groups = %d, want 200; body %s", rec.Code, rec.Body.String())
+	}
+	for name, set := range map[string]string{
+		"the job's own groups": `UPDATE runs SET target_groups = '["db"]' WHERE id = ?`,
+		"groups picked for it": `UPDATE runs SET override_json = '{"groups":["db"]}' WHERE id = ?`,
+	} {
+		traceID := db.NewTraceID()
+		if _, err := svc.db.Exec(`
+			INSERT INTO runs(id, job_name, job_source, run_type, scope, status, runner_id, executor, triggered_by, trigger_kind, started_at, created_at)
+			VALUES(?, 'idjob', 'cronomicon', 'bash', 'prod', 'running', ?, 'runner', 'ops@x', 'manual', ?, ?)`,
+			traceID, runnerID, now(), now()); err != nil {
+			t.Fatalf("%s: seed run: %v", name, err)
+		}
+		if _, err := svc.db.Exec(set, traceID); err != nil {
+			t.Fatalf("%s: set groups: %v", name, err)
+		}
+		rec := manifest(traceID)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "target_groups_local_inventory") {
+			t.Errorf("%s on a local-inventory runner = %d, want 409 target_groups_local_inventory; body %s", name, rec.Code, rec.Body.String())
+		}
 	}
 }
