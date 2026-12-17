@@ -703,3 +703,31 @@ describe("the composer's file bindings (RK-12)", () => {
     expect(q.getByRole("alert").textContent).toMatch(/a bash job cannot take/);
   });
 });
+
+// 2.6.3 — the Scripts page's editor is redrawn with the lists' words (kind
+// tags, "What this script receives"). What Save sends must not move: written
+// against the editor before that, one row of each kind added and saved.
+describe("the script editor's save does not move (2.6.3)", () => {
+  it("sends one binding of each kind as it did", async () => {
+    manageEnvVars = true;
+    manageEnvVarsGlobal = true;
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("var", "BASE")] };
+    getResponses["/ssh/credentials"] = [{ id: "k1", label: "deploy" }];
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
+    const q = within(container);
+    await waitFor(() => expect(q.getByPlaceholderText("reference name…")).toBeTruthy());
+    const kindSelect = () => q.getAllByRole("combobox").find((el) => within(el).queryByRole("option", { name: /Secret/ })) as HTMLSelectElement;
+    const add = (kind: string, name: string, as = "") => {
+      fireEvent.change(kindSelect(), { target: { value: kind } });
+      fireEvent.change(q.getByPlaceholderText("reference name…"), { target: { value: name } });
+      fireEvent.change(q.getByPlaceholderText("inject as… (optional)"), { target: { value: as } });
+      fireEvent.click(q.getByRole("button", { name: "Add" }));
+    };
+    add("secret", "DB_PASS");
+    add("var", "REGION", "AREA");
+    add("key", "deploy");
+    fireEvent.click(q.getByRole("button", { name: "Save references" }));
+    await waitFor(() => expect(putBodies.length).toBe(1));
+    expect(putBodies[0]).toMatchSnapshot();
+  });
+});
