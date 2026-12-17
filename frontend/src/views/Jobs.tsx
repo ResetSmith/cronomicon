@@ -2253,9 +2253,10 @@ export function RunDialog({
   if (rawLimitActive && job.type === "ansible") {
     deviations.push({ label: "Raw --limit", detail: `${ansibleLimit.trim()}${replacesJobTarget}` });
   }
+  // 2.6.3: labelled as the dialog's sections and list now name these.
   if (sshUser.trim() || sshCredential) {
     deviations.push({
-      label: "Connect as",
+      label: "Logs in as",
       detail: [sshUser.trim() && `user ${sshUser.trim()}`, sshCredential && `key ${sshCredential}`].filter(Boolean).join(" · "),
     });
   }
@@ -2272,19 +2273,28 @@ export function RunDialog({
   }
   if (namedOverrides > 0) {
     deviations.push({
-      label: "Environment overrides",
-      detail: envRows.filter((r) => r.key.trim() !== "").map((r) => r.key.trim()).join(", "),
+      label: "Values for this run",
+      // Each is an override of whatever else would give the name a value.
+      detail: envRows
+        .filter((r) => r.key.trim() !== "")
+        .map((r) => `${r.key.trim()}=${r.value}`)
+        .join(", ") + " (override)",
     });
   }
   if (addedRefs.length > 0) {
-    deviations.push({ label: "References added", detail: addedRefs.map((b) => b.name).join(", ") });
+    deviations.push({
+      label: "Added for this run",
+      detail: addedRefs
+        .map((b) => `${b.kind === "secret" ? "secret" : b.kind === "key" ? "key file" : "variable"} ${b.name}${b.as ? ` as ${b.as}` : ""}`)
+        .join(", "),
+    });
   }
   if (overrideReason !== null && runAt === null) {
     deviations.push({ label: "During a freeze", detail: `${freezesWords(freezes)} — ${overrideReason}` });
   }
   if (runAt) {
     deviations.push({
-      label: "Scheduled",
+      label: "When it runs",
       detail: `runs ${fmtInAppZone(runAt, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} (app zone) — default: now`,
     });
   }
@@ -2330,6 +2340,8 @@ export function RunDialog({
     inputStates,
     envRows,
     addedRefs,
+    jobEnv: jobDetail.env ?? {},
+    declaredRefs: preflight.declared,
     scope: effScope,
     jobScope: job.scope ?? "",
     hostsPhrase,
@@ -2665,7 +2677,7 @@ export function RunDialog({
             they are changes, and listing them twice teaches skipping. */}
         {confirmInputRows.length > 0 && (
           <>
-            {confirmEyebrow("Inputs")}
+            {confirmEyebrow("Asked at run time")}
             <div
               role="list"
               aria-label="Inputs this run will use"

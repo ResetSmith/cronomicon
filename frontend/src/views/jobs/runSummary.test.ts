@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUMMARY_VALUE_CAP, buildRunSummary, truncate, type RunSummaryInput } from "./runSummary";
+import { FIXED_SHOWN, SUMMARY_VALUE_CAP, buildRunSummary, truncate, type RunSummaryInput } from "./runSummary";
 import type { InputState } from "./RunInputs";
 
 // RS-2 (the run-summary plan) — the summary model.
@@ -64,7 +64,8 @@ describe("buildRunSummary — groups", () => {
     // say" — and "what will this run use" deserves an answer either way.
     const g = group(base(), "inputs")!;
     expect(g.rows).toHaveLength(1);
-    expect(g.rows[0].value).toBe("this job declares none");
+    expect(g.rows[0].label).toBe("Asks for nothing");
+    expect(g.rows[0].value).toBe("and receives nothing declared");
     expect(g.rows[0].accent).toBeUndefined();
   });
 
@@ -117,9 +118,41 @@ describe("buildRunSummary — answers", () => {
     expect(g.rows.map((r) => r.key)).toEqual(["none"]);
   });
 
-  it("lists added references by name", () => {
-    const r = row(base({ addedRefs: [{ name: "DB_PASSWORD" }, { name: "API_KEY" }] }), "inputs", "refs")!;
-    expect(r.value).toBe("DB_PASSWORD, API_KEY");
+  it("lists each added reference by the name the script reads, accented, this run only", () => {
+    const g = group(base({ addedRefs: [{ kind: "secret", name: "DB_PASSWORD" }, { kind: "var", name: "API_KEY", as: "KEY" }] }), "inputs")!;
+    const added = g.rows.filter((r) => r.key.startsWith("added:"));
+    expect(added.map((r) => [r.label, r.value, r.note, r.accent])).toEqual([
+      ["DB_PASSWORD", "stored secret", "this run only", "warning"],
+      ["KEY", "stored variable", "this run only", "warning"],
+    ]);
+  });
+
+  // 2.6.3 — the rail lists what the dialog's list shows: the declared
+  // references and the job's fixed values, quietly.
+  it("lists the declared references and the job's fixed values, never accented", () => {
+    const g = group(
+      base({ declaredRefs: [{ kind: "key", name: "deploy" }], jobEnv: { REGION: "eu-1", EMPTY: "" } }),
+      "inputs",
+    )!;
+    const rows = g.rows.filter((r) => r.key.startsWith("ref:") || r.key.startsWith("fixed:"));
+    expect(rows.map((r) => [r.label, r.value, r.note])).toEqual([
+      ["deploy", "SSH key file", "declared"],
+      ["REGION", "eu-1", "job's fixed value"],
+      ["EMPTY", "—", "job's fixed value"],
+    ]);
+    expect(rows.every((r) => r.accent === undefined)).toBe(true);
+  });
+
+  it("shows a fixed value replaced for this run once, as the value for this run", () => {
+    const g = group(base({ jobEnv: { REGION: "eu-1" }, envRows: [{ key: "REGION", value: "us-2" }] }), "inputs")!;
+    expect(g.rows.filter((r) => r.label === "REGION").map((r) => [r.value, r.note])).toEqual([["us-2", "override"]]);
+  });
+
+  it("caps the fixed values and says how many more", () => {
+    const env = Object.fromEntries(Array.from({ length: FIXED_SHOWN + 3 }, (_, n) => [`V${n}`, "x"]));
+    const g = group(base({ jobEnv: env }), "inputs")!;
+    expect(g.rows.filter((r) => r.key.startsWith("fixed:V"))).toHaveLength(FIXED_SHOWN);
+    expect(g.rows.find((r) => r.key === "fixed:more")?.value).toBe("+3 more fixed values");
   });
 
   it("truncates a long value for display", () => {

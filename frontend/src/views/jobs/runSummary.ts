@@ -82,11 +82,22 @@ const provenanceNote = (from: InputState["from"]): string | undefined => {
   }
 };
 
+/** How many of the job's fixed values the rail lists before "+N more". */
+export const FIXED_SHOWN = 8;
+
+/** A reference's kind in the words the lists use. */
+const refKindWord = (kind?: string): string =>
+  kind === "secret" ? "stored secret" : kind === "key" ? "SSH key file" : kind === "var" ? "stored variable" : "stored reference";
+
 export type RunSummaryInput = {
   // Answers
   inputStates: InputState[];
   envRows: { key: string; value: string }[];
-  addedRefs: { name: string }[];
+  addedRefs: { kind?: string; name: string; as?: string }[];
+  /** 2.6.3: the job's fixed values (its env), shown quietly: nothing in the dialog changed them. */
+  jobEnv?: Record<string, string>;
+  /** 2.6.3: the job's and the script's declared references, shown quietly by name and kind. */
+  declaredRefs?: { kind: string; name: string; as?: string }[];
   // Where it runs
   scope: string;
   jobScope: string;
@@ -174,16 +185,34 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
       note: "override",
     });
   }
-  if (i.addedRefs.length > 0) {
+  // 2.6.3 — what the dialog's list shows, the rail shows: the declared
+  // references and the job's fixed values (quiet: nothing here changed them),
+  // then each reference added for this run (accented: the operator added it).
+  for (const b of i.declaredRefs ?? []) {
+    answers.push({ key: `ref:${b.kind}:${b.name}:${b.as ?? ""}`, label: b.as || b.name, value: refKindWord(b.kind), note: "declared" });
+  }
+  for (const b of i.addedRefs) {
     answers.push({
-      key: "refs",
-      label: "References added",
-      value: truncate(i.addedRefs.map((b) => b.name).join(", ")),
+      key: `added:${b.kind ?? ""}:${b.name}:${b.as ?? ""}`,
+      label: b.as || b.name,
+      value: refKindWord(b.kind),
       accent: "warning",
+      note: "this run only",
     });
   }
+  // A fixed value replaced for this run is shown once, as the value for this
+  // run above. Capped: a job with many fixed values must not lengthen the rail
+  // past its answers.
+  const runKeys = new Set(i.envRows.map((r) => r.key.trim()).filter(Boolean));
+  const fixed = Object.entries(i.jobEnv ?? {}).filter(([k]) => !runKeys.has(k));
+  for (const [k, v] of fixed.slice(0, FIXED_SHOWN)) {
+    answers.push({ key: `fixed:${k}`, label: k, value: v === "" ? "—" : truncate(v), note: "job's fixed value" });
+  }
+  if (fixed.length > FIXED_SHOWN) {
+    answers.push({ key: "fixed:more", label: "", value: `+${fixed.length - FIXED_SHOWN} more fixed values` });
+  }
   if (answers.length === 0) {
-    answers.push({ key: "none", label: "No inputs", value: "this job declares none" });
+    answers.push({ key: "none", label: "Asks for nothing", value: "and receives nothing declared" });
   }
 
   // ── Where it runs ──────────────────────────────────────────────────────────

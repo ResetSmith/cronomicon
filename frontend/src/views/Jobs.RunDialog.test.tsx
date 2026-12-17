@@ -723,8 +723,8 @@ describe("RunDialog — rail layout (RU)", () => {
   it("keeps the Answers header for a job that declares no prompts", () => {
     // A silently missing group reads as "didn't load", not "nothing to say".
     const { rail } = renderRail(ansible());
-    expect(rail().getByText("No inputs")).toBeTruthy();
-    expect(rail().getByText("this job declares none")).toBeTruthy();
+    expect(rail().getByText("Asks for nothing")).toBeTruthy();
+    expect(rail().getByText("and receives nothing declared")).toBeTruthy();
   });
 
   it("shows an answer's VALUE in the rail as it is typed, before any press of Run", () => {
@@ -1409,6 +1409,32 @@ async function pickRunKind(q: ReturnType<typeof within>, kind: "secret" | "var" 
 }
 
 describe("RunDialog — what the script receives, as one list (2.6.3)", () => {
+  it("the confirmation window names the changes as the list does", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    knownSecrets = ["DB_PASS"];
+    detailResponse = makeJob([{ name: "TICKET", required: true, default: "CHG-1" }]);
+    const { q, runBtn, openOptions, openOverrides } = renderDialog({ id: 1, name: "deploy-api", type: "bash", scope: "Prod" } as unknown as Job);
+    await vi.waitFor(() => expect(q.getByLabelText("TICKET")).toBeTruthy());
+    openOptions();
+    openOverrides();
+    fireEvent.change(q.getByLabelText("Name of a value for this run"), { target: { value: "REGION" } });
+    fireEvent.change(q.getByLabelText("Value of REGION"), { target: { value: "us-2" } });
+    await pickRunKind(q, "secret");
+    fireEvent.change(await q.findByLabelText(/Add a stored secret to this run/), { target: { value: "DB_PASS" } });
+    await q.findByText("CRONOMICON_SECRET_DB_PASS");
+    fireEvent.change(q.getByPlaceholderText("Per-host default user"), { target: { value: "deploy" } });
+    fireEvent.click(runBtn());
+
+    expect(q.getByText("Asked at run time")).toBeTruthy();
+    const changed = within(q.getByRole("list", { name: "Settings changed from the job's defaults" }));
+    expect(changed.getByText("Values for this run")).toBeTruthy();
+    expect(changed.getByText("REGION=us-2 (override)")).toBeTruthy();
+    expect(changed.getByText("Added for this run")).toBeTruthy();
+    expect(changed.getByText("secret DB_PASS")).toBeTruthy();
+    expect(changed.getByText("Logs in as")).toBeTruthy();
+    expect(changed.queryByText("Environment overrides")).toBeNull();
+  });
+
   it("shows the job's fixed values, read-only, and says what a value for this run replaces", async () => {
     detailResponse = makeJob([], { REGION: "eu-1", EMPTY: "" });
     const { q, openInputs, openOverrides } = renderDialog({ id: 1, name: "deploy-api", type: "bash", scope: "Prod" } as unknown as Job);
