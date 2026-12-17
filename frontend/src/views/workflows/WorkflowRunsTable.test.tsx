@@ -97,3 +97,42 @@ describe("WorkflowRunsTable status filter (F-1/F-2)", () => {
     expect(screen.getAllByText("Cancelled").length).toBe(2);
   });
 });
+
+// 2.6.3 — the workflow panel's runs at full width: History's columns but the
+// Workflow one (the panel is the workflow), no filter bar, and a height cap
+// that holds while no run is open and lifts when one is.
+describe("WorkflowRunsTable in a panel (compact)", () => {
+  const renderPanel = (wide: boolean) =>
+    render(
+      <MemoryRouter>
+        <WorkflowRunsTable compact wide={wide} storageKey={`test-panel-${wide}`} filterWorkflow={{ id: 1, name: "nightly" }} />
+      </MemoryRouter>,
+    );
+
+  it("keeps Completed, Triggered By and Schedule when wide, not Workflow", async () => {
+    renderPanel(true);
+    await waitFor(() => expect(document.querySelector("tbody tr")).toBeTruthy());
+    const heads = [...document.querySelectorAll("thead th")].map((th) => th.textContent ?? "");
+    for (const label of ["Completed", "Triggered By", "Schedule"]) {
+      expect(heads.some((h) => h.includes(label))).toBe(true);
+    }
+    expect(heads.some((h) => h.includes("Workflow"))).toBe(false);
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("leaves them out when not wide", async () => {
+    renderPanel(false);
+    await waitFor(() => expect(document.querySelector("tbody tr")).toBeTruthy());
+    const heads = [...document.querySelectorAll("thead th")].map((th) => th.textContent ?? "");
+    expect(heads.some((h) => h.includes("Completed"))).toBe(false);
+  });
+
+  it("caps its height until a run is opened", async () => {
+    renderPanel(true);
+    await waitFor(() => expect(document.querySelector("tbody tr")).toBeTruthy());
+    const box = screen.getByTestId("workflow-runs-scroll");
+    expect(box.style.maxHeight).toBe("340px");
+    fireEvent.click(document.querySelector("tbody tr") as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("workflow-runs-scroll").style.maxHeight).toBe(""));
+  });
+});

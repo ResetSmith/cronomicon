@@ -8,7 +8,7 @@ import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { AlertBanner, Btn, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, SectionLabel, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
+import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, SectionLabel, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
@@ -524,11 +524,12 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
 
       {warnings.length > 0 && (
         <div>
-          <SectionLabel>Lint</SectionLabel>
+          <SectionLabel>Lint ({warnings.length})</SectionLabel>
           {dangers.length > 0 && (
             <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
           )}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {/* 2.6.3: a wrap of chips stops at about five rows and scrolls. */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {warnings.map((w, i) => (
               <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />
             ))}
@@ -539,7 +540,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
       <ScriptBody script={s} />
 
       <div>
-        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} />
+        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} capped />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           ✓ already defined as an Env Var or Secret · ● required · ○ optional (the script supplies a default).
           A job gives them a value as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for
@@ -570,7 +571,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
             No job references this script yet — it is an orphan.
           </div>
         ) : (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <div data-testid="script-used-by" style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {usedByChips.map((j, i) => (
               <span
                 key={`${j.name}:${i}`}

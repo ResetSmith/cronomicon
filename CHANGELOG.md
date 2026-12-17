@@ -172,6 +172,13 @@ describes 2.6.3.
     the script receives, schedules, both reaction lists) grows to about ten
     rows and then scrolls (`CappedList`, `LIST_MAX_H`), with its count in
     the heading. Target groups take the whole row and stop at five lines.
+    The same change elsewhere: a workflow's panel puts its steps in the
+    right column and **Recent runs** below both at full width with History's
+    columns (`WorkflowRunsTable` `wide`), capped at about ten rows until a
+    run is opened; *Used by* on Scripts and Schedules, a script's *Lint* and
+    its detected variables stop at about five rows of chips (`CHIPS_MAX_H`);
+    and a runner's *Recent jobs* in a narrow column drops *By* rather than
+    let the *Job* column vanish (`showsBy`).
   - *History's run detail* files what a run recorded under *What the script
     received*, *Where it ran*, *How it logged in* and *Advanced*, where it
     was one *Ad-hoc overrides (this run)* block and an *Injected references*

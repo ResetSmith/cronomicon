@@ -7,7 +7,7 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn 
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, SectionLabel, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
+import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, SectionLabel, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -601,7 +601,8 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             No job or workflow references this schedule yet — it is an orphan.
           </div>
         ) : (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          // 2.6.3: a wrap of chips stops at about five rows and scrolls.
+          <div data-testid="schedule-used-by" style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {usedBy.map((u) => (
               <span
                 key={`${u.kind}:${u.uid || u.name}`}

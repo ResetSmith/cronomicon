@@ -2460,6 +2460,9 @@ export function InfoBody({ children, margin = "0 0 10px" }: { children: ReactNod
 // The section's heading carries the count, so a list cut off is never a
 // surprise. Lists fetched a page at a time (RecentRuns) page instead.
 export const LIST_MAX_H = 340;
+// A wrap of chips (used by, lint, detected variables) stops sooner: about five
+// rows of chips, then it scrolls. Its heading carries the count too.
+export const CHIPS_MAX_H = 136;
 
 export function CappedList({ children, maxHeight = LIST_MAX_H }: { children: ReactNode; maxHeight?: number | string }) {
   return <div style={{ maxHeight, overflowY: "auto" }}>{children}</div>;
