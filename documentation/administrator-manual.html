@@ -6932,7 +6932,7 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                         key, or <em>any runner</em> otherwise. With Connect as on an unbound scope, the local runner
                         can take the run too when it is on for the agency; bind the scope (&sect;7.10) if the run
                         must go to the agent. After the run, the run's detail in History shows the key under
-                        <strong>Injected references</strong>, and the key's <strong>Usage</strong> (Env Vars
+                        <strong>What the script received</strong> (<em>Injected references</em> before 2.6.3), and the key's <strong>Usage</strong> (Env Vars
                         &rarr; SSH Keys &rarr; the row) lists the run. An Ansible run's log also has a line
                         <code>cronomicon: auth: -e ansible_ssh_private_key_file CRONOMICON_KEY_&lt;label&gt; &rarr;
                             &lt;path&gt;</code>.</li>
@@ -8622,7 +8622,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         opens to each runner in its agency when a host is offline for two weeks.</p>
                     <p>The UI shows the state in each place: the Scopes row
                         (<em>runner-dmz-01 &middot; deregistered</em>, with a <strong>replace</strong> link), the
-                        job detail's <strong>Run on</strong> row, and the waiting run's reason. Only an operator
+                        job detail's <strong>Runs on</strong> row, and the waiting run's reason. Only an operator
                         opens the scope again. There are three ways:</p>
                     <ul>
                         <li><strong>Restore placement.</strong> A host that enrolls again gets a <em>new</em> runner
@@ -12856,7 +12856,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dd>Ad-hoc <code>scope</code>/<code>targetHosts</code>/<code>env</code> given
                         in the Run dialog for a single manual run. (There is no per-run choice of runner.) The effective values land in the run's own columns.
                         What was overridden is also recorded as an audit envelope (<code>runs.override_json</code>) and
-                        shows in History as <em>&ldquo;Ad-hoc overrides (this run)&rdquo;</em>. Override env is
+                        shows in History under <em>What the script received</em>, <em>Where it ran</em>, <em>How it
+                            logged in</em> and <em>Advanced</em> (<em>&ldquo;Ad-hoc overrides (this run)&rdquo;</em>
+                        before 2.6.3). Override env is
                         plaintext, but it goes to the per-run log redactor. The envelope also carries audit-only keys
                         that never change what the run does: the prompt metadata, and <code>reviewedSections</code>
                         &mdash; which Run dialog sections the operator had open, plus <code>confirmation</code> when a

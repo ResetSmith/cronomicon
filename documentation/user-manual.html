@@ -3840,10 +3840,13 @@
                 <p>Expand a row for the metadata grid (<strong>Run type</strong>, <strong>Source file</strong>, a 12-char <strong>Content
                         hash</strong> with the full hash on hover, <strong>Synced</strong> time), the <strong>inline tag
                         editor</strong> (SQLite-only, preserved on sync, editable by any logged-in user), an optional <a
-                        href="#scripts">Lint</a> section, the body, a <em>“Variables this script uses”</em> panel, a
-                    <strong>reference-bindings</strong> editor (<a href="#refbindings">§11.6</a>) — with a
-                    <strong>Suggest from body</strong> button that scans the script to prefill likely Secret / Variable
-                    / SSH-key bindings — and the <strong>Used by</strong> reverse index (the job chips that reference
+                        href="#scripts">Lint</a> section, the body, a <em>“Variables this script uses”</em> panel,
+                    <strong>What this script receives</strong> (<em>References</em> before 2.6.3; <a
+                        href="#refbindings">§11.6</a>) — the stored secrets, variables and SSH key files the script is
+                    handed on every job that runs it, each row tagged with its kind as in the composer's list (where
+                    each job shows them marked <em>from the script</em>), with a kind select (<em>Stored secret</em>,
+                    <em>Stored variable</em>, <em>SSH key file</em>) and a <strong>Suggest from body</strong> button
+                    that scans the script to prefill likely bindings — and the <strong>Used by</strong> reverse index (the job chips that reference
                     it, or <em>“…it is an orphan.”</em>).
                 </p>
                 <p>An inline <code>command</code>/<code>script</code> body comes straight from the database. A
@@ -4062,17 +4065,24 @@
                 <h3>7.2 The job detail panel</h3>
                 <p>Click any row (not the Actions cell) to expand an in-place, read-only detail panel — the row is also
                     reachable with <span class="kbd">Tab</span> and opens on <span class="kbd">Enter</span> or <span
-                        class="kbd">Space</span> — showing where it runs, last/next run, last duration, a <strong>Waiting
-                        because</strong> line when the job is queued (a <em>reason</em>, spelled out rather than the raw
-                    <code>runner_lost</code>-style wire value), a per-entry <strong>Schedules</strong> list, the
-                    executable source (a linked <code>scriptRef →</code>, an inline command, an inline script, or a
-                    script-file path), a read-only <strong>Run inputs</strong> section (shown only when the job declares
-                    them — each row lists the label/name, a <code>● required</code> marker, the default, and any allowed
-                    options), a <strong>reference-bindings</strong> editor (<a href="#refbindings">§11.6</a>) where an
-                    admin declares the Secrets / Variables / SSH keys this job injects at run time — that is <strong>one
-                        row per reference</strong> carrying the kind dot, the derived <code>CRONOMICON_*</code> name, the
-                    resolve verdict, the state pill, the reason and the remove control (healthy references get a row too, so the section stays a complete
-                    inventory of what the job consumes) — a <strong>duration sparkline</strong> of the last ~20 runs,
+                        class="kbd">Space</span>. Since 2.6.3 its left column is in the <a href="#compose">Job
+                        Composer</a>'s parts, read-only: <strong>Where it runs</strong> (<strong>Runs on</strong>,
+                    and the job's target groups); <strong>How it logs in</strong> (Connect as, Log in with key, and
+                    for an Ansible job the become password and the Ansible Vault password; one line when the job
+                    sets none; no such section on a Terraform job); <strong>What the script receives</strong> (one
+                    list: the inputs <em>asked at run time</em>, each with its label/name, a <code>● required</code>
+                    marker, the default and any allowed options; the job's and its script's stored secrets,
+                    variables and key files, each by its derived <code>CRONOMICON_*</code> name with its kind, its
+                    check and, for a script's, <em>from the script</em>; the job's <strong>fixed values</strong>;
+                    and the names it takes from the runner's environment); and <strong>When it runs</strong> (its
+                    working calendars, then file arrivals and the <strong>Schedules</strong> list). Change any of
+                    them in the composer (<strong>Edit in Composer</strong> on the section); a job managed in Git
+                    keeps its <strong>SSH key files</strong> editor here, since its file does not state them. The
+                    panel also shows last/next run, last duration, a <strong>Waiting because</strong> line when the
+                    job is queued (a <em>reason</em>, spelled out rather than the raw
+                    <code>runner_lost</code>-style wire value), the executable source (a linked <code>scriptRef
+                        →</code>, an inline command, an inline script, or a script-file path), a <strong>duration
+                        sparkline</strong> of the last ~20 runs,
                     and a <strong>Recent runs</strong> table. Click a run row to lazily load its <strong>redacted
                         log</strong>; a <code>Reason:</code> line appears above it for killed / lost / timed-out runs.
                 </p>
@@ -4124,7 +4134,8 @@
                 <p>In the <strong>Recent runs</strong> table, opening the log of a run that is <em>still going</em>
                     follows it live — see the tailing note in <a href="#history">§12.3</a>; a finished run's log loads
                     once.</p>
-                <p>The panel's first field, <strong>Run on</strong>, is the whole answer to <em>where</em> the job
+                <p>The first field of <strong>Where it runs</strong>, <strong>Runs on</strong> (<em>Run on</em> before
+                    2.6.3), is the whole answer to <em>where</em> the job
                     runs. It names the runners the job's <strong>scope is bound to</strong>, each as a chip followed by
                     <em>bound to scope &lt;name&gt;</em>; a bound runner that cannot take work right now says why on
                     its chip (<em>offline</em>, <em>deregistered</em>, <em>not in this scope's agency</em>). When the
@@ -4162,7 +4173,7 @@
                     <figcaption>The expanded detail panel of a job managed in Git: actions at the top right, with
                         <strong>Download files</strong> and no Edit or Delete; Notes; the <em>managed in Git</em>
                         notice with the job's file and whose repository it is in; then configuration left
-                        (<strong>Run on</strong>, SSH key) and activity right (duration trend, analytics), and the
+                        (<strong>Run on</strong>, SSH key; since 2.6.3 the four parts described above) and activity right (duration trend, analytics), and the
                         not-recorded tail line.</figcaption>
                 </figure>
 
@@ -4446,7 +4457,7 @@
                         under it: an agent that serves the scope, declares the ssh-certificates feature and holds a
                         certificate grant for it (for the login you connect as, when there is one) takes the run; the
                         local runner does not; no SSH key is handed to the run; and while SSH certificates are off for
-                        the installation, the run waits. The job's panel says the same on its <strong>Run on</strong>
+                        the installation, the run waits. The job's panel says the same on its <strong>Runs on</strong>
                         row.</p>
                     <p class="muted">A run with no scope (of a job made before 2.5.3) is the job's agency's: any
                         runner that serves the agency may take it. The
@@ -4604,9 +4615,11 @@
                             <em>(default)</em> quietly, <em>(you)</em> / <em>(override)</em> in the warning tone, or
                             <em>(required &mdash; not filled)</em> when nothing will be sent. A default is exactly the
                             value nobody typed in this dialog, which is why it is shown rather than assumed.</p>
-                        <p>Beneath that, <strong>Changed settings</strong> lists each deviation from the job's defaults
-                            (scope override, host/group subset, raw <code>--limit</code>, Connect as, check
-                            mode, tags, become, extra variables, env overrides, added references) against the default it
+                        <p>(Since 2.6.3 that first list is headed <strong>Asked at run time</strong>.) Beneath it,
+                            <strong>Changed settings</strong> lists each deviation from the job's defaults (scope
+                            override, host/group subset, raw <code>--limit</code>, <em>Logs in as</em>, check mode,
+                            tags, become, extra variables, <em>Values for this run</em> with each
+                            <code>NAME=value</code>, <em>Added for this run</em>, <em>When it runs</em>) against the default it
                             replaces, in one bounded box that scrolls on its own so a long list can never push the
                             buttons off the panel. A run that changes nothing reads <em>"No settings changed &mdash;
                             this run uses the job exactly as configured."</em> there instead. <em>Back</em> returns to
@@ -4710,8 +4723,8 @@
                 <ul>
                     <li><span class="pill">you</span> — you typed or selected it.</li>
                     <li><span class="pill">default</span> — pre-filled from the declared default, untouched.</li>
-                    <li><span class="pill">override</span> — an <strong>Environment overrides</strong> row further down
-                        uses the same key, and wins.</li>
+                    <li><span class="pill">override</span> — a <strong>value for this run</strong> of the same name
+                        (one of the list's rows) wins.</li>
                     <li><span class="pill">job env</span> — the job's own env supplies it; the field isn't needed.</li>
                 </ul>
                 <p>A required input in two distinct states: <code>● required</code> means <em>nothing at all</em> will
@@ -4761,8 +4774,9 @@
                         (<code>{env, hosts, groups, scope, sshUser, sshCredential}</code> and the ansible options — the
                         key by <em>label</em>,
                         never material) is persisted with the run as an <strong>override envelope</strong> and surfaced
-                        in the <a href="#history">History run-detail</a> drawer under <em>“Ad-hoc overrides (this
-                            run)”</em>; a plain scheduled/default run has no envelope. The effective values still land
+                        in the <a href="#history">History run-detail</a> drawer under <em>What the script
+                            received</em>, <em>Where it ran</em>, <em>How it logged in</em> and <em>Advanced</em> (one
+                        block, <em>“Ad-hoc overrides (this run)”</em>, before 2.6.3); a plain scheduled/default run has no envelope. The effective values still land
                         in the run's own scope/host/env, so whichever runner takes it applies them with no change.</p>
                 </div>
                 <h3 id="stop-disposition">7.6 Stopping a run, and saying what it meant</h3>
@@ -6102,7 +6116,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         <strong>workflow step</strong> is not refused this way. That case is caught at authoring time
                         instead: if a job is scheduled and declares a required input with no default that neither the
                         job env nor the schedule's env supplies, the Composer warns you, and the same warning appears
-                        read-only in the job's <strong>Run inputs</strong> panel on the <a href="#jobs">Jobs</a> page.
+                        read-only in the job's panel on the <a href="#jobs">Jobs</a> page, under <em>Asked at run
+                            time</em> in <strong>What the script receives</strong>.
                         Give the input a default, or supply it from the job env or the schedule's env.
                     </p>
                 </div>
@@ -7170,7 +7185,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         class="tag">Variable</span> <span class="tag">SSH Key</span>), type the reference
                     <strong>name</strong> (a datalist offers your known Env Vars rows), and <strong>Add</strong>; each
                     binding is <strong>one row</strong> carrying a coloured kind dot, the derived <code>CRONOMICON_*</code>
-                    reference, the verdict, the state pill, the reason in words and a remove control. A bound name with
+                    reference, its kind in words (since 2.6.3), the verdict, the state pill, the reason in words and a remove control. A bound name with
                     <em>no</em> matching Env Vars row shows a <strong>⚠</strong> — <em>“the run will fail closed unless
                         it is created.”</em> Rows render for <em>healthy</em> references too, so the section stays a
                     complete inventory of what this job or script consumes rather than a list of only its problems.
@@ -7341,9 +7356,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                 <div class="callout note">
                     <div class="ct"><span class="em">👁️</span> A run records the reference <em>names</em> it injected —
                         never the values</div>
-                    <p>Open a run in <a href="#history">History</a> and its detail shows an <strong>“Injected references
-                            (N)”</strong> panel — the derived reference names actually injected at dispatch, taken from
-                        the audit trail. <em>Values are never shown</em>, and a <strong>Vault-source secret can never be
+                    <p>Open a run in <a href="#history">History</a> and its detail lists, under <strong>What the
+                            script received</strong> (<em>“Injected references (N)”</em> before 2.6.3), the derived
+                        reference names actually injected at dispatch, each with its kind, taken from the audit trail. <em>Values are never shown</em>, and a <strong>Vault-source secret can never be
                             revealed</strong> through the UI at all (a reveal returns <code>409</code>) — only the
                         internal dispatch path reads it.</p>
                 </div>
@@ -7688,18 +7703,23 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     </li>
                 </ol>
                 <div class="callout note">
-                    <div class="ct"><span class="em">🎛️</span> “Ad-hoc overrides (this run)”</div>
-                    <p>If the run was a manual trigger that overrode env and/or hosts (§7.5), the detail drawer shows an
-                        <strong>“Ad-hoc overrides (this run)”</strong> block listing the overridden
-                        <strong>Hosts</strong> and <strong>Env</strong> (<code>KEY=value</code>), with the caveat
-                        <em>“Operator-supplied for this run, stored plaintext (not secrets) — masked in logs only on a
-                            best-effort basis.”</em> The run's effective scope and the runner that took it appear in
-                        the main detail grid. A plain scheduled/default/workflow run has no such block.
+                    <div class="ct"><span class="em">🎛️</span> What the run received, where it ran, how it logged in</div>
+                    <p>Since 2.6.3 the detail drawer files what a run recorded under the Run dialog's headings, in the
+                        past tense (one block, <em>“Ad-hoc overrides (this run)”</em>, before): <strong>What the script
+                            received</strong> — the unfilled-input audit below, the <em>Values for this run (answers
+                            and overrides)</em> as <code>KEY=value</code> with the caveat <em>“Given for this run,
+                            stored plaintext (not secrets) — masked in logs only on a best-effort basis”</em>, and the
+                        stored references it was handed; <strong>Where it ran</strong> — a scope chosen for it, the
+                        job's own target groups, hosts and groups chosen for it, a raw <code>--limit</code>;
+                        <strong>How it logged in</strong> — an identity chosen for it; and <strong>Advanced</strong> —
+                        the Ansible flags and extra-vars. Check mode, when set, leads the whole block. A heading with
+                        nothing under it is not drawn, and a plain scheduled/default/workflow run may show none. A run
+                        does not record the job's fixed values as they were, and the drawer says so.
                     </p>
                     <p>A run that proceeded with a declared <strong>required run input</strong> left empty is flagged in
                         two places: an amber <code>⚠ N unfilled</code> badge on the executions <em>row</em>, so you can
-                        spot affected runs without opening each one, and a <strong>Run inputs</strong> block at the top
-                        of the detail drawer naming them. That block also states whether an operator acknowledged it —
+                        spot affected runs without opening each one, and a warning at the top of <strong>What the
+                            script received</strong> in the detail drawer naming them. That block also states whether an operator acknowledged it —
                         <em>“The operator was shown this in the Run dialog and chose to run without it”</em> versus
                         <em>“No operator acknowledgment was recorded”</em>, which is how you tell a deliberate human
                         decision from a schedule, workflow, or API trigger that nobody reviewed. Where each supplied
@@ -7708,9 +7728,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     </p>
                 </div>
                 <div class="callout note">
-                    <div class="ct"><span class="em">👁️</span> “Injected references (this run)”</div>
+                    <div class="ct"><span class="em">👁️</span> The references a run was handed</div>
                     <p>If the run injected any declared <a href="#refbindings">reference bindings</a> (§11.6), the
-                        drawer shows an <strong>“Injected references (N)”</strong> panel — the derived reference
+                        drawer lists them under <strong>What the script received</strong> (<em>“Injected references
+                            (N)”</em> before 2.6.3), each with its kind — the derived reference
                         <em>names</em> (<code>CRONOMICON_SECRET_/VAR/KEY_…</code>) actually resolved and injected at
                         dispatch, from the audit trail. <strong>Values are never shown.</strong> A run that injected
                         none renders no panel.
@@ -10762,8 +10783,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <dd>Ad-hoc <code>scope</code>/<code>targetHosts</code>/<code>targetGroups</code>/<code>env</code>
                         (and the connect-as identity and ansible options) supplied in the Run dialog for a single manual run. The effective values land in the run's own
                         columns; what was overridden is also recorded as an audit envelope
-                        (<code>runs.override_json</code>) and shown in History as <em>“Ad-hoc overrides (this
-                            run)”</em>. Override env is plaintext but is fed to the per-run log redactor. See <a
+                        (<code>runs.override_json</code>) and shown in History under <em>What the script
+                            received</em>, <em>Where it ran</em>, <em>How it logged in</em> and <em>Advanced</em>
+                        (<em>“Ad-hoc overrides (this run)”</em> before 2.6.3). Override env is plaintext but is fed to the per-run log redactor. See <a
                             href="#jobs">§7.5</a>.</dd>
                     <dt>Pinned step (step by identity)</dt>
                     <dd>A step of a workflow built in the app names its job, or its sub-workflow, by identity, not by

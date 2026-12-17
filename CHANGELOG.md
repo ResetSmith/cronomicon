@@ -147,6 +147,30 @@ describes 2.6.3.
     (`reviewedSections`: `variables`, `targets`, `method`, `when-to-run`): a
     test written against the old dialog holds a run's request as it was.
     The rail, the confirmation window and History still say *override*.
+- **One vocabulary on every screen that shows a job or a run.** The words
+  the composer and the Run dialog now share reach the other screens:
+  - *A job's panel* (Jobs page) is in the composer's four parts, read-only:
+    *Where it runs* (**Runs on**, was Run on; target groups), *How it logs
+    in* (Connect as, Log in with key, the become and Ansible Vault passwords;
+    the panel did not show the login before), *What the script receives* (the
+    inputs asked at run time, the job's and its script's stored references
+    with kind tags, and, new here, its **fixed values** and the names it takes
+    from the runner's environment) and *When it runs*. It replaces *Secrets &
+    variables* and *Run inputs*. Key files are edited in the composer; a job
+    from Git keeps its *SSH key files* editor here, its only in-app home.
+  - *History's run detail* files what a run recorded under *What the script
+    received*, *Where it ran*, *How it logged in* and *Advanced*, where it
+    was one *Ad-hoc overrides (this run)* block and an *Injected references*
+    panel. Check mode still leads; empty headings are not drawn; it says a
+    run does not record the job's fixed values.
+  - *The Run dialog's confirmation window* heads its inputs *Asked at run
+    time* and names changes *Values for this run* (with each value, still an
+    override), *Added for this run*, *Logs in as* and *When it runs*. The
+    *This run* rail lists the job's declared references and fixed values too.
+  - *The Scripts page*: *References* is *What this script receives*, with
+    the kind tags and kind names the lists use.
+  - *Notices*: "A job's target host is not one of its scope's hosts" (the
+    code is unchanged).
 - **A runner's expanded row is shorter and its columns end level.** *SSH
   keys* and *SSH certificates* were the last two sections of the left
   column, which ran a screen longer than the right one, so *Recent jobs*
