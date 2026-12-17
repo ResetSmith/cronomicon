@@ -1396,6 +1396,9 @@ export function ReferencePreflightPanel({
   onAdd,
   onRemove,
   runType,
+  part,
+  kind,
+  trailing,
 }: {
   state: RunReferencePreflight;
   scope: string;
@@ -1404,9 +1407,19 @@ export function ReferencePreflightPanel({
   onRemove?: (b: ReferenceBinding) => void;
   /** The job's run type, for the key-delivery notice (LR-47). */
   runType?: string | null;
+  /** 2.6.3 — the Run dialog draws what a run receives as ONE list with one Add
+   *  control, so it takes this panel in halves: "rows" is the references (the
+   *  job's and the script's, then those added for this run), the resolve line,
+   *  the key notice and the unresolved list; "add" is the form that adds one
+   *  stored reference of `kind`, with no kind select. Omitted, the whole panel
+   *  as before. */
+  part?: "rows" | "add";
+  kind?: Kind;
+  /** With part "rows": what a row says after its name (its kind, in words). */
+  trailing?: (b: ReferenceBinding, added: boolean) => React.ReactNode;
 }) {
   const { refs, declared, byKey, verdicts, loading, error, unresolved } = state;
-  const editable = !!onAdd;
+  const editable = !!onAdd && part !== "rows";
   const addedList = added ?? [];
   const [canManage, setCanManage] = useState(false);
   useEffect(() => {
@@ -1427,7 +1440,7 @@ export function ReferencePreflightPanel({
     return m;
   }, [secQ.data, varQ.data, keyLabels]);
 
-  const [addKind, setAddKind] = useState<Kind>("var");
+  const [addKind, setAddKind] = useState<Kind>(kind ?? "var");
   const [addAs, setAddAs] = useState("");
   const present = useMemo(() => new Set(refs.map(bkey)), [refs]);
   // Filtering by the FULL identity: with an alias typed, a row already bound under
@@ -1443,6 +1456,7 @@ export function ReferencePreflightPanel({
   const keyCaveat = !isRunnerOnly(runType) && refs.some((b) => b.kind === "key");
 
   if (refs.length === 0 && !showAdd) return null;
+  if (part === "rows" && refs.length === 0) return null;
   const selectStyle: CSSProperties = {
     fontSize: c.fontSm,
     padding: "4px 6px",
@@ -1451,19 +1465,49 @@ export function ReferencePreflightPanel({
     color: c.text,
     border: `1px solid ${c.borderStrong}`,
   };
+  if (part === "rows") {
+    return (
+      <div>
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+          {declared.map((b) => (
+            <ReferenceRow key={`d${bkey(b)}`} b={b} v={byKey[bkey(b)]} trailing={trailing?.(b, false)} />
+          ))}
+          {addedList.map((b) => (
+            <ReferenceRow key={`a${bkey(b)}`} b={b} v={byKey[bkey(b)]} onRemove={onRemove ? () => onRemove(b) : undefined} trailing={trailing?.(b, true)} />
+          ))}
+        </ul>
+        <div style={{ fontSize: c.fontXs, marginTop: 4, color: unresolved > 0 ? c.warning : c.textSec }}>
+          {loading
+            ? "Checking references…"
+            : error
+              ? `Could not check references: ${error}`
+              : unresolved > 0
+                ? `${unresolved} reference${unresolved === 1 ? "" : "s"} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
+                : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
+        </div>
+        {keyCaveat && (
+          <div style={{ fontSize: c.fontXs, color: c.warning, marginTop: 4, maxWidth: "70ch" }}>{RUN_KEY_CAVEAT}</div>
+        )}
+        {/* No UnresolvedList here: these are ReferenceRows, which carry each
+            reason on their own line, and the list would say it a second time. */}
+      </div>
+    );
+  }
   return (
-    <div style={{ marginTop: 14 }}>
-      <label style={{ display: "block", fontSize: c.fontXs, color: c.textSec, marginBottom: 6 }}>
-        References ({refs.length})
-      </label>
-      {declared.length > 0 && (
+    <div style={{ marginTop: part === "add" ? 0 : 14 }}>
+      {part !== "add" && (
+        <label style={{ display: "block", fontSize: c.fontXs, color: c.textSec, marginBottom: 6 }}>
+          References ({refs.length})
+        </label>
+      )}
+      {part !== "add" && declared.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {declared.map((b) => (
             <BindingChip key={bkey(b)} b={b} v={byKey[bkey(b)]} />
           ))}
         </div>
       )}
-      {addedList.length > 0 && (
+      {part !== "add" && addedList.length > 0 && (
         <div style={{ marginTop: declared.length > 0 ? 8 : 0 }}>
           <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 2 }}>Added for this run</div>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1474,14 +1518,16 @@ export function ReferencePreflightPanel({
         </div>
       )}
       {showAdd && (
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: refs.length > 0 ? 8 : 0 }}>
-          <select value={addKind} onChange={(e) => setAddKind(e.target.value as Kind)} aria-label="Reference kind to add" style={selectStyle}>
-            {KINDS.map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABEL[k]}
-              </option>
-            ))}
-          </select>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: part === "add" ? 0 : refs.length > 0 ? 8 : 0 }}>
+          {part !== "add" && (
+            <select value={addKind} onChange={(e) => setAddKind(e.target.value as Kind)} aria-label="Reference kind to add" style={selectStyle}>
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          )}
           {/* Apply-on-change, the JobKeyField shape: adding one stored row to this
               run is a single decision, so a draft + Add button would be ceremony. */}
           <select
@@ -1528,7 +1574,7 @@ export function ReferencePreflightPanel({
           )}
         </div>
       )}
-      {refs.length > 0 && (
+      {part !== "add" && refs.length > 0 && (
         <div style={{ fontSize: c.fontXs, marginTop: 6, color: unresolved > 0 ? c.warning : c.textSec }}>
           {loading
             ? "Checking references…"
@@ -1539,15 +1585,12 @@ export function ReferencePreflightPanel({
                 : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
         </div>
       )}
-      {keyCaveat && (
+      {part !== "add" && keyCaveat && (
         <div style={{ fontSize: c.fontXs, color: c.warning, marginTop: 4, maxWidth: "70ch" }}>
-          This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and
-          may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the
-          local runner (this server) will not take it. To use the key from the server, bind
-          it as a Secret and write the file in the job body.
+          {RUN_KEY_CAVEAT}
         </div>
       )}
-      {!loading && !error && (
+      {part !== "add" && !loading && !error && (
         <div style={{ marginTop: 6 }}>
           <UnresolvedList verdicts={verdicts} />
         </div>
@@ -1555,6 +1598,11 @@ export function ReferencePreflightPanel({
     </div>
   );
 }
+
+// LR-47 — what a run that binds an SSH key needs, said beside its references
+// (the full panel and its "rows" half say the same words).
+const RUN_KEY_CAVEAT =
+  "This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the local runner (this server) will not take it. To use the key from the server, bind it as a Secret and write the file in the job body.";
 
 // RunReferences is the read-only run-detail display of the reference NAMES a run
 // injects (P1.8). Values are never shown. Renders nothing when a run injects none.

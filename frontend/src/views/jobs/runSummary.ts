@@ -250,7 +250,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
       // 2.6.3: How it logs in is a group of its own now, and a stock run still
       // logs in as something: the hosts' (or the inventory's) own user and key.
       // Quiet, like Runs on. Not "Connect as": nothing names an identity.
-      where.push({ key: "defaultLogin", label: "Connect as", value: "the hosts' own user and key" });
+      where.push({ key: "defaultLogin", label: "Connect as", value: "each host's own user and key" });
     }
   }
 

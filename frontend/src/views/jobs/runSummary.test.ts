@@ -144,7 +144,7 @@ describe("buildRunSummary — where it runs", () => {
     // How it logs in states the hosts' own login, quietly, when nothing names one.
     const m = group(base(), "method")!;
     expect(m.rows.map((r) => r.key)).toEqual(["defaultLogin"]);
-    expect(m.rows[0].value).toBe("the hosts' own user and key");
+    expect(m.rows[0].value).toBe("each host's own user and key");
     expect(m.rows.every((r) => r.accent === undefined)).toBe(true);
   });
 

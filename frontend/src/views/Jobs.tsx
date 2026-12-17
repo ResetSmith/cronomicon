@@ -21,11 +21,12 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn 
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
 import { RunAnalytics } from "../components/RunAnalytics";
-import { JobEffectiveReferences, JobKeyField, ReferencePreflightPanel, useRunReferencePreflight } from "../components/ReferenceBindings";
+import { JobEffectiveReferences, JobKeyField, useRunReferencePreflight } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { RunReceives } from "./jobs/RunReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
 import { buildRunSummary, type SummaryAccent, type SummaryRow } from "./jobs/runSummary";
 import { fmtDuration, fmtInAppZone } from "../utils/datetime";
@@ -2038,9 +2039,6 @@ export function RunDialog({
   // reading it is fine. A job with NO declared inputs keeps its one-click run
   // (RV-Q2) — the gate exists for runs that already demand operator attention.
   const [varsOpen, setVarsOpen] = useState(true);
-  // RU-5 — the per-run override subgroup inside "Run inputs". Collapsed by
-  // default; the fold above it stays the section, this is only a subgroup.
-  const [envOpen, setEnvOpen] = useState(false);
   // RD5 — "Where it runs" split in two: Targets (which machines) and Method
   // (how we reach them). Each has its own open + visited state; the RV review
   // gate keys on Targets, because "where is this going" is the glance it exists
@@ -2741,60 +2739,37 @@ export function RunDialog({
         onToggle={() => setVarsOpen((o) => !o)}
         tone="primary"
       >
-        {declaredPrompts.length > 0 && (
-          <RunInputsPanel
-            states={inputStates}
-            promptVals={promptVals}
-            setPrompt={setPrompt}
-            confirmDefault={confirmDefault}
-            embedded
-            blocking={blocking}
-          />
-        )}
-
-        {/* RU-5 — the F1 per-run env overrides, moved out of Advanced. They are an
-            input to the run in exactly the way the declared prompts are, and
-            `resolveInput`'s precedence (an override OUTRANKS a prompt answer of
-            the same name) was invisible while the two sat in different sections.
-            Adjacency is the fix: the chain now reads top-to-bottom on screen.
-            Collapsed by default — this is still the rarer of the two.
-            `envRows` state stays hoisted in RunDialog: Disclosure unmounts its
-            children, and a typed override must survive closing the subgroup. */}
-        <div style={{ marginTop: declaredPrompts.length > 0 ? 12 : 0 }}>
-          {/* RU-12 — quiet, and doubly earned here: this bar is NESTED, and until
-              the tones existed it rendered identically to the top-level sections
-              below it — "Add an override" and "When to run" were visually the same
-              rank of thing. */}
-          <Disclosure
-            title="Add an override"
-            summary={namedOverrides > 0 ? `${namedOverrides} set` : "none"}
-            open={envOpen}
-            onToggle={() => setEnvOpen((o) => !o)}
-            tone="quiet"
-          >
-            <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 8 }}>
-              Applied to this run only, on top of any schedule env. An override wins over a declared input of the same
-              name.
-            </div>
-            <EnvRowsEditor rows={envRows} onChange={setEnvRows} addLabel="+ Add variable" />
-          </Disclosure>
-        </div>
-
-<div style={{ marginTop: 12 }}>
-        {/* T1.7/G6 — reference preflight against the EFFECTIVE scope. This is the only
-            surface that can do it: a job whose own scope is "All" can be run against a
-            specific scope with the picker above, and references resolve against the
-            RUN's scope, so job detail cannot predict the answer and this can. It sits
-            directly under the scope picker because that control is what changes it. */}
-        <ReferencePreflightPanel
-          state={preflight}
+        {/* 2.6.3 — everything this run hands the script, as ONE list with one
+            Add, as the composer's part of this name (jobs/RunReceives.tsx).
+            The answers panel, the values for this run (`envRows`, the F1
+            overrides) and the references added for this run (`addedRefs`,
+            validated against the EFFECTIVE scope, T1.7) are what they were;
+            only the drawing changed. The state stays hoisted here: Disclosure
+            unmounts its children. */}
+        <RunReceives
+          inputs={
+            declaredPrompts.length > 0 ? (
+              <RunInputsPanel
+                states={inputStates}
+                promptVals={promptVals}
+                setPrompt={setPrompt}
+                confirmDefault={confirmDefault}
+                embedded
+                blocking={blocking}
+              />
+            ) : null
+          }
+          inputNames={declaredPrompts.map((p) => p.name ?? "").filter(Boolean)}
+          preflight={preflight}
           scope={effScope}
-          added={addedRefs}
-          onAdd={(b) => setAddedRefs((prev) => (prev.some((x) => x.kind === b.kind && x.name === b.name) ? prev : [...prev, b]))}
-          onRemove={(b) => setAddedRefs((prev) => prev.filter((x) => !(x.kind === b.kind && x.name === b.name)))}
+          addedRefs={addedRefs}
+          onAddRef={(b) => setAddedRefs((prev) => (prev.some((x) => x.kind === b.kind && x.name === b.name) ? prev : [...prev, b]))}
+          onRemoveRef={(b) => setAddedRefs((prev) => prev.filter((x) => !(x.kind === b.kind && x.name === b.name)))}
           runType={job.type}
+          jobEnv={jobDetail.env ?? {}}
+          envRows={envRows}
+          onEnvRows={setEnvRows}
         />
-        </div>
 
         {/* T7.1/RU-5 — one plaintext caveat for the whole section. It used to be
             stated twice, once here and once in the overrides helper in Advanced;

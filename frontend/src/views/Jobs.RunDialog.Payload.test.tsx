@@ -76,20 +76,21 @@ const makeJob = (prompts: JobPrompt[], env?: Record<string, string>): Job =>
 
 type Q = ReturnType<typeof within>;
 
-// A one-off value for this run, NAME=value.
+// A one-off value for this run, NAME=value. (Until the alignment: the nested
+// "Add an override" editor. Since: the list's one Add control.)
 async function addRunValue(q: Q, name: string, value: string) {
-  if (!q.queryByRole("button", { name: "+ Add variable" })) fireEvent.click(q.getByRole("button", { name: /Add an override/ }));
-  fireEvent.click(q.getByRole("button", { name: "+ Add variable" }));
-  const keys = q.getAllByPlaceholderText("KEY");
-  const vals = q.getAllByPlaceholderText("value");
+  fireEvent.change(q.getByLabelText("Add something for this run"), { target: { value: "value" } });
+  const keys = q.getAllByLabelText("Name of a value for this run");
   fireEvent.change(keys[keys.length - 1], { target: { value: name } });
-  fireEvent.change(vals[vals.length - 1], { target: { value: value } });
+  fireEvent.change(q.getByLabelText(`Value of ${name}`), { target: { value: value } });
 }
 
-// A stored reference added for this run only.
+// A stored reference added for this run only. (Until the alignment: the
+// panel's own kind select. Since: the list's one Add control picks the kind.)
 async function addRunReference(q: Q, kind: "secret" | "var" | "key", name: string) {
-  const kindSelect = await q.findByLabelText("Reference kind to add");
-  fireEvent.change(kindSelect, { target: { value: kind } });
+  const add = q.getByLabelText("Add something for this run");
+  await vi.waitFor(() => expect((within(add).getByRole("option", { name: /^Stored secret/ }) as HTMLOptionElement).disabled).toBe(false));
+  fireEvent.change(add, { target: { value: kind } });
   const word = kind === "secret" ? "secret" : kind === "var" ? "variable" : "ssh key";
   const nameSelect = await q.findByLabelText(new RegExp(`Add a stored ${word} to this run`, "i"));
   fireEvent.change(nameSelect, { target: { value: name } });

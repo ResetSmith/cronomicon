@@ -1,10 +1,11 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, Input, inputStyle, type EnvKV } from "../../components/ui";
+import { Btn, Input, type EnvKV } from "../../components/ui";
 import { ComposeKeyPicker, ComposeReferencePicker, ReferenceRow } from "../../components/ReferenceBindings";
 import { isRunnerOnly } from "../../runtypes";
+import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "./receivesParts";
 import type { components } from "../../api/schema";
 
 // "What the script receives" (2.6.3) — everything a job hands its script, as
@@ -38,48 +39,6 @@ export interface PromptRow {
 type AddKind = "secret" | "var" | "key" | "fixed" | "prompt" | "passthrough";
 
 const NEEDS_MANAGE = "needs the Manage Env Vars permission";
-
-function KindTag({ children, title }: { children: ReactNode; title?: string }) {
-  return (
-    <span
-      title={title}
-      style={{ fontSize: c.fontXs, color: c.textSec, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "0 6px", whiteSpace: "nowrap", flexShrink: 0 }}
-    >
-      {children}
-    </span>
-  );
-}
-
-// One row of the list that is not a stored reference (those are ReferenceRow's,
-// with their verdicts): the same line, dot and anchored × so the list reads as one.
-const rowStyle = (): CSSProperties => ({
-  display: "flex",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: 8,
-  position: "relative",
-  paddingRight: 22,
-  paddingTop: 3,
-  paddingBottom: 3,
-  fontSize: c.fontSm,
-  lineHeight: 1.4,
-});
-const dot = (color: string): CSSProperties => ({ width: 7, height: 7, borderRadius: "50%", background: color, flexShrink: 0 });
-const cell = (): CSSProperties => ({ ...inputStyle(), padding: "3px 8px", fontFamily: c.mono, fontSize: c.fontSm, background: c.panel2 });
-
-function RemoveBtn({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      style={{ position: "absolute", top: 2, right: 0, border: "none", background: "transparent", color: c.textMuted, cursor: "pointer", fontSize: c.fontBody, lineHeight: 1, padding: "0 2px" }}
-    >
-      ×
-    </button>
-  );
-}
 
 export function ScriptReceives({
   refBindings,
@@ -169,14 +128,7 @@ export function ScriptReceives({
     refBindings.length === 0 && sshKeys.length === 0 && envRows.length === 0 && prompts.length === 0 &&
     (!runnerOnly || passthrough.length === 0) && scriptBindings.length === 0;
 
-  const kindOf = (b: ReferenceBinding): ReactNode =>
-    b.kind === "secret" ? (
-      <KindTag title="A secret stored under Env Vars. Its value is handed to the run and masked in the run's log.">Stored secret</KindTag>
-    ) : b.kind === "key" ? (
-      <KindTag title="A stored SSH key, written to a file for the run. The name holds the file's path, not the key.">SSH key file</KindTag>
-    ) : (
-      <KindTag title="A variable stored under Env Vars. Its value is handed to the run and is visible in the run's log.">Stored variable</KindTag>
-    );
+  const kindOf = (b: ReferenceBinding): ReactNode => refKindTag(b.kind);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

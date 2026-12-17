@@ -95,7 +95,8 @@ const renderDialog = (job: Job) => {
   const openAdvanced = () => fireEvent.click(q.getByRole("button", { name: /Advanced/ }));
   // RU-5 — the per-run env overrides are a subgroup of "Run inputs" (which is
   // itself open by default whenever the job declares prompts).
-  const openOverrides = () => fireEvent.click(q.getByRole("button", { name: /Add an override/ }));
+  // 2.6.3 — a value for this run is added through the section's one Add control.
+  const openOverrides = () => fireEvent.change(q.getByLabelText("Add something for this run"), { target: { value: "value" } });
   return { onRun, q, runBtn, openOptions, openTargets, openMethod, openInputs, openAdvanced, openOverrides };
 };
 
@@ -156,12 +157,13 @@ describe("RunDialog — run inputs", () => {
     expect(q.getByText("TARGET_ENV=dev")).toBeTruthy();
 
     openOverrides();
-    fireEvent.click(q.getByRole("button", { name: /Add variable/ }));
-    fireEvent.change(q.getByPlaceholderText("KEY"), { target: { value: "TARGET_ENV" } });
-    fireEvent.change(q.getByPlaceholderText("value"), { target: { value: "prod" } });
+    fireEvent.change(q.getByLabelText("Name of a value for this run"), { target: { value: "TARGET_ENV" } });
+    fireEvent.change(q.getByLabelText("Value of TARGET_ENV"), { target: { value: "prod" } });
 
     expect(q.getByText("TARGET_ENV=prod")).toBeTruthy();
     expect(q.getByText("override")).toBeTruthy();
+    // 2.6.3 — and the row itself says what it outranks.
+    expect(q.getByText("outranks the answer to this input")).toBeTruthy();
   });
 
   // Job-level env is the BASE layer of the server's effective env
@@ -523,11 +525,15 @@ describe("RunDialog — section structure (RU)", () => {
     expect(q.getByText("Runs on")).toBeTruthy();
   });
 
-  // RU-5 — the override editor is inside Run inputs, not Advanced.
-  it("puts the override subgroup in Run inputs and not in Advanced", () => {
+  // RU-5, 2.6.3 — a value for this run is added in What the script receives,
+  // through its one Add control; there is no nested override editor, and
+  // nothing of the kind in Advanced.
+  it("adds a value for this run in What the script receives and not in Advanced", () => {
     const { q, openAdvanced } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
-    expect(q.getByRole("button", { name: /Add an override/ })).toBeTruthy();
+    const add = within(q.getByLabelText("Add something for this run"));
+    expect(add.getByRole("option", { name: "Value for this run" })).toBeTruthy();
+    expect(q.queryByRole("button", { name: /Add an override/ })).toBeNull();
     openAdvanced();
     expect(q.queryByText("Environment overrides")).toBeNull();
   });
@@ -1394,6 +1400,64 @@ describe("RunDialog — reference preflight (T1.7)", () => {
 
 // V2-11 — per-run stored-reference additions: dropdowns inside "Inputs",
 // gated on ManageEnvVars, riding onRun as the trailing references argument.
+// 2.6.3 — the kind is chosen in What the script receives' one Add control (it
+// waits for the permission to be known, since the stored kinds need it).
+async function pickRunKind(q: ReturnType<typeof within>, kind: "secret" | "var" | "key") {
+  const add = q.getByLabelText("Add something for this run");
+  await vi.waitFor(() => expect((within(add).getByRole("option", { name: /^Stored secret/ }) as HTMLOptionElement).disabled).toBe(false));
+  fireEvent.change(add, { target: { value: kind } });
+}
+
+describe("RunDialog — what the script receives, as one list (2.6.3)", () => {
+  it("shows the job's fixed values, read-only, and says what a value for this run replaces", async () => {
+    detailResponse = makeJob([], { REGION: "eu-1", EMPTY: "" });
+    const { q, openInputs, openOverrides } = renderDialog({ id: 1, name: "deploy-api", type: "bash", scope: "Prod" } as unknown as Job);
+    openInputs();
+    const list = within(await q.findByRole("group", { name: "What this run receives" }));
+    await vi.waitFor(() => expect(list.getByText("REGION")).toBeTruthy());
+    expect(list.getByText("eu-1")).toBeTruthy();
+    expect(list.getAllByText("Fixed value")).toHaveLength(2);
+    expect(list.getByText("empty")).toBeTruthy();
+    // Not editable here: no input holds the job's value.
+    expect(q.queryByDisplayValue("eu-1")).toBeNull();
+
+    openOverrides();
+    fireEvent.change(q.getByLabelText("Name of a value for this run"), { target: { value: "REGION" } });
+    expect(list.getByText("replaced for this run by the value below")).toBeTruthy();
+    expect(list.getByText("outranks the job's fixed value")).toBeTruthy();
+  });
+
+  it("lists the declared references with their kind, apart from those added for this run", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    knownVars = ["EXTRA"];
+    jobBindings = [
+      { kind: "secret", name: "DB_PASS", reference: "CRONOMICON_SECRET_DB_PASS" },
+      { kind: "key", name: "deploy", reference: "CRONOMICON_KEY_deploy" },
+    ];
+    const { q, openInputs } = renderDialog(makeJob([]));
+    openInputs();
+    const list = within(await q.findByRole("group", { name: "What this run receives" }));
+    await vi.waitFor(() => expect(list.getByText("CRONOMICON_SECRET_DB_PASS")).toBeTruthy());
+    expect(list.getByText("Stored secret")).toBeTruthy();
+    expect(list.getByText("SSH key file")).toBeTruthy();
+    expect(list.getAllByText("declared")).toHaveLength(2);
+    // A declared one cannot be removed for one run (a run can widen the set, never shrink it).
+    expect(q.queryByRole("button", { name: "Remove reference DB_PASS" })).toBeNull();
+
+    await pickRunKind(q, "var");
+    fireEvent.change(await q.findByLabelText(/Add a stored variable to this run/), { target: { value: "EXTRA" } });
+    await vi.waitFor(() => expect(list.getByText("CRONOMICON_VAR_EXTRA")).toBeTruthy());
+    expect(list.getByText("this run only")).toBeTruthy();
+    expect(q.getByRole("button", { name: "Remove reference EXTRA" })).toBeTruthy();
+  });
+
+  it("says so when a run receives nothing", () => {
+    const { q, openInputs } = renderDialog(makeJob([]));
+    openInputs();
+    expect(q.getByText(/Nothing declared: this run receives no stored secrets/)).toBeTruthy();
+  });
+});
+
 describe("RunDialog — per-run reference additions", () => {
   it("adds a stored variable from the dropdowns and passes it to onRun", async () => {
     caps = { manageEnvVars: true, configureApp: false };
@@ -1402,11 +1466,13 @@ describe("RunDialog — per-run reference additions", () => {
     openInputs();
     openOptions();
 
+    await pickRunKind(q, "var");
     const nameSelect = await q.findByLabelText(/Add a stored variable to this run/);
     fireEvent.change(nameSelect, { target: { value: "REGION" } });
-    // The addition renders as a removable row under "Added for this run".
+    // The addition renders as a removable row, marked as this run's only.
     await q.findByText("CRONOMICON_VAR_REGION");
-    expect(q.getByText("Added for this run")).toBeTruthy();
+    expect(q.getByText("this run only")).toBeTruthy();
+    expect(q.getByRole("button", { name: "Remove reference REGION" })).toBeTruthy();
     // ...and reaches the collapsed summary's wording via the added count.
     expect(q.getByRole("button", { name: /1 reference added/ })).toBeTruthy();
 
@@ -1423,6 +1489,7 @@ describe("RunDialog — per-run reference additions", () => {
     openInputs();
     openOptions();
 
+    await pickRunKind(q, "var");
     const nameSelect = await q.findByLabelText(/Add a stored variable to this run/);
     fireEvent.change(nameSelect, { target: { value: "REGION" } });
     await q.findByText("CRONOMICON_VAR_REGION");
@@ -1444,9 +1511,17 @@ describe("RunDialog — per-run reference additions", () => {
 
     // The read-only preflight still renders the declared binding...
     await q.findByText("CRONOMICON_VAR_BASE");
-    // ...but neither dropdown exists for a caller who may not grant references.
-    expect(q.queryByLabelText("Reference kind to add")).toBeNull();
+    // ...but neither dropdown exists for a caller who may not grant references:
+    // the stored kinds are offered disabled, with the reason (2.6.3).
     expect(q.queryByLabelText(/Add a stored/)).toBeNull();
+    const add = within(q.getByLabelText("Add something for this run"));
+    for (const kind of [/^Stored secret/, /^Stored variable/, /^SSH key file/]) {
+      const opt = add.getByRole("option", { name: kind }) as HTMLOptionElement;
+      expect(opt.disabled).toBe(true);
+      expect(opt.textContent).toMatch(/needs the Manage Env Vars permission/);
+    }
+    // A value for this run needs no such permission.
+    expect((add.getByRole("option", { name: "Value for this run" }) as HTMLOptionElement).disabled).toBe(false);
   });
 
   it("warns that an added key makes a shell run an agent's only", async () => {
@@ -1456,8 +1531,7 @@ describe("RunDialog — per-run reference additions", () => {
     openInputs();
     openOptions();
 
-    const kindSelect = await q.findByLabelText("Reference kind to add");
-    fireEvent.change(kindSelect, { target: { value: "key" } });
+    await pickRunKind(q, "key");
     const nameSelect = await q.findByLabelText(/Add a stored ssh key to this run/i);
     fireEvent.change(nameSelect, { target: { value: "deploy" } });
 
