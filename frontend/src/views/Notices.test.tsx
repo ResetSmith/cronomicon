@@ -71,7 +71,7 @@ describe("Notices (LR-85)", () => {
     expect(global.getByText("Something this client has never heard of.")).toBeTruthy();
 
     const tax = within(sections[1]);
-    expect(tax.getByText("A job's target host is not in its scope")).toBeTruthy();
+    expect(tax.getByText("A job's target host is not one of its scope's hosts")).toBeTruthy();
     expect((tax.getByRole("link", { name: "Open Jobs" }) as HTMLAnchorElement).getAttribute("href")).toBe("/jobs");
   });
 
@@ -80,7 +80,7 @@ describe("Notices (LR-85)", () => {
     const row = (await screen.findByText(/The job nightly names host db9/)).closest("div")!.parentElement!.parentElement!;
     // Each Dismiss says which notice it is for: three buttons with one name are
     // indistinguishable to a screen reader.
-    const btn = within(row).getByRole("button", { name: "Dismiss: A job's target host is not in its scope, Tax" }) as HTMLButtonElement;
+    const btn = within(row).getByRole("button", { name: "Dismiss: A job's target host is not one of its scope's hosts, Tax" }) as HTMLButtonElement;
     expect(btn.title).toMatch(/does not fix the condition, and it comes back if the condition does/);
     fireEvent.click(btn);
     await waitFor(() => expect(posts).toHaveLength(1));
