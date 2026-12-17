@@ -261,14 +261,25 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", cerr)
 		return
 	}
-	// 2.6.3: a shell run that targets groups cannot be narrowed by an agent
-	// on its own inventory: it resolves the scope to every host it lists and
-	// reads no --limit (an Ansible run does, so it is not refused). Refused,
-	// in the tone above: a run that named groups never widens to the scope.
-	if inventoryMode != "cronomicon" && runType != "ansible" && runType != "terraform" && len(runGroups) > 0 {
-		httpx.Fail(w, http.StatusConflict, "target_groups_local_inventory",
-			fmt.Sprintf("this run targets the inventory groups %s, which a runner using its own inventory cannot apply to a %s run: it would run on every host of the scope; run it on a runner that uses Cronomicon's inventory, or remove the groups", strings.Join(runGroups, ", "), runType))
-		return
+	// 2.6.3: a shell run cannot be narrowed by an agent on its own inventory:
+	// it resolves the scope to every host it lists and reads no --limit, a
+	// target host or a host subset for a shell run (an Ansible run gets them
+	// as --limit, so it is not refused). A run that names a host, hosts or
+	// groups is refused, in the tone above: it never widens to the scope.
+	if inventoryMode != "cronomicon" && runType != "ansible" && runType != "terraform" {
+		var named string
+		if hosts := execspec.OverrideHosts(overrideJSON.String); len(hosts) > 0 {
+			named = "the hosts " + strings.Join(hosts, ", ")
+		} else if len(runGroups) > 0 {
+			named = "the inventory groups " + strings.Join(runGroups, ", ")
+		} else if targetHost.String != "" {
+			named = "the host " + targetHost.String
+		}
+		if named != "" {
+			httpx.Fail(w, http.StatusConflict, "target_local_inventory",
+				fmt.Sprintf("this run targets %s, which a runner using its own inventory cannot apply to a %s run: it would run on every host of the scope; run it on a runner that uses Cronomicon's inventory, or remove the target", named, runType))
+			return
+		}
 	}
 	// SC-13: the per-run key's type, the active CA's. An agency with no
 	// issuer leaves it empty: the certificate route then says why.

@@ -49,10 +49,14 @@ describes 2.6.3.
   - *What a run gets.* Ansible is given the names as `--limit`; a shell run
     goes to the groups' member hosts. Membership is read when the run starts,
     so a host added to a group later is included.
-    A runner that uses its own inventory cannot narrow a shell run to groups
-    (it reads no `--limit` for one), so it refuses such a run (409
-    `target_groups_local_inventory`) rather than run it on every host of the
-    scope; an Ansible run there still gets the names as `--limit`.
+    A runner that uses its own inventory cannot narrow a shell run (it reads
+    no `--limit`, target host or host subset for one), so it refuses a shell
+    run that names groups, hosts or a target host (409
+    `target_local_inventory`) rather than run it on every host of the scope.
+    Before 2.6.3 a pinned host or a host subset was ignored there and the run
+    went to the whole scope; such a job now fails until it runs on a runner
+    that uses Cronomicon's inventory or its target is removed. An Ansible run
+    there still gets the names as `--limit`.
   - *One host or groups.* A job names a target host or groups, never both
     (422 `validation_failed`; `cronomicon validate` refuses the file). At most
     32, each a plain group name.

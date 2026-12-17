@@ -356,11 +356,12 @@ func TestManifestNoAnsibleOptionsOldAgentStillRuns(t *testing.T) {
 	}
 }
 
-// 2.6.3: a shell run that targets inventory groups is refused by a runner on
-// its own inventory, which would run it on every host of the scope (the agent
-// reads no --limit for a shell run). The job's own groups and a run's picked
-// groups alike; a run with no groups still gets its manifest.
-func TestManifestTargetGroupsLocalInventoryRefused(t *testing.T) {
+// 2.6.3: a shell run that names a target is refused by a runner on its own
+// inventory, which would run it on every host of the scope (the agent reads
+// no --limit, target host or host subset for a shell run): the job's own
+// groups, groups or hosts picked for the run, and a target host alike. A run
+// that names none still gets its manifest.
+func TestManifestTargetLocalInventoryRefused(t *testing.T) {
 	svc := newTestService(t)
 	enableInjection(svc)
 	as := authSvc(t, svc)
@@ -387,6 +388,8 @@ func TestManifestTargetGroupsLocalInventoryRefused(t *testing.T) {
 	for name, set := range map[string]string{
 		"the job's own groups": `UPDATE runs SET target_groups = '["db"]' WHERE id = ?`,
 		"groups picked for it": `UPDATE runs SET override_json = '{"groups":["db"]}' WHERE id = ?`,
+		"hosts picked for it":  `UPDATE runs SET override_json = '{"hosts":["web1"]}' WHERE id = ?`,
+		"a target host":        `UPDATE runs SET target_host = 'web1' WHERE id = ?`,
 	} {
 		traceID := db.NewTraceID()
 		if _, err := svc.db.Exec(`
@@ -396,11 +399,11 @@ func TestManifestTargetGroupsLocalInventoryRefused(t *testing.T) {
 			t.Fatalf("%s: seed run: %v", name, err)
 		}
 		if _, err := svc.db.Exec(set, traceID); err != nil {
-			t.Fatalf("%s: set groups: %v", name, err)
+			t.Fatalf("%s: set the target: %v", name, err)
 		}
 		rec := manifest(traceID)
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "target_groups_local_inventory") {
-			t.Errorf("%s on a local-inventory runner = %d, want 409 target_groups_local_inventory; body %s", name, rec.Code, rec.Body.String())
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "target_local_inventory") {
+			t.Errorf("%s on a local-inventory runner = %d, want 409 target_local_inventory; body %s", name, rec.Code, rec.Body.String())
 		}
 	}
 }
