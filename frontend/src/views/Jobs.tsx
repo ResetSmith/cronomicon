@@ -14,19 +14,20 @@ import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
+import { Badge, Btn, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
   DocLink,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
 import { RunAnalytics } from "../components/RunAnalytics";
-import { JobEffectiveReferences, JobKeyField, useRunReferencePreflight } from "../components/ReferenceBindings";
+import { useRunReferencePreflight } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { RunReceives } from "./jobs/RunReceives";
+import { JobReceives } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
 import { buildRunSummary, type SummaryAccent, type SummaryRow } from "./jobs/runSummary";
 import { fmtDuration, fmtInAppZone } from "../utils/datetime";
@@ -1165,7 +1166,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // executor to name beside it any more (2.3.0, LR-50) — a run is taken by
     // whichever runner may serve its scope. Always present, because "any runner
     // that serves the scope" is a real and useful answer, not a missing value.
-    { label: "Run on", value: <RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />, present: true },
     { label: "Next run", value: j.status === "paused" ? "—" : fmtWhen(j.nextRunAt), present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
     // AR — a parked ad-hoc run someone scheduled from the Run dialog; distinct
     // from Next run (the standing-schedule projection). Cancel lives on
@@ -1187,15 +1187,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // CAL-12 — "does this job run on holidays?" answered in one place. Computed
     // from the entries the detail already carries rather than fetching the whole
     // schedules inventory to look one definition up.
-    { label: "Working calendars", value: calendarRollup(j.schedules ?? []), present: !!calendarRollup(j.schedules ?? []) },
     // 2.5.6 VP-1, VP-2 — the Ansible Vault password(s) the job names. Shown
     // when it names one, or when it uses Vault and names none (what the notice
     // vault_password_unnamed counts); absent otherwise, so a job that has no
     // use for one is not told it is "not recorded".
-    ...vaultPasswordEntry(j),
     // 2.6.3 — the groups the job's runs are limited to. Present-only: a job
     // with a host or none says so on its row.
-    { label: "Target groups", value: (j.targetGroups ?? []).join(", "), mono: true, present: (j.targetGroups ?? []).length > 0 },
     { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
     { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
   ];
@@ -1256,18 +1253,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
         <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           <div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              {overview.filter((f) => f.present).map((f, i) => (
-                <Fragment key={f.label}>
-                  <Field label={f.label} value={f.value} mono={f.mono} />
-                  {/* EV-6 — the SSH key follows Run on, the field it completes:
-                      one says which runners take the job, the other what key
-                      material the run gets (and that only an agent delivers it).
-                      It used to be one chip inside the mixed References list
-                      below, ranked equally with a dozen optional variables. */}
-                  {i === 0 && jobId != null && (
-                    <JobKeyField jobId={jobId} scope={j.scope ?? ""} runType={j.type} />
-                  )}
-                </Fragment>
+              {overview.filter((f) => f.present).map((f) => (
+                <Field key={f.label} label={f.label} value={f.value} mono={f.mono} />
               ))}
             </div>
             {noRunsYet && (
@@ -1278,7 +1265,58 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             )}
           </div>
 
-          {/* The pin is READ-ONLY here — "Run on" above states the resolved
+          {/* 2.6.3 — the composer's four parts, in its order and with its words,
+              read-only (.aidata/20261216-2.6.3-vocabulary-alignment.md, item 1).
+              The facts that need the detail (identity, fixed values, inputs)
+              wait for it: the list row carries none of them, and "none" while
+              it loads would be untrue. */}
+          <Section title="Where it runs">
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
+              </div>
+              {(j.targetGroups ?? []).length > 0 && (
+                <Field label="Target groups" value={(j.targetGroups ?? []).join(", ")} mono />
+              )}
+            </div>
+          </Section>
+
+          {isIdentityCapable(j.type) && (
+            <Section title="How it logs in">
+              {!data ? (
+                <InlineLoading what="how this job logs in" />
+              ) : (
+                <JobLogin job={j} />
+              )}
+            </Section>
+          )}
+
+          {jobId != null && (
+            <Section
+              title="What the script receives"
+              info={
+                <>
+                  What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
+                  secrets, variables and key files (names only; values are resolved at dispatch and never shown), its fixed
+                  values, and names from the runner&rsquo;s environment. Each reference is checked against this job&rsquo;s
+                  scope; the Run dialog checks again against the scope a run targets and can add more for one run. Change
+                  the job&rsquo;s own in the composer; one marked <em>from the script</em> is declared on the Scripts page.
+                </>
+              }
+              actions={
+                // JP-Q8 — the editor is the composer; the section says where it is.
+                canEdit ? (
+                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
+                    <Btn small>Edit in Composer</Btn>
+                  </Link>
+                ) : undefined
+              }
+            >
+              <JobReceives job={j} jobId={jobId} loaded={!!data} inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null} />
+            </Section>
+          )}
+
+          {/* The pin is READ-ONLY here — "Runs on" above states the resolved
               answer and attributes it. Placement is authored in two places and
               two only: the Composer (the job's declared pin) and the Run dialog
               (this run, this once). An editor on the detail panel was a third
@@ -1292,26 +1330,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
           </Section>
 
-          {/* JP-4b — read-only, and absent entirely when this job receives no
-              references. Authoring moved to the composer; what this shows is the
-              EFFECTIVE set (the job's own plus the script's), which is what
-              dispatch injects and what no other surface could tell you. */}
-          {jobId != null && (
-            <JobEffectiveReferences
-              jobId={jobId}
-              scriptRef={j.scriptRef}
-              scope={j.scope ?? ""}
-              // JP-Q8 — the editor moved, so the section says where it went. Same
-              // gate as the row's Edit button (compose + cronomicon source): a caller
-              // who cannot reach the composer is not sent to it.
-              action={
-                canEdit ? (
-                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
-                    <Btn small>Edit in Composer</Btn>
-                  </Link>
-                ) : undefined
-              }
-            />
+          {/* 2.6.3 — When it runs, as the composer's part: what starts the job,
+              and the calendars that hold it back. */}
+          {calendarRollup(j.schedules ?? []) && (
+            <Section title="When it runs">
+              <Field label="Working calendars" value={calendarRollup(j.schedules ?? [])} />
+            </Section>
           )}
 
           {jobId != null && (j.watch?.length ?? 0) > 0 && (
@@ -1359,7 +1383,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           <ReactionPanels edges={reactionEdges} kind="job" source={j.source} name={name} />
 
           <JobSource job={j} />
-          <JobPrompts job={j} />
         </div>
 
         {/* Activity column — what has this job been doing. */}
@@ -1432,6 +1455,37 @@ const codeBlock = (): React.CSSProperties => ({
 // The job's executable source. When the job references a first-class Script
 // (B-Git), the body lives on the Script — link there instead of re-rendering it.
 // Otherwise (legacy inline jobs) show the inline command/script/scriptPath.
+// How a job's runs log in (2.6.3), read-only, as the composer's part of that
+// name: Connect as, Log in with key, and for an Ansible job the become password
+// and the Ansible Vault password. One line when nothing is set.
+function JobLogin({ job }: { job: Job }) {
+  const user = (job.sshUser ?? "").trim();
+  const key = (job.sshCredential ?? "").trim();
+  const become = job.type === "ansible" ? (job.becomePasswordSecret ?? "").trim() : "";
+  const vault = vaultPasswordEntry(job);
+  if (!user && !key && !become && vault.length === 0) {
+    return (
+      <div style={{ fontSize: c.fontSm, color: c.textSec }}>
+        {job.type === "ansible" ? "The inventory's user and key, on every host." : "Each host's own user and key."} The Run dialog can
+        change either for one run.
+      </div>
+    );
+  }
+  const own = job.type === "ansible" ? "the inventory's" : "each host's own";
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
+      <Field label="Connect as" value={user || <span style={{ color: c.textMuted }}>{own} user</span>} mono={!!user} />
+      <Field label="Log in with key" value={key || <span style={{ color: c.textMuted }}>{own} key</span>} mono={!!key} />
+      {become && <Field label="Become password" value={become} mono />}
+      {vault.map((f) => (
+        <div key={f.label} style={{ gridColumn: "1 / -1" }}>
+          <Field label={f.label} value={f.value} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function JobSource({ job }: { job: Job }) {
   if (job.scriptRef) {
     return (
@@ -1481,8 +1535,9 @@ const PROMPT_ROWS_MAX_H = 165;
 // Read-only list of the job's declared run inputs (UDV1). These are the values the
 // ad-hoc Run dialog will ask an operator to supply; here we only DISPLAY what's
 // declared (name, label, required, default, allowed options). Filling values and
-// running happen in RunDialog. Titled "Run inputs" to match the Run dialog and the
-// Composer (JR-Q2 — one term across all three surfaces); hidden when none are declared.
+// running happen in RunDialog. 2.6.3: drawn as the "Asked at run time" block of the
+// panel's What the script receives (JR-Q2's one term, now the lists' term); nothing
+// when none are declared.
 function JobPrompts({ job }: { job: Job }) {
   const prompts = job.prompts ?? [];
   if (prompts.length === 0) return null;
@@ -1512,10 +1567,12 @@ function JobPrompts({ job }: { job: Job }) {
         )
         .map((p) => p.name);
   return (
-    <Section
-      title={`Run inputs (${prompts.length}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""})`}
-      info="These inputs are supplied when you run the job. Use ▶ Run to fill them in or confirm their defaults."
-    >
+    // 2.6.3: the first block of What the script receives (JobReceives), under
+    // its "Asked at run time" label; the counts are this line.
+    <div>
+      <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>
+        {`${prompts.length} input${prompts.length === 1 ? "" : "s"}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""}`} · supplied when you run the job (▶ Run fills them in or confirms their defaults)
+      </div>
       {unschedulable.length > 0 && (
         <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 8 }}>
           ⚠ This job is scheduled, but <code>{unschedulable.join(", ")}</code>{" "}
@@ -1572,7 +1629,7 @@ function JobPrompts({ job }: { job: Job }) {
           </Fragment>
         ))}
       </div>
-    </Section>
+    </div>
   );
 }
 

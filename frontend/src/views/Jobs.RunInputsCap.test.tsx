@@ -90,7 +90,7 @@ describe("Jobs — Run inputs scroll cap (JP-2)", () => {
   it("caps the list and scrolls when more than 5 inputs are declared", async () => {
     const { container, q } = await renderJobs();
     expandRow(q, "many-inputs");
-    await waitFor(() => expect(q.getByText(/Run inputs \(7/)).toBeTruthy());
+    await waitFor(() => expect(q.getByText(/7 inputs/)).toBeTruthy());
     const port = cappedDiv(container);
     expect(port).toBeTruthy();
     expect(port!.style.overflowY).toBe("auto");
@@ -101,7 +101,7 @@ describe("Jobs — Run inputs scroll cap (JP-2)", () => {
   it("applies no cap when 5 or fewer inputs are declared", async () => {
     const { container, q } = await renderJobs();
     expandRow(q, "few-inputs");
-    await waitFor(() => expect(q.getByText(/Run inputs \(3/)).toBeTruthy());
+    await waitFor(() => expect(q.getByText(/3 inputs/)).toBeTruthy());
     expect(cappedDiv(container)).toBeUndefined();
   });
 });

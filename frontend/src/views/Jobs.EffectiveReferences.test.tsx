@@ -15,7 +15,9 @@ let composeOn = true;
 const JOB_BINDINGS: Record<number, { kind: string; name: string; reference?: string }[]> = {
   1: [{ kind: "secret", name: "DB_PASSWORD", reference: "CRONOMICON_SECRET_DB_PASSWORD" }],
   2: [],
-  3: [],
+  3: [{ kind: "key", name: "git_key", reference: "CRONOMICON_KEY_git_key" }],
+  4: [{ kind: "key", name: "deploy", reference: "CRONOMICON_KEY_deploy" }],
+  5: [],
 };
 const SCRIPT_BINDINGS: Record<string, { kind: string; name: string; reference?: string }[]> = {
   "tools/deploy.sh": [{ kind: "var", name: "REGION", reference: "CRONOMICON_VAR_REGION" }],
@@ -26,8 +28,10 @@ const JOBS = {
     { id: 1, name: "job-with-refs", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
     { id: 2, name: "job-no-refs", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
     { id: 3, name: "job-script-refs", type: "bash", scope: "Prod", source: "git", status: "success" },
+    { id: 4, name: "job-everything", type: "ansible", scope: "Prod", source: "cronomicon", status: "success" },
+    { id: 5, name: "job-terraform", type: "terraform", scope: "Prod", source: "cronomicon", status: "success" },
   ],
-  totalItems: 3,
+  totalItems: 5,
   totalPages: 1,
   page: 1,
   pageSize: 50,
@@ -39,6 +43,17 @@ const DETAILS: Record<number, object> = {
   1: JOBS.items[0],
   2: JOBS.items[1],
   3: { ...JOBS.items[2], scriptRef: "tools/deploy.sh" },
+  4: {
+    ...JOBS.items[3],
+    env: { REGION: "eu-1" },
+    envPassthrough: ["SITE_LICENCE_KEY"],
+    sshUser: "deploy",
+    sshCredential: "login_key",
+    becomePasswordSecret: "BECOME",
+    targetGroups: ["web"],
+    prompts: [{ name: "TICKET", required: true }],
+  },
+  5: JOBS.items[4],
 };
 
 const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -120,6 +135,7 @@ describe("Jobs — effective references (JP-4b)", () => {
     // absence. (Tags would be ambiguous: the table has a Tags column header.)
     await waitFor(() => expect(q.getByText("Recent runs")).toBeTruthy());
     expect(q.queryByText(/Secrets & variables/)).toBeNull();
+    expect(q.getByText(/Nothing declared/)).toBeTruthy();
     expect(q.queryByText("No secrets or variables declared.")).toBeNull();
   });
 
@@ -127,7 +143,7 @@ describe("Jobs — effective references (JP-4b)", () => {
     const q = await renderJobs("job-script-refs");
     expandRow(q, "job-script-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_VAR_REGION")).toBeTruthy());
-    expect(q.getByText("from script")).toBeTruthy();
+    expect(q.getByText("from the script")).toBeTruthy();
   });
 
   it("offers Edit in Composer only for an cronomicon row the caller may compose", async () => {
@@ -150,5 +166,58 @@ describe("Jobs — effective references (JP-4b)", () => {
     expandRow(q, "job-with-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
     expect(q.queryByRole("button", { name: "Edit in Composer" })).toBeNull();
+  });
+});
+
+// 2.6.3 — the panel is in the composer's four parts and shows what the
+// composer sets: the login, the fixed values, the runner's names, the inputs.
+describe("Jobs — the panel in the composer's words (2.6.3)", () => {
+  const sectionTitles = (q: ReturnType<typeof within>) =>
+    ["Where it runs", "How it logs in", "What the script receives", "When it runs"].filter((t) => q.queryByText(t));
+
+  it("shows a job's login, fixed values, runner names and inputs, read-only", async () => {
+    const q = await renderJobs("job-everything");
+    expandRow(q, "job-everything");
+    await waitFor(() => expect(q.getByText("CRONOMICON_KEY_deploy")).toBeTruthy());
+    expect(sectionTitles(q)).toEqual(["Where it runs", "How it logs in", "What the script receives"]);
+    expect(q.getByText("Runs on")).toBeTruthy();
+    expect(q.getByText("Target groups")).toBeTruthy();
+    // How it logs in.
+    expect(q.getByText("Connect as")).toBeTruthy();
+    expect(q.getByText("Log in with key")).toBeTruthy();
+    expect(q.getByText("login_key")).toBeTruthy();
+    expect(q.getByText("BECOME")).toBeTruthy();
+    // What the script receives: a key FILE (a row, no editor, for a job built in the app),
+    // the fixed value, the runner's name and the input.
+    const list = within(q.getByRole("list", { name: "What this job's runs receive" }));
+    expect(list.getByText("SSH key file")).toBeTruthy();
+    expect(list.getByText("REGION")).toBeTruthy();
+    expect(list.getByText("eu-1")).toBeTruthy();
+    expect(list.getByText("Fixed value")).toBeTruthy();
+    expect(list.getByText("SITE_LICENCE_KEY")).toBeTruthy();
+    expect(q.getByText("Asked at run time")).toBeTruthy();
+    expect(q.getByText("TICKET")).toBeTruthy();
+    expect(q.queryByLabelText("Assign an SSH key")).toBeNull();
+    expect(q.queryByRole("button", { name: /^Remove reference/ })).toBeNull();
+  });
+
+  it("keeps the key-file editor for a job from Git, its only in-app home", async () => {
+    const q = await renderJobs("job-script-refs");
+    expandRow(q, "job-script-refs");
+    await waitFor(() => expect(q.getByText("CRONOMICON_KEY_git_key")).toBeTruthy());
+    expect(q.getByText("SSH key files")).toBeTruthy();
+  });
+
+  it("has no login section on a terraform job, and says when nothing is declared", async () => {
+    const q = await renderJobs("job-terraform");
+    expandRow(q, "job-terraform");
+    await waitFor(() => expect(q.getByText(/Nothing declared: this job.s runs receive nothing from it/)).toBeTruthy());
+    expect(q.queryByText("How it logs in")).toBeNull();
+  });
+
+  it("says a job with no login of its own uses each host's", async () => {
+    const q = await renderJobs("job-no-refs");
+    expandRow(q, "job-no-refs");
+    await waitFor(() => expect(q.getByText(/Each host.s own user and key/)).toBeTruthy());
   });
 });

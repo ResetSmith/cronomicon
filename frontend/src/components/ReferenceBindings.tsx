@@ -3,7 +3,7 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
 import { globalAdminOnly } from "../api/globalAdmin";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
-import { Btn, InlineLoading, Section } from "./ui";
+import { Btn, InlineLoading } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
 import { refKindTag } from "./receivesParts";
@@ -14,7 +14,7 @@ import { refKindTag } from "./receivesParts";
 // on the target, so it never takes a run that binds one. A shell run with a
 // key therefore waits for an agent that serves its scope, and is refused if
 // there is none. Ansible and terraform runs were always an agent's.
-const KEY_NEEDS_AGENT =
+export const KEY_NEEDS_AGENT =
   "An SSH key is delivered as a file by an agent only. The local runner (this server) does not take a run that binds one: " +
   "a run of this job waits for an agent that serves its scope and may be handed the key (a restricted key's assigned runners, " +
   "Env Vars → SSH Keys), and is refused if there is none. " +
@@ -363,6 +363,8 @@ export function ReferenceRow({
 // keys. What is refused (422, server-side) is two DIFFERENT rows aliased to ONE
 // destination, which is a collision rather than a duplicate.
 const bkey = (b: { kind: string; name: string; as?: string }) => `${b.kind} ${b.name} ${b.as ?? ""}`;
+/** bkey, for a caller that reads useReferenceValidation's verdicts by it (2.6.3). */
+export const refKey = (b: { kind: string; name: string; as?: string }) => bkey(b);
 /** bkey and how the value is delivered (2.5.7 RK-12): a change of delivery
  * alone is a change to save. */
 export const bkeyDelivery = (b: { kind: string; name: string; as?: string; delivery?: string }) =>
@@ -1187,126 +1189,6 @@ export function ComposeReferencePicker({
   );
 }
 
-// ── JobEffectiveReferences — job detail's read-only view (JP-4b) ─────────────
-// Job detail used to EDIT the job's secret/var bindings. Authoring moved to the
-// composer (ComposeReferencePicker above), on the principle that a job's content
-// is set when the job is created or edited — so what belongs here is the truth
-// the operator cannot get anywhere else: what this job's runs ACTUALLY receive.
-//
-// That is the union dispatch computes (collectRunBindings): the job's own
-// declared bindings PLUS the referenced script's. The script half was never
-// editable from this page and was never shown here either, so this display is
-// strictly more informative than the editor it replaces. Each row carries its
-// provenance, because where a reference came from is where you go to change it.
-//
-// Renders NOTHING (no empty section) when the union is empty — the old editor
-// left "No secrets or variables declared." plus an add-row on every job that
-// simply does not use references, which is most of them.
-//
-// SSH keys: the job's own keys are JobKeyField's (promoted beside Executor, EV-6)
-// and are deliberately NOT repeated here. A key declared on the SCRIPT is shown,
-// because nothing else on this page would tell you a run receives it.
-export function JobEffectiveReferences({
-  jobId,
-  scriptRef,
-  scope,
-  action,
-}: {
-  jobId?: number;
-  scriptRef?: string | null;
-  scope?: string | null;
-  /** Optional trailing control for the section header — job detail passes an
-   *  "Edit in Composer" link for callers who may compose (JP-Q8). */
-  action?: React.ReactNode;
-}) {
-  const jobQ = useGet<{ bindings?: ReferenceBinding[] }>(
-    () =>
-      jobId != null
-        ? api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId } } })
-        : Promise.resolve({ data: { bindings: [] } }),
-    [jobId],
-  );
-  const scriptQ = useGet<{ bindings?: ReferenceBinding[] }>(
-    () =>
-      scriptRef
-        ? api.GET("/script-reference-bindings/{name}", { params: { path: { name: scriptRef } } })
-        : Promise.resolve({ data: { bindings: [] } }),
-    [scriptRef ?? ""],
-  );
-
-  // Union, deduped exactly as dispatch dedupes (kind+name+alias). The job's own
-  // row wins a tie so the provenance shown is the one the operator can act on
-  // from the composer.
-  const effective = useMemo(() => {
-    const out: { b: ReferenceBinding; fromScript: boolean }[] = [];
-    const seen = new Set<string>();
-    for (const b of jobQ.data?.bindings ?? []) {
-      if (b.kind === "key") continue; // JobKeyField owns the job's own keys.
-      if (seen.has(bkey(b))) continue;
-      seen.add(bkey(b));
-      out.push({ b, fromScript: false });
-    }
-    for (const b of scriptQ.data?.bindings ?? []) {
-      if (seen.has(bkey(b))) continue;
-      seen.add(bkey(b));
-      out.push({ b, fromScript: true });
-    }
-    return out;
-  }, [jobQ.data, scriptQ.data]);
-
-  const refs = useMemo(() => effective.map((e) => e.b), [effective]);
-  const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(refs, effScope);
-
-  if (jobQ.loading || scriptQ.loading) return null;
-  if (effective.length === 0) return null;
-
-  return (
-    <Section
-      title={`Secrets & variables (${effective.length})`}
-      info={
-        <>
-          What this job's runs receive at dispatch — its own declared references plus any the script it uses
-          declares. Names only; values are resolved at dispatch and never shown. Each is checked against this
-          job's scope; the Run dialog re-checks against the scope a run actually targets and can add more for a
-          single run. To change the job's own references, edit the job; a reference marked{" "}
-          <em>from script</em> is declared on the Scripts page and applies to every job using that script. SSH
-          keys the job connects with are the same mechanism but live in their own field above.
-        </>
-      }
-      actions={action}
-    >
-      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-        {effective.map(({ b, fromScript }) => (
-          <ReferenceRow
-            key={bkey(b)}
-            b={b}
-            v={verdicts[bkey(b)]}
-            trailing={
-              fromScript ? (
-                <span
-                  title={`Declared on ${scriptRef} — every job using that script receives it.`}
-                  style={{
-                    padding: "1px 7px",
-                    borderRadius: c.radiusChip,
-                    fontSize: c.fontXs,
-                    background: c.panel2,
-                    border: `1px solid ${c.border}`,
-                    color: c.textSec,
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  from script
-                </span>
-              ) : undefined
-            }
-          />
-        ))}
-      </ul>
-    </Section>
-  );
-}
 
 // useRunReferencePreflight is the Run dialog's reference check (agencies plan
 // T1.7, closing G6). It is the ONLY surface that can answer the question
