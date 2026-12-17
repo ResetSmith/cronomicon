@@ -708,6 +708,27 @@ describe("the composer's file bindings (RK-12)", () => {
 // tags, "What this script receives"). What Save sends must not move: written
 // against the editor before that, one row of each kind added and saved.
 describe("the script editor's save does not move (2.6.3)", () => {
+  it("names each row's kind and offers the kinds by the lists' words", async () => {
+    manageEnvVars = true;
+    manageEnvVarsGlobal = true;
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("secret", "DB_PASS"), binding("key", "deploy")] };
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
+    const q = within(container);
+    await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASS")).toBeTruthy());
+    // The tags on the rows (the select's options carry the same words).
+    const list = within(q.getByRole("list"));
+    expect(list.getByText("Stored secret")).toBeTruthy();
+    expect(list.getByText("SSH key file")).toBeTruthy();
+    const kinds = within(q.getByLabelText("Kind to add")).getAllByRole("option").map((o) => o.textContent);
+    expect(kinds).toEqual(["Stored secret", "Stored variable", "SSH key file"]);
+  });
+
+  it("says what an empty script's list means", async () => {
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [] };
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" />);
+    expect(await within(container).findByText(/Nothing declared: jobs that run this script receive nothing from it/)).toBeTruthy();
+  });
+
   it("sends one binding of each kind as it did", async () => {
     manageEnvVars = true;
     manageEnvVarsGlobal = true;
@@ -716,7 +737,7 @@ describe("the script editor's save does not move (2.6.3)", () => {
     const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
     const q = within(container);
     await waitFor(() => expect(q.getByPlaceholderText("reference name…")).toBeTruthy());
-    const kindSelect = () => q.getAllByRole("combobox").find((el) => within(el).queryByRole("option", { name: /Secret/ })) as HTMLSelectElement;
+    const kindSelect = () => q.getAllByRole("combobox").find((el) => within(el).queryByRole("option", { name: /secret/i })) as HTMLSelectElement;
     const add = (kind: string, name: string, as = "") => {
       fireEvent.change(kindSelect(), { target: { value: kind } });
       fireEvent.change(q.getByPlaceholderText("reference name…"), { target: { value: name } });

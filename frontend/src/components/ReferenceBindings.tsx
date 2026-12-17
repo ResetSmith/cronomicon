@@ -6,6 +6,7 @@ import { c } from "../theme";
 import { Btn, InlineLoading, Section } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
+import { refKindTag } from "./receivesParts";
 
 // Who can deliver a bound SSH key (LR-47). A key is delivered as a FILE on the
 // machine that runs the job. An agent does that. The local runner — the server
@@ -32,6 +33,8 @@ type SshCredential = components["schemas"]["SshCredential"];
 type Kind = "secret" | "var" | "key";
 
 const KINDS: Kind[] = ["secret", "var", "key"];
+// The kinds as the lists of what a script receives name them (2.6.3).
+const LIST_KIND_LABEL: Record<Kind, string> = { secret: "Stored secret", var: "Stored variable", key: "SSH key file" };
 const KIND_LABEL: Record<Kind, string> = { secret: "Secret", var: "Variable", key: "SSH Key" };
 // Secret = danger (values), key = warning (material), var = primary (log-safe).
 function kindColor(k: string): string {
@@ -624,9 +627,11 @@ export function ReferenceBindingsEditor({
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {draft.length === 0 ? (
         <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
-          {kinds.length === KINDS.length
-            ? "No references declared."
-            : `No ${kinds.map((k) => `${KIND_LABEL[k].toLowerCase()}s`).join(" or ")} declared.`}
+          {!isJob && kinds.length === KINDS.length
+            ? "Nothing declared: jobs that run this script receive nothing from it."
+            : kinds.length === KINDS.length
+              ? "No references declared."
+              : `No ${kinds.map((k) => `${KIND_LABEL[k].toLowerCase()}s`).join(" or ")} declared.`}
         </span>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -640,6 +645,8 @@ export function ReferenceBindingsEditor({
               // an UNSAVED reference, which has no verdict because it has no
               // dispatch meaning yet. A saved row's state is its ✓/✗.
               unsavedUnknown={!saved.has(bkey(b)) && unknown(b)}
+              // 2.6.3: the kind in words, as the composer's and the Run dialog's lists say it.
+              trailing={refKindTag(b.kind)}
             />
           ))}
         </ul>
@@ -655,12 +662,14 @@ export function ReferenceBindingsEditor({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
           <select
             value={addKind}
+            aria-label="Kind to add"
             onChange={(e) => setAddKind(e.target.value as Kind)}
             style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
           >
+            {/* 2.6.3: the kinds by the lists' words. */}
             {kinds.map((k) => (
               <option key={k} value={k}>
-                {KIND_LABEL[k]}
+                {LIST_KIND_LABEL[k]}
               </option>
             ))}
           </select>

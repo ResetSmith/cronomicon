@@ -542,17 +542,19 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           ✓ already defined as an Env Var or Secret · ● required · ○ optional (the script supplies a default).
-          These are wired into a run via the job&apos;s env, a schedule, or a per-run override.
+          A job gives them a value as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for
+          one run.
         </div>
       </div>
 
       <div>
-        <SectionLabel>References</SectionLabel>
+        <SectionLabel>What this script receives</SectionLabel>
         <ReferenceBindingsEditor owner={{ script: name }} scope="" runType={s.runType} />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          The Env Vars references (Secrets, Variables, SSH Keys) this script consumes; only declared references are
-          injected at dispatch. Use “Suggest from body” to prefill from the script text — editing needs the Manage
-          Env Vars permission.
+          Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
+          such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
+          run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the Manage Env
+          Vars permission.
         </div>
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
           A script has no scope of its own, so each reference is checked against the <strong>agency-wide</strong> rows

@@ -5,7 +5,7 @@ import { c } from "../../theme";
 import { Btn, Input, type EnvKV } from "../../components/ui";
 import { ComposeKeyPicker, ComposeReferencePicker, ReferenceRow } from "../../components/ReferenceBindings";
 import { isRunnerOnly } from "../../runtypes";
-import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "./receivesParts";
+import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../components/receivesParts";
 import type { components } from "../../api/schema";
 
 // "What the script receives" (2.6.3) — everything a job hands its script, as

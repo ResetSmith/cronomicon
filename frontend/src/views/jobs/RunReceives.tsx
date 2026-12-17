@@ -4,7 +4,7 @@ import { c } from "../../theme";
 import { Input, type EnvKV } from "../../components/ui";
 import { ReferencePreflightPanel, type RunReferencePreflight } from "../../components/ReferenceBindings";
 import type { components } from "../../api/schema";
-import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "./receivesParts";
+import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../components/receivesParts";
 
 // The Run dialog's "What the script receives" (2.6.3): everything this run hands
 // the script, as ONE list with one Add control, as the composer's part of the

@@ -1,10 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
-import { c } from "../../theme";
-import { inputStyle } from "../../components/ui";
+import { c } from "../theme";
+import { inputStyle } from "./ui";
 
-// The pieces the two lists of what a script receives share (2.6.3): the
-// composer's (ScriptReceives.tsx) and the Run dialog's (RunReceives.tsx). One
-// copy, so the two cannot drift into two looks for one idea.
+// The pieces the lists of what a script receives share (2.6.3): the
+// composer's (views/jobs/ScriptReceives.tsx), the Run dialog's
+// (views/jobs/RunReceives.tsx) and the Scripts page's (ReferenceBindingsEditor).
+// One copy, so they cannot drift into several looks for one idea.
 
 export function KindTag({ children, title }: { children: ReactNode; title?: string }) {
   return (
