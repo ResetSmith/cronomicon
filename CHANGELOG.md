@@ -31,7 +31,9 @@ each secret it masks.** That includes the administration agency's secrets:
 a person who can read an agency's run can see the name, never the value, of
 an administration-agency secret whose value appears in that run's output.
 Anything that searches a run's log for the exact text `[REDACTED]` should
-search for `[REDACTED` instead.
+search for `[REDACTED` instead. The manuals' and the operator course's screenshots of the
+job composer and the Run dialog still show the 2.6.2 screens; their text
+describes 2.6.3.
 
 ### Added
 
@@ -124,6 +126,27 @@ search for `[REDACTED` instead.
   - Nothing that is saved changed: every kind is stored where it was, and a
     job opened and saved untouched sends what it did (held by a test written
     against the old form).
+- **The Run dialog matches the composer.** Its sections are named as the
+  composer's parts: *What the script receives*, *Where it runs*, *How it logs
+  in*, *When it runs* (they were Inputs, Targets, Method and Timing);
+  *Advanced* stays, and the *This run* rail's groups follow.
+  - *Runs on* moved from Method to *Where it runs*, whose collapsed line now
+    ends with who takes the run. *How it logs in* holds Connect as and **Log
+    in with key** (the key select's name in the composer) and says the
+    identity in force; a Terraform run has no such section.
+  - *What the script receives* is one list with one **+ Add for this run…**
+    control, where it was the answers, a nested *Add an override* editor and
+    a references panel with its own add form. It lists the inputs to answer,
+    the job's and the script's stored references with their kind and check,
+    the job's **fixed values** (read-only; the dialog did not show them), and
+    what is added for this run, each value saying what it outranks. The
+    stored kinds are offered disabled with the reason without Manage Env Vars.
+  - On the job's panel the key-file field is *SSH key files* (it said *SSH
+    key*).
+  - Nothing a run sends changed, and the audit record keeps its keys
+    (`reviewedSections`: `variables`, `targets`, `method`, `when-to-run`): a
+    test written against the old dialog holds a run's request as it was.
+    The rail, the confirmation window and History still say *override*.
 - **A runner's expanded row is shorter and its columns end level.** *SSH
   keys* and *SSH certificates* were the last two sections of the left
   column, which ran a screen longer than the right one, so *Recent jobs*

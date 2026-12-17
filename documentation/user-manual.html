@@ -4315,19 +4315,23 @@
                         end of the line. The confirmation window restates it &mdash; at the instant of commit,
                         redundancy worth keeping.
                     </li>
-                    <li><strong>Five sections, one home per idea</strong>. <strong>Inputs</strong> leads &mdash; the
-                        answers panel and its readiness meter (described below), the per-run
-                        <strong>environment overrides</strong> as a collapsed <em>Add an override</em> subgroup directly
-                        beneath the answers they outrank, and the added <strong>References</strong> &mdash; everything
-                        the run <em>receives</em>, so the precedence chain reads top-to-bottom on screen.
-                        <strong>Targets</strong> holds scope and the host/group limits &mdash; where the run goes.
-                        <strong>Method</strong> holds the read-only <strong>Runs&nbsp;on</strong> statement and
-                        Connect&nbsp;as &mdash; how it gets
-                        there. <strong>Timing</strong> is fourth (now, or parked for a chosen instant), and
-                        <strong>Advanced</strong> holds ansible&rsquo;s flags and the raw <code>--limit</code>; on a
-                        bash or python run it opens to a sentence pointing back at Inputs rather than an empty box.
-                        The bars also carry their <strong>weight</strong>: Inputs is visually primary, Advanced and
-                        the nested override subgroup are quiet &mdash; but collapsed summary text never shrinks with the bar, so <em>CHECK
+                    <li><strong>Five sections, one home per idea</strong>, named as the parts of the <a
+                            href="#compose">Job Composer</a> are (since 2.6.3). <strong>What the script
+                            receives</strong> leads &mdash; one list of everything the run hands the script: the
+                        answers panel and its readiness meter (described below), the job's and the script's stored
+                        references with their kind and check, the job's <strong>fixed values</strong> (read-only),
+                        and what you add for this run with its one <strong>+ Add for this run…</strong> control. A
+                        <em>value for this run</em> is listed beside what it outranks, so the precedence chain reads
+                        top-to-bottom on screen. <strong>Where it runs</strong> holds scope, the host/group limits and
+                        the read-only <strong>Runs&nbsp;on</strong> statement &mdash; where the run goes and who takes
+                        it. <strong>How it logs in</strong> holds Connect&nbsp;as and Log in with key (a Terraform
+                        run has no such section). <strong>When it runs</strong> is fourth (now, or parked for a
+                        chosen instant), and <strong>Advanced</strong> holds ansible&rsquo;s flags and the raw
+                        <code>--limit</code>; on a bash or python run it opens to a sentence pointing back at What the
+                        script receives rather than an empty box. (Before 2.6.3 the five were Inputs, Targets, Method,
+                        Timing and Advanced, and Runs on was in Method.)
+                        The bars also carry their <strong>weight</strong>: What the script receives is visually
+                        primary, Advanced is quiet &mdash; but collapsed summary text never shrinks with the bar, so <em>CHECK
                             MODE</em> on the shut Advanced line stays as readable as any summary. And the explanatory
                         helper under a control appears when you <em>engage</em> with it &mdash; focus lands in the
                         field, or it leaves its default &mdash; while anything about risk never hides: the
@@ -4341,8 +4345,9 @@
                         dialog widens to 960px and splits: sections on the left, scrolling as before, and a fixed
                         <strong>This run</strong> rail on the right carrying the recap, then the <strong>run
                             summary</strong> &mdash; every answer and setting the run will use, with its value, grouped
-                        under the same five names as the sections &mdash; <em>Inputs</em>, <em>Targets</em>, <em>Method</em>,
-                        <em>Timing</em> and (only when something is active) <em>Advanced</em> &mdash; then the error, the escape and the buttons. The rows you changed from
+                        under the same names as the sections &mdash; <em>What the script receives</em>, <em>Where it
+                            runs</em>, <em>How it logs in</em>, <em>When it runs</em> and (only when something is
+                            active) <em>Advanced</em> &mdash; then the error, the escape and the buttons. The rows you changed from
                         the job's defaults are the highlighted ones: they render as bordered cards in the warning colour
                         and name the default they replace, while a fact merely being stated stays flat and quiet. It
                         updates live while you edit, so ticking check mode makes its row appear beside your hand rather
@@ -4365,14 +4370,17 @@
                         <strong>Timing</strong> (<em>now</em>) and <strong>Advanced</strong>
                         (<em>defaults</em>). Right: the <strong>This run</strong> rail, restating every
                         setting under the same five headings, with <em>Cancel</em> and <em>Run now</em> beneath. Below
-                        1200px the same fragments stack into the narrow footer instead. The capture predates 2.3.0: it
+                        1200px the same fragments stack into the narrow footer instead. The capture predates 2.6.3, which
+                        renamed the sections (Inputs, Targets, Method and Timing are now What the script receives,
+                        Where it runs, How it logs in and When it runs) and moved Runs on into Where it runs; it also
+                        predates 2.3.0: it
                         shows Method summarised as <em>Auto → Runner</em>, <em>via Runner</em> in the recap and an
-                        <em>Executor</em> row in the rail. Today Method reads <em>on an agent</em>, the recap
+                        <em>Executor</em> row in the rail. Today Where it runs ends <em>on an agent</em>, the recap
                         <code>ansible-deploy-app · all 2 hosts in Staging · on an agent · now</code>, and the rail row
                         is <strong>Runs on</strong>.
                     </figcaption>
                 </figure>
-                <p>For ansible runs over an inventory scope, <strong>Targets</strong> also carries
+                <p>For ansible runs over an inventory scope, <strong>Where it runs</strong> also carries
                     inventory-<strong>group</strong> targeting, and Advanced the raw <code>--limit</code> (both
                     covered below). The overrides themselves:</p>
                 <div class="grid c2">
@@ -4399,18 +4407,20 @@
                     </div>
                 </div>
                 <div class="card" style="margin:14px 0">
-                    <h4>Environment overrides</h4>
-                    <p class="muted">These live inside <strong>Inputs</strong>, as a collapsed <em>Add an
-                            override</em> subgroup directly beneath the declared answers (its summary reads <em>N
-                            set</em> or <em>none</em>): a <strong>+ Add variable</strong> key/value editor whose
-                        plaintext map is applied to this run only, on top of any schedule env &mdash; the override wins
-                        per key, including over a declared input of the same name, which is exactly why the two sit
-                        adjacent rather than in different sections.</p>
+                    <h4>Values for this run (environment overrides)</h4>
+                    <p class="muted">These are rows of <strong>What the script receives</strong>: choose
+                        <strong>+ Add for this run…</strong> &rarr; <em>Value for this run</em> and type a name and a
+                        value (the section's summary counts them as <em>N override(s)</em>). The plaintext value is
+                        applied to this run only, on top of any schedule env &mdash; it wins per key, including over a
+                        declared input of the same name and over the job's fixed value, and its row says which it
+                        outranks. The job's own fixed values are listed in the same list, read-only, and one replaced
+                        for this run says so. (Before 2.6.3 they were a collapsed <em>Add an override</em> subgroup
+                        with a <strong>+ Add variable</strong> editor, and the job's fixed values were not shown.)</p>
                 </div>
                 <div class="card" style="margin:14px 0">
                     <h4>Runs on &mdash; stated, not chosen</h4>
-                    <p class="muted">The Run dialog has no runner and no executor to choose. <em>Method</em> opens with
-                        a read-only <strong>Runs on</strong> line that states the rule for this run's
+                    <p class="muted">The Run dialog has no runner and no executor to choose. <em>Where it runs</em>
+                        ends with a read-only <strong>Runs on</strong> line that states the rule for this run's
                         <em>effective</em> scope (the job's, or the one you picked for this run) and its run type:</p>
                     <ul class="muted">
                         <li>the <strong>bound runners by name</strong>, when the scope is bound to runners &mdash;
@@ -4440,8 +4450,8 @@
                         row.</p>
                     <p class="muted">A run with no scope (of a job made before 2.5.3) is the job's agency's: any
                         runner that serves the agency may take it. The
-                        collapsed <em>Method</em> summary (<em>on any runner</em> / <em>on an agent</em> / <em>on
-                            runner-dmz-01</em>) and the <em>This run</em> rail (<strong>Runs on</strong>, with the note
+                        collapsed <em>Where it runs</em> summary (ending <em>on any runner</em> / <em>on an
+                            agent</em> / <em>on runner-dmz-01</em>) and the <em>This run</em> rail (<strong>Runs on</strong>, with the note
                         <em>bound to the scope</em>) carry the same answer, so the destination is on screen before you
                         send. Changing the scope for this run changes the answer with it.</p>
                     <p class="muted">A binding narrows; it does not make a runner able. On a scope bound only to the
@@ -4482,7 +4492,7 @@
                 </div>
                 <div class="card" style="margin:14px 0" id="run-during-freeze">
                     <h4>A freeze in force, and <em>Run during the freeze…</em> (since 2.5.9)</h4>
-                    <p class="muted">For a run now, a note above <strong>Timing</strong> names every freeze in force
+                    <p class="muted">For a run now, a note above <strong>When it runs</strong> names every freeze in force
                         for the job, and is never folded away: <em>A freeze is in force: the installation freeze
                             (&lt;reason&gt;)</em>, or <em>A freeze is in force: the freeze calendar &lt;name&gt; of
                             &lt;agency&gt; (&lt;label&gt;)</em>; several are listed together under <em>Freezes are in
@@ -4556,27 +4566,30 @@
                 <p>And four behaviours worth knowing cold &mdash; shown the way the dialog itself would show them, as
                     collapsed bars whose right edge is the one-line summary:</p>
                 <details class="dlgbar">
-                    <summary><span class="t">Five sections &amp; the review gate</span><span class="sum">Inputs
-                            &middot; Targets &middot; Method &middot; Timing &middot; Advanced</span></summary>
+                    <summary><span class="t">Five sections &amp; the review gate</span><span class="sum">What the
+                            script receives &middot; Where it runs &middot; How it logs in &middot; When it runs
+                            &middot; Advanced</span></summary>
                     <div class="body">
-                        <p>The dialog is five stacked sections: <strong>Inputs</strong> (open by default when the
-                            job declares run inputs) holds the answers panel, its readiness meter, the env-override
-                            subgroup and the added References. <strong>Targets</strong> holds scope and the host/group
-                            limits. <strong>Method</strong> holds the Runs on statement and Connect as, and names the bound runners when the
-                            scope has any.
-                            <strong>Timing</strong> holds the timing choice. <strong>Advanced</strong> holds the
+                        <p>The dialog is five stacked sections, named as the Job Composer's parts are (since 2.6.3):
+                            <strong>What the script receives</strong> (open by default when the job declares run
+                            inputs) is one list: the answers panel and its readiness meter, the stored references,
+                            the job's fixed values, the values and references added for this run, and one
+                            <strong>+ Add for this run…</strong> control. <strong>Where it runs</strong> holds scope,
+                            the host/group limits and the Runs on statement, which names the bound runners when the
+                            scope has any. <strong>How it logs in</strong> holds Connect as and Log in with key.
+                            <strong>When it runs</strong> holds the timing choice. <strong>Advanced</strong> holds the
                             Ansible flags and the raw <code>--limit</code>.
                         </p>
                         <p>Each collapsed section keeps its one-line summary visible &mdash; the check-mode flag stays
                             readable as <em>CHECK MODE</em> on the Advanced line, and an active raw <code>--limit</code>
                             is named there too, so neither can be in force with nothing on screen saying so. </p>
                         <p>When a job declares run inputs, the <strong>Run</strong> button stays disabled (reading
-                            <em>Review targets</em>) until <strong>Targets</strong> has been opened at least once &mdash;
+                            <em>Review where it runs</em>) until <strong>Where it runs</strong> has been opened at least once &mdash;
                             closing it afterwards is fine; the point is a deliberate glance at where the run is going.
                             Jobs with no declared inputs skip that gate. The sections viewed are recorded in
                             the run's audit metadata (<code>targets</code>, <code>method</code> and
-                            <code>when-to-run</code> among them), so History can distinguish a reviewed manual run from
-                            an API call.
+                            <code>when-to-run</code> among them: the keys keep the sections' names from before 2.6.3),
+                            so History can distinguish a reviewed manual run from an API call.
                         </p>
                     </div>
                 </details>
@@ -4609,10 +4622,10 @@
                     </div>
                 </details>
                 <details class="dlgbar">
-                    <summary><span class="t">Timing &mdash; a one-time ad-hoc run</span><span class="sum">now, or
+                    <summary><span class="t">When it runs &mdash; a one-time ad-hoc run</span><span class="sum">now, or
                             parked for a chosen instant</span></summary>
                     <div class="body">
-                        <p>Its own section &mdash; <strong>Timing</strong>, fourth in the stack &mdash; collapsed
+                        <p>Its own section &mdash; <strong>When it runs</strong>, fourth in the stack &mdash; collapsed
                             to <em>now</em> by default. Pick <strong>At a specific time</strong> and the run is
                             <strong>parked instead of enqueued</strong>: everything you set in the dialog — variables,
                             targeting, Connect&nbsp;as, check mode, environment overrides — is frozen at the moment you
@@ -4646,7 +4659,7 @@
                     </summary>
                     <div class="body">
                         <p>What <strong>Advanced</strong> holds on <strong>ansible</strong> runs (a bash or
-                            python run opens Advanced to a sentence pointing back at Inputs, rather than an empty
+                            python run opens Advanced to a sentence pointing back at What the script receives, rather than an empty
                             box): the flags that change what a run <em>means</em> rather than where it goes.
                             <strong>Check mode</strong> (<code>--check</code>) is the important one: ansible reports
                             what <em>would</em> change and applies nothing — a rehearsal. A check run records success or
@@ -4659,7 +4672,7 @@
                             (<code>-v</code>…<code>-vvvv</code>), <strong>become</strong> (+ become user), and
                             <strong>extra variables</strong> passed as <code>-e name=value</code>. The raw
                             <strong>Ansible --limit</strong> passthrough also lives here, while the host and group
-                            pickers stay in <em>Targets</em>.
+                            pickers stay in <em>Where it runs</em>.
                         </p>
                         <p>Two things to know about extra variables: they outrank inventory and playbook variables, and
                             they are <strong>visible in the process list</strong> on the runner host — never put a
@@ -4685,7 +4698,8 @@
                 </div>
                 <h4>Inputs</h4>
                 <p>If the job <a href="#compose">declares</a> run inputs — the same set listed read-only in its detail
-                    panel (<a href="#jobs">§7.2</a>) — the dialog opens with the <strong>Inputs</strong> section: a
+                    panel (<a href="#jobs">§7.2</a>) — the dialog opens with <strong>What the script receives</strong>,
+                    whose first block, <em>Asked at run time</em>, is the inputs: a
                     <code>&lt;select&gt;</code> when the input defines <em>options</em>, otherwise a text input, each
                     pre-filled with its declared <em>default</em>. A summary banner above it states the whole picture at
                     a glance — e.g. <em>“5 inputs — 1 needs a value — 2 awaiting confirmation”</em>.
@@ -7308,7 +7322,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     only in a named scope still resolves for jobs in that scope.
                 </p>
                 <p>The <strong>Run</strong> dialog repeats the check against the scope <em>this run</em> will actually
-                    target, inside the <strong>Inputs</strong> section's References. This is the only place that can be right
+                    target, on the reference rows of <strong>What the script receives</strong>. This is the only place that can be right
                     when a job's own scope is <em>All</em> and you pick a specific scope with the override: references
                     resolve against the run's scope, not the job's. If anything will not resolve, the count appears in
                     the collapsed panel summary and the panel opens itself, the same way an incompatible scope does — so
@@ -9776,7 +9790,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             recorded as a skipped run with the reason <code>unbound_references</code>; a reaction
                             records a delivery error, and a file arrival is refused with the reason.</p>
                         <p><strong>Fix:</strong> create the row in the job's agency, or give the job (or this run,
-                            under <strong>Targets</strong>) the scope the row belongs to (<a
+                            under <strong>Where it runs</strong>) the scope the row belongs to (<a
                                 href="#refbindings">§11.6</a>).</p>
                     </div>
                 </details>
@@ -11665,7 +11679,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     Since 2.5.3 such a run is the job's agency's, so it can use only the agency's own agency-wide (unscoped) rows: a
                     row of another agency, one Administration still holds, or one of a scope the run is not on resolves for
                     nobody. Create the row in the job's agency, or give the job (or this run, under
-                    <strong>Targets</strong>) the scope the row belongs to. (Until 2.5.3 a run with no scope was the
+                    <strong>Where it runs</strong>) the scope the row belongs to. (Until 2.5.3 a run with no scope was the
                     built-in agency's, and the sentence asked you to bind a scope.)
                 </p>
             </section>

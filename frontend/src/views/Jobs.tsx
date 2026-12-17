@@ -3403,8 +3403,8 @@ export function RunDialog({
               which is the honest answer: everything left in here is ansible's. */}
           {job.type !== "ansible" && (
             <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-              Nothing to set for a <strong>{job.type}</strong> run — these options are ansible's. Per-run environment
-              overrides moved to <strong>Inputs</strong>.
+              Nothing to set for a <strong>{job.type}</strong> run — these options are ansible's. Values for this run are
+              added in <strong>What the script receives</strong>.
             </div>
           )}
         </Disclosure>
