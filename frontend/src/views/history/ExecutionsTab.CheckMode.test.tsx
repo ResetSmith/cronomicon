@@ -105,4 +105,49 @@ describe("History — check-mode visibility", () => {
     await waitFor(() => expect(q.getByText("webservers")).toBeTruthy());
     expect(q.getByText("web*:!quarantine")).toBeTruthy();
   });
+
+  // 2.6.3 — the block is in the Run dialog's sections, in the past tense; a
+  // heading with nothing under it is not drawn.
+  it("files each recorded change under the heading the Run dialog uses", async () => {
+    const run = {
+      ...checkRun,
+      targetGroups: ["db"],
+      overrides: {
+        ansibleCheck: true,
+        ansibleTags: ["certs"],
+        env: { REGION: "us-2" },
+        hosts: ["web-1"],
+        sshUser: "deploy",
+        sshCredential: "login_key",
+      },
+    };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+
+    await waitFor(() => expect(q.getByText("What the script received")).toBeTruthy());
+    const heads = ["What the script received", "Where it ran", "How it logged in", "Advanced"];
+    for (const h of heads) expect(q.getByText(h)).toBeTruthy();
+    expect(q.getByText("REGION=us-2")).toBeTruthy();
+    expect(q.getByText(/Values for this run/)).toBeTruthy();
+    expect(q.getByText(/Target groups, the job's own/)).toBeTruthy();
+    expect(q.getByText(/Hosts, chosen for this run/)).toBeTruthy();
+    expect(q.getByText("login_key")).toBeTruthy();
+    expect(q.getByText("--tags certs")).toBeTruthy();
+    expect(q.queryByText(/Ad-hoc overrides/)).toBeNull();
+  });
+
+  it("draws no heading a run has nothing under", async () => {
+    const run = { ...checkRun, overrides: { hosts: ["web-1"] } };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+
+    await waitFor(() => expect(q.getByText("Where it ran")).toBeTruthy());
+    expect(q.queryByText("What the script received")).toBeNull();
+    expect(q.queryByText("How it logged in")).toBeNull();
+    expect(q.queryByText("Advanced")).toBeNull();
+  });
 });

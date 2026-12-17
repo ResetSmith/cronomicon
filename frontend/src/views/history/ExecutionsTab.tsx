@@ -33,7 +33,7 @@ import {
   usePager,
 } from "./shared";
 import { Btn, DetailCell, DetailPanel, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
-import { RunReferences } from "../../components/ReferenceBindings";
+import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
 import { RunLog } from "./RunLog";
 import { RunNotesCell, RunNotesPanel } from "./RunNotes";
@@ -216,14 +216,6 @@ export function TriggeredRunsLink({ runId }: { runId: string }) {
 // A run that proceeded with a declared REQUIRED input left empty. Server-derived, so
 // this is trustworthy for audit — an operator's acknowledgment never suppresses it.
 const unfilledInputs = (r?: Run | null): string[] => r?.overrides?.promptWarnings ?? [];
-
-// RP — whether the run carried any advanced ansible option (Phase 3 envelope
-// keys). Named so the overrides section's render condition stays legible.
-const hasAnsibleOpts = (ov?: Run["overrides"] | null): boolean =>
-  !!ov &&
-  (!!ov.ansibleCheck || !!ov.ansibleDiff || (ov.ansibleTags?.length ?? 0) > 0 ||
-    (ov.ansibleSkipTags?.length ?? 0) > 0 || !!ov.ansibleVerbosity || !!ov.ansibleBecome ||
-    !!ov.ansibleBecomeUser || Object.keys(ov.ansibleExtraVars ?? {}).length > 0);
 
 const TYPES = ["All", ...RUN_TYPES];
 
@@ -886,6 +878,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
     (d) => d?.status === "running" || d?.status === "queued",
   );
   const d = detail.data;
+  const runRefs = useRunReferences(traceId);
 
   return (
     // EP-4 Shape A — the drawer's own fetch (and, once EP-8 lands, its log tail).
@@ -1034,135 +1027,142 @@ export function RunDetail({ traceId }: { traceId: string }) {
           offerAck={["danger", "failure", "killed", "running"].includes(d.status ?? "")}
         />
       )}
-      {/* T2.2 — run-input audit. Rendered ahead of the override block because "this ran
-          without a value someone said was required" is the first thing an auditor needs,
-          not a footnote under the env dump. */}
-      {unfilledInputs(d).length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 8 }}>
-            Run inputs
-          </div>
-          <div style={{ fontSize: c.fontSm, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}40`, borderRadius: c.radiusSurface, padding: "8px 10px" }}>
-            ⚠ Ran with {unfilledInputs(d!).length} required input
-            {unfilledInputs(d!).length === 1 ? "" : "s"} unfilled:{" "}
-            <code style={{ fontFamily: c.mono }}>{unfilledInputs(d!).join(", ")}</code>
-            <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>
-              {d?.overrides?.promptAcknowledged
-                ? "The operator was shown this in the Run dialog and chose to run without it."
-                : "No operator acknowledgment was recorded — this may have been triggered by a schedule, a workflow, or the API."}
-            </div>
-          </div>
-          {d?.overrides?.promptAnswers && Object.keys(d.overrides.promptAnswers).length > 0 && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginTop: 8 }}>
-              <span style={{ color: c.textSec }}>Supplied: </span>
-              <code style={{ fontFamily: c.mono }}>
-                {Object.entries(d.overrides.promptAnswers).map(([k, v]) => `${k} (${v})`).join("   ")}
-              </code>
-            </div>
-          )}
-        </div>
-      )}
-      {/* 2.6.3 — the job's own target groups this run was limited to. Apart
-          from the overrides below: nobody picked these for this run. */}
-      {d?.targetGroups && d.targetGroups.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 8 }}>
-            Target groups (the job's own)
-          </div>
-          <div style={{ fontSize: c.fontSm, color: c.text, fontFamily: c.mono }}>{d.targetGroups.join(", ")}</div>
-        </div>
-      )}
-      {d?.overrides && ((d.overrides.env && Object.keys(d.overrides.env).length > 0) || (d.overrides.hosts && d.overrides.hosts.length > 0) || (d.overrides.groups && d.overrides.groups.length > 0) || d.overrides.ansibleLimit || d.overrides.sshUser || d.overrides.sshCredential || hasAnsibleOpts(d.overrides)) && (
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 8 }}>
-            Ad-hoc overrides (this run)
-          </div>
-          {/* RP — check mode leads the block: it changes what the run MEANS (nothing
-              was applied), so it cannot be one more line in a list of targeting
-              tweaks. Everything else here reports; this one reinterprets. */}
-          {d.overrides.ansibleCheck && (
-            <div style={{ fontSize: c.fontSm, color: c.text, background: c.infoBg, border: `1px solid ${c.info}40`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 8 }}>
-              <strong style={{ color: c.info }}>Check mode (dry run)</strong> — ansible reported what would change and{" "}
-              <strong>applied nothing</strong>. The result below records the rehearsal, not a deployment.
-            </div>
-          )}
-          {(d.overrides.ansibleDiff || (d.overrides.ansibleTags?.length ?? 0) > 0 || (d.overrides.ansibleSkipTags?.length ?? 0) > 0 || !!d.overrides.ansibleVerbosity || d.overrides.ansibleBecome || d.overrides.ansibleBecomeUser) && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>Ansible: </span>
-              {[
-                d.overrides.ansibleDiff ? "--diff" : "",
-                (d.overrides.ansibleTags?.length ?? 0) > 0 ? `--tags ${d.overrides.ansibleTags!.join(",")}` : "",
-                (d.overrides.ansibleSkipTags?.length ?? 0) > 0 ? `--skip-tags ${d.overrides.ansibleSkipTags!.join(",")}` : "",
-                d.overrides.ansibleVerbosity ? `-${"v".repeat(Math.min(d.overrides.ansibleVerbosity, 4))}` : "",
-                d.overrides.ansibleBecome || d.overrides.ansibleBecomeUser
-                  ? `--become${d.overrides.ansibleBecomeUser ? ` (${d.overrides.ansibleBecomeUser})` : ""}`
-                  : "",
-              ]
-                .filter(Boolean)
-                .map((part, i) => (
-                  <code key={i} style={{ fontFamily: c.mono, marginRight: 8 }}>{part}</code>
-                ))}
-            </div>
-          )}
-          {d.overrides.ansibleExtraVars && Object.keys(d.overrides.ansibleExtraVars).length > 0 && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>Extra-vars: </span>
-              <code style={{ fontFamily: c.mono }}>
-                {Object.entries(d.overrides.ansibleExtraVars).map(([k, v]) => `${k}=${v}`).join("   ")}
-              </code>
-            </div>
-          )}
-          {/* CA — the run connected as an operator-chosen identity rather than each
-              host's configured one. Label only for the key — never material. */}
-          {(d.overrides.sshUser || d.overrides.sshCredential) && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>Connected as: </span>
-              {d.overrides.sshUser && <code style={{ fontFamily: c.mono }}>{d.overrides.sshUser}</code>}
-              {d.overrides.sshUser && d.overrides.sshCredential && " · "}
-              {d.overrides.sshCredential && (
-                <>
-                  key <code style={{ fontFamily: c.mono }}>{d.overrides.sshCredential}</code>
-                </>
-              )}
-            </div>
-          )}
-          {d.overrides.hosts && d.overrides.hosts.length > 0 && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>Hosts: </span>
-              {d.overrides.hosts.join(", ")}
-            </div>
-          )}
-          {d.overrides.groups && d.overrides.groups.length > 0 && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>Groups: </span>
-              {d.overrides.groups.join(", ")}
-            </div>
-          )}
-          {d.overrides.ansibleLimit && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>--limit: </span>
-              <code style={{ fontFamily: c.mono }}>{d.overrides.ansibleLimit}</code>
-            </div>
-          )}
-          {d.overrides.env && Object.keys(d.overrides.env).length > 0 && (
-            <div style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-              <span style={{ color: c.textSec }}>Env: </span>
-              <code style={{ fontFamily: c.mono }}>
-                {Object.entries(d.overrides.env).map(([k, v]) => `${k}=${v}`).join("   ")}
-              </code>
-            </div>
-          )}
-          <div style={{ fontSize: c.fontXs, color: c.textSec }}>
-            Operator-supplied for this run, stored plaintext (not secrets) — masked in logs only on a best-effort basis.
-          </div>
-        </div>
-      )}
-      <div style={{ marginBottom: 16 }}>
-        <RunReferences traceId={traceId} />
-      </div>
+      {/* 2.6.3 — what the run was handed, where and as whom, under the Run
+          dialog's headings in the past tense (.aidata/20261216-2.6.3-vocabulary-
+          alignment.md, item 4). Before, where it ran and how it logged in were
+          lines under "Ad-hoc overrides", and what the script received was under
+          three headings. Only what the run RECORDED is shown: its per-run
+          changes, its own copy of the job's target groups, and the names of what
+          was injected. A heading with nothing under it is not drawn. */}
+      {d && <RunReceived d={d} refs={runRefs.refs} refsError={runRefs.error} />}
       {/* EP-8b — tail while the run is still going. `d` is the fetched detail,
           so a drawer opened on a queued run starts tailing as soon as it moves. */}
       <RunLog traceId={traceId} active={d?.status === "running" || d?.status === "queued"} />
     </DetailPanel>
+  );
+}
+
+// History's run detail: what the run received, where it ran, how it logged in
+// and its Ansible options (2.6.3), the Run dialog's sections in the past tense.
+// Check mode leads the whole block: it changes what the run MEANT (nothing was
+// applied), so it is never one more line among the others (RP).
+function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof RunReferences>[0]["refs"]; refsError?: string | null }) {
+  const o = d.overrides ?? {};
+  const heading = (t: string) => (
+    <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 8 }}>
+      {t}
+    </div>
+  );
+  const line = (label: string, value: React.ReactNode, key?: string) => (
+    <div key={key} style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
+      <span style={{ color: c.textSec }}>{label}: </span>
+      {value}
+    </div>
+  );
+  const mono = (v: string) => <code style={{ fontFamily: c.mono }}>{v}</code>;
+  const unfilled = unfilledInputs(d);
+  const env = o.env && Object.keys(o.env).length > 0 ? o.env : null;
+  const received = unfilled.length > 0 || !!env || refs.length > 0 || !!refsError;
+  const ranWhere =
+    !!o.scope || (d.targetGroups?.length ?? 0) > 0 || (o.hosts?.length ?? 0) > 0 || (o.groups?.length ?? 0) > 0 || !!o.ansibleLimit;
+  const loggedIn = !!(o.sshUser || o.sshCredential);
+  const flags = [
+    o.ansibleDiff ? "--diff" : "",
+    (o.ansibleTags?.length ?? 0) > 0 ? `--tags ${o.ansibleTags!.join(",")}` : "",
+    (o.ansibleSkipTags?.length ?? 0) > 0 ? `--skip-tags ${o.ansibleSkipTags!.join(",")}` : "",
+    o.ansibleVerbosity ? `-${"v".repeat(Math.min(o.ansibleVerbosity, 4))}` : "",
+    o.ansibleBecome || o.ansibleBecomeUser ? `--become${o.ansibleBecomeUser ? ` (${o.ansibleBecomeUser})` : ""}` : "",
+  ].filter(Boolean);
+  const extraVars = o.ansibleExtraVars && Object.keys(o.ansibleExtraVars).length > 0 ? o.ansibleExtraVars : null;
+  const advanced = flags.length > 0 || !!extraVars;
+
+  return (
+    <>
+      {o.ansibleCheck && (
+        <div style={{ fontSize: c.fontSm, color: c.text, background: c.infoBg, border: `1px solid ${c.info}40`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 16 }}>
+          <strong style={{ color: c.info }}>Check mode (dry run)</strong> — ansible reported what would change and{" "}
+          <strong>applied nothing</strong>. The result below records the rehearsal, not a deployment.
+        </div>
+      )}
+      {received && (
+        <div style={{ marginBottom: 16 }}>
+          {heading("What the script received")}
+          {/* T2.2 — the run-input audit leads: "this ran without a value someone
+              said was required" is the first thing an auditor needs. */}
+          {unfilled.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ fontSize: c.fontSm, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}40`, borderRadius: c.radiusSurface, padding: "8px 10px" }}>
+                ⚠ Ran with {unfilled.length} required input{unfilled.length === 1 ? "" : "s"} unfilled: {mono(unfilled.join(", "))}
+                <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>
+                  {o.promptAcknowledged
+                    ? "The operator was shown this in the Run dialog and chose to run without it."
+                    : "No operator acknowledgment was recorded — this may have been triggered by a schedule, a workflow, or the API."}
+                </div>
+              </div>
+              {o.promptAnswers && Object.keys(o.promptAnswers).length > 0 && (
+                <div style={{ fontSize: c.fontSm, color: c.text, marginTop: 8 }}>
+                  <span style={{ color: c.textSec }}>Supplied: </span>
+                  {mono(Object.entries(o.promptAnswers).map(([k, v]) => `${k} (${v})`).join("   "))}
+                </div>
+              )}
+            </div>
+          )}
+          {env && (
+            <>
+              {line("Values for this run (answers and overrides)", mono(Object.entries(env).map(([k, v]) => `${k}=${v}`).join("   ")))}
+              <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 8 }}>
+                Given for this run, stored plaintext (not secrets) — masked in logs only on a best-effort basis.
+              </div>
+            </>
+          )}
+          <RunReferences refs={refs} error={refsError} />
+          {!d.setupAction && (
+            <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
+              The job&rsquo;s fixed values at the time are not recorded on a run.
+            </div>
+          )}
+        </div>
+      )}
+      {ranWhere && (
+        <div style={{ marginBottom: 16 }}>
+          {heading("Where it ran")}
+          {o.scope && line("Scope, chosen for this run", mono(o.scope))}
+          {(d.targetGroups?.length ?? 0) > 0 && line("Target groups, the job's own", mono(d.targetGroups!.join(", ")))}
+          {(o.hosts?.length ?? 0) > 0 && line("Hosts, chosen for this run", o.hosts!.join(", "))}
+          {(o.groups?.length ?? 0) > 0 && line("Groups, chosen for this run", o.groups!.join(", "))}
+          {o.ansibleLimit && line("--limit", mono(o.ansibleLimit))}
+        </div>
+      )}
+      {/* CA — the run logged in as an identity chosen for it rather than each
+          host's configured one. Label only for the key — never material. */}
+      {loggedIn && (
+        <div style={{ marginBottom: 16 }}>
+          {heading("How it logged in")}
+          {line(
+            "Chosen for this run",
+            <>
+              {o.sshUser && mono(o.sshUser)}
+              {o.sshUser && o.sshCredential && " · "}
+              {o.sshCredential && <>key {mono(o.sshCredential)}</>}
+            </>,
+          )}
+        </div>
+      )}
+      {advanced && (
+        <div style={{ marginBottom: 16 }}>
+          {heading("Advanced")}
+          {flags.length > 0 &&
+            line(
+              "Ansible",
+              flags.map((part, i) => (
+                <code key={i} style={{ fontFamily: c.mono, marginRight: 8 }}>
+                  {part}
+                </code>
+              )),
+            )}
+          {extraVars && line("Extra-vars", mono(Object.entries(extraVars).map(([k, v]) => `${k}=${v}`).join("   ")))}
+        </div>
+      )}
+    </>
   );
 }

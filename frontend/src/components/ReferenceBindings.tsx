@@ -1496,35 +1496,33 @@ const RUN_KEY_CAVEAT =
   "This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the local runner (this server) will not take it. To use the key from the server, bind it as a Secret and write the file in the job body.";
 
 // RunReferences is the read-only run-detail display of the reference NAMES a run
-// injects (P1.8). Values are never shown. Renders nothing when a run injects none.
-export function RunReferences({ traceId }: { traceId: string }) {
+// was handed (P1.8), from the audit trail. Values are never shown. 2.6.3: a hook
+// and a list, so History can place it under "What the script received" and know
+// whether that heading has anything under it; rows carry the lists' kind tags.
+export function useRunReferences(traceId: string) {
   const q = useGet<{ references?: ReferenceBinding[] }>(
     () => api.GET("/runs/{traceId}/references", { params: { path: { traceId } } }),
     [traceId],
   );
-  // Distinguish an ERROR (403/500/network) from "injected nothing": both used to
+  return { refs: q.data?.references ?? [], error: q.error, loading: q.loading };
+}
+
+export function RunReferences({ refs, error }: { refs: ReferenceBinding[]; error?: string | null }) {
+  // Distinguish an ERROR (403/500/network) from "handed nothing": both used to
   // render null, so a failed fetch looked identical to a run with no references.
-  if (q.error) {
-    return (
-      <div style={{ fontSize: c.fontXs, color: c.danger }}>
-        Could not load this run's injected references: {q.error}
-      </div>
-    );
+  if (error) {
+    return <div style={{ fontSize: c.fontXs, color: c.danger }}>Could not load what this run was handed: {error}</div>;
   }
-  const refs = q.data?.references ?? [];
   if (refs.length === 0) return null;
   return (
     <div>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
-        Injected references ({refs.length})
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+      <ul aria-label="Stored references this run was handed" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
         {refs.map((b) => (
-          <BindingChip key={bkey(b)} b={b} />
+          <ReferenceRow key={bkey(b)} b={b} trailing={refKindTag(b.kind)} />
         ))}
-      </div>
-      <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-        Secrets and variables injected into this run at dispatch, from the audit trail. Values are never shown.
+      </ul>
+      <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
+        Stored secrets, variables and key files handed to this run at dispatch, from the audit trail. Values are never shown.
       </div>
     </div>
   );

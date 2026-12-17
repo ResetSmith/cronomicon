@@ -60,6 +60,7 @@ import {
   JobKeyField,
   ReferenceBindingsEditor,
   ReferencePreflightPanel,
+  RunReferences,
   useRunReferencePreflight,
 } from "./ReferenceBindings";
 
@@ -750,5 +751,17 @@ describe("the script editor's save does not move (2.6.3)", () => {
     fireEvent.click(q.getByRole("button", { name: "Save references" }));
     await waitFor(() => expect(putBodies.length).toBe(1));
     expect(putBodies[0]).toMatchSnapshot();
+  });
+});
+
+describe("a run's references in History (2.6.3)", () => {
+  it("lists what the run was handed with the lists' kind tags, and says when it could not be read", () => {
+    const { container, rerender } = render(<RunReferences refs={[binding("secret", "DB_PASS"), binding("key", "deploy")] as never} />);
+    const q = within(container);
+    expect(q.getByText("CRONOMICON_SECRET_DB_PASS")).toBeTruthy();
+    expect(q.getByText("Stored secret")).toBeTruthy();
+    expect(q.getByText("SSH key file")).toBeTruthy();
+    rerender(<RunReferences refs={[]} error="forbidden" />);
+    expect(q.getByText(/Could not load what this run was handed: forbidden/)).toBeTruthy();
   });
 });
