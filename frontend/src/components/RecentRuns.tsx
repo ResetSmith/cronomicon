@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
 import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, statusLabel, type PagerState } from "./ui";
-import { TraceId } from "../views/history/shared";
+import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
 
@@ -141,6 +141,7 @@ export function RecentRuns({
   total = 0,
   noun = "runs",
   showJob = false,
+  showRunner = false,
   fill = false,
   sizes,
 }: {
@@ -160,6 +161,8 @@ export function RecentRuns({
   noun?: string;
   /** Adds a Job column: for a list that spans jobs (a runner's), not one job's own runs. */
   showJob?: boolean;
+  /** Adds a Runner column (2.6.3): for a list given the panel's full width, a job's own runs. Not with showJob. */
+  showRunner?: boolean;
   /**
    * Fill the height the parent gives (a flex column), instead of the fixed
    * ~10-row cap: the box runs to the bottom of its column, the rows scroll
@@ -183,7 +186,8 @@ export function RecentRuns({
   // not zero) instead of holding a column, and the widths are fixed: Trace,
   // Result, Started and Duration take what they need, Job and By share the
   // rest and shorten with an ellipsis, so the table never scrolls sideways.
-  const colCount = 6;
+  const withRunner = showRunner && !showJob;
+  const colCount = withRunner ? 7 : 6;
   const clip: React.CSSProperties = { overflow: "hidden", textOverflow: "ellipsis" };
   const runTd: React.CSSProperties = showJob ? { ...runTdBase, padding: "7px 8px 7px 12px" } : runTdBase;
   const box: React.CSSProperties = { border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" };
@@ -242,6 +246,7 @@ export function RecentRuns({
                 <th style={runTh(!expanded)}>Started</th>
                 <th style={runTh(!expanded)}>Duration</th>
                 {!showJob && <th style={runTh(!expanded)}>Exit</th>}
+                {withRunner && <th style={runTh(!expanded)}>Runner</th>}
                 <th style={runTh(!expanded)}>By</th>
               </tr>
             </thead>
@@ -272,6 +277,11 @@ export function RecentRuns({
                       <td style={{ ...runTd, color: c.textSec }}>{fmtWhen(r.startedAt)}</td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
                       {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
+                      {withRunner && (
+                        <td style={{ ...runTd, maxWidth: 240 }}>
+                          <RunnerCell executor={r.executor} runnerName={r.runnerName} />
+                        </td>
+                      )}
                       <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
                         {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
                       </td>

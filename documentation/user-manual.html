@@ -4080,12 +4080,18 @@
                     keeps its <strong>SSH key files</strong> editor here, since its file does not state them. The
                     panel also shows last/next run, last duration, a <strong>Waiting because</strong> line when the
                     job is queued (a <em>reason</em>, spelled out rather than the raw
-                    <code>runner_lost</code>-style wire value), the executable source (a linked <code>scriptRef
-                        →</code>, an inline command, an inline script, or a script-file path), a <strong>duration
-                        sparkline</strong> of the last ~20 runs,
-                    and a <strong>Recent runs</strong> table. Click a run row to lazily load its <strong>redacted
+                    <code>runner_lost</code>-style wire value). Beside the configuration are a <strong>duration
+                        sparkline</strong> of the last ~20 runs, <strong>Analytics</strong> and the executable source (a
+                    linked <code>scriptRef →</code>, an inline command, an inline script, or a script-file path).
+                    Below both, at the panel's full width, is the <strong>Recent runs</strong> table, with the runner
+                    that took each run. Click a run row to lazily load its <strong>redacted
                         log</strong>; a <code>Reason:</code> line appears above it for killed / lost / timed-out runs.
                 </p>
+                <p><strong>Long lists stop and scroll.</strong> A list in the panel (what the script receives,
+                    schedules, reactions, recent runs) grows to about ten rows and then scrolls inside its section, and
+                    its heading gives the count, for example <em>What the script receives (16)</em>, so nothing cut off
+                    is a surprise. The target groups stop at five lines. Recent runs pages as well, since its runs are
+                    read a page at a time.</p>
                 <p><strong>A job that has never run says so once.</strong> The panel lists only the facts it
                     actually has, collecting the absent ones into a single muted <em>“Not recorded: …”</em> line rather
                     than a grid of labelled dashes. When a job has no runs at all, that line would be an inventory of

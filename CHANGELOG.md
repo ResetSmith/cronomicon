@@ -166,6 +166,12 @@ describes 2.6.3.
     from the runner's environment) and *When it runs*. It replaces *Secrets &
     variables* and *Run inputs*. Key files are edited in the composer; a job
     from Git keeps its *SSH key files* editor here, its only in-app home.
+    The panel's layout changes too: **Recent runs** moves below both columns
+    at full width and gains a **Runner** column; the script or command moves
+    to the right column under Analytics; and every list in the panel (what
+    the script receives, schedules, both reaction lists) grows to about ten
+    rows and then scrolls (`CappedList`, `LIST_MAX_H`), with its count in
+    the heading. Target groups take the whole row and stop at five lines.
   - *History's run detail* files what a run recorded under *What the script
     received*, *Where it ran*, *How it logged in* and *Advanced*, where it
     was one *Ad-hoc overrides (this run)* block and an *Injected references*

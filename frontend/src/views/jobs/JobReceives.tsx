@@ -1,8 +1,8 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { InlineLoading } from "../../components/ui";
+import { CappedList, InlineLoading } from "../../components/ui";
 import { JobKeyField, KEY_NEEDS_AGENT, ReferenceRow, refKey, useReferenceValidation } from "../../components/ReferenceBindings";
 import { KindTag, dot, refKindTag, rowStyle } from "../../components/receivesParts";
 import { isRunnerOnly } from "../../runtypes";
@@ -32,7 +32,20 @@ function SubLabel({ children }: { children: ReactNode }) {
   return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
 }
 
-export function JobReceives({ job, jobId, inputs, loaded }: { job: Job; jobId: number; inputs: ReactNode; loaded: boolean }) {
+export function JobReceives({
+  job,
+  jobId,
+  inputs,
+  loaded,
+  onCount,
+}: {
+  job: Job;
+  jobId: number;
+  inputs: ReactNode;
+  loaded: boolean;
+  /** How many things the runs receive (inputs, references, fixed values, runner names), for the section's heading; null while loading. */
+  onCount?: (n: number | null) => void;
+}) {
   const fromGit = job.source === "git";
   const jobQ = useGet<{ bindings?: ReferenceBinding[] }>(
     () => api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId } } }),
@@ -68,10 +81,16 @@ export function JobReceives({ job, jobId, inputs, loaded }: { job: Job; jobId: n
   const { byKey } = useReferenceValidation(refs, job.scope ?? "");
   const vk = refKey;
 
-  if (!loaded || jobQ.loading || scriptQ.loading) return <InlineLoading what="what this job's runs receive" />;
-
+  const ready = loaded && !jobQ.loading && !scriptQ.loading;
   const fixed = Object.entries(job.env ?? {});
   const passthrough = isRunnerOnly(job.type) ? (job.envPassthrough ?? []) : [];
+  const count = ready ? (job.prompts ?? []).length + effective.length + fixed.length + passthrough.length : null;
+  useEffect(() => {
+    onCount?.(count);
+  }, [count, onCount]);
+
+  if (!ready) return <InlineLoading what="what this job's runs receive" />;
+
   const appKeys = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript);
   const nothing = !inputs && effective.length === 0 && fixed.length === 0 && passthrough.length === 0 && !fromGit;
 
@@ -87,6 +106,9 @@ export function JobReceives({ job, jobId, inputs, loaded }: { job: Job; jobId: n
         </div>
       )}
       {(effective.length > 0 || fixed.length > 0 || passthrough.length > 0) && (
+        // 2.6.3: past about ten rows the list scrolls (LIST_MAX_H); the
+        // inputs above keep their own five-row cap, a separate block.
+        <CappedList>
         <ul aria-label="What this job's runs receive" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {effective.map(({ b, fromScript }) => (
             <ReferenceRow
@@ -124,6 +146,7 @@ export function JobReceives({ job, jobId, inputs, loaded }: { job: Job; jobId: n
             </li>
           ))}
         </ul>
+        </CappedList>
       )}
       {appKeys && !isRunnerOnly(job.type) && (
         <div style={{ fontSize: c.fontXs, color: c.warning, maxWidth: "70ch" }}>{KEY_NEEDS_AGENT}</div>

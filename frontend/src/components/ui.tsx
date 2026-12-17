@@ -2454,6 +2454,17 @@ export function InfoBody({ children, margin = "0 0 10px" }: { children: ReactNod
   );
 }
 
+// 2.6.3 — the height a list in an expanded panel grows to before it scrolls:
+// about ten rows, the same as RecentRuns' cap, so every list in a panel stops
+// at the same point. A list shorter than it shows no scrollbar (overflow auto).
+// The section's heading carries the count, so a list cut off is never a
+// surprise. Lists fetched a page at a time (RecentRuns) page instead.
+export const LIST_MAX_H = 340;
+
+export function CappedList({ children, maxHeight = LIST_MAX_H }: { children: ReactNode; maxHeight?: number | string }) {
+  return <div style={{ maxHeight, overflowY: "auto" }}>{children}</div>;
+}
+
 export function Section({
   title,
   info,

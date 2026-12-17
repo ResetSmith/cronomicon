@@ -173,7 +173,10 @@ describe("Jobs — effective references (JP-4b)", () => {
 // composer sets: the login, the fixed values, the runner's names, the inputs.
 describe("Jobs — the panel in the composer's words (2.6.3)", () => {
   const sectionTitles = (q: ReturnType<typeof within>) =>
-    ["Where it runs", "How it logs in", "What the script receives", "When it runs"].filter((t) => q.queryByText(t));
+    // 2.6.3: a list's heading carries its count, "What the script receives (5)".
+    ["Where it runs", "How it logs in", "What the script receives", "When it runs"].filter((t) =>
+      q.queryByText(new RegExp(`^${t}( \\(\\d+\\))?$`)),
+    );
 
   it("shows a job's login, fixed values, runner names and inputs, read-only", async () => {
     const q = await renderJobs("job-everything");
@@ -181,7 +184,8 @@ describe("Jobs — the panel in the composer's words (2.6.3)", () => {
     await waitFor(() => expect(q.getByText("CRONOMICON_KEY_deploy")).toBeTruthy());
     expect(sectionTitles(q)).toEqual(["Where it runs", "How it logs in", "What the script receives"]);
     expect(q.getByText("Runs on")).toBeTruthy();
-    expect(q.getByText("Target groups")).toBeTruthy();
+    expect(q.getByText(/^Target groups \(\d+\)$/)).toBeTruthy();
+    expect(q.getByText(/^What the script receives \(\d+\)$/)).toBeTruthy();
     // How it logs in.
     expect(q.getByText("Connect as")).toBeTruthy();
     expect(q.getByText("Log in with key")).toBeTruthy();

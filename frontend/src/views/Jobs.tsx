@@ -14,7 +14,7 @@ import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
+import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
   DocLink,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
@@ -1117,6 +1117,9 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
   const { edges: reactionEdges } = useReactionEdges();
+  // 2.6.3 — the count in What the script receives' heading, from the list
+  // itself once its references are read (null while it loads).
+  const [receivesCount, setReceivesCount] = useState<number | null>(null);
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so a job's full history stays reachable past the former 20-row
   // cap. The pager lives here (not in RecentRuns) because the fetch does.
@@ -1248,7 +1251,9 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity
-          (right). The flex-basis wrap collapses to one column when narrow. */}
+          (right). The flex-basis wrap collapses to one column when narrow.
+          2.6.3: the right column is the trend, Analytics and the script; the
+          runs are below both, full width. */}
       <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start" }}>
         <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           <div>
@@ -1276,7 +1281,27 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                 <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
               </div>
               {(j.targetGroups ?? []).length > 0 && (
-                <Field label="Target groups" value={(j.targetGroups ?? []).join(", ")} mono />
+                // The whole row: up to 32 names, wrapped across the column, past
+                // five lines scrolling.
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <Field
+                    label={`Target groups (${(j.targetGroups ?? []).length})`}
+                    value={
+                      <CappedList maxHeight="7.5em">
+                        {(j.targetGroups ?? []).map((g, i, all) => (
+                          // A name is never broken at its hyphen: the line breaks between names.
+                          <Fragment key={g}>
+                            <span style={{ whiteSpace: "nowrap" }}>
+                              {g}
+                              {i < all.length - 1 ? "," : ""}
+                            </span>{" "}
+                          </Fragment>
+                        ))}
+                      </CappedList>
+                    }
+                    mono
+                  />
+                </div>
               )}
             </div>
           </Section>
@@ -1293,7 +1318,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
 
           {jobId != null && (
             <Section
-              title="What the script receives"
+              title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
               info={
                 <>
                   What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
@@ -1312,7 +1337,13 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                 ) : undefined
               }
             >
-              <JobReceives job={j} jobId={jobId} loaded={!!data} inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null} />
+              <JobReceives
+                job={j}
+                jobId={jobId}
+                loaded={!!data}
+                inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
+                onCount={setReceivesCount}
+              />
             </Section>
           )}
 
@@ -1346,7 +1377,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             <Section title={`Schedules (${j.schedules.length})`}>
               {/* B-1/VU-5 — these were bordered mini-cards inside an already-framed
                   detail panel. A hairline plus leading groups them just as well
-                  without the middle frame. */}
+                  without the middle frame. 2.6.3: past about ten rows it scrolls. */}
+              <CappedList>
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {j.schedules.map((s, i) => {
                   const envCount = s.env ? Object.keys(s.env).length : 0;
@@ -1373,6 +1405,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                   );
                 })}
               </div>
+              </CappedList>
             </Section>
           )}
 
@@ -1381,8 +1414,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               "reacted on by" half is the one nothing else on this page could
               show, because a reaction lives on the OTHER definition. */}
           <ReactionPanels edges={reactionEdges} kind="job" source={j.source} name={name} />
-
-          <JobSource job={j} />
         </div>
 
         {/* Activity column — what has this job been doing. */}
@@ -1393,19 +1424,27 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           <Section title="Analytics">
             <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
-          <Section title="Recent runs">
-            <RecentRuns
-              runs={runs}
-              loading={runsQ.loading}
-              error={runsQ.error}
-              emptyText="No runs recorded for this job yet."
-              pager={runsPager}
-              page={runsPager.page}
-              total={runsPg.totalItems}
-            />
-          </Section>
+          {/* 2.6.3 — the script or command sits here, where Recent runs was:
+              a link or a capped code block, short beside the configuration. */}
+          <JobSource job={j} />
         </div>
       </div>
+
+      {/* 2.6.3 — Recent runs below both columns, at the panel's full width:
+          every column fits, and there is room for the runner that took each
+          run. It keeps its ten-row cap and its pager. */}
+      <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`}>
+        <RecentRuns
+          runs={runs}
+          loading={runsQ.loading}
+          error={runsQ.error}
+          emptyText="No runs recorded for this job yet."
+          pager={runsPager}
+          page={runsPager.page}
+          total={runsPg.totalItems}
+          showRunner
+        />
+      </Section>
     </div>
   );
 }

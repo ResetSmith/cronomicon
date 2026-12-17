@@ -139,4 +139,16 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
     fireEvent.click(screen.getByText("Success"));
     expect(container.querySelector<HTMLElement>("table")!.parentElement!.style.position).toBe("");
   });
+
+  // 2.6.3 — a job's own runs, given the panel's full width, name the runner
+  // that took each; a list that already shows the job (a runner's) does not.
+  it("adds a Runner column with showRunner, and not beside a Job column", () => {
+    const withRunner = RUNS.map((r, i) => ({ ...r, runnerName: i === 0 ? "edge-runner-1" : undefined })) as Run[];
+    const { unmount } = render(<RecentRuns runs={withRunner} loading={false} error={null} showRunner />);
+    expect(screen.getByRole("columnheader", { name: "Runner" })).toBeTruthy();
+    expect(screen.getByText("edge-runner-1")).toBeTruthy();
+    unmount();
+    render(<RecentRuns runs={withRunner} loading={false} error={null} showRunner showJob />);
+    expect(screen.queryByRole("columnheader", { name: "Runner" })).toBeNull();
+  });
 });
