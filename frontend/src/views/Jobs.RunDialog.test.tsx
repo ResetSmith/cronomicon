@@ -498,17 +498,29 @@ describe("RunDialog — section structure (RU)", () => {
     expect(sectionTitles(q)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs", "Advanced"]);
   });
 
-  // RD5 — RU-7's Targeting/Connection subheadings became the Targets and Method
-  // sections: Targets owns the scope picker, Method says who takes the run.
-  it("splits Targets (scope) from Method (who runs it)", () => {
+  // 2.6.3 — the seam moved: Where it runs says where the run goes AND who
+  // takes it (Runs on), as the composer's part of that name does; How it logs
+  // in holds the identity alone.
+  it("splits where and by whom (Where it runs) from as whom (How it logs in)", () => {
     const { q, openTargets, openMethod } = renderDialog(makeJob([]));
     openTargets();
     expect(q.getByText("Target scope")).toBeTruthy();
-    expect(q.queryByText("Runs on")).toBeNull();
-    openMethod();
     expect(q.getByText("Runs on")).toBeTruthy();
+    expect(q.queryByText(/^Connect as/)).toBeNull();
+    openMethod();
+    expect(q.getByText("Connect as · Log in with key")).toBeTruthy();
     // LR-50 — the executor is not a field any more, here or anywhere.
     expect(q.queryByText("Executor")).toBeNull();
+  });
+
+  it("has no How it logs in section on a terraform run, and still says who takes it", () => {
+    const tf = { id: 3, name: "infra", type: "terraform", scope: "Prod", executor: "runner", prompts: [] } as unknown as Job;
+    const { q, openTargets } = renderDialog(tf);
+    expect(q.queryByRole("button", { name: /How it logs in/ })).toBeNull();
+    // The collapsed Where it runs line names the runner, which Method's used to.
+    expect(q.getByRole("button", { name: /Where it runs.*on an agent/ })).toBeTruthy();
+    openTargets();
+    expect(q.getByText("Runs on")).toBeTruthy();
   });
 
   // RU-5 — the override editor is inside Run inputs, not Advanced.
@@ -774,7 +786,9 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
     fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
-    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
+    // 2.6.3: a terraform run has no login of its own, and no such section.
+    const how = q.queryByRole("button", { name: /How it logs in/ });
+    if (how) fireEvent.click(how);
     // RU-6 — the raw --limit moved to Advanced (it was labelled "(advanced)" while
     // living in Where it runs); its mutual exclusion with the chips is state-level,
     // so the guard has to keep working ACROSS the two folds. Opening both is what

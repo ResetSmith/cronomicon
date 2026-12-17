@@ -246,6 +246,11 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
         // reason the row is worth showing when nobody touched it.
         note: changed ? `job default: ${jobPhrase}` : "job default",
       });
+    } else {
+      // 2.6.3: How it logs in is a group of its own now, and a stock run still
+      // logs in as something: the hosts' (or the inventory's) own user and key.
+      // Quiet, like Runs on. Not "Connect as": nothing names an identity.
+      where.push({ key: "defaultLogin", label: "Connect as", value: "the hosts' own user and key" });
     }
   }
 
@@ -306,17 +311,18 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
     advanced.push({ key: `extra:${k}`, label: k, value: truncate(v === "" ? "—" : v), accent: "warning" });
   }
 
-  // RD5 — the rail's groups mirror the dialog's five sections by name, so the
+  // RD5 — the rail's groups mirror the dialog's sections by name, so the
   // section an operator opens and the group that restates it share one word.
-  // "Where it runs" is split at the same seam as the dialog: Targets carries
-  // the scope + targets rows, Method the runner and identity rows.
-  const targets = where.filter((r) => r.key === "scope" || r.key === "targets");
-  const method = where.filter((r) => r.key !== "scope" && r.key !== "targets");
+  // 2.6.3: split at the dialog's seam, which moved: Where it runs carries the
+  // scope, the targets and who takes the run (Runs on); How it logs in the
+  // identity alone, and is absent with the dialog's section on a run type
+  // that has no login of its own (terraform).
+  const targets = where.filter((r) => r.key === "scope" || r.key === "targets" || r.key === "runsOn");
+  const method = where.filter((r) => r.key !== "scope" && r.key !== "targets" && r.key !== "runsOn");
   const groups: SummaryGroup[] = [
-    // 2.6.3: titled as the composer's parts and the dialog's sections are.
     { key: "inputs", title: "What the script receives", rows: answers },
     { key: "targets", title: "Where it runs", rows: targets },
-    { key: "method", title: "How it logs in", rows: method },
+    ...(method.length > 0 ? [{ key: "method" as const, title: "How it logs in", rows: method }] : []),
     { key: "timing", title: "When it runs", rows: when },
   ];
   if (advanced.length > 0) groups.push({ key: "advanced", title: "Advanced", rows: advanced });

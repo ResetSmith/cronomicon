@@ -136,12 +136,15 @@ describe("buildRunSummary — answers", () => {
 describe("buildRunSummary — where it runs", () => {
   it("states scope, targets and runner quietly on a stock run", () => {
     const g = group(base(), "targets")!;
-    expect(g.rows.map((r) => r.key)).toEqual(["scope", "targets"]);
+    // 2.6.3: who takes the run is stated with where it goes, as in the dialog.
+    expect(g.rows.map((r) => r.key)).toEqual(["scope", "targets", "runsOn"]);
     expect(g.rows.every((r) => r.accent === undefined)).toBe(true);
+    expect(g.rows[2].value).toBe("any runner");
+    expect(g.rows[2].note).toBeUndefined();
+    // How it logs in states the hosts' own login, quietly, when nothing names one.
     const m = group(base(), "method")!;
-    expect(m.rows.map((r) => r.key)).toEqual(["runsOn"]);
-    expect(m.rows[0].value).toBe("any runner");
-    expect(m.rows[0].note).toBeUndefined();
+    expect(m.rows.map((r) => r.key)).toEqual(["defaultLogin"]);
+    expect(m.rows[0].value).toBe("the hosts' own user and key");
     expect(m.rows.every((r) => r.accent === undefined)).toBe(true);
   });
 
@@ -222,6 +225,8 @@ describe("buildRunSummary — where it runs", () => {
     // terraform: the server drops a stored identity outright, so stating it
     // would describe a field with no effect on the run.
     expect(row(base({ identityCapable: false, jobSshUser: "deploy", sshUser: "root" }), "method", "connectAs")).toBeUndefined();
+    // ...and with nothing to say, the group goes, as the dialog's section does.
+    expect(group(base({ identityCapable: false }), "method")).toBeUndefined();
   });
 });
 
@@ -276,7 +281,7 @@ describe("buildRunSummary — where a bound scope's run lands (SB)", () => {
   it("names the runners the scope is bound to, without accenting it", () => {
     // A fact about the scope, not a choice made in this dialog: nothing here can
     // change it, so it is stated and never flagged as a deviation.
-    const r = row(base({ runsOn: "runner-dmz-01, runner-dmz-02", scopeBound: true }), "method", "runsOn")!;
+    const r = row(base({ runsOn: "runner-dmz-01, runner-dmz-02", scopeBound: true }), "targets", "runsOn")!;
     expect(r.value).toBe("runner-dmz-01, runner-dmz-02");
     expect(r.accent).toBeUndefined();
     expect(r.note).toBe("bound to the scope");
@@ -285,7 +290,7 @@ describe("buildRunSummary — where a bound scope's run lands (SB)", () => {
   // LR-50 — the row is always there: with no executor to name, who takes the
   // run is the Method group's one standing fact, bound scope or not.
   it("states the rule, never accented, when the scope is not bound", () => {
-    const r = row(base({ runsOn: "an agent" }), "method", "runsOn")!;
+    const r = row(base({ runsOn: "an agent" }), "targets", "runsOn")!;
     expect(r.value).toBe("an agent");
     expect(r.accent).toBeUndefined();
     expect(r.note).toBeUndefined();

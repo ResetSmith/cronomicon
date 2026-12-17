@@ -2140,7 +2140,7 @@ export function RunDialog({
   const handedKeys = certScope ? [] : [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
   const mayBeHanded = handedKeys.length > 0 ? ` that may be handed ${handedKeys.join(", ")}` : "";
   // 2.5.8 SC6f (the review of SC6, finding 5): the recap, the rail and the
-  // confirm state the certificate rule as the Method section does.
+  // confirm state the certificate rule as Runs on (in Where it runs) does.
   const runsOnWord = certScope
     ? scopeBound
       ? boundRunners.map((b) => b.name).join(", ") + " (one with a certificate grant for the scope)"
@@ -2155,6 +2155,8 @@ export function RunDialog({
   }, [unresolvedRefs]);
 
   const namedOverrides = envRows.filter((r) => r.key.trim() !== "").length;
+  // 2.6.3: who takes the run is said here, with where it goes (Runs on is in
+  // Where it runs now); How it logs in says the identity alone.
   const targetsSummary = [
     effScope || "no scope",
     canPickGroups && limitGroups && pickedGroups.length > 0
@@ -2166,19 +2168,20 @@ export function RunDialog({
           : scopeHosts.length > 0
             ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
             : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const methodSummary = [
     // The collapsed line names who takes the run — the bound runners when the
-    // scope names them: the section's job is that the facts which decide where
-    // a run goes stay visible while it is folded.
+    // scope names them: the facts which decide where a run goes stay visible
+    // while the section is folded.
     `on ${runsOnWord}`,
-    sshUser.trim() ? `as ${sshUser.trim()}` : "",
-    sshCredential ? `key ${sshCredential}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  // The identity in force: this run's, else the job's, else the hosts' own.
+  const methodSummary = (() => {
+    const user = sshUser.trim() || jobDetail.sshUser || "";
+    const key = sshCredential || jobDetail.sshCredential || "";
+    if (!user && !key) return job.type === "ansible" ? "the inventory's user and key" : "each host's own user and key";
+    return [user ? `as ${user}` : "", key ? `key ${key}` : ""].filter(Boolean).join(" · ");
+  })();
 
   // RV — the Advanced section's collapsed line. Check mode leads and stays
   // uppercase: a dry run reads as an ordinary run everywhere else, and the
@@ -2837,9 +2840,8 @@ export function RunDialog({
           open={targetsOpen}
           onToggle={() => setTargetsOpen((o) => !o)}
         >
-      {/* RU-7 — TARGETING is which machines; how they are reached (who takes the
-          run, and as whom it connects) is the Method section below, so targeting
-          reads whole. */}
+      {/* RU-7, 2.6.3 — where the run goes: which machines, and which runner takes
+          it (Runs on, at the end). As whom it logs in is the next section. */}
       <div style={{ fontSize: c.fontXs, marginTop: 2, marginBottom: 10 }}>
         <DocLink href={DOC_LINKS.runTargeting}>How targeting decides a run&rsquo;s reach</DocLink>
       </div>
@@ -2981,19 +2983,6 @@ export function RunDialog({
         </FormField>
       )}
 
-        </Disclosure>
-      </div>
-
-      {/* RD5 — Method: HOW the run reaches its targets. Who takes it, then
-          Connect as — "which runner", "as whom", in that order. Formerly the
-          Connection half of "Where it runs". */}
-      <div style={{ marginTop: 14 }}>
-        <Disclosure
-          title="How it logs in"
-          summary={methodSummary}
-          open={methodOpen}
-          onToggle={() => setMethodOpen((o) => !o)}
-        >
       {/* LR-50 — not a control: nobody chooses who runs a job, here or on the
           job. It states the claim rule for THIS run's scope and type, always on,
           because it is a fact the operator cannot otherwise see from the dialog
@@ -3064,6 +3053,22 @@ export function RunDialog({
         </div>
       </FormField>
 
+        </Disclosure>
+      </div>
+
+      {/* RD5, 2.6.3 — How it logs in: the user and key the run reaches its
+          hosts with, as the composer's part of that name. Which runner takes
+          the run is a fact of Where it runs (the composer's Runs on is there
+          too). A run type with no login of its own (terraform) has no such
+          section, as the composer has none. */}
+      {identityCapable && (
+      <div style={{ marginTop: 14 }}>
+        <Disclosure
+          title="How it logs in"
+          summary={methodSummary}
+          open={methodOpen}
+          onToggle={() => setMethodOpen((o) => !o)}
+        >
       {/* CA — per-run "connect as" identity. Offered for the shell types and for
           ansible (RP-10: delivered as connection extra-vars, which beat the
           inventory); hidden for terraform, where the server 422s these fields. */}
@@ -3192,6 +3197,7 @@ export function RunDialog({
 
         </Disclosure>
       </div>
+      )}
 
       {/* 2.5.3 CA-32 — the job's own calendars do not stop a person's Run; the
           dialog says when they would stop an automatic start today. */}
