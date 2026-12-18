@@ -5117,7 +5117,7 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		"jobSource":    jobSrc,
 		"type":         rr.runType,
 		"outputs":      caches.redactOutputs(rr, parseOutputsJSON(rr.outputsJSON)),
-		"overrides":    parseOverrideJSON(rr.overrideJSON),
+		"overrides":    caches.redactOverrides(rr, parseOverrideJSON(rr.overrideJSON)),
 		"kind":         rr.kind,
 		"scope":        nullStrVal(rr.scope),
 		"agencies":     parseAgenciesJSON(rr.agenciesJSON),
@@ -5225,6 +5225,45 @@ func parseOverrideJSON(v sql.NullString) map[string]any {
 		return nil
 	}
 	return m
+}
+
+// typedOverrideMaps are the keys of a run's override envelope that hold values a
+// person (or a token's caller) typed: a value for this run, and an Ansible
+// extra var. Either can be a stored secret's value typed by hand, so they are
+// masked as the run's outputs are (2.6.3), on the list and the detail.
+var typedOverrideMaps = []string{"env", "ansibleExtraVars"}
+
+// redactOverrides masks the typed values in a run's override envelope at
+// DISPLAY time, as redactOutputs masks its outputs: the stored override_json
+// stays as written (dispatch and a re-run read it), only the API answer is
+// masked. Keys are kept, so a reader still sees which names were given for
+// this run. Fail-closed through redactOutputs: a redactor that cannot be built
+// masks every value. A value of another type is left alone (nothing writes
+// one).
+func (c *runMapCaches) redactOverrides(rr runRaw, o map[string]any) map[string]any {
+	for _, key := range typedOverrideMaps {
+		raw, ok := o[key].(map[string]any)
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		vals := make(map[string]string, len(raw))
+		for k, v := range raw {
+			if sv, ok := v.(string); ok {
+				vals[k] = sv
+			}
+		}
+		masked := c.redactOutputs(rr, vals)
+		out := make(map[string]any, len(raw))
+		for k, v := range raw {
+			if mv, ok := masked[k]; ok {
+				out[k] = mv
+			} else {
+				out[k] = v
+			}
+		}
+		o[key] = out
+	}
+	return o
 }
 
 // parseOutputsJSON decodes a run's captured A12 outputs map (nil if absent/invalid).

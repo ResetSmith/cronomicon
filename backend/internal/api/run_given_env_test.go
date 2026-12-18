@@ -125,3 +125,81 @@ func TestRunDetailValuesFailClosed(t *testing.T) {
 		t.Errorf("CLEAN = %q, want [REDACTED] (masking could not be built)", run.Env["CLEAN"])
 	}
 }
+
+// 2.6.3: what was typed for a run (a value for this run, an Ansible extra
+// var) comes back masked in its override record, on the detail and the list,
+// as its outputs do; the names stay, and the rest of the record is as stored.
+func TestRunOverridesTypedValuesAreMasked(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, csrf := devLoginWithCSRF(t, ts)
+	workInAgency(t, pool, client)
+
+	const secret = "typedforthisrun654"
+	createStoredSecret(t, ts.URL, client, csrf, "TOK", secret)
+	if _, err := pool.Exec(
+		`INSERT INTO runs (id, job_name, run_type, status, triggered_by, trigger_kind, created_at, env_json, override_json, owner_agency, agencies_json)
+		 VALUES ('run-ovr-00000001', 'job1', 'ansible', 'success', 't@example.com', 'manual', '2026-01-01T00:00:00Z', ?, ?, ?, ?)`,
+		`{"PASS":"`+secret+`","PLAIN":"hello"}`,
+		`{"env":{"PASS":"`+secret+`","PLAIN":"hello"},"ansibleExtraVars":{"db_pass":"`+secret+`"},"hosts":["h1"]}`,
+		workAgency, `["`+workAgencyName+`"]`); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	get := func(path string) string {
+		t.Helper()
+		resp, err := client.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("get %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("get %s = %d: %s", path, resp.StatusCode, b)
+		}
+		return string(b)
+	}
+	for _, path := range []string{"/api/v1/runs/run-ovr-00000001", "/api/v1/runs?pageSize=50"} {
+		body := get(path)
+		if strings.Contains(body, secret) {
+			t.Errorf("%s holds the secret's value: %s", path, body)
+		}
+		for _, want := range []string{`"PASS":"[REDACTED:TOK]"`, `"PLAIN":"hello"`, `"db_pass":"[REDACTED:TOK]"`, `"hosts":["h1"]`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %s: %s", path, want, body)
+			}
+		}
+	}
+}
+
+// When the run's masking cannot be built, every typed value is masked too.
+func TestRunOverridesTypedValuesFailClosed(t *testing.T) {
+	ts, pool := injectionServer(t)
+	client := devLoginClient(t, ts)
+	if _, err := pool.Exec(`INSERT INTO jobs(name, source, run_type, command, concurrency_policy, synced_at)
+		VALUES('j1','cronomicon','bash','echo hi','Allow','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed job: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO reference_bindings(owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at)
+		VALUES('job','cronomicon','j1','secret','GONE','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed binding: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO runs(id, job_name, job_source, run_type, status, scope, triggered_by, trigger_kind, created_at, env_json, override_json)
+		VALUES('run-ovr-closed-01', 'j1', 'cronomicon', 'bash', 'success', 'prod', 't@x', 'manual', '2026-01-01T00:00:00Z', '{"CLEAN":"pg-prod-01"}', '{"env":{"CLEAN":"pg-prod-01"}}')`); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	resp, err := client.Get(ts.URL + "/api/v1/runs/run-ovr-closed-01")
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	defer resp.Body.Close()
+	var run struct {
+		Overrides struct {
+			Env map[string]string `json:"env"`
+		} `json:"overrides"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&run); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if run.Overrides.Env["CLEAN"] != "[REDACTED]" {
+		t.Errorf("overrides.env.CLEAN = %q, want [REDACTED] (masking could not be built)", run.Overrides.Env["CLEAN"])
+	}
+}

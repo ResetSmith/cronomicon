@@ -9288,6 +9288,10 @@ export interface components {
              *     (only the fields actually overridden). NULL ⇒ a plain scheduled/default/
              *     workflow run. Audit/reproducibility record; the effective values also
              *     appear in scope / targetHost / executor and the run's injected env.
+             *     2.6.3: the typed values under `env` and `ansibleExtraVars` are masked
+             *     at display time as `outputs` are (a stored secret's value typed by
+             *     hand reads `[REDACTED:<name>]`), on the list and the detail; their
+             *     names are kept, and the stored record is unchanged.
              */
             readonly overrides?: {
                 env?: {

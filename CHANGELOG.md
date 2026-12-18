@@ -31,7 +31,8 @@ each secret it masks.** That includes the administration agency's secrets:
 a person who can read an agency's run can see the name, never the value, of
 an administration-agency secret whose value appears in that run's output.
 Anything that searches a run's log for the exact text `[REDACTED]` should
-search for `[REDACTED` instead. The manuals' and the operator course's screenshots of the
+search for `[REDACTED` instead; the same holds for a run's `overrides.env`
+and `overrides.ansibleExtraVars` on the runs API, which are now masked. The manuals' and the operator course's screenshots of the
 job composer and the Run dialog still show the 2.6.2 screens; their text
 describes 2.6.3.
 
@@ -250,6 +251,15 @@ describes 2.6.3.
 
 ### Fixed
 
+- **A secret's value typed for one run came back in the API.** What a person
+  or a token's caller typed for a run (a value for this run, an Ansible extra
+  var) was returned as written in the run's `overrides`, on `GET /runs` and
+  `GET /runs/{traceId}`, to anyone who can read the run; the log already
+  masked it. Those values are now masked as the run's outputs are, so a
+  stored secret's value typed by hand reads `[REDACTED:<name>]`, and every
+  value reads `[REDACTED]` when the masking cannot be built. The names are
+  kept and the stored record is unchanged, so dispatch and a re-run are not
+  affected.
 - **History said a run does not record its job's fixed values.** It does
   (see *History lists the values a run was given*); the sentence is gone.
 - **The Run dialog states a job's own target.** A job that names a target
