@@ -5843,6 +5843,12 @@
                         environment (Ansible and Terraform jobs only).</li>
                     <li>Rows marked <em>from the script</em> are what the script declares on the Scripts page. You
                         cannot remove them in this form.</li>
+                    <li><strong>From a schedule</strong> (2.6.3): a value that one of the job's schedules hands to
+                        the runs it starts, and only those. A schedule's value replaces the job's fixed value of the
+                        same name on that schedule's runs, and both rows say so. A run started by hand takes no
+                        schedule's values. These rows are read-only: change a shared schedule's values in the
+                        Schedule Builder, and an inline schedule's under <strong>When it runs</strong>. The job's
+                        expanded panel lists them the same way.</li>
                 </ul>
                 <p>To add a row, choose its kind in <strong>+ Add…</strong>. A kind that needs the <strong>Manage
                         Env Vars</strong> permission (stored secret, stored variable, SSH key file) is shown

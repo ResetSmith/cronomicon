@@ -1303,6 +1303,16 @@ export function JobComposer() {
           runType={runType}
           canManageEnv={canManageEnv}
           scriptRef={scriptRef}
+          scheduleValues={[
+            ...scheduleRefs.flatMap((n) =>
+              Object.entries(schedules.find((s) => s.name === n)?.env ?? {}).map(([name, value]) => ({ schedule: n, name, value })),
+            ),
+            ...inlineSchedules
+              .filter((e) => e.name.trim())
+              .flatMap((e) =>
+                e.env.filter((r) => r.key.trim()).map((r) => ({ schedule: e.name.trim(), name: r.key.trim(), value: r.value, inline: true })),
+              ),
+          ]}
         />
         {/* What the form knows about these values and a list row cannot say:
             the variables the script uses, a fixed value left blank, a name that

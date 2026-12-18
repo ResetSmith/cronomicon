@@ -30,8 +30,9 @@ const JOBS = {
     { id: 3, name: "job-script-refs", type: "bash", scope: "Prod", source: "git", status: "success" },
     { id: 4, name: "job-everything", type: "ansible", scope: "Prod", source: "cronomicon", status: "success" },
     { id: 5, name: "job-terraform", type: "terraform", scope: "Prod", source: "cronomicon", status: "success" },
+    { id: 6, name: "job-scheduled", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
   ],
-  totalItems: 5,
+  totalItems: 6,
   totalPages: 1,
   page: 1,
   pageSize: 50,
@@ -54,6 +55,14 @@ const DETAILS: Record<number, object> = {
     prompts: [{ name: "TICKET", required: true }],
   },
   5: JOBS.items[4],
+  6: {
+    ...JOBS.items[5],
+    env: { MODE: "safe" },
+    schedules: [
+      { name: "nightly", cron: "0 2 * * *", sourceRef: "nightly", env: { MODE: "fast", BATCH: "500" } },
+      { name: "weekly", cron: "0 3 * * 0", sourceRef: null, env: {} },
+    ],
+  },
 };
 
 const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -203,6 +212,21 @@ describe("Jobs — the panel in the composer's words (2.6.3)", () => {
     expect(q.getByText("TICKET")).toBeTruthy();
     expect(q.queryByLabelText("Assign an SSH key")).toBeNull();
     expect(q.queryByRole("button", { name: /^Remove reference/ })).toBeNull();
+  });
+
+  it("lists what a schedule hands its runs, and which fixed value it replaces", async () => {
+    const q = await renderJobs("job-scheduled");
+    expandRow(q, "job-scheduled");
+    const list = within(await waitFor(() => q.getByRole("list", { name: "What this job's runs receive" })));
+    expect(list.getByText("safe")).toBeTruthy();
+    expect(list.getByText("fast")).toBeTruthy();
+    expect(list.getByText("BATCH")).toBeTruthy();
+    expect(list.getAllByText("From a schedule")).toHaveLength(2);
+    // The clash, said from both sides.
+    expect(list.getByText(/replaced by schedule nightly on its runs/)).toBeTruthy();
+    expect(list.getAllByText(/on its runs only; replaces the job's fixed value/)).toHaveLength(1);
+    // The fixed value and the two schedule values.
+    expect(q.getByText("What the script receives (3)")).toBeTruthy();
   });
 
   it("keeps the key-file editor for a job from Git, its only in-app home", async () => {

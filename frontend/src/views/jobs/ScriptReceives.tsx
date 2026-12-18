@@ -5,7 +5,7 @@ import { c } from "../../theme";
 import { Btn, Input, type EnvKV } from "../../components/ui";
 import { ComposeKeyPicker, ComposeReferencePicker, ReferenceRow } from "../../components/ReferenceBindings";
 import { isRunnerOnly } from "../../runtypes";
-import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../components/receivesParts";
+import { KindTag, RemoveBtn, ScheduleValueRow, cell, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import type { components } from "../../api/schema";
 
 // "What the script receives" (2.6.3) — everything a job hands its script, as
@@ -55,6 +55,7 @@ export function ScriptReceives({
   runType,
   canManageEnv,
   scriptRef,
+  scheduleValues = [],
 }: {
   refBindings: ReferenceBinding[];
   onRefBindings: (b: ReferenceBinding[]) => void;
@@ -71,6 +72,8 @@ export function ScriptReceives({
   canManageEnv: boolean;
   /** The chosen script: what IT declares is handed to the run too, and is shown read-only. */
   scriptRef?: string;
+  /** What the job's schedules hand to the runs they start; read-only here. */
+  scheduleValues?: ScheduleValue[];
 }) {
   const [adding, setAdding] = useState<AddKind | null>(null);
   // Which run inputs show their details. A new one opens; a loaded one is a line.
@@ -126,7 +129,7 @@ export function ScriptReceives({
 
   const nothing =
     refBindings.length === 0 && sshKeys.length === 0 && envRows.length === 0 && prompts.length === 0 &&
-    (!runnerOnly || passthrough.length === 0) && scriptBindings.length === 0;
+    (!runnerOnly || passthrough.length === 0) && scriptBindings.length === 0 && scheduleValues.length === 0;
 
   const kindOf = (b: ReferenceBinding): ReactNode => refKindTag(b.kind);
 
@@ -165,6 +168,7 @@ export function ScriptReceives({
                   {key && dupFixed.has(key) && (
                     <span style={{ fontSize: c.fontXs, color: c.warning }}>Named twice: the last one is the one kept.</span>
                   )}
+                  {key && replacedByNote(key, scheduleValues)}
                   <RemoveBtn label={`Remove fixed value ${key || "(unnamed)"}`} onClick={() => onEnvRows(envRows.filter((_, j) => j !== i))} />
                 </li>
               );
@@ -214,6 +218,13 @@ export function ScriptReceives({
                   <RemoveBtn label={`Remove ${n} from the runner's environment`} onClick={() => onPassthrough(passthrough.filter((x) => x !== n))} />
                 </li>
               ))}
+          </ul>
+        )}
+        {scheduleValues.length > 0 && (
+          <ul aria-label="Handed by the job's schedules" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            {scheduleValues.map((v, i) => (
+              <ScheduleValueRow key={`sv${i}:${v.schedule}:${v.name}`} v={v} fixedNames={fixedNames} editHint />
+            ))}
           </ul>
         )}
         {scriptBindings.length > 0 && (

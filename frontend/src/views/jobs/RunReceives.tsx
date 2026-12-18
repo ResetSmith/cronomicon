@@ -41,6 +41,7 @@ export function RunReceives({
   onRemoveRef,
   runType,
   jobEnv,
+  scheduleSetsValues = false,
   envRows,
   onEnvRows,
 }: {
@@ -56,6 +57,8 @@ export function RunReceives({
   runType?: string | null;
   /** The job's fixed values (its env), shown read-only. */
   jobEnv: Record<string, string>;
+  /** The job has a schedule that hands its runs values: this run, started by hand, takes none. */
+  scheduleSetsValues?: boolean;
   envRows: EnvKV[];
   onEnvRows: (rows: EnvKV[]) => void;
 }) {
@@ -148,6 +151,11 @@ export function RunReceives({
               );
             })}
           </ul>
+        )}
+        {scheduleSetsValues && (
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4, maxWidth: "70ch" }}>
+            Runs the job&rsquo;s schedules start are also given their schedule&rsquo;s values; this run is not.
+          </div>
         )}
       </div>
 

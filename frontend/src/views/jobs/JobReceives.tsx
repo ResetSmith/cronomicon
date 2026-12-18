@@ -4,7 +4,7 @@ import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { CappedList, InlineLoading } from "../../components/ui";
 import { JobKeyField, KEY_NEEDS_AGENT, ReferenceRow, refKey, useReferenceValidation } from "../../components/ReferenceBindings";
-import { KindTag, dot, refKindTag, rowStyle } from "../../components/receivesParts";
+import { KindTag, ScheduleValueRow, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import { isRunnerOnly } from "../../runtypes";
 import type { components } from "../../api/schema";
 
@@ -83,8 +83,12 @@ export function JobReceives({
 
   const ready = loaded && !jobQ.loading && !scriptQ.loading;
   const fixed = Object.entries(job.env ?? {});
+  const scheduleValues: ScheduleValue[] = (job.schedules ?? []).flatMap((s) =>
+    Object.entries(s.env ?? {}).map(([name, value]) => ({ schedule: s.sourceRef || s.name || "", name, value })),
+  );
+  const fixedNames = fixed.map(([k]) => k);
   const passthrough = isRunnerOnly(job.type) ? (job.envPassthrough ?? []) : [];
-  const count = ready ? (job.prompts ?? []).length + effective.length + fixed.length + passthrough.length : null;
+  const count = ready ? (job.prompts ?? []).length + effective.length + fixed.length + scheduleValues.length + passthrough.length : null;
   useEffect(() => {
     onCount?.(count);
   }, [count, onCount]);
@@ -92,7 +96,7 @@ export function JobReceives({
   if (!ready) return <InlineLoading what="what this job's runs receive" />;
 
   const appKeys = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript);
-  const nothing = !inputs && effective.length === 0 && fixed.length === 0 && passthrough.length === 0 && !fromGit;
+  const nothing = !inputs && effective.length === 0 && fixed.length === 0 && scheduleValues.length === 0 && passthrough.length === 0 && !fromGit;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -105,7 +109,7 @@ export function JobReceives({
           {inputs}
         </div>
       )}
-      {(effective.length > 0 || fixed.length > 0 || passthrough.length > 0) && (
+      {(effective.length > 0 || fixed.length > 0 || scheduleValues.length > 0 || passthrough.length > 0) && (
         // 2.6.3: past about ten rows the list scrolls (LIST_MAX_H); the
         // inputs above keep their own five-row cap, a separate block.
         <CappedList>
@@ -134,7 +138,11 @@ export function JobReceives({
               <span aria-hidden style={{ color: c.textMuted }}>=</span>
               <span style={{ fontFamily: c.mono, color: c.textSec, overflowWrap: "anywhere" }}>{v === "" ? <em>empty</em> : v}</span>
               <KindTag title="The job's own value, the same on every run. Plaintext: visible in the job and in run logs.">Fixed value</KindTag>
+              {replacedByNote(k, scheduleValues)}
             </li>
+          ))}
+          {scheduleValues.map((v, i) => (
+            <ScheduleValueRow key={`sv${i}:${v.schedule}:${v.name}`} v={v} fixedNames={fixedNames} />
           ))}
           {passthrough.map((n) => (
             <li key={`t${n}`} style={{ ...rowStyle(), paddingRight: 0 }}>

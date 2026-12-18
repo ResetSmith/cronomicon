@@ -59,3 +59,52 @@ export function refKindTag(kind: string): ReactNode {
     <KindTag title="A variable stored under Env Vars. Its value is handed to the run and is visible in the run's log.">Stored variable</KindTag>
   );
 }
+
+// 2.6.3 — what a job's schedules hand to the runs they start. A schedule's
+// values replace the job's fixed value of the same name on that schedule's
+// runs (envmerge: the job's, then the firing schedule's, then the run's own),
+// and a run started by hand takes none. The composer's list and the job's
+// panel show them read-only beside the fixed values, so a job that reads
+// MODE=safe and whose nightly schedule hands MODE=fast says so.
+export interface ScheduleValue {
+  /** The schedule's name (a bound schedule's, or the job's own inline one). */
+  schedule: string;
+  name: string;
+  value: string;
+  /** An inline schedule: its values are edited under When it runs. */
+  inline?: boolean;
+}
+
+/** The schedules that set `name`, in order and without repeats. */
+export function schedulesSetting(name: string, values: ScheduleValue[]): string[] {
+  return [...new Set(values.filter((v) => v.name === name).map((v) => v.schedule))];
+}
+
+export function replacedByNote(name: string, values: ScheduleValue[]): ReactNode {
+  const by = schedulesSetting(name, values);
+  if (by.length === 0) return null;
+  return (
+    <span style={{ fontSize: c.fontXs, color: c.textSec }}>
+      replaced by {by.length === 1 ? "schedule" : "schedules"} {by.join(", ")} on {by.length === 1 ? "its" : "their"} runs
+    </span>
+  );
+}
+
+export function ScheduleValueRow({ v, fixedNames, editHint }: { v: ScheduleValue; fixedNames: string[]; editHint?: boolean }) {
+  return (
+    <li style={{ ...rowStyle(), paddingRight: 0 }}>
+      <span aria-hidden style={dot(c.textMuted)} />
+      <span style={{ fontFamily: c.mono, color: c.text }}>{v.name}</span>
+      <span aria-hidden style={{ color: c.textMuted }}>=</span>
+      <span style={{ fontFamily: c.mono, color: c.textSec, overflowWrap: "anywhere" }}>{v.value === "" ? <em>empty</em> : v.value}</span>
+      <KindTag title="Handed to the runs this schedule starts, and only those. Plaintext: visible in run logs. A run started by hand takes none.">
+        From a schedule
+      </KindTag>
+      <span style={{ fontSize: c.fontXs, color: c.textSec }}>
+        schedule <span style={{ fontFamily: c.mono }}>{v.schedule}</span>, on its runs only
+        {fixedNames.includes(v.name) ? "; replaces the job's fixed value" : ""}
+        {editHint && v.inline ? "; change it under When it runs" : ""}
+      </span>
+    </li>
+  );
+}

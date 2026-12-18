@@ -1396,7 +1396,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                       >
                         <span style={{ fontFamily: c.mono, fontWeight: 600, color: c.text }}>{s.name}</span>
                         <span style={{ fontFamily: c.mono, color: c.textSec }}>{s.cron}</span>
-                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} env</span>}
+                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{envCount === 1 ? "" : "s"} for its runs</span>}
                         <span style={{ color: c.textSec, marginLeft: "auto" }}>
                           next {j.status === "paused" ? "—" : fmtWhen(s.nextRunAt)}
                         </span>
@@ -2875,6 +2875,7 @@ export function RunDialog({
           onRemoveRef={(b) => setAddedRefs((prev) => prev.filter((x) => !(x.kind === b.kind && x.name === b.name)))}
           runType={job.type}
           jobEnv={jobDetail.env ?? {}}
+          scheduleSetsValues={(jobDetail.schedules ?? []).some((s) => Object.keys(s.env ?? {}).length > 0)}
           envRows={envRows}
           onEnvRows={setEnvRows}
         />

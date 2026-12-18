@@ -165,6 +165,18 @@ describe("JobComposer — what the script receives (2.6.3)", () => {
     expect(l.queryByText(/BECOME|VP_MAIN/)).toBeNull();
   });
 
+  it("lists an inline schedule's values read-only, and where to change them", async () => {
+    const q = renderComposer("/compose?id=7");
+    const list = within(await waitFor(() => q.getByRole("list", { name: "Handed by the job's schedules" })));
+    expect(list.getByText("MODE")).toBeTruthy();
+    expect(list.getAllByText("own").length).toBe(2); // the value, and the schedule it is named after
+    expect(list.getByText("From a schedule")).toBeTruthy();
+    expect(list.getByText(/on its runs only; change it under When it runs/)).toBeTruthy();
+    // Read-only: no input, no remove.
+    expect(list.queryByRole("textbox")).toBeNull();
+    expect(list.queryByRole("button")).toBeNull();
+  });
+
   it("a run input's details open on request, and a new one opens itself", async () => {
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
