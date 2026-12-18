@@ -282,6 +282,11 @@ describes 2.7.0.
   explanation is behind its ⓘ, CA keys and Files for the hosts appear once
   the agency has had a CA, and the files are a fold kept closed until
   opened. Every request is the same.
+- **The job composer has a summary beside the form** on a page wide enough
+  for both: what runs, where (with where its runs go), how it logs in, what
+  the script receives, when it runs, and what needs a look, kept in view
+  while scrolling. It replaces the Effective binding line there; a narrower
+  page is as before. The Run dialog's rail and this one share one renderer.
 - **Schedules → Reactions with none yet** says what a reaction is in one
   example, where to add one (the editor of the definition that should run,
   under *When it runs*, or `spec.reactions`), why *stopped* is an outcome of

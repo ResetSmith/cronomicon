@@ -6063,8 +6063,9 @@
                                 <td>A collapsed disclosure for timeout, retries, concurrency, and tags. See below.</td>
                             </tr>
                             <tr>
-                                <td><strong>Effective binding</strong></td>
-                                <td>A read-only recap of exactly what will be saved. See below.</td>
+                                <td><strong>Effective binding</strong>, or the summary beside the form</td>
+                                <td>A read-only recap of exactly what will be saved. On a wide page (2.7.0) a summary
+                                    beside the form takes its place. See below.</td>
                             </tr>
                         </tbody>
                     </table>
@@ -6257,6 +6258,13 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         (the schedule term reads <code>Manual</code> when nothing is bound; the last term reads
                         <code>an agent</code> for ansible and a job that binds an SSH key).
                     </li>
+                    <li><strong>The summary beside the form</strong> (2.7.0) — on a page wide enough for both (a 1366
+                        laptop with the sidebar open is), a column to the right of the form states the job as it
+                        stands, in the form's own parts: what runs, where it runs (with where its runs go, the same
+                        sentence as <strong>Runs on</strong>), how it logs in, what the script receives, when it runs,
+                        and <strong>Needs a look</strong> for every part's warnings, folded or not. It stays in view
+                        while you scroll and replaces the Effective binding line; on a narrower page the line is
+                        drawn as before.</li>
                 </ul>
 
                 <h4>Edit, save &amp; delete</h4>

@@ -26,6 +26,8 @@ import { VAULT_PASSWORD_DELIVERED, VaultPasswordsField, vaultPasswordsToWire, ty
 import type { components } from "../api/schema";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
+import { buildJobSummary, jobRunsOn } from "./jobs/jobSummary";
+import { SummaryGroups } from "./jobs/SummaryRail";
 
 type Script = components["schemas"]["Script"];
 type Schedule = components["schemas"]["Schedule"];
@@ -360,6 +362,21 @@ export function JobComposer() {
   // the confirm control for a forced one; it holds the message because that
   // message is the list of reactions the operator has to decide about.
   const [delBlock, setDelBlock] = useState<string | null>(null);
+  // 2.7.0 (deferred item 4): the summary beside the form, shown when the
+  // page's CONTENT width holds the form and the rail (measured on the page,
+  // not the viewport, since the sidebar collapses). Without a ResizeObserver
+  // (tests) the width stays 0 and the form is drawn as before.
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const [pageWidth, setPageWidth] = useState(0);
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setPageWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   // Edit/clone mode: load the existing cronomicon job into the form. A custom
   // (non-suggestion) scope round-trips as-is via the creatable ScopePicker (JC23),
@@ -516,6 +533,9 @@ export function JobComposer() {
   // resolved by the ScriptPicker (state above), so it works for off-page scripts too.
   const runType = selectedScript?.runType;
   const runnerOnly = isRunnerOnly(runType);
+  // Where its runs go, by the claim's rule: the Runs on field and the summary
+  // beside the form both read this (2.7.0).
+  const runsOn = jobRunsOn(runType, runnerOnly, sshKeys.length > 0);
   // RP-10 — mirrors the server's execspec.IdentityCapableRunType: ssh-family and
   // ansible may carry a declared "connect as"; terraform 422s.
   const identityCapable = isIdentityCapable(runType);
@@ -929,13 +949,73 @@ export function JobComposer() {
     return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   }
 
+  const receivesMark = [
+    unresolvedRefs ? `${unresolvedRefs} will not resolve` : "",
+    blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${blankEnvRows.length === 1 ? "" : "s"}` : "",
+    unschedulableInputs.length ? `${unschedulableInputs.length} input${unschedulableInputs.length === 1 ? "" : "s"} no schedule can answer` : "",
+    driftVars.length ? `${driftVars.length} variable${driftVars.length === 1 ? "" : "s"} nothing declares` : "",
+  ].filter(Boolean);
+  const whenMark = [
+    reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "",
+    reactionErr ? "reactions not saved" : "",
+  ].filter(Boolean);
+  // The rail shows beside the 720px form when the page holds both (720 + 20 +
+  // 300, and some room): a 1366 laptop with the sidebar open does.
+  const railShown = pageWidth >= 1060;
+  const jobSummary = railShown
+    ? buildJobSummary({
+        name,
+        scriptRef,
+        runType,
+        enabled,
+        scope,
+        scopeHosts: chosenScope?.hosts ? scopeHosts.length : undefined,
+        targetHost,
+        targetGroups,
+        runsOn,
+        login:
+          identityCapable || runType === "ansible"
+            ? {
+                user: sshUser,
+                key: sshCredential,
+                become: runType === "ansible" && !!becomePasswordSecret.trim(),
+                vaultPasswords: runType === "ansible" ? vaultPasswords.length : 0,
+                ansible: runType === "ansible",
+              }
+            : null,
+        receives: {
+          stored: refBindings.length,
+          keyFiles: sshKeys.length,
+          fixed: jobEnvRows.map((r) => r.key.trim()).filter(Boolean),
+          asked: namedPrompts,
+          fromSchedules: scheduleValueRows.length,
+          fromRunner: runnerOnly ? preserved.envPassthrough.length : 0,
+        },
+        schedules: [...scheduleRefs, ...inlineSchedules.filter((e) => e.name.trim() && e.cron.trim()).map((e) => e.name.trim())],
+        forbidCalendars: preserved.forbidCalendars,
+        allowCalendars: preserved.allowCalendars,
+        reactions: reactions.list.length,
+        fileWatches: preserved.watch.length,
+        triggerable: preserved.requestable,
+        marks: [
+          { part: "Where it runs", items: whereMark },
+          { part: "What the script receives", items: receivesMark },
+          { part: "When it runs", items: whenMark },
+        ],
+      })
+    : [];
+
   return (
-    // Centered, carded form column (VC.12) — matches the Settings container
-    // language instead of a hard-left column against bare page background.
+    <div ref={pageRef} style={{ width: "100%" }}>
+    <div style={railShown ? { display: "flex", gap: 20, alignItems: "flex-start", justifyContent: "center" } : undefined}>
+    {/* Centered, carded form column (VC.12) — matches the Settings container
+        language instead of a hard-left column against bare page background. */}
     <div
       style={{
         maxWidth: 720,
-        margin: "0 auto",
+        margin: railShown ? 0 : "0 auto",
+        flex: railShown ? "1 1 720px" : undefined,
+        minWidth: 0,
         width: "100%",
         display: "flex",
         flexDirection: "column",
@@ -1180,15 +1260,15 @@ export function JobComposer() {
       {/* LR-50 — where the job runs is not authored on the job. One line says
           the rule for the chosen script's run type, because an author used to
           answer it here and would otherwise look for the field. */}
-      {runType && (
+      {runsOn && (
         <Field label="Runs on">
           <div style={{ fontSize: c.fontXs, color: c.textSec, maxWidth: "70ch" }}>
-            {runnerOnly ? (
+            {runsOn.kind === "toolchain" ? (
               <>
                 <strong>{runType}</strong> needs the local toolchain, so an agent that serves the job&rsquo;s scope takes
                 its runs.
               </>
-            ) : sshKeys.length > 0 ? (
+            ) : runsOn.kind === "key" ? (
               <>
                 This job binds an SSH key, which only an agent delivers as a file, so an agent that serves the
                 job&rsquo;s scope takes its runs.
@@ -1353,12 +1433,7 @@ export function JobComposer() {
         collapseId="compose.receives"
         remembered={isEdit}
         openAll={openAll}
-        mark={[
-          unresolvedRefs ? `${unresolvedRefs} will not resolve` : "",
-          blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${blankEnvRows.length === 1 ? "" : "s"}` : "",
-          unschedulableInputs.length ? `${unschedulableInputs.length} input${unschedulableInputs.length === 1 ? "" : "s"} no schedule can answer` : "",
-          driftVars.length ? `${driftVars.length} variable${driftVars.length === 1 ? "" : "s"} nothing declares` : "",
-        ].filter(Boolean)}
+        mark={receivesMark}
         summary={(() => {
           const parts = [
             refBindings.length ? `${refBindings.length} stored` : "",
@@ -1574,7 +1649,7 @@ export function JobComposer() {
         collapseId="compose.when"
         remembered={isEdit}
         openAll={openAll}
-        mark={[reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "", reactionErr ? "reactions not saved" : ""].filter(Boolean)}
+        mark={whenMark}
         summary={
           scheduleCount
             ? `${scheduleCount} schedule${scheduleCount === 1 ? "" : "s"}`
@@ -1859,8 +1934,9 @@ export function JobComposer() {
         </div>
       </details>
 
-      {/* JC-P7 — effective-binding recap: what this job will save as. */}
-      <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px", fontSize: c.fontSm }}>
+      {/* JC-P7 — effective-binding recap: what this job will save as. Not
+          drawn while the summary beside the form says it (2.7.0). */}
+      {!railShown && <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px", fontSize: c.fontSm }}>
         <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
           Effective binding
         </div>
@@ -1884,7 +1960,7 @@ export function JobComposer() {
           <strong>{!runType ? "a runner" : runnerOnly || sshKeys.length > 0 ? "an agent" : "any runner"}</strong>
           {sshKeys.length > 0 ? ` (+${sshKeys.length} SSH key${sshKeys.length === 1 ? "" : "s"})` : ""}
         </div>
-      </div>
+      </div>}
 
       {err && <div style={{ color: c.danger, fontSize: c.fontSm }}>{err}</div>}
       {keyErr && <div style={{ color: c.warning, fontSize: c.fontSm }}>{keyErr}</div>}
@@ -1929,6 +2005,32 @@ export function JobComposer() {
           {delErr && <span style={{ fontSize: c.fontSm, color: c.danger }}>{delErr}</span>}
         </div>
       )}
+    </div>
+    {railShown && (
+      <aside
+        aria-label="Job summary"
+        style={{
+          flex: "0 0 300px",
+          width: 300,
+          // Stuck at the scrolling page's top edge, level with the form: the
+          // form starts there, so any offset would show at once.
+          position: "sticky",
+          top: 0,
+          maxHeight: "calc(100vh - 120px)",
+          overflowY: "auto",
+          background: c.panel,
+          border: `1px solid ${c.border}`,
+          borderRadius: c.radiusSurface,
+          padding: 16,
+        }}
+      >
+        <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, letterSpacing: 0.7, marginBottom: 10, textTransform: "uppercase" }}>
+          {isEdit ? "This job" : "The new job"}
+        </div>
+        <SummaryGroups groups={jobSummary} />
+      </aside>
+    )}
+    </div>
     </div>
   );
 }

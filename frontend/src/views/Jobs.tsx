@@ -29,7 +29,8 @@ import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { RunReceives } from "./jobs/RunReceives";
 import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
-import { buildRunSummary, type SummaryAccent, type SummaryRow } from "./jobs/runSummary";
+import { buildRunSummary, type SummaryAccent } from "./jobs/runSummary";
+import { SummaryGroups } from "./jobs/SummaryRail";
 import { fmtDuration, fmtInAppZone } from "../utils/datetime";
 import { RunCalendarNote } from "./scheduling/RunCalendarNote";
 import { FreezeNote } from "./freezes/FreezeNote";
@@ -2608,49 +2609,6 @@ export function RunDialog({
   // still writes the `confirmation` audit key, and still fences the
   // muscle-memory path. Its question is "what did you change" — the rail's is
   // "what will this use", and conflating them was what left the rail empty.
-  const summaryRow = (r: SummaryRow) => {
-    // The border is what makes "changed" pop against "stated" — one accent axis,
-    // as the recap sentence already uses. A quiet row renders flat: a rail where
-    // every row is a card is a rail where nothing stands out.
-    const accented = r.accent !== undefined;
-    const tone = r.accent === "info" ? c.info : c.warning;
-    return (
-      <div
-        key={r.key}
-        style={
-          accented
-            ? { padding: "6px 8px", background: c.panel2, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface }
-            : { padding: "2px 0" }
-        }
-      >
-        {(r.label !== "" || r.note) && (
-          <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: accented ? tone : c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>
-            {r.label}
-            {r.note && (
-              <span style={{ color: accented ? tone : c.textMuted, opacity: accented ? 0.85 : 1, fontWeight: 500 }}>
-                {r.label !== "" ? " · " : ""}
-                {r.note}
-              </span>
-            )}
-          </div>
-        )}
-        {/* title carries the untruncated value — buildRunSummary caps the
-            display at 64 chars for a 300px column, and the full string is the
-            thing an operator may actually need to read back. */}
-        <div title={r.value} style={{ fontSize: c.fontXs, color: accented ? c.text : c.textSec, fontFamily: c.mono, wordBreak: "break-word" }}>
-          {r.value}
-        </div>
-        {/* The itemization line — quieter than the value it expands on, so
-            "2 groups" stays the headline and the names read as its footnote. */}
-        {r.detail && (
-          <div title={r.detail} style={{ fontSize: c.fontXs, color: c.textMuted, fontFamily: c.mono, wordBreak: "break-word" }}>
-            {r.detail}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const railPanel = (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, letterSpacing: 0.7, marginBottom: 8, textTransform: "uppercase" }}>
@@ -2660,15 +2618,8 @@ export function RunDialog({
           answer, and the summary below is its itemization. Both read the same
           state, so they cannot disagree. */}
       {recapLine}
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 6, marginBottom: 10 }}>
-        {runSummary.map((g) => (
-          <div key={g.key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, opacity: 0.75 }}>
-              {g.title}
-            </div>
-            {g.rows.map(summaryRow)}
-          </div>
-        ))}
+      <div style={{ marginTop: 6, marginBottom: 10 }}>
+        <SummaryGroups groups={runSummary} />
       </div>
       {/* The commit controls sit at the BOTTOM of the rail, aligned with where
           the stacked footer puts them — the summary grows downward from the
