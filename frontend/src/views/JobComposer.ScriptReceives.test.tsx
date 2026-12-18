@@ -169,11 +169,11 @@ describe("JobComposer — what the script receives (2.6.3)", () => {
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
     expect(q.queryByDisplayValue("Change ticket")).toBeNull();
-    fireEvent.click(q.getByRole("button", { name: "Show the details of run input TICKET" }));
+    fireEvent.click(q.getByRole("button", { name: "Show the details of TICKET, asked at run time" }));
     expect(q.getByDisplayValue("Change ticket")).toBeTruthy();
 
     addKind(q, "prompt");
-    expect(q.getByRole("button", { name: "Hide the details of run input (unnamed)" })).toBeTruthy();
+    expect(q.getByRole("button", { name: "Hide the details of (unnamed), asked at run time" })).toBeTruthy();
   });
 
   it("one of each kind, added through the one control, is saved where its kind always was", async () => {
@@ -196,7 +196,7 @@ describe("JobComposer — what the script receives (2.6.3)", () => {
     fireEvent.change(q.getByLabelText("Fixed value name"), { target: { value: "REGION" } });
     fireEvent.change(q.getByLabelText("Value of REGION"), { target: { value: "eu-west-1" } });
     addKind(q, "prompt");
-    fireEvent.change(q.getByLabelText("Run input name"), { target: { value: "TICKET" } });
+    fireEvent.change(q.getByLabelText("Name, asked at run time"), { target: { value: "TICKET" } });
     fireEvent.click(q.getByRole("checkbox", { name: "required" }));
     addKind(q, "passthrough");
     fireEvent.change(q.getByLabelText("Name in the runner's environment"), { target: { value: "SITE_LICENCE_KEY, VAULT_ADDR" } });

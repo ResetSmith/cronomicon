@@ -1324,14 +1324,14 @@ export function JobComposer() {
         {blankEnvRows.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
             <div style={{ marginBottom: 6 }}>
-              ⚠ {blankEnvRows.length === 1 ? "This env var has" : "These env vars have"} no value, so every run gets an
-              empty string and no one is ever asked for it. Did you mean to declare{" "}
-              {blankEnvRows.length === 1 ? "it" : "them"} as a <strong>Run input</strong>?
+              ⚠ {blankEnvRows.length === 1 ? "This fixed value is" : "These fixed values are"} empty, so every run gets an
+              empty string and nobody is asked for {blankEnvRows.length === 1 ? "it" : "them"}. Did you mean{" "}
+              {blankEnvRows.length === 1 ? "it" : "them"} to be <strong>asked at run time</strong>?
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {blankEnvRows.map((k) => (
-                <Btn key={k} small onClick={() => convertToRunInput(k)} title={`Move ${k} to Run inputs as required`}>
-                  Convert <code>{k}</code> to a Run input
+                <Btn key={k} small onClick={() => convertToRunInput(k)} title={`Move ${k} to Asked at run time, as required`}>
+                  Ask for <code>{k}</code> at run time
                 </Btn>
               ))}
             </div>
@@ -1404,8 +1404,9 @@ export function JobComposer() {
         {driftVars.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
             ⚠ The script references {driftVars.length} variable{driftVars.length === 1 ? "" : "s"} that nothing
-            declares: <code>{driftVars.join(", ")}</code>. Add a <strong>Run input</strong> (asked at run time) or an{" "}
-            <strong>Environment</strong> row (fixed value), or ignore if supplied elsewhere.
+            declares: <code>{driftVars.join(", ")}</code>. Add {driftVars.length === 1 ? "it" : "them"} as{" "}
+            <strong>Asked at run time</strong> or as a <strong>Fixed value</strong>, or ignore this if something else supplies{" "}
+            {driftVars.length === 1 ? "it" : "them"}.
           </div>
         )}
 

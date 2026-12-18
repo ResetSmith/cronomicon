@@ -5011,7 +5011,7 @@
                         kinds), reorder with ↑/↓, tick schedules to make it
                         cron-driven, leave <strong>Enabled</strong> on, and <strong>Create workflow</strong> (or
                         <strong>Save</strong>). Each job step's <strong>Advanced ▼</strong> reveals its optional label,
-                        its <strong>Inputs (A12)</strong> rows (§8.5), and per-step retry overrides (<em>Retries ·
+                        its <strong>Values from earlier steps</strong> rows (§8.5; before 2.6.3, <em>Inputs (A12)</em>), and per-step retry overrides (<em>Retries ·
                             Backoff (s) · On error</em>). A read-only canvas preview renders beneath the form;
                         <strong>Graph editor (Advanced) →</strong> switches modes.
                     </li>
@@ -5101,7 +5101,7 @@
                 </div>
                 <ul>
                     <li><strong>Authorable in-app too</strong>: in the editor, add a row under the consuming step's
-                        <strong>Inputs (A12)</strong> — <code>ENV_KEY</code> ← upstream step · output — via
+                        <strong>Values from earlier steps</strong> — <code>ENV_KEY</code> ← upstream step · output — via
                         <strong>Advanced ▼</strong> (Simple) or the ⋯ inspector (Graph); or simply drag the producer's
                         handle onto the consumer on the canvas. The Git YAML above is the equivalent declaration.
                     </li>
@@ -6099,14 +6099,16 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     renders the Run-dialog field as a <code>&lt;select&gt;</code>), and a <strong>required</strong>
                     toggle. Since 2.6.3 <strong>+ Add…</strong> &rarr; <em>Value asked at run time</em> adds a
                     row, <strong>Details</strong> opens its label, default, options and required toggle, and
-                    <strong>&times;</strong> removes it.
+                    <strong>&times;</strong> removes it. In the lists a run input is the row tagged
+                    <strong>Asked at run time</strong>: the two names mean the same thing.
                 </p>
                 <p>This is a different surface from <strong>Environment (fixed values, applied to every run)</strong>
                     above it, and the distinction is the one most often got wrong: a job-level env row is a value
                     <em>baked into</em> the job and never asked; a run input is <em>asked</em>. There is no “required”
                     flag on a job-level env row — a row left with an empty value simply ships an empty string to every
                     run and nobody is ever prompted. The Composer flags exactly that case and offers a one-click
-                    <strong>Convert to a Run input</strong>.
+                    <strong>Ask for <code>NAME</code> at run time</strong> (before 2.6.3, <em>Convert to a Run
+                    input</em>).
                 </p>
                 <p>Selecting a <strong>Script</strong> that declares its own inputs (<code>spec.prompts</code> in
                     <code>scripts/*.yaml</code>) auto-seeds them into an empty list, so a job composed from someone
@@ -6247,7 +6249,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         it runs</strong> mode (see below), the rule for that mode — <strong>Cron</strong> (with a
                     <em>presets…</em> dropdown; accepts 5- and 6-field cron) or an <strong>Interval</strong> — an
                     optional <strong>Active period</strong>, optional <strong>Working calendars</strong> (<a
-                        href="#calendars">§9.2</a>), optional plaintext <strong>Env</strong> rows, and a
+                        href="#calendars">§9.2</a>), optional plaintext <strong>Values handed to each run</strong> rows (before 2.6.3, <em>Env</em>; they replace
+                        the job&rsquo;s fixed value of the same name), and a
                     <strong>Description</strong>. A live preview under the form shows the rule in plain words plus the
                     next three fire times, whichever mode you are in. Reached from <em>Schedules → Catalog → + New
                         schedule</em>.
@@ -9246,8 +9249,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <li>Ensure both producing and consuming jobs exist (confirm in <a href="#jobs">Jobs</a>).</li>
                     <li>Author the chain: <a href="#workflows">Workflows → + Create</a> (Admin), add the producing step,
                         then the consuming step, in order.</li>
-                    <li>Wire the input in-app: open the consuming step's <strong>Advanced ▼</strong> and add an
-                        <strong>Inputs (A12)</strong> row — <code>DEPLOY_VERSION</code> ← step <code>build</code> ·
+                    <li>Wire the input in-app: open the consuming step's <strong>Advanced ▼</strong> and add a
+                        <strong>Values from earlier steps</strong> row — <code>DEPLOY_VERSION</code> ← step <code>build</code> ·
                         output <code>VERSION</code>. (In the <strong>Graph editor</strong> you can instead drag the
                         producer's handle onto the consumer.) Prefer GitOps? The YAML equivalent is
                         <code>inputs: { DEPLOY_VERSION: { fromStep: build, fromOutput: VERSION } }</code> — commit &amp;

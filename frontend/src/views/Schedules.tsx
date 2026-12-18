@@ -589,7 +589,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
 
       {envKeys.length > 0 && (
         <div>
-          <SectionLabel>Env ({envKeys.length})</SectionLabel>
+          <SectionLabel>Values handed to its runs ({envKeys.length})</SectionLabel>
           <pre style={codeBlock()}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
         </div>
       )}

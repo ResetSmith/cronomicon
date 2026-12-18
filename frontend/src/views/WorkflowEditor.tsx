@@ -1110,9 +1110,9 @@ function JobAdvanced({ step, upstream, onPatch }: { step: EditorStep; upstream: 
       <Field label="Label (optional)"><input style={input()} value={step.label ?? ""} onChange={(e) => onPatch({ label: e.target.value })} /></Field>
 
       <div>
-        <div style={miniLabel()}>Inputs (A12 — env ← an upstream step's output)</div>
+        <div style={miniLabel()}>Values from earlier steps</div>
         {inputs.length === 0 ? (
-          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 6 }}>No inputs. Feed this step env from an earlier step's captured output.</div>
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 6 }}>None. Give this step a value from an earlier step&rsquo;s output.</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
             {inputs.map((r, i) => (

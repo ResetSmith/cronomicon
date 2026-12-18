@@ -180,16 +180,16 @@ export function ScriptReceives({
               return (
                 <li key={`p${i}`} style={rowStyle()}>
                   <span aria-hidden style={dot(c.accent)} />
-                  <Input placeholder="VARIABLE_NAME" aria-label="Run input name" value={p.name} onChange={(e) => patchPrompt(i, { name: e.target.value })} style={{ ...cell(), flex: "0 1 220px" }} />
+                  <Input placeholder="VARIABLE_NAME" aria-label="Name, asked at run time" value={p.name} onChange={(e) => patchPrompt(i, { name: e.target.value })} style={{ ...cell(), flex: "0 1 220px" }} />
                   <KindTag title="Asked for in the Run dialog before a run by hand. Plaintext: visible in run logs.">Asked at run time</KindTag>
                   <span style={{ fontSize: c.fontXs, color: c.textSec }}>{facts.join(" · ")}</span>
                   {name && fixedNames.includes(name) && (
                     <span style={{ fontSize: c.fontXs, color: c.textSec }}>The fixed value of this name answers it when nobody does.</span>
                   )}
-                  <Btn small onClick={() => togglePrompt(i)} ariaExpanded={open} ariaLabel={`${open ? "Hide" : "Show"} the details of run input ${name || "(unnamed)"}`}>
+                  <Btn small onClick={() => togglePrompt(i)} ariaExpanded={open} ariaLabel={`${open ? "Hide" : "Show"} the details of ${name || "(unnamed)"}, asked at run time`}>
                     {open ? "Hide details" : "Details"}
                   </Btn>
-                  <RemoveBtn label={`Remove run input ${name || "(unnamed)"}`} onClick={() => removePrompt(i)} />
+                  <RemoveBtn label={`Remove ${name || "(unnamed)"}, asked at run time`} onClick={() => removePrompt(i)} />
                   {open && (
                     <div style={{ flexBasis: "100%", display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", paddingLeft: 15 }}>
                       <Input style={{ ...cell(), fontFamily: c.sans, flex: "1 1 180px" }} value={p.label} onChange={(e) => patchPrompt(i, { label: e.target.value })} placeholder="Label (optional)" />
