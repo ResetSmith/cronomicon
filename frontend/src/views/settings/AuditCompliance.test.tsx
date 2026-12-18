@@ -72,6 +72,40 @@ describe("Data Retention card", () => {
     expect(puts[0].body).toEqual({ retentionDays: { ...DAYS, runs: 7 } });
   });
 
+  // 2.7.0: the card is grouped and its explanations fold. That is a drawing:
+  // a save of all fourteen windows, written against the ungrouped card, must
+  // send the same body, every key in the same order.
+  it("saves all fourteen windows, in order, after the regrouping", async () => {
+    const ALL = {
+      runs: 31, activity: 32, workflowRuns: 33, changeLog: 34, schedulePushes: 35, logFiles: 36, auditLogFiles: 37,
+      recycleBin: 38, definitionRevisions: 39, runnerPlacementHistory: 40, archivedLogFiles: 0, hostKeyLedger: 41,
+      secretUses: 42, certIssuances: 43,
+    };
+    getData = { retentionDays: ALL };
+    const { container } = render(<AuditComplianceSection canWrite />);
+    const q = within(container);
+    await waitFor(() => expect((q.getByLabelText("Run History") as HTMLInputElement).value).toBe("31"));
+    expect(q.getAllByRole("spinbutton")).toHaveLength(14);
+    fireEvent.change(q.getByLabelText("Host Key History"), { target: { value: "90" } });
+    fireEvent.click(q.getByText("Save Changes"));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(JSON.stringify(puts[0].body)).toBe(JSON.stringify({ retentionDays: { ...ALL, hostKeyLedger: 90 } }));
+  });
+
+  it("groups the windows in three, with the rest of each explanation behind its ⓘ", async () => {
+    const { container } = render(<AuditComplianceSection canWrite />);
+    const q = within(container);
+    await waitFor(() => expect(q.getByLabelText("Run History")).toBeTruthy());
+    const count = (name: string) => within(q.getByRole("group", { name })).getAllByRole("spinbutton").length;
+    expect([count("Runs and logs"), count("Audit"), count("Definitions and runners")]).toEqual([4, 6, 4]);
+    // The warning that matters stays on the line; the rest opens on request.
+    expect(q.getByText(/purged for good when this closes/)).toBeTruthy();
+    expect(q.queryByText(/only window here whose expiry destroys a definition/)).toBeNull();
+    const bin = q.getByRole("group", { name: "Definitions and runners" });
+    fireEvent.click(within(bin).getAllByRole("button", { name: "About this section" })[0]);
+    expect(q.getByText(/only window here whose expiry destroys a definition/)).toBeTruthy();
+  });
+
   it("clamps a negative window to 0 rather than posting it", async () => {
     // A negative day count is silently absorbed by the sweeper as "keep
     // forever", the opposite of what typing -1 asks for — so the server rejects

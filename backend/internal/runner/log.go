@@ -24,6 +24,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/secrets"
 )
 
 // HandleIngestLog handles chunked POST log ingest from a runner (T6).
@@ -114,7 +115,7 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 	// symmetric with the SSH executor's openLog. This is best-effort masking of
 	// the CURRENT values; the fail-closed guarantee comes from the dispatch flag
 	// above, not this enumeration.
-	injectRedact, _, injectErr := s.runInjectionRedaction(r.Context(), traceID, jobName, jobSource, scriptRef, scope)
+	injectRedact, injectNames, _, injectErr := s.runInjectionNamed(r.Context(), traceID, jobName, jobSource, scriptRef, scope)
 	if injectErr != nil {
 		s.log.Warn("ingest redaction: resolve failed; global dictionary still applies",
 			"trace_id", traceID, "error", injectErr)
@@ -125,6 +126,8 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("build redactor", "trace_id", traceID, "error", err)
 		redactor = noopRedactor
 	}
+	// 2.7.0: what the run was handed is masked under its name.
+	redactor = redactor.WithNames(injectNames)
 
 	// Fail-closed (P1.5/M5, mirrors sshexec.openLog): a run KNOWN to have injected a
 	// secret at dispatch must NOT persist raw bytes while its redaction dictionary is
@@ -466,15 +469,23 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 // Injection off ⇒ (nil,false,nil). D8: key MATERIAL is resolved and its bytes enter
 // resolved.Redact so the ingest redactor masks a delivered key echoed in output.
 func (s *Service) runInjectionRedaction(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (redact []string, injectsSecret bool, err error) {
+	redact, _, injectsSecret, err = s.runInjectionNamed(ctx, runID, jobName, jobSource, scriptRef, scope)
+	return redact, injectsSecret, err
+}
+
+// runInjectionNamed is runInjectionRedaction with the name of each value
+// (2.7.0; runref.Resolved.RedactNames), for the ingest redactor to mask it
+// under. names is nil whenever redact is.
+func (s *Service) runInjectionNamed(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (redact []string, names []secrets.NamedValue, injectsSecret bool, err error) {
 	if !s.cfg.SecretsInjectionEnabled {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	// false: the masker masks every key the run could have been handed,
 	// whatever its scope says now (2.5.8; collectReferenceBindings).
 	bindings, err := s.collectReferenceBindings(ctx, runID, jobName, jobSource, scriptRef, false)
 	if err != nil {
 		// Kinds unknown → assume the worst so the caller fails closed.
-		return nil, true, err
+		return nil, nil, true, err
 	}
 	// D8: keys are NO LONGER skipped here — delivered key MATERIAL is resolved into
 	// resolved.Redact so the ingest redactor masks it, in lockstep with the manifest
@@ -490,13 +501,13 @@ func (s *Service) runInjectionRedaction(ctx context.Context, runID, jobName, job
 	// the redaction dictionary covers exactly what was injected.
 	runAgencies, aerr := runref.RunAgencies(ctx, s.db, runID)
 	if aerr != nil {
-		return nil, true, aerr
+		return nil, nil, true, aerr
 	}
 	resolved, err := s.resolver.Resolve(ctx, nil, scope, runAgencies, bindings)
 	if err != nil {
-		return nil, injectsSecret, err
+		return nil, nil, injectsSecret, err
 	}
-	return resolved.Redact, injectsSecret, nil
+	return resolved.Redact, resolved.RedactNames, injectsSecret, nil
 }
 
 // parseTrailingEnvelope attempts to parse the last log line as the §6.3 JSON

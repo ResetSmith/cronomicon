@@ -29,62 +29,119 @@ const DEFAULT_DAYS: RetentionDays = {
   certIssuances: 365,
 };
 
-// Ordered runs → audit → disk, which is roughly increasing blast radius.
-// VU-16: each hint says what the operator loses when the window closes, and
-// where. Two corrections rather than restyling: Change Log no longer claims to
-// be the longest window (Audit Stream Files is, 730 vs 365) and now names the
-// sign-in events that share its knob — db/retention.go prunes auth_events on
-// ChangeLogDays deliberately, and nothing said so.
-const RETENTION_FIELDS: { k: keyof RetentionDays; label: string; hint: string }[] = [
-  { k: "runs", label: "Run History", hint: "How long a job run stays visible in History." },
-  { k: "activity", label: "Activity Log", hint: "How long an entry stays in the Activity feed." },
-  { k: "workflowRuns", label: "Workflow Runs", hint: "How long a workflow's own run record is kept. The job runs inside it follow Run History." },
-  { k: "changeLog", label: "Change Log", hint: "Who changed what, and when. Sign-in events are kept for the same window." },
-  { k: "schedulePushes", label: "Schedule Pushes", hint: "How long the record of each schedule pushed to its repository before 2.6.0 is kept (Cronomicon no longer pushes)." },
+// 2.7.0: in three groups, each window's hint one short line and the rest
+// behind its ⓘ (`more`). The two warnings that matter stay on the line:
+// Recycle Bin is the one window whose expiry destroys a definition, and Audit
+// Stream Files should be the longest. Schedule Pushes is last: nothing writes
+// it since 2.6.0. VU-16's corrections stand: Change Log names the sign-in
+// events that share its knob (db/retention.go prunes auth_events on
+// ChangeLogDays deliberately).
+//
+// What is SAVED does not depend on this order: the form sends retentionDays
+// as it was read, every key (AuditCompliance.test.tsx pins it).
+type RetentionField = {
+  k: keyof RetentionDays;
+  label: string;
+  hint: string;
+  more?: string;
+};
+
+const RETENTION_GROUPS: { title: string; fields: RetentionField[] }[] = [
   {
-    k: "logFiles",
-    label: "Run Log Files",
-    hint: "On-disk run output under the configured log path. Deleted by file age, so logs outlive their run record only until this window closes.",
+    title: "Runs and logs",
+    fields: [
+      {
+        k: "runs",
+        label: "Run History",
+        hint: "How long a job run stays visible in History.",
+      },
+      {
+        k: "workflowRuns",
+        label: "Workflow Runs",
+        hint: "How long a workflow's own run record is kept.",
+        more: "The job runs inside it follow Run History.",
+      },
+      {
+        k: "logFiles",
+        label: "Run Log Files",
+        hint: "Run output on disk, deleted by file age.",
+        more: "The files under the configured log path. A log outlives its run record only until this window closes.",
+      },
+      {
+        k: "archivedLogFiles",
+        label: "Archived Run Logs (S3)",
+        hint: "How long a run log stays in the S3 archive. 0 keeps it forever.",
+        more: "Cronomicon never deletes from the bucket unless a window is set here: use an S3 lifecycle rule if you want expiry without granting delete. A window here makes the archive sync delete expired logs itself, which needs s3:DeleteObject on the bucket. Local run log files follow Run Log Files, except that a log the sync has not copied yet is never deleted locally while the S3 backend is on.",
+      },
+    ],
   },
   {
-    k: "auditLogFiles",
-    label: "Audit Stream Files",
-    hint: "The audit.log export and its daily generations. Keep this the longest — it is what preserves a tamper-evident trail after the rows above have been pruned.",
+    title: "Audit",
+    fields: [
+      {
+        k: "activity",
+        label: "Activity Log",
+        hint: "How long an entry stays in the Activity feed.",
+      },
+      {
+        k: "changeLog",
+        label: "Change Log",
+        hint: "Who changed what, and when. Sign-in events are kept for the same window.",
+      },
+      {
+        k: "auditLogFiles",
+        label: "Audit Stream Files",
+        hint: "The audit.log export. Keep this the longest.",
+        more: "The export and its daily generations: what preserves a tamper-evident trail after the rows above have been pruned.",
+      },
+      {
+        k: "secretUses",
+        label: "Secret Use Records",
+        hint: "Which runs used which stored secret and SSH key.",
+        more: "What each agency's Usage view and secrets report show. Its own window, so an agency can review who used a secret long after the runs themselves are gone.",
+      },
+      {
+        k: "certIssuances",
+        label: "SSH Certificate Records",
+        hint: "Each SSH certificate an agency's CA signed.",
+        more: "For which run, runner and login, and whether it was revoked. A certificate that has not expired is never pruned, whatever this is set to.",
+      },
+      {
+        k: "hostKeyLedger",
+        label: "Host Key History",
+        hint: "A rejected, removed or replaced runner host key.",
+        more: "A key a runner currently trusts is never pruned, whatever this is set to.",
+      },
+    ],
   },
   {
-    k: "recycleBin",
-    label: "Recycle Bin",
-    hint: "How long a deleted in-app Job, Workflow or Schedule stays restorable before it is permanently purged. The only window here whose expiry destroys a definition rather than a record of one — and a binned definition keeps its name until then, so a replacement cannot be created.",
-  },
-  {
-    k: "definitionRevisions",
-    label: "Definition History",
-    hint: "How long the snapshot history of in-app definitions is kept. Definitions managed in Git are unaffected — their history is Git's.",
-  },
-  {
-    k: "runnerPlacementHistory",
-    label: "Runner Placement History",
-    hint: "How long a removed runner's agencies and tags stay available to offer back if it re-registers. Counted from when the runner was removed, not from when it went offline — so a runner reaped after the 14-day offline window is still restorable for this long after that.",
-  },
-  {
-    k: "archivedLogFiles",
-    label: "Archived Run Logs (S3)",
-    hint: "How long a run log stays in the S3 archive after it was copied there. 0 keeps it forever, and Cronomicon never deletes from the bucket — use an S3 lifecycle rule if you want expiry without granting delete. A window here makes the archive sync delete expired logs itself, which needs s3:DeleteObject on the bucket. Local run log files follow Run Log Files, except that a log the sync has not copied yet is never deleted locally while the S3 backend is on.",
-  },
-  {
-    k: "hostKeyLedger",
-    label: "Host Key History",
-    hint: "How long a rejected, removed or replaced runner host key stays on record. A key a runner currently trusts is never pruned, whatever this is set to.",
-  },
-  {
-    k: "secretUses",
-    label: "Secret Use Records",
-    hint: "How long the record of which runs used which stored secret and SSH key is kept: what each agency's Usage view and secrets report show. Its own window, so an agency can review who used a secret long after the runs themselves are gone.",
-  },
-  {
-    k: "certIssuances",
-    label: "SSH Certificate Records",
-    hint: "How long the record of each SSH certificate an agency's CA signed is kept: for which run, runner and login, and whether it was revoked. A certificate that has not expired is never pruned, whatever this is set to.",
+    title: "Definitions and runners",
+    fields: [
+      {
+        k: "recycleBin",
+        label: "Recycle Bin",
+        hint: "A deleted in-app job, workflow or schedule is purged for good when this closes.",
+        more: "The only window here whose expiry destroys a definition rather than a record of one. A binned definition keeps its name until then, so a replacement of the same name cannot be created.",
+      },
+      {
+        k: "definitionRevisions",
+        label: "Definition History",
+        hint: "The snapshot history of in-app definitions.",
+        more: "Definitions managed in Git are unaffected: their history is Git's.",
+      },
+      {
+        k: "runnerPlacementHistory",
+        label: "Runner Placement History",
+        hint: "A removed runner's agencies and tags, kept to offer back if it re-registers.",
+        more: "Counted from when the runner was removed, not from when it went offline, so a runner reaped after the 14-day offline window is still restorable for this long after that.",
+      },
+      {
+        k: "schedulePushes",
+        label: "Schedule Pushes",
+        hint: "Old records only: Cronomicon has not pushed a schedule since 2.6.0.",
+        more: "How long the record of each schedule pushed to its repository before 2.6.0 is kept. Nothing adds to it now; this only ages the old records out.",
+      },
+    ],
   },
 ];
 
@@ -119,8 +176,13 @@ function RetentionCard({ canWrite }: { canWrite: boolean }) {
             How long each kind of record is kept. <strong>0 means keep forever.</strong> Pruning runs during the nightly
             sweep, so a change here takes effect on the next sweep — no restart needed.
           </div>
-          {RETENTION_FIELDS.map((f, i) => (
-            <SettingRow key={f.k} label={f.label} hint={f.hint} last={i === RETENTION_FIELDS.length - 1}>
+          {RETENTION_GROUPS.map((g) => (
+            <div key={g.title} role="group" aria-label={g.title} style={{ marginTop: 14 }}>
+              <div style={{ fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: c.fontXs, fontWeight: 600, color: c.textMuted, borderBottom: `1px solid ${c.border}`, paddingBottom: 4 }}>
+                {g.title}
+              </div>
+          {g.fields.map((f, i) => (
+            <SettingRow key={f.k} label={f.label} hint={f.hint} more={f.more} last={i === g.fields.length - 1}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <input
                   type="number"
@@ -136,6 +198,8 @@ function RetentionCard({ canWrite }: { canWrite: boolean }) {
                 <span style={{ color: c.textSec, fontSize: c.fontSm, width: 34 }}>{days[f.k] === 0 ? "∞" : "days"}</span>
               </div>
             </SettingRow>
+          ))}
+            </div>
           ))}
         </div>
         </ReadOnlyFields>

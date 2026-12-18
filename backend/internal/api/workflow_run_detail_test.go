@@ -118,7 +118,7 @@ func TestWorkflowRunDetailGraphAndContext(t *testing.T) {
 	if build.ContextSnapshot["version"] != "1.2.3" {
 		t.Errorf("context output version = %q, want 1.2.3 (outputs merged)", build.ContextSnapshot["version"])
 	}
-	if build.ContextSnapshot["DBPASS"] != "[REDACTED]" {
-		t.Errorf("context DBPASS = %q, want [REDACTED] (secret leaked)", build.ContextSnapshot["DBPASS"])
+	if build.ContextSnapshot["DBPASS"] != "[REDACTED:DBPASS]" {
+		t.Errorf("context DBPASS = %q, want [REDACTED:DBPASS] (secret leaked)", build.ContextSnapshot["DBPASS"])
 	}
 }

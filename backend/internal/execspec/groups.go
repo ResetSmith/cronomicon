@@ -85,11 +85,93 @@ func AnsibleLimit(hosts, groups []string) string {
 // module forbids, so a pin reaching here must already have been validated
 // (compose-time 422, trigger-boundary 422) or is refused at the manifest boundary
 // (409). See ValidName.
-func RunLimit(overrideJSON, targetHost string) string {
+func RunLimit(overrideJSON, targetHost, targetGroupsJSON string) string {
 	if raw := OverrideAnsibleLimit(overrideJSON); raw != "" {
 		return raw
 	}
-	return PinnedAnsibleLimit(OverrideHosts(overrideJSON), OverrideGroups(overrideJSON), targetHost)
+	return PinnedAnsibleLimit(OverrideHosts(overrideJSON), RunGroups(overrideJSON, targetHost, targetGroupsJSON), targetHost)
+}
+
+// ParseTargetGroups reads a stored target_groups value (jobs.target_groups,
+// runs.target_groups): a JSON array of group names. NULL, "" and "[]" are
+// none. A value that is not a list of strings is an ERROR, never "none": a
+// run that lost its groups would run against its whole scope.
+func ParseTargetGroups(stored string) ([]string, error) {
+	if strings.TrimSpace(stored) == "" {
+		return nil, nil
+	}
+	var groups []string
+	if err := json.Unmarshal([]byte(stored), &groups); err != nil {
+		return nil, fmt.Errorf("stored target groups are not a list of names: %w", err)
+	}
+	out := groups[:0]
+	for _, g := range groups {
+		if g = strings.TrimSpace(g); g != "" {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// unreadableGroups stands for a run's target groups that could not be read.
+// It is a well-formed name on purpose: a name AnsibleLimit dropped would leave
+// no --limit at all, and an agent on its own inventory would run the whole of
+// it. As a name no inventory holds, Ansible is handed a limit that matches no
+// host, and ResolveRun reports it as a group the scope does not have: the run
+// fails with a reason and does not widen.
+const unreadableGroups = "cronomicon_target_groups_unreadable"
+
+// RunGroups is THE rule for which inventory groups a run targets (2.7.0), read
+// by every path that resolves a run's targets or its --limit: the local
+// runner, the manifest's target set and the manifest's limit. Two paths with
+// two readings would dial one host set over SSH and hand Ansible another.
+//
+// The groups picked for this run (override_json.groups) are the run's. With
+// none, and nothing else that narrows this run (a target host, a host subset
+// or a raw --limit, each of which replaces the job's groups for the run), they
+// are the run's own copy of its job's groups (runs.target_groups).
+// scheduler.InsertRun stamps that copy under the same rule; it is asked again
+// here so that a row written some other way still cannot hold both.
+func RunGroups(overrideJSON, targetHost, targetGroupsJSON string) []string {
+	if picked := OverrideGroups(overrideJSON); len(picked) > 0 {
+		return picked
+	}
+	if targetHost != "" || len(OverrideHosts(overrideJSON)) > 0 || OverrideAnsibleLimit(overrideJSON) != "" {
+		return nil
+	}
+	groups, err := ParseTargetGroups(targetGroupsJSON)
+	if err != nil {
+		return []string{unreadableGroups}
+	}
+	return groups
+}
+
+// MissingGroups returns those of groups that the scope's inventory does not
+// hold. known is false for a scope that lists no groups at all (its hosts
+// live in a runner's own inventory, or it is a label): nothing can be missing
+// from an empty list, as with HostInScope's hosts, and the names pass through
+// to the runner's own inventory as its --limit.
+func MissingGroups(ctx context.Context, db *sql.DB, agency, scope string, groups []string) (missing []string, known bool, err error) {
+	if len(groups) == 0 {
+		return nil, false, nil
+	}
+	have, err := ScopeGroups(ctx, db, agency, scope)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(have) == 0 {
+		return nil, false, nil
+	}
+	set := make(map[string]bool, len(have))
+	for _, g := range have {
+		set[g] = true
+	}
+	for _, g := range groups {
+		if !set[g] {
+			missing = append(missing, g)
+		}
+	}
+	return missing, true, nil
 }
 
 // PinnedAnsibleLimit is AnsibleLimit with the single-host pin applied. It is the
@@ -184,15 +266,35 @@ func ResolveRun(ctx context.Context, db *sql.DB, agency, scope, targetHost strin
 		}
 	}
 
+	// 2.7.0: a group the scope's inventory no longer holds (a job's own group
+	// removed from the file, or a stored value that cannot be read) is a
+	// failed target with its reason, as a host that is not in the scope is. It
+	// must never be dropped: with its only group gone a run would otherwise
+	// have nothing "requested" left and fan out over the whole scope.
+	var gone []Target
+	if targetHost == "" && len(groups) > 0 {
+		missing, _, merr := MissingGroups(ctx, db, agency, scope, groups)
+		if merr != nil {
+			return nil, "", merr
+		}
+		for _, g := range missing {
+			reason := "group " + g + " is not a group of scope " + scope + "'s inventory: the run does not widen to the rest of the scope"
+			if g == unreadableGroups {
+				reason = "this run's target groups could not be read: the run does not widen to the scope"
+			}
+			gone = append(gone, Target{Name: g, ResolveErr: reason})
+		}
+	}
+
 	// Targeting was requested but resolved to nothing ⇒ run nothing (not the whole
 	// scope). A bare targetHost is handled by ResolveTargets and isn't "requested"
 	// targeting here, so it is excluded.
 	if targetHost == "" && requested && len(effective) == 0 {
-		return nil, limit, nil
+		return gone, limit, nil
 	}
 
 	targets, err = ResolveTargets(ctx, db, agency, scope, targetHost, effective)
-	return targets, limit, err
+	return append(targets, gone...), limit, err
 }
 
 // expandGroupMembers expands groups to their member hosts, following

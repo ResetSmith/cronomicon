@@ -26,7 +26,7 @@ import {
   th,
   usePager,
 } from "../history/shared";
-import { Btn, DetailCell, ExpandChevron, HoverTr, SkeletonRows, TableSurface, statusLabel } from "../../components/ui";
+import { Btn, DetailCell, ExpandChevron, HoverTr, LIST_MAX_H, SkeletonRows, TableSurface, statusLabel } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
 
 interface WorkflowRun {
@@ -102,6 +102,13 @@ const SORT_COLS: SortColumn<WorkflowRun>[] = [
 // Triggered-By columns and the search/status filter bar would restate context or
 // crowd a half-width column — they are dropped. Paging, sorting on the surviving
 // columns, cancel, and the step drill-down all stay.
+//
+// 2.7.0 — `wide` (with `compact`) is the embedding given the panel's full
+// width: Completed, Triggered By and Schedule have room again, so only the
+// Workflow column and the filter bar stay dropped. A compact table also stops
+// at about ten rows (LIST_MAX_H) and scrolls, its header staying in view, while
+// no run is open; an open run's step detail grows the table instead (FX-11's
+// rule for RecentRuns: a scroll box inside a shorter scroll box).
 
 export function WorkflowRunsTable({
   title,
@@ -110,6 +117,7 @@ export function WorkflowRunsTable({
   refresh = 0,
   storageKey,
   compact = false,
+  wide = false,
   reactedTo,
   traceFocus,
 }: {
@@ -119,6 +127,8 @@ export function WorkflowRunsTable({
   refresh?: number;
   storageKey: string;
   compact?: boolean;
+  /** With compact: keep Completed, Triggered By and Schedule (the panel's full width). */
+  wide?: boolean;
   // RX-17 — the reverse because-of pivot: show only the workflow runs CAUSED BY
   // this run. A reaction can fire either kind, so answering the question only
   // for job runs answers half the graph — which is exactly what it did before.
@@ -267,7 +277,7 @@ export function WorkflowRunsTable({
       ),
     },
     { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w) => fmtTime(w.startedAt) },
-    ...(compact
+    ...(compact && !wide
       ? []
       : [
           { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w: WorkflowRun) => fmtTime(w.completedAt) },
@@ -336,6 +346,9 @@ export function WorkflowRunsTable({
     },
   ];
   const cols = useTableColumns<WorkflowRun>(storageKey, spec);
+  // 2.7.0 — the embedded table's height cap, off while a run on this page is open.
+  const capped = compact && !rowsShown.some((w) => w.traceId === expanded);
+  const headStyle = capped ? () => ({ ...th(), position: "sticky" as const, top: 0, zIndex: 1, background: c.panel }) : th;
 
   return (
     <div>
@@ -366,9 +379,10 @@ export function WorkflowRunsTable({
         // of inside a fourth box (VU-5). Pager already brings its own top rule and
         // padding, so it reads as the table's footer rather than a floating strip.
         <TableSurface>
+          <div data-testid="workflow-runs-scroll" style={capped ? { maxHeight: LIST_MAX_H, overflowY: "auto" } : undefined}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm, tableLayout: "fixed" }}>
             <thead>
-              <TableHead columns={cols.visible} sort={sort} cw={cw} thStyle={th} />
+              <TableHead columns={cols.visible} sort={sort} cw={cw} thStyle={headStyle} />
             </thead>
             <tbody>
               {rowsShown.length === 0 &&
@@ -422,6 +436,7 @@ export function WorkflowRunsTable({
               })}
             </tbody>
           </table>
+          </div>
           <Pager pager={pager} page={pager.page} total={pg.totalItems} noun="workflow runs" shown={rowsShown.length} />
         </TableSurface>
       )}

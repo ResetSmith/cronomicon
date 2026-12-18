@@ -74,7 +74,7 @@ const openJob = async (name: string) => {
   fireEvent.change(q.getByPlaceholderText("Search jobs…"), { target: { value: "job" } });
   await waitFor(() => expect(q.getByText(name)).toBeTruthy());
   fireEvent.click(q.getByText(name).closest("tr")!);
-  await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+  await waitFor(() => expect(q.getByText("Runs on")).toBeTruthy());
   return q;
 };
 

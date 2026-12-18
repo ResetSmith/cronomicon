@@ -225,7 +225,7 @@ export function AnnotationSection({
     // Empty state: one quiet affordance, not a labelled empty box. Every logged-in
     // user can write, so there is no read-only branch that renders nothing.
     return (
-      <Section title="Notes" info={info}>
+      <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
         <button
           onClick={start}
           style={{
@@ -251,6 +251,7 @@ export function AnnotationSection({
       <Section
         title="Notes"
         info={info}
+        collapseId={`${kind}s.notes`}
         actions={
           <Btn small onClick={start}>
             Edit
@@ -308,7 +309,7 @@ export function AnnotationSection({
   }
 
   return (
-    <Section title="Notes" info={info}>
+    <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text }}>
           <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />

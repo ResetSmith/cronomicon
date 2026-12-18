@@ -7624,6 +7624,8 @@ export interface components {
             /** @description Job description (detail responses only). */
             readonly description?: string | null;
             host?: string;
+            /** @description v2.7.0: the inventory groups of its scope the job's runs are limited to, in place of one `host`. `[]` for none. On list rows and the detail. */
+            readonly targetGroups?: string[];
             scope?: string;
             /**
              * @description RP-14 — the job's env-passthrough NAME list (detail responses only);
@@ -7871,6 +7873,8 @@ export interface components {
             scope: string;
             /** @description Pin the job to one host. It must be one of the hosts of the job's scope (422 `scope_membership`, v2.3.0, LR-71): a job runs only against hosts of its own scope. A scope that lists no hosts at all has no membership to check. A Git-source job that names a host outside its scope syncs with a warning and raises a `target_host_outside_scope` notice; it cannot be started by hand or by a token, and a scheduled run fails for that host wherever the server resolves the host itself. */
             targetHost?: string;
+            /** @description v2.7.0: limit the job's runs to these inventory groups of its scope, in place of one `targetHost` (naming both is 422 `validation_failed`). Every run of the job is limited to them, however it starts: Ansible is given the names as `--limit`, a shell run goes to the groups' member hosts, read when the run starts. Hosts, groups or a raw `--limit` picked for one run replace them for that run. Each name is a plain group name (422 `validation_failed` otherwise) and a group of the scope's inventory (422 `group_membership`); a scope that lists no groups has no membership to check. Full replace: absent or `[]` clears them. A job in Git says the same with `spec.target_groups`. A job whose group the inventory no longer holds is refused at Run (422 `group_membership`), its other runs fail where they start and never widen to the scope, and it is listed by the `target_group_outside_scope` notice. */
+            targetGroups?: string[];
             /**
              * @description RP-14 — environment-variable NAMES (never values, D1) the runner agent
              *     resolves from ITS OWN environment into this job's local-toolchain child
@@ -9196,6 +9200,8 @@ export interface components {
              */
             readonly reactedToRunId?: string | null;
             freezeOverride?: components["schemas"]["FreezeOverride"];
+            /** @description v2.7.0: the job's own target groups this run was limited to. Present only on such a run; groups picked for one run are under `overrides.groups` instead. */
+            readonly targetGroups?: string[];
             /**
              * @description v2.5.8 (SC-19): present on a scope's setup run only, which has no
              *     job behind it (its jobName is `cronomicon:setup:<action>`).
@@ -9273,11 +9279,24 @@ export interface components {
             readonly outputs?: {
                 [key: string]: string;
             } | null;
+            /** @description 2.7.0 — the plain values the run was given, merged: its job's fixed values, then its schedule's, its workflow's and step's, a reaction's or a file arrival's, then this run's own (the last wins on a name). No stored secret or key is in it. Masked at display time as `outputs` are. On GET /runs/{traceId} only; absent when there are none, on a setup run, and on the list. */
+            readonly env?: {
+                [key: string]: string;
+            };
             /**
              * @description F3 — the ad-hoc override envelope an operator supplied at trigger time
              *     (only the fields actually overridden). NULL ⇒ a plain scheduled/default/
              *     workflow run. Audit/reproducibility record; the effective values also
              *     appear in scope / targetHost / executor and the run's injected env.
+             *     2.7.0: the typed values under `env` and `ansibleExtraVars` are masked
+             *     at display time as `outputs` are (a stored secret's value typed by
+             *     hand reads `[REDACTED:<name>]`), on the list and the detail; their
+             *     names are kept, and the stored record is unchanged. On the LIST, a
+             *     run that binds a secret held outside Cronomicon (a Vault, OpenBao or
+             *     AWS reference, the job's become and Ansible Vault passwords
+             *     included) has every typed value read `[REDACTED]`: the list
+             *     reads no store, so it cannot tell which typed value is that
+             *     secret's. The detail masks only the values that match.
              */
             readonly overrides?: {
                 env?: {
@@ -9907,6 +9926,15 @@ export interface components {
              *     - `target_host_outside_scope` — a job whose fixed target host is not
              *       one of its scope's hosts. Subject: the job's uid. Filed under the
              *       scope's agency.
+             *     - `target_group_outside_scope` (v2.7.0) — a job that names a target
+             *       group its scope's inventory does not hold. Its runs are refused
+             *       or fail and never widen to the scope. Subject: the job's uid.
+             *       Filed under the scope's agency.
+             *     - `local_inventory_unbound_scopes` (v2.7.0) — an agency has an agent
+             *       on its own inventory and scopes that name no runner; such an agent
+             *       takes any of them, including one its file does not list, and fails
+             *       it. It names the scopes and the agents, and changes nothing. One
+             *       per agency; subject: the agency's id.
              *     - `record_key_outside_owner` — a hand-written host record that
              *       names an SSH key its owner may not use. It connects only for runs
              *       of the key's own agency. Subject `ssh-host:<id>` (`bastion:<id>`

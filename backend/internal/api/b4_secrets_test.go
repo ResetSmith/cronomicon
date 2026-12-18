@@ -100,8 +100,8 @@ func TestRunOutputsRedactedAtDisplay(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&run); err != nil {
 		t.Fatalf("decode run: %v", err)
 	}
-	if got := run.Outputs["TOKEN"]; got != "[REDACTED]" {
-		t.Errorf("PP-B4c: output TOKEN = %q, want [REDACTED] (secret leaked at display)", got)
+	if got := run.Outputs["TOKEN"]; got != "[REDACTED:TOK]" {
+		t.Errorf("PP-B4c: output TOKEN = %q, want [REDACTED:TOK] (secret leaked at display)", got)
 	}
 
 	// Storage must remain raw so inter-job passing still works.

@@ -5,7 +5,8 @@ import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { useAgencyOptional } from "../../agency";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { ConfirmDialog, CopyButton, InlineLoading, Modal } from "../../components/ui";
+import { ConfirmDialog, CopyButton, Disclosure, InlineLoading, Modal } from "../../components/ui";
+import { useSectionOpen } from "../../components/sectionChoices";
 import { Btn, Card, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
 
 // Settings → SSH certificates (2.5.8 SC6a): the agency in use's issuers and
@@ -137,9 +138,8 @@ export function SshCertificatesSection({ isGlobal }: { isGlobal: boolean }) {
       <Card title="SSH certificates">
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <Para>
-            With certificates, a run logs in with a key the runner makes for that run alone, signed by {agencyName}'s certificate
-            authority (CA) for the run's login and its length. Hosts trust the CA, not the runners' keys. A scope moves to
-            certificates on Scopes, once each of its hosts is ready.
+            With certificates, a run logs in with a key made for that run alone and signed by {agencyName}'s certificate authority
+            (CA); hosts trust the CA, not the runners' keys. A scope moves to certificates on Scopes once each of its hosts is ready.
           </Para>
           {st.enabled === false && (
             <div role="note">
@@ -159,23 +159,25 @@ export function SshCertificatesSection({ isGlobal }: { isGlobal: boolean }) {
         </div>
       </Card>
 
-      <Card title="Issuers">
+      <Card title="Issuers" info={active ? ROTATION_INFO : undefined}>
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <SlotSummary label="Active" issuer={active} ca={caOf(active?.caId)} />
           {active && <SlotSummary label="Next" issuer={next} ca={caOf(next?.caId)} />}
+          {active && <NextSlot state={st} next={next} agency={agency} agencyName={agencyName} why={why} onDone={reload} />}
           {!active && <NewIssuer slot="active" state={st} agency={agency} agencyName={agencyName} why={firstWhy} onDone={reload} />}
         </div>
       </Card>
 
       <MaxValidityCard state={st} agency={agency} why={why} onDone={reload} />
 
-      {active && (
-        <RotationCard state={st} next={next} agency={agency} agencyName={agencyName} why={why} onDone={reload} />
+      {/* 2.7.0: hidden while the agency has never had a CA (state A); after
+          an emergency retirement (no active issuer, CAs listed) both stay,
+          since CA keys holds the step still left to do. */}
+      {cas.length > 0 && (
+        <CAsCard state={st} agency={agency} agencyName={agencyName} hasNext={!!next} nextCA={caOf(next?.caId)} why={why} onDone={reload} />
       )}
 
-      <CAsCard state={st} agency={agency} agencyName={agencyName} hasNext={!!next} nextCA={caOf(next?.caId)} why={why} onDone={reload} />
-
-      <PublishedFilesCard agency={agency} />
+      {cas.length > 0 && <PublishedFilesCard agency={agency} />}
     </div>
   );
 }
@@ -516,12 +518,18 @@ function MaxValidityCard({ state, agency, why, onDone }: { state: State; agency:
   }
 
   return (
-    <Card title="Maximum validity">
+    <Card
+      title="Maximum validity"
+      info={
+        <>
+          A run asks for its own length up to this, and a run longer than it renews its certificate. A shorter maximum narrows what
+          a leaked certificate gives; a revoke takes effect only where the revoked-keys file has reached the hosts.
+        </>
+      }
+    >
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <Para>
-          The longest a certificate lasts: {fmtValidity(current)} {noIssuer ? "for the agency's next issuer" : "now"}. A run asks for
-          its own length up to this, and a run longer than it renews its certificate. A shorter maximum narrows what a leaked
-          certificate gives; a revoke takes effect only where the revoked-keys file has reached the hosts.
+          The longest a certificate lasts: {fmtValidity(current)} {noIssuer ? "for the agency's next issuer" : "now"}.
         </Para>
         {noIssuer && (
           <Para tone="muted">
@@ -569,7 +577,18 @@ function MaxValidityCard({ state, agency, why, onDone }: { state: State; agency:
   );
 }
 
-function RotationCard({
+const ROTATION_INFO = (
+  <>
+    A rotation, and a change of issuer, are one procedure: a next CA beside the active one; its line put on each certificate
+    scope's hosts (Scopes → the scope → Prepare hosts → Publish the next CA) and tested there; then the switch. Until the switch,
+    runs are signed by the active CA. The switch makes the next CA active; the CA that was active is retired: its line stays on
+    the hosts, and a Cronomicon-managed key is kept sealed for 30 days so the switch can be rolled back (Return, under CA keys).
+    A CA retired before is wiped then.
+  </>
+);
+
+/** The Next slot's controls (2.7.0: what the Rotation card held): Switch and Drop, or a next CA to add. */
+function NextSlot({
   state,
   next,
   agency,
@@ -587,6 +606,7 @@ function RotationCard({
   const [confirm, setConfirm] = useState<"switch" | "drop" | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   async function act() {
     setBusy(true);
@@ -605,20 +625,9 @@ function RotationCard({
   }
 
   return (
-    <Card title="Rotation">
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <Para>
-          A rotation, and a change of issuer, are one procedure: a next CA beside the active one; its line put on each
-          certificate scope's hosts (Scopes → the scope → Prepare hosts → Publish the next CA) and tested there; then the
-          switch. Until the switch, runs are signed by the active CA.
-        </Para>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginLeft: 98 }}>
         {next ? (
           <>
-            <Para>
-              The switch makes the next CA active. The CA that was active is retired: its line stays on the hosts, and a
-              Cronomicon-managed key is kept sealed for 30 days so the switch can be rolled back (Return, below). A CA retired
-              before is wiped now.
-            </Para>
             <div style={{ display: "flex", gap: 8 }}>
               <Btn primary onClick={() => setConfirm("switch")} disabled={busy || !!why} title={why || undefined}>
                 Switch to the next CA
@@ -628,6 +637,12 @@ function RotationCard({
               </Btn>
             </div>
           </>
+        ) : !adding ? (
+          <div>
+            <Btn small onClick={() => setAdding(true)} disabled={!!why} title={why || undefined}>
+              Add a next CA…
+            </Btn>
+          </div>
         ) : (
           <>
             <Para tone="muted">
@@ -635,10 +650,14 @@ function RotationCard({
               in an emergency, the agency switches to it first and keeps its scopes reachable.
             </Para>
             <NewIssuer slot="next" state={state} agency={agency} agencyName={agencyName} why={why} onDone={onDone} />
+            <div>
+              <Btn small onClick={() => setAdding(false)}>
+                Cancel
+              </Btn>
+            </div>
           </>
         )}
         {err && <Para tone="danger">{err}</Para>}
-      </div>
       {confirm && (
         <ConfirmDialog
           title={confirm === "switch" ? "Switch to the next CA?" : "Drop the next CA?"}
@@ -654,7 +673,7 @@ function RotationCard({
           onCancel={() => setConfirm(null)}
         />
       )}
-    </Card>
+    </div>
   );
 }
 
@@ -699,12 +718,16 @@ function CAsCard({
   }
 
   return (
-    <Card title="CA keys">
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <Para>
+    <Card
+      title="CA keys"
+      info={
+        <>
           Every CA {agencyName}'s hosts may trust. A retired CA's line stays on the hosts until it is wiped (30 days, or the next
           switch), and setup runs then remove it.
-        </Para>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {cas.length === 0 ? (
           <Para tone="muted">None yet.</Para>
         ) : (
@@ -883,6 +906,9 @@ function EmergencyRetireDialog({
 }
 
 function PublishedFilesCard({ agency }: { agency: string }) {
+  // 2.7.0: folded by default and remembered. It loads nothing until a button
+  // is pressed, so a folded one hides no warning.
+  const [open, setOpen] = useSectionOpen("settings.sshCertFiles", false);
   const [shown, setShown] = useState<"trusted" | "revoked" | null>(null);
   const [text, setText] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
@@ -902,8 +928,8 @@ function PublishedFilesCard({ agency }: { agency: string }) {
   }
 
   return (
-    <Card title="Files for the hosts">
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    <Disclosure title="Files for the hosts" summary="The trusted CA file and the revoked keys file" open={open} onToggle={() => setOpen(!open)}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "8px 4px 4px" }}>
         <Para>
           The setup playbook writes both files for the scopes it prepares. For hosts set up by your own configuration management,
           or by hand, use them as they are.
@@ -947,6 +973,6 @@ function PublishedFilesCard({ agency }: { agency: string }) {
           </div>
         </Modal>
       )}
-    </Card>
+    </Disclosure>
   );
 }

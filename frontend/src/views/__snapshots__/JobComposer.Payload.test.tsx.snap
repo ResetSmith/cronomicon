@@ -1,0 +1,99 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`JobComposer — what a save sends does not move (2.7.0) > a fully populated job, opened and saved untouched 1`] = `
+[
+  {
+    "body": {
+      "allowCalendars": [],
+      "backoffSeconds": 30,
+      "becomePasswordSecret": "BECOME",
+      "concurrencyKey": "site",
+      "concurrencyPolicy": "Queue",
+      "continueOnError": true,
+      "description": "Everything set.",
+      "enabled": true,
+      "env": {
+        "EMPTY": "",
+        "REGION": "eu-west-1",
+      },
+      "envPassthrough": [
+        "SITE_LICENCE_KEY",
+        "VAULT_ADDR",
+      ],
+      "forbidCalendars": [
+        "holidays",
+      ],
+      "mustFinishBy": "06:00",
+      "name": "full-job",
+      "promptEnforcement": "block",
+      "prompts": [
+        {
+          "label": "Change ticket",
+          "name": "TICKET",
+          "required": true,
+        },
+        {
+          "default": "dry",
+          "name": "MODE",
+          "options": [
+            "dry",
+            "live",
+          ],
+        },
+      ],
+      "requestable": true,
+      "requires": [
+        "collection:community.general",
+      ],
+      "retries": 2,
+      "scheduleRefs": [
+        "nightly",
+      ],
+      "schedules": [
+        {
+          "cron": "30 1 * * *",
+          "endAt": null,
+          "env": {
+            "MODE": "own",
+          },
+          "interval": null,
+          "name": "own",
+          "onlyCalendars": [],
+          "skipCalendars": [
+            "holidays",
+          ],
+          "startAt": null,
+        },
+      ],
+      "scope": "Prod",
+      "scriptRef": "plays/site.yml",
+      "sshCredential": "login_key",
+      "sshUser": "deploy",
+      "tags": [
+        "a",
+        "b",
+      ],
+      "targetGroups": [
+        "web",
+      ],
+      "targetHost": "",
+      "timeoutSeconds": 600,
+      "vaultPasswords": [
+        {
+          "id": "",
+          "secret": "VP_MAIN",
+        },
+      ],
+      "warnAfterSeconds": 300,
+      "watch": [
+        {
+          "path": "/drop/*.csv",
+          "stableSeconds": 20,
+        },
+      ],
+    },
+    "method": "PUT",
+    "path": "/jobs/{jobId}",
+  },
+]
+`;

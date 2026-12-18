@@ -32,6 +32,7 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindOrphaned, checkOrphaned},
 		{KindScopeSeveralAgencies, checkScopeSeveralAgencies},
 		{KindTargetHostOutsideScope, checkTargetHostOutsideScope},
+		{KindTargetGroupOutsideScope, checkTargetGroupOutsideScope},
 		{KindRecordKeyOutsideOwner, checkRecordKeyOutsideOwner},
 		{KindVaultPathOutsidePrefix, checkVaultPathOutsidePrefix},
 		{KindLegacyPlacement, checkLegacyPlacement},
@@ -72,6 +73,7 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindRunnerStorageOnDisk, checkRunnerStorageOnDisk},
 		{KindRunnerLocalKeys, checkRunnerLocalKeys},
 		{KindRunnerVaultFileIgnored, checkRunnerVaultFileIgnored},
+		{KindLocalInventoryUnbound, checkLocalInventoryUnbound}, // 2.7.0 deferred item 8
 	} {
 		if err := c.run(ctx, database); err != nil {
 			errs = append(errs, c.name+": "+err.Error())
@@ -362,6 +364,60 @@ func checkTargetHostOutsideScope(ctx context.Context, database *sql.DB) error {
 	}
 	rows.Close()
 	return Reconcile(ctx, database, KindTargetHostOutsideScope, found)
+}
+
+// checkTargetGroupOutsideScope lists jobs that name a target group their
+// scope's inventory does not hold (2.7.0). Such a job is refused at Run and
+// its other runs fail where they start (execspec.ResolveRun): a run never
+// widens to the scope because its group went. A scope that lists no groups
+// has no membership to be outside of, as with a host. The notice goes to the
+// scope's agency, as the target host's does.
+func checkTargetGroupOutsideScope(ctx context.Context, database *sql.DB) error {
+	rows, err := database.QueryContext(ctx, `
+		SELECT COALESCE(NULLIF(j.uid, ''), j.source || ':' || j.name), j.name, j.source, j.scope,
+		       (SELECT group_concat(g.value, ', ')
+		          FROM json_each(CASE WHEN json_valid(j.target_groups) AND json_type(j.target_groups) = 'array' THEN j.target_groups ELSE '[]' END) g
+		         WHERE NOT EXISTS (SELECT 1 FROM scope_groups sg WHERE sg.scope_id = sc.id AND sg.name = g.value)) AS missing,
+		       COALESCE((SELECT CASE WHEN COUNT(*) = 1 THEN MIN(sa.agency_id) END
+		                   FROM scope_agencies sa WHERE sa.scope_id = sc.id), ?)
+		  FROM jobs j JOIN scopes sc ON sc.name = j.scope AND sc.owner_agency = COALESCE(`+agencyid.JobSQL("j")+`, '`+agencyid.Global+`')
+		 WHERE j.deleted_at IS NULL
+		   AND COALESCE(j.target_groups, '[]') NOT IN ('', '[]')
+		   AND EXISTS (SELECT 1 FROM scope_groups sg WHERE sg.scope_id = sc.id)
+		 ORDER BY j.name, j.source`, agencyid.Global)
+	if err != nil {
+		return err
+	}
+	var found []Finding
+	for rows.Next() {
+		var subject, name, source, scope, agency string
+		var missing sql.NullString
+		if err := rows.Scan(&subject, &name, &source, &scope, &missing, &agency); err != nil {
+			rows.Close()
+			return err
+		}
+		if missing.String == "" {
+			continue
+		}
+		where := "edit the job"
+		if source == "git" {
+			where = "change the job's file in Git"
+		}
+		found = append(found, Finding{
+			AgencyID: agency,
+			Subject:  subject,
+			Detail: fmt.Sprintf("The job %s targets the group %s, which is not a group of its scope %s's inventory. "+
+				"Its runs are refused or fail; they do not widen to the rest of the scope. "+
+				"Put the group back in the inventory, or %s to name groups the scope has.",
+				name, missing.String, scope, where),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	return Reconcile(ctx, database, KindTargetGroupOutsideScope, found)
 }
 
 // checkRecordKeyOutsideOwner lists hand-written host records whose SSH key is

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { resetSectionChoicesForTests } from "../../components/sectionChoices";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -114,6 +115,10 @@ const SSH_SECTION = /SSH logins & certificates/;
 const deleteButtons = (q: ReturnType<typeof within>) => q.queryAllByRole("button", { name: /^Delete( Scope)?$/ });
 
 beforeEach(() => {
+  // 2.7.0: the panel's sections are remembered in this browser; start each
+  // test with no choice made.
+  localStorage.clear();
+  resetSectionChoicesForTests();
   ACCESS = null;
   deletes.length = 0;
   puts.length = 0;

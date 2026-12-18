@@ -1,0 +1,285 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`WorkflowEditor's writes (pinned before the 2.7.0 regrouping) > form then graph editor: a reaction changed in the form is still written by the graph editor's save 1`] = `
+{
+  "allowCalendars": [
+    "weekdays",
+  ],
+  "description": "the nightly chain",
+  "enabled": true,
+  "forbidCalendars": [
+    "holidays",
+  ],
+  "layout": {
+    "step-1": {
+      "x": 10,
+      "y": 20,
+    },
+  },
+  "name": "nightly",
+  "scheduleRefs": [
+    "nightly-2am",
+  ],
+  "schedules": [
+    {
+      "cron": "0 4 * * 1",
+      "endAt": null,
+      "env": {
+        "MODE": "full",
+      },
+      "interval": null,
+      "name": "inline-1",
+      "onlyCalendars": [],
+      "skipCalendars": [
+        "holidays",
+      ],
+      "startAt": null,
+    },
+  ],
+  "steps": [
+    {
+      "backoffSeconds": 30,
+      "continueOnError": true,
+      "jobUid": "u-a",
+      "label": "first",
+      "name": "job-a",
+      "retries": 2,
+      "type": "job",
+    },
+    {
+      "inputs": {
+        "BUILD_ID": {
+          "fromOutput": "id",
+          "fromStep": "job-a",
+        },
+      },
+      "name": "job-b",
+      "type": "job",
+    },
+    {
+      "jobs": [
+        {
+          "name": "job-a",
+          "type": "job",
+        },
+        {
+          "jobUid": "u-b",
+          "name": "job-b",
+          "type": "job",
+        },
+      ],
+      "label": "fan",
+      "type": "parallel",
+    },
+    {
+      "condition": {
+        "field": "status",
+        "jobRef": "job-a",
+        "operator": "==",
+        "type": "output_match",
+        "value": "ok",
+      },
+      "fail": {
+        "steps": [
+          {
+            "name": "job-a",
+            "type": "job",
+          },
+        ],
+      },
+      "label": "gate",
+      "pass": {
+        "steps": [
+          {
+            "name": "job-b",
+            "type": "job",
+          },
+        ],
+      },
+      "type": "branch",
+    },
+  ],
+}
+`;
+
+exports[`WorkflowEditor's writes (pinned before the 2.7.0 regrouping) > form: a changed reaction is written after the save 1`] = `
+{
+  "reactions": [
+    {
+      "delaySeconds": 0,
+      "enabled": false,
+      "includeWorkflowChildren": false,
+      "minIntervalSeconds": 0,
+      "name": "after-build",
+      "onKind": "job",
+      "onName": "job-a",
+      "onOutcome": "success",
+      "onSource": "cronomicon",
+    },
+  ],
+}
+`;
+
+exports[`WorkflowEditor's writes (pinned before the 2.7.0 regrouping) > form: a create clears the name, description, steps and schedules, and keeps the rest 1`] = `
+{
+  "allowCalendars": [],
+  "description": "",
+  "enabled": false,
+  "forbidCalendars": [],
+  "name": "fresh",
+  "scheduleRefs": [
+    "hourly",
+  ],
+  "schedules": [],
+  "steps": [
+    {
+      "jobSource": "cronomicon",
+      "jobUid": "u-a",
+      "name": "job-a",
+      "type": "job",
+    },
+  ],
+}
+`;
+
+exports[`WorkflowEditor's writes (pinned before the 2.7.0 regrouping) > form: an untouched edit sends validate then the save, with no layout and no reactions write 1`] = `
+{
+  "allowCalendars": [
+    "weekdays",
+  ],
+  "description": "the nightly chain",
+  "enabled": true,
+  "forbidCalendars": [
+    "holidays",
+  ],
+  "name": "nightly",
+  "scheduleRefs": [
+    "nightly-2am",
+  ],
+  "schedules": [
+    {
+      "cron": "0 4 * * 1",
+      "endAt": null,
+      "env": {
+        "MODE": "full",
+      },
+      "interval": null,
+      "name": "inline-1",
+      "onlyCalendars": [],
+      "skipCalendars": [
+        "holidays",
+      ],
+      "startAt": null,
+    },
+  ],
+  "steps": [
+    {
+      "backoffSeconds": 30,
+      "continueOnError": true,
+      "jobUid": "u-a",
+      "label": "first",
+      "name": "job-a",
+      "retries": 2,
+      "type": "job",
+    },
+    {
+      "inputs": {
+        "BUILD_ID": {
+          "fromOutput": "id",
+          "fromStep": "job-a",
+        },
+      },
+      "name": "job-b",
+      "type": "job",
+    },
+    {
+      "jobs": [
+        {
+          "name": "job-a",
+          "type": "job",
+        },
+        {
+          "jobUid": "u-b",
+          "name": "job-b",
+          "type": "job",
+        },
+      ],
+      "label": "fan",
+      "type": "parallel",
+    },
+    {
+      "condition": {
+        "field": "status",
+        "jobRef": "job-a",
+        "operator": "==",
+        "type": "output_match",
+        "value": "ok",
+      },
+      "fail": {
+        "steps": [
+          {
+            "name": "job-a",
+            "type": "job",
+          },
+        ],
+      },
+      "label": "gate",
+      "pass": {
+        "steps": [
+          {
+            "name": "job-b",
+            "type": "job",
+          },
+        ],
+      },
+      "type": "branch",
+    },
+  ],
+}
+`;
+
+exports[`WorkflowEditor's writes (pinned before the 2.7.0 regrouping) > graph editor: a nested workflow's save sends layout, {} when none is stored 1`] = `
+{
+  "allowCalendars": [
+    "weekdays",
+  ],
+  "description": "the nightly chain",
+  "enabled": true,
+  "forbidCalendars": [
+    "holidays",
+  ],
+  "layout": {},
+  "name": "nested",
+  "scheduleRefs": [],
+  "schedules": [],
+  "steps": [
+    {
+      "condition": {
+        "jobRef": "job-a",
+        "type": "job_status",
+      },
+      "fail": {
+        "steps": [],
+      },
+      "pass": {
+        "steps": [
+          {
+            "jobs": [
+              {
+                "name": "job-a",
+                "type": "job",
+              },
+              {
+                "name": "job-b",
+                "type": "job",
+              },
+            ],
+            "type": "parallel",
+          },
+        ],
+      },
+      "type": "branch",
+    },
+  ],
+}
+`;

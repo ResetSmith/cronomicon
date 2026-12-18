@@ -451,7 +451,7 @@ export function WorkflowCanvasEditor({
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
             <div style={{ fontSize: c.fontXs, color: c.textSec, flex: 1, minWidth: 240 }}>
-              Drag a job's <strong>handle</strong> to a downstream job to wire an env input (A12).
+              Drag a job's <strong>handle</strong> to a downstream job to hand that job one of this step's outputs (a value from an earlier step).
               {onLayoutChange && <> Drag a node's <strong>body</strong> to arrange the graph — the layout saves with the workflow.</>}
             </div>
             {onLayoutChange && layout && Object.keys(layout).length > 0 && (

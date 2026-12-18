@@ -3,7 +3,7 @@
 // app keeps one visual language. Everything reads the mutable `c` tokens during
 // render (theme.ts), so components repaint on theme toggle via the Outlet
 // remount in Shell.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { c } from "../theme";
 import { useTheme } from "../theme-context";
 import { useRefreshAction } from "./RefreshScope";
@@ -15,6 +15,7 @@ import pythonIcon from "../assets/python.webp";
 import shellIconLight from "../assets/shell-tips-light.webp";
 import shellIconDark from "../assets/shell-tips-dark.webp";
 import { globalAgencyName } from "../globalName";
+import { useSectionOpen } from "./sectionChoices";
 
 // ── Status → color/tint ──────────────────────────────────────────────────────
 // Maps semantic run/job statuses onto the palette. `bg` uses the prototype's
@@ -140,16 +141,20 @@ export function matchesStatus(label: string, status?: string | null): boolean {
 export function Card({
   title,
   action,
+  info,
   noPad,
   style,
   children,
 }: {
   title?: ReactNode;
   action?: ReactNode;
+  /** Explanation behind an ⓘ beside the title, as `Section`'s (2.7.0). */
+  info?: ReactNode;
   noPad?: boolean;
   style?: CSSProperties;
   children: ReactNode;
 }) {
+  const [showInfo, setShowInfo] = useState(false);
   return (
     <div
       style={{
@@ -184,14 +189,18 @@ export function Card({
             borderBottom: noPad ? `1px solid ${c.border}` : undefined,
           }}
         >
-          {typeof title === "string" ? (
-            <div style={{ fontSize: c.fontHead, fontWeight: 600, color: c.text }}>{title}</div>
-          ) : (
-            title
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {typeof title === "string" ? (
+              <div style={{ fontSize: c.fontHead, fontWeight: 600, color: c.text }}>{title}</div>
+            ) : (
+              title
+            )}
+            {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+          </div>
           {action}
         </div>
       )}
+      {info != null && showInfo && <InfoBody margin={noPad ? "10px 16px" : "-4px 0 12px"}>{info}</InfoBody>}
       {children}
     </div>
   );
@@ -2454,12 +2463,30 @@ export function InfoBody({ children, margin = "0 0 10px" }: { children: ReactNod
   );
 }
 
+// 2.7.0 — the height a list in an expanded panel grows to before it scrolls:
+// about ten rows, the same as RecentRuns' cap, so every list in a panel stops
+// at the same point. A list shorter than it shows no scrollbar (overflow auto).
+// The section's heading carries the count, so a list cut off is never a
+// surprise. Lists fetched a page at a time (RecentRuns) page instead.
+export const LIST_MAX_H = 340;
+// A wrap of chips (used by, lint, detected variables) stops sooner: about five
+// rows of chips, then it scrolls. Its heading carries the count too.
+export const CHIPS_MAX_H = 136;
+
+export function CappedList({ children, maxHeight = LIST_MAX_H }: { children: ReactNode; maxHeight?: number | string }) {
+  return <div style={{ maxHeight, overflowY: "auto" }}>{children}</div>;
+}
+
 export function Section({
   title,
   info,
   actions,
   children,
   fill,
+  collapseId,
+  defaultOpen = true,
+  mark,
+  keepMounted,
 }: {
   title: ReactNode;
   info?: ReactNode;
@@ -2467,8 +2494,71 @@ export function Section({
   children: ReactNode;
   /** The last section of a flex column: it takes the column's remaining height and hands it to its content. */
   fill?: boolean;
+  /**
+   * 2.7.0 — makes the section foldable, its choice kept in this browser under
+   * this id (`<page>.<section>`; never renamed once shipped). Without it the
+   * section is exactly as before.
+   */
+  collapseId?: string;
+  /** Open until someone chooses (default true). */
+  defaultOpen?: boolean;
+  /** Shown beside a folded section's title: a warning it holds ("⚠ 1 warning"). */
+  mark?: ReactNode;
+  /** Keep the body mounted (hidden) while folded: for a section holding a draft. */
+  keepMounted?: boolean;
 }) {
   const [showInfo, setShowInfo] = useState(false);
+  const [open, setOpen] = useSectionOpen(collapseId, defaultOpen);
+  const bodyId = useId();
+  if (collapseId) {
+    const titleStyle: CSSProperties = { fontSize: c.fontSm, fontWeight: 600, color: c.text };
+    return (
+      <div style={fill && open ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            paddingBottom: 6,
+            borderBottom: `1px solid ${c.border}`,
+            marginBottom: open ? 10 : 0,
+          }}
+        >
+          {/* The chevron sits beside the button, not in it, so the title is
+              the button's own text and the heading keeps the depth an open
+              Section has (title → heading row → section). */}
+          <span onClick={() => setOpen(!open)} style={{ cursor: "pointer", marginRight: -2 }}>
+            <ExpandChevron open={open} style={{ width: 10, display: "inline-block" }} />
+          </span>
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls={open || keepMounted ? bodyId : undefined}
+            style={{ ...titleStyle, padding: 0, border: "none", background: "transparent", fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}
+          >
+            {title}
+          </button>
+          {!open && mark != null && <span style={{ fontSize: c.fontXs, color: c.warning }}>{mark}</span>}
+          {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+          {open && actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}
+        </div>
+        {open && info != null && showInfo && <InfoBody>{info}</InfoBody>}
+        {/* A folded body is not rendered (it loads nothing), unless it holds a
+            draft: then it stays mounted in a wrapper that is display:none (the
+            hidden attribute alone loses to an inline display). */}
+        {open ? (
+          <div id={bodyId} style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
+            {children}
+          </div>
+        ) : keepMounted ? (
+          <div id={bodyId} style={{ display: "none" }}>
+            {children}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }}>

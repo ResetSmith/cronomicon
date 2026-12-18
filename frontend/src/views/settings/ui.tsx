@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { c } from "../../theme";
 import { useGet } from "../../hooks";
-import { Btn as KitBtn, InlineLoading } from "../../components/ui";
+import { Btn as KitBtn, InfoBody, InfoToggle, InlineLoading } from "../../components/ui";
 import { errMsg as toErrMsg } from "../../api/client";
 import { fmtInAppZone } from "../../utils/datetime";
 
@@ -134,7 +134,10 @@ export function StatusBadge(props: { status?: string | null }) {
 }
 
 // ── Settings row (label left, control right) ──
-export function SettingRow(props: { label: string; hint?: string; last?: boolean; children: React.ReactNode }) {
+// `more` (2.7.0) is the rest of a hint, behind the row's ⓘ: the hint stays one
+// short line and the explanation opens on request.
+export function SettingRow(props: { label: string; hint?: string; more?: React.ReactNode; last?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
     <div
       style={{
@@ -146,9 +149,13 @@ export function SettingRow(props: { label: string; hint?: string; last?: boolean
         borderBottom: props.last ? "none" : `1px solid ${c.border}`,
       }}
     >
-      <div>
-        <span style={{ color: c.textSec, fontSize: c.fontSm }}>{props.label}</span>
+      <div style={{ minWidth: 0 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span style={{ color: c.textSec, fontSize: c.fontSm }}>{props.label}</span>
+          {props.more && <InfoToggle open={open} onToggle={() => setOpen((o) => !o)} />}
+        </span>
         {props.hint && <div style={{ fontSize: c.fontXs, color: c.textSec, opacity: 0.7, marginTop: 2 }}>{props.hint}</div>}
+        {props.more && open && <InfoBody margin="4px 0 0">{props.more}</InfoBody>}
       </div>
       {props.children}
     </div>

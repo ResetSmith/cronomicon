@@ -13,6 +13,329 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.7.0] - Unreleased
+
+A minor release (it began as 2.6.3): a job can target inventory groups; a
+run's log names the secret behind each mask, and the runs API masks a
+secret's value typed for a run; the job composer, the Run dialog, the
+expanded panels and History say the same things in the same words; History
+lists the values a run was given; and the sections of an expanded row fold.
+One migration; the runner protocol is unchanged, so agents need no upgrade.
+Three changes in behaviour are in *Upgrading* below: secret names in logs,
+masked typed values on the runs API, and the refusal of a targeted shell run
+on a runner that uses its own inventory.
+
+### Upgrading
+
+From 2.6.2 this is a change of image with one migration,
+`2000_target_groups` (schema **v2000**), which applies at the first start and
+changes no existing job or run; no `preflight` section, protocol **15**. Its
+down is lossy: back on 2.6.2 a job that named groups runs on its whole scope,
+so give such a job a target host, or pause it, first. **A run's log now shows
+the name of
+each secret it masks.** That includes the administration agency's secrets:
+a person who can read an agency's run can see the name, never the value, of
+an administration-agency secret whose value appears in that run's output.
+Anything that searches a run's log for the exact text `[REDACTED]` should
+search for `[REDACTED` instead; the same holds for a run's `overrides.env`
+and `overrides.ansibleExtraVars` on the runs API, which are now masked.
+The manuals' and the operator course's screenshots of the changed screens
+are retaken on 2.7.0 (the composer, the Run dialog, Jobs and a job's panel,
+the Workflow Editor, the Schedule Builder, Runners, Activity and History).
+
+### Added
+
+- **A job targets inventory groups.** A job could name one host of its scope
+  or none (the whole scope); groups could only be picked in the Run dialog,
+  one run at a time. A job now names groups itself: **Target groups** in the
+  composer (the scope's groups, each with its host count), `targetGroups` on
+  the compose request, `spec.target_groups` in a Git job.
+  - *Every run is limited to them*, however it starts: Run, a schedule, a
+    token, a reaction, a file arrival, a deferred run, a workflow step. The
+    one run writer copies the names from the job's row to the run
+    (`runs.target_groups`), so no producer can leave them out.
+  - *What a run gets.* Ansible is given the names as `--limit`; a shell run
+    goes to the groups' member hosts. Membership is read when the run starts,
+    so a host added to a group later is included.
+    A runner that uses its own inventory cannot narrow a shell run (it reads
+    no `--limit`, target host or host subset for one), so it refuses a shell
+    run that names groups, hosts or a target host (409
+    `target_local_inventory`) rather than run it on every host of the scope.
+    Before 2.7.0 a pinned host or a host subset was ignored there and the run
+    went to the whole scope; such a job now fails until it runs on a runner
+    that uses Cronomicon's inventory or its target is removed. An Ansible run
+    there still gets the names as `--limit`.
+  - *One host or groups.* A job names a target host or groups, never both
+    (422 `validation_failed`; `cronomicon validate` refuses the file). At most
+    32, each a plain group name.
+  - *For one run.* Hosts, groups or a raw `--limit` picked in the Run dialog
+    replace the job's groups for that run, and the dialog says so.
+  - *A run never widens.* If the inventory no longer holds a group the job
+    names, Run and a token are refused (422 `group_membership`), every other
+    run fails for that group with the reason in its log, and the notice
+    **A job's target group is not in its scope's inventory**
+    (`target_group_outside_scope`) lists the job. A name that cannot be a
+    `--limit` reaching a run some other way is refused there (409
+    `invalid_target_group`), and a stored value that cannot be read counts as
+    a group that does not exist, never as "no groups". A scope that lists no
+    groups (its hosts are in a runner's own inventory) has no membership to
+    check: an Ansible run's names go to that inventory as its limit.
+  - *Screens.* The Jobs list's **Host** column is **Target** and shows the
+    groups; the job's panel has **Target groups**; History shows a run's
+    under *Target groups (the job's own)*, apart from the overrides of the
+    run.
+  - *API.* `targetGroups` on a job (list rows and the detail, `[]` for none),
+    on the compose request, and on a run that was limited by them. Migration
+    `2000_target_groups`.
+- **A notice for scopes that name no runner beside an agent on its own
+  inventory** (`local_inventory_unbound_scopes`, one per agency). Such an
+  agent takes any of the agency's scopes that name no runner, including one
+  its inventory file does not list, and fails the run; an ordinary runner may
+  take a scope only that agent can reach. The notice names the scopes and the
+  agents and says to bind them; it changes nothing and clears when every
+  scope names its runners.
+- **History lists the values a run was given.** Every run keeps the plain
+  values it was handed, merged (its job's fixed values, then its schedule's,
+  or its workflow's and an earlier step's, a reaction's or a file arrival's,
+  then the run's own), but nothing showed them. `GET /runs/{traceId}` now
+  returns them as `env` (on the detail only, never on the list, none for a
+  setup run), masked at display as the run's outputs are, so a value that is
+  a stored secret's shows as `[REDACTED:NAME]`. History lists them under
+  *Values it was given*, each tagged **for this run**, **set by Cronomicon**
+  (a `CRONOMICON_` name a reaction or a file arrival adds) or **from the job
+  or its schedule** (**from the job** on a run with no schedule, *from the
+  job, the workflow or an earlier step* on a workflow step's run): the run
+  keeps the merged value only, so that tag does not say which of the two. Runs from before the upgrade show theirs too.
+- **Sections fold.** Every section of an expanded row on Jobs, Workflows,
+  Runners, Scripts, Schedules and History's run detail folds from its title,
+  and the choice is kept in this browser per page and section (fold
+  *Analytics* on one job and every job shows it folded). Everything starts
+  open. A folded section keeps its count in its title and shows a mark for a
+  warning it holds (references that will not resolve, serious lint findings,
+  required inputs a run went without, a run still going, a runner's keys
+  written to disk or open to any of its agency's runners, a certificate grant
+  for a scope that is gone), and most folded sections load nothing (a job's
+  and a script's *What the script receives* and three of a runner's sections
+  stay loaded, since they hold a draft or work out their mark). Scopes' three sections are remembered the same way
+  and still start closed. History's acknowledgement and notes card does not
+  fold, and neither does a runner's Trusted host keys (a key review is worked
+  through while it is open). The job composer's five parts fold too, each saying in one line what
+  it holds; a new job always opens with every part open, and a failed save
+  opens them all.
+- **A schedule's values in the composer and the job's panel.** A schedule can
+  hand values to the runs it starts; *What the script receives* now lists
+  them as read-only rows tagged *From a schedule*, and a fixed value a
+  schedule replaces says so on both rows. The Run dialog says a run started
+  by hand is not given them.
+
+### Changed
+
+- **A masked value is named.** Where a run's log said `[REDACTED]` for a
+  stored secret or SSH key, it says which one: `[REDACTED:DB_PASSWORD]`, or
+  `[REDACTED:key deploy]` for a key. This is for finding a fault: which
+  variable a script printed, a password written into a script that is also a
+  stored secret, the wrong secret reaching a command.
+  - *Which values.* Every stored secret and key in the run's dictionary: the
+    run's own agency's and the administration agency's, whether or not the
+    run was given them, and whatever their scope. A secret read from an
+    external store is named when the run was given it. Another agency's
+    secrets are not in a run's dictionary (2.5.1), so they are neither masked
+    nor named.
+  - *One value under several names* shows each, three at most and then
+    `+N more`, with the owner agency beside a name where the owners differ:
+    `[REDACTED:API_TOKEN (Administration), API_TOKEN (Finance)]`.
+  - *What stays `[REDACTED]`.* A value with no name: a sealed setting (a
+    repository's token, the mail relay's password), a multi-line variable,
+    and a line that more than one stored key has (the `BEGIN` line of every
+    key would otherwise print every label).
+  - *Where.* A run's log on an agent and on the local runner, and the
+    outputs and step context a run's detail shows. Logs written before the
+    upgrade are not rewritten. The audit stream keeps the plain form: it has
+    no run whose readers a name could be judged against.
+  - A name inside a mask has no brackets or control characters and is cut at
+    80 characters.
+- **The job composer is in six parts, and everything a script receives is
+  one list.** The form was a single column of about twenty fields under
+  identical labels, and asked for credentials in five places and variables in
+  four. It is now *What runs*, *Where it runs*, *How it logs in*, *What the
+  script receives*, *When it runs* and *Limits, retries and tags*, each with a
+  heading and a line saying what it is for.
+  - *What the script receives* replaces five fields (SSH keys, Secrets &
+    variables, Environment, Run inputs, and Runner environment passthrough
+    from Advanced) with one list and one **+ Add…** control that asks for the
+    kind: stored secret, stored variable, SSH key file, fixed value, value
+    asked at run time, from the runner's environment. Each row shows the name
+    the script reads and its kind; a run input's label, default, options and
+    *required* are behind **Details**; what the script itself declares is
+    listed, marked *from the script*.
+  - *How it logs in* holds what the script is never handed: Connect as, the
+    login key, the become password and the Ansible Vault password. The login
+    key's field is **Log in with key** (it was *SSH key*, beside a field
+    called *SSH keys* that meant something else). A Terraform job has no such
+    part.
+  - A kind that needs the Manage Env Vars permission, or that the job's run
+    type cannot take, is offered disabled with the reason. A fixed value
+    named twice says which is kept; a fixed value that shares a run input's
+    name says it answers the input.
+  - *Run when a file arrives* and *Externally triggerable* moved from
+    Advanced to *When it runs*. *Advanced* is *Limits, retries and tags*.
+  - Nothing that is saved changed: every kind is stored where it was, and a
+    job opened and saved untouched sends what it did (held by a test written
+    against the old form).
+- **The Run dialog matches the composer.** Its sections are named as the
+  composer's parts: *What the script receives*, *Where it runs*, *How it logs
+  in*, *When it runs* (they were Inputs, Targets, Method and Timing);
+  *Advanced* stays, and the *This run* rail's groups follow.
+  - *Runs on* moved from Method to *Where it runs*, whose collapsed line now
+    ends with who takes the run. *How it logs in* holds Connect as and **Log
+    in with key** (the key select's name in the composer) and says the
+    identity in force; a Terraform run has no such section.
+  - *What the script receives* is one list with one **+ Add for this run…**
+    control, where it was the answers, a nested *Add an override* editor and
+    a references panel with its own add form. It lists the inputs to answer,
+    the job's and the script's stored references with their kind and check,
+    the job's **fixed values** (read-only; the dialog did not show them), and
+    what is added for this run, each value saying what it outranks. The
+    stored kinds are offered disabled with the reason without Manage Env Vars.
+  - On the job's panel the key-file field is *SSH key files* (it said *SSH
+    key*).
+  - Nothing a run sends changed, and the audit record keeps its keys
+    (`reviewedSections`: `variables`, `targets`, `method`, `when-to-run`): a
+    test written against the old dialog holds a run's request as it was.
+    The rail, the confirmation window and History still say *override*.
+- **One vocabulary on every screen that shows a job or a run.** The words
+  the composer and the Run dialog now share reach the other screens:
+  - *A job's panel* (Jobs page) is in the composer's four parts, read-only:
+    *Where it runs* (**Runs on**, was Run on; target groups), *How it logs
+    in* (Connect as, Log in with key, the become and Ansible Vault passwords;
+    the panel did not show the login before), *What the script receives* (the
+    inputs asked at run time, the job's and its script's stored references
+    with kind tags, and, new here, its **fixed values** and the names it takes
+    from the runner's environment) and *When it runs*. It replaces *Secrets &
+    variables* and *Run inputs*. Key files are edited in the composer; a job
+    from Git keeps its *SSH key files* editor here, its only in-app home.
+    The panel's layout changes too: **Recent runs** moves below both columns
+    at full width and gains a **Runner** column; the script or command moves
+    to the right column under Analytics; and every list in the panel (what
+    the script receives, schedules, both reaction lists) grows to about ten
+    rows and then scrolls (`CappedList`, `LIST_MAX_H`), with its count in
+    the heading. Target groups take the whole row and stop at five lines.
+    The same change elsewhere: a workflow's panel puts its steps in the
+    right column and **Recent runs** below both at full width with History's
+    columns (`WorkflowRunsTable` `wide`), capped at about ten rows until a
+    run is opened; *Used by* on Scripts and Schedules, a script's *Lint* and
+    its detected variables stop at about five rows of chips (`CHIPS_MAX_H`);
+    and a runner's *Recent jobs* in a narrow column drops *By* rather than
+    let the *Job* column vanish (`showsBy`).
+  - *History's run detail* files what a run recorded under *What the script
+    received*, *Where it ran*, *How it logged in* and *Advanced*, where it
+    was one *Ad-hoc overrides (this run)* block and an *Injected references*
+    panel. Check mode still leads; empty headings are not drawn.
+  - *The Run dialog's confirmation window* heads its inputs *Asked at run
+    time* and names changes *Values for this run* (with each value, still an
+    override), *Added for this run*, *Logs in as* and *When it runs*. The
+    *This run* rail lists the job's declared references and fixed values too.
+  - *The Scripts page*: *References* is *What this script receives*, with
+    the kind tags and kind names the lists use.
+  - *Notices*: "A job's target host is not one of its scope's hosts" (the
+    code is unchanged).
+- **A runner's expanded row is shorter and its columns end level.** *SSH
+  keys* and *SSH certificates* were the last two sections of the left
+  column, which ran a screen longer than the right one, so *Recent jobs*
+  (which fills its column) was mostly an empty box. They now sit side by
+  side in a row of their own below the two columns, above *Trusted host
+  keys*. *SSH keys* is a labelled list (Storage, Assigned, Unrestricted, Kept
+  on this runner) where it was five run-in paragraphs, every sentence kept;
+  the two explanations in *SSH certificates* are behind an ⓘ beside their
+  headings, with one line of guidance under the addresses box. What a save
+  will do, and every warning, still shows without a click.
+- **Masking is one pass over the line** (`redactdict.Dictionary.Redact`): every
+  match is found in the original text, then the line is written once. A
+  value that is part of another secret's name is no longer masked inside the
+  mask, and two values that partly overlap are masked as one stretch, where
+  the second one's tail used to stay in clear.
+- **A run's log is taller where it has the room**: 600 px where it opens at
+  full width (History, a job's and a workflow's Recent runs), 400 px in a
+  runner's Recent jobs. **Taller**, beside the copy button, takes it to nearly
+  the window's height and is remembered in this browser.
+- **Labels that pointed at old names**: the composer's warnings and buttons
+  say *Asked at run time* (they said *Run inputs*), the Schedule Builder's
+  *Env* is *Values handed to each run*, a schedule's panel says *Values handed
+  to its runs*, and the workflow editor's *Inputs (A12)* is *Values from
+  earlier steps*.
+- **Settings → Audit & Compliance: the fourteen retention windows are in
+  three groups** (*Runs and logs*, *Audit*, *Definitions and runners*), each
+  with a one-line hint and the rest behind its ⓘ. Recycle Bin's warning and
+  Audit Stream Files' "keep this the longest" stay on the line; Schedule
+  Pushes, which nothing writes since 2.6.0, is last. What a save sends is
+  unchanged.
+- **Runners: Register New Runner is the fold *Registration tokens*.** It is
+  open while the agency has no agent, closed once it has one, and the choice
+  is remembered in this browser; a minted token keeps it open, and its
+  summary counts the tokens and the unused ones. The explanation is behind
+  its ⓘ.
+- **Activity: Comfortable or Compact.** A switch at the end of the filters;
+  Compact puts each entry on one line (its summary cut short, the whole of
+  it on hover), about twice as many on a screen. Remembered in this browser;
+  Comfortable is the default and the cards as they were.
+- **Settings → SSH certificates, fewer cards.** Rotation is part of
+  Issuers (the Next row: Add a next CA…, or Switch and Drop), each card's
+  explanation is behind its ⓘ, CA keys and Files for the hosts appear once
+  the agency has had a CA, and the files are a fold kept closed until
+  opened. Every request is the same.
+- **The job composer has a summary beside the form** on a page wide enough
+  for both: what runs, where (with where its runs go), how it logs in, what
+  the script receives, when it runs, and what needs a look, kept in view
+  while scrolling. It replaces the Effective binding line there; a narrower
+  page is as before. The Run dialog's rail and this one share one renderer.
+- **The Workflow Editor in the composer's parts.** Both modes have What
+  runs and When it runs (schedules, calendars, reactions), drawn once for
+  both; the Simple editor adds Steps, with the read-only graph as its one
+  preview (the step chain preview is gone). Parts fold and say what they
+  hold and what needs a look; the graph editor's start folded on an edit. The
+  graph editor now has the reactions editor, and a failed reactions write is
+  said beside the save in both modes (the graph editor said nothing). Every
+  request is the same, pinned before the change.
+- **Schedules → Reactions with none yet** says what a reaction is in one
+  example, where to add one (the editor of the definition that should run,
+  under *When it runs*, or `spec.reactions`), why *stopped* is an outcome of
+  its own, and links the user manual's section. It was three paragraphs.
+
+### Fixed
+
+- **A secret's value typed for one run came back in the API.** What a person
+  or a token's caller typed for a run (a value for this run, an Ansible extra
+  var) was returned as written in the run's `overrides`, on `GET /runs` and
+  `GET /runs/{traceId}`, to anyone who can read the run; the log already
+  masked it. Those values are now masked as the run's outputs are, so a
+  stored secret's value typed by hand reads `[REDACTED:<name>]`, and every
+  value reads `[REDACTED]` when the masking cannot be built. The names are
+  kept and the stored record is unchanged, so dispatch and a re-run are not
+  affected. A run's detail also masks the secrets it was handed from an
+  external store. The runs list reads no store, so a run there that binds a
+  secret held outside Cronomicon (Vault, OpenBao, AWS) has every typed value
+  read `[REDACTED]`, plain ones included; open the run for the values. The
+  job's become and Ansible Vault passwords count as such secrets on the list.
+  A run's detail does not read them from the store: a value typed by hand
+  that equals one is masked there only when the password is held in
+  Cronomicon (its log masks it either way).
+- **History said a run does not record its job's fixed values.** It does
+  (see *History lists the values a run was given*); the sentence is gone.
+- **The Run dialog states a job's own target.** A job that names a target
+  runs against it whenever the run picks no hosts or groups, and for Ansible
+  it is passed as `--limit`. The dialog read only its own pickers, so its
+  Targets line, the text under Hosts, the recap and the confirmation said
+  "all N hosts" and "the whole inventory" about such a run. They now name
+  the target, say that a subset or a raw `--limit` replaces it for this run,
+  and say the run is refused when the scope lists hosts and none has that
+  name.
+- **A blank value for this run replaced an answer.** In the Run dialog, a
+  *value for this run* named as an input the job asks for and left blank
+  was ignored when the dialog judged the input answered, but sent as an
+  empty value, which replaced the answer at run time. It is no longer sent
+  (the answer is used, and the row says so); a blank row of any other name
+  is still sent, since an empty value can be meant there.
+
 ## [2.6.2] - 2026-12-16
 
 The screens, tidied. SSH Targets finds a host among many; an expanded row

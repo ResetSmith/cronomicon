@@ -318,11 +318,12 @@ export function ScheduleBuilder() {
         <CalendarPicker value={calendarBinding} onChange={setCalendarBinding} spec={spec} agency={editAgency ?? (ownerPick.selected || undefined)} />
       </Field>
 
-      <Field label="Env (optional)">
+      <Field label="Values handed to each run (optional)">
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 8 }}>
-          Plaintext values injected when this schedule fires — not redacted. Real secrets belong to the scope/secrets system.
+          Every run this schedule starts is given these. They replace the job&rsquo;s fixed value of the same name.
+          Plaintext, and not masked in logs: a secret belongs in Env Vars.
         </div>
-        <EnvRowsEditor rows={env} onChange={setEnv} addLabel="+ Add env var" />
+        <EnvRowsEditor rows={env} onChange={setEnv} addLabel="+ Add a value" />
       </Field>
 
       <Field label="Description (optional)">

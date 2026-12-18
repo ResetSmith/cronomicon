@@ -8,13 +8,14 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../compone
 import { RefreshScope } from "../components/RefreshScope";
 import { repoLabel, useRepoConnections } from "../components/RepoPicker";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, type RepairBody } from "../components/RepairDialog";
-import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, EmptyCell, Field, HoverTr, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
+import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { useSectionOpen } from "../components/sectionChoices";
 import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
 import { HostKeysDialog, PendingKeysBanner, TrustedHostKeys, type KeyRunner } from "./runners/HostKeys";
 import { LOCAL_KEYS_LIMIT, RunnerKeysSection } from "./runners/RunnerKeys";
-import { RunnerCertGrantsSection } from "./runners/CertGrants";
+import { RunnerCertGrantsSection, runnerShowsCertGrants } from "./runners/CertGrants";
 import { ConnectionTestDialog } from "./envvars/KeyRunners";
 import type { components } from "../api/schema";
 import { c } from "../theme";
@@ -1028,7 +1029,7 @@ function RunnerDetail({
           </div>
 
           {/* Registration provenance */}
-          <Section title="Registration">
+          <Section title="Registration" collapseId="runners.registration">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <Field label="Registered at" value={runner.registeredAt ? fmtDate(runner.registeredAt) : "—"} mono />
               <Field label="Protocol version" value={runner.protocolVersion != null ? `v${runner.protocolVersion}` : "—"} mono />
@@ -1057,7 +1058,7 @@ function RunnerDetail({
               Not for the local runner: there is no agent to push overrides to;
               its one setting, how many runs at once, is on its card. */}
           {local && (
-            <Section title="Settings">
+            <Section title="Settings" collapseId="runners.settings">
               <span style={{ color: c.textSec, fontSize: c.fontSm }}>
                 <LocalRunnerState />A global administrator chooses its agency, turns it on or off, and sets how many runs it
                 takes at once, under <LocalRunnerSettingsLink>Settings → Local runner</LocalRunnerSettingsLink>. It serves its
@@ -1066,6 +1067,9 @@ function RunnerDetail({
             </Section>
           )}
           {!local && <Section
+            collapseId="runners.settings"
+            // Kept mounted: the form holds a draft until it is saved.
+            keepMounted
             title={
               <>
                 Managed settings
@@ -1101,7 +1105,7 @@ function RunnerDetail({
           </Section>}
 
           {/* Full capabilities (incl. collection: tokens hidden in the compact row) */}
-          <Section title={`Capabilities (${caps.length})`}>
+          <Section title={`Capabilities (${caps.length})`} collapseId="runners.capabilities">
             {caps.length === 0 ? (
               <span style={{ color: c.textMuted }}>None declared</span>
             ) : (
@@ -1123,6 +1127,9 @@ function RunnerDetail({
           {/* Owner and serves (v2.3.0) — replaces the "Groups" editor, which
               placed a runner in any number of agencies. */}
           <Section
+            collapseId="runners.agency"
+            // The placement offer lives here: folded, the title still says so.
+            mark={canConfig && runner.placementSuggestion ? "⚠ bindings to restore" : undefined}
             title="Agency"
             info={
               <>
@@ -1143,6 +1150,10 @@ function RunnerDetail({
               runner's row owes the operator is the consequence — what stops if
               it goes away — and the one-step way to hand that over. */}
           <Section
+            collapseId="runners.scopes"
+            // Kept mounted: Replace's dialog and the hand-over notice live here.
+            keepMounted
+            mark={successor ? `⚠ host keys to copy to ${successor.name}` : undefined}
             title={`Scopes served${servedScopes.length ? ` (${servedScopes.length})` : ""}`}
             info={
               <>
@@ -1157,6 +1168,7 @@ function RunnerDetail({
 
           {/* Tags — operator-authored, editable inline like other catalog items */}
           <Section
+            collapseId="runners.tags"
             title={`Tags${(runner.tags ?? []).length ? ` (${(runner.tags ?? []).length})` : ""}`}
             info="Tags are operator-authored and stored in Cronomicon only — free-form labels for grouping and filtering runners. Nothing is dispatched on a tag."
           >
@@ -1168,6 +1180,8 @@ function RunnerDetail({
               its manifest. Education lives behind the ⓘ; the consequence warning
               stays inline, but only while the flag is actually on. */}
           <Section
+            collapseId="runners.injection"
+            mark={!local && !!runner.allowSecretInjection ? "⚠ receives resolved secret values" : undefined}
             title="Secret injection"
             info={
               <>
@@ -1192,19 +1206,12 @@ function RunnerDetail({
             )}
           </Section>
 
-          {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
-          <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
-
-          {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
-          {runner.id != null && (
-            <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
-          )}
         </div>
 
         {/* Activity column — what has this runner been doing. */}
         <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           {inflight.length > 0 && (
-            <Section title={`Currently running (${inflight.length})`}>
+            <Section title={`Currently running (${inflight.length})`} collapseId="runners.running">
               {/* R7 — hairline rows, the same frameless treatment as every other
                   list inside the detail (was: per-row tinted cards). */}
               <div style={{ display: "flex", flexDirection: "column" }}>
@@ -1224,7 +1231,7 @@ function RunnerDetail({
           )}
 
           {recent.length > 0 && (
-            <Section title="Reliability">
+            <Section title="Reliability" collapseId="runners.reliability">
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "14px 24px", marginBottom: 12 }}>
                 <Field label="Recent job runs" value={String(recent.length)} mono />
                 <Field label="Success rate" value={successRate == null ? "—" : `${successRate}% (${successes}/${terminal.length})`} mono />
@@ -1236,7 +1243,7 @@ function RunnerDetail({
 
           {/* 25 a page, fixed: the box is as tall as the column allows, and a
               page's rows scroll inside it when they do not fit. */}
-          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill>
+          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill collapseId="runners.runs">
             <RecentRuns
               runs={runs}
               loading={runsQ.loading}
@@ -1254,6 +1261,26 @@ function RunnerDetail({
         </div>
       </div>
 
+      {/* 2.7.0 — keys and certificates, side by side below the two columns.
+          They were the last two sections of the configuration column, which
+          ran a screen longer than the activity column: Recent jobs, which
+          fills what is left of its column, was mostly an empty box. Here the
+          two columns above end about level with a page of 25 runs, and
+          nothing is behind a click (each carries a warning that must show).
+          Keys takes the row when there is no certificates section. */}
+      <div style={{ display: "flex", gap: "22px 36px", flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+          {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
+          <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
+        </div>
+        {runner.id != null && runnerShowsCertGrants({ kind: runner.kind, ownerAgencyId: runner.ownerAgency?.id, canConfig }) && (
+          <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+            {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
+            <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
+          </div>
+        )}
+      </div>
+
       {/* SB — what this runner trusts. Two lists that are deliberately not
           one: what was approved here, and what the runner's own file holds.
           Read behind ConfigureApp because the server gates it so — the
@@ -1261,6 +1288,7 @@ function RunnerDetail({
           two columns, at full width: these are tables of fingerprints, and a
           fingerprint that wraps is one nobody compares. */}
       {canConfig && runner.id != null && (
+        // Does not fold: a key review is worked through while it is open.
         <Section
           title="Trusted host keys"
           info={
@@ -1721,6 +1749,19 @@ export function Runners() {
   // The plaintext token is returned by the mint POST only once; the list never
   // carries it. Hold the freshly minted token locally so it stays copyable.
   const [minted, setMinted] = useState<MintedToken | null>(null);
+  // 2.7.0: the registration fold. Open by default while no agent is
+  // registered (the local runner does not count), closed after; a person's
+  // choice is remembered; a minted token holds it open.
+  const hasAgent = rows<Runner>(list.data).some((r) => !isLocal(r));
+  const [regChosen, setRegOpen] = useSectionOpen("runners.registrationTokens", !list.loading && !hasAgent);
+  const regOpen = regChosen || !!minted;
+  const [regInfo, setRegInfo] = useState(false);
+  const pendingTokens = regTokens.filter((t) => t.status === "pending").length;
+  const regSummary = tokList.loading
+    ? ""
+    : regTokens.length === 0
+      ? "No tokens yet"
+      : `${regTokens.length} token${regTokens.length === 1 ? "" : "s"}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
 
   const [drainTarget, setDrainTarget] = useState<Runner | null>(null);
   const [resyncTarget, setResyncTarget] = useState<Runner | null>(null);
@@ -2193,18 +2234,34 @@ export function Runners() {
         </>
       )}
 
-      {/* Register new runner (single-use tokens, Phase 7) */}
+      {/* Register new runner (single-use tokens, Phase 7). 2.7.0: a fold,
+          open while the agency has no agent (registering one is the first
+          thing to do there) and closed after, remembered in this browser
+          (runners.registrationTokens); always open once a token is minted, so
+          its commands stay in view. The explanation is behind its ⓘ. */}
+      <Disclosure
+        title="Registration tokens"
+        summary={regSummary}
+        open={regOpen}
+        onToggle={() => setRegOpen(!regOpen)}
+      >
       <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
-        <div style={cardTitle()}>Register New Runner</div>
         <div style={{ padding: 14 }}>
-          <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 14 }}>
-            For most installs, use <strong>+ Add Runner</strong> above — mint and copy a one-line command in one
-            step. This panel is the token audit trail and the manual command builder. Mint a{" "}
-            <strong>single-use</strong> registration token per install (24-hour expiry, shown once). Each token dies
-            on its first successful registration and records which runner consumed it. Revoking an unused token does
-            not affect registered runners — they hold long-lived API keys; to revoke a runner,{" "}
-            <strong>Deregister</strong> it above.
+          <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 14, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span>
+              Mint a <strong>single-use</strong> token per install, or use <strong>+ Add Runner</strong> above to mint
+              and copy a one-line command in one step.
+            </span>
+            <InfoToggle open={regInfo} onToggle={() => setRegInfo((v) => !v)} />
           </div>
+          {regInfo && (
+            <InfoBody margin="-8px 0 14px">
+              This is the token audit trail and the manual command builder. A token expires after 24 hours and is shown
+              once. Each token dies on its first successful registration and records which runner consumed it.
+              Revoking an unused token does not affect registered runners: they hold long-lived API keys; to revoke a
+              runner, <strong>Deregister</strong> it above.
+            </InfoBody>
+          )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {/* Mint row */}
@@ -2502,6 +2559,7 @@ export function Runners() {
           </div>
         </div>
       </div>
+      </Disclosure>
 
       {/* Provision a Runner (Phase 6): choices → runner.env + one-liner + docker run */}
       <ProvisionPanel origin={origin} token={minted?.token ?? "<TOKEN>"} serverVersion={serverBuild?.version} />

@@ -105,4 +105,77 @@ describe("History — check-mode visibility", () => {
     await waitFor(() => expect(q.getByText("webservers")).toBeTruthy());
     expect(q.getByText("web*:!quarantine")).toBeTruthy();
   });
+
+  // 2.7.0 — the block is in the Run dialog's sections, in the past tense; a
+  // heading with nothing under it is not drawn.
+  it("files each recorded change under the heading the Run dialog uses", async () => {
+    const run = {
+      ...checkRun,
+      targetGroups: ["db"],
+      overrides: {
+        ansibleCheck: true,
+        ansibleTags: ["certs"],
+        env: { REGION: "us-2" },
+        hosts: ["web-1"],
+        sshUser: "deploy",
+        sshCredential: "login_key",
+      },
+      // 2.7.0: what the run was given, merged (the detail's `env`).
+      env: { REGION: "us-2", MODE: "safe", CRONOMICON_REACTED_TO_NAME: "build" },
+    };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+
+    await waitFor(() => expect(q.getByText("What the script received")).toBeTruthy());
+    const heads = ["What the script received", "Where it ran", "How it logged in", "Advanced"];
+    for (const h of heads) expect(q.getByText(h)).toBeTruthy();
+    const given = within(q.getByRole("list", { name: "Values the run was given" }));
+    expect(q.getByText("Values it was given (3)")).toBeTruthy();
+    const tagOf = (name: string) => given.getByText(name).closest("li")!.textContent;
+    expect(tagOf("REGION")).toMatch(/us-2.*for this run/);
+    expect(tagOf("MODE")).toMatch(/safe.*from the job$/);
+    expect(tagOf("CRONOMICON_REACTED_TO_NAME")).toMatch(/set by Cronomicon/);
+    expect(q.queryByText(/not recorded on a run/)).toBeNull();
+    expect(q.getByText(/Target groups, the job's own/)).toBeTruthy();
+    expect(q.getByText(/Hosts, chosen for this run/)).toBeTruthy();
+    expect(q.getByText("login_key")).toBeTruthy();
+    expect(q.getByText("--tags certs")).toBeTruthy();
+    expect(q.queryByText(/Ad-hoc overrides/)).toBeNull();
+  });
+
+  it("says a scheduled run's values came from the job or its schedule, and does not guess which", async () => {
+    const run = { ...checkRun, overrides: null, scheduleName: "nightly", env: { MODE: "fast" } };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+
+    const given = within(await waitFor(() => q.getByRole("list", { name: "Values the run was given" })));
+    expect(given.getByText("MODE").closest("li")!.textContent).toMatch(/fast.*from the job or its schedule/);
+  });
+
+  it("says beside the log's heading that a running run's log is being followed", async () => {
+    const run = { ...checkRun, status: "running", overrides: null };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+    await waitFor(() => expect(q.getByText("Log output (redacted)")).toBeTruthy());
+    expect(q.getByText("Tailing")).toBeTruthy();
+  });
+
+  it("draws no heading a run has nothing under", async () => {
+    const run = { ...checkRun, overrides: { hosts: ["web-1"] } };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+
+    await waitFor(() => expect(q.getByText("Where it ran")).toBeTruthy());
+    expect(q.queryByText("What the script received")).toBeNull();
+    expect(q.queryByText("How it logged in")).toBeNull();
+    expect(q.queryByText("Advanced")).toBeNull();
+  });
 });

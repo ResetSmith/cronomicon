@@ -8,7 +8,7 @@ import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { AlertBanner, Btn, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, SectionLabel, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
+import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
@@ -513,62 +513,66 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         <Field label="Synced" value={fmtWhen(s.syncedAt)} />
       </div>
 
-      <div>
-        <SectionLabel>Tags{tags.length ? ` (${tags.length})` : ""}</SectionLabel>
+      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="scripts.tags">
         <TagEditor tags={tags} onChange={onSaveTags} />
         {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
         </div>
-      </div>
+      </Section>
 
       {warnings.length > 0 && (
-        <div>
-          <SectionLabel>Lint</SectionLabel>
+        <Section
+          title={`Lint (${warnings.length})`}
+          collapseId="scripts.lint"
+          mark={dangers.length > 0 ? `⚠ ${dangers.length} serious` : undefined}
+        >
           {dangers.length > 0 && (
             <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
           )}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {/* 2.7.0: a wrap of chips stops at about five rows and scrolls. */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {warnings.map((w, i) => (
               <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />
             ))}
           </div>
-        </div>
+        </Section>
       )}
 
       <ScriptBody script={s} />
 
       <div>
-        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} />
+        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} capped />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           ✓ already defined as an Env Var or Secret · ● required · ○ optional (the script supplies a default).
-          These are wired into a run via the job&apos;s env, a schedule, or a per-run override.
+          A job gives them a value as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for
+          one run.
         </div>
       </div>
 
-      <div>
-        <SectionLabel>References</SectionLabel>
+      {/* Kept mounted while folded: the editor holds a draft until Save. */}
+      <Section title="What this script receives" collapseId="scripts.receives" keepMounted>
         <ReferenceBindingsEditor owner={{ script: name }} scope="" runType={s.runType} />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          The Env Vars references (Secrets, Variables, SSH Keys) this script consumes; only declared references are
-          injected at dispatch. Use “Suggest from body” to prefill from the script text — editing needs the Manage
-          Env Vars permission.
+          Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
+          such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
+          run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the Manage Env
+          Vars permission.
         </div>
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
           A script has no scope of its own, so each reference is checked against the <strong>agency-wide</strong> rows
           (those with no scope) — the answer that holds for every job. A reference marked as living only in a named scope still resolves for
           jobs in that scope.
         </div>
-      </div>
+      </Section>
 
-      <div>
-        <SectionLabel>Used by {usedBy.length} job{usedBy.length !== 1 ? "s" : ""}</SectionLabel>
+      <Section title={`Used by ${usedBy.length} job${usedBy.length !== 1 ? "s" : ""}`} collapseId="scripts.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job references this script yet — it is an orphan.
           </div>
         ) : (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <div data-testid="script-used-by" style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {usedByChips.map((j, i) => (
               <span
                 key={`${j.name}:${i}`}
@@ -587,7 +591,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
             ))}
           </div>
         )}
-      </div>
+      </Section>
     </div>
   );
 }
@@ -622,8 +626,7 @@ function ScriptFileBody({ name, repo, label, path }: { name: string; repo?: stri
     [name, repo],
   );
   return (
-    <div>
-      <SectionLabel>{label}</SectionLabel>
+    <Section title={label} collapseId="scripts.source">
       {path && <div style={{ fontFamily: c.mono, fontSize: c.fontXs, color: c.textMuted, marginBottom: 6 }}>{path}</div>}
       {loading ? (
         <InlineLoading />
@@ -645,7 +648,7 @@ function ScriptFileBody({ name, repo, label, path }: { name: string; repo?: stri
           )}
         </>
       )}
-    </div>
+    </Section>
   );
 }
 

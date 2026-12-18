@@ -470,7 +470,7 @@ func TestRunnerAgentE2EHappyPath(t *testing.T) {
 	if !strings.Contains(logStr, secret) {
 		t.Errorf("Variable value should be log-visible (D7), but is missing/masked:\n%s", logStr)
 	}
-	if strings.Contains(logStr, redactMask) {
+	if strings.Contains(logStr, "[REDACTED") {
 		t.Errorf("unexpected [REDACTED] marker for a plain Variable:\n%s", logStr)
 	}
 

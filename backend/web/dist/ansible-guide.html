@@ -2115,13 +2115,15 @@ spec:
 
 <h3>Group targeting &amp; <code>--limit</code></h3>
 
-<p>When the effective scope has a parsed inventory, the Run dialog's <strong>Targets</strong> section offers a <strong>Groups</strong> control — pick inventory groups and the runner receives them as <code>ansible --limit</code> (a shell run over the same scope expands them to member hosts instead; both hit the identical set). For selections the picker can't express, the <span class="adv">Advanced</span> <strong>Ansible --limit</strong> field takes a raw pattern like <code>webservers:&amp;staged:!quarantine</code> and overrides the group/host selection. An unknown group is rejected <code>422 group_membership</code>; the raw field applies to Ansible runs only (<code>422 ansible_only</code> on any other run type). Details: <a href="user-manual.html#jobs">User Manual §7.5</a>.</p>
+<p>When the effective scope has a parsed inventory, the Run dialog's <strong>Where it runs</strong> section offers a <strong>Groups</strong> control — pick inventory groups and the runner receives them as <code>ansible --limit</code> (a shell run over the same scope expands them to member hosts instead; both hit the identical set). For selections the picker can't express, the <span class="adv">Advanced</span> <strong>Ansible --limit</strong> field takes a raw pattern like <code>webservers:&amp;staged:!quarantine</code> and overrides the group/host selection. An unknown group is rejected <code>422 group_membership</code>; the raw field applies to Ansible runs only (<code>422 ansible_only</code> on any other run type). Details: <a href="user-manual.html#jobs">User Manual §7.5</a>.</p>
+
+<p><strong>A job can name groups itself (since 2.7.0).</strong> In the Job Composer, <strong>Target groups</strong> under <em>Where it runs</em> (in Git, <code>spec.target_groups</code>) limits <em>every</em> run of the job to those groups, passed the same way as <code>--limit</code>. Groups picked in the Run dialog replace them for that one run. If the inventory loses a group the job names, its runs are refused rather than widened to the whole scope.</p>
 
 <p><strong>Prefer per-run targeting over inventory edits.</strong> A “run it just on the web tier this once” should be a Groups selection on the Run dialog, not a temporary inventory fork.</p>
 
-<h3>Run inputs replace <code>vars_prompt</code></h3>
+<h3>Values asked at run time replace <code>vars_prompt</code></h3>
 
-<p>Interactive prompts have no terminal to ask on — a play that uses <code>vars_prompt</code> will hang or take defaults. Declare the questions on the job (or seed them on the Script) as <strong>run inputs</strong> instead; the Run dialog asks the operator, and each answer arrives in the run's environment under its declared name:</p>
+<p>Interactive prompts have no terminal to ask on — a play that uses <code>vars_prompt</code> will hang or take defaults. Declare the questions on the job (or seed them on the Script) as <strong>run inputs</strong> instead (in the Job Composer, <em>What the script receives</em> &rarr; <em>Value asked at run time</em>); the Run dialog asks the operator, and each answer arrives in the run's environment under its declared name:</p>
 
 <div class="codeblock"><pre><code># on the Job (spec.prompts) — or on the Script, which seeds the Composer
 prompts:

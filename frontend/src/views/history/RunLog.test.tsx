@@ -55,3 +55,44 @@ describe("RunLog — copy to clipboard (FX-3)", () => {
     expect(screen.queryByRole("button", { name: "Copy log to clipboard" })).toBeNull();
   });
 });
+
+// 2.7.0 — a height per place, and Taller, remembered in this browser.
+describe("RunLog — height (2.7.0)", () => {
+  beforeEach(() => localStorage.clear());
+
+  const box = async () => (await screen.findByText(/line one/)).closest("pre") as HTMLPreElement;
+
+  it("is 400px in a column, 600px where it opens at full width", async () => {
+    const { unmount } = render(<RunLog traceId="019f0000-1111-2222-3333-dddddddddddd" />);
+    expect((await box()).style.maxHeight).toBe("400px");
+    unmount();
+    render(<RunLog traceId="019f0000-1111-2222-3333-eeeeeeeeeeee" height="wide" />);
+    expect((await box()).style.maxHeight).toBe("600px");
+  });
+
+  it("goes nearly window-tall on Taller, back on Shorter, and remembers it", async () => {
+    const { unmount } = render(<RunLog traceId="019f0000-1111-2222-3333-ffffffffffff" />);
+    const pre = await box();
+    fireEvent.click(screen.getByRole("button", { name: "Taller" }));
+    expect(pre.style.maxHeight).toContain("100vh");
+    expect(screen.getByRole("button", { name: "Shorter" }).getAttribute("aria-pressed")).toBe("true");
+    unmount();
+
+    // Another log, later: still tall.
+    const again = render(<RunLog traceId="019f0000-1111-2222-3333-000000000001" height="wide" />);
+    expect((await box()).style.maxHeight).toContain("100vh");
+    fireEvent.click(screen.getByRole("button", { name: "Shorter" }));
+    expect((await box()).style.maxHeight).toBe("600px");
+    again.unmount();
+    expect(localStorage.getItem("am_log_tall")).toBe("0");
+  });
+});
+
+describe("RunLog — nothing to make taller (2.7.0)", () => {
+  it("offers no Taller over an empty log", async () => {
+    logBody = "";
+    render(<RunLog traceId="019f0000-1111-2222-3333-000000000002" />);
+    await screen.findByText("No log output recorded for this run.");
+    expect(screen.queryByRole("button", { name: "Taller" })).toBeNull();
+  });
+});

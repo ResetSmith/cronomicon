@@ -168,7 +168,11 @@ type jobRow struct {
 	RepoID string  `json:"repoId,omitempty"`
 	Type   string  `json:"type"`
 	Host   *string `json:"host"`
-	Scope  *string `json:"scope"`
+	// TargetGroups (2.7.0): the inventory groups of its scope the job's runs
+	// are limited to, in place of one host. Always an array ([] for none), on
+	// the list row too: the Run dialog opens from it.
+	TargetGroups []string `json:"targetGroups"`
+	Scope        *string  `json:"scope"`
 	// OwnerAgency is whose the job is (agencyid.JobSQL): the agency its scope is
 	// looked for in, and whose grant is asked of it (I2). Set by fetchJobDetail,
 	// and sent with the detail since 2.4.2 (present defect 68: the Run dialog's
@@ -377,7 +381,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		SELECT
 			j.rowid AS rowid, j.name AS name, j.source AS source, j.run_type AS run_type,
 			j.description AS description,
-			j.target_host AS target_host, j.scope AS scope,
+			j.target_host AS target_host, j.target_groups AS target_groups, j.scope AS scope,
 			j.schedule AS schedule, j.enabled AS enabled,
 			j.concurrency_policy AS concurrency_policy, j.tags AS tags,
 			j.synced_at AS synced_at, j.created_at AS created_at, j.last_modified_at AS last_modified_at, j.source_path AS source_path,
@@ -505,7 +509,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 
 	query := `SELECT
 			rowid, name, source, run_type, description,
-			target_host, scope, schedule, enabled,
+			target_host, target_groups, scope, schedule, enabled,
 			concurrency_policy, tags,
 			synced_at, created_at, last_modified_at, source_path,
 			uid, repo_id,
@@ -530,6 +534,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		name, source, runType string
 		description           sql.NullString
 		targetHost            sql.NullString
+		targetGroups          sql.NullString
 		scope                 sql.NullString
 		schedule              sql.NullString
 		enabled               int
@@ -564,7 +569,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		var j jobBase
 		if err := rows.Scan(&j.rowid, &j.name, &j.source, &j.runType,
 			&j.description,
-			&j.targetHost, &j.scope, &j.schedule, &j.enabled,
+			&j.targetHost, &j.targetGroups, &j.scope, &j.schedule, &j.enabled,
 			&j.concPolicy, &j.tags, &j.syncedAt,
 			&j.createdAt, &j.lastModifiedAt, &j.sourcePath,
 			&j.uid, &j.repoID,
@@ -605,6 +610,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		if j.targetHost.Valid {
 			jr.Host = &j.targetHost.String
 		}
+		jr.TargetGroups = storedTargetGroups(j.targetGroups.String)
 		if j.scope.Valid {
 			jr.Scope = &j.scope.String
 		}
@@ -702,6 +708,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		name, source, runType                 string
 		description                           sql.NullString
 		targetHost, scope, schedule           sql.NullString
+		targetGroups                          sql.NullString
 		enabled                               int
 		concPolicy                            string
 		concKey                               sql.NullString
@@ -730,7 +737,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		vaultPasswordsJSON                    string
 	}
 	err := s.db.QueryRowContext(r.Context(), `
-		SELECT rowid, name, source, run_type, description, target_host, scope, schedule, enabled,
+		SELECT rowid, name, source, run_type, description, target_host, target_groups, scope, schedule, enabled,
 		       concurrency_policy, concurrency_key, tags,
 		       command, script, script_path, executor, script_ref, script_uid,
 		       timeout_seconds, retries,
@@ -742,7 +749,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 		       forbid_calendars, allow_calendars, COALESCE(vault_passwords_json, '[]'),
 		       become_password_secret
 		FROM jobs WHERE `+whereCol+` = ?
-	`, arg).Scan(&j.rowid, &j.name, &j.source, &j.runType, &j.description, &j.targetHost, &j.scope, &j.schedule,
+	`, arg).Scan(&j.rowid, &j.name, &j.source, &j.runType, &j.description, &j.targetHost, &j.targetGroups, &j.scope, &j.schedule,
 		&j.enabled, &j.concPolicy, &j.concKey, &j.tags,
 		&j.command, &j.script, &j.scriptPath, &j.executor, &j.scriptRef, &j.scriptUID,
 		&j.timeoutSeconds, &j.retries,
@@ -810,6 +817,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	if j.targetHost.Valid {
 		jr.Host = &j.targetHost.String
 	}
+	jr.TargetGroups = storedTargetGroups(j.targetGroups.String)
 	if j.sourcePath.Valid {
 		jr.SourcePath = &j.sourcePath.String
 	}
@@ -1270,6 +1278,29 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		if known && !in {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "scope_membership",
 				"host "+targetHost+" is not a member of scope "+scope)
+			return
+		}
+	}
+
+	// 2.7.0: the job's own target groups, asked the same question early. They
+	// are this run's targets unless it names its own (a host, a host subset,
+	// groups or a raw --limit: scheduler.RunRow.takesJobGroups, the rule the
+	// run is written under). A group the effective scope's inventory does not
+	// hold (the job's group was removed from the file, or this run names
+	// another scope) would fail the run where it starts; here the click gets a
+	// 422 that says so. A scope that lists no groups has no membership to ask
+	// about, as with a host.
+	if targetHost == "" && len(body.TargetHosts) == 0 && len(body.TargetGroups) == 0 &&
+		strings.TrimSpace(body.AnsibleLimit) == "" && len(jr.TargetGroups) > 0 && scope != "" {
+		missing, known, err := execspec.MissingGroups(r.Context(), s.db, runAgency, scope, jr.TargetGroups)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		if known && len(missing) > 0 {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "group_membership",
+				"this job targets the group "+strings.Join(missing, ", ")+", which is not a group of scope "+scope+
+					"'s inventory; the run is refused rather than widened to the scope. Pick hosts or groups for this run, or change the job's target groups")
 			return
 		}
 	}
@@ -4178,6 +4209,21 @@ func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfC
 	return out, rows.Err()
 }
 
+// storedTargetGroups is a stored target_groups value as the API shows it: the
+// names, [] for none. A value that cannot be read is shown as the one name
+// that says so, never as none: a screen that showed "the whole scope" would
+// misstate a job whose runs are refused.
+func storedTargetGroups(stored string) []string {
+	groups, err := execspec.ParseTargetGroups(stored)
+	if err != nil {
+		return []string{"(unreadable)"}
+	}
+	if groups == nil {
+		return []string{}
+	}
+	return groups
+}
+
 // workflowRunSteps builds the flat step timeline from pre-loaded child runs. Each
 // row carries its real step kind (WB-O3, from the snapshot's node→container map),
 // the child trace id (so the UI fetches GET /runs/{id}/log — no new endpoint, WB-O1
@@ -4587,7 +4633,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency, setup_action, freeze_override ` +
+		runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups ` +
 		base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -4622,7 +4668,13 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 // run (as GET /runs/{traceId} serves it) and true, or the 404 answered. Shared
 // by the run's GET and its notes (2.5.2 OP-13), so the two cannot disagree.
 func (s *Server) requireReadableRun(w http.ResponseWriter, r *http.Request, traceID string) (map[string]any, bool) {
-	run := s.fetchRunByID(r, traceID)
+	return s.requireReadableRunWith(w, r, traceID, false)
+}
+
+// requireReadableRunWith is requireReadableRun; withEnv adds the values the
+// run was given (2.7.0), worked out on the same masking as its outputs.
+func (s *Server) requireReadableRunWith(w http.ResponseWriter, r *http.Request, traceID string, withEnv bool) (map[string]any, bool) {
+	run := s.fetchRun(r, traceID, withEnv)
 	if run == nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "run not found")
 		return nil, false
@@ -4659,7 +4711,7 @@ func (s *Server) requireReadableRun(w http.ResponseWriter, r *http.Request, trac
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.requireReadableRun(w, r, r.PathValue("traceId"))
+	run, ok := s.requireReadableRunWith(w, r, r.PathValue("traceId"), true)
 	if !ok {
 		return
 	}
@@ -4677,6 +4729,30 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		run["sshCertificates"] = certs
 	}
 	httpx.JSON(w, http.StatusOK, run)
+}
+
+// runGivenEnv is what a run was given as plain values (2.7.0): runs.env_json,
+// which every producer writes as the merge of the job's fixed values, then
+// its schedule's, its workflow's and step's, a reaction's or a file
+// arrival's, then the run's own (envmerge). No stored secret or key is in it:
+// those are resolved at the handover and never written to the run. A fixed
+// value that happens to be a secret's value is masked here at display time,
+// exactly as the run's outputs are (redactOutputs, closed when the masking
+// cannot be built). A setup run has no job and none of a person's values, so
+// it shows none.
+func (s *Server) runGivenEnv(r *http.Request, rr runRaw, caches *runMapCaches) (map[string]string, error) {
+	var envJSON, setup sql.NullString
+	if err := s.db.QueryRowContext(r.Context(), `SELECT env_json, setup_action FROM runs WHERE id = ?`, rr.id).Scan(&envJSON, &setup); err != nil {
+		return nil, err
+	}
+	if setup.String != "" {
+		return nil, nil
+	}
+	env := parseEnvMap(envJSON)
+	if len(env) == 0 {
+		return nil, nil
+	}
+	return caches.redactOutputs(rr, env), nil
 }
 
 // runAnnotation is who to call about a run (2.5.2 OP-2): its job's or workflow's
@@ -4703,17 +4779,43 @@ func (s *Server) runAnnotation(ctx context.Context, kind, uid, agency string) ma
 }
 
 func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
+	return s.fetchRun(r, traceID, false)
+}
+
+// fetchRun reads one run as its detail serves it; withEnv adds the values it
+// was given (2.7.0), masked with the same caches as its outputs: the run's
+// redactor is built once (runRedactor) and serves all three. A read of them that fails leaves them out.
+func (s *Server) fetchRun(r *http.Request, traceID string, withEnv bool) map[string]any {
+	rr, ok := s.fetchRunRaw(r, traceID)
+	if !ok {
+		return nil
+	}
+	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
+	caches.detail = true // enable per-run injected-value output masking (H2)
+	m := s.runToMap(rr, caches)
+	if withEnv {
+		if env, err := s.runGivenEnv(r, rr, caches); err != nil {
+			s.log.Error("run detail: values given", "trace_id", traceID, "error", err)
+		} else if len(env) > 0 {
+			m["env"] = env
+		}
+	}
+	return m
+}
+
+// fetchRunRaw reads one run row, scanned, with no follow-up query.
+func (s *Server) fetchRunRaw(r *http.Request, traceID string) (runRaw, bool) {
 	rows, err := s.db.QueryContext(r.Context(), `
 		SELECT id, job_name, run_type, scope, status, queued_reason,
 		       triggered_by, trigger_kind, killed_by, workflow_run_id,
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency, setup_action, freeze_override
+		       runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
-		return nil
+		return runRaw{}, false
 	}
 	var rr runRaw
 	var ok bool
@@ -4721,12 +4823,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		rr, ok = scanRunRaw(rows)
 	}
 	rows.Close()
-	if !ok {
-		return nil
-	}
-	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
-	caches.detail = true // enable per-run injected-value output masking (H2)
-	return s.runToMap(rr, caches)
+	return rr, ok
 }
 
 // runRaw holds a single scanned run row before any per-row follow-up query.
@@ -4744,6 +4841,7 @@ type runRaw struct {
 	jobSource                                     sql.NullString // A9 run origin (NULL ⇒ git)
 	outputsJSON                                   sql.NullString // A12 captured inter-job outputs (JSON map)
 	overrideJSON                                  sql.NullString // F3 ad-hoc override envelope (JSON object)
+	targetGroups                                  sql.NullString // 2.7.0 the run's copy of its job's target groups (JSON array; NULL = none)
 	agenciesJSON                                  sql.NullString // T3.6 — the run's frozen agency SET snapshot (mig. 680); "[]" = general pool
 	runnerID                                      sql.NullString // UUID of the executing runner; NULL for SSH runs / deregistered runners
 	// runnerName is the run's own copy of that runner's name, stamped at the
@@ -4799,7 +4897,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride, &rr.targetGroups); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -4833,6 +4931,21 @@ type runMapCaches struct {
 	// request; injectResolverBuilt guards the (possibly nil) result.
 	injectResolver      *runref.Resolver
 	injectResolverBuilt bool
+	// detailRedactors is a run's detail redactor, built once per run per
+	// request: a detail masks its outputs, its typed overrides and the values
+	// it was given with it, and each build may read a secret store (the review
+	// of 2.7.0). A nil redactor fails closed.
+	detailRedactors map[string]detailRedactor
+	// externalBound is, for the runs LIST, whether a run binds a secret held
+	// outside Cronomicon (2.7.0): such a run's typed values are all masked on
+	// the list, which reads no store. Keyed by job, script, scope and agency
+	// snapshot for a run that added no references of its own (listMasksTyped).
+	externalBound map[string]bool
+}
+
+type detailRedactor struct {
+	red *runner.Redactor
+	ok  bool
 }
 
 // newRunRedactor is a test seam so the CC.3 regression test can count redactor
@@ -5019,7 +5132,7 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		"jobSource":    jobSrc,
 		"type":         rr.runType,
 		"outputs":      caches.redactOutputs(rr, parseOutputsJSON(rr.outputsJSON)),
-		"overrides":    parseOverrideJSON(rr.overrideJSON),
+		"overrides":    caches.redactOverrides(rr, parseOverrideJSON(rr.overrideJSON)),
 		"kind":         rr.kind,
 		"scope":        nullStrVal(rr.scope),
 		"agencies":     parseAgenciesJSON(rr.agenciesJSON),
@@ -5072,6 +5185,14 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	if o, ok := scheduler.ParseFreezeOverride(rr.freezeOverride.String); ok {
 		out["freezeOverride"] = o
 	}
+	// 2.7.0: the job's own target groups this run was limited to; absent on a
+	// run with none (the goldens again). Not under "overrides": nobody picked
+	// them for this run.
+	if rr.targetGroups.Valid && rr.targetGroups.String != "" {
+		if groups := storedTargetGroups(rr.targetGroups.String); len(groups) > 0 {
+			out["targetGroups"] = groups
+		}
+	}
 	return out
 }
 
@@ -5121,6 +5242,167 @@ func parseOverrideJSON(v sql.NullString) map[string]any {
 	return m
 }
 
+// typedOverrideMaps are the keys of a run's override envelope that hold values a
+// person (or a token's caller) typed: a value for this run, and an Ansible
+// extra var. Either can be a stored secret's value typed by hand, so they are
+// masked as the run's outputs are (2.7.0), on the list and the detail.
+var typedOverrideMaps = []string{"env", "ansibleExtraVars"}
+
+// redactOverrides masks the typed values in a run's override envelope at
+// DISPLAY time, as redactOutputs masks its outputs: the stored override_json
+// stays as written (dispatch and a re-run read it), only the API answer is
+// masked. Keys are kept, so a reader still sees which names were given for
+// this run. Fail-closed through redactOutputs: a redactor that cannot be built
+// masks every value. A value of another type is left alone (nothing writes
+// one).
+func (c *runMapCaches) redactOverrides(rr runRaw, o map[string]any) map[string]any {
+	// 2.7.0: on the LIST, a run that binds a secret held outside Cronomicon
+	// has every typed value masked, names kept. The list reads no store, so
+	// it cannot tell which typed value is that secret's; the detail can, and
+	// masks only what matches.
+	maskAll := false
+	if !c.detail && hasTypedValues(o) {
+		maskAll = c.listMasksTyped(rr)
+	}
+	for _, key := range typedOverrideMaps {
+		raw, ok := o[key].(map[string]any)
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		vals := make(map[string]string, len(raw))
+		for k, v := range raw {
+			if sv, ok := v.(string); ok {
+				vals[k] = sv
+			}
+		}
+		var masked map[string]string
+		if maskAll {
+			masked = make(map[string]string, len(vals))
+			for k := range vals {
+				masked[k] = "[REDACTED]"
+			}
+		} else {
+			masked = c.redactOutputs(rr, vals)
+		}
+		out := make(map[string]any, len(raw))
+		for k, v := range raw {
+			if mv, ok := masked[k]; ok {
+				out[k] = mv
+			} else {
+				out[k] = v
+			}
+		}
+		o[key] = out
+	}
+	return o
+}
+
+// hasTypedValues reports whether a run's override envelope holds any typed
+// value (a value for this run or an Ansible extra var).
+func hasTypedValues(o map[string]any) bool {
+	for _, key := range typedOverrideMaps {
+		if raw, ok := o[key].(map[string]any); ok && len(raw) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// listMasksTyped answers, for the runs LIST, "does this run bind a secret
+// held outside Cronomicon?" (2.7.0, the plan's item 10) from the database
+// alone: no store is read, so a list page never waits on one. A secret is
+// held outside when the row the resolver would pick for it
+// (runref.LookupEntityID, under the run's scope and agency snapshot) has a
+// source that is not exactly "stored": the store's own question, never a
+// literal "vault" (the GC rule). Variables and keys are not asked, as the
+// detail does not treat them as injected values.
+//
+// Fail closed: a snapshot, a binding set or a lookup that cannot be read, a
+// bound secret that is ambiguous or no longer found, answers true. Injection
+// switched off answers false: nothing was handed.
+//
+// A run that added no references of its own is answered once per job,
+// script, scope and agency snapshot in a request.
+func (c *runMapCaches) listMasksTyped(rr runRaw) bool {
+	if !c.s.cfg.SecretsInjectionEnabled {
+		return false
+	}
+	agencies, err := parseAgencySnapshot(rr.agenciesJSON)
+	if err != nil {
+		return true
+	}
+	key := ""
+	if len(runref.OverrideBindings(rr.overrideJSON.String)) == 0 {
+		sorted := append([]string(nil), agencies...)
+		sort.Strings(sorted)
+		key = strings.Join([]string{rr.jobUID.String, rr.jobSource.String, rr.jobName,
+			rr.scriptUID.String, rr.scriptRef.String, rr.scope.String,
+			strings.Join(sorted, "\x01")}, "\x00")
+		if v, ok := c.externalBound[key]; ok {
+			return v
+		}
+	}
+	v := c.bindsExternalSecret(rr, agencies)
+	if key != "" {
+		if c.externalBound == nil {
+			c.externalBound = map[string]bool{}
+		}
+		c.externalBound[key] = v
+	}
+	return v
+}
+
+// bindsExternalSecret is listMasksTyped's question, asked: every secret the
+// run binds (the detail's set, collectRunBindings) is looked up as dispatch
+// would look it up, and its source read.
+func (c *runMapCaches) bindsExternalSecret(rr runRaw, agencies []string) bool {
+	jobSrc := rr.jobSource.String
+	if jobSrc == "" {
+		jobSrc = "git"
+	}
+	bindings, err := collectRunBindings(c.ctx, c.s.db, rr.jobName, jobSrc, rr.jobUID.String, rr.scriptRef.String, rr.scriptUID.String, rr.overrideJSON.String)
+	if err != nil {
+		return true
+	}
+	// The job's become and Ansible Vault passwords are handed to the run too
+	// (the runner's collect pass, runner/manifest.go), so the list counts them.
+	// The DETAIL does not resolve them (the owner, 2026-12-18): it would read
+	// the store on every visit for a value nobody types by hand, and a run's
+	// log masks them already.
+	named, err := runref.JobNamedPasswords(c.ctx, c.s.db, []runref.Owner{{Kind: "job", Source: jobSrc, Name: rr.jobName, UID: rr.jobUID.String}})
+	if err != nil {
+		return true
+	}
+	bindings = append(bindings, named...)
+	for _, b := range bindings {
+		if b.Kind != runref.KindSecret {
+			continue
+		}
+		id, found, err := runref.LookupEntityID(c.ctx, c.s.db, runref.KindSecret, b.Name, rr.scope.String, agencies)
+		if err != nil || !found {
+			return true
+		}
+		var source string
+		if err := c.s.db.QueryRowContext(c.ctx, `SELECT source FROM secrets WHERE id = ?`, id).Scan(&source); err != nil || source != "stored" {
+			return true
+		}
+	}
+	return false
+}
+
+// parseAgencySnapshot reads a run's agency snapshot as runref.RunAgencies
+// does: NULL, empty and "[]" are none; anything else must be a JSON array.
+func parseAgencySnapshot(v sql.NullString) ([]string, error) {
+	out := []string{}
+	if !v.Valid || v.String == "" || v.String == "[]" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(v.String), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // parseOutputsJSON decodes a run's captured A12 outputs map (nil if absent/invalid).
 func parseOutputsJSON(v sql.NullString) map[string]string {
 	if !v.Valid || v.String == "" {
@@ -5152,26 +5434,7 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 	if len(outputs) == 0 {
 		return outputs
 	}
-	scope := rr.scope.String
-
-	var injected []string
-	injectOK := true
-	if c.detail {
-		injected, injectOK = c.injectedRedactionValues(rr)
-	}
-
-	// With injected values, build a one-off redactor seeded with both the per-scope
-	// stored secrets AND the injected dictionary (reusing NewRedactor's short-value
-	// filtering and longest-first ordering); otherwise reuse the cached per-scope
-	// redactor.
-	var red *runner.Redactor
-	if len(injected) > 0 {
-		if r, err := newRunRedactor(c.ctx, c.s.db, c.s.cfg, scope, runAgencyIDs(rr.ownerAgency.String), injected...); err == nil {
-			red = r
-		}
-	} else {
-		red = c.redactor(scope, rr.ownerAgency.String)
-	}
+	red, injectOK := c.runRedactor(rr)
 
 	// Fail closed: a failed redactor build OR an unresolved injected dictionary
 	// (e.g. a Vault outage for a run that DID declare secrets) must not render a
@@ -5190,16 +5453,50 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 	return out
 }
 
+// runRedactor is the redactor a run's values are masked with: on a detail, one
+// seeded with the run's injected values too, built once per run per request
+// (it may read a secret store); else the cached per-scope one. ok is false
+// when the run's injected values could not be resolved: the caller fails
+// closed.
+func (c *runMapCaches) runRedactor(rr runRaw) (*runner.Redactor, bool) {
+	scope := rr.scope.String
+	if !c.detail {
+		return c.redactor(scope, rr.ownerAgency.String), true
+	}
+	if dr, ok := c.detailRedactors[rr.id]; ok {
+		return dr.red, dr.ok
+	}
+	injected, injectedNames, injectOK := c.injectedRedactionValues(rr)
+	// With injected values, build a one-off redactor seeded with both the per-scope
+	// stored secrets AND the injected dictionary (reusing NewRedactor's short-value
+	// filtering and longest-first ordering); otherwise reuse the cached per-scope
+	// redactor.
+	var red *runner.Redactor
+	if len(injected) > 0 {
+		if r, err := newRunRedactor(c.ctx, c.s.db, c.s.cfg, scope, runAgencyIDs(rr.ownerAgency.String), injected...); err == nil {
+			// 2.7.0: under its name, as the run's log shows it.
+			red = r.WithNames(injectedNames)
+		}
+	} else {
+		red = c.redactor(scope, rr.ownerAgency.String)
+	}
+	if c.detailRedactors == nil {
+		c.detailRedactors = map[string]detailRedactor{}
+	}
+	c.detailRedactors[rr.id] = detailRedactor{red: red, ok: injectOK}
+	return red, injectOK
+}
+
 // injectedRedactionValues resolves the run's injected SECRET values (vault-source
 // secrets, key material — the values absent from the global stored-secret
 // dictionary) so redactOutputs can mask them (H2). It returns (values, ok); ok is
 // false only when resolution genuinely failed for a run that declared secrets, so
 // the caller can fail closed. A run with injection off or no secret bindings
 // returns (nil, true).
-func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, bool) {
+func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, []secrets.NamedValue, bool) {
 	res := c.injectedResolver()
 	if res == nil {
-		return nil, true // injection disabled — nothing to add
+		return nil, nil, true // injection disabled — nothing to add
 	}
 	jobSrc := rr.jobSource.String
 	if jobSrc == "" {
@@ -5207,7 +5504,7 @@ func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, bool) {
 	}
 	bindings, err := collectRunBindings(c.ctx, c.s.db, rr.jobName, jobSrc, rr.jobUID.String, rr.scriptRef.String, rr.scriptUID.String, rr.overrideJSON.String)
 	if err != nil {
-		return nil, false // kinds unknown → fail closed
+		return nil, nil, false // kinds unknown → fail closed
 	}
 	var injectable []runref.Binding
 	for _, b := range bindings {
@@ -5217,17 +5514,17 @@ func (c *runMapCaches) injectedRedactionValues(rr runRaw) ([]string, bool) {
 		injectable = append(injectable, b)
 	}
 	if len(injectable) == 0 {
-		return nil, true
+		return nil, nil, true
 	}
 	runAgencies, aerr := runref.RunAgencies(c.ctx, c.s.db, rr.id)
 	if aerr != nil {
-		return nil, false // snapshot unreadable → fail closed, like the binding read above
+		return nil, nil, false // snapshot unreadable → fail closed, like the binding read above
 	}
 	resolved, err := res.Resolve(c.ctx, nil, rr.scope.String, runAgencies, injectable)
 	if err != nil {
-		return nil, false // e.g. Vault outage → fail closed
+		return nil, nil, false // e.g. Vault outage → fail closed
 	}
-	return resolved.Redact, true
+	return resolved.Redact, resolved.RedactNames, true
 }
 
 // injectedResolver lazily builds the Vault-wired resolver used for H2 output
