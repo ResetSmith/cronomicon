@@ -241,3 +241,37 @@ func formerNamesOf(ctx context.Context, q interface {
 	}
 	return names
 }
+
+// byNameOrIdentity is a run filter by name that a rename does not split: the
+// runs made under the name, and every run of a definition called it now or
+// before. Three arguments, each the name.
+func byNameOrIdentity(nameCol, uidCol, table, kind string) string {
+	return `(` + nameCol + ` = ?
+	      OR ` + uidCol + ` IN (SELECT uid FROM ` + table + ` WHERE name = ? AND COALESCE(uid, '') <> '')
+	      OR ` + uidCol + ` IN (SELECT uid FROM definition_former_names WHERE kind = '` + kind + `' AND name = ?))`
+}
+
+// workflowNamesByUID is each workflow's name now, by uid, in one query; none
+// when it cannot be read (a row then shows only the name it ran under).
+func (s *Server) workflowNamesByUID(ctx context.Context, uids []string) map[string]string {
+	out := map[string]string{}
+	if len(uids) == 0 {
+		return out
+	}
+	args := make([]any, len(uids))
+	for i, u := range uids {
+		args[i] = u
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, name FROM workflows WHERE uid IN (`+strings.Repeat(",?", len(uids))[1:]+`)`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid, name string
+		if rows.Scan(&uid, &name) == nil {
+			out[uid] = name
+		}
+	}
+	return out
+}

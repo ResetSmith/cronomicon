@@ -161,3 +161,27 @@ func TestNM_ARenamedJobAndTheWorkflowThatRunsItStillSave(t *testing.T) {
 		t.Fatalf("rename onto a held name = %d %v", code, out)
 	}
 }
+
+// TestNM_HistoryFindsARunByEitherName: a run keeps the name its job had, says
+// what the job is called now, and a search by either name finds it (NM-Q2).
+func TestNM_HistoryFindsARunByEitherName(t *testing.T) {
+	c, one := newRenameClient(t)
+	created := c.must(http.MethodPost, "/api/v1/jobs", map[string]any{"name": "build", "scriptRef": "backup-db", "scope": "Prod"})
+	jobID := itoa(int64(created["id"].(float64)))
+	jobUID := created["uid"].(string)
+	one(`INSERT INTO runs (id, job_name, job_source, job_uid, run_type, triggered_by, trigger_kind, status, created_at, scope, owner_agency)
+		VALUES ('run-before', 'build', 'cronomicon', ?, 'bash', 'x', 'manual', 'success', '2026-12-01T00:00:00Z', 'Prod', ?) RETURNING id`, jobUID, workAgency)
+	c.must(http.MethodPost, "/api/v1/jobs/"+jobID+"/rename", map[string]any{"name": "compile"})
+
+	for _, q := range []string{"compile", "build"} {
+		out := c.must(http.MethodGet, "/api/v1/runs?job="+q, nil)
+		items, _ := out["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("?job=%s found %d runs, want the one made before the rename", q, len(items))
+		}
+		row := items[0].(map[string]any)
+		if row["jobName"] != "build" || row["jobNameNow"] != "compile" {
+			t.Fatalf("?job=%s row: jobName %v, jobNameNow %v", q, row["jobName"], row["jobNameNow"])
+		}
+	}
+}
