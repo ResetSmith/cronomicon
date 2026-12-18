@@ -1175,6 +1175,7 @@ function RunnerDetail({
               stays inline, but only while the flag is actually on. */}
           <Section
             collapseId="runners.injection"
+            mark={!local && !!runner.allowSecretInjection ? "⚠ receives resolved secret values" : undefined}
             title="Secret injection"
             info={
               <>

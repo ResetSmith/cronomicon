@@ -156,6 +156,16 @@ describe("History — check-mode visibility", () => {
     expect(given.getByText("MODE").closest("li")!.textContent).toMatch(/fast.*from the job or its schedule/);
   });
 
+  it("says beside the log's heading that a running run's log is being followed", async () => {
+    const run = { ...checkRun, status: "running", overrides: null };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+    await waitFor(() => expect(q.getByText("Log output (redacted)")).toBeTruthy());
+    expect(q.getByText("Tailing")).toBeTruthy();
+  });
+
   it("draws no heading a run has nothing under", async () => {
     const run = { ...checkRun, overrides: { hosts: ["web-1"] } };
     listRuns = [run];

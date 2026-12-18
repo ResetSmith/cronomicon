@@ -204,6 +204,11 @@ describe("JobComposer — folding parts (2.6.3)", () => {
     fireEvent.click(q.getByRole("button", { name: /^(Create|Save)/ }));
     await waitFor(() => expect(partOpen(q, "What runs")).toBe(true));
     expect(partOpen(q, "When it runs")).toBe(true);
+    // The same refusal again, after folding: it opens again.
+    fireEvent.click(q.getByRole("button", { name: "What runs" }));
+    expect(partOpen(q, "What runs")).toBe(false);
+    fireEvent.click(q.getByRole("button", { name: /^(Create|Save)/ }));
+    await waitFor(() => expect(partOpen(q, "What runs")).toBe(true));
     expect(sent()).toEqual([]);
   });
 });

@@ -329,12 +329,15 @@ export function JobComposer() {
   // Raw mirror of preserved.tags so the comma-separated input edits smoothly.
   const [tagsInput, setTagsInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  // 2.6.3: every failed save opens every folded part, so the reason is in view.
+  const [err, setErrState] = useState<string | null>(null);
+  // 2.6.3: every failed save opens every folded part, so the reason is in
+  // view. Counted per refusal, not from `err` changing: a second identical
+  // refusal leaves `err` as it was (submit's setErr(null) is batched away).
   const [openAll, setOpenAll] = useState(0);
-  useEffect(() => {
-    if (err) setOpenAll((n) => n + 1);
-  }, [err]);
+  const setErr = (m: string | null) => {
+    setErrState(m);
+    if (m) setOpenAll((n) => n + 1);
+  };
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   // Set when the loaded job is Git-owned — the form is replaced by the "managed

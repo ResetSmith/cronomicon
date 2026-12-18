@@ -36,7 +36,7 @@ import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, 
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
-import { RunLog } from "./RunLog";
+import { RunLog, TailingChip } from "./RunLog";
 import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
@@ -1043,6 +1043,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
         title="Log output (redacted)"
         collapseId="history.log"
         mark={d?.status === "running" || d?.status === "queued" ? "● still running" : undefined}
+        actions={d?.status === "running" || d?.status === "queued" ? <TailingChip /> : undefined}
       >
         <RunLog traceId={traceId} label="" height="wide" active={d?.status === "running" || d?.status === "queued"} />
       </Section>

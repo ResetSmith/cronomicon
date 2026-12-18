@@ -261,7 +261,7 @@ export function RunLog({
 // The "this is live" cue. Its pulse lives inside the reduced-motion guard in
 // global-css (the `pulse` keyframes), so a reader who asked for no motion gets
 // the dot without the animation.
-function TailingChip() {
+export function TailingChip() {
   return (
     <span
       title="Following this run's log as it is written"
