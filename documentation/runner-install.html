@@ -288,6 +288,8 @@ sudo bash runner-isolation-check.sh</code></pre></li>
 
 <p>An unknown scope is an error (not a silent empty), mirroring the server's "unmatched host is a failure, not a skip" rule.</p>
 
+<p><strong>A shell run reaches every host the scope lists in this file.</strong> The file has no groups, and this runner applies no target host, host list or <code>--limit</code> to a Bash, Perl, PowerShell or Python run, so since 2.6.3 a shell run that names any of them is refused here (<code>409 target_local_inventory</code>) rather than sent to every host. To run a shell job on some of a segment's hosts, give those hosts a scope of their own in this file and point the job at it, or run the job as Ansible, which takes the target as <code>--limit</code>. Bind the segment's scopes to this runner (Scopes → bound runners): Cronomicon does not route a run by what this file holds, so an unbound scope's run can go to another runner that cannot reach the segment, and this runner can be handed a scope the file does not list.</p>
+
 <hr />
 
 <h2>5 · TLS / CA trust</h2>
