@@ -186,29 +186,31 @@ export function RunLog({
         // TraceId clipboard pair, which is the one clipboard icon in the app and
         // already sits in the same rows as this log.
         <div style={{ position: "relative" }}>
-          <CopyButton text={text} overlay ariaLabel="Copy log to clipboard" />
-          <button
-            type="button"
-            onClick={toggleTall}
-            aria-pressed={tall}
-            title={tall ? "Back to the usual height" : "Make the log nearly as tall as the window"}
-            style={{
-              position: "absolute",
-              top: 6,
-              right: 40,
-              zIndex: 1,
-              padding: "2px 8px",
-              borderRadius: c.radiusChip,
-              border: `1px solid ${c.border}`,
-              background: c.panel,
-              color: c.textSec,
-              fontFamily: c.sans,
-              fontSize: c.fontXs,
-              cursor: "pointer",
-            }}
-          >
-            {tall ? "Shorter" : "Taller"}
-          </button>
+          {/* 2.6.3: Taller and Copy side by side in one toolbar at the box's
+              top right, so neither covers the other whatever Copy says
+              ("Copied") or whether it shows at all (no clipboard access). */}
+          <div style={{ position: "absolute", top: 6, right: 6, zIndex: 1, display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="button"
+              onClick={toggleTall}
+              aria-pressed={tall}
+              title={tall ? "Back to the usual height" : "Make the log nearly as tall as the window"}
+              style={{
+                padding: "5px 12px",
+                borderRadius: c.radiusChip,
+                border: `1px solid ${c.border}`,
+                background: c.panel,
+                color: c.text,
+                fontFamily: c.sans,
+                fontSize: c.fontXs,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {tall ? "Shorter" : "Taller"}
+            </button>
+            <CopyButton text={text} ariaLabel="Copy log to clipboard" />
+          </div>
           <pre
             ref={setPre}
             style={{
