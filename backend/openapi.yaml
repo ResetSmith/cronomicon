@@ -14633,6 +14633,11 @@ components:
               group its scope's inventory does not hold. Its runs are refused
               or fail and never widen to the scope. Subject: the job's uid.
               Filed under the scope's agency.
+            - `local_inventory_unbound_scopes` (v2.7.0) — an agency has an agent
+              on its own inventory and scopes that name no runner; such an agent
+              takes any of them, including one its file does not list, and fails
+              it. It names the scopes and the agents, and changes nothing. One
+              per agency; subject: the agency's id.
             - `record_key_outside_owner` — a hand-written host record that
               names an SSH key its owner may not use. It connects only for runs
               of the key's own agency. Subject `ssh-host:<id>` (`bastion:<id>`

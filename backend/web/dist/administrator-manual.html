@@ -11108,6 +11108,18 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                     the scope has.</td>
                             </tr>
                             <tr>
+                                <td><em>Scopes name no runner beside an agent on its own inventory</em>
+                                    (<code>local_inventory_unbound_scopes</code>, 2.7.0)</td>
+                                <td>The agency has an agent on its own inventory (<code>-inventory local</code>) and
+                                    scopes that name no runner. That agent takes any of them, including one its
+                                    inventory file does not list (the run fails: <em>scope not found in local
+                                    inventory</em>), and an ordinary runner may take a scope only that agent can
+                                    reach and fail it. The notice changes nothing.</td>
+                                <td>Bind each scope to the runners that serve it (Scopes &rarr; the scope &rarr;
+                                    Runners): the segment's scopes to the agent, the others to the runners that
+                                    reach their hosts.</td>
+                            </tr>
+                            <tr>
                                 <td><em>Jobs in Git still declare an executor, which is ignored</em>
                                     (<code>leftover_executor_key</code>)</td>
                                 <td>Git job files, or the script sidecars that the jobs take the key from, still

@@ -90,6 +90,9 @@ describe("Reactions tab (RX-14)", () => {
     // The empty state has to carry the `stopped` reasoning: it is the one
     // outcome nobody guesses, and guessing wrong fires a rollback mid-incident.
     expect(screen.getByText(/hands-on fixing the thing/)).toBeTruthy();
+    // 2.7.0: short, with where to add one and the manual's section.
+    expect(screen.getByText(/under/).textContent).toMatch(/editor of the definition that should run/);
+    expect(screen.getByRole("link", { name: /How reactions work/ }).getAttribute("href")).toBe("/user-manual.html#reactions");
   });
 
   it("filters by owner kind", async () => {

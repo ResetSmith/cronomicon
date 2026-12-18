@@ -8,8 +8,9 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../compone
 import { RefreshScope } from "../components/RefreshScope";
 import { repoLabel, useRepoConnections } from "../components/RepoPicker";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, type RepairBody } from "../components/RepairDialog";
-import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, EmptyCell, Field, HoverTr, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
+import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { useSectionOpen } from "../components/sectionChoices";
 import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
 import { HostKeysDialog, PendingKeysBanner, TrustedHostKeys, type KeyRunner } from "./runners/HostKeys";
@@ -1748,6 +1749,19 @@ export function Runners() {
   // The plaintext token is returned by the mint POST only once; the list never
   // carries it. Hold the freshly minted token locally so it stays copyable.
   const [minted, setMinted] = useState<MintedToken | null>(null);
+  // 2.7.0: the registration fold. Open by default while no agent is
+  // registered (the local runner does not count), closed after; a person's
+  // choice is remembered; a minted token holds it open.
+  const hasAgent = rows<Runner>(list.data).some((r) => !isLocal(r));
+  const [regChosen, setRegOpen] = useSectionOpen("runners.registrationTokens", !list.loading && !hasAgent);
+  const regOpen = regChosen || !!minted;
+  const [regInfo, setRegInfo] = useState(false);
+  const pendingTokens = regTokens.filter((t) => t.status === "pending").length;
+  const regSummary = tokList.loading
+    ? ""
+    : regTokens.length === 0
+      ? "No tokens yet"
+      : `${regTokens.length} token${regTokens.length === 1 ? "" : "s"}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
 
   const [drainTarget, setDrainTarget] = useState<Runner | null>(null);
   const [resyncTarget, setResyncTarget] = useState<Runner | null>(null);
@@ -2220,18 +2234,34 @@ export function Runners() {
         </>
       )}
 
-      {/* Register new runner (single-use tokens, Phase 7) */}
+      {/* Register new runner (single-use tokens, Phase 7). 2.7.0: a fold,
+          open while the agency has no agent (registering one is the first
+          thing to do there) and closed after, remembered in this browser
+          (runners.registrationTokens); always open once a token is minted, so
+          its commands stay in view. The explanation is behind its ⓘ. */}
+      <Disclosure
+        title="Registration tokens"
+        summary={regSummary}
+        open={regOpen}
+        onToggle={() => setRegOpen(!regOpen)}
+      >
       <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
-        <div style={cardTitle()}>Register New Runner</div>
         <div style={{ padding: 14 }}>
-          <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 14 }}>
-            For most installs, use <strong>+ Add Runner</strong> above — mint and copy a one-line command in one
-            step. This panel is the token audit trail and the manual command builder. Mint a{" "}
-            <strong>single-use</strong> registration token per install (24-hour expiry, shown once). Each token dies
-            on its first successful registration and records which runner consumed it. Revoking an unused token does
-            not affect registered runners — they hold long-lived API keys; to revoke a runner,{" "}
-            <strong>Deregister</strong> it above.
+          <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 14, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span>
+              Mint a <strong>single-use</strong> token per install, or use <strong>+ Add Runner</strong> above to mint
+              and copy a one-line command in one step.
+            </span>
+            <InfoToggle open={regInfo} onToggle={() => setRegInfo((v) => !v)} />
           </div>
+          {regInfo && (
+            <InfoBody margin="-8px 0 14px">
+              This is the token audit trail and the manual command builder. A token expires after 24 hours and is shown
+              once. Each token dies on its first successful registration and records which runner consumed it.
+              Revoking an unused token does not affect registered runners: they hold long-lived API keys; to revoke a
+              runner, <strong>Deregister</strong> it above.
+            </InfoBody>
+          )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {/* Mint row */}
@@ -2529,6 +2559,7 @@ export function Runners() {
           </div>
         </div>
       </div>
+      </Disclosure>
 
       {/* Provision a Runner (Phase 6): choices → runner.env + one-liner + docker run */}
       <ProvisionPanel origin={origin} token={minted?.token ?? "<TOKEN>"} serverVersion={serverBuild?.version} />

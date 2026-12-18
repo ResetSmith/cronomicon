@@ -73,6 +73,7 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindRunnerStorageOnDisk, checkRunnerStorageOnDisk},
 		{KindRunnerLocalKeys, checkRunnerLocalKeys},
 		{KindRunnerVaultFileIgnored, checkRunnerVaultFileIgnored},
+		{KindLocalInventoryUnbound, checkLocalInventoryUnbound}, // 2.7.0 deferred item 8
 	} {
 		if err := c.run(ctx, database); err != nil {
 			errs = append(errs, c.name+": "+err.Error())

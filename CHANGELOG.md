@@ -86,6 +86,13 @@ describes 2.7.0.
   - *API.* `targetGroups` on a job (list rows and the detail, `[]` for none),
     on the compose request, and on a run that was limited by them. Migration
     `2000_target_groups`.
+- **A notice for scopes that name no runner beside an agent on its own
+  inventory** (`local_inventory_unbound_scopes`, one per agency). Such an
+  agent takes any of the agency's scopes that name no runner, including one
+  its inventory file does not list, and fails the run; an ordinary runner may
+  take a scope only that agent can reach. The notice names the scopes and the
+  agents and says to bind them; it changes nothing and clears when every
+  scope names its runners.
 - **History lists the values a run was given.** Every run keeps the plain
   values it was handed, merged (its job's fixed values, then its schedule's,
   or its workflow's and an earlier step's, a reaction's or a file arrival's,
@@ -255,6 +262,25 @@ describes 2.7.0.
   *Env* is *Values handed to each run*, a schedule's panel says *Values handed
   to its runs*, and the workflow editor's *Inputs (A12)* is *Values from
   earlier steps*.
+- **Settings → Audit & Compliance: the fourteen retention windows are in
+  three groups** (*Runs and logs*, *Audit*, *Definitions and runners*), each
+  with a one-line hint and the rest behind its ⓘ. Recycle Bin's warning and
+  Audit Stream Files' "keep this the longest" stay on the line; Schedule
+  Pushes, which nothing writes since 2.6.0, is last. What a save sends is
+  unchanged.
+- **Runners: Register New Runner is the fold *Registration tokens*.** It is
+  open while the agency has no agent, closed once it has one, and the choice
+  is remembered in this browser; a minted token keeps it open, and its
+  summary counts the tokens and the unused ones. The explanation is behind
+  its ⓘ.
+- **Activity: Comfortable or Compact.** A switch at the end of the filters;
+  Compact puts each entry on one line (its summary cut short, the whole of
+  it on hover), about twice as many on a screen. Remembered in this browser;
+  Comfortable is the default and the cards as they were.
+- **Schedules → Reactions with none yet** says what a reaction is in one
+  example, where to add one (the editor of the definition that should run,
+  under *When it runs*, or `spec.reactions`), why *stopped* is an outcome of
+  its own, and links the user manual's section. It was three paragraphs.
 
 ### Fixed
 
@@ -279,6 +305,12 @@ describes 2.7.0.
   the target, say that a subset or a raw `--limit` replaces it for this run,
   and say the run is refused when the scope lists hosts and none has that
   name.
+- **A blank value for this run replaced an answer.** In the Run dialog, a
+  *value for this run* named as an input the job asks for and left blank
+  was ignored when the dialog judged the input answered, but sent as an
+  empty value, which replaced the answer at run time. It is no longer sent
+  (the answer is used, and the row says so); a blank row of any other name
+  is still sent, since an empty value can be meant there.
 
 ## [2.6.2] - 2026-12-16
 

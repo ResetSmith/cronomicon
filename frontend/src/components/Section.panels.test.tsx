@@ -85,6 +85,13 @@ describe("foldable section ids (2.7.0)", () => {
     for (const id of FILES.flatMap(idsIn)) expect(id).toMatch(/^(\$\{kind\}s|[a-z]+)\.[a-zA-Z]+$/);
   });
 
+  // Folds that are not a Section (a Disclosure with useSectionOpen) name
+  // their id in a call the pattern above cannot see (2.7.0 deferred items).
+  it("pins the folds kept through useSectionOpen", () => {
+    const src = (f: string) => readFileSync(resolve(__dirname, "..", f), "latin1");
+    expect(src("views/Runners.tsx")).toContain(`useSectionOpen("runners.registrationTokens"`);
+  });
+
   // Scopes keeps its three sections' choices through sectionChoice with ids
   // built from a fixed list, which the pattern above cannot see.
   it("Scopes remembers inventory, placement and ssh under scopes.<name>", () => {

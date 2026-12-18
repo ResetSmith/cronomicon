@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSectionChoicesForTests, setSectionChoice } from "../components/sectionChoices";
 import { MemoryRouter } from "react-router-dom";
 
 // v2.3.0 (Phase G3/G4, MA-26) — a runner has an OWNER, and an agent serves
@@ -94,6 +95,11 @@ const grant = (a: { id: string; name: string }, permissions: string[]) => ({
 });
 
 beforeEach(() => {
+  // 2.7.0: Registration tokens folds once the agency has an agent. These
+  // tests work in the token form, so it is opened, as a person would.
+  localStorage.clear();
+  resetSectionChoicesForTests();
+  setSectionChoice("runners.registrationTokens", true);
   RUNNERS = [AGENT, THEIRS, LEGACY, NARROWED];
   CAPS = { configureAppGlobal: true };
   ACCESS = null;
@@ -694,5 +700,35 @@ describe("Runners — a toolchain the agent could not look for", () => {
     const warning = await screen.findByText("could not check for ansible, terraform");
     expect(warning.getAttribute("title")).toContain("SystemCallErrorNumber=EPERM");
     expect(screen.getAllByText(/could not check for/).length).toBe(1);
+  });
+});
+
+// 2.7.0 (the plan's item 3): Registration tokens is a fold, open while the
+// agency has no agent and closed after, remembered; a person's choice wins.
+describe("Runners — Registration tokens folds", () => {
+  it("is closed when an agent is registered, open when none is, and remembers a choice", async () => {
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    TOKENS = [{ id: 1, status: "pending", label: "web", agencyName: "FIN", createdAt: "2026-01-01T00:00:00Z", expiresAt: "2026-01-02T00:00:00Z" }];
+    renderRunners();
+    const fold = await screen.findByRole("button", { name: /Registration tokens/ });
+    await waitFor(() => expect(fold.getAttribute("aria-expanded")).toBe("false"));
+    expect(fold.textContent).toMatch(/1 token · 1 unused/);
+    expect(screen.queryByRole("button", { name: "Mint token" })).toBeNull();
+    fireEvent.click(fold);
+    expect(await screen.findByRole("button", { name: "Mint token" })).toBeTruthy();
+    cleanup();
+
+    renderRunners();
+    const again = await screen.findByRole("button", { name: /Registration tokens/ });
+    await waitFor(() => expect(again.getAttribute("aria-expanded")).toBe("true"));
+    cleanup();
+
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    RUNNERS = [];
+    renderRunners();
+    const none = await screen.findByRole("button", { name: /Registration tokens/ });
+    await waitFor(() => expect(none.getAttribute("aria-expanded")).toBe("true"));
   });
 });

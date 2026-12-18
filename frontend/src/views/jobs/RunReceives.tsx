@@ -132,10 +132,15 @@ export function RunReceives({
             ))}
             {envRows.map((row, i) => {
               const key = row.key.trim();
-              const outranks = [
-                key && inputNames.includes(key) ? "the answer to this input" : "",
-                key && key in jobEnv ? "the job's fixed value" : "",
-              ].filter(Boolean);
+              // A blank row over an input is not sent (Jobs.tsx sentEnvRows):
+              // the answer is used, so it outranks nothing.
+              const blankOverInput = !!key && inputNames.includes(key) && row.value.trim() === "";
+              const outranks = blankOverInput
+                ? []
+                : [
+                    key && inputNames.includes(key) ? "the answer to this input" : "",
+                    key && key in jobEnv ? "the job's fixed value" : "",
+                  ].filter(Boolean);
               return (
                 <li key={`r${i}`} style={rowStyle()}>
                   <span aria-hidden style={dot(c.warning)} />
@@ -145,6 +150,9 @@ export function RunReceives({
                   <KindTag title="Typed here, for this run only. Plaintext: visible in the run's log.">Value for this run</KindTag>
                   {outranks.length > 0 && (
                     <span style={{ fontSize: c.fontXs, color: c.warning }}>outranks {outranks.join(" and ")}</span>
+                  )}
+                  {blankOverInput && (
+                    <span style={{ fontSize: c.fontXs, color: c.textMuted }}>left blank: not sent, the answer above is used</span>
                   )}
                   <RemoveBtn label={`Remove the value for this run ${key || "(unnamed)"}`} onClick={() => onEnvRows(envRows.filter((_, j) => j !== i))} />
                 </li>

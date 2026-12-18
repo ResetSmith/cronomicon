@@ -4464,7 +4464,8 @@
                         value (the section's summary counts them as <em>N override(s)</em>). The plaintext value is
                         applied to this run only, on top of any schedule env &mdash; it wins per key, including over a
                         declared input of the same name and over the job's fixed value, and its row says which it
-                        outranks. The job's own fixed values are listed in the same list, read-only, and one replaced
+                        outranks. A row named as an input and left blank is not sent: the input's answer is used, and
+                        the row says so. The job's own fixed values are listed in the same list, read-only, and one replaced
                         for this run says so. (Before 2.7.0 they were a collapsed <em>Add an override</em> subgroup
                         with a <strong>+ Add variable</strong> editor, and the job's fixed values were not shown.)</p>
                 </div>
@@ -7446,7 +7447,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     so). The <strong>My triggers</strong> chip is the Actor filter pointed at you, so setting one clears
                     the other. A pager under the feed counts the filtered total (<em>1&ndash;25 of 312 events</em>), and
                     a filtered empty state names what it searched for, with a <strong>Clear filters</strong> reset and a
-                    jump to the full 90-day retention.
+                    jump to the full 90-day retention. <strong>Comfortable</strong> and <strong>Compact</strong> at the
+                    end of the filters (since 2.7.0) set the cards' height: Compact puts each entry on one line, its
+                    summary cut short with the whole of it on hover. The choice is remembered in this browser.
                 </p>
                 <p>Cards that involve a runner carry a chip with the runner's <strong>name</strong>; on a run an
                     operator stopped, both the person and the runner show. Drain, key-scan and resync events name the
@@ -8113,15 +8116,17 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         &lt;name&gt;</code>) installs a second agent beside the first on the same machine, under its
                     own OS user, unit and directories — the <a href="runner-install.html">Runner Install Guide</a> has
                     the procedure.</p>
-                <p><strong>Keys kept on a new runner</strong> (since 2.5.8). The <strong>Register New Runner</strong> panel's
+                <p><strong>Keys kept on a new runner</strong> (since 2.5.8). The <strong>Advanced: pre-authored install</strong> panel's
                     steps end with a note that says it in this order. First the limit: no setting stops an Ansible or Terraform run's <code>ssh</code> from offering
                     the agent account's own default keys in <code>~/.ssh</code> (for an installed agent, its state
                     directory, e.g. <code>/var/lib/cronomicon-runner/.ssh</code>), so that directory should hold no
                     private key. Then: a runner enrolled now starts with <em>Allow keys kept on this runner</em> off, so it
                     uses only the keys Cronomicon hands it until an administrator allows kept keys in its settings. A
                     runner enrolled before 2.5.8 keeps what it had.</p>
-                <p>The <strong>Register New Runner</strong> panel below is the token audit trail and the manual command
-                    builder. <strong>Mint token</strong> creates a <strong>single-use</strong> <code>crn_reg_*</code>
+                <p><strong>Registration tokens</strong> below the registry (the <strong>Register New Runner</strong> panel
+                    until 2.7.0) is the token audit trail and the manual command builder. It is a fold: open while the
+                    agency has no agent, closed once it has one, and your choice is remembered in this browser; a
+                    token you mint keeps it open, and its explanation is behind its &#9432;. <strong>Mint token</strong> creates a <strong>single-use</strong> <code>crn_reg_*</code>
                     token (24-hour expiry) for <em>one</em> install, with an optional label (e.g. the intended runner
                     name). The plaintext is shown <strong>only once at mint</strong> — use
                     <strong>Reveal</strong>/<strong>Copy</strong> immediately, or copy the install command with the
@@ -8532,7 +8537,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                                     <strong>Audit Export</strong> has an <em>SSH Certificates</em> event type since 2.5.8. <strong>Host Key
                                         History</strong> (default 365 days) governs only runner host keys that were
                                     rejected, removed or replaced; a key a runner currently trusts is never pruned,
-                                    whatever the window. <code>0</code> means keep forever, and a
+                                    whatever the window. Since 2.7.0 the card groups them under <em>Runs and logs</em>,
+                                    <em>Audit</em> and <em>Definitions and runners</em>, each with a one-line hint and
+                                    the rest of its explanation behind its &#9432;. <code>0</code> means keep forever, and a
                                     change applies on the next nightly sweep. <strong>Audit Stream Files</strong>
                                     (<code>auditLogFiles</code>, default <strong>730 days</strong>) bounds the on-disk
                                     compliance audit stream <code>audit.log</code> — deliberately longer than the Change
@@ -9448,7 +9455,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                 <ol class="steps">
                     <li>Choose the image: <strong>slim</strong> (bash/perl/powershell/python over SSH or an isolated
                         segment) or <strong>fat</strong> (ansible local toolchain).</li>
-                    <li>In <a href="#runners">Runners → + Add Runner</a> (or the <em>Register New Runner</em> panel),
+                    <li>In <a href="#runners">Runners → + Add Runner</a> (or <em>Registration tokens</em>),
                         choose the <strong>Agency the runner is for</strong> — it becomes the agent's owner, and the
                         agent will serve that agency's runs and no other's. The select is fixed to the agency you are
                         working in, so switch to the runner's agency first (a token is not minted in Administration). Then <strong>Mint &amp; build command</strong>

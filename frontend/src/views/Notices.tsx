@@ -83,6 +83,8 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string; noun
   job_script_gone: { title: "A job's script was removed from Git", to: "/jobs", toLabel: "Jobs" },
   // 2.5.3 CA7: every job names a scope; one made before with none is listed.
   job_without_scope: { title: "Jobs built in the app have no scope", to: "/jobs", toLabel: "Jobs" },
+  // 2.7.0: an agent on its own inventory beside scopes that name no runner.
+  local_inventory_unbound_scopes: { title: "Scopes name no runner beside an agent on its own inventory", to: "/scopes", toLabel: "Scopes" },
   // 2.5.6 VP-4: Ansible Vault jobs that name no password, before 2.5.7 needs one.
   vault_password_unnamed: { title: "Ansible Vault jobs name no password", to: "/jobs", toLabel: "Jobs" },
   // 2.6.1 HO-10: a mark to hand a definition over to the repository has waited.

@@ -1866,6 +1866,17 @@ export function RunDialog({
   // UDV1 — declared run inputs. Pre-fill each with its default so an untouched default
   // is still submitted (UDV8). Answers fold into the per-run env overrides.
   const declaredPrompts = jobDetail.prompts ?? [];
+  // The values for this run that are SENT (the 2.7.0 review's item 9): a row
+  // with no name is not, and neither is a blank row named as an input the job
+  // asks for. The answer is used for it, as resolveInput already says; sent as
+  // "" it replaced the answer at run time. A blank row of any other name is
+  // sent: an empty value can be meant there (the job's fixed value, an
+  // undeclared name).
+  const inputNameSet = new Set(declaredPrompts.map((p) => p.name));
+  const sentEnvRows = envRows.filter((r) => {
+    const k = r.key.trim();
+    return k !== "" && !(inputNameSet.has(k) && r.value.trim() === "");
+  });
   const [promptVals, setPromptVals] = useState<Record<string, string>>({});
   // The declarations arrive asynchronously with the detail, so seed the defaults when
   // they land — keeping anything the operator has already typed.
@@ -2017,10 +2028,7 @@ export function RunDialog({
       const v = (promptVals[p.name] ?? "").trim();
       if (v) env[p.name] = v;
     }
-    for (const r of envRows) {
-      const k = r.key.trim();
-      if (k) env[k] = r.value;
-    }
+    for (const r of sentEnvRows) env[r.key.trim()] = r.value;
     // RP-Q4 — chips and the raw pattern never travel together; the UI disables
     // one while the other is set, and this guard makes the exclusion true even
     // if state slipped past that (e.g. a toggle left on behind a disabled box).
@@ -2240,7 +2248,7 @@ export function RunDialog({
     if (unresolvedRefs > 0) setVarsOpen(true);
   }, [unresolvedRefs]);
 
-  const namedOverrides = envRows.filter((r) => r.key.trim() !== "").length;
+  const namedOverrides = sentEnvRows.length;
   // 2.7.0: who takes the run is said here, with where it goes (Runs on is in
   // Where it runs now); How it logs in says the identity alone.
   const targetsSummary = [
@@ -2365,8 +2373,7 @@ export function RunDialog({
     deviations.push({
       label: "Values for this run",
       // Each is an override of whatever else would give the name a value.
-      detail: envRows
-        .filter((r) => r.key.trim() !== "")
+      detail: sentEnvRows
         .map((r) => `${r.key.trim()}=${r.value}`)
         .join(", ") + " (override)",
     });
@@ -2428,7 +2435,8 @@ export function RunDialog({
   // views/jobs/runSummary.ts; everything below is just the wiring.
   const runSummary = buildRunSummary({
     inputStates,
-    envRows,
+    // What is sent, so the rail never calls a row that is not sent an override.
+    envRows: sentEnvRows,
     addedRefs,
     jobEnv: jobDetail.env ?? {},
     declaredRefs: preflight.declared,

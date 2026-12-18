@@ -154,4 +154,43 @@ describe("RunDialog — what a run sends does not move (2.7.0)", () => {
     expect(onRun.mock.calls).toHaveLength(1);
     expect(onRun.mock.calls[0]).toMatchSnapshot();
   });
+
+  // The 2.7.0 review's item 9: a value for this run left blank, named as an
+  // input the job asks for, was sent as "" and replaced the answer at run time
+  // while the dialog showed the input answered. It is not sent, and the row
+  // says so; a blank row of any other name is still sent.
+  it("a blank value for this run named as an input does not replace the answer", async () => {
+    detailResponse = makeJob([{ name: "TICKET", required: true }], { REGION: "eu-1" });
+    const onRun = vi.fn<OnRun>(async () => ({ ok: true }));
+    const { container } = render(
+      <RunDialog
+        job={{ id: 1, name: "deploy-api", type: "bash", scope: "Prod", executor: "runner" } as unknown as Job}
+        scopes={[{ id: "s1", scope: "Prod", hosts: ["web-1"] }] as unknown as ComponentProps<typeof RunDialog>["scopes"]}
+        busy={false}
+        onCancel={vi.fn()}
+        onRun={onRun}
+        onDone={vi.fn()}
+      />,
+    );
+    const q = within(container);
+    const runBtn = () => {
+      const buttons = q.getAllByRole("button");
+      return buttons[buttons.length - 1] as HTMLButtonElement;
+    };
+    await vi.waitFor(() => expect(q.getByLabelText("TICKET")).toBeTruthy());
+    fireEvent.change(q.getByLabelText("TICKET"), { target: { value: "CHG-42" } });
+    await addRunValue(q, "TICKET", "");
+    await addRunValue(q, "REGION", "");
+    expect(q.getByText(/left blank: not sent, the answer above is used/)).toBeTruthy();
+    // The review gate: each section looked at, as a person must.
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
+
+    fireEvent.click(runBtn());
+    fireEvent.click(runBtn());
+    await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
+    const env = onRun.mock.calls[0][1] as Record<string, string>;
+    expect(env.TICKET).toBe("CHG-42");
+    expect(env.REGION).toBe("");
+  });
 });
