@@ -13,7 +13,7 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.7.0] - Unreleased
+## [2.7.0] - 2026-12-18
 
 A minor release (it began as 2.6.3): a job can target inventory groups; a
 run's log names the secret behind each mask, and the runs API masks a
