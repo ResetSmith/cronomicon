@@ -1,0 +1,163 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// renameClient is a dev-login session working in the ordinary agency, with a
+// script for jobs to bind.
+type renameClient struct {
+	t      *testing.T
+	base   string
+	client *http.Client
+	csrf   string
+}
+
+func newRenameClient(t *testing.T) (*renameClient, func(q string, args ...any) string) {
+	t.Helper()
+	ts, pool := newTestServer(t)
+	if _, err := pool.ExecContext(context.Background(),
+		`INSERT INTO scripts(name, run_type, command, executor, content_hash, source_path, synced_at)
+		 VALUES('backup-db','bash','pg_dump mydb','ssh','sha256:aaa','scripts/backup-db.yaml','t')`); err != nil {
+		t.Fatalf("seed script: %v", err)
+	}
+	client, csrf := devLoginWithCSRF(t, ts)
+	workInAgency(t, pool, client)
+	copyGlobalDefsToWorkRepo(t, pool)
+	one := func(q string, args ...any) string {
+		t.Helper()
+		var s *string
+		if err := pool.QueryRow(q, args...).Scan(&s); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	return &renameClient{t: t, base: ts.URL, client: client, csrf: csrf}, one
+}
+
+func (c *renameClient) do(method, path string, body any) (int, map[string]any) {
+	c.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, c.base+path, r)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", c.csrf)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	if out == nil {
+		out = map[string]any{"_raw": string(raw)}
+	}
+	return resp.StatusCode, out
+}
+
+func (c *renameClient) must(method, path string, body any) map[string]any {
+	c.t.Helper()
+	code, out := c.do(method, path, body)
+	if code >= 300 {
+		c.t.Fatalf("%s %s = %d %v", method, path, code, out)
+	}
+	return out
+}
+
+// TestNM_ARenamedJobAndTheWorkflowThatRunsItStillSave renames a job built in
+// the app that a workflow built in the app pins, then sends both editors'
+// untouched saves, reads the job's revision history (written under the old
+// name), and checks the preview changed nothing.
+func TestNM_ARenamedJobAndTheWorkflowThatRunsItStillSave(t *testing.T) {
+	c, one := newRenameClient(t)
+	jobBody := map[string]any{"name": "build", "scriptRef": "backup-db", "scope": "Prod", "description": "first"}
+	created := c.must(http.MethodPost, "/api/v1/jobs", jobBody)
+	jobID := itoa(int64(created["id"].(float64)))
+	jobUID := created["uid"].(string)
+	jobBody["description"] = "second"
+	c.must(http.MethodPut, "/api/v1/jobs/"+jobID, jobBody)
+
+	wfBody := map[string]any{"name": "flow", "steps": []any{
+		map[string]any{"type": "job", "name": "build", "jobUid": jobUID},
+	}}
+	wf := c.must(http.MethodPost, "/api/v1/workflows", wfBody)
+	wfID := itoa(int64(wf["id"].(float64)))
+
+	// The preview changes nothing.
+	prev := c.must(http.MethodPost, "/api/v1/jobs/"+jobID+"/rename?dryRun=1", map[string]any{"name": "compile"})
+	if prev["dryRun"] != true || prev["oldName"] != "build" {
+		t.Fatalf("preview: %v", prev)
+	}
+	if got := one(`SELECT name FROM jobs WHERE uid = ?`, jobUID); got != "build" {
+		t.Fatalf("the preview renamed the job: %s", got)
+	}
+	if ws, _ := prev["workflows"].([]any); len(ws) != 1 {
+		t.Fatalf("the preview lists %v workflows, want flow", prev["workflows"])
+	}
+
+	c.must(http.MethodPost, "/api/v1/jobs/"+jobID+"/rename", map[string]any{"name": "compile"})
+	if got := one(`SELECT name FROM jobs WHERE uid = ?`, jobUID); got != "compile" {
+		t.Fatalf("job name = %s", got)
+	}
+
+	// The job's editor sends back what it loaded, under the new name.
+	jobBody["name"] = "compile"
+	c.must(http.MethodPut, "/api/v1/jobs/"+jobID, jobBody)
+
+	// The workflow's editor sends back the graph it loaded.
+	detail := c.must(http.MethodGet, "/api/v1/workflows/"+wfID, nil)
+	c.must(http.MethodPut, "/api/v1/workflows/"+wfID, map[string]any{"name": "flow", "steps": detail["steps"]})
+
+	// The job's history keeps what was written under its old name.
+	code, revs := c.do(http.MethodGet, "/api/v1/definitions/job/compile/revisions", nil)
+	if code != http.StatusOK {
+		t.Fatalf("revisions = %d %v", code, revs)
+	}
+	items, _ := revs["items"].([]any)
+	var actions []string
+	for _, it := range items {
+		actions = append(actions, it.(map[string]any)["action"].(string))
+	}
+	got := strings.Join(actions, ",")
+	for _, want := range []string{"created", "updated", "renamed"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("revisions of the renamed job: %s, want %s among them", got, want)
+		}
+	}
+
+	// The workflow's first revision, saved when its step was called build,
+	// restores: the step is brought up to its job's name.
+	c.must(http.MethodPost, "/api/v1/definitions/workflow/flow/revisions/1/restore", nil)
+	if steps := one(`SELECT steps FROM workflows WHERE name = 'flow'`); !strings.Contains(steps, `"compile"`) || strings.Contains(steps, `"build"`) {
+		t.Fatalf("restored graph: %s", steps)
+	}
+
+	// A workflow is renamed too, and keeps its runs' identity.
+	wfUID := wf["uid"].(string)
+	c.must(http.MethodPost, "/api/v1/workflows/"+wfID+"/rename", map[string]any{"name": "pipeline"})
+	if got := one(`SELECT name FROM workflows WHERE uid = ?`, wfUID); got != "pipeline" {
+		t.Fatalf("workflow name = %s", got)
+	}
+	if got := one(`SELECT name FROM definition_former_names WHERE uid = ?`, wfUID); got != "flow" {
+		t.Fatalf("former name of the workflow = %s", got)
+	}
+
+	// A name another of the agency's jobs holds is refused.
+	c.must(http.MethodPost, "/api/v1/jobs", map[string]any{"name": "other", "scriptRef": "backup-db", "scope": "Prod"})
+	if code, out := c.do(http.MethodPost, "/api/v1/jobs/"+jobID+"/rename", map[string]any{"name": "other"}); code != http.StatusConflict {
+		t.Fatalf("rename onto a held name = %d %v", code, out)
+	}
+}

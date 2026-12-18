@@ -18,6 +18,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/entitycode"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/rename"
 	"github.com/ResetSmith/cronomicon/internal/runner"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -133,6 +134,7 @@ const (
 	revActionUpdated  = "updated"
 	revActionDeleted  = "deleted"
 	revActionRestored = "restored"
+	revActionRenamed  = "renamed" // 2.7.1 NM: the name changed; the state is the definition's at that moment
 )
 
 // revKindTable maps a kind to its definition table. Also the allowlist: a kind
@@ -264,11 +266,19 @@ func (s *Server) listRevisions(w http.ResponseWriter, r *http.Request) {
 	// before revisions carried a uid is read when the name is one definition's.
 	// A global administrator for compose reads the name's whole history, a
 	// purged definition's included, as before.
+	//
+	// A definition's revisions are found by its identity, not by the name
+	// each was written under: a renamed definition's history includes what
+	// was saved before the rename (2.7.1 NM).
+	table := revKindTable[kind]
 	q := `SELECT revision_no, action, actor, created_at, snapshot_digest, snapshot_json
 		  FROM definition_revisions
-		 WHERE kind = ? AND source = 'cronomicon' AND name = ?`
-	args := []any{kind, name}
-	if id, _ := auth.IdentityFrom(r.Context()); !id.GlobalAdmin(auth.PermCompose) {
+		 WHERE kind = ? AND source = 'cronomicon'`
+	args := []any{kind}
+	if id, _ := auth.IdentityFrom(r.Context()); id.GlobalAdmin(auth.PermCompose) {
+		q += ` AND (name = ? OR uid IN (SELECT uid FROM ` + table + ` WHERE name = ? AND COALESCE(uid, '') <> ''))`
+		args = append(args, name, name)
+	} else {
 		mine, all, derr := s.composableByName(r, kind, name)
 		if derr != nil {
 			httpx.Fail500(w, s.log, "db_error", derr)
@@ -283,7 +293,8 @@ func (s *Server) listRevisions(w http.ResponseWriter, r *http.Request) {
 			args = append(args, d.uid)
 		}
 		if all == 1 {
-			cond += " OR COALESCE(uid, '') = ''"
+			cond += " OR (COALESCE(uid, '') = '' AND name = ?)"
+			args = append(args, name)
 		}
 		q += cond + ")"
 	}
@@ -368,10 +379,10 @@ func (s *Server) restoreRevision(w http.ResponseWriter, r *http.Request) {
 	var snap string
 	err = s.db.QueryRowContext(r.Context(), `
 		SELECT snapshot_json FROM definition_revisions
-		 WHERE kind = ? AND source = 'cronomicon' AND name = ? AND revision_no = ?
-		   AND (uid = ? OR (? = 1 AND COALESCE(uid, '') = ''))
+		 WHERE kind = ? AND source = 'cronomicon' AND revision_no = ?
+		   AND (uid = ? OR (? = 1 AND COALESCE(uid, '') = '' AND name = ?))
 		 ORDER BY (uid = ?) DESC LIMIT 1`,
-		kind, name, no, liveUID, all, liveUID).Scan(&snap)
+		kind, no, liveUID, all, name, liveUID).Scan(&snap)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "no such revision")
 		return
@@ -403,6 +414,10 @@ func (s *Server) restoreRevision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.Name = name
+		// A step pinned to a job or child renamed since this revision carries
+		// the name it had then; the editor's checks want the name it has now
+		// (2.7.1 NM). What it runs is the pin either way.
+		in.Steps = rename.CurrentNames(r.Context(), s.db, in.Steps)
 		// No tag splice here: unlike jobComposeInput, workflowComposeInput carries
 		// no Tags field at all — workflow tags are written only through their own
 		// endpoint, so the compose upsert cannot clobber them.

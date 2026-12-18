@@ -2,6 +2,8 @@ package rename
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -281,4 +283,56 @@ type stepT = workflow.Step
 
 func parse(raw string) ([]workflow.Step, error) {
 	return workflow.ParseSteps(strings.TrimSpace(raw))
+}
+
+// Querier is *sql.DB and *sql.Tx alike.
+type Querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// CurrentNames gives every pinned step of raw the name its definition has
+// now: a job step's name (and every reference to its old key), a sub-workflow
+// step's "workflow". A revision of a workflow saved before one of its jobs or
+// children was renamed is restored through it (the editors refuse a pinned
+// step whose name is not its definition's). A step it cannot bring up to date
+// (its definition gone, a key clash) is left as it was, for the save's own
+// checks to answer.
+func CurrentNames(ctx context.Context, q Querier, raw []byte) []byte {
+	steps, err := parse(string(raw))
+	if err != nil {
+		return raw
+	}
+	jobs := map[string]string{}
+	children := map[string]string{}
+	walkTyped(steps, func(s workflow.Step) {
+		switch {
+		case stepKind(s) == "job" && s.JobUID != "":
+			jobs[s.JobUID] = s.Name
+		case stepKind(s) == "workflow" && s.WorkflowUID != "":
+			children[s.WorkflowUID] = s.Workflow
+		}
+	})
+	current := func(table, uid string) string {
+		var n string
+		if err := q.QueryRowContext(ctx, `SELECT name FROM `+table+` WHERE uid = ?`, uid).Scan(&n); err != nil {
+			return ""
+		}
+		return n
+	}
+	out := raw
+	for uid, had := range jobs {
+		if now := current("jobs", uid); now != "" && now != had {
+			if next, changed, err := rewriteJobSteps(out, uid, had, now); err == nil && changed {
+				out = next
+			}
+		}
+	}
+	for uid, had := range children {
+		if now := current("workflows", uid); now != "" && now != had {
+			if next, changed, err := rewriteWorkflowSteps(out, uid, now); err == nil && changed {
+				out = next
+			}
+		}
+	}
+	return out
 }

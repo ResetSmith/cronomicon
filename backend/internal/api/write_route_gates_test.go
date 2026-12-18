@@ -143,6 +143,8 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/jobs":                                                   {clsCompose, "requireComposeScope on the job's scope"},
 	"PUT /api/v1/jobs/{jobId}":                                            {clsCompose, "requireComposeScope on the existing scope and the new one"},
 	"DELETE /api/v1/jobs/{jobId}":                                         {clsCompose, "requireComposeScope on the job's scope"},
+	"POST /api/v1/jobs/{jobId}/rename":                                    {clsCompose, "requireComposeJobLeaving on the job as it is (an edit's gate)"},
+	"POST /api/v1/workflows/{workflowId}/rename":                          {clsCompose, "requireComposeStepScopes and requireJoblessWorkflowOwner on the stored graph (an edit's gate)"},
 	"PUT /api/v1/moves/{kind}/{uid}":                                      {clsCompose, "2.6.1 HO-2: the definition's own delete gate (question 291)"},
 	"DELETE /api/v1/moves/{kind}/{uid}":                                   {clsCompose, "2.6.1 HO-2: the definition's own delete gate (question 291)"},
 	"DELETE /api/v1/pending-runs/{id}":                                    {clsVerb, "the owner's agency and scope (404, C11), then a run verb on every scope the pending run would touch (GC-11)"},
