@@ -844,9 +844,9 @@ export function WorkflowEditor() {
   if (loadErr) return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   if ((complexGraph || forceCanvas) && canvasTree) {
     const markDirty = () => setCanvasDirty(true);
-    const leave = () => {
+    const leave = (to = "/workflows") => {
       if (canvasDirty && !window.confirm("Discard unsaved changes to this workflow?")) return;
-      navigate("/workflows");
+      navigate(to);
     };
     const simpleOk = canvasIsSimple();
     return (
@@ -898,10 +898,7 @@ export function WorkflowEditor() {
             summary={whenSummary}
             purpose={WHEN_PURPOSE}
           >
-            {whenFields(markDirty, () => {
-              if (canvasDirty && !window.confirm("Discard unsaved changes to this workflow?")) return;
-              navigate("/schedule-builder");
-            })}
+            {whenFields(markDirty, () => leave("/schedule-builder"))}
           </ComposeSection>
         </div>
 
@@ -924,7 +921,7 @@ export function WorkflowEditor() {
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button onClick={submitCanvas} disabled={busy} style={btn()}>{busy ? (isEdit ? "Saving…" : "Creating…") : isEdit ? "Save" : "Create workflow"}</button>
           <button onClick={toSimpleEditor} disabled={busy || !simpleOk} title={simpleOk ? "Switch to the linear (Simple) editor" : "This graph nests parallel/branch steps — not representable in the linear editor"} style={btnGhost()}>Simple editor</button>
-          <button onClick={leave} disabled={busy} style={btnGhost()}>← Back to workflows</button>
+          <button onClick={() => leave()} disabled={busy} style={btnGhost()}>← Back to workflows</button>
           {isEdit && (
             <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8, alignItems: "center" }}>
               {pendingDelete ? (
