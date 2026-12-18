@@ -2941,6 +2941,26 @@
                     <li>The choice <strong>persists in your browser</strong>, so a collapse survives reloads and new
                         tabs. Click the control again (now labelled <em>Expand sidebar</em>) to restore it.</li>
                 </ul>
+                <h4>Folding a section of an expanded row</h4>
+                <p>Since 2.6.3 every section of an expanded row on Jobs, Workflows, Runners, Scripts, Schedules and
+                    History's run detail folds: click its title (or the <span class="kbd">▼</span> beside it). The choice
+                    is kept in this browser for that page and section, not for that one row: fold <em>Analytics</em> on
+                    one job and every job's row shows it folded until you open it again. Everything starts open.</p>
+                <ul>
+                    <li>A folded section keeps its count in its title, and shows a mark when it holds something you
+                        should see: references that will not resolve, serious lint findings, required inputs a run went
+                        without, a run still going.</li>
+                    <li>A folded section's content is not loaded, so folding what you never read (Analytics, a long
+                        log) makes the row open faster.</li>
+                    <li>On Scopes the three sections (Inventory, Placement, SSH logins) start closed as before, and
+                        are remembered the same way; Placement still opens itself when it has a problem, until you have
+                        chosen.</li>
+                    <li>History's acknowledgement and notes card does not fold, so <em>Acknowledge</em> is always in
+                        view.</li>
+                    <li>The job composer's five parts fold too, and a folded part says in one line what it holds; what
+                        you typed in a folded part is kept and saved. A new job always opens with every part open,
+                        and a failed save opens them all.</li>
+                </ul>
                 <div class="callout note">
                     <div class="ct"><span class="em">⌨️</span> Keyboard &amp; motion</div>
                     <p>Every control the app draws — buttons, tabs, pager controls, sidebar links — shows a

@@ -79,6 +79,34 @@ describes 2.6.3.
   - *API.* `targetGroups` on a job (list rows and the detail, `[]` for none),
     on the compose request, and on a run that was limited by them. Migration
     `2000_target_groups`.
+- **History lists the values a run was given.** Every run keeps the plain
+  values it was handed, merged (its job's fixed values, then its schedule's,
+  or its workflow's and an earlier step's, a reaction's or a file arrival's,
+  then the run's own), but nothing showed them. `GET /runs/{traceId}` now
+  returns them as `env` (on the detail only, never on the list, none for a
+  setup run), masked at display as the run's outputs are, so a value that is
+  a stored secret's shows as `[REDACTED:NAME]`. History lists them under
+  *Values it was given*, each tagged **for this run**, **set by Cronomicon**
+  (a `CRONOMICON_` name a reaction or a file arrival adds) or **from the job
+  or its schedule**: the run keeps the merged value only, so that tag does
+  not say which of the two. Runs from before the upgrade show theirs too.
+- **Sections fold.** Every section of an expanded row on Jobs, Workflows,
+  Runners, Scripts, Schedules and History's run detail folds from its title,
+  and the choice is kept in this browser per page and section (fold
+  *Analytics* on one job and every job shows it folded). Everything starts
+  open. A folded section keeps its count in its title and shows a mark for a
+  warning it holds (references that will not resolve, serious lint findings,
+  required inputs a run went without, a run still going), and what it would
+  load is not asked for. Scopes' three sections are remembered the same way
+  and still start closed. History's acknowledgement and notes card does not
+  fold. The job composer's five parts fold too, each saying in one line what
+  it holds; a new job always opens with every part open, and a failed save
+  opens them all.
+- **A schedule's values in the composer and the job's panel.** A schedule can
+  hand values to the runs it starts; *What the script receives* now lists
+  them as read-only rows tagged *From a schedule*, and a fixed value a
+  schedule replaces says so on both rows. The Run dialog says a run started
+  by hand is not given them.
 
 ### Changed
 
@@ -207,9 +235,20 @@ describes 2.6.3.
   value that is part of another secret's name is no longer masked inside the
   mask, and two values that partly overlap are masked as one stretch, where
   the second one's tail used to stay in clear.
+- **A run's log is taller where it has the room**: 600 px where it opens at
+  full width (History, a job's and a workflow's Recent runs), 400 px in a
+  runner's Recent jobs. **Taller**, beside the copy button, takes it to nearly
+  the window's height and is remembered in this browser.
+- **Labels that pointed at old names**: the composer's warnings and buttons
+  say *Asked at run time* (they said *Run inputs*), the Schedule Builder's
+  *Env* is *Values handed to each run*, a schedule's panel says *Values handed
+  to its runs*, and the workflow editor's *Inputs (A12)* is *Values from
+  earlier steps*.
 
 ### Fixed
 
+- **History said a run does not record its job's fixed values.** It does
+  (see *History lists the values a run was given*); the sentence is gone.
 - **The Run dialog states a job's own target.** A job that names a target
   runs against it whenever the run picks no hosts or groups, and for Ansible
   it is passed as `--limit`. The dialog read only its own pickers, so its
