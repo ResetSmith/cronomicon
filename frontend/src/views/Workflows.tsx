@@ -787,7 +787,7 @@ export function Workflows() {
                   </Section>
                 </div>
 
-                {/* 2.6.3 — the step graph takes the right column, where it has
+                {/* 2.7.0 — the step graph takes the right column, where it has
                     the room; the runs are below both columns (as on Jobs). */}
                 <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
                   <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">

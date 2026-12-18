@@ -10,7 +10,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
-// 2.6.3: a job may name inventory groups as its target. RunGroups is the one
+// 2.7.0: a job may name inventory groups as its target. RunGroups is the one
 // rule for which groups a run is limited to; it is read by the local runner,
 // the manifest's target set and the manifest's --limit, so the three cannot
 // say different things.

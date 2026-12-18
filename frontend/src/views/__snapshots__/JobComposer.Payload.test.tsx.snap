@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`JobComposer — what a save sends does not move (2.6.3) > a fully populated job, opened and saved untouched 1`] = `
+exports[`JobComposer — what a save sends does not move (2.7.0) > a fully populated job, opened and saved untouched 1`] = `
 [
   {
     "body": {

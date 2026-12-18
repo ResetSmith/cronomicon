@@ -64,8 +64,8 @@ afterEach(() => {
 const makeJob = (prompts: JobPrompt[], env?: Record<string, string>): Job =>
   ({ id: 1, name: "deploy-api", type: "bash", scope: "Prod", executor: "ssh", prompts, env }) as unknown as Job;
 
-// 2.6.3 — the Run dialog's sections are renamed and its first section becomes
-// one list of what the script receives (.aidata/20261216-2.6.3-run-dialog-
+// 2.7.0 — the Run dialog's sections are renamed and its first section becomes
+// one list of what the script receives (.aidata/20261216-2.7.0-run-dialog-
 // alignment.md). That is a different drawing of the same dialog: what a run
 // SENDS must not move. This test was written against the dialog as it was
 // before that work, and its snapshot is the proof.
@@ -96,7 +96,7 @@ async function addRunReference(q: Q, kind: "secret" | "var" | "key", name: strin
   fireEvent.change(nameSelect, { target: { value: name } });
 }
 
-describe("RunDialog — what a run sends does not move (2.6.3)", () => {
+describe("RunDialog — what a run sends does not move (2.7.0)", () => {
   it("an answer, a value for this run, one added reference of each kind, a login and a host", async () => {
     caps = { manageEnvVars: true, configureApp: false };
     knownVars = ["EXTRA_VAR"];

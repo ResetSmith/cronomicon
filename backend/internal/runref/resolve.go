@@ -56,7 +56,7 @@ type Resolved struct {
 	// for the run's log-redaction dictionary. Variable values are log-safe (D7)
 	// and are NOT included.
 	Redact []string
-	// RedactNames says what each of those values is called (2.6.3): the stored
+	// RedactNames says what each of those values is called (2.7.0): the stored
 	// secret's key or the SSH key's label, with its owner agency's id. The run's
 	// log masks a value under its name. It is beside Redact, never in its
 	// place: every fail-closed check counts and reads Redact. A secret read

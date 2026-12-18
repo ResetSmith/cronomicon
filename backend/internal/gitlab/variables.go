@@ -199,7 +199,7 @@ func MarshalRequires(tokens []string) string {
 // MaxTargetGroups bounds how many inventory groups one job names.
 const MaxTargetGroups = 32
 
-// NormalizeTargetGroups is a job's target groups as they are stored (2.6.3):
+// NormalizeTargetGroups is a job's target groups as they are stored (2.7.0):
 // trimmed, blanks dropped, each name once, in the order given.
 func NormalizeTargetGroups(groups []string) []string {
 	out := make([]string, 0, len(groups))

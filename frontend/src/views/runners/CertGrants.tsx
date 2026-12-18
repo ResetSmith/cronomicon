@@ -21,7 +21,7 @@ function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warni
   return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
 }
 
-// A sub-heading and, behind its ⓘ, what the thing is (2.6.3). The two
+// A sub-heading and, behind its ⓘ, what the thing is (2.7.0). The two
 // explanations were paragraphs above each control, on every expansion of
 // every runner; what a SAVE will do stays inline, where it is conditional.
 function Label({ children, info }: { children: ReactNode; info?: ReactNode }) {

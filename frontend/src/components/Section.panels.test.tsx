@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-// 2.6.3 — every foldable section's id, by page. An id is the key of a choice
+// 2.7.0 — every foldable section's id, by page. An id is the key of a choice
 // kept in people's browsers: renaming one forgets it, and two sections that
 // share an id fold together. This pins the list, so a rename is deliberate.
 const FILES = [
@@ -24,7 +24,7 @@ function idsIn(file: string): string[] {
   return [...src.matchAll(/collapseId=(?:"([^"]+)"|\{`([^`]+)`\})/g)].map((m) => m[1] ?? m[2]);
 }
 
-describe("foldable section ids (2.6.3)", () => {
+describe("foldable section ids (2.7.0)", () => {
   it("are the ones shipped, page by page", () => {
     const all = FILES.flatMap(idsIn);
     expect([...new Set(all)].sort()).toEqual(

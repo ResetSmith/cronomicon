@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-// ── Collapsible sections (2.6.3) ──────────────────────────────────────────
+// ── Collapsible sections (2.7.0) ──────────────────────────────────────────
 // Which expanded-panel sections a person folded away, kept in this browser
 // as ONE object under `am_sections`: {"jobs.analytics": false, …}. Only a
 // choice someone made is stored; a section nobody touched follows its

@@ -94,9 +94,9 @@ export type RunSummaryInput = {
   inputStates: InputState[];
   envRows: { key: string; value: string }[];
   addedRefs: { kind?: string; name: string; as?: string }[];
-  /** 2.6.3: the job's fixed values (its env), shown quietly: nothing in the dialog changed them. */
+  /** 2.7.0: the job's fixed values (its env), shown quietly: nothing in the dialog changed them. */
   jobEnv?: Record<string, string>;
-  /** 2.6.3: the job's and the script's declared references, shown quietly by name and kind. */
+  /** 2.7.0: the job's and the script's declared references, shown quietly by name and kind. */
   declaredRefs?: { kind: string; name: string; as?: string }[];
   // Where it runs
   scope: string;
@@ -185,7 +185,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
       note: "override",
     });
   }
-  // 2.6.3 — what the dialog's list shows, the rail shows: the declared
+  // 2.7.0 — what the dialog's list shows, the rail shows: the declared
   // references and the job's fixed values (quiet: nothing here changed them),
   // then each reference added for this run (accented: the operator added it).
   for (const b of i.declaredRefs ?? []) {
@@ -276,7 +276,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
         note: changed ? `job default: ${jobPhrase}` : "job default",
       });
     } else {
-      // 2.6.3: How it logs in is a group of its own now, and a stock run still
+      // 2.7.0: How it logs in is a group of its own now, and a stock run still
       // logs in as something: the hosts' (or the inventory's) own user and key.
       // Quiet, like Runs on. Not "Connect as": nothing names an identity.
       where.push({ key: "defaultLogin", label: "Connect as", value: "each host's own user and key" });
@@ -342,7 +342,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
 
   // RD5 — the rail's groups mirror the dialog's sections by name, so the
   // section an operator opens and the group that restates it share one word.
-  // 2.6.3: split at the dialog's seam, which moved: Where it runs carries the
+  // 2.7.0: split at the dialog's seam, which moved: Where it runs carries the
   // scope, the targets and who takes the run (Runs on); How it logs in the
   // identity alone, and is absent with the dialog's section on a run type
   // that has no login of its own (terraform).

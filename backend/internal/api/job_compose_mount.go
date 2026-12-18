@@ -194,7 +194,7 @@ type jobComposeInput struct {
 	// (composeOwnerFor). An edit keeps the job's owner.
 	OwnerAgency string `json:"ownerAgency,omitempty"`
 	TargetHost  string `json:"targetHost"`
-	// TargetGroups (2.6.3): inventory groups of the scope the job's runs are
+	// TargetGroups (2.7.0): inventory groups of the scope the job's runs are
 	// limited to, in place of one target host. Full replace, as every field of
 	// this input: absent or empty clears them.
 	TargetGroups []string               `json:"targetGroups,omitempty"`
@@ -648,7 +648,7 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 		}
 	}
 
-	// 2.6.3: target groups. One host or groups, never both; plain names (for
+	// 2.7.0: target groups. One host or groups, never both; plain names (for
 	// every run type: a shell run expands a group by its exact name, and a name
 	// with a pattern character is no group's); and each a group of the scope's
 	// inventory where the scope lists groups. A job is stored with nothing

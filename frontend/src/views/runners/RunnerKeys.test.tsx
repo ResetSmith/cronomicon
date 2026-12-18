@@ -75,7 +75,7 @@ describe("RunnerKeysSection", () => {
   });
 });
 
-describe("RunnerKeysSection — folded (2.6.3)", () => {
+describe("RunnerKeysSection — folded (2.7.0)", () => {
   it("keeps its warnings in the folded heading", async () => {
     const { resetSectionChoicesForTests } = await import("../../components/sectionChoices");
     localStorage.clear();

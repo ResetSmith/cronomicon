@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { c } from "../theme";
 import { inputStyle } from "./ui";
 
-// The pieces the lists of what a script receives share (2.6.3): the
+// The pieces the lists of what a script receives share (2.7.0): the
 // composer's (views/jobs/ScriptReceives.tsx), the Run dialog's
 // (views/jobs/RunReceives.tsx) and the Scripts page's (ReferenceBindingsEditor).
 // One copy, so they cannot drift into several looks for one idea.
@@ -60,7 +60,7 @@ export function refKindTag(kind: string): ReactNode {
   );
 }
 
-// 2.6.3 — what a job's schedules hand to the runs they start. A schedule's
+// 2.7.0 — what a job's schedules hand to the runs they start. A schedule's
 // values replace the job's fixed value of the same name on that schedule's
 // runs (envmerge: the job's, then the firing schedule's, then the run's own),
 // and a run started by hand takes none. The composer's list and the job's

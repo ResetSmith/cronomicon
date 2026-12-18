@@ -121,7 +121,7 @@ func ParseTargetGroups(stored string) ([]string, error) {
 // fails with a reason and does not widen.
 const unreadableGroups = "cronomicon_target_groups_unreadable"
 
-// RunGroups is THE rule for which inventory groups a run targets (2.6.3), read
+// RunGroups is THE rule for which inventory groups a run targets (2.7.0), read
 // by every path that resolves a run's targets or its --limit: the local
 // runner, the manifest's target set and the manifest's limit. Two paths with
 // two readings would dial one host set over SSH and hand Ansible another.
@@ -266,7 +266,7 @@ func ResolveRun(ctx context.Context, db *sql.DB, agency, scope, targetHost strin
 		}
 	}
 
-	// 2.6.3: a group the scope's inventory no longer holds (a job's own group
+	// 2.7.0: a group the scope's inventory no longer holds (a job's own group
 	// removed from the file, or a stored value that cannot be read) is a
 	// failed target with its reason, as a host that is not in the scope is. It
 	// must never be dropped: with its only group gone a run would otherwise

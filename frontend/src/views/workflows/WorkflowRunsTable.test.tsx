@@ -98,7 +98,7 @@ describe("WorkflowRunsTable status filter (F-1/F-2)", () => {
   });
 });
 
-// 2.6.3 — the workflow panel's runs at full width: History's columns but the
+// 2.7.0 — the workflow panel's runs at full width: History's columns but the
 // Workflow one (the panel is the workflow), no filter bar, and a height cap
 // that holds while no run is open and lifts when one is.
 describe("WorkflowRunsTable in a panel (compact)", () => {

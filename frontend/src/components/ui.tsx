@@ -2455,7 +2455,7 @@ export function InfoBody({ children, margin = "0 0 10px" }: { children: ReactNod
   );
 }
 
-// 2.6.3 — the height a list in an expanded panel grows to before it scrolls:
+// 2.7.0 — the height a list in an expanded panel grows to before it scrolls:
 // about ten rows, the same as RecentRuns' cap, so every list in a panel stops
 // at the same point. A list shorter than it shows no scrollbar (overflow auto).
 // The section's heading carries the count, so a list cut off is never a
@@ -2487,7 +2487,7 @@ export function Section({
   /** The last section of a flex column: it takes the column's remaining height and hands it to its content. */
   fill?: boolean;
   /**
-   * 2.6.3 — makes the section foldable, its choice kept in this browser under
+   * 2.7.0 — makes the section foldable, its choice kept in this browser under
    * this id (`<page>.<section>`; never renamed once shipped). Without it the
    * section is exactly as before.
    */

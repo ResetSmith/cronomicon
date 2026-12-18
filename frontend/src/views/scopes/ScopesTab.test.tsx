@@ -115,7 +115,7 @@ const SSH_SECTION = /SSH logins & certificates/;
 const deleteButtons = (q: ReturnType<typeof within>) => q.queryAllByRole("button", { name: /^Delete( Scope)?$/ });
 
 beforeEach(() => {
-  // 2.6.3: the panel's sections are remembered in this browser; start each
+  // 2.7.0: the panel's sections are remembered in this browser; start each
   // test with no choice made.
   localStorage.clear();
   resetSectionChoicesForTests();

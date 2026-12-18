@@ -608,7 +608,7 @@ export function ScopesTab({
                                       ? `${bound.length} bound, none can claim work`
                                       : `${bound.length} bound runner${bound.length === 1 ? "" : "s"}`;
                             const sectionKey = (name: string) => `${s.id ?? s.scope}:${name}`;
-                            // 2.6.3: the three sections are remembered in this
+                            // 2.7.0: the three sections are remembered in this
                             // browser per page (scopes.<name>), as every panel's
                             // sections are; they still start closed, and
                             // Placement still opens itself on a problem until

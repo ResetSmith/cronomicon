@@ -126,7 +126,7 @@ func (s *Service) HandleIngestLog(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("build redactor", "trace_id", traceID, "error", err)
 		redactor = noopRedactor
 	}
-	// 2.6.3: what the run was handed is masked under its name.
+	// 2.7.0: what the run was handed is masked under its name.
 	redactor = redactor.WithNames(injectNames)
 
 	// Fail-closed (P1.5/M5, mirrors sshexec.openLog): a run KNOWN to have injected a
@@ -474,7 +474,7 @@ func (s *Service) runInjectionRedaction(ctx context.Context, runID, jobName, job
 }
 
 // runInjectionNamed is runInjectionRedaction with the name of each value
-// (2.6.3; runref.Resolved.RedactNames), for the ingest redactor to mask it
+// (2.7.0; runref.Resolved.RedactNames), for the ingest redactor to mask it
 // under. names is nil whenever redact is.
 func (s *Service) runInjectionNamed(ctx context.Context, runID, jobName, jobSource, scriptRef, scope string) (redact []string, names []secrets.NamedValue, injectsSecret bool, err error) {
 	if !s.cfg.SecretsInjectionEnabled {

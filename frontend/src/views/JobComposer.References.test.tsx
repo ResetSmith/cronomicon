@@ -102,7 +102,7 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
 
-    // 2.6.3 — one Add for everything the script receives: say which kind first.
+    // 2.7.0 — one Add for everything the script receives: say which kind first.
     fireEvent.change(q.getByLabelText("Add something the script receives"), { target: { value: "secret" } });
     fireEvent.change(q.getByLabelText("Reference name"), { target: { value: "API_TOKEN" } });
     fireEvent.click(q.getAllByRole("button", { name: "Add" })[0]);
@@ -123,7 +123,7 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
 
-    // 2.6.3 — one Add for everything the script receives: say which kind first.
+    // 2.7.0 — one Add for everything the script receives: say which kind first.
     fireEvent.change(q.getByLabelText("Add something the script receives"), { target: { value: "secret" } });
     fireEvent.change(q.getByLabelText("Reference name"), { target: { value: "API_TOKEN" } });
     fireEvent.change(q.getByLabelText(/^Alias/), { target: { value: "TOKEN" } });

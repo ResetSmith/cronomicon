@@ -54,7 +54,7 @@ const row = (i: RunSummaryInput, gk: string, rk: string) => group(i, gk)?.rows.f
 describe("buildRunSummary — groups", () => {
   it("always returns the four always-on groups, in that order, titled as the composer's parts", () => {
     const groups = buildRunSummary(base());
-    // The keys are the pre-2.6.3 names on purpose (the audit keys follow the same rule).
+    // The keys are the pre-2.7.0 names on purpose (the audit keys follow the same rule).
     expect(groups.map((g) => g.key)).toEqual(["inputs", "targets", "method", "timing"]);
     expect(groups.map((g) => g.title)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs"]);
   });
@@ -127,7 +127,7 @@ describe("buildRunSummary — answers", () => {
     ]);
   });
 
-  // 2.6.3 — the rail lists what the dialog's list shows: the declared
+  // 2.7.0 — the rail lists what the dialog's list shows: the declared
   // references and the job's fixed values, quietly.
   it("lists the declared references and the job's fixed values, never accented", () => {
     const g = group(
@@ -169,7 +169,7 @@ describe("buildRunSummary — answers", () => {
 describe("buildRunSummary — where it runs", () => {
   it("states scope, targets and runner quietly on a stock run", () => {
     const g = group(base(), "targets")!;
-    // 2.6.3: who takes the run is stated with where it goes, as in the dialog.
+    // 2.7.0: who takes the run is stated with where it goes, as in the dialog.
     expect(g.rows.map((r) => r.key)).toEqual(["scope", "targets", "runsOn"]);
     expect(g.rows.every((r) => r.accent === undefined)).toBe(true);
     expect(g.rows[2].value).toBe("any runner");

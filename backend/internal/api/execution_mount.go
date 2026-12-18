@@ -168,7 +168,7 @@ type jobRow struct {
 	RepoID string  `json:"repoId,omitempty"`
 	Type   string  `json:"type"`
 	Host   *string `json:"host"`
-	// TargetGroups (2.6.3): the inventory groups of its scope the job's runs
+	// TargetGroups (2.7.0): the inventory groups of its scope the job's runs
 	// are limited to, in place of one host. Always an array ([] for none), on
 	// the list row too: the Run dialog opens from it.
 	TargetGroups []string `json:"targetGroups"`
@@ -1282,7 +1282,7 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		}
 	}
 
-	// 2.6.3: the job's own target groups, asked the same question early. They
+	// 2.7.0: the job's own target groups, asked the same question early. They
 	// are this run's targets unless it names its own (a host, a host subset,
 	// groups or a raw --limit: scheduler.RunRow.takesJobGroups, the rule the
 	// run is written under). A group the effective scope's inventory does not
@@ -4672,7 +4672,7 @@ func (s *Server) requireReadableRun(w http.ResponseWriter, r *http.Request, trac
 }
 
 // requireReadableRunWith is requireReadableRun; withEnv adds the values the
-// run was given (2.6.3), worked out on the same masking as its outputs.
+// run was given (2.7.0), worked out on the same masking as its outputs.
 func (s *Server) requireReadableRunWith(w http.ResponseWriter, r *http.Request, traceID string, withEnv bool) (map[string]any, bool) {
 	run := s.fetchRun(r, traceID, withEnv)
 	if run == nil {
@@ -4731,7 +4731,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, run)
 }
 
-// runGivenEnv is what a run was given as plain values (2.6.3): runs.env_json,
+// runGivenEnv is what a run was given as plain values (2.7.0): runs.env_json,
 // which every producer writes as the merge of the job's fixed values, then
 // its schedule's, its workflow's and step's, a reaction's or a file
 // arrival's, then the run's own (envmerge). No stored secret or key is in it:
@@ -4783,7 +4783,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 }
 
 // fetchRun reads one run as its detail serves it; withEnv adds the values it
-// was given (2.6.3), masked with the same caches as its outputs, so the
+// was given (2.7.0), masked with the same caches as its outputs, so the
 // injected-value work is done once. A read of them that fails leaves them out.
 func (s *Server) fetchRun(r *http.Request, traceID string, withEnv bool) map[string]any {
 	rr, ok := s.fetchRunRaw(r, traceID)
@@ -4841,7 +4841,7 @@ type runRaw struct {
 	jobSource                                     sql.NullString // A9 run origin (NULL ⇒ git)
 	outputsJSON                                   sql.NullString // A12 captured inter-job outputs (JSON map)
 	overrideJSON                                  sql.NullString // F3 ad-hoc override envelope (JSON object)
-	targetGroups                                  sql.NullString // 2.6.3 the run's copy of its job's target groups (JSON array; NULL = none)
+	targetGroups                                  sql.NullString // 2.7.0 the run's copy of its job's target groups (JSON array; NULL = none)
 	agenciesJSON                                  sql.NullString // T3.6 — the run's frozen agency SET snapshot (mig. 680); "[]" = general pool
 	runnerID                                      sql.NullString // UUID of the executing runner; NULL for SSH runs / deregistered runners
 	// runnerName is the run's own copy of that runner's name, stamped at the
@@ -5170,7 +5170,7 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	if o, ok := scheduler.ParseFreezeOverride(rr.freezeOverride.String); ok {
 		out["freezeOverride"] = o
 	}
-	// 2.6.3: the job's own target groups this run was limited to; absent on a
+	// 2.7.0: the job's own target groups this run was limited to; absent on a
 	// run with none (the goldens again). Not under "overrides": nobody picked
 	// them for this run.
 	if rr.targetGroups.Valid && rr.targetGroups.String != "" {
@@ -5230,7 +5230,7 @@ func parseOverrideJSON(v sql.NullString) map[string]any {
 // typedOverrideMaps are the keys of a run's override envelope that hold values a
 // person (or a token's caller) typed: a value for this run, and an Ansible
 // extra var. Either can be a stored secret's value typed by hand, so they are
-// masked as the run's outputs are (2.6.3), on the list and the detail.
+// masked as the run's outputs are (2.7.0), on the list and the detail.
 var typedOverrideMaps = []string{"env", "ansibleExtraVars"}
 
 // redactOverrides masks the typed values in a run's override envelope at
@@ -5313,7 +5313,7 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 	var red *runner.Redactor
 	if len(injected) > 0 {
 		if r, err := newRunRedactor(c.ctx, c.s.db, c.s.cfg, scope, runAgencyIDs(rr.ownerAgency.String), injected...); err == nil {
-			// 2.6.3: under its name, as the run's log shows it.
+			// 2.7.0: under its name, as the run's log shows it.
 			red = r.WithNames(injectedNames)
 		}
 	} else {

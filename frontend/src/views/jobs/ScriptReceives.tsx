@@ -8,7 +8,7 @@ import { isRunnerOnly } from "../../runtypes";
 import { KindTag, RemoveBtn, ScheduleValueRow, cell, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import type { components } from "../../api/schema";
 
-// "What the script receives" (2.6.3) — everything a job hands its script, as
+// "What the script receives" (2.7.0) — everything a job hands its script, as
 // ONE list with one Add control. Before, the composer asked for these in five
 // fields a screen apart (SSH keys, Secrets & variables, Environment, Run
 // inputs, and Runner environment passthrough under Advanced), each with its

@@ -155,7 +155,7 @@ func jobComposeInputOf(ctx context.Context, q RenderQuerier, uid string) (map[st
 		"sshUser":           sshUser, "sshCredential": sshCred, "becomePasswordSecret": become,
 		"forbidCalendars": nonNil(calendar.ParseNames(forbidCals)), "allowCalendars": nonNil(calendar.ParseNames(allowCals)),
 	}
-	// 2.6.3: written only when the job names groups. Every other key is
+	// 2.7.0: written only when the job names groups. Every other key is
 	// written with its zero value, but this one is new: written empty, it would
 	// change the digest of every definition a return mark was judged on before
 	// the upgrade (ReturnDigest), and each would read as changed since.

@@ -615,7 +615,7 @@ export function Jobs() {
         <DerivedAgencies agencies={j.agencies ?? []} scope={j.scope ?? ""} derivedFrom={`Derived from scope ${j.scope ?? ""}`} />
       ),
     },
-    // 2.6.3 — the column is the job's TARGET: its one host, or the inventory
+    // 2.7.0 — the column is the job's TARGET: its one host, or the inventory
     // groups it names. The key and the sort stay "host" (a stored column
     // order and the server's sort name it).
     {
@@ -1117,7 +1117,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
   const { edges: reactionEdges } = useReactionEdges();
-  // 2.6.3 — the count in What the script receives' heading, from the list
+  // 2.7.0 — the count in What the script receives' heading, from the list
   // itself once its references are read (null while it loads).
   const [receivesCount, setReceivesCount] = useState<number | null>(null);
   const [receivesProblems, setReceivesProblems] = useState(0);
@@ -1195,7 +1195,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // when it names one, or when it uses Vault and names none (what the notice
     // vault_password_unnamed counts); absent otherwise, so a job that has no
     // use for one is not told it is "not recorded".
-    // 2.6.3 — the groups the job's runs are limited to. Present-only: a job
+    // 2.7.0 — the groups the job's runs are limited to. Present-only: a job
     // with a host or none says so on its row.
     { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
     { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
@@ -1253,7 +1253,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity
           (right). The flex-basis wrap collapses to one column when narrow.
-          2.6.3: the right column is the trend, Analytics and the script; the
+          2.7.0: the right column is the trend, Analytics and the script; the
           runs are below both, full width. */}
       <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start" }}>
         <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
@@ -1271,8 +1271,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             )}
           </div>
 
-          {/* 2.6.3 — the composer's four parts, in its order and with its words,
-              read-only (.aidata/20261216-2.6.3-vocabulary-alignment.md, item 1).
+          {/* 2.7.0 — the composer's four parts, in its order and with its words,
+              read-only (.aidata/20261216-2.7.0-vocabulary-alignment.md, item 1).
               The facts that need the detail (identity, fixed values, inputs)
               wait for it: the list row carries none of them, and "none" while
               it loads would be untrue. */}
@@ -1369,7 +1369,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
           </Section>
 
-          {/* 2.6.3 — When it runs, as the composer's part: what starts the job,
+          {/* 2.7.0 — When it runs, as the composer's part: what starts the job,
               and the calendars that hold it back. */}
           {calendarRollup(j.schedules ?? []) && (
             <Section title="When it runs" collapseId="jobs.when">
@@ -1385,7 +1385,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             <Section title={`Schedules (${j.schedules.length})`} collapseId="jobs.schedules">
               {/* B-1/VU-5 — these were bordered mini-cards inside an already-framed
                   detail panel. A hairline plus leading groups them just as well
-                  without the middle frame. 2.6.3: past about ten rows it scrolls. */}
+                  without the middle frame. 2.7.0: past about ten rows it scrolls. */}
               <CappedList>
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {j.schedules.map((s, i) => {
@@ -1432,13 +1432,13 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           <Section title="Analytics" collapseId="jobs.analytics">
             <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
-          {/* 2.6.3 — the script or command sits here, where Recent runs was:
+          {/* 2.7.0 — the script or command sits here, where Recent runs was:
               a link or a capped code block, short beside the configuration. */}
           <JobSource job={j} />
         </div>
       </div>
 
-      {/* 2.6.3 — Recent runs below both columns, at the panel's full width:
+      {/* 2.7.0 — Recent runs below both columns, at the panel's full width:
           every column fits, and there is room for the runner that took each
           run. It keeps its ten-row cap and its pager. */}
       <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
@@ -1502,7 +1502,7 @@ const codeBlock = (): React.CSSProperties => ({
 // The job's executable source. When the job references a first-class Script
 // (B-Git), the body lives on the Script — link there instead of re-rendering it.
 // Otherwise (legacy inline jobs) show the inline command/script/scriptPath.
-// How a job's runs log in (2.6.3), read-only, as the composer's part of that
+// How a job's runs log in (2.7.0), read-only, as the composer's part of that
 // name: Connect as, Log in with key, and for an Ansible job the become password
 // and the Ansible Vault password. One line when nothing is set.
 function JobLogin({ job }: { job: Job }) {
@@ -1582,7 +1582,7 @@ const PROMPT_ROWS_MAX_H = 165;
 // Read-only list of the job's declared run inputs (UDV1). These are the values the
 // ad-hoc Run dialog will ask an operator to supply; here we only DISPLAY what's
 // declared (name, label, required, default, allowed options). Filling values and
-// running happen in RunDialog. 2.6.3: drawn as the "Asked at run time" block of the
+// running happen in RunDialog. 2.7.0: drawn as the "Asked at run time" block of the
 // panel's What the script receives (JR-Q2's one term, now the lists' term); nothing
 // when none are declared.
 function JobPrompts({ job }: { job: Job }) {
@@ -1614,7 +1614,7 @@ function JobPrompts({ job }: { job: Job }) {
         )
         .map((p) => p.name);
   return (
-    // 2.6.3: the first block of What the script receives (JobReceives), under
+    // 2.7.0: the first block of What the script receives (JobReceives), under
     // its "Asked at run time" label; the counts are this line.
     <div>
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>
@@ -1991,7 +1991,7 @@ export function RunDialog({
   // read only its own pickers said "the whole inventory" about a run that is
   // limited to it. It is "the target", never "the host": nothing here knows
   // whether the name is a host. Terraform takes no host targeting at all.
-  // 2.6.3: the job's target is one host or its inventory groups (never both).
+  // 2.7.0: the job's target is one host or its inventory groups (never both).
   const jobGroups = (job.host ?? "").trim() === "" ? (job.targetGroups ?? []) : [];
   const jobTarget = (job.host ?? "").trim() || jobGroups.join(", ");
   const hostSubsetPicked = canPickHosts && limitHosts && pickedHosts.length > 0;
@@ -2065,7 +2065,7 @@ export function RunDialog({
         // History can then tell a reviewed manual run from an API call. The
         // variables section defaults open, so its entry means "was on screen",
         // exactly like the others.
-        // 2.6.3: the KEYS are the sections' names before they were aligned with
+        // 2.7.0: the KEYS are the sections' names before they were aligned with
         // the composer (variables = What the script receives, targets = Where
         // it runs, method = How it logs in, when-to-run = When it runs). Titles
         // rename, keys don't (RU-8): the server accepts this set, and History
@@ -2257,7 +2257,7 @@ export function RunDialog({
   }, [unresolvedRefs]);
 
   const namedOverrides = envRows.filter((r) => r.key.trim() !== "").length;
-  // 2.6.3: who takes the run is said here, with where it goes (Runs on is in
+  // 2.7.0: who takes the run is said here, with where it goes (Runs on is in
   // Where it runs now); How it logs in says the identity alone.
   const targetsSummary = [
     effScope || "no scope",
@@ -2357,7 +2357,7 @@ export function RunDialog({
   if (rawLimitActive && job.type === "ansible") {
     deviations.push({ label: "Raw --limit", detail: `${ansibleLimit.trim()}${replacesJobTarget}` });
   }
-  // 2.6.3: labelled as the dialog's sections and list now name these.
+  // 2.7.0: labelled as the dialog's sections and list now name these.
   if (sshUser.trim() || sshCredential) {
     deviations.push({
       label: "Logs in as",
@@ -2855,7 +2855,7 @@ export function RunDialog({
         onToggle={() => setVarsOpen((o) => !o)}
         tone="primary"
       >
-        {/* 2.6.3 — everything this run hands the script, as ONE list with one
+        {/* 2.7.0 — everything this run hands the script, as ONE list with one
             Add, as the composer's part of this name (jobs/RunReceives.tsx).
             The answers panel, the values for this run (`envRows`, the F1
             overrides) and the references added for this run (`addedRefs`,
@@ -2932,7 +2932,7 @@ export function RunDialog({
           open={targetsOpen}
           onToggle={() => setTargetsOpen((o) => !o)}
         >
-      {/* RU-7, 2.6.3 — where the run goes: which machines, and which runner takes
+      {/* RU-7, 2.7.0 — where the run goes: which machines, and which runner takes
           it (Runs on, at the end). As whom it logs in is the next section. */}
       <div style={{ fontSize: c.fontXs, marginTop: 2, marginBottom: 10 }}>
         <DocLink href={DOC_LINKS.runTargeting}>How targeting decides a run&rsquo;s reach</DocLink>
@@ -3148,7 +3148,7 @@ export function RunDialog({
         </Disclosure>
       </div>
 
-      {/* RD5, 2.6.3 — How it logs in: the user and key the run reaches its
+      {/* RD5, 2.7.0 — How it logs in: the user and key the run reaches its
           hosts with, as the composer's part of that name. Which runner takes
           the run is a fact of Where it runs (the composer's Runs on is there
           too). A run type with no login of its own (terraform) has no such
@@ -3204,7 +3204,7 @@ export function RunDialog({
       )}
       {identityCapable && !certScope && (
         <FormField
-          // 2.6.3: the two controls are the composer's two fields, Connect as
+          // 2.7.0: the two controls are the composer's two fields, Connect as
           // and Log in with key, and are named as they are there.
           label="Connect as · Log in with key"
           helperMode="engaged"

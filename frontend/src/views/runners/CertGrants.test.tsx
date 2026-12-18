@@ -141,7 +141,7 @@ describe("RunnerCertGrantsSection — unreadable source addresses", () => {
   });
 });
 
-describe("RunnerCertGrantsSection — folded (2.6.3)", () => {
+describe("RunnerCertGrantsSection — folded (2.7.0)", () => {
   it("names a grant for a scope that is gone in the folded heading", async () => {
     const { resetSectionChoicesForTests } = await import("../../components/sectionChoices");
     localStorage.clear();

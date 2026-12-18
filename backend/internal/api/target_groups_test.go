@@ -14,7 +14,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 )
 
-// 2.6.3: a job names inventory groups of its scope as its target, in place of
+// 2.7.0: a job names inventory groups of its scope as its target, in place of
 // one host. The composer stores them and refuses what would refuse the job's
 // runs; the job's row and detail say them; a run of the job carries them on
 // its own column (never under the per-run overrides); and Run refuses, rather

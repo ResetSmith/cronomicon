@@ -178,11 +178,11 @@ describe("Jobs — effective references (JP-4b)", () => {
   });
 });
 
-// 2.6.3 — the panel is in the composer's four parts and shows what the
+// 2.7.0 — the panel is in the composer's four parts and shows what the
 // composer sets: the login, the fixed values, the runner's names, the inputs.
-describe("Jobs — the panel in the composer's words (2.6.3)", () => {
+describe("Jobs — the panel in the composer's words (2.7.0)", () => {
   const sectionTitles = (q: ReturnType<typeof within>) =>
-    // 2.6.3: a list's heading carries its count, "What the script receives (5)".
+    // 2.7.0: a list's heading carries its count, "What the script receives (5)".
     ["Where it runs", "How it logs in", "What the script receives", "When it runs"].filter((t) =>
       q.queryByText(new RegExp(`^${t}( \\(\\d+\\))?$`)),
     );

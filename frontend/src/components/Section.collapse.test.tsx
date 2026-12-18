@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Section } from "./ui";
 import { resetSectionChoicesForTests, sectionChoice } from "./sectionChoices";
 
-// 2.6.3 — a Section folds only when its caller gives it a stable id, and the
+// 2.7.0 — a Section folds only when its caller gives it a stable id, and the
 // choice is kept in this browser per page and section. What is pinned: no id
 // is exactly the old markup; the toggle is a real button; the choice is
 // stored and read back; two panels showing the same section fold together; a
@@ -22,7 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Section — folding (2.6.3)", () => {
+describe("Section — folding (2.7.0)", () => {
   it("renders exactly as before when it has no id", () => {
     const { container } = render(
       <Section title="Analytics" actions={<button type="button">Act</button>}>

@@ -3372,7 +3372,7 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 					"job", j.Metadata.Name, "source_path", j.SourcePath, "scope", j.Spec.Scope, "target_host", th)
 			}
 		}
-		// 2.6.3: target groups. Stored AS WRITTEN whatever is wrong with them,
+		// 2.7.0: target groups. Stored AS WRITTEN whatever is wrong with them,
 		// and warned about: a name that cannot be a --limit, or groups beside a
 		// host, is refused where the run starts (the manifest's 409,
 		// execspec.ResolveRun) or goes to the host alone, and neither is wider
@@ -3618,7 +3618,7 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 			// DS-8: read at every fire and by every workflow step, whatever
 			// the job's source (scheduler.go, workflow/engine.go).
 			MarshalJobEnv(jobEnv), jobBackoff, jobContinue,
-			// 2.6.3: the groups its runs are limited to, as the file names them.
+			// 2.7.0: the groups its runs are limited to, as the file names them.
 			MarshalTargetGroups(j.Spec.TargetGroups))
 		if err != nil {
 			return fmt.Errorf("upsert job %q: %w", name, err)

@@ -451,7 +451,7 @@ type claimedRun struct {
 	runType      string
 	scope        string
 	targetHost   string
-	targetGroups string    // 2.6.3: the run's copy of its job's target groups (JSON), read through execspec.RunGroups
+	targetGroups string    // 2.7.0: the run's copy of its job's target groups (JSON), read through execspec.RunGroups
 	triggeredBy  string    // actor that triggered the run (→ CRONOMICON_RUN_TRIGGERED_BY)
 	envJSON      string    // schedule env snapshot (JSON object string); injected at exec
 	overrideJSON string    // F3 ad-hoc override envelope (hosts/groups/bindings; env values are log-visible)
@@ -1402,7 +1402,7 @@ func (s *Service) openLog(ctx context.Context, r claimedRun, extraRedact []strin
 		}
 		red = nil
 	}
-	// 2.6.3: what the run was handed is masked under its name.
+	// 2.7.0: what the run was handed is masked under its name.
 	red = red.WithNames(extraNames)
 	return &logSink{f: f, redactor: red, outputs: map[string]string{}}, nil
 }

@@ -349,7 +349,7 @@ describe("DetailCell", () => {
   });
 });
 
-// 2.6.3 — every list in an expanded panel stops at the same height and
+// 2.7.0 — every list in an expanded panel stops at the same height and
 // scrolls past it; a shorter list shows no scrollbar (overflow auto).
 describe("CappedList", () => {
   afterEach(cleanup);

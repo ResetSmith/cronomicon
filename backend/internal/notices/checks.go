@@ -366,7 +366,7 @@ func checkTargetHostOutsideScope(ctx context.Context, database *sql.DB) error {
 }
 
 // checkTargetGroupOutsideScope lists jobs that name a target group their
-// scope's inventory does not hold (2.6.3). Such a job is refused at Run and
+// scope's inventory does not hold (2.7.0). Such a job is refused at Run and
 // its other runs fail where they start (execspec.ResolveRun): a run never
 // widens to the scope because its group went. A scope that lists no groups
 // has no membership to be outside of, as with a host. The notice goes to the

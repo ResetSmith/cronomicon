@@ -1,4 +1,4 @@
--- 2.6.3: a job may name inventory groups of its scope as its target, where it
+-- 2.7.0: a job may name inventory groups of its scope as its target, where it
 -- could name one host (target_host) or nothing (the whole scope).
 --
 -- jobs.target_groups is the job's own list, a JSON array of group NAMES ('[]'

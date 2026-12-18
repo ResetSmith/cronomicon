@@ -705,10 +705,10 @@ describe("the composer's file bindings (RK-12)", () => {
   });
 });
 
-// 2.6.3 — the Scripts page's editor is redrawn with the lists' words (kind
+// 2.7.0 — the Scripts page's editor is redrawn with the lists' words (kind
 // tags, "What this script receives"). What Save sends must not move: written
 // against the editor before that, one row of each kind added and saved.
-describe("the script editor's save does not move (2.6.3)", () => {
+describe("the script editor's save does not move (2.7.0)", () => {
   it("names each row's kind and offers the kinds by the lists' words", async () => {
     manageEnvVars = true;
     manageEnvVarsGlobal = true;
@@ -754,7 +754,7 @@ describe("the script editor's save does not move (2.6.3)", () => {
   });
 });
 
-describe("a run's references in History (2.6.3)", () => {
+describe("a run's references in History (2.7.0)", () => {
   it("lists what the run was handed with the lists' kind tags, and says when it could not be read", () => {
     const { container, rerender } = render(<RunReferences refs={[binding("secret", "DB_PASS"), binding("key", "deploy")] as never} />);
     const q = within(container);

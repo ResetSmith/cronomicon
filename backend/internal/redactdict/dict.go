@@ -26,7 +26,7 @@ import (
 // Mask is the replacement text for a value with no name to show.
 const Mask = "[REDACTED]"
 
-// A named value is masked as NamedPrefix + its names + NamedSuffix (2.6.3):
+// A named value is masked as NamedPrefix + its names + NamedSuffix (2.7.0):
 // "[REDACTED:DB_PASSWORD]". The prefix is Mask's own beginning on purpose, so
 // a search for "[REDACTED" finds both forms.
 const (
@@ -91,7 +91,7 @@ func AddValue(vals []string, v string) []string {
 	return vals
 }
 
-// Entry is one value to mask and, optionally, the name it is known by (2.6.3):
+// Entry is one value to mask and, optionally, the name it is known by (2.7.0):
 // a stored secret's key, or "key <label>" for an SSH key. An empty Name is an
 // unnamed value, masked as Mask. Owner is the owning agency's NAME, shown only
 // when one value is held under names of different agencies.
@@ -275,7 +275,7 @@ type span struct {
 // never logs the original (S7). A nil Dictionary masks nothing.
 //
 // The matches are all found on the ORIGINAL text and the output is built once
-// (2.6.3). Replacing value after value over text already masked, as this did
+// (2.7.0). Replacing value after value over text already masked, as this did
 // while every mask was the same word, would mask INSIDE a mask as soon as one
 // secret's value is part of another's name. Longest value first, as before: a
 // value inside a longer match is part of that match and adds no name; two

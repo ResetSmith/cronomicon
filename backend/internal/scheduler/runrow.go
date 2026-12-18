@@ -128,7 +128,7 @@ func SetupRequires(becomeSecret string) string {
 }
 
 // takesJobGroups reports (1 or 0) whether the run targets its job's own groups
-// (2.6.3): it does unless it names targeting of its own, which replaces them
+// (2.7.0): it does unless it names targeting of its own, which replaces them
 // for the run. That is a target host (the job's, which a job names instead of
 // groups, or one given for this run), or a host subset, groups or a raw
 // --limit picked for this run. execspec.RunGroups asks the same of the row at
@@ -348,7 +348,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 			-- with no script, and for one whose script has gone.
 			(SELECT script_uid FROM jobs WHERE uid = ?),
 			NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
-			-- 2.6.3: the job's target groups, the run's own copy, taken HERE from
+			-- 2.7.0: the job's target groups, the run's own copy, taken HERE from
 			-- the job's row and not from a field each producer fills: a producer
 			-- that forgot it would run its job against the whole scope (the
 			-- workflow engine's hand-built column list once lost target_host that

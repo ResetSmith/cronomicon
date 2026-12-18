@@ -33,7 +33,7 @@ type SshCredential = components["schemas"]["SshCredential"];
 type Kind = "secret" | "var" | "key";
 
 const KINDS: Kind[] = ["secret", "var", "key"];
-// The kinds as the lists of what a script receives name them (2.6.3).
+// The kinds as the lists of what a script receives name them (2.7.0).
 const LIST_KIND_LABEL: Record<Kind, string> = { secret: "Stored secret", var: "Stored variable", key: "SSH key file" };
 const KIND_LABEL: Record<Kind, string> = { secret: "Secret", var: "Variable", key: "SSH Key" };
 // Secret = danger (values), key = warning (material), var = primary (log-safe).
@@ -363,7 +363,7 @@ export function ReferenceRow({
 // keys. What is refused (422, server-side) is two DIFFERENT rows aliased to ONE
 // destination, which is a collision rather than a duplicate.
 const bkey = (b: { kind: string; name: string; as?: string }) => `${b.kind} ${b.name} ${b.as ?? ""}`;
-/** bkey, for a caller that reads useReferenceValidation's verdicts by it (2.6.3). */
+/** bkey, for a caller that reads useReferenceValidation's verdicts by it (2.7.0). */
 export const refKey = (b: { kind: string; name: string; as?: string }) => bkey(b);
 /** bkey and how the value is delivered (2.5.7 RK-12): a change of delivery
  * alone is a change to save. */
@@ -647,7 +647,7 @@ export function ReferenceBindingsEditor({
               // an UNSAVED reference, which has no verdict because it has no
               // dispatch meaning yet. A saved row's state is its ✓/✗.
               unsavedUnknown={!saved.has(bkey(b)) && unknown(b)}
-              // 2.6.3: the kind in words, as the composer's and the Run dialog's lists say it.
+              // 2.7.0: the kind in words, as the composer's and the Run dialog's lists say it.
               trailing={refKindTag(b.kind)}
             />
           ))}
@@ -668,7 +668,7 @@ export function ReferenceBindingsEditor({
             onChange={(e) => setAddKind(e.target.value as Kind)}
             style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
           >
-            {/* 2.6.3: the kinds by the lists' words. */}
+            {/* 2.7.0: the kinds by the lists' words. */}
             {kinds.map((k) => (
               <option key={k} value={k}>
                 {LIST_KIND_LABEL[k]}
@@ -837,7 +837,7 @@ export function JobKeyField({
   return (
     <div style={{ gridColumn: "span 2", minWidth: 0 }}>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
-        {/* 2.6.3: "SSH key files", as the composer calls this kind. "SSH key"
+        {/* 2.7.0: "SSH key files", as the composer calls this kind. "SSH key"
             read as the key the run logs in with, which is another field. */}
         SSH key files
       </div>
@@ -935,7 +935,7 @@ export function ComposeKeyPicker({
   /** The chosen script's run type, for the delivery caveat (see KEY_NEEDS_AGENT). */
   runType?: string | null;
   canManage: boolean;
-  /** 2.6.3 — the composer draws everything a script receives as ONE list with
+  /** 2.7.0 — the composer draws everything a script receives as ONE list with
    *  one Add control, so it takes this picker in halves: "rows" is the declared
    *  keys and their caveat (nothing when there are none), "add" the control
    *  that assigns one. Omitted, both and the empty-state sentence, as before. */
@@ -1045,7 +1045,7 @@ export function ComposeReferencePicker({
   canManage: boolean;
   /** The chosen script's run type, for "Deliver as" (2.5.7 RK-12). */
   runType?: string | null;
-  /** 2.6.3 — in halves, as ComposeKeyPicker: "rows" is the declared references
+  /** 2.7.0 — in halves, as ComposeKeyPicker: "rows" is the declared references
    *  (nothing when there are none), "add" the form that declares one. */
   part?: "rows" | "add";
   /** With part "add": the kind the form opens on. */
@@ -1298,7 +1298,7 @@ export function ReferencePreflightPanel({
   onRemove?: (b: ReferenceBinding) => void;
   /** The job's run type, for the key-delivery notice (LR-47). */
   runType?: string | null;
-  /** 2.6.3 — the Run dialog draws what a run receives as ONE list with one Add
+  /** 2.7.0 — the Run dialog draws what a run receives as ONE list with one Add
    *  control, so it takes this panel in halves: "rows" is the references (the
    *  job's and the script's, then those added for this run), the resolve line,
    *  the key notice and the unresolved list; "add" is the form that adds one
@@ -1496,7 +1496,7 @@ const RUN_KEY_CAVEAT =
   "This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the local runner (this server) will not take it. To use the key from the server, bind it as a Secret and write the file in the job body.";
 
 // RunReferences is the read-only run-detail display of the reference NAMES a run
-// was handed (P1.8), from the audit trail. Values are never shown. 2.6.3: a hook
+// was handed (P1.8), from the audit trail. Values are never shown. 2.7.0: a hook
 // and a list, so History can place it under "What the script received" and know
 // whether that heading has anything under it; rows carry the lists' kind tags.
 export function useRunReferences(traceId: string) {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// 2.6.3 — everything a job hands its script is ONE list with one Add control
+// 2.7.0 — everything a job hands its script is ONE list with one Add control
 // (views/jobs/ScriptReceives.tsx), where it was five fields. What is pinned:
 // one item of each kind, added through that control, is saved exactly where
 // its kind always was (bindings, env, prompts, envPassthrough); what a job
@@ -128,7 +128,7 @@ const renderComposer = (url: string) => {
 // What was sent that changes something: the validator's POSTs are questions.
 const sent = () => writes.filter((w) => w.path !== "/references/validate");
 
-describe("JobComposer — what the script receives (2.6.3)", () => {
+describe("JobComposer — what the script receives (2.7.0)", () => {
   const list = (q: ReturnType<typeof within>) => within(q.getByRole("group", { name: "What the script receives" }));
   const addKind = (q: ReturnType<typeof within>, kind: string) =>
     fireEvent.change(q.getByLabelText("Add something the script receives"), { target: { value: kind } });

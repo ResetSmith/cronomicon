@@ -98,7 +98,7 @@ export function RunnerKeysSection({
   const canTest = canConfig && !local && (runner.features ?? []).includes("test-connection") && !!runner.id;
   const testable = [...assigned, ...unrestricted.filter((u) => !assigned.some((a) => a.id === u.id)).map((u) => ({ id: u.id, label: u.label }))];
   const runnerName = runner.name ?? runner.id ?? "";
-  // 2.6.3: what a folded section still says, from the warnings drawn below.
+  // 2.7.0: what a folded section still says, from the warnings drawn below.
   const marks = [
     !local && storage.warn ? "written to disk" : "",
     unrestricted.length > 0 ? `${unrestricted.length} unrestricted` : "",
@@ -124,7 +124,7 @@ export function RunnerKeysSection({
         ) : undefined
       }
     >
-      {/* 2.6.3 — a labelled list, one fact a row, where five run-in
+      {/* 2.7.0 — a labelled list, one fact a row, where five run-in
           paragraphs each began with a bold word. Every sentence is kept. */}
       <dl aria-label="This runner's SSH keys" style={{ display: "grid", gridTemplateColumns: "minmax(96px, max-content) minmax(0, 1fr)", gap: "10px 16px", margin: 0, fontSize: c.fontSm }}>
         {!local && (

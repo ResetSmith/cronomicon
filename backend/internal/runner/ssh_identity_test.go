@@ -356,7 +356,7 @@ func TestManifestNoAnsibleOptionsOldAgentStillRuns(t *testing.T) {
 	}
 }
 
-// 2.6.3: a shell run that names a target is refused by a runner on its own
+// 2.7.0: a shell run that names a target is refused by a runner on its own
 // inventory, which would run it on every host of the scope (the agent reads
 // no --limit, target host or host subset for a shell run): the job's own
 // groups, groups or hosts picked for the run, and a target host alike. A run

@@ -13,11 +13,17 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.6.3] - Unreleased
+## [2.7.0] - Unreleased
 
-A job can target inventory groups; a run's log says which secret it masked;
-and the Run dialog says what a job with its own target will run against. One
-migration; the runner protocol is unchanged.
+A minor release (it began as 2.6.3): a job can target inventory groups; a
+run's log names the secret behind each mask, and the runs API masks a
+secret's value typed for a run; the job composer, the Run dialog, the
+expanded panels and History say the same things in the same words; History
+lists the values a run was given; and the sections of an expanded row fold.
+One migration; the runner protocol is unchanged, so agents need no upgrade.
+Three changes in behaviour are in *Upgrading* below: secret names in logs,
+masked typed values on the runs API, and the refusal of a targeted shell run
+on a runner that uses its own inventory.
 
 ### Upgrading
 
@@ -34,7 +40,7 @@ Anything that searches a run's log for the exact text `[REDACTED]` should
 search for `[REDACTED` instead; the same holds for a run's `overrides.env`
 and `overrides.ansibleExtraVars` on the runs API, which are now masked. The manuals' and the operator course's screenshots of the
 job composer and the Run dialog still show the 2.6.2 screens; their text
-describes 2.6.3.
+describes 2.7.0.
 
 ### Added
 
@@ -54,7 +60,7 @@ describes 2.6.3.
     no `--limit`, target host or host subset for one), so it refuses a shell
     run that names groups, hosts or a target host (409
     `target_local_inventory`) rather than run it on every host of the scope.
-    Before 2.6.3 a pinned host or a host subset was ignored there and the run
+    Before 2.7.0 a pinned host or a host subset was ignored there and the run
     went to the whole scope; such a job now fails until it runs on a runner
     that uses Cronomicon's inventory or its target is removed. An Ansible run
     there still gets the names as `--limit`.

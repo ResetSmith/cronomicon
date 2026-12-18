@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// 2.6.3 — a job names inventory groups of its scope as its target, in place
+// 2.7.0 — a job names inventory groups of its scope as its target, in place
 // of one host. What is pinned: the scope's groups are offered and sent, a host
 // and groups exclude each other in the form (the server refuses the pair),
 // an edit loads the job's groups (the save is a full replace: what is not
@@ -86,7 +86,7 @@ const pickScope = (q: ReturnType<typeof within>, optionName: RegExp) => {
   fireEvent.click(q.getByRole("option", { name: optionName }));
 };
 
-describe("JobComposer — target groups (2.6.3)", () => {
+describe("JobComposer — target groups (2.7.0)", () => {
   const ready = async (q: ReturnType<typeof within>) => {
     await waitFor(() => expect(q.getAllByText("tools/backup.sh").length).toBeGreaterThan(0));
     fireEvent.change(q.getByPlaceholderText("nightly-backup"), { target: { value: "grouped" } });

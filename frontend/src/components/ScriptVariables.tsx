@@ -35,7 +35,7 @@ export function ScriptVariablesPanel({
   addLabel?: string;
   title?: string;
   emptyNote?: string;
-  /** Stop the chips at about five rows and scroll (an expanded panel, 2.6.3); the heading has the count. */
+  /** Stop the chips at about five rows and scroll (an expanded panel, 2.7.0); the heading has the count. */
   capped?: boolean;
 }) {
   const vars = variables ?? [];

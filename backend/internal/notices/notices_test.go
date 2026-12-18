@@ -324,7 +324,7 @@ func TestG2ChecksFindAndResolveTheirConditions(t *testing.T) {
 	job("u-none", "unscoped", "", "db99")            // no scope: no membership to ask about
 	job("u-ghost", "ghost-scope", "no-such", "db99") // a scope the catalog does not hold: the same
 	job("u-all", "whole-scope", "fin-prod", "")
-	// 2.6.3: target groups. fin-prod's inventory holds the group web and not
+	// 2.7.0: target groups. fin-prod's inventory holds the group web and not
 	// retired; a scope that lists no groups has no membership to be outside of.
 	mustExec(t, pool, `INSERT INTO scope_groups (scope_id, name) VALUES ('sc-fin', 'web')`)
 	mustExec(t, pool, `UPDATE jobs SET target_host = NULL, target_groups = '["web"]' WHERE uid = 'u-all'`)

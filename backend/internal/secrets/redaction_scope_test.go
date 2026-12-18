@@ -68,7 +68,7 @@ func TestRedactionValuesForKeepsOtherAgenciesOut(t *testing.T) {
 			t.Errorf("FIN's run masks TAX's %q (a value one agency can test another's guess against)", v)
 		}
 	}
-	// 2.6.3: the same rows, each with its name. A secret is called by its key
+	// 2.7.0: the same rows, each with its name. A secret is called by its key
 	// and a key by its label, with the owner's id; a settings token has no
 	// name; and another agency's rows are still not there to be named.
 	named, err := RedactionNamedFor(ctx, pool, cfg, []string{"ag-tax"})

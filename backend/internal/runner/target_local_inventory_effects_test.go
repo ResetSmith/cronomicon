@@ -8,7 +8,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 )
 
-// 2.6.3: the refusal of a targeted shell run on a runner with its own
+// 2.7.0: the refusal of a targeted shell run on a runner with its own
 // inventory (409 target_local_inventory) comes BEFORE anything the manifest
 // hands out or records: no secret value in the answer, no secret_uses row,
 // no injection audit. The control run, the same run with no target, proves

@@ -56,8 +56,8 @@ describe("RunLog — copy to clipboard (FX-3)", () => {
   });
 });
 
-// 2.6.3 — a height per place, and Taller, remembered in this browser.
-describe("RunLog — height (2.6.3)", () => {
+// 2.7.0 — a height per place, and Taller, remembered in this browser.
+describe("RunLog — height (2.7.0)", () => {
   beforeEach(() => localStorage.clear());
 
   const box = async () => (await screen.findByText(/line one/)).closest("pre") as HTMLPreElement;
@@ -88,7 +88,7 @@ describe("RunLog — height (2.6.3)", () => {
   });
 });
 
-describe("RunLog — nothing to make taller (2.6.3)", () => {
+describe("RunLog — nothing to make taller (2.7.0)", () => {
   it("offers no Taller over an empty log", async () => {
     logBody = "";
     render(<RunLog traceId="019f0000-1111-2222-3333-000000000002" />);

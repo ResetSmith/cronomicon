@@ -31,7 +31,7 @@ import (
 // field — so they were removed in PP-M9. Every run's known secret/env values are
 // always masked.
 //
-// 2.6.3: a value the dictionary knows by name is masked under it,
+// 2.7.0: a value the dictionary knows by name is masked under it,
 // "[REDACTED:DB_PASSWORD]" or "[REDACTED:key deploy]", whoever owns the secret
 // (the owner's decision: a log is read to find a fault, and "which secret was
 // that" is the question). A value with no name (a settings token, a multi-line
@@ -59,7 +59,7 @@ func addRedactionValue(vals []string, v string) []string { return redactdict.Add
 // RunAgencyIDs is the run's owner agency, as NewRedactor takes it (2.5.1
 // SG2.8). nil when it cannot be read: the dictionary then keeps every
 // agency's values, which masks more, never less, and names none of them
-// (2.6.3), since a name could be another agency's.
+// (2.7.0), since a name could be another agency's.
 func RunAgencyIDs(ctx context.Context, db *sql.DB, traceID string) []string {
 	var owner sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT owner_agency FROM runs WHERE id = ?`, traceID).Scan(&owner); err != nil {
@@ -80,7 +80,7 @@ func RunAgencyIDs(ctx context.Context, db *sql.DB, traceID string) []string {
 // agencies are the run's (agency ids): only those agencies' and Global's
 // stored values are in its dictionary (2.5.1 SG2.8). nil keeps every agency's,
 // for a caller that cannot say whose the run is, and masks them all as plain
-// [REDACTED] (2.6.3): with every agency's values in the dictionary, a name
+// [REDACTED] (2.7.0): with every agency's values in the dictionary, a name
 // would show the run's readers another agency's secret names. What the run
 // was handed is still named (WithNames), since that is the run's own.
 func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope string, agencies []string, extra ...string) (*Redactor, error) {
@@ -145,7 +145,7 @@ func NewRedactor(ctx context.Context, db *sql.DB, cfg *config.Config, scope stri
 }
 
 // WithNames returns the redactor with these values added under their names
-// (2.6.3): what the run was handed, as the resolver named it
+// (2.7.0): what the run was handed, as the resolver named it
 // (runref.Resolved.RedactNames). A value already in the dictionary gains the
 // name; one that was not (a secret read from an external store) is added. The
 // receiver is not changed, since one redactor may be cached for several runs.

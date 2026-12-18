@@ -3188,7 +3188,7 @@
                 </ul>
                 <p><strong>If you want a job to fan out on its full scope</strong>, leave its target host empty: the
                     fan-out is then intentional. A pin only ever decreases the blast radius.</p>
-                <p id="target-groups"><strong>A job can name inventory groups in place of one host (2.6.3).</strong>
+                <p id="target-groups"><strong>A job can name inventory groups in place of one host (2.7.0).</strong>
                     <code>targetGroups</code> in the Composer, <code>spec.target_groups</code> in a Git job: a list
                     of plain group names of the job's scope, at most 32, and never together with a target host.
                     The job's row holds the names (<code>jobs.target_groups</code>). The one run writer copies them
@@ -5882,7 +5882,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                         override values</strong>. (Until 2.5.1 it held every agency's secrets, which let a run test a
                     guess at another agency's secret by printing it and seeing whether it was masked.) Thus a secret pasted into a run override in error is also masked.
                     Matches become <code>[REDACTED]</code>, longest value first, so a shorter value cannot show part of
-                    a longer one. Since 2.6.3 a match that is a stored secret or SSH key is masked <strong>under its
+                    a longer one. Since 2.7.0 a match that is a stored secret or SSH key is masked <strong>under its
                         name</strong>: <code>[REDACTED:DB_PASSWORD]</code>, or <code>[REDACTED:key deploy]</code> for
                     a key. This holds for every secret in the dictionary, also one that the run was not given and one
                     that Administration owns. Thus a person who can read a run can see the <em>name</em> of an
@@ -5891,7 +5891,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                     agency where the owners are different. A value with no name (a sealed setting, a multi-line
                     variable, a line that more than one key has) stays <code>[REDACTED]</code>. Another agency's
                     secret is not in the dictionary: it is not masked and not named. The audit stream and logs
-                    written before 2.6.3 keep the plain form. A <strong>multi-line</strong> secret, such as a PEM key, is split, and each line goes
+                    written before 2.7.0 keep the plain form. A <strong>multi-line</strong> secret, such as a PEM key, is split, and each line goes
                     into the dictionary. Redaction runs on each single log line, and a multi-line blob would never
                     match.</p>
                 <p>Through the <strong>reference-injection</strong> subsystem, the redactor also gets, for each run, the
@@ -6932,7 +6932,7 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                         key, or <em>any runner</em> otherwise. With Connect as on an unbound scope, the local runner
                         can take the run too when it is on for the agency; bind the scope (&sect;7.10) if the run
                         must go to the agent. After the run, the run's detail in History shows the key under
-                        <strong>What the script received</strong> (<em>Injected references</em> before 2.6.3), and the key's <strong>Usage</strong> (Env Vars
+                        <strong>What the script received</strong> (<em>Injected references</em> before 2.7.0), and the key's <strong>Usage</strong> (Env Vars
                         &rarr; SSH Keys &rarr; the row) lists the run. An Ansible run's log also has a line
                         <code>cronomicon: auth: -e ansible_ssh_private_key_file CRONOMICON_KEY_&lt;label&gt; &rarr;
                             &lt;path&gt;</code>.</li>
@@ -9567,7 +9567,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                             </tr>
                             <tr>
                                 <td>Upgrade</td>
-                                <td><strong>From 2.6.2, <a href="#upgrade-2-6-3">2.6.3</a> is a change of image
+                                <td><strong>From 2.6.2, <a href="#upgrade-2-6-3">2.7.0</a> is a change of image
                                         with one migration that applies at the first start.</strong>
                                     <strong>From 2.6.1, <a href="#upgrade-2-6-2">2.6.2</a> is a change of
                                         image.</strong> <strong>From 2.6.0, follow <a href="#upgrade-2-6-1">From 2.6.0 to 2.6.1</a>: run
@@ -9656,13 +9656,13 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     </table>
                 </div>
 
-                <h4 id="upgrade-2-6-3">From 2.6.2 to 2.6.3</h4>
-                <p>2.6.3 adds one migration, <code>2000_target_groups</code> (schema v2000): a column on
+                <h4 id="upgrade-2-6-3">From 2.6.2 to 2.7.0</h4>
+                <p>2.7.0 adds one migration, <code>2000_target_groups</code> (schema v2000): a column on
                     <code>jobs</code> and one on <code>runs</code> for a job's target groups
                     (<a href="#target-groups">&sect;4.3</a>). It applies at the first start and changes no
                     existing job or run. Its down migration drops the two columns: after a return to 2.6.2 a job
                     that named groups runs on its full scope, so give such a job a target host, or pause it,
-                    first. <code>cronomicon preflight</code> has no section for 2.6.3, and the runner protocol stays
+                    first. <code>cronomicon preflight</code> has no section for 2.7.0, and the runner protocol stays
                     <strong>15</strong>. One more change is visible: a run's log names the secret behind a masked
                     value, <code>[REDACTED:DB_PASSWORD]</code> (<a href="#redaction">&sect;6.2</a>). This includes
                     secrets that Administration owns, so a person who can read an agency's run can see the name
@@ -11086,7 +11086,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                             <tr>
                                 <td><em>A job's target group is not in its scope's inventory</em>
                                     (<code>target_group_outside_scope</code>)</td>
-                                <td>A job names a target group (<code>target_groups</code>, 2.6.3) that the
+                                <td>A job names a target group (<code>target_groups</code>, 2.7.0) that the
                                     inventory of its scope does not hold. The job cannot be started manually or by
                                     a token, and its other runs fail for that group. No run widens to the scope.</td>
                                 <td>Put the group back in the inventory, or change the job to name groups that
@@ -12858,10 +12858,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         What was overridden is also recorded as an audit envelope (<code>runs.override_json</code>) and
                         shows in History under <em>What the script received</em>, <em>Where it ran</em>, <em>How it
                             logged in</em> and <em>Advanced</em> (<em>&ldquo;Ad-hoc overrides (this run)&rdquo;</em>
-                        before 2.6.3). Override env is
+                        before 2.7.0). Override env is
                         plaintext, but it goes to the per-run log redactor. Every run also keeps the merged plain
                         values it was given (<code>runs.env_json</code>: the job's fixed values, then its schedule's
-                        or its workflow's and step's, a reaction's or a file arrival's, then the override); since 2.6.3
+                        or its workflow's and step's, a reaction's or a file arrival's, then the override); since 2.7.0
                         <code>GET /api/v1/runs/{traceId}</code> returns them as <code>env</code>, masked at display as
                         the run's outputs are, and History lists them under <em>Values it was given</em>. The runs
                         list does not carry them. The envelope also carries audit-only keys
@@ -12898,7 +12898,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dd>Run output in which scope env values, decrypted stored-secret values, and stored <a
                             href="user-manual.html#envvars">SSH-credential</a> key material are masked as
                         <code>[REDACTED]</code> at server-side ingest (multi-line PEM keys are masked line by line).
-                        Since 2.6.3 a stored secret or key is masked under its name,
+                        Since 2.7.0 a stored secret or key is masked under its name,
                         <code>[REDACTED:DB_PASSWORD]</code> (&sect;6.2). No UI control reveals the raw log. Values under 5 characters, common literals, Vault values, and
                         schedule env are <em>not</em> masked.</dd>
                     <dt>Registration token (crn_reg_*)</dt>

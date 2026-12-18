@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// 2.6.3: a run's detail returns the plain values the run was given
+// 2.7.0: a run's detail returns the plain values the run was given
 // (runs.env_json, the merge every producer stores), masked at display as its
 // outputs are; the list does not carry them, and a setup run shows none.
 func TestRunDetailReturnsTheValuesTheRunWasGiven(t *testing.T) {
@@ -126,7 +126,7 @@ func TestRunDetailValuesFailClosed(t *testing.T) {
 	}
 }
 
-// 2.6.3: what was typed for a run (a value for this run, an Ansible extra
+// 2.7.0: what was typed for a run (a value for this run, an Ansible extra
 // var) comes back masked in its override record, on the detail and the list,
 // as its outputs do; the names stay, and the rest of the record is as stored.
 func TestRunOverridesTypedValuesAreMasked(t *testing.T) {

@@ -137,7 +137,7 @@ func RedactionReport(ctx context.Context, database *sql.DB, cfg *config.Config) 
 	return redactionReport(ctx, database, cfg, nil)
 }
 
-// NamedValue is one value to mask and what it is called (2.6.3): a stored
+// NamedValue is one value to mask and what it is called (2.7.0): a stored
 // secret's key (Kind "secret") or an SSH key's label (Kind "key"), with the id
 // of the agency that owns the row. Kind and Name are empty for a value with no
 // name a log should show: an encrypted settings column (a repository's token,
@@ -156,7 +156,7 @@ const (
 )
 
 // RedactionNamedFor is RedactionValuesFor with each stored secret's and SSH
-// key's name (2.6.3), for a run's own log: a masked value says which secret it
+// key's name (2.7.0), for a run's own log: a masked value says which secret it
 // is. nil agencyIDs is every agency's, as RedactionValues is.
 //
 // IMPORTANT: never log or persist the returned values (S7).

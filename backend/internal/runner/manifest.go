@@ -181,7 +181,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// local-mode runners never call ResolveRun, and for them --limit is the ONLY
 	// targeting mechanism shipped. Both routes go through execspec.RunLimit so the
 	// two cannot disagree (TG-3).
-	// 2.6.3: the groups this run targets, the ones picked for it or its job's
+	// 2.7.0: the groups this run targets, the ones picked for it or its job's
 	// own (execspec.RunGroups, the one rule the target set below reads too).
 	runGroups := execspec.RunGroups(overrideJSON.String, targetHost.String, targetGroups.String)
 	limit := execspec.RunLimit(overrideJSON.String, targetHost.String, targetGroups.String)
@@ -261,7 +261,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", cerr)
 		return
 	}
-	// 2.6.3: a shell run cannot be narrowed by an agent on its own inventory:
+	// 2.7.0: a shell run cannot be narrowed by an agent on its own inventory:
 	// it resolves the scope to every host it lists and reads no --limit, a
 	// target host or a host subset for a shell run (an Ansible run gets them
 	// as --limit, so it is not refused). A run that names a host, hosts or
@@ -291,7 +291,7 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			s.log.Error("manifest: the CA's per-run key type", "trace_id", traceID, "error", kerr)
 		}
 	}
-	// 2.6.3, the same refusal for a group: a name AnsibleLimit cannot express is
+	// 2.7.0, the same refusal for a group: a name AnsibleLimit cannot express is
 	// dropped from the --limit, and a run whose only group was dropped has no
 	// limit at all. The composer and sync refuse such a name; this holds a row
 	// written some other way.

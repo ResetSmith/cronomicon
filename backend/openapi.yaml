@@ -11839,7 +11839,7 @@ components:
           readOnly: true
           items: { type: string }
           description: >-
-            v2.6.3: the inventory groups of its scope the job's runs are
+            v2.7.0: the inventory groups of its scope the job's runs are
             limited to, in place of one `host`. `[]` for none. On list rows
             and the detail.
         scope: { type: string }
@@ -12223,7 +12223,7 @@ components:
           maxItems: 32
           items: { type: string }
           description: >-
-            v2.6.3: limit the job's runs to these inventory groups of its scope,
+            v2.7.0: limit the job's runs to these inventory groups of its scope,
             in place of one `targetHost` (naming both is 422
             `validation_failed`). Every run of the job is limited to them,
             however it starts: Ansible is given the names as `--limit`, a
@@ -13756,7 +13756,7 @@ components:
           readOnly: true
           items: { type: string }
           description: >-
-            v2.6.3: the job's own target groups this run was limited to.
+            v2.7.0: the job's own target groups this run was limited to.
             Present only on such a run; groups picked for one run are under
             `overrides.groups` instead.
         setupAction:
@@ -13847,7 +13847,7 @@ components:
           additionalProperties: { type: string }
           readOnly: true
           description: >-
-            2.6.3 — the plain values the run was given, merged: its job's fixed values, then its schedule's,
+            2.7.0 — the plain values the run was given, merged: its job's fixed values, then its schedule's,
             its workflow's and step's, a reaction's or a file arrival's, then this run's own (the last wins on
             a name). No stored secret or key is in it. Masked at display time as `outputs` are. On
             GET /runs/{traceId} only; absent when there are none, on a setup run, and on the list.
@@ -13859,7 +13859,7 @@ components:
             (only the fields actually overridden). NULL ⇒ a plain scheduled/default/
             workflow run. Audit/reproducibility record; the effective values also
             appear in scope / targetHost / executor and the run's injected env.
-            2.6.3: the typed values under `env` and `ansibleExtraVars` are masked
+            2.7.0: the typed values under `env` and `ansibleExtraVars` are masked
             at display time as `outputs` are (a stored secret's value typed by
             hand reads `[REDACTED:<name>]`), on the list and the detail; their
             names are kept, and the stored record is unchanged.
@@ -14629,7 +14629,7 @@ components:
             - `target_host_outside_scope` — a job whose fixed target host is not
               one of its scope's hosts. Subject: the job's uid. Filed under the
               scope's agency.
-            - `target_group_outside_scope` (v2.6.3) — a job that names a target
+            - `target_group_outside_scope` (v2.7.0) — a job that names a target
               group its scope's inventory does not hold. Its runs are refused
               or fail and never widen to the scope. Subject: the job's uid.
               Filed under the scope's agency.

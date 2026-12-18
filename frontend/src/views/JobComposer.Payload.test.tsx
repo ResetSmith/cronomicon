@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// 2.6.3 — the composer's sections were regrouped and everything a script
+// 2.7.0 — the composer's sections were regrouped and everything a script
 // receives became one list. That is a different drawing of the same form: what
 // a save SENDS must not move. This file was written against the form as it was
 // before the regrouping and its snapshot is the proof: a fully populated job
@@ -126,7 +126,7 @@ const renderComposer = (url: string) => {
 // What was sent that changes something: the validator's POSTs are questions.
 const sent = () => writes.filter((w) => w.path !== "/references/validate");
 
-describe("JobComposer — what a save sends does not move (2.6.3)", () => {
+describe("JobComposer — what a save sends does not move (2.7.0)", () => {
   it("a fully populated job, opened and saved untouched", async () => {
     const q = renderComposer("/compose?id=7");
     // Loaded: the job's own values are in the form.
@@ -146,10 +146,10 @@ describe("JobComposer — what a save sends does not move (2.6.3)", () => {
   });
 });
 
-// 2.6.3 — the composer's parts fold. Folding is a drawing too: a part folded
+// 2.7.0 — the composer's parts fold. Folding is a drawing too: a part folded
 // still sends what it holds, a new job opens everything and ignores (and does
 // not write) the stored choices, and a failed save opens every part.
-describe("JobComposer — folding parts (2.6.3)", () => {
+describe("JobComposer — folding parts (2.7.0)", () => {
   const partOpen = (q: ReturnType<typeof within>, title: string) =>
     q.getByRole("button", { name: title }).getAttribute("aria-expanded") === "true";
 

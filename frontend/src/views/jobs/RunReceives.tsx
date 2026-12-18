@@ -6,7 +6,7 @@ import { ReferencePreflightPanel, type RunReferencePreflight } from "../../compo
 import type { components } from "../../api/schema";
 import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../components/receivesParts";
 
-// The Run dialog's "What the script receives" (2.6.3): everything this run hands
+// The Run dialog's "What the script receives" (2.7.0): everything this run hands
 // the script, as ONE list with one Add control, as the composer's part of the
 // same name is (ScriptReceives.tsx). The section held three areas before: the
 // inputs to answer, a nested "Add an override" editor, and a references panel

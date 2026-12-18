@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the script editor's save does not move (2.6.3) > sends one binding of each kind as it did 1`] = `
+exports[`the script editor's save does not move (2.7.0) > sends one binding of each kind as it did 1`] = `
 {
   "body": {
     "bindings": [

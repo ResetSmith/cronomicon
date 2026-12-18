@@ -140,7 +140,7 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
     expect(container.querySelector<HTMLElement>("table")!.parentElement!.style.position).toBe("");
   });
 
-  // 2.6.3 — a job's own runs, given the panel's full width, name the runner
+  // 2.7.0 — a job's own runs, given the panel's full width, name the runner
   // that took each; a list that already shows the job (a runner's) does not.
   it("adds a Runner column with showRunner, and not beside a Job column", () => {
     const withRunner = RUNS.map((r, i) => ({ ...r, runnerName: i === 0 ? "edge-runner-1" : undefined })) as Run[];
@@ -152,7 +152,7 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
     expect(screen.queryByRole("columnheader", { name: "Runner" })).toBeNull();
   });
 
-  // 2.6.3 — in a narrow column a runner's list drops By before the Job column
+  // 2.7.0 — in a narrow column a runner's list drops By before the Job column
   // has nothing left; a job's own list (no Job column) and an unmeasured one keep it.
   it("drops By, not Job, when a list with a Job column is narrow", () => {
     expect(showsBy(true, 520)).toBe(false);

@@ -530,7 +530,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
           {dangers.length > 0 && (
             <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
           )}
-          {/* 2.6.3: a wrap of chips stops at about five rows and scrolls. */}
+          {/* 2.7.0: a wrap of chips stops at about five rows and scrolls. */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {warnings.map((w, i) => (
               <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />

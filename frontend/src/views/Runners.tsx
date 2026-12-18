@@ -1258,7 +1258,7 @@ function RunnerDetail({
         </div>
       </div>
 
-      {/* 2.6.3 — keys and certificates, side by side below the two columns.
+      {/* 2.7.0 — keys and certificates, side by side below the two columns.
           They were the last two sections of the configuration column, which
           ran a screen longer than the activity column: Recent jobs, which
           fills what is left of its column, was mostly an empty box. Here the

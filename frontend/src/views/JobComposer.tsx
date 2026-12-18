@@ -274,7 +274,7 @@ export function JobComposer() {
   // field defaulted to "" and an unanswered form silently produced a global job.
   const [scope, setScope] = useState<string | null>(null);
   const [targetHost, setTargetHost] = useState("");
-  // 2.6.3 — inventory groups of the scope the job's runs are limited to, in
+  // 2.7.0 — inventory groups of the scope the job's runs are limited to, in
   // place of one host. The server refuses both together, so picking one
   // clears the other here.
   const [targetGroups, setTargetGroups] = useState<string[]>([]);
@@ -330,7 +330,7 @@ export function JobComposer() {
   const [tagsInput, setTagsInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErrState] = useState<string | null>(null);
-  // 2.6.3: every failed save opens every folded part, so the reason is in
+  // 2.7.0: every failed save opens every folded part, so the reason is in
   // view. Counted per refusal, not from `err` changing: a second identical
   // refusal leaves `err` as it was (submit's setErr(null) is batched away).
   const [openAll, setOpenAll] = useState(0);
@@ -1081,7 +1081,7 @@ export function JobComposer() {
         </Field>
       </div>
 
-      {/* 2.6.3 — target groups: the scope's inventory groups, as the Run dialog
+      {/* 2.7.0 — target groups: the scope's inventory groups, as the Run dialog
           offers them for one run, saved on the job. Shown when the scope lists
           groups, and for a job that already names some. A scope that lists no
           groups (its hosts are in a runner's own inventory) takes the names
@@ -2096,13 +2096,13 @@ function KeyChip({ label, secret, isGlobal }: { label: string; secret?: boolean;
 // RU-10 named in the Run dialog — but these are SECTION intros, so the fix is
 // Section's ⓘ, not RU-10's focus-driven "engaged" helpers. A section intro has
 // no focus state to engage on; do not conflate the two mechanisms.
-// ComposeSection (2.6.3) — one of the form's six parts: a heading a step above
+// ComposeSection (2.7.0) — one of the form's six parts: a heading a step above
 // the field labels, one line saying what the part is for, a rule above it. The
 // form was a single column of about twenty fields under identical small
 // labels, with nothing to show where "where it runs" ended and "what the
 // script is handed" began. Longer explanation goes behind the ⓘ, as on a field.
 //
-// 2.6.3 — a part folds from its heading (`collapseId`). Folded, it shows
+// 2.7.0 — a part folds from its heading (`collapseId`). Folded, it shows
 // `summary`, one line of what it holds, and its fields stay mounted in a
 // display:none wrapper, so nothing typed is lost and a save sends it. Three
 // guards: a NEW job opens every part and never reads or writes the stored

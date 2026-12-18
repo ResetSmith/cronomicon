@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`RunDialog — what a run sends does not move (2.6.3) > an answer, a value for this run, one added reference of each kind, a login and a host 1`] = `
+exports[`RunDialog — what a run sends does not move (2.7.0) > an answer, a value for this run, one added reference of each kind, a login and a host 1`] = `
 [
   undefined,
   {

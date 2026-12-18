@@ -28,7 +28,7 @@ import { ErrorMsg, Loading } from "./shared";
 // would re-download a chatty Ansible run's whole log to gain a few lines.
 const TAIL_MS = 2500;
 
-// 2.6.3 — the box's height. 400px was sized for a half-width column; three of
+// 2.7.0 — the box's height. 400px was sized for a half-width column; three of
 // the four places a log opens are full width now (a job's and a workflow's
 // Recent runs, History), so `wide` is taller. A runner's Recent jobs keeps
 // `column`. "Taller" takes the box to nearly the window's height, wherever it
@@ -186,7 +186,7 @@ export function RunLog({
         // TraceId clipboard pair, which is the one clipboard icon in the app and
         // already sits in the same rows as this log.
         <div style={{ position: "relative" }}>
-          {/* 2.6.3: Taller and Copy side by side in one toolbar at the box's
+          {/* 2.7.0: Taller and Copy side by side in one toolbar at the box's
               top right, so neither covers the other whatever Copy says
               ("Copied") or whether it shows at all (no clipboard access). */}
           <div style={{ position: "absolute", top: 6, right: 6, zIndex: 1, display: "flex", alignItems: "center", gap: 6 }}>

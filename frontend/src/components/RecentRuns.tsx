@@ -15,7 +15,7 @@ type Run = components["schemas"]["Run"];
 
 const RECENT_RUNS_MAX_H = 340;
 
-// 2.6.3 — a list with a Job column (a runner's) in a narrow column: Trace,
+// 2.7.0 — a list with a Job column (a runner's) in a narrow column: Trace,
 // Result, Started and Duration are fixed at 410px and By at 104, so under
 // about 600px the Job column, which takes what is left, had nothing left and
 // vanished. By gives way first: below this width it is not drawn, and who
@@ -172,7 +172,7 @@ export function RecentRuns({
   noun?: string;
   /** Adds a Job column: for a list that spans jobs (a runner's), not one job's own runs. */
   showJob?: boolean;
-  /** Adds a Runner column (2.6.3): for a list given the panel's full width, a job's own runs. Not with showJob. */
+  /** Adds a Runner column (2.7.0): for a list given the panel's full width, a job's own runs. Not with showJob. */
   showRunner?: boolean;
   /**
    * Fill the height the parent gives (a flex column), instead of the fixed

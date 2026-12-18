@@ -44,7 +44,7 @@ import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords"
 import { fmtInAppZone } from "../../utils/datetime";
 
 interface Run {
-  /** 2.6.3 — the job's own target groups this run was limited to; absent on a run with none. */
+  /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
   targetGroups?: string[];
   traceId: string;
   jobId?: number;
@@ -1028,8 +1028,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
           offerAck={["danger", "failure", "killed", "running"].includes(d.status ?? "")}
         />
       )}
-      {/* 2.6.3 — what the run was handed, where and as whom, under the Run
-          dialog's headings in the past tense (.aidata/20261216-2.6.3-vocabulary-
+      {/* 2.7.0 — what the run was handed, where and as whom, under the Run
+          dialog's headings in the past tense (.aidata/20261216-2.7.0-vocabulary-
           alignment.md, item 4). Before, where it ran and how it logged in were
           lines under "Ad-hoc overrides", and what the script received was under
           three headings. Only what the run RECORDED is shown: its per-run
@@ -1038,7 +1038,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
       {d && <RunReceived d={d} refs={runRefs.refs} refsError={runRefs.error} />}
       {/* EP-8b — tail while the run is still going. `d` is the fetched detail,
           so a drawer opened on a queued run starts tailing as soon as it moves. */}
-      {/* 2.6.3: folds like the sections above; folded, the log is not fetched. */}
+      {/* 2.7.0: folds like the sections above; folded, the log is not fetched. */}
       <Section
         title="Log output (redacted)"
         collapseId="history.log"
@@ -1052,7 +1052,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
 }
 
 // History's run detail: what the run received, where it ran, how it logged in
-// and its Ansible options (2.6.3), the Run dialog's sections in the past tense.
+// and its Ansible options (2.7.0), the Run dialog's sections in the past tense.
 // Check mode leads the whole block: it changes what the run MEANT (nothing was
 // applied), so it is never one more line among the others (RP).
 function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof RunReferences>[0]["refs"]; refsError?: string | null }) {
@@ -1065,7 +1065,7 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
   );
   const mono = (v: string) => <code style={{ fontFamily: c.mono }}>{v}</code>;
   const unfilled = unfilledInputs(d);
-  // 2.6.3: what the run was GIVEN (the merge every producer stores), with
+  // 2.7.0: what the run was GIVEN (the merge every producer stores), with
   // what was given for this run alone told apart by the override envelope.
   // The rest is the job's, its schedule's, its workflow's or a step's: the
   // merged value cannot say which, and this does not guess.

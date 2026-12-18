@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 2.6.3: a value the dictionary knows by name is masked under it.
+// 2.7.0: a value the dictionary knows by name is masked under it.
 
 func entries(es ...Entry) []Entry {
 	var out []Entry

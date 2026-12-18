@@ -8,7 +8,7 @@ import { KindTag, ScheduleValueRow, dot, refKindTag, replacedByNote, rowStyle, t
 import { isRunnerOnly } from "../../runtypes";
 import type { components } from "../../api/schema";
 
-// The job's expanded panel: "What the script receives" (2.6.3), read-only, as
+// The job's expanded panel: "What the script receives" (2.7.0), read-only, as
 // the composer's part of that name and the Run dialog's section list it. It
 // replaces the panel's "Secrets & variables" section (JobEffectiveReferences,
 // JP-4b), and adds what the panel never showed: the job's fixed values and the
@@ -19,7 +19,7 @@ import type { components } from "../../api/schema";
 // declared references (collectRunBindings): read here as JobEffectiveReferences
 // read it, deduped by kind, name and alias, the job's own winning a tie.
 //
-// Key files (decision 2 of .aidata/20261216-2.6.3-vocabulary-alignment.md): a
+// Key files (decision 2 of .aidata/20261216-2.7.0-vocabulary-alignment.md): a
 // job built in the app edits them in the composer, so here they are rows like
 // the rest. A job from Git has no other in-app home for them (a file does not
 // state its bindings; they are app data on it), so it keeps the key editor
@@ -46,7 +46,7 @@ export function JobReceives({
   loaded: boolean;
   /** How many things the runs receive (inputs, references, fixed values, runner names), for the section's heading; null while loading. */
   onCount?: (n: number | null) => void;
-  /** 2.6.3: how many references will not resolve for the job's scope, for a folded section's mark. */
+  /** 2.7.0: how many references will not resolve for the job's scope, for a folded section's mark. */
   onProblems?: (n: number) => void;
 }) {
   const fromGit = job.source === "git";
@@ -117,7 +117,7 @@ export function JobReceives({
         </div>
       )}
       {(effective.length > 0 || fixed.length > 0 || scheduleValues.length > 0 || passthrough.length > 0) && (
-        // 2.6.3: past about ten rows the list scrolls (LIST_MAX_H); the
+        // 2.7.0: past about ten rows the list scrolls (LIST_MAX_H); the
         // inputs above keep their own five-row cap, a separate block.
         <CappedList>
         <ul aria-label="What this job's runs receive" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>

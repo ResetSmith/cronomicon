@@ -14,7 +14,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 )
 
-// 2.6.3: a run's log says WHICH secret a masked value is. Every secret whose
+// 2.7.0: a run's log says WHICH secret a masked value is. Every secret whose
 // value the run's dictionary holds is named, whether or not the run was given
 // it and whether it is the run's agency's or the built-in agency's (the
 // owner's decision); another agency's secret is not in the dictionary, so it

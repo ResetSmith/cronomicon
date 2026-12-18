@@ -28,7 +28,7 @@ func TestHO3_TheComposeInputHasEveryFieldOfTheEditors(t *testing.T) {
 	}
 	for _, q := range []string{
 		`INSERT INTO agencies (id, name, created_at) VALUES ('ag-a', 'A', 't')`,
-		// The job names target groups (2.6.3): targetGroups is the one key
+		// The job names target groups (2.7.0): targetGroups is the one key
 		// written only when it has a value, since written empty it would move
 		// the digest of every return mark judged before the upgrade
 		// (gitlab.ReturnDigest). TestHO3_AJobWithNoGroupsOmitsTheKey holds
@@ -71,7 +71,7 @@ func TestHO3_TheComposeInputHasEveryFieldOfTheEditors(t *testing.T) {
 	}
 }
 
-// 2.6.3: a job that names no target groups is written without the key, so the
+// 2.7.0: a job that names no target groups is written without the key, so the
 // input of a definition from before the upgrade is byte for byte what it was
 // and a return mark judged then still matches (gitlab.ReturnDigest).
 func TestHO3_AJobWithNoGroupsOmitsTheKey(t *testing.T) {

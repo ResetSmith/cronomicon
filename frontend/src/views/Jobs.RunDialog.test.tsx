@@ -95,7 +95,7 @@ const renderDialog = (job: Job) => {
   const openAdvanced = () => fireEvent.click(q.getByRole("button", { name: /Advanced/ }));
   // RU-5 — the per-run env overrides are a subgroup of "Run inputs" (which is
   // itself open by default whenever the job declares prompts).
-  // 2.6.3 — a value for this run is added through the section's one Add control.
+  // 2.7.0 — a value for this run is added through the section's one Add control.
   const openOverrides = () => fireEvent.change(q.getByLabelText("Add something for this run"), { target: { value: "value" } });
   return { onRun, q, runBtn, openOptions, openTargets, openMethod, openInputs, openAdvanced, openOverrides };
 };
@@ -162,7 +162,7 @@ describe("RunDialog — run inputs", () => {
 
     expect(q.getByText("TARGET_ENV=prod")).toBeTruthy();
     expect(q.getByText("override")).toBeTruthy();
-    // 2.6.3 — and the row itself says what it outranks.
+    // 2.7.0 — and the row itself says what it outranks.
     expect(q.getByText("outranks the answer to this input")).toBeTruthy();
   });
 
@@ -500,7 +500,7 @@ describe("RunDialog — section structure (RU)", () => {
     expect(sectionTitles(q)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs", "Advanced"]);
   });
 
-  // 2.6.3 — the seam moved: Where it runs says where the run goes AND who
+  // 2.7.0 — the seam moved: Where it runs says where the run goes AND who
   // takes it (Runs on), as the composer's part of that name does; How it logs
   // in holds the identity alone.
   it("splits where and by whom (Where it runs) from as whom (How it logs in)", () => {
@@ -525,7 +525,7 @@ describe("RunDialog — section structure (RU)", () => {
     expect(q.getByText("Runs on")).toBeTruthy();
   });
 
-  // RU-5, 2.6.3 — a value for this run is added in What the script receives,
+  // RU-5, 2.7.0 — a value for this run is added in What the script receives,
   // through its one Add control; there is no nested override editor, and
   // nothing of the kind in Advanced.
   it("adds a value for this run in What the script receives and not in Advanced", () => {
@@ -792,7 +792,7 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
     fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
-    // 2.6.3: a terraform run has no login of its own, and no such section.
+    // 2.7.0: a terraform run has no login of its own, and no such section.
     const how = q.queryByRole("button", { name: /How it logs in/ });
     if (how) fireEvent.click(how);
     // RU-6 — the raw --limit moved to Advanced (it was labelled "(advanced)" while
@@ -832,7 +832,7 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
     expect(onRun.mock.calls[0][2]).toEqual(["web-2"]);
   });
 
-  // 2.6.3 — the job's own target (jobs.target_host) is what the server falls
+  // 2.7.0 — the job's own target (jobs.target_host) is what the server falls
   // back to when a run names no subset. The dialog read only its own pickers
   // and said "the whole inventory" about a run limited to it.
   describe("a job that names its own target", () => {
@@ -887,7 +887,7 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
       expect(q.getByText(/names webservers as its target, and Prod lists no host of that name: the run is refused/)).toBeTruthy();
     });
 
-    // 2.6.3 — a job may name inventory groups in place of one host.
+    // 2.7.0 — a job may name inventory groups in place of one host.
     const grouped = (type: string, groups: string[]) =>
       ({ id: 5, name: "site-playbook", type, scope: "Prod", targetGroups: groups, executor: "runner", prompts: [] }) as unknown as Job;
 
@@ -1013,7 +1013,7 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
 
     expect(q.getByText("Connect as · Log in with key")).toBeTruthy();
     expect(q.getByPlaceholderText("Inventory default user")).toBeTruthy();
-    // 2.6.3: the two controls are named as the composer's two fields are.
+    // 2.7.0: the two controls are named as the composer's two fields are.
     expect(q.getByRole("textbox", { name: "Connect as" })).toBeTruthy();
     expect(q.getByRole("combobox", { name: "Log in with key" })).toBeTruthy();
 
@@ -1400,7 +1400,7 @@ describe("RunDialog — reference preflight (T1.7)", () => {
 
 // V2-11 — per-run stored-reference additions: dropdowns inside "Inputs",
 // gated on ManageEnvVars, riding onRun as the trailing references argument.
-// 2.6.3 — the kind is chosen in What the script receives' one Add control (it
+// 2.7.0 — the kind is chosen in What the script receives' one Add control (it
 // waits for the permission to be known, since the stored kinds need it).
 async function pickRunKind(q: ReturnType<typeof within>, kind: "secret" | "var" | "key") {
   const add = q.getByLabelText("Add something for this run");
@@ -1408,7 +1408,7 @@ async function pickRunKind(q: ReturnType<typeof within>, kind: "secret" | "var" 
   fireEvent.change(add, { target: { value: kind } });
 }
 
-describe("RunDialog — what the script receives, as one list (2.6.3)", () => {
+describe("RunDialog — what the script receives, as one list (2.7.0)", () => {
   it("the confirmation window names the changes as the list does", async () => {
     caps = { manageEnvVars: true, configureApp: false };
     knownSecrets = ["DB_PASS"];
@@ -1538,7 +1538,7 @@ describe("RunDialog — per-run reference additions", () => {
     // The read-only preflight still renders the declared binding...
     await q.findByText("CRONOMICON_VAR_BASE");
     // ...but neither dropdown exists for a caller who may not grant references:
-    // the stored kinds are offered disabled, with the reason (2.6.3).
+    // the stored kinds are offered disabled, with the reason (2.7.0).
     expect(q.queryByLabelText(/Add a stored/)).toBeNull();
     const add = within(q.getByLabelText("Add something for this run"));
     for (const kind of [/^Stored secret/, /^Stored variable/, /^SSH key file/]) {

@@ -103,7 +103,7 @@ const SORT_COLS: SortColumn<WorkflowRun>[] = [
 // crowd a half-width column — they are dropped. Paging, sorting on the surviving
 // columns, cancel, and the step drill-down all stay.
 //
-// 2.6.3 — `wide` (with `compact`) is the embedding given the panel's full
+// 2.7.0 — `wide` (with `compact`) is the embedding given the panel's full
 // width: Completed, Triggered By and Schedule have room again, so only the
 // Workflow column and the filter bar stay dropped. A compact table also stops
 // at about ten rows (LIST_MAX_H) and scrolls, its header staying in view, while
@@ -346,7 +346,7 @@ export function WorkflowRunsTable({
     },
   ];
   const cols = useTableColumns<WorkflowRun>(storageKey, spec);
-  // 2.6.3 — the embedded table's height cap, off while a run on this page is open.
+  // 2.7.0 — the embedded table's height cap, off while a run on this page is open.
   const capped = compact && !rowsShown.some((w) => w.traceId === expanded);
   const headStyle = capped ? () => ({ ...th(), position: "sticky" as const, top: 0, zIndex: 1, background: c.panel }) : th;
 

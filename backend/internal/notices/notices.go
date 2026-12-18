@@ -48,7 +48,7 @@ const (
 	// uid. Filed under the scope's agency.
 	KindTargetHostOutsideScope = "target_host_outside_scope"
 	// KindTargetGroupOutsideScope — a job that names a target group its
-	// scope's inventory does not hold (2.6.3): the group was removed from the
+	// scope's inventory does not hold (2.7.0): the group was removed from the
 	// file, or the job's file names one that was never there. Its runs are
 	// refused or fail; they never widen to the scope. Subject: the job's uid.
 	// Filed under the scope's agency.

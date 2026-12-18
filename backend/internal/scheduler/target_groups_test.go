@@ -8,7 +8,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 )
 
-// 2.6.3: the one run writer stamps a run with its job's target groups, from
+// 2.7.0: the one run writer stamps a run with its job's target groups, from
 // the job's row, whatever produced the run: no producer fills a field for it,
 // so none can forget it and run a job against its whole scope. A run that
 // names targeting of its own does not take them.

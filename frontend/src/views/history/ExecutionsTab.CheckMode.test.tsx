@@ -106,7 +106,7 @@ describe("History — check-mode visibility", () => {
     expect(q.getByText("web*:!quarantine")).toBeTruthy();
   });
 
-  // 2.6.3 — the block is in the Run dialog's sections, in the past tense; a
+  // 2.7.0 — the block is in the Run dialog's sections, in the past tense; a
   // heading with nothing under it is not drawn.
   it("files each recorded change under the heading the Run dialog uses", async () => {
     const run = {
@@ -120,7 +120,7 @@ describe("History — check-mode visibility", () => {
         sshUser: "deploy",
         sshCredential: "login_key",
       },
-      // 2.6.3: what the run was given, merged (the detail's `env`).
+      // 2.7.0: what the run was given, merged (the detail's `env`).
       env: { REGION: "us-2", MODE: "safe", CRONOMICON_REACTED_TO_NAME: "build" },
     };
     listRuns = [run];

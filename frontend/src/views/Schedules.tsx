@@ -599,7 +599,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             No job or workflow references this schedule yet — it is an orphan.
           </div>
         ) : (
-          // 2.6.3: a wrap of chips stops at about five rows and scrolls.
+          // 2.7.0: a wrap of chips stops at about five rows and scrolls.
           <div data-testid="schedule-used-by" style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
             {usedBy.map((u) => (
               <span

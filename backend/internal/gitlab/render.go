@@ -238,7 +238,7 @@ func renderJob(ctx context.Context, q RenderQuerier, uid string, asStored bool) 
 	spec.putStr("description", description)
 	spec.putStr("scope", scope)
 	spec.putStr("target_host", targetHost)
-	// 2.6.3. A stored value that cannot be read is an error, never an omitted
+	// 2.7.0. A stored value that cannot be read is an error, never an omitted
 	// key: the file would say "the whole scope".
 	targetGroups, gerr := execspec.ParseTargetGroups(targetGroupsJSON)
 	if gerr != nil {
