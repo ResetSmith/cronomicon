@@ -3,7 +3,7 @@
 // app keeps one visual language. Everything reads the mutable `c` tokens during
 // render (theme.ts), so components repaint on theme toggle via the Outlet
 // remount in Shell.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { c } from "../theme";
 import { useTheme } from "../theme-context";
 import { useRefreshAction } from "./RefreshScope";
@@ -15,6 +15,7 @@ import pythonIcon from "../assets/python.webp";
 import shellIconLight from "../assets/shell-tips-light.webp";
 import shellIconDark from "../assets/shell-tips-dark.webp";
 import { globalAgencyName } from "../globalName";
+import { useSectionOpen } from "./sectionChoices";
 
 // ── Status → color/tint ──────────────────────────────────────────────────────
 // Maps semantic run/job statuses onto the palette. `bg` uses the prototype's
@@ -2474,6 +2475,10 @@ export function Section({
   actions,
   children,
   fill,
+  collapseId,
+  defaultOpen = true,
+  mark,
+  keepMounted,
 }: {
   title: ReactNode;
   info?: ReactNode;
@@ -2481,8 +2486,66 @@ export function Section({
   children: ReactNode;
   /** The last section of a flex column: it takes the column's remaining height and hands it to its content. */
   fill?: boolean;
+  /**
+   * 2.6.3 — makes the section foldable, its choice kept in this browser under
+   * this id (`<page>.<section>`; never renamed once shipped). Without it the
+   * section is exactly as before.
+   */
+  collapseId?: string;
+  /** Open until someone chooses (default true). */
+  defaultOpen?: boolean;
+  /** Shown beside a folded section's title: a warning it holds ("⚠ 1 warning"). */
+  mark?: ReactNode;
+  /** Keep the body mounted (hidden) while folded: for a section holding a draft. */
+  keepMounted?: boolean;
 }) {
   const [showInfo, setShowInfo] = useState(false);
+  const [open, setOpen] = useSectionOpen(collapseId, defaultOpen);
+  const bodyId = useId();
+  if (collapseId) {
+    const titleStyle: CSSProperties = { fontSize: c.fontSm, fontWeight: 600, color: c.text };
+    return (
+      <div style={fill && open ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            paddingBottom: 6,
+            borderBottom: `1px solid ${c.border}`,
+            marginBottom: open ? 10 : 0,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls={bodyId}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: 0, border: "none", background: "transparent", font: "inherit", cursor: "pointer", textAlign: "left" }}
+          >
+            <ExpandChevron open={open} style={{ width: 10 }} />
+            <span style={titleStyle}>{title}</span>
+          </button>
+          {!open && mark != null && <span style={{ fontSize: c.fontXs, color: c.warning }}>{mark}</span>}
+          {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+          {open && actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}
+        </div>
+        {open && info != null && showInfo && <InfoBody>{info}</InfoBody>}
+        {/* A folded body is not rendered (it loads nothing), unless it holds a
+            draft: then it stays mounted in a wrapper that is display:none (the
+            hidden attribute alone loses to an inline display). */}
+        {open ? (
+          <div id={bodyId} style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
+            {children}
+          </div>
+        ) : keepMounted ? (
+          <div id={bodyId} style={{ display: "none" }}>
+            {children}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }}>

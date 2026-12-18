@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { sectionChoice, setSectionChoice, useSectionChoices } from "../../components/sectionChoices";
 import { api } from "../../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../../components/RepoPicker";
 import { GLOBAL_AGENCY, type AgencyRef } from "../../api/access";
@@ -164,6 +165,7 @@ export function ScopesTab({
   // "<scope id>:<section>"), and the scope whose runners are being bound from
   // its summary.
   const [sectionsOpen, setSectionsOpen] = useState<Record<string, boolean>>({});
+  useSectionChoices();
   const [binding, setBinding] = useState<ScopeRow | null>(null);
   // The scope a link asked for (ST-O, Q5): once the list is read, clear the
   // search and tag filter that could hide it, expand it and bring it into
@@ -606,9 +608,19 @@ export function ScopesTab({
                                       ? `${bound.length} bound, none can claim work`
                                       : `${bound.length} bound runner${bound.length === 1 ? "" : "s"}`;
                             const sectionKey = (name: string) => `${s.id ?? s.scope}:${name}`;
-                            const sectionIsOpen = (name: string, fallback: boolean) => sectionsOpen[sectionKey(name)] ?? fallback;
+                            // 2.6.3: the three sections are remembered in this
+                            // browser per page (scopes.<name>), as every panel's
+                            // sections are; they still start closed, and
+                            // Placement still opens itself on a problem until
+                            // someone has chosen. "Show all hosts" stays per scope
+                            // and per visit: it is a list's length, not a section.
+                            const REMEMBERED = new Set(["inventory", "placement", "ssh"]);
+                            const sectionIsOpen = (name: string, fallback: boolean) =>
+                              REMEMBERED.has(name) ? (sectionChoice(`scopes.${name}`) ?? fallback) : (sectionsOpen[sectionKey(name)] ?? fallback);
                             const toggleSection = (name: string, fallback: boolean) =>
-                              setSectionsOpen((m) => ({ ...m, [sectionKey(name)]: !(m[sectionKey(name)] ?? fallback) }));
+                              REMEMBERED.has(name)
+                                ? setSectionChoice(`scopes.${name}`, !sectionIsOpen(name, fallback))
+                                : setSectionsOpen((m) => ({ ...m, [sectionKey(name)]: !(m[sectionKey(name)] ?? fallback) }));
                             const showHosts = isLocal && (s.hosts?.length ?? 0) > 0;
                             const showInventory = mayConfigure && s.id != null;
                             return (
