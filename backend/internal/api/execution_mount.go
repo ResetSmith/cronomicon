@@ -4668,7 +4668,13 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 // run (as GET /runs/{traceId} serves it) and true, or the 404 answered. Shared
 // by the run's GET and its notes (2.5.2 OP-13), so the two cannot disagree.
 func (s *Server) requireReadableRun(w http.ResponseWriter, r *http.Request, traceID string) (map[string]any, bool) {
-	run := s.fetchRunByID(r, traceID)
+	return s.requireReadableRunWith(w, r, traceID, false)
+}
+
+// requireReadableRunWith is requireReadableRun; withEnv adds the values the
+// run was given (2.6.3), worked out on the same masking as its outputs.
+func (s *Server) requireReadableRunWith(w http.ResponseWriter, r *http.Request, traceID string, withEnv bool) (map[string]any, bool) {
+	run := s.fetchRun(r, traceID, withEnv)
 	if run == nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "run not found")
 		return nil, false
@@ -4705,7 +4711,7 @@ func (s *Server) requireReadableRun(w http.ResponseWriter, r *http.Request, trac
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.requireReadableRun(w, r, r.PathValue("traceId"))
+	run, ok := s.requireReadableRunWith(w, r, r.PathValue("traceId"), true)
 	if !ok {
 		return
 	}
@@ -4722,13 +4728,6 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	} else if len(certs) > 0 {
 		run["sshCertificates"] = certs
 	}
-	// 2.6.3: the values the run was given, on the detail only. A read that
-	// fails leaves them out; the run still shows.
-	if env, err := s.runGivenEnv(r, r.PathValue("traceId")); err != nil {
-		s.log.Error("run detail: values given", "trace_id", r.PathValue("traceId"), "error", err)
-	} else if len(env) > 0 {
-		run["env"] = env
-	}
 	httpx.JSON(w, http.StatusOK, run)
 }
 
@@ -4741,9 +4740,9 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 // exactly as the run's outputs are (redactOutputs, closed when the masking
 // cannot be built). A setup run has no job and none of a person's values, so
 // it shows none.
-func (s *Server) runGivenEnv(r *http.Request, traceID string) (map[string]string, error) {
+func (s *Server) runGivenEnv(r *http.Request, rr runRaw, caches *runMapCaches) (map[string]string, error) {
 	var envJSON, setup sql.NullString
-	if err := s.db.QueryRowContext(r.Context(), `SELECT env_json, setup_action FROM runs WHERE id = ?`, traceID).Scan(&envJSON, &setup); err != nil {
+	if err := s.db.QueryRowContext(r.Context(), `SELECT env_json, setup_action FROM runs WHERE id = ?`, rr.id).Scan(&envJSON, &setup); err != nil {
 		return nil, err
 	}
 	if setup.String != "" {
@@ -4753,12 +4752,6 @@ func (s *Server) runGivenEnv(r *http.Request, traceID string) (map[string]string
 	if len(env) == 0 {
 		return nil, nil
 	}
-	rr, ok := s.fetchRunRaw(r, traceID)
-	if !ok {
-		return nil, fmt.Errorf("run %s not read again", traceID)
-	}
-	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
-	caches.detail = true
 	return caches.redactOutputs(rr, env), nil
 }
 
@@ -4786,13 +4779,28 @@ func (s *Server) runAnnotation(ctx context.Context, kind, uid, agency string) ma
 }
 
 func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
+	return s.fetchRun(r, traceID, false)
+}
+
+// fetchRun reads one run as its detail serves it; withEnv adds the values it
+// was given (2.6.3), masked with the same caches as its outputs, so the
+// injected-value work is done once. A read of them that fails leaves them out.
+func (s *Server) fetchRun(r *http.Request, traceID string, withEnv bool) map[string]any {
 	rr, ok := s.fetchRunRaw(r, traceID)
 	if !ok {
 		return nil
 	}
 	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
 	caches.detail = true // enable per-run injected-value output masking (H2)
-	return s.runToMap(rr, caches)
+	m := s.runToMap(rr, caches)
+	if withEnv {
+		if env, err := s.runGivenEnv(r, rr, caches); err != nil {
+			s.log.Error("run detail: values given", "trace_id", traceID, "error", err)
+		} else if len(env) > 0 {
+			m["env"] = env
+		}
+	}
+	return m
 }
 
 // fetchRunRaw reads one run row, scanned, with no follow-up query.

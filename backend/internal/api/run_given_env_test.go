@@ -75,3 +75,53 @@ func TestRunDetailReturnsTheValuesTheRunWasGiven(t *testing.T) {
 		t.Errorf("the runs list carries env: %s", list)
 	}
 }
+
+// Another agency's person does not learn a run exists, let alone its values.
+func TestRunDetailValuesAreNotAnotherAgencys(t *testing.T) {
+	h, pool := gateServer(t)
+	seedSwitcher(t, pool)
+	if _, err := pool.Exec(`UPDATE runs SET env_json = '{"REGION":"fin-1"}' WHERE id = 'r-fin'`); err != nil {
+		t.Fatalf("give the run values: %v", err)
+	}
+	rec := gateReq(t, h, http.MethodGet, "/api/v1/runs/r-fin", gTaxAdmin, "")
+	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "fin-1") {
+		t.Errorf("as TAX's admin = %d %s, want 404 and no value", rec.Code, rec.Body.String())
+	}
+	rec = gateReq(t, h, http.MethodGet, "/api/v1/runs/r-fin", gFinViewer, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"REGION":"fin-1"`) {
+		t.Errorf("as FIN's viewer = %d, want 200 with the value: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// When the run's masking cannot be built (a secret it was handed can no
+// longer be resolved), every value comes back masked, as outputs do.
+func TestRunDetailValuesFailClosed(t *testing.T) {
+	ts, pool := injectionServer(t)
+	client := devLoginClient(t, ts)
+	if _, err := pool.Exec(`INSERT INTO jobs(name, source, run_type, command, concurrency_policy, synced_at)
+		VALUES('j1','cronomicon','bash','echo hi','Allow','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed job: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO reference_bindings(owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at)
+		VALUES('job','cronomicon','j1','secret','GONE','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed binding: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO runs(id, job_name, job_source, run_type, status, scope, triggered_by, trigger_kind, created_at, env_json)
+		VALUES('run-env-closed-01', 'j1', 'cronomicon', 'bash', 'success', 'prod', 't@x', 'manual', '2026-01-01T00:00:00Z', '{"CLEAN":"pg-prod-01"}')`); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	resp, err := client.Get(ts.URL + "/api/v1/runs/run-env-closed-01")
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	defer resp.Body.Close()
+	var run struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&run); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if run.Env["CLEAN"] != "[REDACTED]" {
+		t.Errorf("CLEAN = %q, want [REDACTED] (masking could not be built)", run.Env["CLEAN"])
+	}
+}
