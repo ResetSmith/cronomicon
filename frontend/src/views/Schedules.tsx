@@ -7,7 +7,7 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn 
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, SectionLabel, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
+import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -588,14 +588,12 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
       </div>
 
       {envKeys.length > 0 && (
-        <div>
-          <SectionLabel>Values handed to its runs ({envKeys.length})</SectionLabel>
+        <Section title={`Values handed to its runs (${envKeys.length})`} collapseId="schedules.values">
           <pre style={codeBlock()}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
-        </div>
+        </Section>
       )}
 
-      <div>
-        <SectionLabel>Used by {usedBy.length} definition{usedBy.length !== 1 ? "s" : ""}</SectionLabel>
+      <Section title={`Used by ${usedBy.length} definition${usedBy.length !== 1 ? "s" : ""}`} collapseId="schedules.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job or workflow references this schedule yet — it is an orphan.
@@ -621,16 +619,15 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             ))}
           </div>
         )}
-      </div>
+      </Section>
 
-      <div>
-        <SectionLabel>Tags{tags.length ? ` (${tags.length})` : ""}</SectionLabel>
+      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="schedules.tags">
         <TagEditor tags={tags} onChange={onSaveTags} />
         {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
         </div>
-      </div>
+      </Section>
 
       {/* What the strip's buttons cannot say for themselves: why they are
           off, whose the schedule is, what a refused delete answered. */}

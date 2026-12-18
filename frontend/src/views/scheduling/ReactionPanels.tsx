@@ -62,7 +62,12 @@ export function ReactionPanels({
   return (
     <>
       {up.length > 0 && (
-        <Section title={`Reacts to (${up.length})`} info={NO_CLOCK_NOTE}>
+        <Section
+          title={`Reacts to (${up.length})`}
+          info={NO_CLOCK_NOTE}
+          collapseId={`${kind}s.reactsTo`}
+          mark={up.some((r) => r.missing) ? "⚠ one watches something that no longer exists" : undefined}
+        >
           <CappedList>
           <div style={{ display: "flex", flexDirection: "column" }}>
             {up.map((r, i) => (
@@ -107,6 +112,7 @@ export function ReactionPanels({
       {down.length > 0 && (
         <Section
           title={`Reacted on by (${down.length})`}
+          collapseId={`${kind}s.reactedOnBy`}
           info={`What this ${kind} sets off when it finishes. ${NO_CLOCK_NOTE}`}
         >
           <CappedList>

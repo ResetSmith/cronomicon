@@ -32,7 +32,7 @@ import {
   th,
   usePager,
 } from "./shared";
-import { Btn, CappedList, DetailCell, DetailPanel, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
+import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
@@ -1038,7 +1038,14 @@ export function RunDetail({ traceId }: { traceId: string }) {
       {d && <RunReceived d={d} refs={runRefs.refs} refsError={runRefs.error} />}
       {/* EP-8b — tail while the run is still going. `d` is the fetched detail,
           so a drawer opened on a queued run starts tailing as soon as it moves. */}
-      <RunLog traceId={traceId} height="wide" active={d?.status === "running" || d?.status === "queued"} />
+      {/* 2.6.3: folds like the sections above; folded, the log is not fetched. */}
+      <Section
+        title="Log output (redacted)"
+        collapseId="history.log"
+        mark={d?.status === "running" || d?.status === "queued" ? "● still running" : undefined}
+      >
+        <RunLog traceId={traceId} label="" height="wide" active={d?.status === "running" || d?.status === "queued"} />
+      </Section>
     </DetailPanel>
   );
 }
@@ -1049,11 +1056,6 @@ export function RunDetail({ traceId }: { traceId: string }) {
 // applied), so it is never one more line among the others (RP).
 function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof RunReferences>[0]["refs"]; refsError?: string | null }) {
   const o = d.overrides ?? {};
-  const heading = (t: string) => (
-    <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 8 }}>
-      {t}
-    </div>
-  );
   const line = (label: string, value: React.ReactNode, key?: string) => (
     <div key={key} style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
       <span style={{ color: c.textSec }}>{label}: </span>
@@ -1096,9 +1098,13 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
           <strong>applied nothing</strong>. The result below records the rehearsal, not a deployment.
         </div>
       )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 16, marginBottom: 16 }}>
       {received && (
-        <div style={{ marginBottom: 16 }}>
-          {heading("What the script received")}
+        <Section
+          title="What the script received"
+          collapseId="history.received"
+          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${unfilled.length === 1 ? "" : "s"} unfilled` : undefined}
+        >
           {/* T2.2 — the run-input audit leads: "this ran without a value someone
               said was required" is the first thing an auditor needs. */}
           {unfilled.length > 0 && (
@@ -1144,23 +1150,21 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
           <CappedList>
             <RunReferences refs={refs} error={refsError} />
           </CappedList>
-        </div>
+        </Section>
       )}
       {ranWhere && (
-        <div style={{ marginBottom: 16 }}>
-          {heading("Where it ran")}
+        <Section title="Where it ran" collapseId="history.where">
           {o.scope && line("Scope, chosen for this run", mono(o.scope))}
           {(d.targetGroups?.length ?? 0) > 0 && line("Target groups, the job's own", mono(d.targetGroups!.join(", ")))}
           {(o.hosts?.length ?? 0) > 0 && line("Hosts, chosen for this run", o.hosts!.join(", "))}
           {(o.groups?.length ?? 0) > 0 && line("Groups, chosen for this run", o.groups!.join(", "))}
           {o.ansibleLimit && line("--limit", mono(o.ansibleLimit))}
-        </div>
+        </Section>
       )}
       {/* CA — the run logged in as an identity chosen for it rather than each
           host's configured one. Label only for the key — never material. */}
       {loggedIn && (
-        <div style={{ marginBottom: 16 }}>
-          {heading("How it logged in")}
+        <Section title="How it logged in" collapseId="history.login">
           {line(
             "Chosen for this run",
             <>
@@ -1169,11 +1173,10 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
               {o.sshCredential && <>key {mono(o.sshCredential)}</>}
             </>,
           )}
-        </div>
+        </Section>
       )}
       {advanced && (
-        <div style={{ marginBottom: 16 }}>
-          {heading("Advanced")}
+        <Section title="Advanced" collapseId="history.advanced">
           {flags.length > 0 &&
             line(
               "Ansible",
@@ -1184,8 +1187,9 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
               )),
             )}
           {extraVars && line("Extra-vars", mono(Object.entries(extraVars).map(([k, v]) => `${k}=${v}`).join("   ")))}
-        </div>
+        </Section>
       )}
+      </div>
     </>
   );
 }

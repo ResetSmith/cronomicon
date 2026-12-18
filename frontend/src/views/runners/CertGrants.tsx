@@ -58,7 +58,7 @@ export function RunnerCertGrantsSection({
 }) {
   if (!ownerAgencyId || !runnerShowsCertGrants({ kind, ownerAgencyId, canConfig })) return null;
   return (
-    <Section title="SSH certificates">
+    <Section title="SSH certificates" collapseId="runners.certificates">
       <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} />
     </Section>
   );

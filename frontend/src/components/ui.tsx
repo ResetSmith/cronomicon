@@ -2516,15 +2516,20 @@ export function Section({
             marginBottom: open ? 10 : 0,
           }}
         >
+          {/* The chevron sits beside the button, not in it, so the title is
+              the button's own text and the heading keeps the depth an open
+              Section has (title → heading row → section). */}
+          <span onClick={() => setOpen(!open)} style={{ cursor: "pointer", marginRight: -2 }}>
+            <ExpandChevron open={open} style={{ width: 10, display: "inline-block" }} />
+          </span>
           <button
             type="button"
             onClick={() => setOpen(!open)}
             aria-expanded={open}
             aria-controls={bodyId}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: 0, border: "none", background: "transparent", font: "inherit", cursor: "pointer", textAlign: "left" }}
+            style={{ ...titleStyle, padding: 0, border: "none", background: "transparent", fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}
           >
-            <ExpandChevron open={open} style={{ width: 10 }} />
-            <span style={titleStyle}>{title}</span>
+            {title}
           </button>
           {!open && mark != null && <span style={{ fontSize: c.fontXs, color: c.warning }}>{mark}</span>}
           {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}

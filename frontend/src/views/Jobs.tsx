@@ -1120,6 +1120,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // 2.6.3 — the count in What the script receives' heading, from the list
   // itself once its references are read (null while it loads).
   const [receivesCount, setReceivesCount] = useState<number | null>(null);
+  const [receivesProblems, setReceivesProblems] = useState(0);
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so a job's full history stays reachable past the former 20-row
   // cap. The pager lives here (not in RecentRuns) because the fetch does.
@@ -1275,7 +1276,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               The facts that need the detail (identity, fixed values, inputs)
               wait for it: the list row carries none of them, and "none" while
               it loads would be untrue. */}
-          <Section title="Where it runs">
+          <Section title="Where it runs" collapseId="jobs.where">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <div style={{ gridColumn: "1 / -1" }}>
                 <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
@@ -1307,7 +1308,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           </Section>
 
           {isIdentityCapable(j.type) && (
-            <Section title="How it logs in">
+            <Section title="How it logs in" collapseId="jobs.login">
               {!data ? (
                 <InlineLoading what="how this job logs in" />
               ) : (
@@ -1319,6 +1320,11 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           {jobId != null && (
             <Section
               title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
+              collapseId="jobs.receives"
+              // Kept mounted: the list counts itself for the title, and its
+              // checks are what a folded heading would otherwise lose.
+              keepMounted
+              mark={receivesProblems > 0 ? `⚠ ${receivesProblems} will not resolve` : undefined}
               info={
                 <>
                   What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
@@ -1343,6 +1349,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                 loaded={!!data}
                 inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
                 onCount={setReceivesCount}
+                onProblems={setReceivesProblems}
               />
             </Section>
           )}
@@ -1355,6 +1362,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               is usually a one-run decision. */}
           <Section
             title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+            collapseId="jobs.tags"
             info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
           >
             <TagEditor tags={tags} onChange={onSaveTags} />
@@ -1364,7 +1372,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           {/* 2.6.3 — When it runs, as the composer's part: what starts the job,
               and the calendars that hold it back. */}
           {calendarRollup(j.schedules ?? []) && (
-            <Section title="When it runs">
+            <Section title="When it runs" collapseId="jobs.when">
               <Field label="Working calendars" value={calendarRollup(j.schedules ?? [])} />
             </Section>
           )}
@@ -1374,7 +1382,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           )}
 
           {j.schedules && j.schedules.length > 0 && (
-            <Section title={`Schedules (${j.schedules.length})`}>
+            <Section title={`Schedules (${j.schedules.length})`} collapseId="jobs.schedules">
               {/* B-1/VU-5 — these were bordered mini-cards inside an already-framed
                   detail panel. A hairline plus leading groups them just as well
                   without the middle frame. 2.6.3: past about ten rows it scrolls. */}
@@ -1421,7 +1429,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           <DurationTrend runs={trendRuns} />
           {/* SL-E — the windowed view. DurationTrend answers "what did the last
               twenty runs do"; this answers "is this getting worse". */}
-          <Section title="Analytics">
+          <Section title="Analytics" collapseId="jobs.analytics">
             <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
           {/* 2.6.3 — the script or command sits here, where Recent runs was:
@@ -1433,7 +1441,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       {/* 2.6.3 — Recent runs below both columns, at the panel's full width:
           every column fits, and there is room for the runner that took each
           run. It keeps its ten-row cap and its pager. */}
-      <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`}>
+      <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
         <RecentRuns
           runs={runs}
           loading={runsQ.loading}
@@ -1528,7 +1536,7 @@ function JobLogin({ job }: { job: Job }) {
 function JobSource({ job }: { job: Job }) {
   if (job.scriptRef) {
     return (
-      <Section title="Script">
+      <Section title="Script" collapseId="jobs.script">
         <Link
           to={`/scripts?focus=${encodeURIComponent(job.scriptRef)}`}
           style={{
@@ -1555,7 +1563,7 @@ function JobSource({ job }: { job: Job }) {
   const label = kind === "command" ? "Command" : kind === "script" ? "Script" : "Script file";
   const body = kind === "scriptPath" ? job.scriptPath! : kind === "command" ? job.command! : job.script!;
   return (
-    <Section title={label}>
+    <Section title={label} collapseId="jobs.script">
       <pre style={{ ...codeBlock(), maxHeight: 280 }}>{body}</pre>
     </Section>
   );
@@ -3634,6 +3642,7 @@ function FileArrivalsSection({ jobId }: { jobId: number }) {
   return (
     <Section
       title={`File arrivals${items.length ? ` (last ${items.length})` : ""}`}
+      collapseId="jobs.fileArrivals"
       info="Every arrival the watch observed, newest first — including the ones that started nothing. A refused arrival names the gate that stopped it; the file does not re-fire when the gate clears."
     >
       {items.length === 0 ? (

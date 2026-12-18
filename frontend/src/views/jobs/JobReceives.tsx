@@ -38,6 +38,7 @@ export function JobReceives({
   inputs,
   loaded,
   onCount,
+  onProblems,
 }: {
   job: Job;
   jobId: number;
@@ -45,6 +46,8 @@ export function JobReceives({
   loaded: boolean;
   /** How many things the runs receive (inputs, references, fixed values, runner names), for the section's heading; null while loading. */
   onCount?: (n: number | null) => void;
+  /** 2.6.3: how many references will not resolve for the job's scope, for a folded section's mark. */
+  onProblems?: (n: number) => void;
 }) {
   const fromGit = job.source === "git";
   const jobQ = useGet<{ bindings?: ReferenceBinding[] }>(
@@ -92,6 +95,10 @@ export function JobReceives({
   useEffect(() => {
     onCount?.(count);
   }, [count, onCount]);
+  const problems = refs.filter((b) => byKey[vk(b)] && !byKey[vk(b)].ok).length;
+  useEffect(() => {
+    onProblems?.(problems);
+  }, [problems, onProblems]);
 
   if (!ready) return <InlineLoading what="what this job's runs receive" />;
 

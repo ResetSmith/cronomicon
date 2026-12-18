@@ -101,6 +101,7 @@ export function RunnerKeysSection({
 
   return (
     <Section
+      collapseId="runners.sshKeys"
       title="SSH keys"
       info={
         <>

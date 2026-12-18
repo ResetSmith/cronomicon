@@ -1028,7 +1028,7 @@ function RunnerDetail({
           </div>
 
           {/* Registration provenance */}
-          <Section title="Registration">
+          <Section title="Registration" collapseId="runners.registration">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <Field label="Registered at" value={runner.registeredAt ? fmtDate(runner.registeredAt) : "—"} mono />
               <Field label="Protocol version" value={runner.protocolVersion != null ? `v${runner.protocolVersion}` : "—"} mono />
@@ -1057,7 +1057,7 @@ function RunnerDetail({
               Not for the local runner: there is no agent to push overrides to;
               its one setting, how many runs at once, is on its card. */}
           {local && (
-            <Section title="Settings">
+            <Section title="Settings" collapseId="runners.settings">
               <span style={{ color: c.textSec, fontSize: c.fontSm }}>
                 <LocalRunnerState />A global administrator chooses its agency, turns it on or off, and sets how many runs it
                 takes at once, under <LocalRunnerSettingsLink>Settings → Local runner</LocalRunnerSettingsLink>. It serves its
@@ -1066,6 +1066,9 @@ function RunnerDetail({
             </Section>
           )}
           {!local && <Section
+            collapseId="runners.settings"
+            // Kept mounted: the form holds a draft until it is saved.
+            keepMounted
             title={
               <>
                 Managed settings
@@ -1101,7 +1104,7 @@ function RunnerDetail({
           </Section>}
 
           {/* Full capabilities (incl. collection: tokens hidden in the compact row) */}
-          <Section title={`Capabilities (${caps.length})`}>
+          <Section title={`Capabilities (${caps.length})`} collapseId="runners.capabilities">
             {caps.length === 0 ? (
               <span style={{ color: c.textMuted }}>None declared</span>
             ) : (
@@ -1123,6 +1126,7 @@ function RunnerDetail({
           {/* Owner and serves (v2.3.0) — replaces the "Groups" editor, which
               placed a runner in any number of agencies. */}
           <Section
+            collapseId="runners.agency"
             title="Agency"
             info={
               <>
@@ -1143,6 +1147,7 @@ function RunnerDetail({
               runner's row owes the operator is the consequence — what stops if
               it goes away — and the one-step way to hand that over. */}
           <Section
+            collapseId="runners.scopes"
             title={`Scopes served${servedScopes.length ? ` (${servedScopes.length})` : ""}`}
             info={
               <>
@@ -1157,6 +1162,7 @@ function RunnerDetail({
 
           {/* Tags — operator-authored, editable inline like other catalog items */}
           <Section
+            collapseId="runners.tags"
             title={`Tags${(runner.tags ?? []).length ? ` (${(runner.tags ?? []).length})` : ""}`}
             info="Tags are operator-authored and stored in Cronomicon only — free-form labels for grouping and filtering runners. Nothing is dispatched on a tag."
           >
@@ -1168,6 +1174,7 @@ function RunnerDetail({
               its manifest. Education lives behind the ⓘ; the consequence warning
               stays inline, but only while the flag is actually on. */}
           <Section
+            collapseId="runners.injection"
             title="Secret injection"
             info={
               <>
@@ -1197,7 +1204,7 @@ function RunnerDetail({
         {/* Activity column — what has this runner been doing. */}
         <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           {inflight.length > 0 && (
-            <Section title={`Currently running (${inflight.length})`}>
+            <Section title={`Currently running (${inflight.length})`} collapseId="runners.running">
               {/* R7 — hairline rows, the same frameless treatment as every other
                   list inside the detail (was: per-row tinted cards). */}
               <div style={{ display: "flex", flexDirection: "column" }}>
@@ -1217,7 +1224,7 @@ function RunnerDetail({
           )}
 
           {recent.length > 0 && (
-            <Section title="Reliability">
+            <Section title="Reliability" collapseId="runners.reliability">
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "14px 24px", marginBottom: 12 }}>
                 <Field label="Recent job runs" value={String(recent.length)} mono />
                 <Field label="Success rate" value={successRate == null ? "—" : `${successRate}% (${successes}/${terminal.length})`} mono />
@@ -1229,7 +1236,7 @@ function RunnerDetail({
 
           {/* 25 a page, fixed: the box is as tall as the column allows, and a
               page's rows scroll inside it when they do not fit. */}
-          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill>
+          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill collapseId="runners.runs">
             <RecentRuns
               runs={runs}
               loading={runsQ.loading}
@@ -1275,6 +1282,7 @@ function RunnerDetail({
           fingerprint that wraps is one nobody compares. */}
       {canConfig && runner.id != null && (
         <Section
+          collapseId="runners.hostKeys"
           title="Trusted host keys"
           info={
             local ? (

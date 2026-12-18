@@ -765,7 +765,7 @@ export function Workflows() {
                       crons rather than its schedule entries, so there is nothing
                       local to compute it from. */}
                   {calendarRollupFor(w) && (
-                    <Section title="Working calendars">
+                    <Section title="Working calendars" collapseId="workflows.calendars">
                       <div style={{ fontSize: c.fontSm, color: c.textSec }}>{calendarRollupFor(w)}</div>
                     </Section>
                   )}
@@ -777,6 +777,7 @@ export function Workflows() {
 
                   <Section
                     title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+                    collapseId="workflows.tags"
                     info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
                   >
                     <TagEditor tags={tags} onChange={(next) => inlineTags.save(w, next)} />
@@ -789,7 +790,7 @@ export function Workflows() {
                 {/* 2.6.3 — the step graph takes the right column, where it has
                     the room; the runs are below both columns (as on Jobs). */}
                 <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-                  <Section title={`Steps (${(w.steps ?? []).length})`}>
+                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;
                         the dagre canvas (pan/zoom/minimap) once the graph nests
                         containers inside branch arms — which StepChain flattens —
@@ -816,7 +817,7 @@ export function Workflows() {
                   bottom copy only duplicated History → Workflow Runs. One
                   storageKey across all rows, like the Jobs drill-in. */}
               <div style={{ marginTop: 22 }}>
-                <Section title="Recent runs">
+                <Section title="Recent runs" collapseId="workflows.runs">
                   <WorkflowRunsTable
                     compact
                     wide
