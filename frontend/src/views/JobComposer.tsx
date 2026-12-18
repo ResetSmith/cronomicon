@@ -1525,7 +1525,7 @@ export function JobComposer() {
         summary={
           scheduleRefs.length + inlineSchedules.length
             ? `${scheduleRefs.length + inlineSchedules.length} schedule${scheduleRefs.length + inlineSchedules.length === 1 ? "" : "s"}`
-            : "Runs when someone runs it, unless something else below starts it"
+            : "No schedules: it runs when someone runs it, or when a file arrives or a reaction starts it, if set here"
         }
         purpose={"Schedules, the calendars that hold it back, and what else starts it. With none it runs only when someone runs it."}
       >
