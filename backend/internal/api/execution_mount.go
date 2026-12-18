@@ -4722,7 +4722,44 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	} else if len(certs) > 0 {
 		run["sshCertificates"] = certs
 	}
+	// 2.6.3: the values the run was given, on the detail only. A read that
+	// fails leaves them out; the run still shows.
+	if env, err := s.runGivenEnv(r, r.PathValue("traceId")); err != nil {
+		s.log.Error("run detail: values given", "trace_id", r.PathValue("traceId"), "error", err)
+	} else if len(env) > 0 {
+		run["env"] = env
+	}
 	httpx.JSON(w, http.StatusOK, run)
+}
+
+// runGivenEnv is what a run was given as plain values (2.6.3): runs.env_json,
+// which every producer writes as the merge of the job's fixed values, then
+// its schedule's, its workflow's and step's, a reaction's or a file
+// arrival's, then the run's own (envmerge). No stored secret or key is in it:
+// those are resolved at the handover and never written to the run. A fixed
+// value that happens to be a secret's value is masked here at display time,
+// exactly as the run's outputs are (redactOutputs, closed when the masking
+// cannot be built). A setup run has no job and none of a person's values, so
+// it shows none.
+func (s *Server) runGivenEnv(r *http.Request, traceID string) (map[string]string, error) {
+	var envJSON, setup sql.NullString
+	if err := s.db.QueryRowContext(r.Context(), `SELECT env_json, setup_action FROM runs WHERE id = ?`, traceID).Scan(&envJSON, &setup); err != nil {
+		return nil, err
+	}
+	if setup.String != "" {
+		return nil, nil
+	}
+	env := parseEnvMap(envJSON)
+	if len(env) == 0 {
+		return nil, nil
+	}
+	rr, ok := s.fetchRunRaw(r, traceID)
+	if !ok {
+		return nil, fmt.Errorf("run %s not read again", traceID)
+	}
+	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
+	caches.detail = true
+	return caches.redactOutputs(rr, env), nil
 }
 
 // runAnnotation is who to call about a run (2.5.2 OP-2): its job's or workflow's
@@ -4749,6 +4786,17 @@ func (s *Server) runAnnotation(ctx context.Context, kind, uid, agency string) ma
 }
 
 func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
+	rr, ok := s.fetchRunRaw(r, traceID)
+	if !ok {
+		return nil
+	}
+	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
+	caches.detail = true // enable per-run injected-value output masking (H2)
+	return s.runToMap(rr, caches)
+}
+
+// fetchRunRaw reads one run row, scanned, with no follow-up query.
+func (s *Server) fetchRunRaw(r *http.Request, traceID string) (runRaw, bool) {
 	rows, err := s.db.QueryContext(r.Context(), `
 		SELECT id, job_name, run_type, scope, status, queued_reason,
 		       triggered_by, trigger_kind, killed_by, workflow_run_id,
@@ -4759,7 +4807,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
-		return nil
+		return runRaw{}, false
 	}
 	var rr runRaw
 	var ok bool
@@ -4767,12 +4815,7 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 		rr, ok = scanRunRaw(rows)
 	}
 	rows.Close()
-	if !ok {
-		return nil
-	}
-	caches := s.newRunMapCaches(r.Context(), []runRaw{rr})
-	caches.detail = true // enable per-run injected-value output masking (H2)
-	return s.runToMap(rr, caches)
+	return rr, ok
 }
 
 // runRaw holds a single scanned run row before any per-row follow-up query.

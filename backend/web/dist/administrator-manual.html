@@ -12859,7 +12859,12 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         shows in History under <em>What the script received</em>, <em>Where it ran</em>, <em>How it
                             logged in</em> and <em>Advanced</em> (<em>&ldquo;Ad-hoc overrides (this run)&rdquo;</em>
                         before 2.6.3). Override env is
-                        plaintext, but it goes to the per-run log redactor. The envelope also carries audit-only keys
+                        plaintext, but it goes to the per-run log redactor. Every run also keeps the merged plain
+                        values it was given (<code>runs.env_json</code>: the job's fixed values, then its schedule's
+                        or its workflow's and step's, a reaction's or a file arrival's, then the override); since 2.6.3
+                        <code>GET /api/v1/runs/{traceId}</code> returns them as <code>env</code>, masked at display as
+                        the run's outputs are, and History lists them under <em>Values it was given</em>. The runs
+                        list does not carry them. The envelope also carries audit-only keys
                         that never change what the run does: the prompt metadata, and <code>reviewedSections</code>
                         &mdash; which Run dialog sections the operator had open, plus <code>confirmation</code> when a
                         deviating run was confirmed. <code>when-to-run</code> is also on that allowlist; unknown values

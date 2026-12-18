@@ -9279,6 +9279,10 @@ export interface components {
             readonly outputs?: {
                 [key: string]: string;
             } | null;
+            /** @description 2.6.3 — the plain values the run was given, merged: its job's fixed values, then its schedule's, its workflow's and step's, a reaction's or a file arrival's, then this run's own (the last wins on a name). No stored secret or key is in it. Masked at display time as `outputs` are. On GET /runs/{traceId} only; absent when there are none, on a setup run, and on the list. */
+            readonly env?: {
+                [key: string]: string;
+            };
             /**
              * @description F3 — the ad-hoc override envelope an operator supplied at trigger time
              *     (only the fields actually overridden). NULL ⇒ a plain scheduled/default/

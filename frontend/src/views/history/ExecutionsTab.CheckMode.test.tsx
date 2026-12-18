@@ -120,6 +120,8 @@ describe("History — check-mode visibility", () => {
         sshUser: "deploy",
         sshCredential: "login_key",
       },
+      // 2.6.3: what the run was given, merged (the detail's `env`).
+      env: { REGION: "us-2", MODE: "safe", CRONOMICON_REACTED_TO_NAME: "build" },
     };
     listRuns = [run];
     runDetail = run;
@@ -129,13 +131,29 @@ describe("History — check-mode visibility", () => {
     await waitFor(() => expect(q.getByText("What the script received")).toBeTruthy());
     const heads = ["What the script received", "Where it ran", "How it logged in", "Advanced"];
     for (const h of heads) expect(q.getByText(h)).toBeTruthy();
-    expect(q.getByText("REGION=us-2")).toBeTruthy();
-    expect(q.getByText(/Values for this run/)).toBeTruthy();
+    const given = within(q.getByRole("list", { name: "Values the run was given" }));
+    expect(q.getByText("Values it was given (3)")).toBeTruthy();
+    const tagOf = (name: string) => given.getByText(name).closest("li")!.textContent;
+    expect(tagOf("REGION")).toMatch(/us-2.*for this run/);
+    expect(tagOf("MODE")).toMatch(/safe.*from the job$/);
+    expect(tagOf("CRONOMICON_REACTED_TO_NAME")).toMatch(/set by Cronomicon/);
+    expect(q.queryByText(/not recorded on a run/)).toBeNull();
     expect(q.getByText(/Target groups, the job's own/)).toBeTruthy();
     expect(q.getByText(/Hosts, chosen for this run/)).toBeTruthy();
     expect(q.getByText("login_key")).toBeTruthy();
     expect(q.getByText("--tags certs")).toBeTruthy();
     expect(q.queryByText(/Ad-hoc overrides/)).toBeNull();
+  });
+
+  it("says a scheduled run's values came from the job or its schedule, and does not guess which", async () => {
+    const run = { ...checkRun, overrides: null, scheduleName: "nightly", env: { MODE: "fast" } };
+    listRuns = [run];
+    runDetail = run;
+    const q = renderTab();
+    fireEvent.click(await q.findByText("site-playbook"));
+
+    const given = within(await waitFor(() => q.getByRole("list", { name: "Values the run was given" })));
+    expect(given.getByText("MODE").closest("li")!.textContent).toMatch(/fast.*from the job or its schedule/);
   });
 
   it("draws no heading a run has nothing under", async () => {

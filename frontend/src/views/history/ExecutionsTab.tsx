@@ -32,7 +32,8 @@ import {
   th,
   usePager,
 } from "./shared";
-import { Btn, DetailCell, DetailPanel, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
+import { Btn, CappedList, DetailCell, DetailPanel, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
+import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
 import { RunLog } from "./RunLog";
@@ -1061,8 +1062,19 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
   );
   const mono = (v: string) => <code style={{ fontFamily: c.mono }}>{v}</code>;
   const unfilled = unfilledInputs(d);
-  const env = o.env && Object.keys(o.env).length > 0 ? o.env : null;
-  const received = unfilled.length > 0 || !!env || refs.length > 0 || !!refsError;
+  // 2.6.3: what the run was GIVEN (the merge every producer stores), with
+  // what was given for this run alone told apart by the override envelope.
+  // The rest is the job's, its schedule's, its workflow's or a step's: the
+  // merged value cannot say which, and this does not guess.
+  const given = Object.entries((d as { env?: Record<string, string> }).env ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const forThisRun = new Set(Object.keys(o.env ?? {}));
+  const fromWhere = d.workflowTraceId
+    ? "from the job, the workflow or an earlier step"
+    : d.scheduleName
+      ? "from the job or its schedule"
+      : "from the job";
+  const tagOf = (k: string) => (forThisRun.has(k) ? "for this run" : k.startsWith("CRONOMICON_") ? "set by Cronomicon" : fromWhere);
+  const received = unfilled.length > 0 || given.length > 0 || refs.length > 0 || !!refsError;
   const ranWhere =
     !!o.scope || (d.targetGroups?.length ?? 0) > 0 || (o.hosts?.length ?? 0) > 0 || (o.groups?.length ?? 0) > 0 || !!o.ansibleLimit;
   const loggedIn = !!(o.sshUser || o.sshCredential);
@@ -1107,20 +1119,31 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
               )}
             </div>
           )}
-          {env && (
-            <>
-              {line("Values for this run (answers and overrides)", mono(Object.entries(env).map(([k, v]) => `${k}=${v}`).join("   ")))}
-              <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 8 }}>
-                Given for this run, stored plaintext (not secrets) — masked in logs only on a best-effort basis.
+          {given.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 4 }}>Values it was given ({given.length})</div>
+              <CappedList>
+                <ul aria-label="Values the run was given" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                  {given.map(([k, v]) => (
+                    <li key={k} style={{ ...rowStyle(), paddingRight: 0 }}>
+                      <span aria-hidden style={dot(forThisRun.has(k) ? c.warning : c.textMuted)} />
+                      <span style={{ fontFamily: c.mono, color: c.text }}>{k}</span>
+                      <span aria-hidden style={{ color: c.textMuted }}>=</span>
+                      <span style={{ fontFamily: c.mono, color: c.textSec, overflowWrap: "anywhere" }}>{v === "" ? <em>empty</em> : v}</span>
+                      <KindTag>{tagOf(k)}</KindTag>
+                    </li>
+                  ))}
+                </ul>
+              </CappedList>
+              <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4, maxWidth: "70ch" }}>
+                Plain values, kept on the run. Stored secrets, variables and keys are listed below by name; their values are never kept on a
+                run.
               </div>
-            </>
-          )}
-          <RunReferences refs={refs} error={refsError} />
-          {!d.setupAction && (
-            <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-              The job&rsquo;s fixed values at the time are not recorded on a run.
             </div>
           )}
+          <CappedList>
+            <RunReferences refs={refs} error={refsError} />
+          </CappedList>
         </div>
       )}
       {ranWhere && (

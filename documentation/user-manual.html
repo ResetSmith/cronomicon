@@ -7733,15 +7733,26 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <div class="ct"><span class="em">🎛️</span> What the run received, where it ran, how it logged in</div>
                     <p>Since 2.6.3 the detail drawer files what a run recorded under the Run dialog's headings, in the
                         past tense (one block, <em>“Ad-hoc overrides (this run)”</em>, before): <strong>What the script
-                            received</strong> — the unfilled-input audit below, the <em>Values for this run (answers
-                            and overrides)</em> as <code>KEY=value</code> with the caveat <em>“Given for this run,
-                            stored plaintext (not secrets) — masked in logs only on a best-effort basis”</em>, and the
-                        stored references it was handed; <strong>Where it ran</strong> — a scope chosen for it, the
+                            received</strong> — the unfilled-input audit below, <em>Values it was given (N)</em>, and
+                        the stored references it was handed; <strong>Where it ran</strong> — a scope chosen for it, the
                         job's own target groups, hosts and groups chosen for it, a raw <code>--limit</code>;
                         <strong>How it logged in</strong> — an identity chosen for it; and <strong>Advanced</strong> —
                         the Ansible flags and extra-vars. Check mode, when set, leads the whole block. A heading with
-                        nothing under it is not drawn, and a plain scheduled/default/workflow run may show none. A run
-                        does not record the job's fixed values as they were, and the drawer says so.
+                        nothing under it is not drawn, and a plain scheduled/default/workflow run may show none.
+                    </p>
+                    <p><em>Values it was given</em> (2.6.3) lists every plain value the run was handed, as the run
+                        kept it: the job's fixed values, then its schedule's (or its workflow's and an earlier step's),
+                        then the run's own, merged, so where two set one name you see the value that won. Each row
+                        has a tag: <strong>for this run</strong> (given in the Run dialog or by a token),
+                        <strong>set by Cronomicon</strong> (a <code>CRONOMICON_</code> name a reaction or a file
+                        arrival adds), or <strong>from the job or its schedule</strong> (<em>from the job, the
+                        workflow or an earlier step</em> on a workflow step's run). The run keeps the merged value
+                        only, so that last tag cannot say which of the two set it: compare with the job's panel,
+                        which lists the schedule's values beside the fixed ones. A value that is a stored secret's is
+                        shown masked, <code>[REDACTED:NAME]</code>. Runs from before 2.6.3 show theirs too. Stored
+                        secrets, variables and keys are never in this list; they are the references below. Before
+                        2.6.3 the drawer showed only the run's own values and said, wrongly, that the job's fixed
+                        values were not recorded.
                     </p>
                     <p>A run that proceeded with a declared <strong>required run input</strong> left empty is flagged in
                         two places: an amber <code>⚠ N unfilled</code> badge on the executions <em>row</em>, so you can
