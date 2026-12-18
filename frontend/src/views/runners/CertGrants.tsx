@@ -3,7 +3,7 @@ import { api, csrfHeader, errMsg } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, InlineLoading, Section, inputStyle } from "../../components/ui";
+import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle } from "../../components/ui";
 import { GLOBAL_AGENCY } from "../../api/access";
 
 // A runner's SSH certificate grants and source addresses (2.5.8 SC6c; SC-9,
@@ -21,11 +21,28 @@ function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warni
   return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
 }
 
-function Label({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted, marginBottom: 6 }}>{children}</div>;
+// A sub-heading and, behind its ⓘ, what the thing is (2.7.0). The two
+// explanations were paragraphs above each control, on every expansion of
+// every runner; what a SAVE will do stays inline, where it is conditional.
+function Label({ children, info }: { children: ReactNode; info?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+        <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted }}>{children}</span>
+        {info != null && <InfoToggle open={open} onToggle={() => setOpen((v) => !v)} />}
+      </div>
+      {info != null && open && <InfoBody margin="0 0 8px">{info}</InfoBody>}
+    </>
+  );
 }
 
 const key = (g: GrantIn) => `${g.scopeId}\u0000${g.principal}`;
+
+/** Whether a runner has the section at all: the caller lays the panel out around it. */
+export function runnerShowsCertGrants({ kind, ownerAgencyId, canConfig }: { kind?: string; ownerAgencyId?: string; canConfig: boolean }): boolean {
+  return canConfig && kind !== "server" && !!ownerAgencyId && ownerAgencyId !== GLOBAL_AGENCY;
+}
 
 /** The grants and source addresses of one agent. Nothing for the local runner or a runner of the built-in agency. */
 export function RunnerCertGrantsSection({
@@ -39,15 +56,23 @@ export function RunnerCertGrantsSection({
   ownerAgencyId?: string;
   canConfig: boolean;
 }) {
-  if (!canConfig || kind === "server" || !ownerAgencyId || ownerAgencyId === GLOBAL_AGENCY) return null;
+  const [gone, setGone] = useState(0);
+  if (!ownerAgencyId || !runnerShowsCertGrants({ kind, ownerAgencyId, canConfig })) return null;
   return (
-    <Section title="SSH certificates">
-      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} />
+    // Kept mounted while folded: the grants and addresses are a draft until
+    // saved, and a grant whose scope is gone is the folded section's mark.
+    <Section
+      title="SSH certificates"
+      collapseId="runners.certificates"
+      keepMounted
+      mark={gone > 0 ? `⚠ ${gone} grant${gone === 1 ? "" : "s"} for a scope that is gone` : undefined}
+    >
+      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} onGone={setGone} />
     </Section>
   );
 }
 
-function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: string }) {
+function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgencyId: string; onGone?: (n: number) => void }) {
   const [bump, setBump] = useState(0);
   const q = useGet<Grants>(() => api.GET("/runners/{id}/cert-grants", { params: { path: { id: runnerId } } }), [runnerId, bump]);
   const scopes = useGet<Scope[]>(() => api.GET("/scopes"), []);
@@ -76,6 +101,11 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
     setAddresses((stored.certSourceAddresses ?? []).join("\n"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedAddrKey]);
+
+  const goneCount = list.filter((g) => g.scopeGone).length;
+  useEffect(() => {
+    onGone?.(goneCount);
+  }, [goneCount, onGone]);
 
   if (q.loading && !stored) return <InlineLoading what="the runner's certificate grants" />;
   if (q.error || !stored) return <Para tone="danger">{q.error ?? "Not available."}</Para>;
@@ -138,14 +168,19 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div>
-        <Label>SSH certificate grants</Label>
-        <Para>
-          A grant lets this runner be certified for a login on a scope of its agency, or on every scope of it. A scope that logs in
-          with certificates runs only on a runner holding a grant for it. Removing a grant is the revoke: the runner's unexpired
-          certificates it covered are revoked, and stop working on a host once the agency's revoked-keys file reaches it (a
-          setup run writes it); until then they work until they expire.
-        </Para>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
+        <Label
+          info={
+            <>
+              A grant lets this runner be certified for a login on a scope of its agency, or on every scope of it. A scope that logs
+              in with certificates runs only on a runner holding a grant for it. Removing a grant is the revoke: the runner's
+              unexpired certificates it covered are revoked, and stop working on a host once the agency's revoked-keys file reaches
+              it (a setup run writes it); until then they work until they expire.
+            </>
+          }
+        >
+          SSH certificate grants
+        </Label>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           {list.length === 0 && <Para tone="muted">No grants.</Para>}
           {list.map((g) => (
             <div key={key(g)} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: c.fontSm }}>
@@ -186,11 +221,16 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
       </div>
 
       <div>
-        <Label>Certificate source addresses</Label>
-        <Para>
-          The addresses and CIDR blocks this runner reaches its hosts from, as the hosts see them (through any NAT): every
-          certificate issued to it is good only from them. Empty, a certificate is good from any address. No host names.
-        </Para>
+        <Label
+          info={
+            <>
+              The addresses and CIDR blocks this runner reaches its hosts from, as the hosts see them (through any NAT): every
+              certificate issued to it is good only from them. Empty, a certificate is good from any address. No host names.
+            </>
+          }
+        >
+          Certificate source addresses
+        </Label>
         {unreadable ? (
           // 2.5.9 FOa: the stored list does not parse (a hand edit). Signing
           // is refused until it is replaced; an empty list here is not "none".
@@ -212,6 +252,7 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
           placeholder="203.0.113.7 or 10.20.0.0/16, one per line"
           style={{ ...inputStyle(), fontFamily: c.mono, fontSize: c.fontXs, marginTop: 6 }}
         />
+        <Para tone="muted">Addresses and CIDR blocks as the hosts see them, one per line. No host names.</Para>
         <div style={{ marginTop: 6 }}>
           <Btn
             small

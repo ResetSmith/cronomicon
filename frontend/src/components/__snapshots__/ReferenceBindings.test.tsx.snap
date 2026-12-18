@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the script editor's save does not move (2.7.0) > sends one binding of each kind as it did 1`] = `
+{
+  "body": {
+    "bindings": [
+      {
+        "as": undefined,
+        "kind": "var",
+        "name": "BASE",
+      },
+      {
+        "as": undefined,
+        "kind": "secret",
+        "name": "DB_PASS",
+      },
+      {
+        "as": "AREA",
+        "kind": "var",
+        "name": "REGION",
+      },
+      {
+        "as": undefined,
+        "kind": "key",
+        "name": "deploy",
+      },
+    ],
+  },
+  "path": "/script-reference-bindings/{name}",
+}
+`;

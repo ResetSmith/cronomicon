@@ -12,6 +12,8 @@ export const DOC_LINKS = {
   usersAccess: "/administrator-manual.html#ui-gating",
   /** Administrator manual §6 — agency membership & per-agency ownership. */
   agencies: "/administrator-manual.html#secrets",
+  /** User manual §9.3 — reactions: when this finishes, run that. */
+  reactions: "/user-manual.html#reactions",
   /** Administrator manual §4.4 — working-calendar semantics (veto-only). */
   calendars: "/administrator-manual.html#calendars",
   /** Per-run-type usage guides, linked from the Composer's Script field. */

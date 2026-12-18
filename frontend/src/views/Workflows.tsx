@@ -759,7 +759,38 @@ export function Workflows() {
                     <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} source={w.source} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
                   )}
 
-                  <Section title={`Steps (${(w.steps ?? []).length})`}>
+                  {/* CAL-12 — "does this workflow run on holidays?" in one place.
+                      Taken from the server's roll-up (one /schedules fetch for the
+                      page): unlike the Jobs detail, a workflow catalog row carries
+                      crons rather than its schedule entries, so there is nothing
+                      local to compute it from. */}
+                  {calendarRollupFor(w) && (
+                    <Section title="Working calendars" collapseId="workflows.calendars">
+                      <div style={{ fontSize: c.fontSm, color: c.textSec }}>{calendarRollupFor(w)}</div>
+                    </Section>
+                  )}
+
+                  {/* RX-16 — both directions of the reaction graph. A workflow's
+                      internal coupling is visible in its step graph; its
+                      CROSS-workflow coupling is not visible anywhere else. */}
+                  <ReactionPanels edges={reactionEdges} kind="workflow" source={w.source} name={w.name} />
+
+                  <Section
+                    title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+                    collapseId="workflows.tags"
+                    info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
+                  >
+                    <TagEditor tags={tags} onChange={(next) => inlineTags.save(w, next)} />
+                    {inlineTags.errors[String(w.id)] && (
+                      <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{inlineTags.errors[String(w.id)]}</div>
+                    )}
+                  </Section>
+                </div>
+
+                {/* 2.7.0 — the step graph takes the right column, where it has
+                    the room; the runs are below both columns (as on Jobs). */}
+                <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;
                         the dagre canvas (pan/zoom/minimap) once the graph nests
                         containers inside branch arms — which StepChain flattens —
@@ -775,51 +806,26 @@ export function Workflows() {
                       );
                     })()}
                   </Section>
-
-                  {/* CAL-12 — "does this workflow run on holidays?" in one place.
-                      Taken from the server's roll-up (one /schedules fetch for the
-                      page): unlike the Jobs detail, a workflow catalog row carries
-                      crons rather than its schedule entries, so there is nothing
-                      local to compute it from. */}
-                  {calendarRollupFor(w) && (
-                    <Section title="Working calendars">
-                      <div style={{ fontSize: c.fontSm, color: c.textSec }}>{calendarRollupFor(w)}</div>
-                    </Section>
-                  )}
-
-                  {/* RX-16 — both directions of the reaction graph. A workflow's
-                      internal coupling is visible in its step graph; its
-                      CROSS-workflow coupling is not visible anywhere else. */}
-                  <ReactionPanels edges={reactionEdges} kind="workflow" source={w.source} name={w.name} />
-
-                  <Section
-                    title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
-                    info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
-                  >
-                    <TagEditor tags={tags} onChange={(next) => inlineTags.save(w, next)} />
-                    {inlineTags.errors[String(w.id)] && (
-                      <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{inlineTags.errors[String(w.id)]}</div>
-                    )}
-                  </Section>
                 </div>
+              </div>
 
-                {/* Activity column — the Jobs page's RecentRuns shape: a compact,
-                    workflow-pinned instance of the shared WorkflowRunsTable, with
-                    the same step drill-down History has. This REPLACED the page's
-                    bottom "Recent Workflow Runs" table (and the "↓ Run History"
-                    filter button that pointed at it): with the table living in the
-                    row, the bottom copy only duplicated History → Workflow Runs.
-                    One storageKey across all rows, like the Jobs drill-in. */}
-                <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-                  <Section title="Recent runs">
-                    <WorkflowRunsTable
-                      compact
-                      refresh={refresh}
-                      filterWorkflow={{ id: w.id, name: w.name, source: w.source, uid: w.uid || undefined }}
-                      storageKey="workflow-detail-runs"
-                    />
-                  </Section>
-                </div>
+              {/* Recent runs at the panel's full width: the shared
+                  WorkflowRunsTable, pinned to this workflow, with History's
+                  columns (wide) and the same step drill-down. It stops at
+                  about ten rows and pages. This REPLACED the page's bottom
+                  "Recent Workflow Runs" table: with the table in the row, the
+                  bottom copy only duplicated History → Workflow Runs. One
+                  storageKey across all rows, like the Jobs drill-in. */}
+              <div style={{ marginTop: 22 }}>
+                <Section title="Recent runs" collapseId="workflows.runs">
+                  <WorkflowRunsTable
+                    compact
+                    wide
+                    refresh={refresh}
+                    filterWorkflow={{ id: w.id, name: w.name, source: w.source, uid: w.uid || undefined }}
+                    storageKey="workflow-panel-runs"
+                  />
+                </Section>
               </div>
               </RefreshScope>
             </DetailCell>

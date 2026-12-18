@@ -14,6 +14,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/secrets"
 )
 
 // TestRunsListBuildsOneRedactorPerScope is the CC.3 regression: rendering a
@@ -115,3 +116,59 @@ func TestRunsListBuildsOneRedactorPerScope(t *testing.T) {
 }
 
 func jobKeyForTest(i int) string { return "run-" + string(rune('a'+i/26)) + string(rune('a'+i%26)) }
+
+// The review of 2.7.0: a run's detail masks its outputs, its typed overrides
+// and the values it was given with one redactor, seeded with the run's
+// injected values. Building it may read a secret store, so it is built once
+// per run per request, not once per field.
+func TestRunDetailBuildsItsInjectedRedactorOnce(t *testing.T) {
+	pool, err := db.Open(filepath.Join(t.TempDir(), "detail.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err := db.Migrate(pool); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	cfg := &config.Config{SecretsInjectionEnabled: true, SecretKEKEnv: "YTM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM="}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := &Server{cfg: cfg, log: log, db: pool}
+
+	const secretVal = "INJECTED-DBPASS-9f3a2b"
+	sec := secrets.New(pool, cfg, log)
+	scope := "prod"
+	if _, err := sec.Create(context.Background(), secrets.CreateInput{Key: "DB_PASS", Source: "stored", Scope: &scope, Value: secretVal}, "seed"); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO jobs(name, source, run_type, command, concurrency_policy, synced_at)
+		VALUES('j1','cronomicon','bash','echo hi','Allow','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed job: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO reference_bindings(owner_kind, owner_source, owner_name, ref_kind, ref_name, created_at)
+		VALUES('job','cronomicon','j1','secret','DB_PASS','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("seed binding: %v", err)
+	}
+
+	builds := 0
+	orig := newRunRedactor
+	newRunRedactor = func(ctx context.Context, d *sql.DB, cfg *config.Config, scope string, agencies []string, extra ...string) (*runner.Redactor, error) {
+		builds++
+		return orig(ctx, d, cfg, scope, agencies, extra...)
+	}
+	t.Cleanup(func() { newRunRedactor = orig })
+
+	rr := runRaw{id: "run-once-0001", jobName: "j1", runType: "bash"}
+	rr.scope = sql.NullString{String: scope, Valid: true}
+	rr.jobSource = sql.NullString{String: "cronomicon", Valid: true}
+	c := s.newRunMapCaches(context.Background(), nil)
+	c.detail = true
+	for range 4 {
+		out := c.redactOutputs(rr, map[string]string{"LEAK": secretVal})
+		if out["LEAK"] != "[REDACTED:DB_PASS]" {
+			t.Fatalf("LEAK = %q, want [REDACTED:DB_PASS]", out["LEAK"])
+		}
+	}
+	if builds != 1 {
+		t.Errorf("the run's redactor was built %d times for four fields, want 1", builds)
+	}
+}

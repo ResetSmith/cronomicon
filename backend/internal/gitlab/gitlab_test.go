@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     env_json           TEXT,
     backoff_seconds    INTEGER NOT NULL DEFAULT 0,
     continue_on_error  INTEGER NOT NULL DEFAULT 0,
+    target_groups      TEXT NOT NULL DEFAULT '[]', -- a job's target groups (migration 2000)
     PRIMARY KEY (source, name)
 );
 -- Mirrors migration 1400's jobs_born_owned: a row written with no owner is

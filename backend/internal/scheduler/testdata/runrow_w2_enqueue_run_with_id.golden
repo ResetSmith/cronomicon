@@ -48,6 +48,7 @@ ssh_user = deploy
 started_at = <NULL>
 status = queued
 suppressed_by_calendar = <NULL>
+target_groups = <NULL>
 target_host = db-1.internal
 trigger_kind = manual
 triggered_by = alice@example.com

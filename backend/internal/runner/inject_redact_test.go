@@ -117,7 +117,7 @@ func TestIngestMasksInjectedSecret(t *testing.T) {
 	if strings.Contains(string(data), secretVal) {
 		t.Errorf("injected secret leaked into persisted log:\n%s", data)
 	}
-	if !strings.Contains(string(data), "[REDACTED]") {
+	if !strings.Contains(string(data), "connecting with [REDACTED:DB_PASS] now") {
 		t.Errorf("expected redaction marker in persisted log:\n%s", data)
 	}
 }

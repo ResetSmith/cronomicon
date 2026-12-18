@@ -12,7 +12,7 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
-import { RecentRuns } from "./RecentRuns";
+import { RecentRuns, showsBy } from "./RecentRuns";
 import type { PagerState } from "./ui";
 
 type Run = components["schemas"]["Run"];
@@ -138,5 +138,26 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
     expect(container.querySelector<HTMLElement>("table")!.parentElement!.style.position).toBe("absolute");
     fireEvent.click(screen.getByText("Success"));
     expect(container.querySelector<HTMLElement>("table")!.parentElement!.style.position).toBe("");
+  });
+
+  // 2.7.0 — a job's own runs, given the panel's full width, name the runner
+  // that took each; a list that already shows the job (a runner's) does not.
+  it("adds a Runner column with showRunner, and not beside a Job column", () => {
+    const withRunner = RUNS.map((r, i) => ({ ...r, runnerName: i === 0 ? "edge-runner-1" : undefined })) as Run[];
+    const { unmount } = render(<RecentRuns runs={withRunner} loading={false} error={null} showRunner />);
+    expect(screen.getByRole("columnheader", { name: "Runner" })).toBeTruthy();
+    expect(screen.getByText("edge-runner-1")).toBeTruthy();
+    unmount();
+    render(<RecentRuns runs={withRunner} loading={false} error={null} showRunner showJob />);
+    expect(screen.queryByRole("columnheader", { name: "Runner" })).toBeNull();
+  });
+
+  // 2.7.0 — in a narrow column a runner's list drops By before the Job column
+  // has nothing left; a job's own list (no Job column) and an unmeasured one keep it.
+  it("drops By, not Job, when a list with a Job column is narrow", () => {
+    expect(showsBy(true, 520)).toBe(false);
+    expect(showsBy(true, 600)).toBe(true);
+    expect(showsBy(true, null)).toBe(true);
+    expect(showsBy(false, 300)).toBe(true);
   });
 });

@@ -56,6 +56,13 @@ type Resolved struct {
 	// for the run's log-redaction dictionary. Variable values are log-safe (D7)
 	// and are NOT included.
 	Redact []string
+	// RedactNames says what each of those values is called (2.7.0): the stored
+	// secret's key or the SSH key's label, with its owner agency's id. The run's
+	// log masks a value under its name. It is beside Redact, never in its
+	// place: every fail-closed check counts and reads Redact. A secret read
+	// from an external store is in no stored dictionary, so this is the only
+	// place its name comes from.
+	RedactNames []secrets.NamedValue
 	// Refs is audit metadata for every reference actually injected (P1.6): kind,
 	// bare name, and backing source — NEVER values. The dispatch audit records
 	// WHICH references a run received, not their contents.
@@ -273,6 +280,9 @@ func (r *Resolver) resolveSecret(ctx context.Context, runScope string, runAgenci
 		r.log.Warn("audit: could not read secret source; recording as 'stored'", "reference", b.Kind.Reference(b.Name), "error", serr)
 		source = "stored"
 	}
+	if val != "" {
+		out.RedactNames = append(out.RedactNames, secrets.NamedValue{Value: val, Kind: secrets.NamedSecret, Name: b.Name, Owner: owner})
+	}
 	out.Refs = append(out.Refs, ResolvedRef{Kind: KindSecret, Name: b.Name, As: b.As, Source: source, RowID: id, Owner: owner, Origin: b.Origin})
 	return nil
 }
@@ -373,6 +383,9 @@ func (r *Resolver) resolveKey(ctx context.Context, runAgencies []string, b Bindi
 		`SELECT COALESCE(NULLIF(source,''),'stored'), COALESCE(owner_agency, '') FROM ssh_credentials WHERE id = ?`, id).Scan(&source, &owner); serr != nil && !errors.Is(serr, sql.ErrNoRows) {
 		r.log.Warn("audit: could not read key source; recording as 'stored'", "reference", b.Kind.Reference(b.Name), "error", serr)
 		source = "stored"
+	}
+	if material != "" {
+		out.RedactNames = append(out.RedactNames, secrets.NamedValue{Value: material, Kind: secrets.NamedKey, Name: b.Name, Owner: owner})
 	}
 	out.Refs = append(out.Refs, ResolvedRef{Kind: KindKey, Name: b.Name, As: b.As, Source: source, RowID: id, Owner: owner, Origin: b.Origin})
 	return nil

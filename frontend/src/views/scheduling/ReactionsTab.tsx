@@ -19,7 +19,8 @@ import { useMemo, useState } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { FilterSelect, SearchBar, SkeletonRows, TableSurface } from "../../components/ui";
+import { DocLink, FilterSelect, SearchBar, SkeletonRows, TableSurface } from "../../components/ui";
+import { DOC_LINKS } from "../../components/docLinks";
 import { OwnerBadge, banner, td, th } from "./ui";
 
 export type Reaction = {
@@ -203,20 +204,14 @@ export function ReactionsTab() {
           <div style={{ fontSize: c.fontSm, color: c.text, fontWeight: 600, marginBottom: 8 }}>No reactions yet.</div>
           <div style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6 }}>
             <p style={{ marginTop: 0 }}>
-              Jobs and workflows can only depend on each other <em>inside</em> a workflow today. A reaction lifts that
-              out: <strong>when this finishes, run that</strong> — in any combination of jobs and workflows, whichever
-              way the first one was triggered.
-            </p>
-            <p>
-              You choose which outcome to wait for. <strong>success</strong> (a run that exited with warnings counts —
-              it ran and it finished), <strong>failure</strong>, <strong>stopped</strong> for when a human ended it
-              without saying what it meant, or <strong>any</strong>. Stopped is its own outcome on purpose: treating it
-              as a failure would fire your rollback while you are already hands-on fixing the thing.
+              A reaction runs a job or workflow when another one finishes: for example, run{" "}
+              <em>cleanup</em> when <em>backup</em> succeeds. Add one in the editor of the definition that should
+              run, under <strong>When it runs</strong>, or as <code>spec.reactions</code> in its file.
             </p>
             <p style={{ marginBottom: 0 }}>
-              A reaction is <strong>edge-triggered</strong> — it never waits, accumulates or holds state. It sees a
-              completion and fires, or there is nothing. That is why a new one starts from now rather than catching up
-              on history, and why this list is the only place they can be seen ahead of time.
+              <strong>Stopped</strong> is an outcome of its own (a person ended the run without saying what it
+              meant), so a rollback that waits for a failure does not fire while someone is hands-on fixing the
+              thing. <DocLink href={DOC_LINKS.reactions}>How reactions work</DocLink>
             </p>
           </div>
         </div>

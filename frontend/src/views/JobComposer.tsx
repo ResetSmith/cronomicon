@@ -9,7 +9,8 @@ import { guideForRunType } from "../components/docLinks";
 import { EnvRowsEditor, Btn, InfoBody, InfoToggle, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
   DocLink,
 } from "../components/ui";
-import { ComposeKeyPicker, ComposeReferencePicker, bkeyDelivery, putBindings } from "../components/ReferenceBindings";
+import { bkeyDelivery, putBindings } from "../components/ReferenceBindings";
+import { ScriptReceives, type PromptRow } from "./jobs/ScriptReceives";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ScriptPicker } from "../components/ScriptPicker";
 import { ScopePicker } from "../components/ScopePicker";
@@ -24,6 +25,9 @@ import { VAULT_PASSWORD_DELIVERED, VaultPasswordsField, vaultPasswordsToWire, ty
 import type { components } from "../api/schema";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
+import { buildJobSummary, jobRunsOn } from "./jobs/jobSummary";
+import { ComposeSection } from "../components/ComposeSection";
+import { SummaryGroups } from "./jobs/SummaryRail";
 
 type Script = components["schemas"]["Script"];
 type Schedule = components["schemas"]["Schedule"];
@@ -132,13 +136,6 @@ export function inlineScheduleToWire(s: InlineSchedule): { [K in keyof Required<
 // comma/newline string and split into JobPrompt.options[] on submit. `default` is
 // always a string in the form; "" round-trips as JSON null on the wire.
 type JobPrompt = components["schemas"]["JobPrompt"];
-interface PromptRow {
-  name: string;
-  label: string;
-  required: boolean;
-  default: string;
-  options: string;
-}
 const splitOptions = (s: string): string[] =>
   s
     .split(/[,\n]/)
@@ -279,6 +276,11 @@ export function JobComposer() {
   // field defaulted to "" and an unanswered form silently produced a global job.
   const [scope, setScope] = useState<string | null>(null);
   const [targetHost, setTargetHost] = useState("");
+  // 2.7.0 — inventory groups of the scope the job's runs are limited to, in
+  // place of one host. The server refuses both together, so picking one
+  // clears the other here.
+  const [targetGroups, setTargetGroups] = useState<string[]>([]);
+  const [targetGroupsText, setTargetGroupsText] = useState("");
   // CA Phase B — declarative "connect as" identity (username + credential LABEL).
   // The credential picker follows the reference-binding rule (CA-Q1): setting or
   // changing it needs ManageEnvVars server-side, so it renders disabled without.
@@ -329,7 +331,24 @@ export function JobComposer() {
   // Raw mirror of preserved.tags so the comma-separated input edits smoothly.
   const [tagsInput, setTagsInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErrState] = useState<string | null>(null);
+  // 2.7.0: every failed save opens every folded part, so the reason is in
+  // view. Counted per refusal, not from `err` changing: a second identical
+  // refusal leaves `err` as it was (submit's setErr(null) is batched away).
+  const [openAll, setOpenAll] = useState(0);
+  // How many declared references will not resolve in the scope, reported by
+  // the list (its rows validate them), for the folded part's mark.
+  const [unresolvedRefs, setUnresolvedRefs] = useState(0);
+  // A failed save opens the Limits part too: a refused field there would
+  // otherwise stay closed under its summary.
+  const limitsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (openAll && limitsRef.current) limitsRef.current.open = true;
+  }, [openAll]);
+  const setErr = (m: string | null) => {
+    setErrState(m);
+    if (m) setOpenAll((n) => n + 1);
+  };
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   // Set when the loaded job is Git-owned — the form is replaced by the "managed
@@ -343,6 +362,21 @@ export function JobComposer() {
   // the confirm control for a forced one; it holds the message because that
   // message is the list of reactions the operator has to decide about.
   const [delBlock, setDelBlock] = useState<string | null>(null);
+  // 2.7.0 (deferred item 4): the summary beside the form, shown when the
+  // page's CONTENT width holds the form and the rail (measured on the page,
+  // not the viewport, since the sidebar collapses). Without a ResizeObserver
+  // (tests) the width stays 0 and the form is drawn as before.
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const [pageWidth, setPageWidth] = useState(0);
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setPageWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   // Edit/clone mode: load the existing cronomicon job into the form. A custom
   // (non-suggestion) scope round-trips as-is via the creatable ScopePicker (JC23),
@@ -381,6 +415,9 @@ export function JobComposer() {
       // ScopePicker renders it whether or not it's a known suggestion.
       setScope(j.scope ?? "");
       setTargetHost(j.host ?? "");
+      // The save is a full replace: what is not loaded here is cleared by it.
+      setTargetGroups(j.targetGroups ?? []);
+      setTargetGroupsText((j.targetGroups ?? []).join(", "));
       setSshUser(j.sshUser ?? "");
       setSshCredential(j.sshCredential ?? "");
       setBecomePasswordSecret(j.becomePasswordSecret ?? "");
@@ -496,6 +533,9 @@ export function JobComposer() {
   // resolved by the ScriptPicker (state above), so it works for off-page scripts too.
   const runType = selectedScript?.runType;
   const runnerOnly = isRunnerOnly(runType);
+  // Where its runs go, by the claim's rule: the Runs on field and the summary
+  // beside the form both read this (2.7.0).
+  const runsOn = jobRunsOn(runType, runnerOnly, sshKeys.length > 0);
   // RP-10 — mirrors the server's execspec.IdentityCapableRunType: ssh-family and
   // ansible may carry a declared "connect as"; terraform 422s.
   const identityCapable = isIdentityCapable(runType);
@@ -507,6 +547,18 @@ export function JobComposer() {
   const jobAgency =
     scope === "" ? inAgency?.agency : (chosenScope?.agencies ?? []).length === 1 ? chosenScope!.agencies![0].id : undefined;
   const scopeHosts = chosenScope?.hosts ?? [];
+  const scopeGroups = (chosenScope?.groups ?? []).map((g) => ({ name: g.name ?? "", hostCount: g.hostCount ?? 0 })).filter((g) => g.name);
+  // A group the job names that this scope does not list (the scope was
+  // changed, or the inventory lost it): still shown, so it can be unticked.
+  const strayGroups = scopeGroups.length > 0 ? targetGroups.filter((g) => !scopeGroups.some((sg) => sg.name === g)) : [];
+  const toggleTargetGroup = (g: string) => {
+    setTargetHost("");
+    const next = targetGroups.includes(g) ? targetGroups.filter((x) => x !== g) : [...targetGroups, g];
+    setTargetGroups(next);
+    // The typed box (a scope that lists no groups) shows the same list, so a
+    // switch of scope after ticking does not show an empty box over saved names.
+    setTargetGroupsText(next.join(", "));
+  };
 
   // JC-P4 — env context for the chosen scope. '*'/empty scope = a global (mirrors the
   // backend redactor's `scope = ? OR scope = '*'`). injectedKeys = the env actually
@@ -607,6 +659,23 @@ export function JobComposer() {
   const jobEnvKeys = new Set(
     jobEnvRows.filter((r) => r.value.trim() !== "").map((r) => r.key.trim()).filter(Boolean),
   );
+  // The values the job's schedules hand to its runs, for the list and its summary.
+  const scheduleValueRows = [
+    ...scheduleRefs.flatMap((n) =>
+      Object.entries(schedules.find((s) => s.name === n)?.env ?? {}).map(([name, value]) => ({ schedule: n, name, value })),
+    ),
+    ...inlineSchedules
+      .filter((e) => e.name.trim())
+      .flatMap((e) => e.env.filter((r) => r.key.trim()).map((r) => ({ schedule: e.name.trim(), name: r.key.trim(), value: r.value, inline: true }))),
+  ];
+  const namedPrompts = jobPrompts.filter((p) => p.name.trim()).length;
+  const scheduleCount = scheduleRefs.length + inlineSchedules.filter((e) => e.name.trim() && e.cron.trim()).length;
+  // 2.7.0: what a folded part still says (the review of 2.7.0): the warnings
+  // each part draws, counted, so folding one never hides them.
+  const whereMark = [
+    strayGroups.length ? `${strayGroups.length} group${strayGroups.length === 1 ? "" : "s"} not in the scope` : "",
+    scope != null && scope !== "" && chosenScope && (chosenScope.agencies ?? []).length === 0 ? "the scope is in no agency" : "",
+  ].filter(Boolean);
   const unschedulableInputs = !hasSchedule
     ? []
     : jobPrompts
@@ -721,6 +790,7 @@ export function JobComposer() {
       // (the guard above), and the server 422s an absent field as a backstop.
       scope: (scope ?? "").trim(),
       targetHost: targetHost.trim(),
+      targetGroups: targetGroups.map((g) => g.trim()).filter(Boolean),
       // CA — always sent (even "") so the full-replace PUT clears a removed
       // identity rather than silently keeping it.
       sshUser: sshUser.trim(),
@@ -790,6 +860,8 @@ export function JobComposer() {
       const rerr = await saveReactionsFor("job", name.trim(), reactions.list);
       if (rerr) {
         setReactionErr(`The job was ${isEdit ? "saved" : "created"}, but its reactions were not: ${rerr}`);
+        // It is said in When it runs: open the parts so a folded one cannot hide it.
+        setOpenAll((n) => n + 1);
       } else {
         setReactionErr(null);
         reactions.setBaseline(reactions.list);
@@ -842,6 +914,8 @@ export function JobComposer() {
     // Not chosen yet, not "" (a job with no scope; CA7).
     setScope(null);
     setTargetHost("");
+    setTargetGroups([]);
+    setTargetGroupsText("");
     setSshUser("");
     setSshCredential("");
     setSshKeys([]);
@@ -875,13 +949,73 @@ export function JobComposer() {
     return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   }
 
+  const receivesMark = [
+    unresolvedRefs ? `${unresolvedRefs} will not resolve` : "",
+    blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${blankEnvRows.length === 1 ? "" : "s"}` : "",
+    unschedulableInputs.length ? `${unschedulableInputs.length} input${unschedulableInputs.length === 1 ? "" : "s"} no schedule can answer` : "",
+    driftVars.length ? `${driftVars.length} variable${driftVars.length === 1 ? "" : "s"} nothing declares` : "",
+  ].filter(Boolean);
+  const whenMark = [
+    reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "",
+    reactionErr ? "reactions not saved" : "",
+  ].filter(Boolean);
+  // The rail shows beside the 720px form when the page holds both (720 + 20 +
+  // 300, and some room): a 1366 laptop with the sidebar open does.
+  const railShown = pageWidth >= 1060;
+  const jobSummary = railShown
+    ? buildJobSummary({
+        name,
+        scriptRef,
+        runType,
+        enabled,
+        scope,
+        scopeHosts: chosenScope?.hosts ? scopeHosts.length : undefined,
+        targetHost,
+        targetGroups,
+        runsOn,
+        login:
+          identityCapable || runType === "ansible"
+            ? {
+                user: sshUser,
+                key: sshCredential,
+                become: runType === "ansible" && !!becomePasswordSecret.trim(),
+                vaultPasswords: runType === "ansible" ? vaultPasswords.length : 0,
+                ansible: runType === "ansible",
+              }
+            : null,
+        receives: {
+          stored: refBindings.length,
+          keyFiles: sshKeys.length,
+          fixed: jobEnvRows.map((r) => r.key.trim()).filter(Boolean),
+          asked: namedPrompts,
+          fromSchedules: scheduleValueRows.length,
+          fromRunner: runnerOnly ? preserved.envPassthrough.length : 0,
+        },
+        schedules: [...scheduleRefs, ...inlineSchedules.filter((e) => e.name.trim() && e.cron.trim()).map((e) => e.name.trim())],
+        forbidCalendars: preserved.forbidCalendars,
+        allowCalendars: preserved.allowCalendars,
+        reactions: reactions.list.length,
+        fileWatches: preserved.watch.length,
+        triggerable: preserved.requestable,
+        marks: [
+          { part: "Where it runs", items: whereMark },
+          { part: "What the script receives", items: receivesMark },
+          { part: "When it runs", items: whenMark },
+        ],
+      })
+    : [];
+
   return (
-    // Centered, carded form column (VC.12) — matches the Settings container
-    // language instead of a hard-left column against bare page background.
+    <div ref={pageRef} style={{ width: "100%" }}>
+    <div style={railShown ? { display: "flex", gap: 20, alignItems: "flex-start", justifyContent: "center" } : undefined}>
+    {/* Centered, carded form column (VC.12) — matches the Settings container
+        language instead of a hard-left column against bare page background. */}
     <div
       style={{
         maxWidth: 720,
-        margin: "0 auto",
+        margin: railShown ? 0 : "0 auto",
+        flex: railShown ? "1 1 720px" : undefined,
+        minWidth: 0,
         width: "100%",
         display: "flex",
         flexDirection: "column",
@@ -918,6 +1052,14 @@ export function JobComposer() {
         )}
       </div>
 
+      <ComposeSection
+        title="What runs"
+        collapseId="compose.what"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={`${scriptRef || "No script picked"}${name.trim() ? ` · ${name.trim()}` : ""}`}
+        purpose={"The script this job runs, and what the job is called."}
+      >
       <Field label="Name">
         <Input
           style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
@@ -961,6 +1103,28 @@ export function JobComposer() {
         )}
       </Field>
 
+      <Field label="Description (optional)">
+        <Input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </Field>
+
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
+      </label>
+      </ComposeSection>
+
+      <ComposeSection
+        title="Where it runs"
+        collapseId="compose.where"
+        remembered={isEdit}
+        openAll={openAll}
+        mark={whereMark}
+        summary={
+          scope
+            ? `${scope}${targetGroups.length ? ` · groups ${targetGroups.join(", ")}` : targetHost ? ` · ${targetHost}` : " · every host"}`
+            : "No scope picked"
+        }
+        purpose={"The scope whose hosts it runs against, and which of them."}
+      >
       <div style={{ display: "flex", gap: 12 }}>
         <Field label="Scope" style={{ flex: 1 }}>
           {/* JC22/JC23 — searchable, creatable scope combobox (replaces the select/manual toggle).
@@ -992,8 +1156,18 @@ export function JobComposer() {
         </Field>
         <Field label="Target host (optional)" style={{ flex: 1 }}>
           {scopeHosts.length > 0 ? (
-            <Select style={input()} value={targetHost} onChange={(e) => setTargetHost(e.target.value)}>
-              <option value="">— all hosts in {scope} —</option>
+            <Select
+              style={input()}
+              value={targetHost}
+              onChange={(e) => {
+                setTargetHost(e.target.value);
+                if (e.target.value) {
+                  setTargetGroups([]);
+                  setTargetGroupsText("");
+                }
+              }}
+            >
+              <option value="">{targetGroups.length > 0 ? "— none: the groups below —" : `— all hosts in ${scope} —`}</option>
               {scopeHosts.map((h) => (
                 <option key={h} value={h}>
                   {h}
@@ -1004,11 +1178,138 @@ export function JobComposer() {
               )}
             </Select>
           ) : (
-            <Input style={input()} value={targetHost} onChange={(e) => setTargetHost(e.target.value)} placeholder="host-01" />
+            <Input
+              style={input()}
+              value={targetHost}
+              onChange={(e) => {
+                setTargetHost(e.target.value);
+                if (e.target.value.trim()) {
+                  setTargetGroups([]);
+                  setTargetGroupsText("");
+                }
+              }}
+              placeholder="host-01"
+            />
           )}
         </Field>
       </div>
 
+      {/* 2.7.0 — target groups: the scope's inventory groups, as the Run dialog
+          offers them for one run, saved on the job. Shown when the scope lists
+          groups, and for a job that already names some. A scope that lists no
+          groups (its hosts are in a runner's own inventory) takes the names
+          as typed, as it takes a host. */}
+      {(scopeGroups.length > 0 || targetGroups.length > 0 || (scope != null && scope !== "" && scopeHosts.length === 0)) && (
+        <Field label="Target groups (optional)">
+          {scopeGroups.length > 0 ? (
+            <div role="group" aria-label="Target groups" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {scopeGroups.map((g) => {
+                const on = targetGroups.includes(g.name);
+                return (
+                  <label
+                    key={g.name}
+                    style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, border: `1px solid ${on ? c.primary : c.border}`, background: on ? `${c.primary}18` : "transparent", borderRadius: c.radiusChip, padding: "4px 8px", cursor: "pointer" }}
+                  >
+                    <input type="checkbox" checked={on} onChange={() => toggleTargetGroup(g.name)} />
+                    {g.name} <span style={{ color: c.textSec }}>({g.hostCount})</span>
+                  </label>
+                );
+              })}
+              {strayGroups.map((g) => (
+                <label
+                  key={g}
+                  style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, border: `1px solid ${c.warning}`, borderRadius: c.radiusChip, padding: "4px 8px", cursor: "pointer", color: c.warning }}
+                >
+                  <input type="checkbox" checked onChange={() => toggleTargetGroup(g)} />
+                  {g} (not in {scope})
+                </label>
+              ))}
+            </div>
+          ) : (
+            <Input
+              style={input()}
+              aria-label="Target groups"
+              value={targetGroupsText}
+              onChange={(e) => {
+                // The text is its own state: rebuilt from the list, "a," would
+                // come back as "a, " and the comma could not be typed past.
+                setTargetGroupsText(e.target.value);
+                const next = e.target.value.split(",").map((g) => g.trim()).filter(Boolean);
+                setTargetGroups(next);
+                if (next.length > 0) setTargetHost("");
+              }}
+              placeholder="webservers, dbservers"
+            />
+          )}
+          <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
+            {targetGroups.length > 0 && runType === "terraform"
+              ? "A Terraform run does not use target groups: it runs once, on its runner."
+              : targetGroups.length > 0
+              ? scopeGroups.length === 0 && runType && runType !== "ansible"
+                ? // A typed name on a scope that lists no groups: only Ansible can
+                  // use it there. A shell run is refused by an agent on its own
+                  // inventory (target_local_inventory) and by Cronomicon's
+                  // inventory when the group is not in it.
+                  `This scope lists no groups, so only an Ansible job can be limited by a typed name. A ${runType} run naming ${targetGroups.length === 1 ? "this group" : "these groups"} is refused: on a runner's own inventory, give the job a scope of its own there instead.`
+                : `Every run of this job is limited to ${targetGroups.length === 1 ? "this group" : "these groups"}: Ansible is given the name${targetGroups.length === 1 ? "" : "s"} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
+              : "Limit every run of this job to inventory groups of the scope, in place of one target host."}
+          </div>
+        </Field>
+      )}
+
+      {/* LR-50 — where the job runs is not authored on the job. One line says
+          the rule for the chosen script's run type, because an author used to
+          answer it here and would otherwise look for the field. */}
+      {runsOn && (
+        <Field label="Runs on">
+          <div style={{ fontSize: c.fontXs, color: c.textSec, maxWidth: "70ch" }}>
+            {runsOn.kind === "toolchain" ? (
+              <>
+                <strong>{runType}</strong> needs the local toolchain, so an agent that serves the job&rsquo;s scope takes
+                its runs.
+              </>
+            ) : runsOn.kind === "key" ? (
+              <>
+                This job binds an SSH key, which only an agent delivers as a file, so an agent that serves the
+                job&rsquo;s scope takes its runs.
+              </>
+            ) : (
+              <>
+                Whichever runner that serves the job&rsquo;s scope asks first takes a run: an agent, or the local runner
+                (this server, over SSH) where it is switched on and belongs to the job&rsquo;s agency.
+              </>
+            )}{" "}
+            To keep a scope&rsquo;s jobs on particular runners, bind them on Scopes → Runners.
+          </div>
+        </Field>
+      )}
+      </ComposeSection>
+
+      {(identityCapable || runType === "ansible") && (
+      <ComposeSection
+        title="How it logs in"
+        collapseId="compose.login"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={
+          [
+            sshUser || sshCredential
+              ? `${sshUser || "each host's own user"}${sshCredential ? ` · key ${sshCredential}` : ""}`
+              : runType === "ansible"
+                ? "The inventory's user and key"
+                : "Each host's own user and key",
+            runType === "ansible" && becomePasswordSecret.trim() ? "become password" : "",
+            runType === "ansible" && vaultPasswords.length ? `${vaultPasswords.length} Vault password${vaultPasswords.length === 1 ? "" : "s"}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        }
+        purpose={
+          runType === "ansible"
+            ? "The user and key a run reaches its hosts with, and the passwords Ansible needs. None of these is handed to the script."
+            : "The user and key a run reaches its hosts with. Neither is handed to the script."
+        }
+      >
       {/* CA Phase B — declarative "connect as" identity. RP-10: offered for
           ssh-family AND ansible jobs (ansible applies it as connection
           extra-vars, which beat the inventory); terraform authenticates through
@@ -1023,7 +1324,7 @@ export function JobComposer() {
               placeholder={runType === "ansible" ? "Inventory default user" : "Per-host default user"}
             />
           </Field>
-          <Field label="SSH key (optional)" style={{ flex: 1 }}>
+          <Field label="Log in with key (optional)" style={{ flex: 1 }}>
             <Select
               style={{ ...input(), cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
               value={sshCredential}
@@ -1042,6 +1343,22 @@ export function JobComposer() {
               )}
             </Select>
           </Field>
+        </div>
+      )}
+      {identityCapable && (sshUser.trim() || sshCredential) && (
+        <div style={{ fontSize: c.fontXs, color: c.textSec }}>
+          Every run of this job connects as <strong>{sshUser.trim() || "each host's configured user"}</strong> with{" "}
+          <strong>{sshCredential ? `the ${sshCredential} key` : "each host's configured key"}</strong>; the Run dialog can
+          still override either per run.{" "}
+          {runType === "ansible" ? (
+            <>
+              This overrides <code style={{ fontFamily: c.mono }}>ansible_user</code>
+              {sshCredential ? (
+                <> and <code style={{ fontFamily: c.mono }}>ansible_ssh_private_key_file</code></>
+              ) : null}{" "}
+              from the scope's inventory on every host.
+            </>
+          ) : null}
         </div>
       )}
       {/* RA-12 / RA-21 — the become password. Ansible only: the flag reaches
@@ -1108,158 +1425,65 @@ export function JobComposer() {
           <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>{VAULT_PASSWORD_DELIVERED}</div>
         </Field>
       )}
-
-      {identityCapable && (sshUser.trim() || sshCredential) && (
-        <div style={{ fontSize: c.fontXs, color: c.textSec }}>
-          Every run of this job connects as <strong>{sshUser.trim() || "each host's configured user"}</strong> with{" "}
-          <strong>{sshCredential ? `the ${sshCredential} key` : "each host's configured key"}</strong>; the Run dialog can
-          still override either per run.{" "}
-          {runType === "ansible" ? (
-            <>
-              This overrides <code style={{ fontFamily: c.mono }}>ansible_user</code>
-              {sshCredential ? (
-                <> and <code style={{ fontFamily: c.mono }}>ansible_ssh_private_key_file</code></>
-              ) : null}{" "}
-              from the scope's inventory on every host.
-            </>
-          ) : null}
-        </div>
+      </ComposeSection>
       )}
 
-      {/* LR-50 — where the job runs is not authored on the job. One line says
-          the rule for the chosen script's run type, because an author used to
-          answer it here and would otherwise look for the field. */}
-      {runType && (
-        <Field label="Runs on">
-          <div style={{ fontSize: c.fontXs, color: c.textSec, maxWidth: "70ch" }}>
-            {runnerOnly ? (
-              <>
-                <strong>{runType}</strong> needs the local toolchain, so an agent that serves the job&rsquo;s scope takes
-                its runs.
-              </>
-            ) : sshKeys.length > 0 ? (
-              <>
-                This job binds an SSH key, which only an agent delivers as a file, so an agent that serves the
-                job&rsquo;s scope takes its runs.
-              </>
-            ) : (
-              <>
-                Whichever runner that serves the job&rsquo;s scope asks first takes a run: an agent, or the local runner
-                (this server, over SSH) where it is switched on and belongs to the job&rsquo;s agency.
-              </>
-            )}{" "}
-            To keep a scope&rsquo;s jobs on particular runners, bind them on Scopes → Runners.
-          </div>
-        </Field>
-      )}
-
-      {/* EV-6 parity — SSH keys as their own section. Same presentation as job
-          detail's JobKeyField; draft-until-save like the rest of the form. */}
-      <Field
-        label="SSH keys"
+      <ComposeSection
+        title="What the script receives"
+        collapseId="compose.receives"
+        remembered={isEdit}
+        openAll={openAll}
+        mark={receivesMark}
+        summary={(() => {
+          const parts = [
+            refBindings.length ? `${refBindings.length} stored` : "",
+            sshKeys.length ? `${sshKeys.length} key file${sshKeys.length === 1 ? "" : "s"}` : "",
+            jobEnvRows.filter((r) => r.key.trim()).length ? `${jobEnvRows.filter((r) => r.key.trim()).length} fixed` : "",
+            namedPrompts ? `${namedPrompts} asked at run time` : "",
+            scheduleValueRows.length ? `${scheduleValueRows.length} from schedules` : "",
+            runnerOnly && preserved.envPassthrough.length ? `${preserved.envPassthrough.length} from the runner` : "",
+          ].filter(Boolean);
+          return parts.length ? parts.join(", ") : "Nothing of its own yet";
+        })()}
+        purpose={"Every value and key file handed to the script, by the name the script reads it under."}
         info={
           <>
-            Stored keys this job's runs receive as <code style={{ fontFamily: c.mono }}>CRONOMICON_KEY_&lt;label&gt;</code>{" "}
-            key files — for a playbook or script that does its own SSH. Saved with the job; agency-filtered, not
-            scope-filtered.
-            {identityCapable && (
-              <>
-                {" "}Not the same as <strong>SSH key</strong> above: that one is the identity this job{" "}
-                <em>connects with</em>; these are extra key files the {runType === "ansible" ? "playbook" : "script"}{" "}
-                can use itself.
-              </>
-            )}
+            Only what is listed here, and what the script itself declares, is handed to a run. Names, never values.{" "}
+            <strong>Stored secrets and variables</strong> are the Env Vars rows of those names, checked against this job&rsquo;s scope
+            {scope ? <> (<code style={{ fontFamily: c.mono }}>{scope}</code>)</> : " (none chosen yet: agency-wide rows only)"}; the Run dialog checks
+            again against the scope a run targets, and can add more for one run. <strong>SSH key files</strong> are stored keys a
+            playbook or script uses for its own SSH; they are not scope-filtered. <strong>Fixed values</strong> are typed here and are
+            the same on every run: a schedule&rsquo;s value, and one given for a single run, win on the same name.{" "}
+            <strong>Values asked at run time</strong> are asked for, or their default confirmed, in the Run dialog before a run by
+            hand; marking one required makes the operator fill it or tick &ldquo;Run without it&rdquo;, and an unfilled one is
+            recorded on the run. Fixed values and answers are plaintext and are not masked in logs: keep credentials in stored
+            secrets.
           </>
         }
       >
-        <ComposeKeyPicker keys={sshKeys} onChange={setSshKeys} scope={scope} runType={runType} canManage={canManageEnv} />
-        {!canManageEnv && sshKeys.length === 0 && (
-          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
-            Assigning keys needs the Manage Env Vars permission.
-          </div>
-        )}
-      </Field>
-
-      {/* JP-4a — secrets and variables are declared HERE now. The Jobs expanded
-          view shows the effective set read-only (job's own plus any the
-          referenced script declares); this is the surface that authors the
-          job's half. Sits beside SSH keys because all three are one binding
-          set on one endpoint, written together after the job row saves. */}
-      <Field
-        label="Secrets & variables"
-        info={
-          <>
-            The Env Vars references this job's runs receive — only what is declared here is injected at dispatch.
-            Names, never values. Each is checked against this job's scope
-            {scope ? <> (<code style={{ fontFamily: c.mono }}>{scope}</code>)</> : " (none chosen yet: agency-wide rows only)"}; the Run dialog
-            re-checks against the scope a run actually targets, and can add more for one run.
-            {scriptRef && (
-              <>
-                {" "}References declared on <strong>{scriptRef}</strong> are added automatically at dispatch — declare
-                them on the Scripts page, not here.
-              </>
-            )}
-          </>
-        }
-      >
-        <ComposeReferencePicker
-          bindings={refBindings}
-          onChange={setRefBindings}
+        <ScriptReceives
+          refBindings={refBindings}
+          onRefBindings={setRefBindings}
+          sshKeys={sshKeys}
+          onSshKeys={setSshKeys}
+          envRows={jobEnvRows}
+          onEnvRows={setJobEnvRows}
+          prompts={jobPrompts}
+          onPrompts={setJobPrompts}
+          passthrough={preserved.envPassthrough}
+          onPassthrough={(names) => setPreserved({ ...preserved, envPassthrough: names })}
           scope={scope}
-          canManage={canManageEnv}
           runType={runType}
+          canManageEnv={canManageEnv}
+          scriptRef={scriptRef}
+          scheduleValues={scheduleValueRows}
+          onUnresolved={setUnresolvedRefs}
         />
-        {!canManageEnv && refBindings.length === 0 && (
-          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
-            Declaring secrets and variables needs the Manage Env Vars permission.
-          </div>
-        )}
-      </Field>
-
-      {/* RX-15 — reactions sit with the other trigger surfaces: this is the
-          fourth trigger kind, alongside the schedules above. Edit-mode only,
-          because a reaction is attached to the definition BY NAME and there is
-          nothing to attach to until the job exists. */}
-      <Field
-        label="Reactions (run this job when another one finishes)"
-        info={
-          <>
-            Runs this job when another definition finishes. A reaction has no clock, so it never appears in
-            Upcoming — and a newly added one starts from now: it fires on the <strong>next</strong> matching
-            completion, never retroactively on one that already happened.
-          </>
-        }
-      >
-        <ReactionsEditor
-          value={reactions.list}
-          onChange={reactions.setList}
-          ownerKind="job"
-          ownerName={isEdit ? name : ""}
-          ownerSource="cronomicon"
-          // 2.4.2 (question 61): reactions are written by compose on the
-          // definition's agency, which whoever may save the job holds.
-          disabledReason={undefined}
-          loadError={reactions.loadError}
-        />
-        {reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) && (
-          <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>
-            {reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list)}
-          </div>
-        )}
-        {reactionErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{reactionErr}</div>}
-      </Field>
-
-      <Field
-        label="Environment (fixed values, applied to every run)"
-        info={
-          <>
-            Values baked into the job — <strong>never asked</strong> at run time. Applies to every run; a schedule's env
-            (and a per-run override) wins on the same key. For a value an operator should supply or confirm when they
-            run the job, use <strong>Run inputs</strong> below instead. Plaintext — not redacted; use the scope secrets
-            system for credentials.
-          </>
-        }
-      >
+        {/* What the form knows about these values and a list row cannot say:
+            the variables the script uses, a fixed value left blank, a name that
+            looks like a credential, an input nobody answers when a schedule
+            fires, what happens to a required input left empty. Each was in the
+            field it concerned and is conditional, so most jobs show none. */}
         {selectedScript && (
           <div style={{ marginBottom: 10 }}>
             <ScriptVariablesPanel
@@ -1271,37 +1495,23 @@ export function JobComposer() {
             />
           </div>
         )}
-        <EnvRowsEditor rows={jobEnvRows} onChange={setJobEnvRows} addLabel="+ env var" style={{ background: c.panel2 }} />
         {/* T1.11 — the G2 mis-modeling caught at the point it happens. */}
         {blankEnvRows.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
             <div style={{ marginBottom: 6 }}>
-              ⚠ {blankEnvRows.length === 1 ? "This env var has" : "These env vars have"} no value, so every run gets an
-              empty string and no one is ever asked for it. Did you mean to declare{" "}
-              {blankEnvRows.length === 1 ? "it" : "them"} as a <strong>Run input</strong>?
+              ⚠ {blankEnvRows.length === 1 ? "This fixed value is" : "These fixed values are"} empty, so every run gets an
+              empty string and nobody is asked for {blankEnvRows.length === 1 ? "it" : "them"}. Did you mean{" "}
+              {blankEnvRows.length === 1 ? "it" : "them"} to be <strong>asked at run time</strong>?
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {blankEnvRows.map((k) => (
-                <Btn key={k} small onClick={() => convertToRunInput(k)} title={`Move ${k} to Run inputs as required`}>
-                  Convert <code>{k}</code> to a Run input
+                <Btn key={k} small onClick={() => convertToRunInput(k)} title={`Move ${k} to Asked at run time, as required`}>
+                  Ask for <code>{k}</code> at run time
                 </Btn>
               ))}
             </div>
           </div>
         )}
-      </Field>
-
-      <Field
-        label="Run inputs (asked at run time)"
-        info={
-          <>
-            Values an operator is asked to supply — or to confirm the default of — in the <strong>Run dialog</strong>{" "}
-            before a manual run. Answers are applied as per-run env overrides. Marking one <strong>required</strong>{" "}
-            makes the operator fill it or tick "Run without it"; it never hard-blocks the run, and an unfilled required
-            input is recorded on the run.
-          </>
-        }
-      >
         {/* T7.2 — making inputs prominent invites pasting credentials into a plaintext
             path. Flag credential-shaped names at authoring time, where it's cheap to fix. */}
         {credentialishPrompts.length > 0 && (
@@ -1320,7 +1530,6 @@ export function JobComposer() {
             </Btn>
           </div>
         )}
-        <PromptRowsEditor rows={jobPrompts} onChange={setJobPrompts} />
 
         {/* T3.6/G7 — nobody is present to answer a prompt when a schedule fires. */}
         {unschedulableInputs.length > 0 && (
@@ -1370,12 +1579,84 @@ export function JobComposer() {
         {driftVars.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
             ⚠ The script references {driftVars.length} variable{driftVars.length === 1 ? "" : "s"} that nothing
-            declares: <code>{driftVars.join(", ")}</code>. Add a <strong>Run input</strong> (asked at run time) or an{" "}
-            <strong>Environment</strong> row (fixed value), or ignore if supplied elsewhere.
+            declares: <code>{driftVars.join(", ")}</code>. Add {driftVars.length === 1 ? "it" : "them"} as{" "}
+            <strong>Asked at run time</strong> or as a <strong>Fixed value</strong>, or ignore this if something else supplies{" "}
+            {driftVars.length === 1 ? "it" : "them"}.
           </div>
         )}
-      </Field>
 
+      {/* JC-P4 — scope env context: what is actually injected (the firing schedule's
+          env) vs what the scope makes available (vars + secret keys, for SSH-auth +
+          log redaction, NOT auto-injected as $VARS). Honest framing per architecture §3.7. */}
+      {/* EP-7 — the prose moves behind the ⓘ but the cross-link does NOT: it is
+          an ACTION, and hiding a navigation affordance behind an explanation
+          toggle is the FX-7 inversion (only irrelevance hides). */}
+      {scope && (
+        <Field
+          label="Scope context"
+          info={<>How environment reaches a run in scope <strong>{scope}</strong>.</>}
+        >
+          <div style={{ marginBottom: 10 }}>
+            {/* JC-P9 — cross-link to where scope vars/secrets are managed. */}
+            <button type="button" onClick={() => navigate("/env-vars")} style={linkBtn()}>
+              Manage in Env Vars →
+            </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: c.fontSm }}>
+            <div>
+              <div style={{ fontWeight: 600, color: c.textSec }}>Injected at run time</div>
+              <div style={{ color: c.textMuted, margin: "2px 0 6px" }}>
+                Job-level env + the firing schedule's env (schedule wins on key collision), plus any per-run
+                override — the values added to the process environment.
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {injectedKeys.length > 0 ? (
+                  injectedKeys.map((k) => <KeyChip key={k} label={k} />)
+                ) : (
+                  <span style={{ color: c.textMuted }}>No schedule env — manual runs can add ad-hoc overrides.</span>
+                )}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 600, color: c.textSec }}>
+                Available to {scope} <span style={{ fontWeight: 400, color: c.textMuted }}>(not auto-injected)</span>
+              </div>
+              <div style={{ color: c.textMuted, margin: "2px 0 6px" }}>
+                Used for SSH-key resolution (secret values are also masked in logs) — not added to the process env.
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {scopeVars.length === 0 && scopeSecrets.length === 0 ? (
+                  <span style={{ color: c.textMuted }}>No scoped vars or secrets.</span>
+                ) : (
+                  <>
+                    {scopeVars.map((v) => (
+                      <KeyChip key={`v:${v.key}`} label={v.key ?? ""} isGlobal={v.scope === "*" || !v.scope} />
+                    ))}
+                    {scopeSecrets.map((s) => (
+                      <KeyChip key={`s:${s.key}`} label={s.key ?? ""} secret isGlobal={s.scope === "*" || !s.scope} />
+                    ))}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </Field>
+      )}
+      </ComposeSection>
+
+      <ComposeSection
+        title="When it runs"
+        collapseId="compose.when"
+        remembered={isEdit}
+        openAll={openAll}
+        mark={whenMark}
+        summary={
+          scheduleCount
+            ? `${scheduleCount} schedule${scheduleCount === 1 ? "" : "s"}`
+            : "No schedules: it runs when someone runs it, or when a file arrives or a reaction starts it, if set here"
+        }
+        purpose={"Schedules, the calendars that hold it back, and what else starts it. With none it runs only when someone runs it."}
+      >
       {/* JC20 — unified Schedule section: one "Schedule" area with two labelled
           sub-blocks (Reusable shared / Inline this-job-only) + a schedule-only recap.
           Presentation only — scheduleRefs vs inlineSchedules state, the compose payload,
@@ -1462,111 +1743,92 @@ export function JobComposer() {
         />
       </Field>
 
-      {/* JC-P4 — scope env context: what is actually injected (the firing schedule's
-          env) vs what the scope makes available (vars + secret keys, for SSH-auth +
-          log redaction, NOT auto-injected as $VARS). Honest framing per architecture §3.7. */}
-      {/* EP-7 — the prose moves behind the ⓘ but the cross-link does NOT: it is
-          an ACTION, and hiding a navigation affordance behind an explanation
-          toggle is the FX-7 inversion (only irrelevance hides). */}
-      {scope && (
-        <Field
-          label="Scope context"
-          info={<>How environment reaches a run in scope <strong>{scope}</strong>.</>}
-        >
-          <div style={{ marginBottom: 10 }}>
-            {/* JC-P9 — cross-link to where scope vars/secrets are managed. */}
-            <button type="button" onClick={() => navigate("/env-vars")} style={linkBtn()}>
-              Manage in Env Vars →
-            </button>
+      {/* RX-15 — reactions sit with the other trigger surfaces: this is the
+          fourth trigger kind, alongside the schedules above. Edit-mode only,
+          because a reaction is attached to the definition BY NAME and there is
+          nothing to attach to until the job exists. */}
+      <Field
+        label="Reactions (run this job when another one finishes)"
+        info={
+          <>
+            Runs this job when another definition finishes. A reaction has no clock, so it never appears in
+            Upcoming — and a newly added one starts from now: it fires on the <strong>next</strong> matching
+            completion, never retroactively on one that already happened.
+          </>
+        }
+      >
+        <ReactionsEditor
+          value={reactions.list}
+          onChange={reactions.setList}
+          ownerKind="job"
+          ownerName={isEdit ? name : ""}
+          ownerSource="cronomicon"
+          // 2.4.2 (question 61): reactions are written by compose on the
+          // definition's agency, which whoever may save the job holds.
+          disabledReason={undefined}
+          loadError={reactions.loadError}
+        />
+        {reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) && (
+          <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>
+            {reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list)}
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: c.fontSm }}>
-            <div>
-              <div style={{ fontWeight: 600, color: c.textSec }}>Injected at run time</div>
-              <div style={{ color: c.textMuted, margin: "2px 0 6px" }}>
-                Job-level env + the firing schedule's env (schedule wins on key collision), plus any per-run
-                override — the values added to the process environment.
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {injectedKeys.length > 0 ? (
-                  injectedKeys.map((k) => <KeyChip key={k} label={k} />)
-                ) : (
-                  <span style={{ color: c.textMuted }}>No schedule env — manual runs can add ad-hoc overrides.</span>
-                )}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontWeight: 600, color: c.textSec }}>
-                Available to {scope} <span style={{ fontWeight: 400, color: c.textMuted }}>(not auto-injected)</span>
-              </div>
-              <div style={{ color: c.textMuted, margin: "2px 0 6px" }}>
-                Used for SSH-key resolution (secret values are also masked in logs) — not added to the process env.
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {scopeVars.length === 0 && scopeSecrets.length === 0 ? (
-                  <span style={{ color: c.textMuted }}>No scoped vars or secrets.</span>
-                ) : (
-                  <>
-                    {scopeVars.map((v) => (
-                      <KeyChip key={`v:${v.key}`} label={v.key ?? ""} isGlobal={v.scope === "*" || !v.scope} />
-                    ))}
-                    {scopeSecrets.map((s) => (
-                      <KeyChip key={`s:${s.key}`} label={s.key ?? ""} secret isGlobal={s.scope === "*" || !s.scope} />
-                    ))}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        </Field>
-      )}
-
-      <Field label="Description (optional)">
-        <Input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
+        )}
+        {reactionErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{reactionErr}</div>}
       </Field>
 
+      {/* ET-D — file-arrival triggers. One path per line keeps the common
+          case simple; a per-path stability window is available in YAML,
+          which the hint says so nobody assumes it is missing. */}
+      <Field label="Run when a file arrives (one absolute path or glob per line)">
+        <textarea
+          style={{ ...input(), minHeight: 62, fontFamily: c.mono, resize: "vertical" }}
+          value={preserved.watch.map((w) => w.path).join("\n")}
+          placeholder={"/srv/incoming/*.csv\n/var/spool/cronomicon/*.xml"}
+          onChange={(e) =>
+            setP({
+              watch: e.target.value
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((path) => ({
+                  path,
+                  // Preserve a per-path window the YAML may have set.
+                  stableSeconds: preserved.watch.find((w) => w.path === path)?.stableSeconds,
+                })),
+            })
+          }
+        />
+      </Field>
+      {preserved.watch.length > 0 && (
+        <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: -6 }}>
+          A runner watches these only if it was started with <code>-allow-watch</code> and the path is
+          inside its <code>-watch-paths</code> allowlist. The job runs once per arrival with
+          <code> CRONOMICON_WATCH_PATH</code> and <code>CRONOMICON_WATCH_FILE</code> set; the file itself is
+          not copied anywhere. Set a per-path <code>stable_seconds</code> in YAML for large files.
+        </div>
+      )}
+
+      {/* ET-B/PF-Q15 — exposed for the first time. The field has been parsed
+          and stored since A7 but enforced nowhere, so it stayed hidden (JC7);
+          now it gates the service-account trigger API and an operator has to
+          be able to set it. It does NOT affect who may click Run. */}
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
+        <input type="checkbox" checked={preserved.requestable} onChange={(e) => setP({ requestable: e.target.checked })} />
+        Externally triggerable — allow service-account tokens to start this job over the API
+        (Settings → Service Accounts). Does not change who can run it from the UI.
       </label>
+      </ComposeSection>
 
       {/* JC-P2 — advanced job-definition fields (collapsed by default). Editing these
           and the basics above re-sends the full state so the PUT preserves everything. */}
-      <details style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px" }}>
+      <details
+        ref={limitsRef}
+        style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px" }}
+      >
         <summary style={{ cursor: "pointer", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>
-          Advanced
+          Limits, retries and tags
         </summary>
         <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
-          {/* RP-14 — env_passthrough: Git YAML has carried spec.env_passthrough
-              since protocol v3, but the composer could not author it, so an
-              in-app ansible job could never read a runner-local variable. Shown
-              only for local-toolchain types: an ssh-family run's remote env is
-              built entirely from the manifest, so there is nothing to pass
-              through and the server 422s it. */}
-          {runnerOnly && (
-            <Field
-              label="Runner environment passthrough (optional)"
-              info={
-                <>
-                  Environment-variable <strong>names</strong> the runner reads from{" "}
-                  <strong>its own environment</strong> and passes into this job's {runType} process — for a value the agent
-                  host holds and Cronomicon does not (a site licence key, a locally-injected token). Names only; the value never
-                  leaves the runner. An unset name fails the run loudly rather than resolving empty. Not for stored Secrets or
-                  Variables — reference those instead.
-                </>
-              }
-            >
-              <Input
-                style={{ ...input(), fontFamily: c.mono }}
-                value={preserved.envPassthrough.join(", ")}
-                onChange={(e) =>
-                  setPreserved({
-                    ...preserved,
-                    envPassthrough: e.target.value.split(",").map((n) => n.trim()).filter(Boolean),
-                  })
-                }
-                placeholder="e.g. SITE_LICENCE_KEY, VAULT_ADDR"
-              />
-            </Field>
-          )}
           <div style={{ display: "flex", gap: 12 }}>
             <Field label="Timeout (seconds)" style={{ flex: 1 }}>
               <Input
@@ -1634,48 +1896,6 @@ export function JobComposer() {
             the next day, so 06:00 works for an overnight job.
           </div>
 
-          {/* ET-D — file-arrival triggers. One path per line keeps the common
-              case simple; a per-path stability window is available in YAML,
-              which the hint says so nobody assumes it is missing. */}
-          <Field label="Run when a file arrives (one absolute path or glob per line)">
-            <textarea
-              style={{ ...input(), minHeight: 62, fontFamily: c.mono, resize: "vertical" }}
-              value={preserved.watch.map((w) => w.path).join("\n")}
-              placeholder={"/srv/incoming/*.csv\n/var/spool/cronomicon/*.xml"}
-              onChange={(e) =>
-                setP({
-                  watch: e.target.value
-                    .split("\n")
-                    .map((l) => l.trim())
-                    .filter(Boolean)
-                    .map((path) => ({
-                      path,
-                      // Preserve a per-path window the YAML may have set.
-                      stableSeconds: preserved.watch.find((w) => w.path === path)?.stableSeconds,
-                    })),
-                })
-              }
-            />
-          </Field>
-          {preserved.watch.length > 0 && (
-            <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: -6 }}>
-              A runner watches these only if it was started with <code>-allow-watch</code> and the path is
-              inside its <code>-watch-paths</code> allowlist. The job runs once per arrival with
-              <code> CRONOMICON_WATCH_PATH</code> and <code>CRONOMICON_WATCH_FILE</code> set; the file itself is
-              not copied anywhere. Set a per-path <code>stable_seconds</code> in YAML for large files.
-            </div>
-          )}
-
-          {/* ET-B/PF-Q15 — exposed for the first time. The field has been parsed
-              and stored since A7 but enforced nowhere, so it stayed hidden (JC7);
-              now it gates the service-account trigger API and an operator has to
-              be able to set it. It does NOT affect who may click Run. */}
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
-            <input type="checkbox" checked={preserved.requestable} onChange={(e) => setP({ requestable: e.target.checked })} />
-            Externally triggerable — allow service-account tokens to start this job over the API
-            (Settings → Service Accounts). Does not change who can run it from the UI.
-          </label>
-
           <div style={{ display: "flex", gap: 12 }}>
             <Field label="Concurrency policy" style={{ flex: 1 }}>
               <Select
@@ -1714,8 +1934,9 @@ export function JobComposer() {
         </div>
       </details>
 
-      {/* JC-P7 — effective-binding recap: what this job will save as. */}
-      <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px", fontSize: c.fontSm }}>
+      {/* JC-P7 — effective-binding recap: what this job will save as. Not
+          drawn while the summary beside the form says it (2.7.0). */}
+      {!railShown && <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px", fontSize: c.fontSm }}>
         <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
           Effective binding
         </div>
@@ -1739,7 +1960,7 @@ export function JobComposer() {
           <strong>{!runType ? "a runner" : runnerOnly || sshKeys.length > 0 ? "an agent" : "any runner"}</strong>
           {sshKeys.length > 0 ? ` (+${sshKeys.length} SSH key${sshKeys.length === 1 ? "" : "s"})` : ""}
         </div>
-      </div>
+      </div>}
 
       {err && <div style={{ color: c.danger, fontSize: c.fontSm }}>{err}</div>}
       {keyErr && <div style={{ color: c.warning, fontSize: c.fontSm }}>{keyErr}</div>}
@@ -1784,6 +2005,32 @@ export function JobComposer() {
           {delErr && <span style={{ fontSize: c.fontSm, color: c.danger }}>{delErr}</span>}
         </div>
       )}
+    </div>
+    {railShown && (
+      <aside
+        aria-label="Job summary"
+        style={{
+          flex: "0 0 300px",
+          width: 300,
+          // Stuck at the scrolling page's top edge, level with the form: the
+          // form starts there, so any offset would show at once.
+          position: "sticky",
+          top: 0,
+          maxHeight: "calc(100vh - 120px)",
+          overflowY: "auto",
+          background: c.panel,
+          border: `1px solid ${c.border}`,
+          borderRadius: c.radiusSurface,
+          padding: 16,
+        }}
+      >
+        <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, letterSpacing: 0.7, marginBottom: 10, textTransform: "uppercase" }}>
+          {isEdit ? "This job" : "The new job"}
+        </div>
+        <SummaryGroups groups={jobSummary} />
+      </aside>
+    )}
+    </div>
     </div>
   );
 }
@@ -1962,33 +2209,6 @@ function ReusableScheduleRow({ schedule, checked, onToggle }: { schedule: Schedu
 // UDV1 — editor for a job's declared prompt variables. Each row is name + optional
 // label/default/options + a required toggle. `options` is a free-text comma/newline
 // list (split on submit). Theme-safe: all styles read c.* at render via factories.
-function PromptRowsEditor({ rows, onChange }: { rows: PromptRow[]; onChange: (rows: PromptRow[]) => void }) {
-  const set = (i: number, patch: Partial<PromptRow>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
-  const remove = (i: number) => onChange(rows.filter((_, idx) => idx !== i));
-  const add = () => onChange([...rows, { name: "", label: "", required: false, default: "", options: "" }]);
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {rows.map((r, i) => (
-        <div key={i} style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ display: "flex", gap: 6 }}>
-            <Input style={{ ...input(), flex: 1 }} value={r.name} onChange={(e) => set(i, { name: e.target.value })} placeholder="VARIABLE_NAME" />
-            <Input style={{ ...input(), flex: 1 }} value={r.label} onChange={(e) => set(i, { label: e.target.value })} placeholder="Label (optional)" />
-            <Btn small onClick={() => remove(i)} title="Remove run input">✕</Btn>
-          </div>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <Input style={{ ...input(), flex: 1 }} value={r.default} onChange={(e) => set(i, { default: e.target.value })} placeholder="Default (optional)" />
-            <Input style={{ ...input(), flex: 1 }} value={r.options} onChange={(e) => set(i, { options: e.target.value })} placeholder="Options: dev, staging, prod (optional)" />
-            <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: c.fontSm, color: c.textSec, whiteSpace: "nowrap" }}>
-              <input type="checkbox" checked={r.required} onChange={(e) => set(i, { required: e.target.checked })} /> required
-            </label>
-          </div>
-        </div>
-      ))}
-      <Btn small onClick={add} style={{ alignSelf: "flex-start" }}>+ run input</Btn>
-    </div>
-  );
-}
-
 // JC-P4 — a single env/secret key chip for the scope-context panel. Secrets are
 // keys only (value never fetched); globals (scope '*'/empty) carry a muted marker.
 function KeyChip({ label, secret, isGlobal }: { label: string; secret?: boolean; isGlobal?: boolean }) {

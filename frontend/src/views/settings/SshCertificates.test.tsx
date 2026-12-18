@@ -25,6 +25,7 @@ vi.mock("../../api/access", async (importOriginal) => {
 });
 
 import { SshCertificatesSection, fmtValidity } from "./SshCertificates";
+import { resetSectionChoicesForTests } from "../../components/sectionChoices";
 
 const ed = { id: "ca1", issuer: "builtin", state: "active", algorithm: "ed25519", fingerprint: "SHA256:active" };
 const nxt = { id: "ca2", issuer: "builtin", state: "next", algorithm: "ecdsa-p256", fingerprint: "SHA256:next" };
@@ -54,6 +55,8 @@ function serve(st: object, scopes: object[] = []) {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  resetSectionChoicesForTests();
   GET.mockReset();
   POST.mockClear();
   PUT.mockClear();
@@ -185,6 +188,43 @@ describe("SshCertificatesSection", () => {
     expect(POST.mock.calls[0][0]).toBe("/agencies/{agencyId}/ssh-ca/switch");
   });
 
+  // 2.7.0 (item 2): the three rotation writes the screen's regrouping moves,
+  // pinned against the screen as it was: Switch, Drop and Return.
+  it("sends Switch, Drop and Return to their routes for the agency in use", async () => {
+    const both = state({
+      backupsEncrypted: true,
+      maxValiditySeconds: 3600,
+      nextIssuerMaxValiditySeconds: undefined,
+      issuers: [
+        { slot: "active", issuer: "builtin", caId: "ca1" },
+        { slot: "next", issuer: "builtin", caId: "ca2" },
+      ],
+      cas: [ed, nxt],
+    });
+    serve(both);
+    render(<SshCertificatesSection isGlobal />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to the next CA" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch" }));
+    await waitFor(() => expect(POST).toHaveBeenCalledTimes(1));
+    expect(POST.mock.calls[0][0]).toBe("/agencies/{agencyId}/ssh-ca/switch");
+    expect((POST.mock.calls[0][1] as { params: { path: unknown } }).params.path).toEqual({ agencyId: "ag:FIN" });
+    fireEvent.click(await screen.findByRole("button", { name: "Drop the next CA" }));
+    fireEvent.click(screen.getByRole("button", { name: "Drop" }));
+    await waitFor(() => expect(DELETE).toHaveBeenCalledTimes(1));
+    expect(DELETE.mock.calls[0][0]).toBe("/agencies/{agencyId}/ssh-ca/next");
+    expect((DELETE.mock.calls[0][1] as { params: { path: unknown } }).params.path).toEqual({ agencyId: "ag:FIN" });
+    cleanup();
+
+    const retired = { id: "ca0", issuer: "builtin", state: "retired", algorithm: "ed25519", fingerprint: "SHA256:old" };
+    serve(state({ backupsEncrypted: true, maxValiditySeconds: 3600, issuers: [{ slot: "active", issuer: "builtin", caId: "ca1" }], cas: [ed, retired] }));
+    render(<SshCertificatesSection isGlobal />);
+    const row = await screen.findByTestId("ca-SHA256:old");
+    fireEvent.click(within(row).getByRole("button", { name: "Return" }));
+    await waitFor(() => expect(POST).toHaveBeenCalledTimes(2));
+    expect(POST.mock.calls[1][0]).toBe("/agencies/{agencyId}/ssh-ca/cas/{caId}/return");
+    expect((POST.mock.calls[1][1] as { params: { path: unknown } }).params.path).toEqual({ agencyId: "ag:FIN", caId: "ca0" });
+  });
+
   it("names the certificate scopes an emergency retirement of the only CA cuts off, and asks to confirm", async () => {
     serve(
       state({
@@ -231,16 +271,54 @@ describe("SshCertificatesSection", () => {
   });
 
   it("shows the trusted CA file with the order rule", async () => {
-    serve(state());
+    const st = state({ backupsEncrypted: true, maxValiditySeconds: 3600, issuers: [{ slot: "active", issuer: "builtin", caId: "ca1" }], cas: [ed] });
     GET.mockImplementation(async (path: string) => {
-      if (path === "/agencies/{agencyId}/ssh-ca") return { data: state() };
+      if (path === "/agencies/{agencyId}/ssh-ca") return { data: st };
       if (path === "/agencies/{agencyId}/ssh-ca/trusted-user-ca-keys") return { data: "ecdsa-sha2-nistp256 AAAA cronomicon:ag:FIN:SHA256:x\n" };
       return { data: [] };
     });
     render(<SshCertificatesSection isGlobal />);
+    fireEvent.click(await screen.findByRole("button", { name: /Files for the hosts/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Show the trusted CA file" }));
     expect(await screen.findByText(/cronomicon:ag:FIN:SHA256:x/)).toBeTruthy();
     expect(screen.getAllByText(/a host in FIPS mode should get no ed25519 line at all/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("SshCertificatesSection's layout (2.7.0)", () => {
+  it("shows three cards to an agency that never had a CA", async () => {
+    serve(state({ backupsEncrypted: true }));
+    render(<SshCertificatesSection isGlobal />);
+    expect(await screen.findByText("Issuers")).toBeTruthy();
+    expect(screen.getByText("Maximum validity")).toBeTruthy();
+    expect(screen.queryByText("CA keys")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Files for the hosts/ })).toBeNull();
+    expect(screen.queryByText("Rotation")).toBeNull();
+  });
+
+  it("keeps CA keys and the files after an emergency retirement left no issuer", async () => {
+    const gone = { id: "ca1", issuer: "builtin", state: "retired", algorithm: "ed25519", fingerprint: "SHA256:gone", keyWipedAt: "t" };
+    serve(state({ backupsEncrypted: true, cas: [gone] }));
+    render(<SshCertificatesSection isGlobal />);
+    expect(await screen.findByText("CA keys")).toBeTruthy();
+    expect(screen.getByTestId("ca-SHA256:gone")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Files for the hosts/ })).toBeTruthy();
+  });
+
+  it("puts rotation in the Next slot, and keeps the files fold's choice", async () => {
+    serve(state({ backupsEncrypted: true, maxValiditySeconds: 3600, issuers: [{ slot: "active", issuer: "builtin", caId: "ca1" }], cas: [ed] }));
+    const { unmount } = render(<SshCertificatesSection isGlobal />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a next CA…" }));
+    expect(screen.getByRole("radiogroup", { name: "The next issuer" })).toBeTruthy();
+    expect(screen.queryByText(/A rotation, and a change of issuer, are one procedure/)).toBeNull();
+    fireEvent.click(within(screen.getByText("Issuers").parentElement as HTMLElement).getByRole("button", { name: "About this section" }));
+    expect(screen.getByText(/A rotation, and a change of issuer, are one procedure/)).toBeTruthy();
+    const files = screen.getByRole("button", { name: /Files for the hosts/ });
+    expect(files.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(files);
+    unmount();
+    render(<SshCertificatesSection isGlobal />);
+    expect((await screen.findByRole("button", { name: /Files for the hosts/ })).getAttribute("aria-expanded")).toBe("true");
   });
 });
 

@@ -48,6 +48,7 @@ ssh_user = <NULL>
 started_at = <ts>
 status = skipped
 suppressed_by_calendar = holidays
+target_groups = <NULL>
 target_host = db-1.internal
 trigger_kind = scheduled
 triggered_by = scheduler

@@ -82,7 +82,9 @@ func rtFiles() map[string]string {
 		"jobs/inline.yaml": head("Job", "inline") +
 			"  scope: " + fixtureScope + "\n  run_type: ansible\n  script: |\n    - hosts: all\n      tasks: []\n  vault_password_secret: VP_ONE\n",
 		"jobs/byfile.yaml": head("Job", "byfile") +
-			"  scope: " + fixtureScope + "\n  run_type: bash\n  scriptPath: scripts/body.sh\n",
+			"  scope: " + fixtureScope + "\n  run_type: bash\n  scriptPath: scripts/body.sh\n" +
+			// 2.7.0: inventory groups in place of one target_host.
+			"  target_groups:\n    - webservers\n    - dbservers\n",
 		"jobs/oneline.yaml": head("Job", "oneline") + "  scope: " + rtSecondScope + "\n  run_type: bash\n  command: echo hi\n",
 		"scripts/body.sh":   "#!/bin/sh\necho body\n",
 		// A script that is a project directory: its job's row carries the

@@ -3,9 +3,10 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
 import { globalAdminOnly } from "../api/globalAdmin";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
-import { Btn, InlineLoading, Section } from "./ui";
+import { Btn, InlineLoading } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
+import { refKindTag } from "./receivesParts";
 
 // Who can deliver a bound SSH key (LR-47). A key is delivered as a FILE on the
 // machine that runs the job. An agent does that. The local runner — the server
@@ -13,7 +14,7 @@ import { isRunnerOnly } from "../runtypes";
 // on the target, so it never takes a run that binds one. A shell run with a
 // key therefore waits for an agent that serves its scope, and is refused if
 // there is none. Ansible and terraform runs were always an agent's.
-const KEY_NEEDS_AGENT =
+export const KEY_NEEDS_AGENT =
   "An SSH key is delivered as a file by an agent only. The local runner (this server) does not take a run that binds one: " +
   "a run of this job waits for an agent that serves its scope and may be handed the key (a restricted key's assigned runners, " +
   "Env Vars → SSH Keys), and is refused if there is none. " +
@@ -32,6 +33,8 @@ type SshCredential = components["schemas"]["SshCredential"];
 type Kind = "secret" | "var" | "key";
 
 const KINDS: Kind[] = ["secret", "var", "key"];
+// The kinds as the lists of what a script receives name them (2.7.0).
+const LIST_KIND_LABEL: Record<Kind, string> = { secret: "Stored secret", var: "Stored variable", key: "SSH key file" };
 const KIND_LABEL: Record<Kind, string> = { secret: "Secret", var: "Variable", key: "SSH Key" };
 // Secret = danger (values), key = warning (material), var = primary (log-safe).
 function kindColor(k: string): string {
@@ -210,7 +213,7 @@ function BindingChip({ b, onRemove, v }: { b: ReferenceBinding; onRemove?: () =>
 // BindingChip stays: ReferencePreflightPanel and RunReferences render chips with no
 // list beneath them, so they never had the duplication and have nothing to fall
 // back on.
-function ReferenceRow({
+export function ReferenceRow({
   b,
   v,
   onRemove,
@@ -360,6 +363,8 @@ function ReferenceRow({
 // keys. What is refused (422, server-side) is two DIFFERENT rows aliased to ONE
 // destination, which is a collision rather than a duplicate.
 const bkey = (b: { kind: string; name: string; as?: string }) => `${b.kind} ${b.name} ${b.as ?? ""}`;
+/** bkey, for a caller that reads useReferenceValidation's verdicts by it (2.7.0). */
+export const refKey = (b: { kind: string; name: string; as?: string }) => bkey(b);
 /** bkey and how the value is delivered (2.5.7 RK-12): a change of delivery
  * alone is a change to save. */
 export const bkeyDelivery = (b: { kind: string; name: string; as?: string; delivery?: string }) =>
@@ -624,9 +629,11 @@ export function ReferenceBindingsEditor({
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {draft.length === 0 ? (
         <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
-          {kinds.length === KINDS.length
-            ? "No references declared."
-            : `No ${kinds.map((k) => `${KIND_LABEL[k].toLowerCase()}s`).join(" or ")} declared.`}
+          {!isJob && kinds.length === KINDS.length
+            ? "Nothing declared: jobs that run this script receive nothing from it."
+            : kinds.length === KINDS.length
+              ? "No references declared."
+              : `No ${kinds.map((k) => `${KIND_LABEL[k].toLowerCase()}s`).join(" or ")} declared.`}
         </span>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -640,6 +647,8 @@ export function ReferenceBindingsEditor({
               // an UNSAVED reference, which has no verdict because it has no
               // dispatch meaning yet. A saved row's state is its ✓/✗.
               unsavedUnknown={!saved.has(bkey(b)) && unknown(b)}
+              // 2.7.0: the kind in words, as the composer's and the Run dialog's lists say it.
+              trailing={refKindTag(b.kind)}
             />
           ))}
         </ul>
@@ -655,12 +664,14 @@ export function ReferenceBindingsEditor({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
           <select
             value={addKind}
+            aria-label="Kind to add"
             onChange={(e) => setAddKind(e.target.value as Kind)}
             style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
           >
+            {/* 2.7.0: the kinds by the lists' words. */}
             {kinds.map((k) => (
               <option key={k} value={k}>
-                {KIND_LABEL[k]}
+                {LIST_KIND_LABEL[k]}
               </option>
             ))}
           </select>
@@ -826,7 +837,9 @@ export function JobKeyField({
   return (
     <div style={{ gridColumn: "span 2", minWidth: 0 }}>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
-        SSH key
+        {/* 2.7.0: "SSH key files", as the composer calls this kind. "SSH key"
+            read as the key the run logs in with, which is another field. */}
+        SSH key files
       </div>
       {keys.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
@@ -913,6 +926,8 @@ export function ComposeKeyPicker({
   scope,
   runType,
   canManage,
+  part,
+  trailing,
 }: {
   keys: string[];
   onChange: (keys: string[]) => void;
@@ -920,11 +935,19 @@ export function ComposeKeyPicker({
   /** The chosen script's run type, for the delivery caveat (see KEY_NEEDS_AGENT). */
   runType?: string | null;
   canManage: boolean;
+  /** 2.7.0 — the composer draws everything a script receives as ONE list with
+   *  one Add control, so it takes this picker in halves: "rows" is the declared
+   *  keys and their caveat (nothing when there are none), "add" the control
+   *  that assigns one. Omitted, both and the empty-state sentence, as before. */
+  part?: "rows" | "add";
+  /** With part "rows": what each row says after its name (the kind, in words). */
+  trailing?: React.ReactNode;
 }) {
   const labels = useKnownKeys();
-  const sig = keys.join("|");
+  const sig = part === "add" ? "" : keys.join("|");
   const bindings = useMemo<ReferenceBinding[]>(
-    () => keys.map((name) => ({ kind: "key", name, reference: derived("key", name) })),
+    // The "add" half draws no rows, so it validates none.
+    () => (part === "add" ? [] : keys.map((name) => ({ kind: "key", name, reference: derived("key", name) }))),
     // keys is a fresh array each render; its joined signature is its identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sig],
@@ -932,10 +955,11 @@ export function ComposeKeyPicker({
   const effScope = scope === undefined ? null : (scope ?? "");
   const { byKey: verdicts } = useReferenceValidation(bindings, effScope);
   const unbound = labels.filter((l) => !keys.includes(l));
+  if (part === "rows" && keys.length === 0) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      {keys.length === 0 ? (
+      {part === "add" ? null : keys.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
           None declared — the connection to a host uses the host record&rsquo;s own key, not one declared here.
         </div>
@@ -947,16 +971,17 @@ export function ComposeKeyPicker({
               b={b}
               v={verdicts[bkey(b)]}
               onRemove={canManage ? () => onChange(keys.filter((k) => k !== b.name)) : undefined}
+              trailing={trailing}
             />
           ))}
         </ul>
       )}
       {/* LR-47 — same consequence as JobKeyField: only an agent materializes a
           declared key. */}
-      {keys.length > 0 && !isRunnerOnly(runType) && (
+      {part !== "add" && keys.length > 0 && !isRunnerOnly(runType) && (
         <div style={{ fontSize: c.fontXs, color: c.warning, maxWidth: "70ch" }}>{KEY_NEEDS_AGENT}</div>
       )}
-      {canManage && (
+      {canManage && part !== "rows" && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
           {labels.length === 0 ? (
             <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
@@ -989,6 +1014,9 @@ export function ComposeKeyPicker({
   );
 }
 
+// A stable empty list, so a hook keyed on its references is not re-run every render.
+const NO_REFS: ReferenceBinding[] = [];
+
 // ── ComposeReferencePicker — the Job Composer's secrets/variables section (JP-4a) ──
 // The controlled sibling of ReferenceBindingsEditor, standing in the same relation
 // to it as ComposeKeyPicker does to JobKeyField: same rows, same add controls, but
@@ -1007,16 +1035,29 @@ export function ComposeReferencePicker({
   scope,
   canManage,
   runType,
+  part,
+  initialKind,
+  trailing,
+  onUnresolved,
 }: {
   bindings: ReferenceBinding[];
   onChange: (bindings: ReferenceBinding[]) => void;
   scope?: string | null;
   canManage: boolean;
+  /** With part "rows": told how many rows will not resolve (2.7.0, a folded part's mark). */
+  onUnresolved?: (n: number) => void;
   /** The chosen script's run type, for "Deliver as" (2.5.7 RK-12). */
   runType?: string | null;
+  /** 2.7.0 — in halves, as ComposeKeyPicker: "rows" is the declared references
+   *  (nothing when there are none), "add" the form that declares one. */
+  part?: "rows" | "add";
+  /** With part "add": the kind the form opens on. */
+  initialKind?: "secret" | "var";
+  /** With part "rows": what a row says after its name (the kind, in words). */
+  trailing?: (b: ReferenceBinding) => React.ReactNode;
 }) {
   const KINDS_HERE: Kind[] = ["secret", "var"];
-  const [addKind, setAddKind] = useState<Kind>("secret");
+  const [addKind, setAddKind] = useState<Kind>(initialKind ?? "secret");
   const [addName, setAddName] = useState("");
   const [addAs, setAddAs] = useState("");
   const [addDelivery, setAddDelivery] = useState<"env" | "file">("env");
@@ -1033,7 +1074,12 @@ export function ComposeReferencePicker({
   }, [secQ.data, varQ.data]);
 
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(bindings, effScope);
+  // The "add" half draws no rows, so it validates none.
+  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope);
+  const unresolvedCount = part === "add" ? 0 : bindings.filter((b) => verdicts[bkey(b)] && !verdicts[bkey(b)].ok).length;
+  useEffect(() => {
+    onUnresolved?.(unresolvedCount);
+  }, [unresolvedCount, onUnresolved]);
 
   const add = (kind: Kind, name: string, as?: string) => {
     const n = name.trim();
@@ -1054,10 +1100,11 @@ export function ComposeReferencePicker({
   const remove = (b: ReferenceBinding) =>
     onChange(bindings.filter((x) => !(x.kind === b.kind && x.name === b.name && (x.as ?? "") === (b.as ?? ""))));
   const unknown = (b: ReferenceBinding): boolean => !(known[b.kind] ?? []).includes(b.name);
+  if (part === "rows" && bindings.length === 0) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      {bindings.length === 0 ? (
+      {part === "add" ? null : bindings.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
           None declared — this job's runs receive no stored secrets or variables.
         </div>
@@ -1074,11 +1121,12 @@ export function ComposeReferencePicker({
               // carries yet. A verdict, when the validator returns one, is richer
               // and renders alongside.
               unsavedUnknown={unknown(b)}
+              trailing={trailing?.(b)}
             />
           ))}
         </ul>
       )}
-      {canManage && (
+      {canManage && part !== "rows" && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 2 }}>
           <select
             value={addKind}
@@ -1139,7 +1187,7 @@ export function ComposeReferencePicker({
           </Btn>
         </div>
       )}
-      {fileOnShell && (
+      {fileOnShell && part !== "add" && (
         <div role="alert" style={{ fontSize: c.fontXs, color: c.danger, maxWidth: "70ch" }}>
           A secret here is delivered as a file, which a {runType} job cannot take. Remove it and add it again as a variable. {FILE_DELIVERY_LOCAL_ONLY}
         </div>
@@ -1148,126 +1196,6 @@ export function ComposeReferencePicker({
   );
 }
 
-// ── JobEffectiveReferences — job detail's read-only view (JP-4b) ─────────────
-// Job detail used to EDIT the job's secret/var bindings. Authoring moved to the
-// composer (ComposeReferencePicker above), on the principle that a job's content
-// is set when the job is created or edited — so what belongs here is the truth
-// the operator cannot get anywhere else: what this job's runs ACTUALLY receive.
-//
-// That is the union dispatch computes (collectRunBindings): the job's own
-// declared bindings PLUS the referenced script's. The script half was never
-// editable from this page and was never shown here either, so this display is
-// strictly more informative than the editor it replaces. Each row carries its
-// provenance, because where a reference came from is where you go to change it.
-//
-// Renders NOTHING (no empty section) when the union is empty — the old editor
-// left "No secrets or variables declared." plus an add-row on every job that
-// simply does not use references, which is most of them.
-//
-// SSH keys: the job's own keys are JobKeyField's (promoted beside Executor, EV-6)
-// and are deliberately NOT repeated here. A key declared on the SCRIPT is shown,
-// because nothing else on this page would tell you a run receives it.
-export function JobEffectiveReferences({
-  jobId,
-  scriptRef,
-  scope,
-  action,
-}: {
-  jobId?: number;
-  scriptRef?: string | null;
-  scope?: string | null;
-  /** Optional trailing control for the section header — job detail passes an
-   *  "Edit in Composer" link for callers who may compose (JP-Q8). */
-  action?: React.ReactNode;
-}) {
-  const jobQ = useGet<{ bindings?: ReferenceBinding[] }>(
-    () =>
-      jobId != null
-        ? api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId } } })
-        : Promise.resolve({ data: { bindings: [] } }),
-    [jobId],
-  );
-  const scriptQ = useGet<{ bindings?: ReferenceBinding[] }>(
-    () =>
-      scriptRef
-        ? api.GET("/script-reference-bindings/{name}", { params: { path: { name: scriptRef } } })
-        : Promise.resolve({ data: { bindings: [] } }),
-    [scriptRef ?? ""],
-  );
-
-  // Union, deduped exactly as dispatch dedupes (kind+name+alias). The job's own
-  // row wins a tie so the provenance shown is the one the operator can act on
-  // from the composer.
-  const effective = useMemo(() => {
-    const out: { b: ReferenceBinding; fromScript: boolean }[] = [];
-    const seen = new Set<string>();
-    for (const b of jobQ.data?.bindings ?? []) {
-      if (b.kind === "key") continue; // JobKeyField owns the job's own keys.
-      if (seen.has(bkey(b))) continue;
-      seen.add(bkey(b));
-      out.push({ b, fromScript: false });
-    }
-    for (const b of scriptQ.data?.bindings ?? []) {
-      if (seen.has(bkey(b))) continue;
-      seen.add(bkey(b));
-      out.push({ b, fromScript: true });
-    }
-    return out;
-  }, [jobQ.data, scriptQ.data]);
-
-  const refs = useMemo(() => effective.map((e) => e.b), [effective]);
-  const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(refs, effScope);
-
-  if (jobQ.loading || scriptQ.loading) return null;
-  if (effective.length === 0) return null;
-
-  return (
-    <Section
-      title={`Secrets & variables (${effective.length})`}
-      info={
-        <>
-          What this job's runs receive at dispatch — its own declared references plus any the script it uses
-          declares. Names only; values are resolved at dispatch and never shown. Each is checked against this
-          job's scope; the Run dialog re-checks against the scope a run actually targets and can add more for a
-          single run. To change the job's own references, edit the job; a reference marked{" "}
-          <em>from script</em> is declared on the Scripts page and applies to every job using that script. SSH
-          keys the job connects with are the same mechanism but live in their own field above.
-        </>
-      }
-      actions={action}
-    >
-      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-        {effective.map(({ b, fromScript }) => (
-          <ReferenceRow
-            key={bkey(b)}
-            b={b}
-            v={verdicts[bkey(b)]}
-            trailing={
-              fromScript ? (
-                <span
-                  title={`Declared on ${scriptRef} — every job using that script receives it.`}
-                  style={{
-                    padding: "1px 7px",
-                    borderRadius: c.radiusChip,
-                    fontSize: c.fontXs,
-                    background: c.panel2,
-                    border: `1px solid ${c.border}`,
-                    color: c.textSec,
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  from script
-                </span>
-              ) : undefined
-            }
-          />
-        ))}
-      </ul>
-    </Section>
-  );
-}
 
 // useRunReferencePreflight is the Run dialog's reference check (agencies plan
 // T1.7, closing G6). It is the ONLY surface that can answer the question
@@ -1366,6 +1294,9 @@ export function ReferencePreflightPanel({
   onAdd,
   onRemove,
   runType,
+  part,
+  kind,
+  trailing,
 }: {
   state: RunReferencePreflight;
   scope: string;
@@ -1374,9 +1305,19 @@ export function ReferencePreflightPanel({
   onRemove?: (b: ReferenceBinding) => void;
   /** The job's run type, for the key-delivery notice (LR-47). */
   runType?: string | null;
+  /** 2.7.0 — the Run dialog draws what a run receives as ONE list with one Add
+   *  control, so it takes this panel in halves: "rows" is the references (the
+   *  job's and the script's, then those added for this run), the resolve line,
+   *  the key notice and the unresolved list; "add" is the form that adds one
+   *  stored reference of `kind`, with no kind select. Omitted, the whole panel
+   *  as before. */
+  part?: "rows" | "add";
+  kind?: Kind;
+  /** With part "rows": what a row says after its name (its kind, in words). */
+  trailing?: (b: ReferenceBinding, added: boolean) => React.ReactNode;
 }) {
   const { refs, declared, byKey, verdicts, loading, error, unresolved } = state;
-  const editable = !!onAdd;
+  const editable = !!onAdd && part !== "rows";
   const addedList = added ?? [];
   const [canManage, setCanManage] = useState(false);
   useEffect(() => {
@@ -1397,7 +1338,7 @@ export function ReferencePreflightPanel({
     return m;
   }, [secQ.data, varQ.data, keyLabels]);
 
-  const [addKind, setAddKind] = useState<Kind>("var");
+  const [addKind, setAddKind] = useState<Kind>(kind ?? "var");
   const [addAs, setAddAs] = useState("");
   const present = useMemo(() => new Set(refs.map(bkey)), [refs]);
   // Filtering by the FULL identity: with an alias typed, a row already bound under
@@ -1413,6 +1354,7 @@ export function ReferencePreflightPanel({
   const keyCaveat = !isRunnerOnly(runType) && refs.some((b) => b.kind === "key");
 
   if (refs.length === 0 && !showAdd) return null;
+  if (part === "rows" && refs.length === 0) return null;
   const selectStyle: CSSProperties = {
     fontSize: c.fontSm,
     padding: "4px 6px",
@@ -1421,19 +1363,49 @@ export function ReferencePreflightPanel({
     color: c.text,
     border: `1px solid ${c.borderStrong}`,
   };
+  if (part === "rows") {
+    return (
+      <div>
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+          {declared.map((b) => (
+            <ReferenceRow key={`d${bkey(b)}`} b={b} v={byKey[bkey(b)]} trailing={trailing?.(b, false)} />
+          ))}
+          {addedList.map((b) => (
+            <ReferenceRow key={`a${bkey(b)}`} b={b} v={byKey[bkey(b)]} onRemove={onRemove ? () => onRemove(b) : undefined} trailing={trailing?.(b, true)} />
+          ))}
+        </ul>
+        <div style={{ fontSize: c.fontXs, marginTop: 4, color: unresolved > 0 ? c.warning : c.textSec }}>
+          {loading
+            ? "Checking references…"
+            : error
+              ? `Could not check references: ${error}`
+              : unresolved > 0
+                ? `${unresolved} reference${unresolved === 1 ? "" : "s"} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
+                : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
+        </div>
+        {keyCaveat && (
+          <div style={{ fontSize: c.fontXs, color: c.warning, marginTop: 4, maxWidth: "70ch" }}>{RUN_KEY_CAVEAT}</div>
+        )}
+        {/* No UnresolvedList here: these are ReferenceRows, which carry each
+            reason on their own line, and the list would say it a second time. */}
+      </div>
+    );
+  }
   return (
-    <div style={{ marginTop: 14 }}>
-      <label style={{ display: "block", fontSize: c.fontXs, color: c.textSec, marginBottom: 6 }}>
-        References ({refs.length})
-      </label>
-      {declared.length > 0 && (
+    <div style={{ marginTop: part === "add" ? 0 : 14 }}>
+      {part !== "add" && (
+        <label style={{ display: "block", fontSize: c.fontXs, color: c.textSec, marginBottom: 6 }}>
+          References ({refs.length})
+        </label>
+      )}
+      {part !== "add" && declared.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {declared.map((b) => (
             <BindingChip key={bkey(b)} b={b} v={byKey[bkey(b)]} />
           ))}
         </div>
       )}
-      {addedList.length > 0 && (
+      {part !== "add" && addedList.length > 0 && (
         <div style={{ marginTop: declared.length > 0 ? 8 : 0 }}>
           <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 2 }}>Added for this run</div>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1444,14 +1416,16 @@ export function ReferencePreflightPanel({
         </div>
       )}
       {showAdd && (
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: refs.length > 0 ? 8 : 0 }}>
-          <select value={addKind} onChange={(e) => setAddKind(e.target.value as Kind)} aria-label="Reference kind to add" style={selectStyle}>
-            {KINDS.map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABEL[k]}
-              </option>
-            ))}
-          </select>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: part === "add" ? 0 : refs.length > 0 ? 8 : 0 }}>
+          {part !== "add" && (
+            <select value={addKind} onChange={(e) => setAddKind(e.target.value as Kind)} aria-label="Reference kind to add" style={selectStyle}>
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          )}
           {/* Apply-on-change, the JobKeyField shape: adding one stored row to this
               run is a single decision, so a draft + Add button would be ceremony. */}
           <select
@@ -1498,7 +1472,7 @@ export function ReferencePreflightPanel({
           )}
         </div>
       )}
-      {refs.length > 0 && (
+      {part !== "add" && refs.length > 0 && (
         <div style={{ fontSize: c.fontXs, marginTop: 6, color: unresolved > 0 ? c.warning : c.textSec }}>
           {loading
             ? "Checking references…"
@@ -1509,15 +1483,12 @@ export function ReferencePreflightPanel({
                 : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
         </div>
       )}
-      {keyCaveat && (
+      {part !== "add" && keyCaveat && (
         <div style={{ fontSize: c.fontXs, color: c.warning, marginTop: 4, maxWidth: "70ch" }}>
-          This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and
-          may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the
-          local runner (this server) will not take it. To use the key from the server, bind
-          it as a Secret and write the file in the job body.
+          {RUN_KEY_CAVEAT}
         </div>
       )}
-      {!loading && !error && (
+      {part !== "add" && !loading && !error && (
         <div style={{ marginTop: 6 }}>
           <UnresolvedList verdicts={verdicts} />
         </div>
@@ -1526,36 +1497,39 @@ export function ReferencePreflightPanel({
   );
 }
 
+// LR-47 — what a run that binds an SSH key needs, said beside its references
+// (the full panel and its "rows" half say the same words).
+const RUN_KEY_CAVEAT =
+  "This run binds an SSH key, which only an agent can deliver as a file. It waits for an agent that serves this scope and may be handed the key (a restricted key goes only to its assigned runners), and is refused if there is none; the local runner (this server) will not take it. To use the key from the server, bind it as a Secret and write the file in the job body.";
+
 // RunReferences is the read-only run-detail display of the reference NAMES a run
-// injects (P1.8). Values are never shown. Renders nothing when a run injects none.
-export function RunReferences({ traceId }: { traceId: string }) {
+// was handed (P1.8), from the audit trail. Values are never shown. 2.7.0: a hook
+// and a list, so History can place it under "What the script received" and know
+// whether that heading has anything under it; rows carry the lists' kind tags.
+export function useRunReferences(traceId: string) {
   const q = useGet<{ references?: ReferenceBinding[] }>(
     () => api.GET("/runs/{traceId}/references", { params: { path: { traceId } } }),
     [traceId],
   );
-  // Distinguish an ERROR (403/500/network) from "injected nothing": both used to
+  return { refs: q.data?.references ?? [], error: q.error, loading: q.loading };
+}
+
+export function RunReferences({ refs, error }: { refs: ReferenceBinding[]; error?: string | null }) {
+  // Distinguish an ERROR (403/500/network) from "handed nothing": both used to
   // render null, so a failed fetch looked identical to a run with no references.
-  if (q.error) {
-    return (
-      <div style={{ fontSize: c.fontXs, color: c.danger }}>
-        Could not load this run's injected references: {q.error}
-      </div>
-    );
+  if (error) {
+    return <div style={{ fontSize: c.fontXs, color: c.danger }}>Could not load what this run was handed: {error}</div>;
   }
-  const refs = q.data?.references ?? [];
   if (refs.length === 0) return null;
   return (
     <div>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
-        Injected references ({refs.length})
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+      <ul aria-label="Stored references this run was handed" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
         {refs.map((b) => (
-          <BindingChip key={bkey(b)} b={b} />
+          <ReferenceRow key={bkey(b)} b={b} trailing={refKindTag(b.kind)} />
         ))}
-      </div>
-      <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-        Secrets and variables injected into this run at dispatch, from the audit trail. Values are never shown.
+      </ul>
+      <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
+        Stored secrets, variables and key files handed to this run at dispatch, from the audit trail. Values are never shown.
       </div>
     </div>
   );

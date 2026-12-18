@@ -1,5 +1,6 @@
 import { c } from "../theme";
 import type { components } from "../api/schema";
+import { CHIPS_MAX_H } from "./ui";
 
 type Variable = components["schemas"]["ScriptVariable"];
 
@@ -25,6 +26,7 @@ export function ScriptVariablesPanel({
   addLabel = "add",
   title = "Variables this script uses",
   emptyNote = "No environment variables referenced.",
+  capped = false,
 }: {
   variables?: Variable[] | null;
   runType?: string | null;
@@ -33,6 +35,8 @@ export function ScriptVariablesPanel({
   addLabel?: string;
   title?: string;
   emptyNote?: string;
+  /** Stop the chips at about five rows and scroll (an expanded panel, 2.7.0); the heading has the count. */
+  capped?: boolean;
 }) {
   const vars = variables ?? [];
   const notAnalyzed = !!runType && NOT_ANALYZED.has(runType);
@@ -61,7 +65,7 @@ export function ScriptVariablesPanel({
       ) : vars.length === 0 ? (
         <div style={note()}>{emptyNote}</div>
       ) : (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, ...(capped ? { maxHeight: CHIPS_MAX_H, overflowY: "auto" as const } : null) }}>
           {vars.map((v) => (
             <VariableChip
               key={v.name}

@@ -85,9 +85,9 @@ const renderDialog = (job: Job) => {
   // RD5 — "Where it runs" is now two sections. openOptions opens BOTH (the old
   // fold's whole content), which satisfies the RV gate (Targets) and reaches the
   // runner/identity statements (Method). openInputs reaches References.
-  const openTargets = () => fireEvent.click(q.getByRole("button", { name: /^▶ Targets|Targets/ }));
-  const openMethod = () => fireEvent.click(q.getByRole("button", { name: /Method/ }));
-  const openInputs = () => fireEvent.click(q.getByRole("button", { name: /^▶ Inputs|Inputs/ }));
+  const openTargets = () => fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+  const openMethod = () => fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
+  const openInputs = () => fireEvent.click(q.getByRole("button", { name: /What the script receives/ }));
   const openOptions = () => {
     openTargets();
     openMethod();
@@ -95,7 +95,8 @@ const renderDialog = (job: Job) => {
   const openAdvanced = () => fireEvent.click(q.getByRole("button", { name: /Advanced/ }));
   // RU-5 — the per-run env overrides are a subgroup of "Run inputs" (which is
   // itself open by default whenever the job declares prompts).
-  const openOverrides = () => fireEvent.click(q.getByRole("button", { name: /Add an override/ }));
+  // 2.7.0 — a value for this run is added through the section's one Add control.
+  const openOverrides = () => fireEvent.change(q.getByLabelText("Add something for this run"), { target: { value: "value" } });
   return { onRun, q, runBtn, openOptions, openTargets, openMethod, openInputs, openAdvanced, openOverrides };
 };
 
@@ -156,12 +157,13 @@ describe("RunDialog — run inputs", () => {
     expect(q.getByText("TARGET_ENV=dev")).toBeTruthy();
 
     openOverrides();
-    fireEvent.click(q.getByRole("button", { name: /Add variable/ }));
-    fireEvent.change(q.getByPlaceholderText("KEY"), { target: { value: "TARGET_ENV" } });
-    fireEvent.change(q.getByPlaceholderText("value"), { target: { value: "prod" } });
+    fireEvent.change(q.getByLabelText("Name of a value for this run"), { target: { value: "TARGET_ENV" } });
+    fireEvent.change(q.getByLabelText("Value of TARGET_ENV"), { target: { value: "prod" } });
 
     expect(q.getByText("TARGET_ENV=prod")).toBeTruthy();
     expect(q.getByText("override")).toBeTruthy();
+    // 2.7.0 — and the row itself says what it outranks.
+    expect(q.getByText("outranks the answer to this input")).toBeTruthy();
   });
 
   // Job-level env is the BASE layer of the server's effective env
@@ -200,7 +202,7 @@ describe("RunDialog — run inputs", () => {
   it("renders no answers panel, and no gate, when the job declares none", () => {
     const { q, runBtn } = renderDialog(makeJob([]));
 
-    expect(q.getByText("Inputs")).toBeTruthy();
+    expect(q.getByText("What the script receives")).toBeTruthy();
     expect(q.getByText("none declared")).toBeTruthy();
     expect(q.queryByText(/ready$/)).toBeNull();
     expect(runBtn().disabled).toBe(false);
@@ -388,7 +390,7 @@ describe("RunDialog — commit bar layout", () => {
   it("keeps the targeting fold in the scrolling body, expanded or not", () => {
     const { q, openOptions } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
-    const fold = q.getByRole("button", { name: /Targets/ });
+    const fold = q.getByRole("button", { name: /Where it runs/ });
     expect(scrollport(fold)).not.toBeNull();
 
     openOptions();
@@ -430,7 +432,7 @@ describe("RunDialog — commit bar layout", () => {
     // …while the commit zone stays outside the scrollport, bounded.
     expect(scrollport(runBtn())).toBeNull();
     // The answers panel is still in the scrolling body, not underneath a bar.
-    expect(scrollport(q.getByText("Inputs"))).not.toBeNull();
+    expect(scrollport(q.getByText("What the script receives"))).not.toBeNull();
     // The recap carries only the compact count, never the list.
     expect(q.getByText("12 answers missing")).toBeTruthy();
   });
@@ -483,7 +485,7 @@ describe("RunDialog — the recap line", () => {
 describe("RunDialog — section structure (RU)", () => {
   // Disclosure bars render as buttons whose text is "▶ <title><summary>", so match
   // the title anywhere and report it in DOM order.
-  const NAMES = ["Inputs", "Targets", "Method", "Timing", "Advanced"];
+  const NAMES = ["What the script receives", "Where it runs", "How it logs in", "When it runs", "Advanced"];
   const sectionTitles = (q: ReturnType<typeof within>): string[] =>
     q
       .getAllByRole("button")
@@ -495,27 +497,43 @@ describe("RunDialog — section structure (RU)", () => {
   it("orders the five sections inputs → targets → method → timing → advanced", () => {
     const { q } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
-    expect(sectionTitles(q)).toEqual(["Inputs", "Targets", "Method", "Timing", "Advanced"]);
+    expect(sectionTitles(q)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs", "Advanced"]);
   });
 
-  // RD5 — RU-7's Targeting/Connection subheadings became the Targets and Method
-  // sections: Targets owns the scope picker, Method says who takes the run.
-  it("splits Targets (scope) from Method (who runs it)", () => {
+  // 2.7.0 — the seam moved: Where it runs says where the run goes AND who
+  // takes it (Runs on), as the composer's part of that name does; How it logs
+  // in holds the identity alone.
+  it("splits where and by whom (Where it runs) from as whom (How it logs in)", () => {
     const { q, openTargets, openMethod } = renderDialog(makeJob([]));
     openTargets();
     expect(q.getByText("Target scope")).toBeTruthy();
-    expect(q.queryByText("Runs on")).toBeNull();
-    openMethod();
     expect(q.getByText("Runs on")).toBeTruthy();
+    expect(q.queryByText(/^Connect as/)).toBeNull();
+    openMethod();
+    expect(q.getByText("Connect as · Log in with key")).toBeTruthy();
     // LR-50 — the executor is not a field any more, here or anywhere.
     expect(q.queryByText("Executor")).toBeNull();
   });
 
-  // RU-5 — the override editor is inside Run inputs, not Advanced.
-  it("puts the override subgroup in Run inputs and not in Advanced", () => {
+  it("has no How it logs in section on a terraform run, and still says who takes it", () => {
+    const tf = { id: 3, name: "infra", type: "terraform", scope: "Prod", executor: "runner", prompts: [] } as unknown as Job;
+    const { q, openTargets } = renderDialog(tf);
+    expect(q.queryByRole("button", { name: /How it logs in/ })).toBeNull();
+    // The collapsed Where it runs line names the runner, which Method's used to.
+    expect(q.getByRole("button", { name: /Where it runs.*on an agent/ })).toBeTruthy();
+    openTargets();
+    expect(q.getByText("Runs on")).toBeTruthy();
+  });
+
+  // RU-5, 2.7.0 — a value for this run is added in What the script receives,
+  // through its one Add control; there is no nested override editor, and
+  // nothing of the kind in Advanced.
+  it("adds a value for this run in What the script receives and not in Advanced", () => {
     const { q, openAdvanced } = renderDialog(makeJob([{ name: "TARGET_ENV", required: true }]));
 
-    expect(q.getByRole("button", { name: /Add an override/ })).toBeTruthy();
+    const add = within(q.getByLabelText("Add something for this run"));
+    expect(add.getByRole("option", { name: "Value for this run" })).toBeTruthy();
+    expect(q.queryByRole("button", { name: /Add an override/ })).toBeNull();
     openAdvanced();
     expect(q.queryByText("Environment overrides")).toBeNull();
   });
@@ -525,7 +543,7 @@ describe("RunDialog — section structure (RU)", () => {
   it("records when-to-run in the audit once the section is opened", async () => {
     const { onRun, q, runBtn } = renderDialog(makeJob([]));
 
-    fireEvent.click(q.getByRole("button", { name: /Timing/ }));
+    fireEvent.click(q.getByRole("button", { name: /When it runs/ }));
     fireEvent.click(runBtn());
     fireEvent.click(runBtn());
     await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
@@ -563,8 +581,8 @@ describe("RunDialog — helper visibility (RU)", () => {
       />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     return q;
   };
 
@@ -688,17 +706,16 @@ describe("RunDialog — rail layout (RU)", () => {
     const r = rail();
 
     // All three always-on groups, on a run where nothing was touched.
-    expect(r.getByText("Inputs")).toBeTruthy();
-    // "Targets" is both the group title and its row label, so match by count.
-    expect(r.getAllByText("Targets").length).toBeGreaterThan(0);
-    expect(r.getByText("Method")).toBeTruthy();
-    expect(r.getByText("Timing")).toBeTruthy();
+    expect(r.getByText("What the script receives")).toBeTruthy();
+    expect(r.getByText("Where it runs")).toBeTruthy();
+    expect(r.getByText("How it logs in")).toBeTruthy();
+    expect(r.getByText("When it runs")).toBeTruthy();
     // Advanced is the one group that vanishes when unused.
     expect(r.queryByText("Advanced")).toBeNull();
     // ...and it says what it will actually use, not merely that nothing changed.
     // Scoped to the group: the recap sentence above the summary also says "now",
     // which is the point — they answer from one state and agree.
-    const whenGroup = within(r.getByText("Timing").parentElement as HTMLElement);
+    const whenGroup = within(r.getByText("When it runs").parentElement as HTMLElement);
     expect(whenGroup.getByText("now")).toBeTruthy();
     expect(r.getByText("Prod")).toBeTruthy();
   });
@@ -706,8 +723,8 @@ describe("RunDialog — rail layout (RU)", () => {
   it("keeps the Answers header for a job that declares no prompts", () => {
     // A silently missing group reads as "didn't load", not "nothing to say".
     const { rail } = renderRail(ansible());
-    expect(rail().getByText("No inputs")).toBeTruthy();
-    expect(rail().getByText("this job declares none")).toBeTruthy();
+    expect(rail().getByText("Asks for nothing")).toBeTruthy();
+    expect(rail().getByText("and receives nothing declared")).toBeTruthy();
   });
 
   it("shows an answer's VALUE in the rail as it is typed, before any press of Run", () => {
@@ -774,8 +791,10 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
       const buttons = q.getAllByRole("button");
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    // 2.7.0: a terraform run has no login of its own, and no such section.
+    const how = q.queryByRole("button", { name: /How it logs in/ });
+    if (how) fireEvent.click(how);
     // RU-6 — the raw --limit moved to Advanced (it was labelled "(advanced)" while
     // living in Where it runs); its mutual exclusion with the chips is state-level,
     // so the guard has to keep working ACROSS the two folds. Opening both is what
@@ -811,6 +830,110 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
 
     await vi.waitFor(() => expect(onRun).toHaveBeenCalled());
     expect(onRun.mock.calls[0][2]).toEqual(["web-2"]);
+  });
+
+  // 2.7.0 — the job's own target (jobs.target_host) is what the server falls
+  // back to when a run names no subset. The dialog read only its own pickers
+  // and said "the whole inventory" about a run limited to it.
+  describe("a job that names its own target", () => {
+    const pinned = (type: string, host = "web-1") =>
+      ({ id: 4, name: "site-playbook", type, scope: "Prod", host, executor: "runner", prompts: [] }) as unknown as Job;
+    const recap = (q: ReturnType<typeof within>) => q.getAllByText(/the job's own target/).map((n: HTMLElement) => n.textContent ?? "");
+
+    it("says the run targets it, with nothing ticked", () => {
+      const { q } = renderFor(pinned("ansible"));
+
+      expect(q.getByText(/Targets web-1 only: the target this job names, passed as --limit/)).toBeTruthy();
+      expect(q.queryByText(/Targets the whole Prod inventory/)).toBeNull();
+      expect(q.queryByText(/all 2 hosts/)).toBeNull();
+      expect(recap(q).some((t: string) => t.includes("web-1 in Prod (the job's own target)"))).toBe(true);
+      expect(q.getByText(/web-1 \(the job's target\)/)).toBeTruthy();
+    });
+
+    it("words a shell run as running on it", () => {
+      const { q } = renderFor(pinned("bash"));
+
+      expect(q.getByText(/Runs on web-1 only: the target this job names/)).toBeTruthy();
+      expect(q.queryByText(/Runs on all 2 hosts/)).toBeNull();
+    });
+
+    it("gives way to a subset picked for this run, and says what it replaced", () => {
+      const { q, runBtn } = renderFor(pinned("ansible"));
+
+      fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
+      expect(q.getByText(/or untick to run on web-1, the job's own target/)).toBeTruthy();
+      fireEvent.click(q.getByRole("checkbox", { name: "web-2" }));
+
+      expect(q.getByText(/Ansible: passes the 1 selected host as --limit/)).toBeTruthy();
+      expect(q.queryByText(/Targets web-1 only/)).toBeNull();
+      expect(q.getAllByText(/1 selected host in Prod/).length).toBeGreaterThan(0);
+      fireEvent.click(runBtn()); // the confirmation window lists what this run changes
+      expect(q.getAllByText(/replaces the job's own target, web-1, for this run/).length).toBeGreaterThan(0);
+    });
+
+    it("gives way to a raw --limit on an ansible run", () => {
+      const { q, openAdv } = renderFor(pinned("ansible"));
+
+      openAdv();
+      fireEvent.change(q.getByPlaceholderText(/webservers:&staged/), { target: { value: "web-2" } });
+
+      expect(q.queryByText(/Targets web-1 only/)).toBeNull();
+      expect(q.getAllByText(/--limit web-2 in Prod/).length).toBeGreaterThan(0);
+    });
+
+    it("says the run is refused when the scope lists no host of that name", () => {
+      const { q } = renderFor(pinned("ansible", "webservers"));
+
+      expect(q.getByText(/names webservers as its target, and Prod lists no host of that name: the run is refused/)).toBeTruthy();
+    });
+
+    // 2.7.0 — a job may name inventory groups in place of one host.
+    const grouped = (type: string, groups: string[]) =>
+      ({ id: 5, name: "site-playbook", type, scope: "Prod", targetGroups: groups, executor: "runner", prompts: [] }) as unknown as Job;
+
+    it("says an ansible run is limited to the job's groups", () => {
+      const { q } = renderFor(grouped("ansible", ["webservers"]));
+
+      expect(q.getByText(/Targets webservers only: the group this job names, passed as --limit/)).toBeTruthy();
+      expect(q.queryByText(/all 2 hosts/)).toBeNull();
+      expect(recap(q).some((t: string) => t.includes("webservers in Prod (the job's own target)"))).toBe(true);
+    });
+
+    it("says a shell run goes to the groups' hosts", () => {
+      const { q } = renderFor(grouped("bash", ["webservers"]));
+
+      expect(q.getByText(/Runs on the hosts of webservers only: the group this job names/)).toBeTruthy();
+    });
+
+    it("says the run is refused when the inventory has no such group", () => {
+      const { q } = renderFor(grouped("ansible", ["webservers", "retired"]));
+
+      expect(q.getByText(/targets the group retired, and Prod's inventory has no group of that name: the run is refused/)).toBeTruthy();
+    });
+
+    it("gives way to groups picked for this run", () => {
+      const { q, runBtn } = renderFor(grouped("ansible", ["webservers"]));
+
+      fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
+      fireEvent.click(q.getByRole("checkbox", { name: "web-2" }));
+      expect(q.queryByText(/Targets webservers only/)).toBeNull();
+      fireEvent.click(runBtn());
+      expect(q.getAllByText(/replaces the job's own target, webservers, for this run/).length).toBeGreaterThan(0);
+    });
+
+    it("leaves a terraform run's wording alone", () => {
+      const { q } = renderFor(pinned("terraform"));
+
+      expect(q.queryByText(/the job's own target/)).toBeNull();
+      expect(q.queryByText(/the job's target/)).toBeNull();
+    });
+
+    it("changes nothing for a job that names none", () => {
+      const { q } = renderFor(ansibleJob());
+
+      expect(q.queryByText(/the job's own target/)).toBeNull();
+      expect(q.getAllByText(/all 2 hosts in Prod/).length).toBeGreaterThan(0);
+    });
   });
 
   // RP-2 — the group helper hardcoded "Ansible:" for every runner run, so a
@@ -888,8 +1011,11 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
   it("offers the connect-as identity fields to an ansible run", () => {
     const { q } = renderFor(ansibleJob());
 
-    expect(q.getByText("Connect as")).toBeTruthy();
+    expect(q.getByText("Connect as · Log in with key")).toBeTruthy();
     expect(q.getByPlaceholderText("Inventory default user")).toBeTruthy();
+    // 2.7.0: the two controls are named as the composer's two fields are.
+    expect(q.getByRole("textbox", { name: "Connect as" })).toBeTruthy();
+    expect(q.getByRole("combobox", { name: "Log in with key" })).toBeTruthy();
 
     // RU-11 — the RP-10 precedence copy is "what the control does", so it is
     // engaged rather than always-on: hidden while the field sits at its default,
@@ -918,7 +1044,7 @@ describe("RunDialog — SSH↔Ansible parity (RP)", () => {
     const tf = { id: 3, name: "infra", type: "terraform", scope: "Prod", executor: "runner", prompts: [] } as unknown as Job;
     const { q } = renderFor(tf);
 
-    expect(q.queryByText("Connect as")).toBeNull();
+    expect(q.queryByText(/^Connect as/)).toBeNull();
   });
 
   // LR-50 — the Method section states the claim rule and offers no choice. A
@@ -963,8 +1089,8 @@ describe("RunDialog — advanced ansible options (Phase 3)", () => {
       const buttons = q.getAllByRole("button");
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     return { onRun, q, runBtn };
   };
 
@@ -1135,8 +1261,8 @@ describe("RunDialog — run confirmation (RC)", () => {
       <RunDialog job={makeJob([])} scopes={scopes} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
     fireEvent.click(q.getByRole("checkbox", { name: "web-1" }));
 
@@ -1209,8 +1335,8 @@ describe("RunDialog — run confirmation (RC)", () => {
       <RunDialog job={makeJob([])} scopes={scopes} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.click(q.getByRole("checkbox", { name: /Limit to specific hosts/ }));
     fireEvent.click(q.getByRole("checkbox", { name: "web-1" }));
     const buttons = () => q.getAllByRole("button");
@@ -1267,13 +1393,97 @@ describe("RunDialog — reference preflight (T1.7)", () => {
       resolvedScope: "",
     };
     const { q } = renderDialog(makeJob([]));
-    await waitFor(() => expect(q.getByRole("button", { name: /Targets/ })).toBeTruthy());
+    await waitFor(() => expect(q.getByRole("button", { name: /Where it runs/ })).toBeTruthy());
     expect(q.queryByText(/unresolved/)).toBeNull();
   });
 });
 
 // V2-11 — per-run stored-reference additions: dropdowns inside "Inputs",
 // gated on ManageEnvVars, riding onRun as the trailing references argument.
+// 2.7.0 — the kind is chosen in What the script receives' one Add control (it
+// waits for the permission to be known, since the stored kinds need it).
+async function pickRunKind(q: ReturnType<typeof within>, kind: "secret" | "var" | "key") {
+  const add = q.getByLabelText("Add something for this run");
+  await vi.waitFor(() => expect((within(add).getByRole("option", { name: /^Stored secret/ }) as HTMLOptionElement).disabled).toBe(false));
+  fireEvent.change(add, { target: { value: kind } });
+}
+
+describe("RunDialog — what the script receives, as one list (2.7.0)", () => {
+  it("the confirmation window names the changes as the list does", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    knownSecrets = ["DB_PASS"];
+    detailResponse = makeJob([{ name: "TICKET", required: true, default: "CHG-1" }]);
+    const { q, runBtn, openOptions, openOverrides } = renderDialog({ id: 1, name: "deploy-api", type: "bash", scope: "Prod" } as unknown as Job);
+    await vi.waitFor(() => expect(q.getByLabelText("TICKET")).toBeTruthy());
+    openOptions();
+    openOverrides();
+    fireEvent.change(q.getByLabelText("Name of a value for this run"), { target: { value: "REGION" } });
+    fireEvent.change(q.getByLabelText("Value of REGION"), { target: { value: "us-2" } });
+    await pickRunKind(q, "secret");
+    fireEvent.change(await q.findByLabelText(/Add a stored secret to this run/), { target: { value: "DB_PASS" } });
+    await q.findByText("CRONOMICON_SECRET_DB_PASS");
+    fireEvent.change(q.getByPlaceholderText("Per-host default user"), { target: { value: "deploy" } });
+    fireEvent.click(runBtn());
+
+    expect(q.getByText("Asked at run time")).toBeTruthy();
+    const changed = within(q.getByRole("list", { name: "Settings changed from the job's defaults" }));
+    expect(changed.getByText("Values for this run")).toBeTruthy();
+    expect(changed.getByText("REGION=us-2 (override)")).toBeTruthy();
+    expect(changed.getByText("Added for this run")).toBeTruthy();
+    expect(changed.getByText("secret DB_PASS")).toBeTruthy();
+    expect(changed.getByText("Logs in as")).toBeTruthy();
+    expect(changed.queryByText("Environment overrides")).toBeNull();
+  });
+
+  it("shows the job's fixed values, read-only, and says what a value for this run replaces", async () => {
+    detailResponse = makeJob([], { REGION: "eu-1", EMPTY: "" });
+    const { q, openInputs, openOverrides } = renderDialog({ id: 1, name: "deploy-api", type: "bash", scope: "Prod" } as unknown as Job);
+    openInputs();
+    const list = within(await q.findByRole("group", { name: "What this run receives" }));
+    await vi.waitFor(() => expect(list.getByText("REGION")).toBeTruthy());
+    expect(list.getByText("eu-1")).toBeTruthy();
+    expect(list.getAllByText("Fixed value")).toHaveLength(2);
+    expect(list.getByText("empty")).toBeTruthy();
+    // Not editable here: no input holds the job's value.
+    expect(q.queryByDisplayValue("eu-1")).toBeNull();
+
+    openOverrides();
+    fireEvent.change(q.getByLabelText("Name of a value for this run"), { target: { value: "REGION" } });
+    expect(list.getByText("replaced for this run by the value below")).toBeTruthy();
+    expect(list.getByText("outranks the job's fixed value")).toBeTruthy();
+  });
+
+  it("lists the declared references with their kind, apart from those added for this run", async () => {
+    caps = { manageEnvVars: true, configureApp: false };
+    knownVars = ["EXTRA"];
+    jobBindings = [
+      { kind: "secret", name: "DB_PASS", reference: "CRONOMICON_SECRET_DB_PASS" },
+      { kind: "key", name: "deploy", reference: "CRONOMICON_KEY_deploy" },
+    ];
+    const { q, openInputs } = renderDialog(makeJob([]));
+    openInputs();
+    const list = within(await q.findByRole("group", { name: "What this run receives" }));
+    await vi.waitFor(() => expect(list.getByText("CRONOMICON_SECRET_DB_PASS")).toBeTruthy());
+    expect(list.getByText("Stored secret")).toBeTruthy();
+    expect(list.getByText("SSH key file")).toBeTruthy();
+    expect(list.getAllByText("declared")).toHaveLength(2);
+    // A declared one cannot be removed for one run (a run can widen the set, never shrink it).
+    expect(q.queryByRole("button", { name: "Remove reference DB_PASS" })).toBeNull();
+
+    await pickRunKind(q, "var");
+    fireEvent.change(await q.findByLabelText(/Add a stored variable to this run/), { target: { value: "EXTRA" } });
+    await vi.waitFor(() => expect(list.getByText("CRONOMICON_VAR_EXTRA")).toBeTruthy());
+    expect(list.getByText("this run only")).toBeTruthy();
+    expect(q.getByRole("button", { name: "Remove reference EXTRA" })).toBeTruthy();
+  });
+
+  it("says so when a run receives nothing", () => {
+    const { q, openInputs } = renderDialog(makeJob([]));
+    openInputs();
+    expect(q.getByText(/Nothing declared: this run receives no stored secrets/)).toBeTruthy();
+  });
+});
+
 describe("RunDialog — per-run reference additions", () => {
   it("adds a stored variable from the dropdowns and passes it to onRun", async () => {
     caps = { manageEnvVars: true, configureApp: false };
@@ -1282,11 +1492,13 @@ describe("RunDialog — per-run reference additions", () => {
     openInputs();
     openOptions();
 
+    await pickRunKind(q, "var");
     const nameSelect = await q.findByLabelText(/Add a stored variable to this run/);
     fireEvent.change(nameSelect, { target: { value: "REGION" } });
-    // The addition renders as a removable row under "Added for this run".
+    // The addition renders as a removable row, marked as this run's only.
     await q.findByText("CRONOMICON_VAR_REGION");
-    expect(q.getByText("Added for this run")).toBeTruthy();
+    expect(q.getByText("this run only")).toBeTruthy();
+    expect(q.getByRole("button", { name: "Remove reference REGION" })).toBeTruthy();
     // ...and reaches the collapsed summary's wording via the added count.
     expect(q.getByRole("button", { name: /1 reference added/ })).toBeTruthy();
 
@@ -1303,6 +1515,7 @@ describe("RunDialog — per-run reference additions", () => {
     openInputs();
     openOptions();
 
+    await pickRunKind(q, "var");
     const nameSelect = await q.findByLabelText(/Add a stored variable to this run/);
     fireEvent.change(nameSelect, { target: { value: "REGION" } });
     await q.findByText("CRONOMICON_VAR_REGION");
@@ -1324,9 +1537,17 @@ describe("RunDialog — per-run reference additions", () => {
 
     // The read-only preflight still renders the declared binding...
     await q.findByText("CRONOMICON_VAR_BASE");
-    // ...but neither dropdown exists for a caller who may not grant references.
-    expect(q.queryByLabelText("Reference kind to add")).toBeNull();
+    // ...but neither dropdown exists for a caller who may not grant references:
+    // the stored kinds are offered disabled, with the reason (2.7.0).
     expect(q.queryByLabelText(/Add a stored/)).toBeNull();
+    const add = within(q.getByLabelText("Add something for this run"));
+    for (const kind of [/^Stored secret/, /^Stored variable/, /^SSH key file/]) {
+      const opt = add.getByRole("option", { name: kind }) as HTMLOptionElement;
+      expect(opt.disabled).toBe(true);
+      expect(opt.textContent).toMatch(/needs the Manage Env Vars permission/);
+    }
+    // A value for this run needs no such permission.
+    expect((add.getByRole("option", { name: "Value for this run" }) as HTMLOptionElement).disabled).toBe(false);
   });
 
   it("warns that an added key makes a shell run an agent's only", async () => {
@@ -1336,8 +1557,7 @@ describe("RunDialog — per-run reference additions", () => {
     openInputs();
     openOptions();
 
-    const kindSelect = await q.findByLabelText("Reference kind to add");
-    fireEvent.change(kindSelect, { target: { value: "key" } });
+    await pickRunKind(q, "key");
     const nameSelect = await q.findByLabelText(/Add a stored ssh key to this run/i);
     fireEvent.change(nameSelect, { target: { value: "deploy" } });
 
@@ -1513,8 +1733,8 @@ describe("RunDialog — a certificate scope", () => {
       const buttons = q.getAllByRole("button");
       return buttons[buttons.length - 1] as HTMLButtonElement;
     };
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     return { onRun, q, runBtn };
   };
   const job = (scope: string) =>
@@ -1557,8 +1777,8 @@ describe("RunDialog — a certificate scope", () => {
       <RunDialog job={job("Keys")} scopes={withKeyScope} busy={false} onCancel={vi.fn()} onRun={onRun} onDone={vi.fn()} />,
     );
     const q = within(container);
-    fireEvent.click(q.getByRole("button", { name: /Targets/ }));
-    fireEvent.click(q.getByRole("button", { name: /Method/ }));
+    fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
+    fireEvent.click(q.getByRole("button", { name: /How it logs in/ }));
     fireEvent.change(q.getByPlaceholderText("Inventory default user"), { target: { value: "root" } });
     const scopeSelect = q
       .getAllByRole("combobox")
@@ -1651,7 +1871,7 @@ describe("RunDialog — a freeze across scopes and instants (2.5.9, the review o
     return { q, onRun, runBtn: () => buttons()[buttons().length - 1] as HTMLButtonElement };
   };
   const pickScope = (q: ReturnType<typeof within>, value: string) => {
-    if (q.queryAllByRole("combobox").length === 0) fireEvent.click(q.getByRole("button", { name: /Targets/ }));
+    if (q.queryAllByRole("combobox").length === 0) fireEvent.click(q.getByRole("button", { name: /Where it runs/ }));
     const select = q.getAllByRole("combobox").find((s: HTMLElement) => [...(s as HTMLSelectElement).options].some((o) => o.value === "Dev")) as HTMLSelectElement;
     fireEvent.change(select, { target: { value } });
   };
@@ -1686,7 +1906,7 @@ describe("RunDialog — a freeze across scopes and instants (2.5.9, the review o
     fireEvent.click(within(note).getByRole("button", { name: "Run during the freeze…" }));
     fireEvent.change(screen.getByLabelText("Why it must start during the freeze"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Run during the freeze" }));
-    fireEvent.click(q.getByRole("button", { name: /Timing/ }));
+    fireEvent.click(q.getByRole("button", { name: /When it runs/ }));
     fireEvent.click(q.getByRole("radio", { name: "At a specific time" }));
     expect(q.queryByTestId("freeze-note")).toBeNull();
     fireEvent.click(q.getByRole("radio", { name: /Now/ }));

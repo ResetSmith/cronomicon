@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUMMARY_VALUE_CAP, buildRunSummary, truncate, type RunSummaryInput } from "./runSummary";
+import { FIXED_SHOWN, SUMMARY_VALUE_CAP, buildRunSummary, truncate, type RunSummaryInput } from "./runSummary";
 import type { InputState } from "./RunInputs";
 
 // RS-2 (the run-summary plan) — the summary model.
@@ -52,9 +52,11 @@ const group = (i: RunSummaryInput, key: string) => buildRunSummary(i).find((g) =
 const row = (i: RunSummaryInput, gk: string, rk: string) => group(i, gk)?.rows.find((r) => r.key === rk);
 
 describe("buildRunSummary — groups", () => {
-  it("always returns Inputs, Targets, Method and Timing, in that order", () => {
-    const keys = buildRunSummary(base()).map((g) => g.key);
-    expect(keys).toEqual(["inputs", "targets", "method", "timing"]);
+  it("always returns the four always-on groups, in that order, titled as the composer's parts", () => {
+    const groups = buildRunSummary(base());
+    // The keys are the pre-2.7.0 names on purpose (the audit keys follow the same rule).
+    expect(groups.map((g) => g.key)).toEqual(["inputs", "targets", "method", "timing"]);
+    expect(groups.map((g) => g.title)).toEqual(["What the script receives", "Where it runs", "How it logs in", "When it runs"]);
   });
 
   it("keeps the Answers header even when the job declares nothing", () => {
@@ -62,7 +64,8 @@ describe("buildRunSummary — groups", () => {
     // say" — and "what will this run use" deserves an answer either way.
     const g = group(base(), "inputs")!;
     expect(g.rows).toHaveLength(1);
-    expect(g.rows[0].value).toBe("this job declares none");
+    expect(g.rows[0].label).toBe("Asks for nothing");
+    expect(g.rows[0].value).toBe("and receives nothing declared");
     expect(g.rows[0].accent).toBeUndefined();
   });
 
@@ -115,9 +118,41 @@ describe("buildRunSummary — answers", () => {
     expect(g.rows.map((r) => r.key)).toEqual(["none"]);
   });
 
-  it("lists added references by name", () => {
-    const r = row(base({ addedRefs: [{ name: "DB_PASSWORD" }, { name: "API_KEY" }] }), "inputs", "refs")!;
-    expect(r.value).toBe("DB_PASSWORD, API_KEY");
+  it("lists each added reference by the name the script reads, accented, this run only", () => {
+    const g = group(base({ addedRefs: [{ kind: "secret", name: "DB_PASSWORD" }, { kind: "var", name: "API_KEY", as: "KEY" }] }), "inputs")!;
+    const added = g.rows.filter((r) => r.key.startsWith("added:"));
+    expect(added.map((r) => [r.label, r.value, r.note, r.accent])).toEqual([
+      ["DB_PASSWORD", "stored secret", "this run only", "warning"],
+      ["KEY", "stored variable", "this run only", "warning"],
+    ]);
+  });
+
+  // 2.7.0 — the rail lists what the dialog's list shows: the declared
+  // references and the job's fixed values, quietly.
+  it("lists the declared references and the job's fixed values, never accented", () => {
+    const g = group(
+      base({ declaredRefs: [{ kind: "key", name: "deploy" }], jobEnv: { REGION: "eu-1", EMPTY: "" } }),
+      "inputs",
+    )!;
+    const rows = g.rows.filter((r) => r.key.startsWith("ref:") || r.key.startsWith("fixed:"));
+    expect(rows.map((r) => [r.label, r.value, r.note])).toEqual([
+      ["deploy", "SSH key file", "declared"],
+      ["REGION", "eu-1", "job's fixed value"],
+      ["EMPTY", "—", "job's fixed value"],
+    ]);
+    expect(rows.every((r) => r.accent === undefined)).toBe(true);
+  });
+
+  it("shows a fixed value replaced for this run once, as the value for this run", () => {
+    const g = group(base({ jobEnv: { REGION: "eu-1" }, envRows: [{ key: "REGION", value: "us-2" }] }), "inputs")!;
+    expect(g.rows.filter((r) => r.label === "REGION").map((r) => [r.value, r.note])).toEqual([["us-2", "override"]]);
+  });
+
+  it("caps the fixed values and says how many more", () => {
+    const env = Object.fromEntries(Array.from({ length: FIXED_SHOWN + 3 }, (_, n) => [`V${n}`, "x"]));
+    const g = group(base({ jobEnv: env }), "inputs")!;
+    expect(g.rows.filter((r) => r.key.startsWith("fixed:V"))).toHaveLength(FIXED_SHOWN);
+    expect(g.rows.find((r) => r.key === "fixed:more")?.value).toBe("+3 more fixed values");
   });
 
   it("truncates a long value for display", () => {
@@ -134,13 +169,26 @@ describe("buildRunSummary — answers", () => {
 describe("buildRunSummary — where it runs", () => {
   it("states scope, targets and runner quietly on a stock run", () => {
     const g = group(base(), "targets")!;
-    expect(g.rows.map((r) => r.key)).toEqual(["scope", "targets"]);
+    // 2.7.0: who takes the run is stated with where it goes, as in the dialog.
+    expect(g.rows.map((r) => r.key)).toEqual(["scope", "targets", "runsOn"]);
     expect(g.rows.every((r) => r.accent === undefined)).toBe(true);
+    expect(g.rows[2].value).toBe("any runner");
+    expect(g.rows[2].note).toBeUndefined();
+    // How it logs in states the hosts' own login, quietly, when nothing names one.
     const m = group(base(), "method")!;
-    expect(m.rows.map((r) => r.key)).toEqual(["runsOn"]);
-    expect(m.rows[0].value).toBe("any runner");
-    expect(m.rows[0].note).toBeUndefined();
+    expect(m.rows.map((r) => r.key)).toEqual(["defaultLogin"]);
+    expect(m.rows[0].value).toBe("each host's own user and key");
+    expect(m.rows[0].label).toBe("Logs in as");
     expect(m.rows.every((r) => r.accent === undefined)).toBe(true);
+  });
+
+  // The review of 2.7.0: Ansible reads its inventory's login, and a
+  // certificate scope hands no key to the run, so none is named.
+  it("words the default login per type and on a certificate scope", () => {
+    expect(row(base({ ansible: true }), "method", "defaultLogin")!.value).toBe("the inventory's user and key");
+    expect(row(base({ certScope: true }), "method", "defaultLogin")!.value).toBe("a certificate made for the run");
+    const named = row(base({ certScope: true, jobSshUser: "deploy", jobSshCredential: "login_key" }), "method", "connectAs")!;
+    expect(named.value).toBe("user deploy");
   });
 
   it("accents an overridden scope and names the job's default", () => {
@@ -220,6 +268,8 @@ describe("buildRunSummary — where it runs", () => {
     // terraform: the server drops a stored identity outright, so stating it
     // would describe a field with no effect on the run.
     expect(row(base({ identityCapable: false, jobSshUser: "deploy", sshUser: "root" }), "method", "connectAs")).toBeUndefined();
+    // ...and with nothing to say, the group goes, as the dialog's section does.
+    expect(group(base({ identityCapable: false }), "method")).toBeUndefined();
   });
 });
 
@@ -274,7 +324,7 @@ describe("buildRunSummary — where a bound scope's run lands (SB)", () => {
   it("names the runners the scope is bound to, without accenting it", () => {
     // A fact about the scope, not a choice made in this dialog: nothing here can
     // change it, so it is stated and never flagged as a deviation.
-    const r = row(base({ runsOn: "runner-dmz-01, runner-dmz-02", scopeBound: true }), "method", "runsOn")!;
+    const r = row(base({ runsOn: "runner-dmz-01, runner-dmz-02", scopeBound: true }), "targets", "runsOn")!;
     expect(r.value).toBe("runner-dmz-01, runner-dmz-02");
     expect(r.accent).toBeUndefined();
     expect(r.note).toBe("bound to the scope");
@@ -283,7 +333,7 @@ describe("buildRunSummary — where a bound scope's run lands (SB)", () => {
   // LR-50 — the row is always there: with no executor to name, who takes the
   // run is the Method group's one standing fact, bound scope or not.
   it("states the rule, never accented, when the scope is not bound", () => {
-    const r = row(base({ runsOn: "an agent" }), "method", "runsOn")!;
+    const r = row(base({ runsOn: "an agent" }), "targets", "runsOn")!;
     expect(r.value).toBe("an agent");
     expect(r.accent).toBeUndefined();
     expect(r.note).toBeUndefined();

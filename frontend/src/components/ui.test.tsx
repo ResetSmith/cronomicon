@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
-import { statusLabel, jobStatusLabel, matchesStatus, matchesTags, Section, Field, FormField, Disclosure, SectionLabel, DetailCell } from "./ui";
+import { statusLabel, jobStatusLabel, matchesStatus, matchesTags, Section, Field, FormField, Disclosure, SectionLabel, DetailCell, CappedList, LIST_MAX_H } from "./ui";
 
 // The canonical display vocabulary (V1.1-4) and its job-state sibling. These map
 // raw wire/DB tokens onto the labels the whole app shows (VC.1). The one subtle
@@ -346,5 +346,19 @@ describe("DetailCell", () => {
     const box = screen.getByTestId("detail-cell");
     expect(box.style.width).toBe("0px");
     expect(box.style.minWidth).toBe("100%");
+  });
+});
+
+// 2.7.0 — every list in an expanded panel stops at the same height and
+// scrolls past it; a shorter list shows no scrollbar (overflow auto).
+describe("CappedList", () => {
+  afterEach(cleanup);
+  it("caps at LIST_MAX_H and scrolls, or at the height a caller names", () => {
+    const { container, rerender } = render(<CappedList>rows</CappedList>);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.style.maxHeight).toBe(`${LIST_MAX_H}px`);
+    expect(box.style.overflowY).toBe("auto");
+    rerender(<CappedList maxHeight="7.5em">rows</CappedList>);
+    expect((container.firstElementChild as HTMLElement).style.maxHeight).toBe("7.5em");
   });
 });

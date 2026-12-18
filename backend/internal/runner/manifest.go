@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
@@ -51,16 +52,16 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// Look up the run. 404 if absent.
 	var jobName, runType, status, executor string
 	var scope, targetHost, envJSON, runnerID, jobSource, overrideJSON sql.NullString
-	var checkoutSHA, checkoutEntry, requiresJSON, scriptRef, triggeredBy, sshUser, sshCred, jobUID, checkoutRepo, setupAction sql.NullString
+	var checkoutSHA, checkoutEntry, requiresJSON, scriptRef, triggeredBy, sshUser, sshCred, jobUID, checkoutRepo, setupAction, targetGroups sql.NullString
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT job_name, run_type, status, executor,
 		       scope, target_host, env_json, runner_id, job_source, override_json,
 		       checkout_sha, checkout_entry, requires_json, script_ref, triggered_by,
-		       ssh_user, ssh_credential, job_uid, checkout_repo, setup_action
+		       ssh_user, ssh_credential, job_uid, checkout_repo, setup_action, target_groups
 		FROM runs WHERE id = ?`, traceID).
 		Scan(&jobName, &runType, &status, &executor,
 			&scope, &targetHost, &envJSON, &runnerID, &jobSource, &overrideJSON,
-			&checkoutSHA, &checkoutEntry, &requiresJSON, &scriptRef, &triggeredBy, &sshUser, &sshCred, &jobUID, &checkoutRepo, &setupAction)
+			&checkoutSHA, &checkoutEntry, &requiresJSON, &scriptRef, &triggeredBy, &sshUser, &sshCred, &jobUID, &checkoutRepo, &setupAction, &targetGroups)
 	if err != nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "run not found")
 		return
@@ -180,7 +181,10 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 	// local-mode runners never call ResolveRun, and for them --limit is the ONLY
 	// targeting mechanism shipped. Both routes go through execspec.RunLimit so the
 	// two cannot disagree (TG-3).
-	limit := execspec.RunLimit(overrideJSON.String, targetHost.String)
+	// 2.7.0: the groups this run targets, the ones picked for it or its job's
+	// own (execspec.RunGroups, the one rule the target set below reads too).
+	runGroups := execspec.RunGroups(overrideJSON.String, targetHost.String, targetGroups.String)
+	limit := execspec.RunLimit(overrideJSON.String, targetHost.String, targetGroups.String)
 
 	// TG-4 — a pin that fails ValidName is silently DROPPED by AnsibleLimit, which
 	// would leave this run with no --limit at all: a pinned job running the entire
@@ -257,6 +261,26 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", cerr)
 		return
 	}
+	// 2.7.0: a shell run cannot be narrowed by an agent on its own inventory:
+	// it resolves the scope to every host it lists and reads no --limit, a
+	// target host or a host subset for a shell run (an Ansible run gets them
+	// as --limit, so it is not refused). A run that names a host, hosts or
+	// groups is refused, in the tone above: it never widens to the scope.
+	if inventoryMode != "cronomicon" && runType != "ansible" && runType != "terraform" {
+		var named string
+		if hosts := execspec.OverrideHosts(overrideJSON.String); len(hosts) > 0 {
+			named = "the hosts " + strings.Join(hosts, ", ")
+		} else if len(runGroups) > 0 {
+			named = "the inventory groups " + strings.Join(runGroups, ", ")
+		} else if targetHost.String != "" {
+			named = "the host " + targetHost.String
+		}
+		if named != "" {
+			httpx.Fail(w, http.StatusConflict, "target_local_inventory",
+				fmt.Sprintf("this run targets %s, which a runner using its own inventory cannot apply to a %s run: it would run on every host of the scope; run it on a runner that uses Cronomicon's inventory, or remove the target", named, runType))
+			return
+		}
+	}
 	// SC-13: the per-run key's type, the active CA's. An agency with no
 	// issuer leaves it empty: the certificate route then says why.
 	certKeyType := ""
@@ -267,12 +291,25 @@ func (s *Service) HandleGetManifest(w http.ResponseWriter, r *http.Request) {
 			s.log.Error("manifest: the CA's per-run key type", "trace_id", traceID, "error", kerr)
 		}
 	}
+	// 2.7.0, the same refusal for a group: a name AnsibleLimit cannot express is
+	// dropped from the --limit, and a run whose only group was dropped has no
+	// limit at all. The composer and sync refuse such a name; this holds a row
+	// written some other way.
+	if runType == "ansible" && execspec.OverrideAnsibleLimit(overrideJSON.String) == "" {
+		for _, g := range runGroups {
+			if !execspec.ValidName(g) {
+				httpx.Fail(w, http.StatusConflict, "invalid_target_group",
+					fmt.Sprintf("target group %q contains an ansible pattern character, so it cannot be expressed as a --limit; the run would target more than the group. Fix the job's target groups (use plain group names)", g))
+				return
+			}
+		}
+	}
 	if inventoryMode == "cronomicon" {
 		// F2 host subset + M3 group expansion (override_json.hosts/groups): enforced
 		// here for cronomicon-inventory runners since the server resolves their targets.
 		// Local-inventory runners resolve hosts agent-side and honor --limit instead.
 		resolved, _, err := execspec.ResolveRun(r.Context(), s.db, scopeOwner, scope.String, targetHost.String,
-			execspec.OverrideHosts(overrideJSON.String), execspec.OverrideGroups(overrideJSON.String))
+			execspec.OverrideHosts(overrideJSON.String), runGroups)
 		if err != nil {
 			s.log.Error("manifest resolve targets", "trace_id", traceID, "error", err)
 			httpx.Fail(w, http.StatusInternalServerError, "internal", "target resolution failed")

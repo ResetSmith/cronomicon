@@ -82,11 +82,22 @@ const provenanceNote = (from: InputState["from"]): string | undefined => {
   }
 };
 
+/** How many of the job's fixed values the rail lists before "+N more". */
+export const FIXED_SHOWN = 8;
+
+/** A reference's kind in the words the lists use. */
+const refKindWord = (kind?: string): string =>
+  kind === "secret" ? "stored secret" : kind === "key" ? "SSH key file" : kind === "var" ? "stored variable" : "stored reference";
+
 export type RunSummaryInput = {
   // Answers
   inputStates: InputState[];
   envRows: { key: string; value: string }[];
-  addedRefs: { name: string }[];
+  addedRefs: { kind?: string; name: string; as?: string }[];
+  /** 2.7.0: the job's fixed values (its env), shown quietly: nothing in the dialog changed them. */
+  jobEnv?: Record<string, string>;
+  /** 2.7.0: the job's and the script's declared references, shown quietly by name and kind. */
+  declaredRefs?: { kind: string; name: string; as?: string }[];
   // Where it runs
   scope: string;
   jobScope: string;
@@ -119,6 +130,10 @@ export type RunSummaryInput = {
    * server ignores a stored one outright — see the fold in `where` below.
    */
   identityCapable: boolean;
+  /** 2.7.0: the default login's words differ: Ansible reads its inventory's user and key. */
+  ansible?: boolean;
+  /** 2.7.0: a certificate scope hands no key to the run, so none is named. */
+  certScope?: boolean;
   /**
    * 2.5.7 RK-20 — the Ansible Vault password(s) the job names: what the run is
    * given to decrypt with (the runner's own file is ignored). Empty for none,
@@ -174,16 +189,34 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
       note: "override",
     });
   }
-  if (i.addedRefs.length > 0) {
+  // 2.7.0 — what the dialog's list shows, the rail shows: the declared
+  // references and the job's fixed values (quiet: nothing here changed them),
+  // then each reference added for this run (accented: the operator added it).
+  for (const b of i.declaredRefs ?? []) {
+    answers.push({ key: `ref:${b.kind}:${b.name}:${b.as ?? ""}`, label: b.as || b.name, value: refKindWord(b.kind), note: "declared" });
+  }
+  for (const b of i.addedRefs) {
     answers.push({
-      key: "refs",
-      label: "References added",
-      value: truncate(i.addedRefs.map((b) => b.name).join(", ")),
+      key: `added:${b.kind ?? ""}:${b.name}:${b.as ?? ""}`,
+      label: b.as || b.name,
+      value: refKindWord(b.kind),
       accent: "warning",
+      note: "this run only",
     });
   }
+  // A fixed value replaced for this run is shown once, as the value for this
+  // run above. Capped: a job with many fixed values must not lengthen the rail
+  // past its answers.
+  const runKeys = new Set(i.envRows.map((r) => r.key.trim()).filter(Boolean));
+  const fixed = Object.entries(i.jobEnv ?? {}).filter(([k]) => !runKeys.has(k));
+  for (const [k, v] of fixed.slice(0, FIXED_SHOWN)) {
+    answers.push({ key: `fixed:${k}`, label: k, value: v === "" ? "—" : truncate(v), note: "job's fixed value" });
+  }
+  if (fixed.length > FIXED_SHOWN) {
+    answers.push({ key: "fixed:more", label: "", value: `+${fixed.length - FIXED_SHOWN} more fixed values` });
+  }
   if (answers.length === 0) {
-    answers.push({ key: "none", label: "No inputs", value: "this job declares none" });
+    answers.push({ key: "none", label: "Asks for nothing", value: "and receives nothing declared" });
   }
 
   // ── Where it runs ──────────────────────────────────────────────────────────
@@ -227,7 +260,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
   // field with no effect is worse than omitting it.
   if (i.identityCapable) {
     const effUser = i.sshUser.trim() || i.jobSshUser.trim();
-    const effCred = i.sshCredential || i.jobSshCredential;
+    const effCred = i.certScope ? "" : i.sshCredential || i.jobSshCredential;
     if (effUser || effCred) {
       // Per field, again: setting only the user IS an override, even though the
       // key below it is still the job's.
@@ -245,6 +278,19 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
         // "the job connects as this" from "you typed this", which is the whole
         // reason the row is worth showing when nobody touched it.
         note: changed ? `job default: ${jobPhrase}` : "job default",
+      });
+    } else {
+      // 2.7.0: How it logs in is a group of its own now, and a stock run still
+      // logs in as something: the hosts' (or the inventory's) own user and key.
+      // Quiet, like Runs on, under the section's own words.
+      where.push({
+        key: "defaultLogin",
+        label: "Logs in as",
+        value: i.certScope
+          ? "a certificate made for the run"
+          : i.ansible
+            ? "the inventory's user and key"
+            : "each host's own user and key",
       });
     }
   }
@@ -306,17 +352,19 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
     advanced.push({ key: `extra:${k}`, label: k, value: truncate(v === "" ? "—" : v), accent: "warning" });
   }
 
-  // RD5 — the rail's groups mirror the dialog's five sections by name, so the
+  // RD5 — the rail's groups mirror the dialog's sections by name, so the
   // section an operator opens and the group that restates it share one word.
-  // "Where it runs" is split at the same seam as the dialog: Targets carries
-  // the scope + targets rows, Method the runner and identity rows.
-  const targets = where.filter((r) => r.key === "scope" || r.key === "targets");
-  const method = where.filter((r) => r.key !== "scope" && r.key !== "targets");
+  // 2.7.0: split at the dialog's seam, which moved: Where it runs carries the
+  // scope, the targets and who takes the run (Runs on); How it logs in the
+  // identity alone, and is absent with the dialog's section on a run type
+  // that has no login of its own (terraform).
+  const targets = where.filter((r) => r.key === "scope" || r.key === "targets" || r.key === "runsOn");
+  const method = where.filter((r) => r.key !== "scope" && r.key !== "targets" && r.key !== "runsOn");
   const groups: SummaryGroup[] = [
-    { key: "inputs", title: "Inputs", rows: answers },
-    { key: "targets", title: "Targets", rows: targets },
-    { key: "method", title: "Method", rows: method },
-    { key: "timing", title: "Timing", rows: when },
+    { key: "inputs", title: "What the script receives", rows: answers },
+    { key: "targets", title: "Where it runs", rows: targets },
+    ...(method.length > 0 ? [{ key: "method" as const, title: "How it logs in", rows: method }] : []),
+    { key: "timing", title: "When it runs", rows: when },
   ];
   if (advanced.length > 0) groups.push({ key: "advanced", title: "Advanced", rows: advanced });
   return groups;

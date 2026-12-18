@@ -28,7 +28,47 @@ import { ErrorMsg, Loading } from "./shared";
 // would re-download a chatty Ansible run's whole log to gain a few lines.
 const TAIL_MS = 2500;
 
-export function RunLog({ traceId, label = "Log Output (redacted)", active = false }: { traceId: string; label?: string; active?: boolean }) {
+// 2.7.0 — the box's height. 400px was sized for a half-width column; three of
+// the four places a log opens are full width now (a job's and a workflow's
+// Recent runs, History), so `wide` is taller. A runner's Recent jobs keeps
+// `column`. "Taller" takes the box to nearly the window's height, wherever it
+// is, and is remembered in this browser; a drag handle cannot grow a box past
+// its max-height, and a button works from the keyboard.
+const LOG_HEIGHT = { column: 400, wide: 600 } as const;
+const TALL_KEY = "am_log_tall";
+const TALL_HEIGHT = "calc(100vh - 160px)";
+function readTall(): boolean {
+  try {
+    return localStorage.getItem(TALL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeTall(v: boolean) {
+  try {
+    localStorage.setItem(TALL_KEY, v ? "1" : "0");
+  } catch {
+    /* private browsing — this visit only */
+  }
+}
+
+export function RunLog({
+  traceId,
+  label = "Log Output (redacted)",
+  active = false,
+  height = "column",
+}: {
+  traceId: string;
+  label?: string;
+  active?: boolean;
+  height?: keyof typeof LOG_HEIGHT;
+}) {
+  const [tall, setTall] = useState(readTall);
+  const toggleTall = () =>
+    setTall((v) => {
+      writeTall(!v);
+      return !v;
+    });
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,7 +186,33 @@ export function RunLog({ traceId, label = "Log Output (redacted)", active = fals
         // TraceId clipboard pair, which is the one clipboard icon in the app and
         // already sits in the same rows as this log.
         <div style={{ position: "relative" }}>
-          <CopyButton text={text} overlay ariaLabel="Copy log to clipboard" />
+          {/* 2.7.0: Taller and Copy side by side in one toolbar at the box's
+              top right, so neither covers the other whatever Copy says
+              ("Copied") or whether it shows at all (no clipboard access). */}
+          <div style={{ position: "absolute", top: 6, right: 6, zIndex: 1, display: "flex", alignItems: "center", gap: 6 }}>
+            {text && (
+            <button
+              type="button"
+              onClick={toggleTall}
+              aria-pressed={tall}
+              title={tall ? "Back to the usual height" : "Make the log nearly as tall as the window"}
+              style={{
+                padding: "5px 12px",
+                borderRadius: c.radiusChip,
+                border: `1px solid ${c.border}`,
+                background: c.panel,
+                color: c.text,
+                fontFamily: c.sans,
+                fontSize: c.fontXs,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {tall ? "Shorter" : "Taller"}
+            </button>
+            )}
+            <CopyButton text={text} ariaLabel="Copy log to clipboard" />
+          </div>
           <pre
             ref={setPre}
             style={{
@@ -160,7 +226,7 @@ export function RunLog({ traceId, label = "Log Output (redacted)", active = fals
               lineHeight: 1.6,
               color: c.textSec,
               overflowX: "auto",
-              maxHeight: 400,
+              maxHeight: tall ? TALL_HEIGHT : LOG_HEIGHT[height],
               whiteSpace: "pre-wrap",
             }}
           >
@@ -199,7 +265,7 @@ export function RunLog({ traceId, label = "Log Output (redacted)", active = fals
 // The "this is live" cue. Its pulse lives inside the reduced-motion guard in
 // global-css (the `pulse` keyframes), so a reader who asked for no motion gets
 // the dot without the animation.
-function TailingChip() {
+export function TailingChip() {
   return (
     <span
       title="Following this run's log as it is written"

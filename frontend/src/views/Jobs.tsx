@@ -14,20 +14,23 @@ import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
+import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
   DocLink,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
 import { RunAnalytics } from "../components/RunAnalytics";
-import { JobEffectiveReferences, JobKeyField, ReferencePreflightPanel, useRunReferencePreflight } from "../components/ReferenceBindings";
+import { useRunReferencePreflight } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { RunReceives } from "./jobs/RunReceives";
+import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
-import { buildRunSummary, type SummaryAccent, type SummaryRow } from "./jobs/runSummary";
+import { buildRunSummary, type SummaryAccent } from "./jobs/runSummary";
+import { SummaryGroups } from "./jobs/SummaryRail";
 import { fmtDuration, fmtInAppZone } from "../utils/datetime";
 import { RunCalendarNote } from "./scheduling/RunCalendarNote";
 import { FreezeNote } from "./freezes/FreezeNote";
@@ -363,7 +366,7 @@ export function Jobs() {
     if (!matchesTags(inlineTags.tagsFor(j), tagFilter, tagMatch)) return false;
     if (!search) return true;
     const q = search.toLowerCase();
-    return (j.name ?? "").toLowerCase().includes(q) || (j.scope ?? "").toLowerCase().includes(q) || (j.host ?? "").toLowerCase().includes(q) || (j.agencies ?? []).some((a) => a.toLowerCase().includes(q));
+    return (j.name ?? "").toLowerCase().includes(q) || (j.scope ?? "").toLowerCase().includes(q) || (j.host ?? "").toLowerCase().includes(q) || (j.targetGroups ?? []).some((g) => g.toLowerCase().includes(q)) || (j.agencies ?? []).some((a) => a.toLowerCase().includes(q));
   });
 
   // Column sort (TS-8, TS-24) — feeds BOTH render modes: the flat/search table
@@ -613,7 +616,26 @@ export function Jobs() {
         <DerivedAgencies agencies={j.agencies ?? []} scope={j.scope ?? ""} derivedFrom={`Derived from scope ${j.scope ?? ""}`} />
       ),
     },
-    { key: "host", label: "Host", sortKey: "host", width: JOB_COL_W.host, cell: ({ job: j }) => j.host ?? <EmptyCell /> },
+    // 2.7.0 — the column is the job's TARGET: its one host, or the inventory
+    // groups it names. The key and the sort stay "host" (a stored column
+    // order and the server's sort name it).
+    {
+      key: "host",
+      label: "Target",
+      sortKey: "host",
+      width: JOB_COL_W.host,
+      cell: ({ job: j }) =>
+        j.host ? (
+          j.host
+        ) : (j.targetGroups ?? []).length > 0 ? (
+          <span title={`Inventory group${(j.targetGroups ?? []).length === 1 ? "" : "s"} of ${j.scope ?? "the scope"}: every run is limited to ${(j.targetGroups ?? []).length === 1 ? "it" : "them"}`}>
+            <span style={{ color: c.textSec }}>{(j.targetGroups ?? []).length === 1 ? "group " : "groups "}</span>
+            {(j.targetGroups ?? []).join(", ")}
+          </span>
+        ) : (
+          <EmptyCell />
+        ),
+    },
     {
       key: "schedule",
       label: "Schedule",
@@ -1096,6 +1118,10 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
   const { edges: reactionEdges } = useReactionEdges();
+  // 2.7.0 — the count in What the script receives' heading, from the list
+  // itself once its references are read (null while it loads).
+  const [receivesCount, setReceivesCount] = useState<number | null>(null);
+  const [receivesProblems, setReceivesProblems] = useState<string | null>(null);
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so a job's full history stays reachable past the former 20-row
   // cap. The pager lives here (not in RecentRuns) because the fetch does.
@@ -1145,7 +1171,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // executor to name beside it any more (2.3.0, LR-50) — a run is taken by
     // whichever runner may serve its scope. Always present, because "any runner
     // that serves the scope" is a real and useful answer, not a missing value.
-    { label: "Run on", value: <RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />, present: true },
     { label: "Next run", value: j.status === "paused" ? "—" : fmtWhen(j.nextRunAt), present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
     // AR — a parked ad-hoc run someone scheduled from the Run dialog; distinct
     // from Next run (the standing-schedule projection). Cancel lives on
@@ -1167,12 +1192,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // CAL-12 — "does this job run on holidays?" answered in one place. Computed
     // from the entries the detail already carries rather than fetching the whole
     // schedules inventory to look one definition up.
-    { label: "Working calendars", value: calendarRollup(j.schedules ?? []), present: !!calendarRollup(j.schedules ?? []) },
     // 2.5.6 VP-1, VP-2 — the Ansible Vault password(s) the job names. Shown
     // when it names one, or when it uses Vault and names none (what the notice
     // vault_password_unnamed counts); absent otherwise, so a job that has no
     // use for one is not told it is "not recorded".
-    ...vaultPasswordEntry(j),
+    // 2.7.0 — the groups the job's runs are limited to. Present-only: a job
+    // with a host or none says so on its row.
     { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
     { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
   ];
@@ -1228,23 +1253,15 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       )}
 
       {/* EV-2 — two columns at wide viewports: configuration (left), activity
-          (right). The flex-basis wrap collapses to one column when narrow. */}
+          (right). The flex-basis wrap collapses to one column when narrow.
+          2.7.0: the right column is the trend, Analytics and the script; the
+          runs are below both, full width. */}
       <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start" }}>
         <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
           <div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              {overview.filter((f) => f.present).map((f, i) => (
-                <Fragment key={f.label}>
-                  <Field label={f.label} value={f.value} mono={f.mono} />
-                  {/* EV-6 — the SSH key follows Run on, the field it completes:
-                      one says which runners take the job, the other what key
-                      material the run gets (and that only an agent delivers it).
-                      It used to be one chip inside the mixed References list
-                      below, ranked equally with a dozen optional variables. */}
-                  {i === 0 && jobId != null && (
-                    <JobKeyField jobId={jobId} scope={j.scope ?? ""} runType={j.type} />
-                  )}
-                </Fragment>
+              {overview.filter((f) => f.present).map((f) => (
+                <Field key={f.label} label={f.label} value={f.value} mono={f.mono} />
               ))}
             </div>
             {noRunsYet && (
@@ -1255,7 +1272,90 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             )}
           </div>
 
-          {/* The pin is READ-ONLY here — "Run on" above states the resolved
+          {/* 2.7.0 — the composer's four parts, in its order and with its words,
+              read-only (.aidata/20261216-2.7.0-vocabulary-alignment.md, item 1).
+              The facts that need the detail (identity, fixed values, inputs)
+              wait for it: the list row carries none of them, and "none" while
+              it loads would be untrue. */}
+          <Section title="Where it runs" collapseId="jobs.where">
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
+              </div>
+              {(j.targetGroups ?? []).length > 0 && (
+                // The whole row: up to 32 names, wrapped across the column, past
+                // five lines scrolling.
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <Field
+                    label={`Target groups (${(j.targetGroups ?? []).length})`}
+                    value={
+                      <CappedList maxHeight="7.5em">
+                        {(j.targetGroups ?? []).map((g, i, all) => (
+                          // A name is never broken at its hyphen: the line breaks between names.
+                          <Fragment key={g}>
+                            <span style={{ whiteSpace: "nowrap" }}>
+                              {g}
+                              {i < all.length - 1 ? "," : ""}
+                            </span>{" "}
+                          </Fragment>
+                        ))}
+                      </CappedList>
+                    }
+                    mono
+                  />
+                </div>
+              )}
+            </div>
+          </Section>
+
+          {isIdentityCapable(j.type) && (
+            <Section title="How it logs in" collapseId="jobs.login">
+              {!data ? (
+                <InlineLoading what="how this job logs in" />
+              ) : (
+                <JobLogin job={j} />
+              )}
+            </Section>
+          )}
+
+          {jobId != null && (
+            <Section
+              title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
+              collapseId="jobs.receives"
+              // Kept mounted: the list counts itself for the title, and its
+              // checks are what a folded heading would otherwise lose.
+              keepMounted
+              mark={receivesProblems ?? undefined}
+              info={
+                <>
+                  What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
+                  secrets, variables and key files (names only; values are resolved at dispatch and never shown), its fixed
+                  values, and names from the runner&rsquo;s environment. Each reference is checked against this job&rsquo;s
+                  scope; the Run dialog checks again against the scope a run targets and can add more for one run. Change
+                  the job&rsquo;s own in the composer; one marked <em>from the script</em> is declared on the Scripts page.
+                </>
+              }
+              actions={
+                // JP-Q8 — the editor is the composer; the section says where it is.
+                canEdit ? (
+                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
+                    <Btn small>Edit in Composer</Btn>
+                  </Link>
+                ) : undefined
+              }
+            >
+              <JobReceives
+                job={j}
+                jobId={jobId}
+                loaded={!!data}
+                inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
+                onCount={setReceivesCount}
+                onProblems={setReceivesProblems}
+              />
+            </Section>
+          )}
+
+          {/* The pin is READ-ONLY here — "Runs on" above states the resolved
               answer and attributes it. Placement is authored in two places and
               two only: the Composer (the job's declared pin) and the Run dialog
               (this run, this once). An editor on the detail panel was a third
@@ -1263,32 +1363,19 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               is usually a one-run decision. */}
           <Section
             title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+            collapseId="jobs.tags"
             info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
           >
             <TagEditor tags={tags} onChange={onSaveTags} />
             {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
           </Section>
 
-          {/* JP-4b — read-only, and absent entirely when this job receives no
-              references. Authoring moved to the composer; what this shows is the
-              EFFECTIVE set (the job's own plus the script's), which is what
-              dispatch injects and what no other surface could tell you. */}
-          {jobId != null && (
-            <JobEffectiveReferences
-              jobId={jobId}
-              scriptRef={j.scriptRef}
-              scope={j.scope ?? ""}
-              // JP-Q8 — the editor moved, so the section says where it went. Same
-              // gate as the row's Edit button (compose + cronomicon source): a caller
-              // who cannot reach the composer is not sent to it.
-              action={
-                canEdit ? (
-                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
-                    <Btn small>Edit in Composer</Btn>
-                  </Link>
-                ) : undefined
-              }
-            />
+          {/* 2.7.0 — When it runs, as the composer's part: what starts the job,
+              and the calendars that hold it back. */}
+          {calendarRollup(j.schedules ?? []) && (
+            <Section title="When it runs" collapseId="jobs.when">
+              <Field label="Working calendars" value={calendarRollup(j.schedules ?? [])} />
+            </Section>
           )}
 
           {jobId != null && (j.watch?.length ?? 0) > 0 && (
@@ -1296,10 +1383,11 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           )}
 
           {j.schedules && j.schedules.length > 0 && (
-            <Section title={`Schedules (${j.schedules.length})`}>
+            <Section title={`Schedules (${j.schedules.length})`} collapseId="jobs.schedules">
               {/* B-1/VU-5 — these were bordered mini-cards inside an already-framed
                   detail panel. A hairline plus leading groups them just as well
-                  without the middle frame. */}
+                  without the middle frame. 2.7.0: past about ten rows it scrolls. */}
+              <CappedList>
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {j.schedules.map((s, i) => {
                   const envCount = s.env ? Object.keys(s.env).length : 0;
@@ -1317,7 +1405,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                       >
                         <span style={{ fontFamily: c.mono, fontWeight: 600, color: c.text }}>{s.name}</span>
                         <span style={{ fontFamily: c.mono, color: c.textSec }}>{s.cron}</span>
-                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} env</span>}
+                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{envCount === 1 ? "" : "s"} for its runs</span>}
                         <span style={{ color: c.textSec, marginLeft: "auto" }}>
                           next {j.status === "paused" ? "—" : fmtWhen(s.nextRunAt)}
                         </span>
@@ -1326,6 +1414,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                   );
                 })}
               </div>
+              </CappedList>
             </Section>
           )}
 
@@ -1334,9 +1423,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               "reacted on by" half is the one nothing else on this page could
               show, because a reaction lives on the OTHER definition. */}
           <ReactionPanels edges={reactionEdges} kind="job" source={j.source} name={name} />
-
-          <JobSource job={j} />
-          <JobPrompts job={j} />
         </div>
 
         {/* Activity column — what has this job been doing. */}
@@ -1344,22 +1430,30 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           <DurationTrend runs={trendRuns} />
           {/* SL-E — the windowed view. DurationTrend answers "what did the last
               twenty runs do"; this answers "is this getting worse". */}
-          <Section title="Analytics">
+          <Section title="Analytics" collapseId="jobs.analytics">
             <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
-          <Section title="Recent runs">
-            <RecentRuns
-              runs={runs}
-              loading={runsQ.loading}
-              error={runsQ.error}
-              emptyText="No runs recorded for this job yet."
-              pager={runsPager}
-              page={runsPager.page}
-              total={runsPg.totalItems}
-            />
-          </Section>
+          {/* 2.7.0 — the script or command sits here, where Recent runs was:
+              a link or a capped code block, short beside the configuration. */}
+          <JobSource job={j} />
         </div>
       </div>
+
+      {/* 2.7.0 — Recent runs below both columns, at the panel's full width:
+          every column fits, and there is room for the runner that took each
+          run. It keeps its ten-row cap and its pager. */}
+      <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
+        <RecentRuns
+          runs={runs}
+          loading={runsQ.loading}
+          error={runsQ.error}
+          emptyText="No runs recorded for this job yet."
+          pager={runsPager}
+          page={runsPager.page}
+          total={runsPg.totalItems}
+          showRunner
+        />
+      </Section>
     </div>
   );
 }
@@ -1409,10 +1503,41 @@ const codeBlock = (): React.CSSProperties => ({
 // The job's executable source. When the job references a first-class Script
 // (B-Git), the body lives on the Script — link there instead of re-rendering it.
 // Otherwise (legacy inline jobs) show the inline command/script/scriptPath.
+// How a job's runs log in (2.7.0), read-only, as the composer's part of that
+// name: Connect as, Log in with key, and for an Ansible job the become password
+// and the Ansible Vault password. One line when nothing is set.
+function JobLogin({ job }: { job: Job }) {
+  const user = (job.sshUser ?? "").trim();
+  const key = (job.sshCredential ?? "").trim();
+  const become = job.type === "ansible" ? (job.becomePasswordSecret ?? "").trim() : "";
+  const vault = vaultPasswordEntry(job);
+  if (!user && !key && !become && vault.length === 0) {
+    return (
+      <div style={{ fontSize: c.fontSm, color: c.textSec }}>
+        {job.type === "ansible" ? "The inventory's user and key, on every host." : "Each host's own user and key."} The Run dialog can
+        change either for one run.
+      </div>
+    );
+  }
+  const own = job.type === "ansible" ? "the inventory's" : "each host's own";
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
+      <Field label="Connect as" value={user || <span style={{ color: c.textMuted }}>{own} user</span>} mono={!!user} />
+      <Field label="Log in with key" value={key || <span style={{ color: c.textMuted }}>{own} key</span>} mono={!!key} />
+      {become && <Field label="Become password" value={become} mono />}
+      {vault.map((f) => (
+        <div key={f.label} style={{ gridColumn: "1 / -1" }}>
+          <Field label={f.label} value={f.value} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function JobSource({ job }: { job: Job }) {
   if (job.scriptRef) {
     return (
-      <Section title="Script">
+      <Section title="Script" collapseId="jobs.script">
         <Link
           to={`/scripts?focus=${encodeURIComponent(job.scriptRef)}`}
           style={{
@@ -1439,7 +1564,7 @@ function JobSource({ job }: { job: Job }) {
   const label = kind === "command" ? "Command" : kind === "script" ? "Script" : "Script file";
   const body = kind === "scriptPath" ? job.scriptPath! : kind === "command" ? job.command! : job.script!;
   return (
-    <Section title={label}>
+    <Section title={label} collapseId="jobs.script">
       <pre style={{ ...codeBlock(), maxHeight: 280 }}>{body}</pre>
     </Section>
   );
@@ -1458,8 +1583,9 @@ const PROMPT_ROWS_MAX_H = 165;
 // Read-only list of the job's declared run inputs (UDV1). These are the values the
 // ad-hoc Run dialog will ask an operator to supply; here we only DISPLAY what's
 // declared (name, label, required, default, allowed options). Filling values and
-// running happen in RunDialog. Titled "Run inputs" to match the Run dialog and the
-// Composer (JR-Q2 — one term across all three surfaces); hidden when none are declared.
+// running happen in RunDialog. 2.7.0: drawn as the "Asked at run time" block of the
+// panel's What the script receives (JR-Q2's one term, now the lists' term); nothing
+// when none are declared.
 function JobPrompts({ job }: { job: Job }) {
   const prompts = job.prompts ?? [];
   if (prompts.length === 0) return null;
@@ -1468,31 +1594,16 @@ function JobPrompts({ job }: { job: Job }) {
   // T3.7/G7 — the same compose-time check (T3.6), surfaced read-only for a job that is
   // ALREADY saved and scheduled. Nobody is present to answer when a schedule fires, so
   // a required input with no default that nothing supplies is unfillable on every
-  // scheduled run. Read-only: this panel never edits, it only tells the truth.
-  const jobEnvKeys = new Set(
-    Object.entries(job.env ?? {})
-      .filter(([, v]) => (v ?? "").trim() !== "")
-      .map(([k]) => k),
-  );
-  const scheduleEnvKeys = new Set((job.schedules ?? []).flatMap((s) => Object.keys(s.env ?? {})));
-  const scheduled = (job.schedules ?? []).length > 0 || !!job.schedule;
-  const unschedulable = !scheduled
-    ? []
-    : prompts
-        .filter(
-          (p) =>
-            p.required &&
-            !!p.name &&
-            (p.default ?? "").trim() === "" &&
-            !jobEnvKeys.has(p.name) &&
-            !scheduleEnvKeys.has(p.name),
-        )
-        .map((p) => p.name);
+  // scheduled run. Read-only: this panel never edits, it only tells the truth. One
+  // reader (2.7.0), shared with the folded section's mark.
+  const unschedulable = unschedulableInputs(job);
   return (
-    <Section
-      title={`Run inputs (${prompts.length}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""})`}
-      info="These inputs are supplied when you run the job. Use ▶ Run to fill them in or confirm their defaults."
-    >
+    // 2.7.0: the first block of What the script receives (JobReceives), under
+    // its "Asked at run time" label; the counts are this line.
+    <div>
+      <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>
+        {`${prompts.length} input${prompts.length === 1 ? "" : "s"}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""}`} · supplied when you run the job (▶ Run fills them in or confirms their defaults)
+      </div>
       {unschedulable.length > 0 && (
         <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 8 }}>
           ⚠ This job is scheduled, but <code>{unschedulable.join(", ")}</code>{" "}
@@ -1549,7 +1660,7 @@ function JobPrompts({ job }: { job: Job }) {
           </Fragment>
         ))}
       </div>
-    </Section>
+    </div>
   );
 }
 
@@ -1700,8 +1811,9 @@ export function RunDialog({
   }, [certScope, certLoginsKey, sshUser]);
   // RP-1 — the host subset is offered for every run type: the run carries it as
   // targetHosts, which becomes the connection list, the ansible --limit
-  // (RunLimit) or the manifest target set. The per-type truth ("an agent on its
-  // own inventory ignores it", "terraform ignores it") lives in the helper line
+  // (RunLimit) or the manifest target set. The per-type truth ("terraform
+  // ignores it"; since 2.7.0 a shell run naming one is refused by an agent on
+  // its own inventory, 409 target_local_inventory) lives in the helper line
   // rather than in a hidden control.
   const canPickHosts = scopeHosts.length > 0;
   // RB-26/RB-29 — a job with no declared scope carries no authority of its own, so
@@ -1755,6 +1867,17 @@ export function RunDialog({
   // UDV1 — declared run inputs. Pre-fill each with its default so an untouched default
   // is still submitted (UDV8). Answers fold into the per-run env overrides.
   const declaredPrompts = jobDetail.prompts ?? [];
+  // The values for this run that are SENT (the 2.7.0 review's item 9): a row
+  // with no name is not, and neither is a blank row named as an input the job
+  // asks for. The answer is used for it, as resolveInput already says; sent as
+  // "" it replaced the answer at run time. A blank row of any other name is
+  // sent: an empty value can be meant there (the job's fixed value, an
+  // undeclared name).
+  const inputNameSet = new Set(declaredPrompts.map((p) => p.name));
+  const sentEnvRows = envRows.filter((r) => {
+    const k = r.key.trim();
+    return k !== "" && !(inputNameSet.has(k) && r.value.trim() === "");
+  });
   const [promptVals, setPromptVals] = useState<Record<string, string>>({});
   // The declarations arrive asynchronously with the detail, so seed the defaults when
   // they land — keeping anything the operator has already typed.
@@ -1858,6 +1981,38 @@ export function RunDialog({
     ansVerbosity > 0 || ansBecome || ansBecomeUser.trim() !== "" || Object.keys(ansExtraVarMap).length > 0;
 
   const rawLimitActive = ansibleLimit.trim() !== "";
+  // The job's own target (jobs.target_host). The server falls back to it for
+  // every run that names no subset (execution_mount.go: a subset clears it, a
+  // raw --limit wins outright for Ansible; execspec.RunLimit), so a dialog that
+  // read only its own pickers said "the whole inventory" about a run that is
+  // limited to it. It is "the target", never "the host": nothing here knows
+  // whether the name is a host. Terraform takes no host targeting at all.
+  // 2.7.0: the job's target is one host or its inventory groups (never both).
+  const jobGroups = (job.host ?? "").trim() === "" ? (job.targetGroups ?? []) : [];
+  const jobTarget = (job.host ?? "").trim() || jobGroups.join(", ");
+  const hostSubsetPicked = canPickHosts && limitHosts && pickedHosts.length > 0;
+  const groupSubsetPicked = canPickGroups && limitGroups && pickedGroups.length > 0;
+  const jobTargetApplies =
+    jobTarget !== "" &&
+    job.type !== "terraform" &&
+    !hostSubsetPicked &&
+    !groupSubsetPicked &&
+    !(rawLimitActive && job.type === "ansible");
+  // A scope that lists hosts refuses a single target that is not one of them
+  // (execspec.HostInScope, 422 scope_membership): say so before the click.
+  // The same for a group the scope's inventory does not hold (422
+  // group_membership): a job's group that was removed, or another scope
+  // chosen for this run.
+  const jobGroupsOutside = jobGroups.filter((g) => !scopeGroups.some((sg) => sg.name === g));
+  const jobTargetOutside =
+    jobTargetApplies && (jobGroups.length > 0 ? canPickGroups && jobGroupsOutside.length > 0 : canPickHosts && !scopeHosts.includes(jobTarget));
+  const jobTargetOutsideWhy =
+    jobGroups.length > 0
+      ? `This job targets the group${jobGroupsOutside.length === 1 ? "" : "s"} ${jobGroupsOutside.join(", ")}, and ${effScope}'s inventory has no group of that name: the run is refused. Tick to choose hosts or groups for this run, or change the job's target groups.`
+      : `This job names ${jobTarget} as its target, and ${effScope} lists no host of that name: the run is refused. Tick to choose hosts for this run, or change the job's target.`;
+  const jobTargetNoun = jobGroups.length > 1 ? "the groups this job names" : jobGroups.length === 1 ? "the group this job names" : "the target this job names";
+  const replacesJobTarget =
+    jobTarget !== "" && job.type !== "terraform" ? ` — replaces the job's own target, ${jobTarget}, for this run` : "";
   const chipsActive = limitHosts || limitGroups;
   const limitConflict = rawLimitActive && chipsActive;
 
@@ -1874,10 +2029,7 @@ export function RunDialog({
       const v = (promptVals[p.name] ?? "").trim();
       if (v) env[p.name] = v;
     }
-    for (const r of envRows) {
-      const k = r.key.trim();
-      if (k) env[k] = r.value;
-    }
+    for (const r of sentEnvRows) env[r.key.trim()] = r.value;
     // RP-Q4 — chips and the raw pattern never travel together; the UI disables
     // one while the other is set, and this guard makes the exclusion true even
     // if state slipped past that (e.g. a toggle left on behind a disabled box).
@@ -1906,6 +2058,11 @@ export function RunDialog({
         // History can then tell a reviewed manual run from an API call. The
         // variables section defaults open, so its entry means "was on screen",
         // exactly like the others.
+        // 2.7.0: the KEYS are the sections' names before they were aligned with
+        // the composer (variables = What the script receives, targets = Where
+        // it runs, method = How it logs in, when-to-run = When it runs). Titles
+        // rename, keys don't (RU-8): the server accepts this set, and History
+        // reads runs from before and after alike.
         reviewedSections: [
           ...(requireReview ? ["variables"] : []),
           ...(targetsVisited ? ["targets"] : []),
@@ -1979,9 +2136,6 @@ export function RunDialog({
   // reading it is fine. A job with NO declared inputs keeps its one-click run
   // (RV-Q2) — the gate exists for runs that already demand operator attention.
   const [varsOpen, setVarsOpen] = useState(true);
-  // RU-5 — the per-run override subgroup inside "Run inputs". Collapsed by
-  // default; the fold above it stays the section, this is only a subgroup.
-  const [envOpen, setEnvOpen] = useState(false);
   // RD5 — "Where it runs" split in two: Targets (which machines) and Method
   // (how we reach them). Each has its own open + visited state; the RV review
   // gate keys on Targets, because "where is this going" is the glance it exists
@@ -2081,7 +2235,7 @@ export function RunDialog({
   const handedKeys = certScope ? [] : [...new Set([...boundKeys, ...(connectAsKey ? [connectAsKey] : [])])];
   const mayBeHanded = handedKeys.length > 0 ? ` that may be handed ${handedKeys.join(", ")}` : "";
   // 2.5.8 SC6f (the review of SC6, finding 5): the recap, the rail and the
-  // confirm state the certificate rule as the Method section does.
+  // confirm state the certificate rule as Runs on (in Where it runs) does.
   const runsOnWord = certScope
     ? scopeBound
       ? boundRunners.map((b) => b.name).join(", ") + " (one with a certificate grant for the scope)"
@@ -2095,29 +2249,36 @@ export function RunDialog({
     if (unresolvedRefs > 0) setVarsOpen(true);
   }, [unresolvedRefs]);
 
-  const namedOverrides = envRows.filter((r) => r.key.trim() !== "").length;
+  const namedOverrides = sentEnvRows.length;
+  // 2.7.0: who takes the run is said here, with where it goes (Runs on is in
+  // Where it runs now); How it logs in says the identity alone.
   const targetsSummary = [
     effScope || "no scope",
     canPickGroups && limitGroups && pickedGroups.length > 0
       ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"}`
       : canPickHosts && limitHosts && pickedHosts.length > 0
         ? `${pickedHosts.length} host${pickedHosts.length === 1 ? "" : "s"}`
-        : scopeHosts.length > 0
-          ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
-          : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const methodSummary = [
+        : jobTargetApplies
+          ? `${jobTarget} (the job's target)`
+          : scopeHosts.length > 0
+            ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
+            : "",
     // The collapsed line names who takes the run — the bound runners when the
-    // scope names them: the section's job is that the facts which decide where
-    // a run goes stay visible while it is folded.
+    // scope names them: the facts which decide where a run goes stay visible
+    // while the section is folded.
     `on ${runsOnWord}`,
-    sshUser.trim() ? `as ${sshUser.trim()}` : "",
-    sshCredential ? `key ${sshCredential}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  // The identity in force: this run's, else the job's, else the hosts' own.
+  const methodSummary = (() => {
+    const user = sshUser.trim() || jobDetail.sshUser || "";
+    // On a certificate scope no key is handed to the run (SC-23), so none is named.
+    const key = certScope ? "" : sshCredential || jobDetail.sshCredential || "";
+    const own = certScope ? "a certificate made for the run" : job.type === "ansible" ? "the inventory's user and key" : "each host's own user and key";
+    if (!user && !key) return own;
+    return [user ? `as ${user}` : "", key ? `key ${key}` : certScope ? "a certificate made for the run" : ""].filter(Boolean).join(" · ");
+  })();
 
   // RV — the Advanced section's collapsed line. Check mode leads and stays
   // uppercase: a dry run reads as an ordinary run everywhere else, and the
@@ -2183,17 +2344,18 @@ export function RunDialog({
     deviations.push({ label: "Scope", detail: `${scope} — job default: ${job.scope || "(none)"}` });
   }
   if (canPickHosts && limitHosts && pickedHosts.length > 0 && !rawLimitActive) {
-    deviations.push({ label: "Host subset", detail: `${pickedHosts.length} of ${scopeHosts.length}: ${pickedHosts.join(", ")}` });
+    deviations.push({ label: "Host subset", detail: `${pickedHosts.length} of ${scopeHosts.length}: ${pickedHosts.join(", ")}${replacesJobTarget}` });
   }
   if (canPickGroups && limitGroups && pickedGroups.length > 0 && !rawLimitActive) {
-    deviations.push({ label: "Group subset", detail: pickedGroups.join(", ") });
+    deviations.push({ label: "Group subset", detail: `${pickedGroups.join(", ")}${replacesJobTarget}` });
   }
   if (rawLimitActive && job.type === "ansible") {
-    deviations.push({ label: "Raw --limit", detail: ansibleLimit.trim() });
+    deviations.push({ label: "Raw --limit", detail: `${ansibleLimit.trim()}${replacesJobTarget}` });
   }
+  // 2.7.0: labelled as the dialog's sections and list now name these.
   if (sshUser.trim() || sshCredential) {
     deviations.push({
-      label: "Connect as",
+      label: "Logs in as",
       detail: [sshUser.trim() && `user ${sshUser.trim()}`, sshCredential && `key ${sshCredential}`].filter(Boolean).join(" · "),
     });
   }
@@ -2210,19 +2372,27 @@ export function RunDialog({
   }
   if (namedOverrides > 0) {
     deviations.push({
-      label: "Environment overrides",
-      detail: envRows.filter((r) => r.key.trim() !== "").map((r) => r.key.trim()).join(", "),
+      label: "Values for this run",
+      // Each is an override of whatever else would give the name a value.
+      detail: sentEnvRows
+        .map((r) => `${r.key.trim()}=${r.value}`)
+        .join(", ") + " (override)",
     });
   }
   if (addedRefs.length > 0) {
-    deviations.push({ label: "References added", detail: addedRefs.map((b) => b.name).join(", ") });
+    deviations.push({
+      label: "Added for this run",
+      detail: addedRefs
+        .map((b) => `${b.kind === "secret" ? "secret" : b.kind === "key" ? "key file" : "variable"} ${b.name}${b.as ? ` as ${b.as}` : ""}`)
+        .join(", "),
+    });
   }
   if (overrideReason !== null && runAt === null) {
     deviations.push({ label: "During a freeze", detail: `${freezesWords(freezes)} — ${overrideReason}` });
   }
   if (runAt) {
     deviations.push({
-      label: "Scheduled",
+      label: "When it runs",
       detail: `runs ${fmtInAppZone(runAt, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} (app zone) — default: now`,
     });
   }
@@ -2240,11 +2410,13 @@ export function RunDialog({
         ? `${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} in ${effScope}`
         : canPickGroups && limitGroups && pickedGroups.length > 0
           ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} in ${effScope}`
-          : scopeHosts.length > 0
-            ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}`
-            : effScope
-              ? `its targets in ${effScope}`
-              : "its targets";
+          : jobTargetApplies
+            ? `${jobTarget}${effScope ? ` in ${effScope}` : ""} (the job's own target)`
+            : scopeHosts.length > 0
+              ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}`
+              : effScope
+                ? `its targets in ${effScope}`
+                : "its targets";
 
   // RU-1 — the remaining recap fragments, and the two "is this a deviation?" tests
   // that decide whether a fragment is muted or accented. Both mirror the matching
@@ -2264,8 +2436,11 @@ export function RunDialog({
   // views/jobs/runSummary.ts; everything below is just the wiring.
   const runSummary = buildRunSummary({
     inputStates,
-    envRows,
+    // What is sent, so the rail never calls a row that is not sent an override.
+    envRows: sentEnvRows,
     addedRefs,
+    jobEnv: jobDetail.env ?? {},
+    declaredRefs: preflight.declared,
     scope: effScope,
     jobScope: job.scope ?? "",
     hostsPhrase,
@@ -2291,6 +2466,8 @@ export function RunDialog({
     jobSshUser: jobDetail.sshUser ?? "",
     jobSshCredential: jobDetail.sshCredential ?? "",
     identityCapable,
+    ansible: job.type === "ansible",
+    certScope,
     vaultPasswords: job.type === "ansible" ? (jobDetail.vaultPasswords ?? []) : [],
     scopeBound,
     whenPhrase,
@@ -2432,49 +2609,6 @@ export function RunDialog({
   // still writes the `confirmation` audit key, and still fences the
   // muscle-memory path. Its question is "what did you change" — the rail's is
   // "what will this use", and conflating them was what left the rail empty.
-  const summaryRow = (r: SummaryRow) => {
-    // The border is what makes "changed" pop against "stated" — one accent axis,
-    // as the recap sentence already uses. A quiet row renders flat: a rail where
-    // every row is a card is a rail where nothing stands out.
-    const accented = r.accent !== undefined;
-    const tone = r.accent === "info" ? c.info : c.warning;
-    return (
-      <div
-        key={r.key}
-        style={
-          accented
-            ? { padding: "6px 8px", background: c.panel2, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface }
-            : { padding: "2px 0" }
-        }
-      >
-        {(r.label !== "" || r.note) && (
-          <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: accented ? tone : c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>
-            {r.label}
-            {r.note && (
-              <span style={{ color: accented ? tone : c.textMuted, opacity: accented ? 0.85 : 1, fontWeight: 500 }}>
-                {r.label !== "" ? " · " : ""}
-                {r.note}
-              </span>
-            )}
-          </div>
-        )}
-        {/* title carries the untruncated value — buildRunSummary caps the
-            display at 64 chars for a 300px column, and the full string is the
-            thing an operator may actually need to read back. */}
-        <div title={r.value} style={{ fontSize: c.fontXs, color: accented ? c.text : c.textSec, fontFamily: c.mono, wordBreak: "break-word" }}>
-          {r.value}
-        </div>
-        {/* The itemization line — quieter than the value it expands on, so
-            "2 groups" stays the headline and the names read as its footnote. */}
-        {r.detail && (
-          <div title={r.detail} style={{ fontSize: c.fontXs, color: c.textMuted, fontFamily: c.mono, wordBreak: "break-word" }}>
-            {r.detail}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const railPanel = (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, letterSpacing: 0.7, marginBottom: 8, textTransform: "uppercase" }}>
@@ -2484,15 +2618,8 @@ export function RunDialog({
           answer, and the summary below is its itemization. Both read the same
           state, so they cannot disagree. */}
       {recapLine}
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 6, marginBottom: 10 }}>
-        {runSummary.map((g) => (
-          <div key={g.key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, opacity: 0.75 }}>
-              {g.title}
-            </div>
-            {g.rows.map(summaryRow)}
-          </div>
-        ))}
+      <div style={{ marginTop: 6, marginBottom: 10 }}>
+        <SummaryGroups groups={runSummary} />
       </div>
       {/* The commit controls sit at the BOTTOM of the rail, aligned with where
           the stacked footer puts them — the summary grows downward from the
@@ -2601,7 +2728,7 @@ export function RunDialog({
             they are changes, and listing them twice teaches skipping. */}
         {confirmInputRows.length > 0 && (
           <>
-            {confirmEyebrow("Inputs")}
+            {confirmEyebrow("Asked at run time")}
             <div
               role="list"
               aria-label="Inputs this run will use"
@@ -2669,66 +2796,44 @@ export function RunDialog({
           overrides editor lived in Advanced and must not disappear with the
           panel. The audit key stays `variables` (RU-8: titles rename, keys don't). */}
       <Disclosure
-        title="Inputs"
+        title="What the script receives"
         summary={varsSummary}
         open={varsOpen}
         onToggle={() => setVarsOpen((o) => !o)}
         tone="primary"
       >
-        {declaredPrompts.length > 0 && (
-          <RunInputsPanel
-            states={inputStates}
-            promptVals={promptVals}
-            setPrompt={setPrompt}
-            confirmDefault={confirmDefault}
-            embedded
-            blocking={blocking}
-          />
-        )}
-
-        {/* RU-5 — the F1 per-run env overrides, moved out of Advanced. They are an
-            input to the run in exactly the way the declared prompts are, and
-            `resolveInput`'s precedence (an override OUTRANKS a prompt answer of
-            the same name) was invisible while the two sat in different sections.
-            Adjacency is the fix: the chain now reads top-to-bottom on screen.
-            Collapsed by default — this is still the rarer of the two.
-            `envRows` state stays hoisted in RunDialog: Disclosure unmounts its
-            children, and a typed override must survive closing the subgroup. */}
-        <div style={{ marginTop: declaredPrompts.length > 0 ? 12 : 0 }}>
-          {/* RU-12 — quiet, and doubly earned here: this bar is NESTED, and until
-              the tones existed it rendered identically to the top-level sections
-              below it — "Add an override" and "When to run" were visually the same
-              rank of thing. */}
-          <Disclosure
-            title="Add an override"
-            summary={namedOverrides > 0 ? `${namedOverrides} set` : "none"}
-            open={envOpen}
-            onToggle={() => setEnvOpen((o) => !o)}
-            tone="quiet"
-          >
-            <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 8 }}>
-              Applied to this run only, on top of any schedule env. An override wins over a declared input of the same
-              name.
-            </div>
-            <EnvRowsEditor rows={envRows} onChange={setEnvRows} addLabel="+ Add variable" />
-          </Disclosure>
-        </div>
-
-<div style={{ marginTop: 12 }}>
-        {/* T1.7/G6 — reference preflight against the EFFECTIVE scope. This is the only
-            surface that can do it: a job whose own scope is "All" can be run against a
-            specific scope with the picker above, and references resolve against the
-            RUN's scope, so job detail cannot predict the answer and this can. It sits
-            directly under the scope picker because that control is what changes it. */}
-        <ReferencePreflightPanel
-          state={preflight}
+        {/* 2.7.0 — everything this run hands the script, as ONE list with one
+            Add, as the composer's part of this name (jobs/RunReceives.tsx).
+            The answers panel, the values for this run (`envRows`, the F1
+            overrides) and the references added for this run (`addedRefs`,
+            validated against the EFFECTIVE scope, T1.7) are what they were;
+            only the drawing changed. The state stays hoisted here: Disclosure
+            unmounts its children. */}
+        <RunReceives
+          inputs={
+            declaredPrompts.length > 0 ? (
+              <RunInputsPanel
+                states={inputStates}
+                promptVals={promptVals}
+                setPrompt={setPrompt}
+                confirmDefault={confirmDefault}
+                embedded
+                blocking={blocking}
+              />
+            ) : null
+          }
+          inputNames={declaredPrompts.map((p) => p.name ?? "").filter(Boolean)}
+          preflight={preflight}
           scope={effScope}
-          added={addedRefs}
-          onAdd={(b) => setAddedRefs((prev) => (prev.some((x) => x.kind === b.kind && x.name === b.name) ? prev : [...prev, b]))}
-          onRemove={(b) => setAddedRefs((prev) => prev.filter((x) => !(x.kind === b.kind && x.name === b.name)))}
+          addedRefs={addedRefs}
+          onAddRef={(b) => setAddedRefs((prev) => (prev.some((x) => x.kind === b.kind && x.name === b.name) ? prev : [...prev, b]))}
+          onRemoveRef={(b) => setAddedRefs((prev) => prev.filter((x) => !(x.kind === b.kind && x.name === b.name)))}
           runType={job.type}
+          jobEnv={jobDetail.env ?? {}}
+          scheduleSetsValues={(jobDetail.schedules ?? []).some((s) => Object.keys(s.env ?? {}).length > 0)}
+          envRows={envRows}
+          onEnvRows={setEnvRows}
         />
-        </div>
 
         {/* T7.1/RU-5 — one plaintext caveat for the whole section. It used to be
             stated twice, once here and once in the overrides helper in Advanced;
@@ -2769,14 +2874,13 @@ export function RunDialog({
           the classification wrong. */}
       <div style={{ marginTop: 14 }}>
         <Disclosure
-          title="Targets"
+          title="Where it runs"
           summary={targetsSummary}
           open={targetsOpen}
           onToggle={() => setTargetsOpen((o) => !o)}
         >
-      {/* RU-7 — TARGETING is which machines; how they are reached (who takes the
-          run, and as whom it connects) is the Method section below, so targeting
-          reads whole. */}
+      {/* RU-7, 2.7.0 — where the run goes: which machines, and which runner takes
+          it (Runs on, at the end). As whom it logs in is the next section. */}
       <div style={{ fontSize: c.fontXs, marginTop: 2, marginBottom: 10 }}>
         <DocLink href={DOC_LINKS.runTargeting}>How targeting decides a run&rsquo;s reach</DocLink>
       </div>
@@ -2815,17 +2919,29 @@ export function RunDialog({
         <FormField
           label="Hosts"
           helperMode="engaged"
-          active={limitHosts}
-          helperTone={subsetInvalid ? "danger" : undefined}
+          // The job's own target narrows the run with nothing ticked: a fact
+          // about this run, so it shows without the field being engaged.
+          active={limitHosts || jobTargetApplies}
+          helperTone={subsetInvalid || (!limitHosts && jobTargetOutside) ? "danger" : undefined}
           helper={
             !limitHosts
               ? job.type === "terraform"
                 ? "Terraform decides its own targets from its configuration; the scope chooses which runner takes the run."
+                : jobTargetOutside
+                  ? jobTargetOutsideWhy
+                  : jobTargetApplies
+                    ? job.type === "ansible"
+                      ? `Targets ${jobTarget} only: ${jobTargetNoun}, passed as --limit. Tick to choose other hosts for this run instead.`
+                      : jobGroups.length > 0
+                        ? `Runs on the hosts of ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
+                        : `Runs on ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
                 : job.type === "ansible"
                   ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}); the playbook's hosts pattern applies.`
                   : `Runs on all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}.`
               : subsetInvalid
-                ? "Select at least one host, or untick to run on the whole scope."
+                ? jobTarget !== "" && job.type !== "terraform"
+                  ? `Select at least one host, or untick to run on ${jobTarget}, the job's own target.`
+                  : "Select at least one host, or untick to run on the whole scope."
                 : job.type === "ansible"
                   ? `Ansible: passes the ${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} as --limit.`
                   : job.type === "terraform"
@@ -2866,9 +2982,13 @@ export function RunDialog({
           helperTone={groupSubsetInvalid ? "danger" : undefined}
           helper={
             !limitGroups
-              ? "Target whole inventory groups instead of individual hosts."
+              ? jobTargetApplies
+                ? `Target whole inventory groups instead of ${jobTarget}, the job's own target.`
+                : "Target whole inventory groups instead of individual hosts."
               : groupSubsetInvalid
-                ? "Select at least one group, or untick to run on the whole scope."
+                ? jobTarget !== "" && job.type !== "terraform"
+                  ? `Select at least one group, or untick to run on ${jobTarget}, the job's own target.`
+                  : "Select at least one group, or untick to run on the whole scope."
                 : job.type === "ansible"
                   ? `Ansible: passes ${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} as --limit.`
                   : job.type === "terraform"
@@ -2902,19 +3022,6 @@ export function RunDialog({
         </FormField>
       )}
 
-        </Disclosure>
-      </div>
-
-      {/* RD5 — Method: HOW the run reaches its targets. Who takes it, then
-          Connect as — "which runner", "as whom", in that order. Formerly the
-          Connection half of "Where it runs". */}
-      <div style={{ marginTop: 14 }}>
-        <Disclosure
-          title="Method"
-          summary={methodSummary}
-          open={methodOpen}
-          onToggle={() => setMethodOpen((o) => !o)}
-        >
       {/* LR-50 — not a control: nobody chooses who runs a job, here or on the
           job. It states the claim rule for THIS run's scope and type, always on,
           because it is a fact the operator cannot otherwise see from the dialog
@@ -2985,6 +3092,22 @@ export function RunDialog({
         </div>
       </FormField>
 
+        </Disclosure>
+      </div>
+
+      {/* RD5, 2.7.0 — How it logs in: the user and key the run reaches its
+          hosts with, as the composer's part of that name. Which runner takes
+          the run is a fact of Where it runs (the composer's Runs on is there
+          too). A run type with no login of its own (terraform) has no such
+          section, as the composer has none. */}
+      {identityCapable && (
+      <div style={{ marginTop: 14 }}>
+        <Disclosure
+          title="How it logs in"
+          summary={methodSummary}
+          open={methodOpen}
+          onToggle={() => setMethodOpen((o) => !o)}
+        >
       {/* CA — per-run "connect as" identity. Offered for the shell types and for
           ansible (RP-10: delivered as connection extra-vars, which beat the
           inventory); hidden for terraform, where the server 422s these fields. */}
@@ -3028,7 +3151,9 @@ export function RunDialog({
       )}
       {identityCapable && !certScope && (
         <FormField
-          label="Connect as"
+          // 2.7.0: the two controls are the composer's two fields, Connect as
+          // and Log in with key, and are named as they are there.
+          label="Connect as · Log in with key"
           helperMode="engaged"
           active={!!(sshUser.trim() || sshCredential || jobDetail.sshUser || jobDetail.sshCredential)}
           helper={
@@ -3078,16 +3203,18 @@ export function RunDialog({
         >
           <div style={{ display: "flex", gap: 8 }}>
             <input
+              aria-label="Connect as"
               value={sshUser}
               onChange={(e) => setSshUser(e.target.value)}
               placeholder={jobDetail.sshUser ? `${jobDetail.sshUser} (from job)` : job.type === "ansible" ? "Inventory default user" : "Per-host default user"}
               style={{ ...inputStyle(), flex: 1, fontFamily: c.mono }}
             />
             <select
+              aria-label="Log in with key"
               value={sshCredential}
               onChange={(e) => setSshCredential(e.target.value)}
               disabled={!canPickKey}
-              title={canPickKey ? undefined : "Selecting an SSH key for a run requires the Manage Env Vars permission."}
+              title={canPickKey ? undefined : "Choosing the key a run logs in with requires the Manage Env Vars permission."}
               style={{ ...inputStyle(), flex: 1, cursor: canPickKey ? "pointer" : "not-allowed", opacity: canPickKey ? 1 : 0.6 }}
             >
               <option value="">
@@ -3109,6 +3236,7 @@ export function RunDialog({
 
         </Disclosure>
       </div>
+      )}
 
       {/* 2.5.3 CA-32 — the job's own calendars do not stop a person's Run; the
           dialog says when they would stop an automatic start today. */}
@@ -3134,7 +3262,7 @@ export function RunDialog({
           at its instant. Everything set above is frozen at Run, not at fire. */}
       <div style={{ marginTop: 14 }}>
         <Disclosure
-          title="Timing"
+          title="When it runs"
           summary={runAt ? `SCHEDULED · ${fmtInAppZone(runAt, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : "now"}
           open={whenOpen}
           onToggle={() => setWhenOpen((o) => !o)}
@@ -3221,7 +3349,7 @@ export function RunDialog({
               onChange={(e) => setAnsibleLimit(e.target.value)}
               placeholder="e.g. webservers:&staged:!quarantine"
               disabled={chipsActive}
-              title={chipsActive ? "Untick the host/group limits in Targets to use a raw pattern." : undefined}
+              title={chipsActive ? "Untick the host/group limits in Where it runs to use a raw pattern." : undefined}
               style={{ ...inputStyle(), fontFamily: c.mono, cursor: chipsActive ? "not-allowed" : undefined, opacity: chipsActive ? 0.6 : 1 }}
             />
           </FormField>
@@ -3339,8 +3467,8 @@ export function RunDialog({
               which is the honest answer: everything left in here is ansible's. */}
           {job.type !== "ansible" && (
             <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-              Nothing to set for a <strong>{job.type}</strong> run — these options are ansible's. Per-run environment
-              overrides moved to <strong>Inputs</strong>.
+              Nothing to set for a <strong>{job.type}</strong> run — these options are ansible's. Values for this run are
+              added in <strong>What the script receives</strong>.
             </div>
           )}
         </Disclosure>
@@ -3461,6 +3589,7 @@ function FileArrivalsSection({ jobId }: { jobId: number }) {
   return (
     <Section
       title={`File arrivals${items.length ? ` (last ${items.length})` : ""}`}
+      collapseId="jobs.fileArrivals"
       info="Every arrival the watch observed, newest first — including the ones that started nothing. A refused arrival names the gate that stopped it; the file does not re-fire when the gate clears."
     >
       {items.length === 0 ? (

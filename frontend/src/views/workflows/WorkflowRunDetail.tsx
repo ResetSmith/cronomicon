@@ -227,7 +227,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
                 {hasCtx && <ContextTable ctx={ctx!} />}
                 {/* EP-8b — a step's own status decides whether its log tails;
                     an earlier finished step in the same run must not poll. */}
-                {canDrill && <RunLog traceId={step.id!} active={step.status === "running" || step.status === "queued"} />}
+                {canDrill && <RunLog traceId={step.id!} height="wide" active={step.status === "running" || step.status === "queued"} />}
               </div>
             )}
           </div>

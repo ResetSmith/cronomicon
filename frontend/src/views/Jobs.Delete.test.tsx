@@ -156,7 +156,7 @@ describe("Jobs — expanded-row Delete", () => {
     expandRow(q, "git-job");
     // The whole action strip is gated: canRun is false here (no session), so a
     // git row expands to detail with no actions at all.
-    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    await waitFor(() => expect(q.getByText("Runs on")).toBeTruthy());
     expect(deleteBtn(q)).toBeNull();
     expect(q.queryByRole("link", { name: "Edit" })).toBeNull();
   });
@@ -167,7 +167,7 @@ describe("Jobs — expanded-row Delete", () => {
     // Positive control: the fetch has landed and compose was genuinely off.
     await capsLanded();
     expandRow(q, "cronomicon-job");
-    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    await waitFor(() => expect(q.getByText("Runs on")).toBeTruthy());
     expect(deleteBtn(q)).toBeNull();
   });
 
@@ -200,7 +200,7 @@ describe("Jobs — expanded-row Delete", () => {
     await capsLanded();
     expect(tax.queryByRole("link", { name: "+ Create" })).toBeNull();
     expandRow(tax, "cronomicon-job");
-    await waitFor(() => expect(tax.getByText("Run on")).toBeTruthy());
+    await waitFor(() => expect(tax.getByText("Runs on")).toBeTruthy());
     expect(deleteBtn(tax)).toBeNull();
     cleanup();
 
@@ -320,7 +320,7 @@ describe("Jobs — download a job's files", () => {
     expect(q.queryByRole("button", { name: "Give to an agency…" })).toBeNull();
     expandRow(q, "git-job");
     expandRow(q, "cronomicon-job");
-    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    await waitFor(() => expect(q.getByText("Runs on")).toBeTruthy());
     expect(download(q)).toBeTruthy();
   });
 
@@ -338,7 +338,7 @@ describe("Jobs — download a job's files", () => {
     );
     expandRow(q, "git-job");
     expandRow(q, "cronomicon-job");
-    await waitFor(() => expect(q.getByText("Run on")).toBeTruthy());
+    await waitFor(() => expect(q.getByText("Runs on")).toBeTruthy());
     expect(q.queryAllByRole("note").filter((n) => /managed in Git/.test(n.textContent ?? ""))).toHaveLength(0);
   });
 

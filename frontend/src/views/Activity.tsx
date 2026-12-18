@@ -199,7 +199,30 @@ interface ActorFacets {
   system?: string[];
 }
 
+// 2.7.0 (the plan's item 5): Comfortable (the rows as they were) or Compact
+// (one line per entry, the summary cut short with the whole of it on hover),
+// kept in this browser. Grouping (groupConsecutive) is the same in both.
+type Density = "comfortable" | "compact";
+const DENSITY_KEY = "am_activity_density";
+function readDensity(): Density {
+  try {
+    return localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
+  } catch {
+    return "comfortable";
+  }
+}
+
 export function Activity() {
+  const [density, setDensityRaw] = useState<Density>(readDensity);
+  const setDensity = (d: Density) => {
+    setDensityRaw(d);
+    try {
+      localStorage.setItem(DENSITY_KEY, d);
+    } catch {
+      /* refused: this visit only */
+    }
+  };
+  const compact = density === "compact";
   const navigate = useNavigate();
   const meQ = useGet<Me>(() => api.GET("/me"));
   const myEmail = meQ.data?.email;
@@ -402,6 +425,10 @@ export function Activity() {
             <option value="custom">Custom range…</option>
           </Select>
         </label>
+        <span role="group" aria-label="Row density" style={{ display: "inline-flex", marginLeft: "auto", gap: 4 }}>
+          <Chip label="Comfortable" on={!compact} onClick={() => setDensity("comfortable")} />
+          <Chip label="Compact" on={compact} onClick={() => setDensity("compact")} />
+        </span>
       </div>
       {/* Revealed by the Range select rather than living permanently in the
           toolbar: an absolute range answers "what happened on the 14th", which
@@ -460,7 +487,7 @@ export function Activity() {
           )}
         </div>
       )}
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: compact ? 4 : 8 }}>
         {groups.map((g) => {
           const e = g.head;
           const count = g.members.length;
@@ -473,13 +500,29 @@ export function Activity() {
                 border: `1px solid ${c.border}`,
                 borderLeft: `3px solid ${outcomeColor(e.outcome)}`,
                 borderRadius: c.radiusSurface,
-                padding: "10px 14px",
+                padding: compact ? "4px 12px" : "10px 14px",
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <span style={{ fontWeight: 600 }}>{entryLabel(e) || e.kind}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, flex: compact ? 1 : undefined }}>
+                  <span style={{ fontWeight: 600, whiteSpace: compact ? "nowrap" : undefined }}>{entryLabel(e) || e.kind}</span>
                   <TagChip label={e.kind} />
+                  {compact && e.summary && (
+                    <span
+                      title={e.summary}
+                      style={{ color: c.textSec, fontSize: c.fontSm, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                    >
+                      {e.summary}
+                    </span>
+                  )}
+                  {compact && e.runnerName && (
+                    <span title={e.actor?.startsWith("runner:") ? e.actor : undefined} style={{ flexShrink: 0 }}>
+                      <TagChip label={`⚙ ${e.runnerName}`} />
+                    </span>
+                  )}
+                  {compact && e.actor && !(e.runnerName && e.actor.startsWith("runner:")) && (
+                    <span style={{ color: c.textMuted, fontSize: c.fontXs, whiteSpace: "nowrap", flexShrink: 0 }}>{e.actor}</span>
+                  )}
                 </span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
                   {/* 2.5.9 FO-13: a queued run a freeze ended is written with
@@ -516,12 +559,12 @@ export function Activity() {
                   </span>
                 </span>
               </div>
-              {e.summary && <div style={{ color: c.textSec, fontSize: c.fontSm, marginTop: 2 }}>{e.summary}</div>}
+              {!compact && e.summary && <div style={{ color: c.textSec, fontSize: c.fontSm, marginTop: 2 }}>{e.summary}</div>}
               {/* AA-3 — the readable half of what a runner sort would have
                   bought: the eye can scan for "which runner" without sorting.
                   A `runner:<id>` actor is redundant beside the name, so it
                   demotes to the chip's title rather than printing a UUID. */}
-              {(e.actor || e.runnerName) && (
+              {!compact && (e.actor || e.runnerName) && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, flexWrap: "wrap" }}>
                   {e.runnerName && (
                     <span title={e.actor?.startsWith("runner:") ? e.actor : undefined}>

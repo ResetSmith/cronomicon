@@ -48,6 +48,7 @@ ssh_user = <NULL>
 started_at = <ts>
 status = skipped
 suppressed_by_calendar = <NULL>
+target_groups = <NULL>
 target_host = db-1.internal
 trigger_kind = workflow
 triggered_by = alice@example.com

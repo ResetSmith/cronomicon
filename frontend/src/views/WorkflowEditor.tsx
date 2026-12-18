@@ -8,12 +8,10 @@ import { api, csrfHeader, fetchCapabilities } from "../api/client";
 import { useGet, rows } from "../hooks";
 import { useEnsureAgency } from "../agency";
 import { c } from "../theme";
-import { StepChain } from "./workflows/StepChain";
 import { WorkflowCanvas } from "./workflows/WorkflowCanvas";
 import { WorkflowCanvasEditor } from "./workflows/WorkflowCanvasEditor";
 import { toCanvasTree, toSteps, parseLayout, type DefStep, type CanvasNode, type LayoutMap } from "./workflows/canvasModel";
 import { withFreshIds } from "./workflows/canvasEdit";
-import type { WfStep } from "./workflows/shared";
 import { ambiguousNames, disambiguate, type NamedRef } from "../utils/disambiguate";
 import { Btn, InfoBody, InfoToggle } from "../components/ui";
 import { RepairDialog, isRepairRequired, type RepairBody } from "../components/RepairDialog";
@@ -24,6 +22,7 @@ import type { components } from "../api/schema";
 import { useAgencyOptional } from "../agency";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
+import { ComposeSection } from "../components/ComposeSection";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -193,23 +192,7 @@ function emitStep(s: EditorStep): Record<string, unknown> {
   };
 }
 
-function conditionLabel(cond: EditorStep["condition"]): string {
-  if (!cond) return "condition";
-  if (cond.type === "output_match") return `${cond.jobRef || "?"}.${cond.field || "?"} ${cond.operator} ${cond.value}`.trim();
-  return `${cond.jobRef || "?"} succeeded`;
-}
-function toPreview(s: EditorStep): WfStep {
-  if (s.kind === "parallel") return { type: "parallel", label: s.label, jobs: cleanLeaves(s.jobs).map((j) => ({ type: "job", name: j.name })) };
-  if (s.kind === "branch")
-    return {
-      type: "branch",
-      label: s.label,
-      condition: { label: conditionLabel(s.condition) },
-      pass: cleanLeaves(s.pass).map((j) => ({ type: "job", name: j.name })),
-      fail: cleanLeaves(s.fail).map((j) => ({ type: "job", name: j.name })),
-    };
-  return { type: "job", name: s.name, label: s.label };
-}
+// 2.7.0: the StepChain preview is gone (the read-only graph is the one preview).
 
 function producedNames(s: EditorStep): string[] {
   if (s.kind === "job") return s.name ? [s.name] : [];
@@ -329,6 +312,14 @@ export function WorkflowEditor() {
   // RX-24 — the server's refusal when reactions watch this workflow. Non-null
   // swaps both confirm rows (canvas and simple) for the forced one.
   const [delBlock, setDelBlock] = useState<string | null>(null);
+  // 2.7.0 (deferred item 7): the editors are in parts that fold. Every way a
+  // save or a check fails opens every part for the rest of the visit, so the
+  // cause is never in a folded one.
+  const [openAll, setOpenAll] = useState(0);
+  const fail = (msg: string) => {
+    setErr(msg);
+    setOpenAll((n) => n + 1);
+  };
   // The loaded workflow's agency (2.4.1): its inline entries are judged by that
   // agency's calendars. A new workflow's is not known until it is saved.
   const [wfAgency, setWfAgency] = useState<string | undefined>(undefined);
@@ -445,6 +436,7 @@ export function WorkflowEditor() {
     const rerr = await saveReactionsFor("workflow", name.trim(), reactions.list);
     if (rerr) {
       setReactionErr(`The workflow was saved, but its reactions were not: ${rerr}`);
+      setOpenAll((n) => n + 1);
       return;
     }
     setReactionErr(null);
@@ -468,6 +460,7 @@ export function WorkflowEditor() {
     const { data } = await api.POST("/workflows/validate", { body: body as never });
     const result = data as components["schemas"]["WorkflowValidationResult"] | undefined;
     setValidateErrors(result?.errors ?? []);
+    if (!result?.ok) setOpenAll((n) => n + 1);
     return !!result?.ok;
   }
 
@@ -476,7 +469,7 @@ export function WorkflowEditor() {
     setOkMsg(null);
     setValidateErrors([]);
     const ce = clientError();
-    if (ce) return setErr(ce);
+    if (ce) return fail(ce);
     setValidating(true);
     const ok = await runValidate(buildBody());
     setValidating(false);
@@ -511,7 +504,7 @@ export function WorkflowEditor() {
     setOkMsg(null);
     setValidateErrors([]);
     const ce = clientError();
-    if (ce) return setErr(ce);
+    if (ce) return fail(ce);
     const body = buildBody();
     setBusy(true);
     const ok = await runValidate(body);
@@ -532,7 +525,7 @@ export function WorkflowEditor() {
         });
         return;
       }
-      setErr(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
+      fail(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
       return;
     }
     await persistReactions();
@@ -600,9 +593,9 @@ export function WorkflowEditor() {
     setErr(null);
     setOkMsg(null);
     setValidateErrors([]);
-    if (!WF_NAME_RE.test(name.trim())) return setErr("Name must be a slug (a-z, 0-9, _-, ≤64 chars).");
+    if (!WF_NAME_RE.test(name.trim())) return fail("Name must be a slug (a-z, 0-9, _-, ≤64 chars).");
     const calErr = bindingError(wfCalendars, "workflow");
-    if (calErr) return setErr(`Calendars: ${calErr}`);
+    if (calErr) return fail(`Calendars: ${calErr}`);
     const body = {
       name: name.trim(),
       description: description.trim(),
@@ -638,7 +631,7 @@ export function WorkflowEditor() {
         });
         return;
       }
-      setErr(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
+      fail(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
       return;
     }
     await persistReactions();
@@ -655,6 +648,168 @@ export function WorkflowEditor() {
       setForceCanvas(false);
     }
   }
+
+  // 2.7.0 (deferred item 7): ONE set of fields for both editors. `touched`
+  // marks the graph editor's workflow unsaved (every field must: the canvas's
+  // unsaved-changes flag is the only warning before leaving); the form passes
+  // none. "New schedule" leaves the page, so the graph editor asks first.
+  const whatFields = (touched: () => void = () => {}) => (
+    <>
+      <Field label="Name">
+        <input
+          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            touched();
+          }}
+          placeholder="release-pipeline"
+          disabled={isEdit}
+        />
+        {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit.</div>}
+      </Field>
+      <Field label="Description (optional)">
+        <input
+          style={input()}
+          value={description}
+          placeholder="(optional)"
+          onChange={(e) => {
+            setDescription(e.target.value);
+            touched();
+          }}
+        />
+      </Field>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            setEnabled(e.target.checked);
+            touched();
+          }}
+        />{" "}
+        Enabled <span style={{ color: c.textMuted }}>(unchecked pauses the workflow)</span>
+      </label>
+    </>
+  );
+  const whenFields = (touched: () => void, newSchedule: () => void) => (
+    <>
+      <Field label="Schedules">
+        {schedules.length === 0 ? (
+          // VU-14 — a workflow cannot author a shared schedule, so the empty state
+          // hands over the Schedule Builder rather than restating the consequence.
+          // Reaching the editor already required Compose, which is the same gate.
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
+              No first-class schedules yet — the workflow will be manual-only.
+            </span>
+            <Btn small onClick={newSchedule}>
+              New schedule
+            </Btn>
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {schedules.map((s) => (
+              <label key={`${s.source}:${s.name}`} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, color: c.textSec }}>
+                <input
+                  type="checkbox"
+                  checked={scheduleRefs.includes(s.name ?? "")}
+                  onChange={() => {
+                    toggleRef(s.name ?? "");
+                    touched();
+                  }}
+                />
+                <span style={{ fontFamily: c.mono }}>{s.name}</span>
+                <span style={{ color: c.textMuted }}>{s.cron}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        {preservedInline.length > 0 && (
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 8 }}>
+            {preservedInline.length} inline schedule{preservedInline.length === 1 ? "" : "s"} preserved on save (authored via the API).
+          </div>
+        )}
+        <InlineCalendarBindings
+          entries={preservedInline}
+          agency={wfAgency}
+          onPatch={(i, b) => {
+            patchInlineBinding(i, b);
+            touched();
+          }}
+        />
+      </Field>
+
+      <WorkflowCalendars
+        value={wfCalendars}
+        agency={wfAgency ?? inUseAgency}
+        onChange={(b) => {
+          setWfCalendars(b);
+          touched();
+        }}
+      />
+
+      {/* RX-15 — the fourth trigger kind, beside the other trigger surfaces.
+          Edit-mode only: a reaction attaches to the workflow BY NAME, so there
+          is nothing to attach to until it exists. Since 2.7.0 the graph
+          editor has it too (it had none: reactions changed in the form and
+          saved from the graph editor could fail with nothing said). */}
+      <Field
+        label="Reactions (run this workflow when something else finishes)"
+        info={
+          <>
+            Runs this workflow when another definition finishes. A reaction has no clock, so it never appears in
+            Upcoming — and a newly added one starts from now: it fires on the <strong>next</strong> matching
+            completion, never retroactively on one that already happened.
+          </>
+        }
+      >
+        <ReactionsEditor
+          value={reactions.list}
+          onChange={(l) => {
+            reactions.setList(l);
+            touched();
+          }}
+          ownerKind="workflow"
+          ownerName={isEdit ? name : ""}
+          ownerSource="cronomicon"
+          // 2.4.2 (question 61): reactions are written by compose on the
+          // definition's agency, which whoever may save the workflow holds.
+          disabledReason={undefined}
+          loadError={reactions.loadError}
+        />
+        {reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list) && (
+          <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>
+            {reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list)}
+          </div>
+        )}
+      </Field>
+    </>
+  );
+  // What a folded part still says (2.7.0): the warnings it holds.
+  const stepErrors = validateErrors.filter((e) => !!e.step).length;
+  const otherErrors = validateErrors.length - stepErrors;
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const whatMark = otherErrors ? [plural(otherErrors, "validation error")] : [];
+  const stepsMark = stepErrors ? [plural(stepErrors, "validation error")] : [];
+  const whenMark = [
+    reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "",
+    reactionErr ? "reactions not saved" : "",
+  ].filter(Boolean);
+  const whatSummary = `${name.trim() || "No name yet"}${enabled ? "" : " · disabled"}`;
+  const whenSummary =
+    [
+      scheduleRefs.length ? plural(scheduleRefs.length, "schedule") : "",
+      preservedInline.length ? `${preservedInline.length} inline` : "",
+      wfCalendars.skipCalendars.length + wfCalendars.onlyCalendars.length
+        ? plural(wfCalendars.skipCalendars.length + wfCalendars.onlyCalendars.length, "calendar")
+        : "",
+      reactions.list.length ? plural(reactions.list.length, "reaction") : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "No schedules or reactions: it runs when someone runs it";
+  const WHAT_PURPOSE = "What the workflow is called, and whether it starts.";
+  const WHEN_PURPOSE = "Schedules, the calendars that hold it back, and the reactions that start it. With none it runs only when someone runs it.";
 
   const repairDialog = repairFor && (
     <RepairDialog
@@ -689,9 +844,9 @@ export function WorkflowEditor() {
   if (loadErr) return <div style={{ color: c.danger, maxWidth: 560 }}>{loadErr}</div>;
   if ((complexGraph || forceCanvas) && canvasTree) {
     const markDirty = () => setCanvasDirty(true);
-    const leave = () => {
+    const leave = (to = "/workflows") => {
       if (canvasDirty && !window.confirm("Discard unsaved changes to this workflow?")) return;
-      navigate("/workflows");
+      navigate(to);
     };
     const simpleOk = canvasIsSimple();
     return (
@@ -714,35 +869,37 @@ export function WorkflowEditor() {
           {canvasDirty && <span style={{ color: c.warning, marginLeft: 6, fontWeight: 600 }}>• unsaved changes</span>}
         </div>
 
-        {/* WC-P5 metadata panel — name / description / enabled / schedules editable alongside the graph. Carded + width-capped (VC.12). */}
-        <div style={{ maxWidth: 760, width: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 8, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: 16, background: c.panel }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: c.fontSm, color: c.textSec }}>
-            Name{isEdit && <span style={{ color: c.textMuted }}> — immutable on edit</span>}
-            <input value={name} onChange={(e) => { setName(e.target.value); markDirty(); }} placeholder="release-pipeline" disabled={isEdit} style={{ ...input(), width: "100%", boxSizing: "border-box", opacity: isEdit ? 0.6 : 1 }} />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: c.fontSm, color: c.textSec }}>
-            Description
-            <input value={description} onChange={(e) => { setDescription(e.target.value); markDirty(); }} placeholder="(optional)" style={{ ...input(), width: "100%", boxSizing: "border-box" }} />
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => { setEnabled(e.target.checked); markDirty(); }} />
-            Enabled <span style={{ color: c.textSec }}>(unchecked pauses the workflow)</span>
-          </label>
-          {schedules.length > 0 && (
-            <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-              <div style={{ marginBottom: 3 }}>Schedules</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-                {schedules.map((s) => (
-                  <label key={s.name} style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                    <input type="checkbox" checked={scheduleRefs.includes(s.name ?? "")} onChange={() => { toggleRef(s.name ?? ""); markDirty(); }} />
-                    <span style={{ fontFamily: c.mono }}>{s.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-          <InlineCalendarBindings entries={preservedInline} agency={wfAgency} onPatch={(i, b) => { patchInlineBinding(i, b); markDirty(); }} />
-          <WorkflowCalendars value={wfCalendars} agency={wfAgency ?? inUseAgency} onChange={(b) => { setWfCalendars(b); markDirty(); }} />
+        {/* WC-P5 metadata panel — the same parts as the form's (2.7.0), above
+            the canvas, folded by default on an edit so the canvas has the
+            screen; their summaries say what they hold. The canvas does not fold. */}
+        <div style={{ maxWidth: 760, width: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 8, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "0 16px 16px", background: c.panel }}>
+          {/* The first part's rule lies on the box's own edge, not beside it. */}
+          <div style={{ marginTop: -1 }}>
+          <ComposeSection
+            title="What runs"
+            collapseId="workflowgraph.what"
+            remembered={isEdit}
+            defaultOpen={false}
+            openAll={openAll}
+            mark={whatMark}
+            summary={whatSummary}
+            purpose={WHAT_PURPOSE}
+          >
+            {whatFields(markDirty)}
+          </ComposeSection>
+          </div>
+          <ComposeSection
+            title="When it runs"
+            collapseId="workflowgraph.when"
+            remembered={isEdit}
+            defaultOpen={false}
+            openAll={openAll}
+            mark={whenMark}
+            summary={whenSummary}
+            purpose={WHEN_PURPOSE}
+          >
+            {whenFields(markDirty, () => leave("/schedule-builder"))}
+          </ComposeSection>
         </div>
 
         <WorkflowCanvasEditor value={canvasTree} onChange={(t) => { setCanvasTree(t); markDirty(); }} jobs={jobs.map((j) => ({ name: j.name ?? "", source: j.source, uid: j.uid, agencies: (j as NamedRef).agencies ?? undefined }))} layout={canvasLayout} onLayoutChange={(m) => { setCanvasLayout(m); markDirty(); }} />
@@ -757,13 +914,14 @@ export function WorkflowEditor() {
           </div>
         )}
         {err && <div style={{ color: c.danger }}>{err}</div>}
+        {reactionErr && <div style={{ color: c.danger, fontSize: c.fontSm }}>{reactionErr}</div>}
         {repairDialog}
         {okMsg && <div style={{ color: c.success }}>{okMsg}</div>}
         {delErr && <div style={{ color: c.danger, fontSize: c.fontSm }}>{delErr}</div>}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button onClick={submitCanvas} disabled={busy} style={btn()}>{busy ? (isEdit ? "Saving…" : "Creating…") : isEdit ? "Save" : "Create workflow"}</button>
           <button onClick={toSimpleEditor} disabled={busy || !simpleOk} title={simpleOk ? "Switch to the linear (Simple) editor" : "This graph nests parallel/branch steps — not representable in the linear editor"} style={btnGhost()}>Simple editor</button>
-          <button onClick={leave} disabled={busy} style={btnGhost()}>← Back to workflows</button>
+          <button onClick={() => leave()} disabled={busy} style={btnGhost()}>← Back to workflows</button>
           {isEdit && (
             <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8, alignItems: "center" }}>
               {pendingDelete ? (
@@ -781,8 +939,6 @@ export function WorkflowEditor() {
       </div>
     );
   }
-
-  const previewSteps = steps.map(toPreview);
 
   return (
     // Centered, carded form column (VC.12), matching Compose / Schedule Builder.
@@ -812,15 +968,30 @@ export function WorkflowEditor() {
         )}
       </div>
 
-      <Field label="Name">
-        <input style={{ ...input(), opacity: isEdit ? 0.6 : 1 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="release-pipeline" disabled={isEdit} />
-        {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit.</div>}
-      </Field>
-      <Field label="Description (optional)">
-        <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </Field>
+      <ComposeSection
+        title="What runs"
+        collapseId="workfloweditor.what"
+        remembered={isEdit}
+        openAll={openAll}
+        mark={whatMark}
+        summary={whatSummary}
+        purpose={WHAT_PURPOSE}
+      >
+        {whatFields()}
+      </ComposeSection>
 
-      <Field label="Steps (run in order)">
+      <ComposeSection
+        title="Steps"
+        collapseId="workfloweditor.steps"
+        remembered={isEdit}
+        openAll={openAll}
+        mark={stepsMark}
+        summary={steps.length ? `${plural(steps.length, "step")}, run in order` : "No steps yet"}
+        purpose={"The steps it runs, in order: each a job, a parallel group of jobs, or a branch."}
+      >
+        {(open: boolean) => (
+          <>
+            <div>
         {steps.length === 0 ? (
           // VU-14 — the empty state carries the add-step affordance rather than
           // stating the absence and leaving the kind buttons below to be found.
@@ -855,91 +1026,30 @@ export function WorkflowEditor() {
           <button style={btnGhost()} onClick={() => addStep("branch")}>+ Branch</button>
           <button style={btnGhost()} onClick={toGraphEditor} title="Compose visually on the graph canvas — supports nested branches/parallels">Graph editor (Advanced) →</button>
         </div>
-      </Field>
-
-      {steps.length > 0 && (
-        <Field label="Preview">
-          <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "14px 12px", overflowX: "auto" }}>
-            <StepChain steps={previewSteps} />
-          </div>
-        </Field>
-      )}
-
-      {steps.length > 0 && (
-        <Field label="Graph (read-only preview)">
-          <WorkflowCanvas steps={steps.map(emitStep) as unknown as DefStep[]} />
-        </Field>
-      )}
-
-      {/* RX-15 — the fourth trigger kind, beside the other trigger surfaces.
-          Edit-mode only: a reaction attaches to the workflow BY NAME, so there
-          is nothing to attach to until it exists. */}
-      <Field
-        label="Reactions (run this workflow when something else finishes)"
-        info={
-          <>
-            Runs this workflow when another definition finishes. A reaction has no clock, so it never appears in
-            Upcoming — and a newly added one starts from now: it fires on the <strong>next</strong> matching
-            completion, never retroactively on one that already happened.
+            </div>
+            {/* ONE preview (2.7.0): the read-only graph, as the Workflows page
+                shows it. Drawn only while the part is open: it measures itself,
+                and holds no state. */}
+            {open && steps.length > 0 && (
+              <Field label="Graph (read-only preview)">
+                <WorkflowCanvas steps={steps.map(emitStep) as unknown as DefStep[]} />
+              </Field>
+            )}
           </>
-        }
+        )}
+      </ComposeSection>
+
+      <ComposeSection
+        title="When it runs"
+        collapseId="workfloweditor.when"
+        remembered={isEdit}
+        openAll={openAll}
+        mark={whenMark}
+        summary={whenSummary}
+        purpose={WHEN_PURPOSE}
       >
-        <ReactionsEditor
-          value={reactions.list}
-          onChange={reactions.setList}
-          ownerKind="workflow"
-          ownerName={isEdit ? name : ""}
-          ownerSource="cronomicon"
-          // 2.4.2 (question 61): reactions are written by compose on the
-          // definition's agency, which whoever may save the workflow holds.
-          disabledReason={undefined}
-          loadError={reactions.loadError}
-        />
-        {reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list) && (
-          <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>
-            {reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list)}
-          </div>
-        )}
-        {reactionErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{reactionErr}</div>}
-      </Field>
-
-      <Field label="Schedules">
-        {schedules.length === 0 ? (
-          // VU-14 — a workflow cannot author a shared schedule, so the empty state
-          // hands over the Schedule Builder rather than restating the consequence.
-          // Reaching the editor already required Compose, which is the same gate.
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <span style={{ fontSize: c.fontSm, color: c.textMuted }}>
-              No first-class schedules yet — the workflow will be manual-only.
-            </span>
-            <Btn small onClick={() => navigate("/schedule-builder")}>
-              New schedule
-            </Btn>
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {schedules.map((s) => (
-              <label key={`${s.source}:${s.name}`} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: c.fontSm, color: c.textSec }}>
-                <input type="checkbox" checked={scheduleRefs.includes(s.name ?? "")} onChange={() => toggleRef(s.name ?? "")} />
-                <span style={{ fontFamily: c.mono }}>{s.name}</span>
-                <span style={{ color: c.textMuted }}>{s.cron}</span>
-              </label>
-            ))}
-          </div>
-        )}
-        {preservedInline.length > 0 && (
-          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 8 }}>
-            {preservedInline.length} inline schedule{preservedInline.length === 1 ? "" : "s"} preserved on save (authored via the API).
-          </div>
-        )}
-        <InlineCalendarBindings entries={preservedInline} agency={wfAgency} onPatch={patchInlineBinding} />
-      </Field>
-
-      <WorkflowCalendars value={wfCalendars} agency={wfAgency ?? inUseAgency} onChange={setWfCalendars} />
-
-      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
-      </label>
+        {whenFields(() => {}, () => navigate("/schedule-builder"))}
+      </ComposeSection>
 
       {validateErrors.length > 0 && (
         <div style={{ border: `1px solid ${c.danger}40`, borderRadius: c.radiusSurface, background: `${c.danger}10`, padding: "10px 14px" }}>
@@ -956,6 +1066,7 @@ export function WorkflowEditor() {
       )}
 
       {err && <div style={{ color: c.danger, fontSize: c.fontSm }}>{err}</div>}
+      {reactionErr && <div style={{ color: c.danger, fontSize: c.fontSm }}>{reactionErr}</div>}
       {repairDialog}
       {okMsg && <div style={{ color: c.primary, fontSize: c.fontSm }}>{okMsg}</div>}
 
@@ -1110,9 +1221,9 @@ function JobAdvanced({ step, upstream, onPatch }: { step: EditorStep; upstream: 
       <Field label="Label (optional)"><input style={input()} value={step.label ?? ""} onChange={(e) => onPatch({ label: e.target.value })} /></Field>
 
       <div>
-        <div style={miniLabel()}>Inputs (A12 — env ← an upstream step's output)</div>
+        <div style={miniLabel()}>Values from earlier steps</div>
         {inputs.length === 0 ? (
-          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 6 }}>No inputs. Feed this step env from an earlier step's captured output.</div>
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 6 }}>None. Give this step a value from an earlier step&rsquo;s output.</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
             {inputs.map((r, i) => (

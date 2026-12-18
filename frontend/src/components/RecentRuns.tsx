@@ -1,8 +1,8 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
 import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, statusLabel, type PagerState } from "./ui";
-import { TraceId } from "../views/history/shared";
+import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
 
@@ -14,6 +14,17 @@ import { fmtDuration } from "../utils/datetime";
 type Run = components["schemas"]["Run"];
 
 const RECENT_RUNS_MAX_H = 340;
+
+// 2.7.0 — a list with a Job column (a runner's) in a narrow column: Trace,
+// Result, Started and Duration are fixed at 410px and By at 104, so under
+// about 600px the Job column, which takes what is left, had nothing left and
+// vanished. By gives way first: below this width it is not drawn, and who
+// started the run is the Job cell's tooltip. Unknown width (no measurement
+// yet, or no ResizeObserver) keeps By, as before.
+const BY_MIN_W = 600;
+export function showsBy(showJob: boolean, width: number | null): boolean {
+  return !showJob || width == null || width >= BY_MIN_W;
+}
 
 // Relative "3m ago" / "just now" formatter — a copy of the Jobs.tsx local helper
 // (kept private here so the component stays self-contained).
@@ -141,6 +152,7 @@ export function RecentRuns({
   total = 0,
   noun = "runs",
   showJob = false,
+  showRunner = false,
   fill = false,
   sizes,
 }: {
@@ -160,6 +172,8 @@ export function RecentRuns({
   noun?: string;
   /** Adds a Job column: for a list that spans jobs (a runner's), not one job's own runs. */
   showJob?: boolean;
+  /** Adds a Runner column (2.7.0): for a list given the panel's full width, a job's own runs. Not with showJob. */
+  showRunner?: boolean;
   /**
    * Fill the height the parent gives (a flex column), instead of the fixed
    * ~10-row cap: the box runs to the bottom of its column, the rows scroll
@@ -173,6 +187,18 @@ export function RecentRuns({
   sizes?: number[];
 }) {
   const [openTrace, setOpenTrace] = useState<string | null>(null);
+  const outer = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const el = outer.current;
+    if (!showJob || !el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setWidth(el.clientWidth || null);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showJob]);
+  const withBy = showsBy(showJob, width);
   // Keyed off a row that is actually present, not merely off a remembered trace
   // id: a refetch that drops the expanded run must restore the cap with it.
   const expanded = runs.some((r) => r.traceId === openTrace);
@@ -183,7 +209,8 @@ export function RecentRuns({
   // not zero) instead of holding a column, and the widths are fixed: Trace,
   // Result, Started and Duration take what they need, Job and By share the
   // rest and shorten with an ellipsis, so the table never scrolls sideways.
-  const colCount = 6;
+  const withRunner = showRunner && !showJob;
+  const colCount = (withRunner ? 7 : 6) - (withBy ? 0 : 1);
   const clip: React.CSSProperties = { overflow: "hidden", textOverflow: "ellipsis" };
   const runTd: React.CSSProperties = showJob ? { ...runTdBase, padding: "7px 8px 7px 12px" } : runTdBase;
   const box: React.CSSProperties = { border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" };
@@ -193,7 +220,7 @@ export function RecentRuns({
     <div style={{ ...fillBox, alignItems: "center", justifyContent: "center", padding: 16, textAlign: "center" }}>{node}</div>
   );
   return (
-    <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
+    <div ref={outer} style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
       {loading ? (
         fill ? blocked(<InlineLoading what="runs" />) : <InlineLoading what="runs" />
       ) : error ? (
@@ -231,7 +258,7 @@ export function RecentRuns({
                 <col style={{ width: 118 }} />
                 <col style={{ width: 74 }} />
                 <col style={{ width: 80 }} />
-                <col style={{ width: 104 }} />
+                {withBy && <col style={{ width: 104 }} />}
               </colgroup>
             )}
             <thead>
@@ -242,7 +269,8 @@ export function RecentRuns({
                 <th style={runTh(!expanded)}>Started</th>
                 <th style={runTh(!expanded)}>Duration</th>
                 {!showJob && <th style={runTh(!expanded)}>Exit</th>}
-                <th style={runTh(!expanded)}>By</th>
+                {withRunner && <th style={runTh(!expanded)}>Runner</th>}
+                {withBy && <th style={runTh(!expanded)}>By</th>}
               </tr>
             </thead>
             <tbody>
@@ -257,7 +285,7 @@ export function RecentRuns({
                     >
                       <td style={runTd}><TraceId id={r.traceId} color={c.accent} /></td>
                       {showJob && (
-                        <td style={{ ...runTd, ...clip }} title={r.jobName ?? undefined}>
+                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · by ${r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}`}>
                           {r.jobName ?? "—"}
                         </td>
                       )}
@@ -272,9 +300,16 @@ export function RecentRuns({
                       <td style={{ ...runTd, color: c.textSec }}>{fmtWhen(r.startedAt)}</td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
                       {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
-                      <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
-                        {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
-                      </td>
+                      {withRunner && (
+                        <td style={{ ...runTd, maxWidth: 240 }}>
+                          <RunnerCell executor={r.executor} runnerName={r.runnerName} />
+                        </td>
+                      )}
+                      {withBy && (
+                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
+                          {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
+                        </td>
+                      )}
                     </HoverTr>
                     {open && r.traceId && (
                       <tr>
@@ -292,7 +327,7 @@ export function RecentRuns({
                             {/* EP-8b — this is the drill-in an operator opens right
                                 after pressing Run, so it is the surface tailing
                                 matters most on. */}
-                            <RunLog traceId={r.traceId} label="" active={r.status === "running" || r.status === "queued"} />
+                            <RunLog traceId={r.traceId} label="" height={fill ? "column" : "wide"} active={r.status === "running" || r.status === "queued"} />
                           </div>
                         </DetailCell>
                       </tr>

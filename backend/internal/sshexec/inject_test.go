@@ -258,7 +258,7 @@ func TestSSHExecutorInjectsReferences(t *testing.T) {
 	if strings.Contains(logStr, secretVal) {
 		t.Errorf("injected secret value leaked into log:\n%s", logStr)
 	}
-	if !strings.Contains(logStr, "[REDACTED]") {
+	if !strings.Contains(logStr, "CRONOMICON_SECRET_DB_PASS='[REDACTED:DB_PASS]'") {
 		t.Errorf("expected redaction marker in log:\n%s", logStr)
 	}
 	// Dispatch audit (P1.6): exactly one change_log injection row for this run,
