@@ -38,9 +38,10 @@ a person who can read an agency's run can see the name, never the value, of
 an administration-agency secret whose value appears in that run's output.
 Anything that searches a run's log for the exact text `[REDACTED]` should
 search for `[REDACTED` instead; the same holds for a run's `overrides.env`
-and `overrides.ansibleExtraVars` on the runs API, which are now masked. The manuals' and the operator course's screenshots of the
-job composer and the Run dialog still show the 2.6.2 screens; their text
-describes 2.7.0.
+and `overrides.ansibleExtraVars` on the runs API, which are now masked.
+The manuals' and the operator course's screenshots of the changed screens
+are retaken on 2.7.0 (the composer, the Run dialog, Jobs and a job's panel,
+the Workflow Editor, the Schedule Builder, Runners, Activity and History).
 
 ### Added
 
