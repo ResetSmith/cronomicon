@@ -56,6 +56,7 @@ export function ScriptReceives({
   canManageEnv,
   scriptRef,
   scheduleValues = [],
+  onUnresolved,
 }: {
   refBindings: ReferenceBinding[];
   onRefBindings: (b: ReferenceBinding[]) => void;
@@ -74,6 +75,8 @@ export function ScriptReceives({
   scriptRef?: string;
   /** What the job's schedules hand to the runs they start; read-only here. */
   scheduleValues?: ScheduleValue[];
+  /** 2.7.0 review: how many declared references will not resolve, for a folded part's mark. */
+  onUnresolved?: (n: number) => void;
 }) {
   const [adding, setAdding] = useState<AddKind | null>(null);
   // Which run inputs show their details. A new one opens; a loaded one is a line.
@@ -144,7 +147,7 @@ export function ScriptReceives({
         )}
         {/* Stored secrets and variables, then key files: one binding set, with
             the validator's verdict on each row. */}
-        <ComposeReferencePicker part="rows" bindings={refBindings} onChange={onRefBindings} scope={scope} canManage={canManageEnv} runType={runType} trailing={kindOf} />
+        <ComposeReferencePicker part="rows" bindings={refBindings} onChange={onRefBindings} scope={scope} canManage={canManageEnv} runType={runType} trailing={kindOf} onUnresolved={onUnresolved} />
         <ComposeKeyPicker
           part="rows"
           keys={sshKeys}

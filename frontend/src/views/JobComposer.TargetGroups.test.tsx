@@ -124,6 +124,20 @@ describe("JobComposer — target groups (2.7.0)", () => {
     expect(await create(q)).toMatchObject({ targetHost: "", targetGroups: ["db"] });
   });
 
+  // The review of 2.7.0: ticking chips and then moving to a scope that lists
+  // no groups showed an empty typed box over names that were still saved.
+  it("the typed box shows the groups ticked before the scope changed", async () => {
+    const q = renderComposer("/compose?script=tools%2Fbackup.sh");
+    await ready(q);
+    pickScope(q, /^Prod/);
+    fireEvent.click(within(q.getByRole("group", { name: "Target groups" })).getByRole("checkbox", { name: /^web/ }));
+    pickScope(q, /^Local/);
+    expect((q.getByRole("textbox", { name: "Target groups" }) as HTMLInputElement).value).toBe("web");
+    // A shell job on a scope that lists no groups is told its run is refused.
+    expect(q.getByText(/only an Ansible job can be limited by a typed name/)).toBeTruthy();
+    expect(await create(q)).toMatchObject({ scope: "Local", targetGroups: ["web"] });
+  });
+
   it("sends none for a job that names none", async () => {
     const q = renderComposer("/compose?script=tools%2Fbackup.sh");
     await ready(q);

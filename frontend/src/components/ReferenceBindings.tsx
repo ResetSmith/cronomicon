@@ -1038,11 +1038,14 @@ export function ComposeReferencePicker({
   part,
   initialKind,
   trailing,
+  onUnresolved,
 }: {
   bindings: ReferenceBinding[];
   onChange: (bindings: ReferenceBinding[]) => void;
   scope?: string | null;
   canManage: boolean;
+  /** With part "rows": told how many rows will not resolve (2.7.0, a folded part's mark). */
+  onUnresolved?: (n: number) => void;
   /** The chosen script's run type, for "Deliver as" (2.5.7 RK-12). */
   runType?: string | null;
   /** 2.7.0 — in halves, as ComposeKeyPicker: "rows" is the declared references
@@ -1073,6 +1076,10 @@ export function ComposeReferencePicker({
   const effScope = scope === undefined ? null : (scope ?? "");
   // The "add" half draws no rows, so it validates none.
   const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope);
+  const unresolvedCount = part === "add" ? 0 : bindings.filter((b) => verdicts[bkey(b)] && !verdicts[bkey(b)].ok).length;
+  useEffect(() => {
+    onUnresolved?.(unresolvedCount);
+  }, [unresolvedCount, onUnresolved]);
 
   const add = (kind: Kind, name: string, as?: string) => {
     const n = name.trim();

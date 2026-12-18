@@ -67,13 +67,23 @@ const BINDINGS = [
 const writes: { method: string; path: string; body: unknown }[] = [];
 // When set, the server refuses the job's save (a 422 on a field).
 let refusePut = false;
+// When set, the reactions' save fails after the job saved.
+let refuseReactions = false;
+// When set, the validator says DB_PASSWORD will not resolve in the scope.
+let dbPasswordMissing = false;
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
   const record = (method: string) =>
     vi.fn(async (path: string, opts?: { body?: unknown }) => {
       writes.push({ method, path, body: opts?.body });
-      if (path === "/references/validate") return { data: { results: [] }, response: { ok: true, status: 200 } };
+      if (path === "/references/validate")
+        return {
+          data: { results: dbPasswordMissing ? [{ kind: "secret", name: "DB_PASSWORD", ok: false, reason: "not found in Prod" }] : [] },
+          response: { ok: true, status: 200 },
+        };
+      if (refuseReactions && method === "PUT" && path === "/reactions/{ownerKind}/{ownerName}")
+        return { error: { code: "validation_failed", message: "every reaction needs a name" }, response: { ok: false, status: 422 } };
       if (refusePut && method === "PUT" && path === "/jobs/{jobId}")
         return { error: { code: "validation_failed", message: "timeoutSeconds is out of range" }, response: { ok: false, status: 422 } };
       return { data: { id: 99 }, response: { ok: true, status: 200 } };
@@ -114,6 +124,8 @@ import { resetSectionChoicesForTests, sectionChoice } from "../components/sectio
 beforeEach(() => {
   writes.length = 0;
   refusePut = false;
+  refuseReactions = false;
+  dbPasswordMissing = false;
   localStorage.clear();
   resetSectionChoicesForTests();
 });
@@ -198,6 +210,31 @@ describe("JobComposer — folding parts (2.7.0)", () => {
     // EMPTY is a blank fixed value; TICKET is required, has no default and the
     // job is scheduled, so no schedule can answer it.
     expect(q.getByText(/⚠ 1 empty fixed value · 1 input no schedule can answer/)).toBeTruthy();
+  });
+
+  it("a folded part counts the references that will not resolve", async () => {
+    localStorage.setItem("am_sections", JSON.stringify({ "compose.receives": false }));
+    dbPasswordMissing = true;
+    const q = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    expect(await q.findByText(/⚠ 1 will not resolve · 1 empty fixed value/)).toBeTruthy();
+  });
+
+  // The review of 2.7.0: the job saved, its reactions did not, and the
+  // sentence saying so is in When it runs, which a folded part hid.
+  it("a reactions failure after the save opens the folded parts", async () => {
+    localStorage.setItem("am_sections", JSON.stringify({ "compose.when": false }));
+    refuseReactions = true;
+    const q = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
+    fireEvent.click(q.getByRole("button", { name: "When it runs" }));
+    fireEvent.click(q.getByRole("button", { name: "+ Add reaction" }));
+    fireEvent.click(q.getByRole("button", { name: "When it runs" }));
+    expect(partOpen(q, "When it runs")).toBe(false);
+    fireEvent.click(q.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(q.getByText(/but its reactions were not: every reaction needs a name/)).toBeTruthy());
+    expect(partOpen(q, "When it runs")).toBe(true);
   });
 
   it("a save the server refuses opens every part, Limits included", async () => {

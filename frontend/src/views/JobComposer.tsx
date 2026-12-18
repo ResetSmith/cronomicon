@@ -334,6 +334,9 @@ export function JobComposer() {
   // view. Counted per refusal, not from `err` changing: a second identical
   // refusal leaves `err` as it was (submit's setErr(null) is batched away).
   const [openAll, setOpenAll] = useState(0);
+  // How many declared references will not resolve in the scope, reported by
+  // the list (its rows validate them), for the folded part's mark.
+  const [unresolvedRefs, setUnresolvedRefs] = useState(0);
   // A failed save opens the Limits part too: a refused field there would
   // otherwise stay closed under its summary.
   const limitsRef = useRef<HTMLDetailsElement>(null);
@@ -1159,7 +1162,9 @@ export function JobComposer() {
             />
           )}
           <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
-            {targetGroups.length > 0
+            {targetGroups.length > 0 && runType === "terraform"
+              ? "A Terraform run does not use target groups: it runs once, on its runner."
+              : targetGroups.length > 0
               ? scopeGroups.length === 0 && runType && runType !== "ansible"
                 ? // A typed name on a scope that lists no groups: only Ansible can
                   // use it there. A shell run is refused by an agent on its own
@@ -1349,6 +1354,7 @@ export function JobComposer() {
         remembered={isEdit}
         openAll={openAll}
         mark={[
+          unresolvedRefs ? `${unresolvedRefs} will not resolve` : "",
           blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${blankEnvRows.length === 1 ? "" : "s"}` : "",
           unschedulableInputs.length ? `${unschedulableInputs.length} input${unschedulableInputs.length === 1 ? "" : "s"} no schedule can answer` : "",
           driftVars.length ? `${driftVars.length} variable${driftVars.length === 1 ? "" : "s"} nothing declares` : "",
@@ -1396,6 +1402,7 @@ export function JobComposer() {
           canManageEnv={canManageEnv}
           scriptRef={scriptRef}
           scheduleValues={scheduleValueRows}
+          onUnresolved={setUnresolvedRefs}
         />
         {/* What the form knows about these values and a list row cannot say:
             the variables the script uses, a fixed value left blank, a name that
