@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useId, useRef, useState, useMemo } from "react";
+import { useSectionOpen } from "../components/sectionChoices";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { fetchCapabilities } from "../api/client";
@@ -6,7 +7,7 @@ import { useGet, rows } from "../hooks";
 import { useAgencyOptional, useEnsureAgency } from "../agency";
 import { c } from "../theme";
 import { guideForRunType } from "../components/docLinks";
-import { EnvRowsEditor, Btn, InfoBody, InfoToggle, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
+import { EnvRowsEditor, Btn, ExpandChevron, InfoBody, InfoToggle, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
   DocLink,
 } from "../components/ui";
 import { bkeyDelivery, putBindings } from "../components/ReferenceBindings";
@@ -329,6 +330,11 @@ export function JobComposer() {
   const [tagsInput, setTagsInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // 2.6.3: every failed save opens every folded part, so the reason is in view.
+  const [openAll, setOpenAll] = useState(0);
+  useEffect(() => {
+    if (err) setOpenAll((n) => n + 1);
+  }, [err]);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   // Set when the loaded job is Git-owned — the form is replaced by the "managed
@@ -933,6 +939,10 @@ export function JobComposer() {
 
       <ComposeSection
         title="What runs"
+        collapseId="compose.what"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={`${scriptRef || "No script picked"}${name.trim() ? ` · ${name.trim()}` : ""}`}
         purpose={"The script this job runs, and what the job is called."}
       >
       <Field label="Name">
@@ -989,6 +999,14 @@ export function JobComposer() {
 
       <ComposeSection
         title="Where it runs"
+        collapseId="compose.where"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={
+          scope
+            ? `${scope}${targetGroups.length ? ` · groups ${targetGroups.join(", ")}` : targetHost ? ` · ${targetHost}` : " · every host"}`
+            : "No scope picked"
+        }
         purpose={"The scope whose hosts it runs against, and which of them."}
       >
       <div style={{ display: "flex", gap: 12 }}>
@@ -1146,6 +1164,14 @@ export function JobComposer() {
       {(identityCapable || runType === "ansible") && (
       <ComposeSection
         title="How it logs in"
+        collapseId="compose.login"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={
+          sshUser || sshCredential
+            ? `${sshUser || "each host's own user"}${sshCredential ? ` · key ${sshCredential}` : ""}${becomePasswordSecret ? " · become password" : ""}`
+            : "Each host's own user and key"
+        }
         purpose={
           runType === "ansible"
             ? "The user and key a run reaches its hosts with, and the passwords Ansible needs. None of these is handed to the script."
@@ -1272,6 +1298,18 @@ export function JobComposer() {
 
       <ComposeSection
         title="What the script receives"
+        collapseId="compose.receives"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={(() => {
+          const parts = [
+            refBindings.length ? `${refBindings.length} stored` : "",
+            sshKeys.length ? `${sshKeys.length} key file${sshKeys.length === 1 ? "" : "s"}` : "",
+            jobEnvRows.filter((r) => r.key.trim()).length ? `${jobEnvRows.filter((r) => r.key.trim()).length} fixed` : "",
+            jobPrompts.length ? `${jobPrompts.length} asked at run time` : "",
+          ].filter(Boolean);
+          return parts.length ? parts.join(", ") : "Nothing yet";
+        })()}
         purpose={"Every value and key file handed to the script, by the name the script reads it under."}
         info={
           <>
@@ -1481,6 +1519,14 @@ export function JobComposer() {
 
       <ComposeSection
         title="When it runs"
+        collapseId="compose.when"
+        remembered={isEdit}
+        openAll={openAll}
+        summary={
+          scheduleRefs.length + inlineSchedules.length
+            ? `${scheduleRefs.length + inlineSchedules.length} schedule${scheduleRefs.length + inlineSchedules.length === 1 ? "" : "s"}`
+            : "Runs when someone runs it, unless something else below starts it"
+        }
         purpose={"Schedules, the calendars that hold it back, and what else starts it. With none it runs only when someone runs it."}
       >
       {/* JC20 — unified Schedule section: one "Schedule" area with two labelled
@@ -2052,19 +2098,81 @@ function KeyChip({ label, secret, isGlobal }: { label: string; secret?: boolean;
 // form was a single column of about twenty fields under identical small
 // labels, with nothing to show where "where it runs" ended and "what the
 // script is handed" began. Longer explanation goes behind the ⓘ, as on a field.
-function ComposeSection({ title, purpose, info, children }: { title: string; purpose: string; info?: React.ReactNode; children: React.ReactNode }) {
+//
+// 2.6.3 — a part folds from its heading (`collapseId`). Folded, it shows
+// `summary`, one line of what it holds, and its fields stay mounted in a
+// display:none wrapper, so nothing typed is lost and a save sends it. Three
+// guards: a NEW job opens every part and never reads or writes the stored
+// choices (folding one is for this visit); an edit uses the choices kept in
+// this browser; a failed save (`openAll` moves) opens every part for the rest
+// of the visit without rewriting a stored choice.
+function ComposeSection({
+  title,
+  purpose,
+  info,
+  children,
+  collapseId,
+  summary,
+  remembered,
+  openAll,
+}: {
+  title: string;
+  purpose: string;
+  info?: React.ReactNode;
+  children: React.ReactNode;
+  collapseId?: string;
+  summary?: React.ReactNode;
+  /** Use the choices kept in this browser (an edit), else fold for this visit only (a new job). */
+  remembered?: boolean;
+  /** Moves on a failed save: every part opens. */
+  openAll?: number;
+}) {
   const [showInfo, setShowInfo] = useState(false);
+  const [stored, setStored] = useSectionOpen(collapseId && remembered ? collapseId : undefined, true);
+  const [visit, setVisit] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (openAll) setVisit(true);
+  }, [openAll]);
+  const open = !collapseId ? true : (visit ?? (remembered ? stored : true));
+  const toggle = () => {
+    if (remembered && visit === null) setStored(!open);
+    else setVisit(!open);
+  };
+  const bodyId = useId();
   return (
     <section aria-label={title} style={{ display: "flex", flexDirection: "column", gap: 16, borderTop: `1px solid ${c.border}`, paddingTop: 18 }}>
       <div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <h2 style={{ margin: 0, fontSize: c.fontHead, fontWeight: 600, color: c.text }}>{title}</h2>
-          {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+          {collapseId ? (
+            <>
+              <span onClick={toggle} style={{ cursor: "pointer" }}>
+                <ExpandChevron open={open} style={{ width: 12, display: "inline-block" }} />
+              </span>
+              <h2 style={{ margin: 0, fontSize: c.fontHead, fontWeight: 600, color: c.text }}>
+                <button
+                  type="button"
+                  onClick={toggle}
+                  aria-expanded={open}
+                  aria-controls={bodyId}
+                  style={{ padding: 0, border: "none", background: "transparent", font: "inherit", color: "inherit", cursor: "pointer", textAlign: "left" }}
+                >
+                  {title}
+                </button>
+              </h2>
+            </>
+          ) : (
+            <h2 style={{ margin: 0, fontSize: c.fontHead, fontWeight: 600, color: c.text }}>{title}</h2>
+          )}
+          {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
         </div>
-        <div style={{ fontSize: c.fontSm, color: c.textSec, marginTop: 2, maxWidth: "70ch" }}>{purpose}</div>
-        {info != null && showInfo && <InfoBody margin="8px 0 0">{info}</InfoBody>}
+        <div style={{ fontSize: c.fontSm, color: c.textSec, marginTop: 2, maxWidth: "70ch" }}>
+          {open ? purpose : (summary ?? purpose)}
+        </div>
+        {open && info != null && showInfo && <InfoBody margin="8px 0 0">{info}</InfoBody>}
       </div>
-      {children}
+      <div id={bodyId} style={open ? { display: "flex", flexDirection: "column", gap: 16 } : { display: "none" }}>
+        {children}
+      </div>
     </section>
   );
 }

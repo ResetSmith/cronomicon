@@ -105,9 +105,12 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { JobComposer } from "./JobComposer";
+import { resetSectionChoicesForTests, sectionChoice } from "../components/sectionChoices";
 
 beforeEach(() => {
   writes.length = 0;
+  localStorage.clear();
+  resetSectionChoicesForTests();
 });
 afterEach(cleanup);
 
@@ -140,5 +143,67 @@ describe("JobComposer — what a save sends does not move (2.6.3)", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(sent().map((w) => `${w.method} ${w.path}`)).toEqual(["PUT /jobs/{jobId}"]);
     expect(sent()).toMatchSnapshot();
+  });
+});
+
+// 2.6.3 — the composer's parts fold. Folding is a drawing too: a part folded
+// still sends what it holds, a new job opens everything and ignores (and does
+// not write) the stored choices, and a failed save opens every part.
+describe("JobComposer — folding parts (2.6.3)", () => {
+  const partOpen = (q: ReturnType<typeof within>, title: string) =>
+    q.getByRole("button", { name: title }).getAttribute("aria-expanded") === "true";
+
+  it("an edit folded everywhere still sends exactly what it did", async () => {
+    localStorage.setItem(
+      "am_sections",
+      JSON.stringify({ "compose.what": false, "compose.where": false, "compose.login": false, "compose.receives": false, "compose.when": false }),
+    );
+    const q = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
+    expect(partOpen(q, "Where it runs")).toBe(false);
+    // Folded, the part says what it holds.
+    expect(q.getByText("Prod · groups web")).toBeTruthy();
+    fireEvent.click(q.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent().some((w) => w.method === "PUT" && w.path === "/jobs/{jobId}")).toBe(true));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent().map((w) => `${w.method} ${w.path}`)).toEqual(["PUT /jobs/{jobId}"]);
+    expect(sent()[0].body).toMatchObject({ targetGroups: ["web"], sshUser: "deploy", env: { REGION: "eu-west-1", EMPTY: "" } });
+  });
+
+  it("a value typed, then folded away, is sent", async () => {
+    const q = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
+    fireEvent.change(q.getByDisplayValue("deploy"), { target: { value: "ops" } });
+    fireEvent.click(q.getByRole("button", { name: "How it logs in" }));
+    expect(partOpen(q, "How it logs in")).toBe(false);
+    expect(sectionChoice("compose.login")).toBe(false);
+    fireEvent.click(q.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent().some((w) => w.method === "PUT")).toBe(true));
+    expect(sent().find((w) => w.method === "PUT")!.body).toMatchObject({ sshUser: "ops" });
+  });
+
+  it("a new job opens every part, whatever is stored, and folding one is for this visit", async () => {
+    localStorage.setItem("am_sections", JSON.stringify({ "compose.where": false }));
+    const q = renderComposer("/compose");
+    await waitFor(() => expect(q.getByRole("button", { name: "Where it runs" })).toBeTruthy());
+    expect(partOpen(q, "Where it runs")).toBe(true);
+    fireEvent.click(q.getByRole("button", { name: "What runs" }));
+    expect(partOpen(q, "What runs")).toBe(false);
+    expect(sectionChoice("compose.what")).toBeUndefined();
+  });
+
+  it("a failed save opens every folded part", async () => {
+    const q = renderComposer("/compose");
+    await waitFor(() => expect(q.getByRole("button", { name: "What runs" })).toBeTruthy());
+    fireEvent.click(q.getByRole("button", { name: "What runs" }));
+    fireEvent.click(q.getByRole("button", { name: "When it runs" }));
+    expect(partOpen(q, "What runs")).toBe(false);
+    // No name, no script: refused before anything is sent.
+    fireEvent.click(q.getByRole("button", { name: /^(Create|Save)/ }));
+    await waitFor(() => expect(partOpen(q, "What runs")).toBe(true));
+    expect(partOpen(q, "When it runs")).toBe(true);
+    expect(sent()).toEqual([]);
   });
 });
