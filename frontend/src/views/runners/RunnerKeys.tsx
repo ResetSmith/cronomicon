@@ -98,10 +98,17 @@ export function RunnerKeysSection({
   const canTest = canConfig && !local && (runner.features ?? []).includes("test-connection") && !!runner.id;
   const testable = [...assigned, ...unrestricted.filter((u) => !assigned.some((a) => a.id === u.id)).map((u) => ({ id: u.id, label: u.label }))];
   const runnerName = runner.name ?? runner.id ?? "";
+  // 2.6.3: what a folded section still says, from the warnings drawn below.
+  const marks = [
+    !local && storage.warn ? "written to disk" : "",
+    unrestricted.length > 0 ? `${unrestricted.length} unrestricted` : "",
+    !local && localKeys.length > 0 && !switchOff ? "keeps keys of its own" : "",
+  ].filter(Boolean);
 
   return (
     <Section
       collapseId="runners.sshKeys"
+      mark={marks.length ? `⚠ ${marks.join(" · ")}` : undefined}
       title="SSH keys"
       info={
         <>

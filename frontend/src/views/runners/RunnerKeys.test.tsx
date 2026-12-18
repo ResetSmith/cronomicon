@@ -74,3 +74,35 @@ describe("RunnerKeysSection", () => {
     expect(await screen.findByText("Not reported, so counted as disk.")).toBeTruthy();
   });
 });
+
+describe("RunnerKeysSection — folded (2.6.3)", () => {
+  it("keeps its warnings in the folded heading", async () => {
+    const { resetSectionChoicesForTests } = await import("../../components/sectionChoices");
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    render(<RunnerKeysSection runner={RUNNER} canConfig onTestConnection={() => {}} />);
+    await screen.findAllByText(/open_key/);
+    fireEvent.click(screen.getByRole("button", { name: "SSH keys" }));
+    expect(screen.getByText("⚠ written to disk · 1 unrestricted · keeps keys of its own")).toBeTruthy();
+    localStorage.clear();
+    resetSectionChoicesForTests();
+  });
+
+  it("has no mark when nothing needs attention", async () => {
+    const { resetSectionChoicesForTests } = await import("../../components/sectionChoices");
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    GET.mockImplementationOnce(async () => ({ data: { keys: [] } })).mockImplementationOnce(async () => ({ data: [] }));
+    render(
+      <RunnerKeysSection
+        runner={{ ...RUNNER, secretStorage: "memory", toolchains: { localKeys: [] } }}
+        canConfig
+        onTestConnection={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "SSH keys" }));
+    expect(screen.queryByText(/^⚠/)).toBeNull();
+    localStorage.clear();
+    resetSectionChoicesForTests();
+  });
+});

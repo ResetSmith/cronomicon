@@ -1148,6 +1148,9 @@ function RunnerDetail({
               it goes away — and the one-step way to hand that over. */}
           <Section
             collapseId="runners.scopes"
+            // Kept mounted: Replace's dialog and the hand-over notice live here.
+            keepMounted
+            mark={successor ? `⚠ host keys to copy to ${successor.name}` : undefined}
             title={`Scopes served${servedScopes.length ? ` (${servedScopes.length})` : ""}`}
             info={
               <>
@@ -1282,8 +1285,8 @@ function RunnerDetail({
           two columns, at full width: these are tables of fingerprints, and a
           fingerprint that wraps is one nobody compares. */}
       {canConfig && runner.id != null && (
+        // Does not fold: a key review is worked through while it is open.
         <Section
-          collapseId="runners.hostKeys"
           title="Trusted host keys"
           info={
             local ? (

@@ -56,15 +56,23 @@ export function RunnerCertGrantsSection({
   ownerAgencyId?: string;
   canConfig: boolean;
 }) {
+  const [gone, setGone] = useState(0);
   if (!ownerAgencyId || !runnerShowsCertGrants({ kind, ownerAgencyId, canConfig })) return null;
   return (
-    <Section title="SSH certificates" collapseId="runners.certificates">
-      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} />
+    // Kept mounted while folded: the grants and addresses are a draft until
+    // saved, and a grant whose scope is gone is the folded section's mark.
+    <Section
+      title="SSH certificates"
+      collapseId="runners.certificates"
+      keepMounted
+      mark={gone > 0 ? `⚠ ${gone} grant${gone === 1 ? "" : "s"} for a scope that is gone` : undefined}
+    >
+      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} onGone={setGone} />
     </Section>
   );
 }
 
-function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: string }) {
+function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgencyId: string; onGone?: (n: number) => void }) {
   const [bump, setBump] = useState(0);
   const q = useGet<Grants>(() => api.GET("/runners/{id}/cert-grants", { params: { path: { id: runnerId } } }), [runnerId, bump]);
   const scopes = useGet<Scope[]>(() => api.GET("/scopes"), []);
@@ -93,6 +101,11 @@ function Body({ runnerId, ownerAgencyId }: { runnerId: string; ownerAgencyId: st
     setAddresses((stored.certSourceAddresses ?? []).join("\n"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedAddrKey]);
+
+  const goneCount = list.filter((g) => g.scopeGone).length;
+  useEffect(() => {
+    onGone?.(goneCount);
+  }, [goneCount, onGone]);
 
   if (q.loading && !stored) return <InlineLoading what="the runner's certificate grants" />;
   if (q.error || !stored) return <Para tone="danger">{q.error ?? "Not available."}</Para>;

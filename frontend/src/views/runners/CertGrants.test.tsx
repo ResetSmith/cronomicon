@@ -140,3 +140,18 @@ describe("RunnerCertGrantsSection — unreadable source addresses", () => {
     expect((PUT.mock.calls[0] as unknown as [string, { body: object }])[1].body).toEqual({ addresses: ["10.20.0.0/16"] });
   });
 });
+
+describe("RunnerCertGrantsSection — folded (2.6.3)", () => {
+  it("names a grant for a scope that is gone in the folded heading", async () => {
+    const { resetSectionChoicesForTests } = await import("../../components/sectionChoices");
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    serve([{ scopeId: "sc-gone", scopeName: "old", scopeGone: true, principal: "ops" }]);
+    render(<RunnerCertGrantsSection runnerId="r1" kind="agent" ownerAgencyId="ag:FIN" canConfig />);
+    await screen.findByText(/the scope is gone: this grants nothing/);
+    fireEvent.click(screen.getByRole("button", { name: "SSH certificates" }));
+    expect(screen.getByText("⚠ 1 grant for a scope that is gone")).toBeTruthy();
+    localStorage.clear();
+    resetSectionChoicesForTests();
+  });
+});

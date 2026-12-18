@@ -50,7 +50,6 @@ describe("foldable section ids (2.6.3)", () => {
         "runners.agency",
         "runners.capabilities",
         "runners.certificates",
-        "runners.hostKeys",
         "runners.injection",
         "runners.registration",
         "runners.reliability",

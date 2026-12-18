@@ -96,10 +96,13 @@ describes 2.6.3.
   *Analytics* on one job and every job shows it folded). Everything starts
   open. A folded section keeps its count in its title and shows a mark for a
   warning it holds (references that will not resolve, serious lint findings,
-  required inputs a run went without, a run still going), and what it would
+  required inputs a run went without, a run still going, a runner's keys
+  written to disk or open to any of its agency's runners, a certificate grant
+  for a scope that is gone), and what it would
   load is not asked for. Scopes' three sections are remembered the same way
   and still start closed. History's acknowledgement and notes card does not
-  fold. The job composer's five parts fold too, each saying in one line what
+  fold, and neither does a runner's Trusted host keys (a key review is worked
+  through while it is open). The job composer's five parts fold too, each saying in one line what
   it holds; a new job always opens with every part open, and a failed save
   opens them all.
 - **A schedule's values in the composer and the job's panel.** A schedule can
