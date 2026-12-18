@@ -90,6 +90,7 @@ describe("foldable section ids (2.7.0)", () => {
   it("pins the folds kept through useSectionOpen", () => {
     const src = (f: string) => readFileSync(resolve(__dirname, "..", f), "latin1");
     expect(src("views/Runners.tsx")).toContain(`useSectionOpen("runners.registrationTokens"`);
+    expect(src("views/settings/SshCertificates.tsx")).toContain(`useSectionOpen("settings.sshCertFiles"`);
   });
 
   // Scopes keeps its three sections' choices through sectionChoice with ids

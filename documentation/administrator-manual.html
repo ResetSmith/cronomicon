@@ -7341,6 +7341,13 @@ sudo ls -la /var/lib/cronomicon-runner-&lt;instance&gt;/.ssh   # one per --insta
                     of issuer. An agency with no active issuer has certificates off. There is no installation-wide
                     CA: the built-in agency has none (<code>422 no_installation_ca</code>), and each agency's hosts
                     trust its own CA only. An issuer is one of two kinds.</p>
+                <p>The screen (2.7.0) has up to four cards. <strong>Issuers</strong> shows both slots, and its
+                    <em>Next</em> row holds the rotation: <strong>Add a next CA&hellip;</strong> while there is none,
+                    else <strong>Switch to the next CA</strong> and <strong>Drop the next CA</strong>; the procedure is
+                    behind the card's &#9432;. <strong>Maximum validity</strong> follows. <strong>CA keys</strong> (the
+                    list, Return and <strong>Retire in an emergency</strong>) and <strong>Files for the hosts</strong>
+                    (folded until opened, the choice kept in this browser) appear once the agency has had a CA, and
+                    stay after an emergency retirement leaves it with no issuer.</p>
                 <p><strong>A Cronomicon-managed CA</strong> (the form's choice <em>A CA Cronomicon keeps</em>; no
                     setup). Its private key is made in the server, sealed
                     under the KEK and bound to its row, never shown, and no route reveals or exports it. Its
@@ -7546,7 +7553,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     whatever the active one is (Cronomicon-managed to the agency's Vault / OpenBao, or back).</p>
                 <ol class="steps">
                     <li><strong>Make the next CA</strong> (Settings &rarr; SSH certificates &rarr;
-                        <strong>Rotation</strong>): a Cronomicon-managed CA, or a Vault / OpenBao issuer on a second
+                        <strong>Issuers</strong> &rarr; <strong>Add a next CA&hellip;</strong>): a Cronomicon-managed CA, or a Vault / OpenBao issuer on a second
                         mount. Until the switch, runs are signed by the active CA.</li>
                     <li><strong>Put its line on the hosts</strong> of each certificate scope: <strong>Publish the next
                             CA</strong>, a setup run (&sect;7.5e), or your own configuration management with the

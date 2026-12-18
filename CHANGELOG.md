@@ -277,6 +277,11 @@ describes 2.7.0.
   Compact puts each entry on one line (its summary cut short, the whole of
   it on hover), about twice as many on a screen. Remembered in this browser;
   Comfortable is the default and the cards as they were.
+- **Settings → SSH certificates, fewer cards.** Rotation is part of
+  Issuers (the Next row: Add a next CA…, or Switch and Drop), each card's
+  explanation is behind its ⓘ, CA keys and Files for the hosts appear once
+  the agency has had a CA, and the files are a fold kept closed until
+  opened. Every request is the same.
 - **Schedules → Reactions with none yet** says what a reaction is in one
   example, where to add one (the editor of the definition that should run,
   under *When it runs*, or `spec.reactions`), why *stopped* is an outcome of

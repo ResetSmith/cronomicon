@@ -141,16 +141,20 @@ export function matchesStatus(label: string, status?: string | null): boolean {
 export function Card({
   title,
   action,
+  info,
   noPad,
   style,
   children,
 }: {
   title?: ReactNode;
   action?: ReactNode;
+  /** Explanation behind an ⓘ beside the title, as `Section`'s (2.7.0). */
+  info?: ReactNode;
   noPad?: boolean;
   style?: CSSProperties;
   children: ReactNode;
 }) {
+  const [showInfo, setShowInfo] = useState(false);
   return (
     <div
       style={{
@@ -185,14 +189,18 @@ export function Card({
             borderBottom: noPad ? `1px solid ${c.border}` : undefined,
           }}
         >
-          {typeof title === "string" ? (
-            <div style={{ fontSize: c.fontHead, fontWeight: 600, color: c.text }}>{title}</div>
-          ) : (
-            title
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {typeof title === "string" ? (
+              <div style={{ fontSize: c.fontHead, fontWeight: 600, color: c.text }}>{title}</div>
+            ) : (
+              title
+            )}
+            {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+          </div>
           {action}
         </div>
       )}
+      {info != null && showInfo && <InfoBody margin={noPad ? "10px 16px" : "-4px 0 12px"}>{info}</InfoBody>}
       {children}
     </div>
   );
