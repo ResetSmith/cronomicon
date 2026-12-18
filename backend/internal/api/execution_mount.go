@@ -4783,8 +4783,8 @@ func (s *Server) fetchRunByID(r *http.Request, traceID string) map[string]any {
 }
 
 // fetchRun reads one run as its detail serves it; withEnv adds the values it
-// was given (2.7.0), masked with the same caches as its outputs, so the
-// injected-value work is done once. A read of them that fails leaves them out.
+// was given (2.7.0), masked with the same caches as its outputs: the run's
+// redactor is built once (runRedactor) and serves all three. A read of them that fails leaves them out.
 func (s *Server) fetchRun(r *http.Request, traceID string, withEnv bool) map[string]any {
 	rr, ok := s.fetchRunRaw(r, traceID)
 	if !ok {
@@ -4931,6 +4931,16 @@ type runMapCaches struct {
 	// request; injectResolverBuilt guards the (possibly nil) result.
 	injectResolver      *runref.Resolver
 	injectResolverBuilt bool
+	// detailRedactors is a run's detail redactor, built once per run per
+	// request: a detail masks its outputs, its typed overrides and the values
+	// it was given with it, and each build may read a secret store (the review
+	// of 2.7.0). A nil redactor fails closed.
+	detailRedactors map[string]detailRedactor
+}
+
+type detailRedactor struct {
+	red *runner.Redactor
+	ok  bool
 }
 
 // newRunRedactor is a test seam so the CC.3 regression test can count redactor
@@ -5297,28 +5307,7 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 	if len(outputs) == 0 {
 		return outputs
 	}
-	scope := rr.scope.String
-
-	var injected []string
-	var injectedNames []secrets.NamedValue
-	injectOK := true
-	if c.detail {
-		injected, injectedNames, injectOK = c.injectedRedactionValues(rr)
-	}
-
-	// With injected values, build a one-off redactor seeded with both the per-scope
-	// stored secrets AND the injected dictionary (reusing NewRedactor's short-value
-	// filtering and longest-first ordering); otherwise reuse the cached per-scope
-	// redactor.
-	var red *runner.Redactor
-	if len(injected) > 0 {
-		if r, err := newRunRedactor(c.ctx, c.s.db, c.s.cfg, scope, runAgencyIDs(rr.ownerAgency.String), injected...); err == nil {
-			// 2.7.0: under its name, as the run's log shows it.
-			red = r.WithNames(injectedNames)
-		}
-	} else {
-		red = c.redactor(scope, rr.ownerAgency.String)
-	}
+	red, injectOK := c.runRedactor(rr)
 
 	// Fail closed: a failed redactor build OR an unresolved injected dictionary
 	// (e.g. a Vault outage for a run that DID declare secrets) must not render a
@@ -5335,6 +5324,40 @@ func (c *runMapCaches) redactOutputs(rr runRaw, outputs map[string]string) map[s
 		out[k] = string(red.Redact([]byte(v)))
 	}
 	return out
+}
+
+// runRedactor is the redactor a run's values are masked with: on a detail, one
+// seeded with the run's injected values too, built once per run per request
+// (it may read a secret store); else the cached per-scope one. ok is false
+// when the run's injected values could not be resolved: the caller fails
+// closed.
+func (c *runMapCaches) runRedactor(rr runRaw) (*runner.Redactor, bool) {
+	scope := rr.scope.String
+	if !c.detail {
+		return c.redactor(scope, rr.ownerAgency.String), true
+	}
+	if dr, ok := c.detailRedactors[rr.id]; ok {
+		return dr.red, dr.ok
+	}
+	injected, injectedNames, injectOK := c.injectedRedactionValues(rr)
+	// With injected values, build a one-off redactor seeded with both the per-scope
+	// stored secrets AND the injected dictionary (reusing NewRedactor's short-value
+	// filtering and longest-first ordering); otherwise reuse the cached per-scope
+	// redactor.
+	var red *runner.Redactor
+	if len(injected) > 0 {
+		if r, err := newRunRedactor(c.ctx, c.s.db, c.s.cfg, scope, runAgencyIDs(rr.ownerAgency.String), injected...); err == nil {
+			// 2.7.0: under its name, as the run's log shows it.
+			red = r.WithNames(injectedNames)
+		}
+	} else {
+		red = c.redactor(scope, rr.ownerAgency.String)
+	}
+	if c.detailRedactors == nil {
+		c.detailRedactors = map[string]detailRedactor{}
+	}
+	c.detailRedactors[rr.id] = detailRedactor{red: red, ok: injectOK}
+	return red, injectOK
 }
 
 // injectedRedactionValues resolves the run's injected SECRET values (vault-source

@@ -285,26 +285,36 @@ func (d *Dictionary) Redact(p []byte) []byte {
 	if d == nil || len(d.values) == 0 || len(p) == 0 {
 		return p
 	}
+	// spans stays sorted by start and disjoint. Each value's matches come out
+	// of bytes.Index in order and do not overlap one another, so a value's
+	// matches are merged into the spans in ONE sweep: linear per value that
+	// matched, where checking every match against every span found so far was
+	// quadratic in the matches (a 1 MiB line repeating a short secret held the
+	// log ingest for minutes; the review of 2.7.0).
 	var spans []span
+	var starts []int
 	for i, v := range d.values {
 		if v == "" {
 			continue
 		}
 		vb := []byte(v)
+		starts = starts[:0]
 		for from := 0; from <= len(p)-len(vb); {
 			k := bytes.Index(p[from:], vb)
 			if k < 0 {
 				break
 			}
 			start := from + k
+			starts = append(starts, start)
 			from = start + len(vb)
-			spans = addSpan(spans, start, from, i)
+		}
+		if len(starts) > 0 {
+			spans = mergeMatches(spans, starts, len(vb), i)
 		}
 	}
 	if len(spans) == 0 {
 		return p
 	}
-	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 	out := make([]byte, 0, len(p)+len(spans)*len(Mask))
 	at := 0
 	for _, sp := range spans {
@@ -315,26 +325,56 @@ func (d *Dictionary) Redact(p []byte) []byte {
 	return append(out, p[at:]...)
 }
 
-// addSpan records a match of value i at [start, end): nothing when it lies
-// inside a match already found, merged with every match it partly overlaps.
-func addSpan(spans []span, start, end, i int) []span {
-	for _, sp := range spans {
-		if start >= sp.start && end <= sp.end {
-			return spans
-		}
-	}
-	merged := span{start: start, end: end, values: []int{i}}
-	kept := spans[:0]
-	for _, sp := range spans {
-		if start < sp.end && sp.start < end {
-			merged.start = min(merged.start, sp.start)
-			merged.end = max(merged.end, sp.end)
-			merged.values = append(sp.values, merged.values...)
+// mergeMatches adds value i's matches (starts, each n bytes long, in order and
+// not overlapping) to spans (sorted by start, disjoint), and returns the new
+// sorted, disjoint spans. The rules are Redact's: a match that lies inside a
+// stretch already found adds nothing (a longer value's match holds it, values
+// being longest first); a match that partly overlaps one is merged with it,
+// and the stretch carries both values. At an equal start the stretch already
+// found goes first, so a match inside it is dropped rather than merged.
+func mergeMatches(spans []span, starts []int, n, i int) []span {
+	out := make([]span, 0, len(spans)+len(starts))
+	// cur: the last stretch out holds value i (it is then its last value).
+	cur := false
+	si, mi := 0, 0
+	for si < len(spans) || mi < len(starts) {
+		if si < len(spans) && (mi >= len(starts) || spans[si].start <= starts[mi]) {
+			sp := spans[si]
+			si++
+			if k := len(out) - 1; k >= 0 && sp.start < out[k].end {
+				last := &out[k]
+				last.end = max(last.end, sp.end)
+				vals := make([]int, 0, len(last.values)+len(sp.values))
+				if cur {
+					vals = append(append(append(vals, last.values[:len(last.values)-1]...), sp.values...), i)
+				} else {
+					vals = append(append(vals, last.values...), sp.values...)
+				}
+				last.values = vals
+				continue
+			}
+			out = append(out, sp)
+			cur = false
 			continue
 		}
-		kept = append(kept, sp)
+		start, end := starts[mi], starts[mi]+n
+		mi++
+		if k := len(out) - 1; k >= 0 && start < out[k].end {
+			last := &out[k]
+			if end <= last.end {
+				continue // inside a stretch already found
+			}
+			last.end = end
+			if !cur {
+				last.values = append(append(make([]int, 0, len(last.values)+1), last.values...), i)
+				cur = true
+			}
+			continue
+		}
+		out = append(out, span{start: start, end: end, values: []int{i}})
+		cur = true
 	}
-	return append(kept, merged)
+	return out
 }
 
 // maskFor is the mask of one stretch: the names of the values found in it, at
