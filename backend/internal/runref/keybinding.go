@@ -273,6 +273,15 @@ func jobNamedPasswords(ctx context.Context, database *sql.DB, owners []Owner) ([
 	return nil, nil
 }
 
+// JobNamedPasswords is jobNamedPasswords for a reader outside dispatch: the
+// runs list asks whether a run was handed a secret held outside Cronomicon,
+// and a job's become and Ansible Vault passwords are among what it was handed
+// (the runner's collect pass adds them, runner/manifest.go). The bindings are file-delivered secrets, marked
+// InjectionOff as KeyBindingsNeedAgent reads them.
+func JobNamedPasswords(ctx context.Context, database *sql.DB, owners []Owner) ([]Binding, error) {
+	return jobNamedPasswords(ctx, database, owners)
+}
+
 // ReasonSecretsInjectionOff is the stored reason for RK-22's refusal.
 const ReasonSecretsInjectionOff = "Skipped: this job names a become or Ansible Vault password, and this installation hands no secret to any runner (CRONOMICON_SECRETS_INJECTION is off), so the run would start without it"
 

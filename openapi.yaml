@@ -13862,7 +13862,12 @@ components:
             2.7.0: the typed values under `env` and `ansibleExtraVars` are masked
             at display time as `outputs` are (a stored secret's value typed by
             hand reads `[REDACTED:<name>]`), on the list and the detail; their
-            names are kept, and the stored record is unchanged.
+            names are kept, and the stored record is unchanged. On the LIST, a
+            run that binds a secret held outside Cronomicon (a Vault, OpenBao or
+            AWS reference, the job's become and Ansible Vault passwords
+            included) has every typed value read `[REDACTED]`: the list
+            reads no store, so it cannot tell which typed value is that
+            secret's. The detail masks only the values that match.
           properties:
             env: { type: object, additionalProperties: { type: string } }
             hosts: { type: array, items: { type: string } }

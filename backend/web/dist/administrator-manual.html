@@ -9680,7 +9680,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <code>GET /runs</code> and <code>GET /runs/{traceId}</code> read
                     <code>[REDACTED:&lt;name&gt;]</code> where a value is a stored secret's (they were returned as
                     typed), so a script that reads typed values back from the API gets the masked text; the
-                    stored record is unchanged.</p>
+                    stored record is unchanged. On <code>GET /runs</code> a run that binds a secret held outside
+                    Cronomicon (Vault, OpenBao, AWS) has every typed value read <code>[REDACTED]</code>, plain
+                    ones included, because the list does not read the store; the single run shows them, masking
+                    only what matches.</p>
                 <p>One change refuses runs that ran before. A runner that uses its own inventory
                     (<code>-inventory local</code>) resolves a scope to every host its inventory file lists and
                     never applied a target to a shell run (Bash, Perl, PowerShell, Python): such a run went to the

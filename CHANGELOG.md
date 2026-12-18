@@ -310,9 +310,14 @@ describes 2.7.0.
   stored secret's value typed by hand reads `[REDACTED:<name>]`, and every
   value reads `[REDACTED]` when the masking cannot be built. The names are
   kept and the stored record is unchanged, so dispatch and a re-run are not
-  affected. As with outputs, the runs list masks against stored secrets
-  only; a run's detail also masks the secrets it was handed from an external
-  store, which the list does not read for every row.
+  affected. A run's detail also masks the secrets it was handed from an
+  external store. The runs list reads no store, so a run there that binds a
+  secret held outside Cronomicon (Vault, OpenBao, AWS) has every typed value
+  read `[REDACTED]`, plain ones included; open the run for the values. The
+  job's become and Ansible Vault passwords count as such secrets on the list.
+  A run's detail does not read them from the store: a value typed by hand
+  that equals one is masked there only when the password is held in
+  Cronomicon (its log masks it either way).
 - **History said a run does not record its job's fixed values.** It does
   (see *History lists the values a run was given*); the sentence is gone.
 - **The Run dialog states a job's own target.** A job that names a target

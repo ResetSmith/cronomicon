@@ -4936,6 +4936,11 @@ type runMapCaches struct {
 	// it was given with it, and each build may read a secret store (the review
 	// of 2.7.0). A nil redactor fails closed.
 	detailRedactors map[string]detailRedactor
+	// externalBound is, for the runs LIST, whether a run binds a secret held
+	// outside Cronomicon (2.7.0): such a run's typed values are all masked on
+	// the list, which reads no store. Keyed by job, script, scope and agency
+	// snapshot for a run that added no references of its own (listMasksTyped).
+	externalBound map[string]bool
 }
 
 type detailRedactor struct {
@@ -5251,6 +5256,14 @@ var typedOverrideMaps = []string{"env", "ansibleExtraVars"}
 // masks every value. A value of another type is left alone (nothing writes
 // one).
 func (c *runMapCaches) redactOverrides(rr runRaw, o map[string]any) map[string]any {
+	// 2.7.0: on the LIST, a run that binds a secret held outside Cronomicon
+	// has every typed value masked, names kept. The list reads no store, so
+	// it cannot tell which typed value is that secret's; the detail can, and
+	// masks only what matches.
+	maskAll := false
+	if !c.detail && hasTypedValues(o) {
+		maskAll = c.listMasksTyped(rr)
+	}
 	for _, key := range typedOverrideMaps {
 		raw, ok := o[key].(map[string]any)
 		if !ok || len(raw) == 0 {
@@ -5262,7 +5275,15 @@ func (c *runMapCaches) redactOverrides(rr runRaw, o map[string]any) map[string]a
 				vals[k] = sv
 			}
 		}
-		masked := c.redactOutputs(rr, vals)
+		var masked map[string]string
+		if maskAll {
+			masked = make(map[string]string, len(vals))
+			for k := range vals {
+				masked[k] = "[REDACTED]"
+			}
+		} else {
+			masked = c.redactOutputs(rr, vals)
+		}
 		out := make(map[string]any, len(raw))
 		for k, v := range raw {
 			if mv, ok := masked[k]; ok {
@@ -5274,6 +5295,112 @@ func (c *runMapCaches) redactOverrides(rr runRaw, o map[string]any) map[string]a
 		o[key] = out
 	}
 	return o
+}
+
+// hasTypedValues reports whether a run's override envelope holds any typed
+// value (a value for this run or an Ansible extra var).
+func hasTypedValues(o map[string]any) bool {
+	for _, key := range typedOverrideMaps {
+		if raw, ok := o[key].(map[string]any); ok && len(raw) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// listMasksTyped answers, for the runs LIST, "does this run bind a secret
+// held outside Cronomicon?" (2.7.0, the plan's item 10) from the database
+// alone: no store is read, so a list page never waits on one. A secret is
+// held outside when the row the resolver would pick for it
+// (runref.LookupEntityID, under the run's scope and agency snapshot) has a
+// source that is not exactly "stored": the store's own question, never a
+// literal "vault" (the GC rule). Variables and keys are not asked, as the
+// detail does not treat them as injected values.
+//
+// Fail closed: a snapshot, a binding set or a lookup that cannot be read, a
+// bound secret that is ambiguous or no longer found, answers true. Injection
+// switched off answers false: nothing was handed.
+//
+// A run that added no references of its own is answered once per job,
+// script, scope and agency snapshot in a request.
+func (c *runMapCaches) listMasksTyped(rr runRaw) bool {
+	if !c.s.cfg.SecretsInjectionEnabled {
+		return false
+	}
+	agencies, err := parseAgencySnapshot(rr.agenciesJSON)
+	if err != nil {
+		return true
+	}
+	key := ""
+	if len(runref.OverrideBindings(rr.overrideJSON.String)) == 0 {
+		sorted := append([]string(nil), agencies...)
+		sort.Strings(sorted)
+		key = strings.Join([]string{rr.jobUID.String, rr.jobSource.String, rr.jobName,
+			rr.scriptUID.String, rr.scriptRef.String, rr.scope.String,
+			strings.Join(sorted, "\x01")}, "\x00")
+		if v, ok := c.externalBound[key]; ok {
+			return v
+		}
+	}
+	v := c.bindsExternalSecret(rr, agencies)
+	if key != "" {
+		if c.externalBound == nil {
+			c.externalBound = map[string]bool{}
+		}
+		c.externalBound[key] = v
+	}
+	return v
+}
+
+// bindsExternalSecret is listMasksTyped's question, asked: every secret the
+// run binds (the detail's set, collectRunBindings) is looked up as dispatch
+// would look it up, and its source read.
+func (c *runMapCaches) bindsExternalSecret(rr runRaw, agencies []string) bool {
+	jobSrc := rr.jobSource.String
+	if jobSrc == "" {
+		jobSrc = "git"
+	}
+	bindings, err := collectRunBindings(c.ctx, c.s.db, rr.jobName, jobSrc, rr.jobUID.String, rr.scriptRef.String, rr.scriptUID.String, rr.overrideJSON.String)
+	if err != nil {
+		return true
+	}
+	// The job's become and Ansible Vault passwords are handed to the run too
+	// (the runner's collect pass, runner/manifest.go), so the list counts them.
+	// The DETAIL does not resolve them (the owner, 2026-12-18): it would read
+	// the store on every visit for a value nobody types by hand, and a run's
+	// log masks them already.
+	named, err := runref.JobNamedPasswords(c.ctx, c.s.db, []runref.Owner{{Kind: "job", Source: jobSrc, Name: rr.jobName, UID: rr.jobUID.String}})
+	if err != nil {
+		return true
+	}
+	bindings = append(bindings, named...)
+	for _, b := range bindings {
+		if b.Kind != runref.KindSecret {
+			continue
+		}
+		id, found, err := runref.LookupEntityID(c.ctx, c.s.db, runref.KindSecret, b.Name, rr.scope.String, agencies)
+		if err != nil || !found {
+			return true
+		}
+		var source string
+		if err := c.s.db.QueryRowContext(c.ctx, `SELECT source FROM secrets WHERE id = ?`, id).Scan(&source); err != nil || source != "stored" {
+			return true
+		}
+	}
+	return false
+}
+
+// parseAgencySnapshot reads a run's agency snapshot as runref.RunAgencies
+// does: NULL, empty and "[]" are none; anything else must be a JSON array.
+func parseAgencySnapshot(v sql.NullString) ([]string, error) {
+	out := []string{}
+	if !v.Valid || v.String == "" || v.String == "[]" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(v.String), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // parseOutputsJSON decodes a run's captured A12 outputs map (nil if absent/invalid).
