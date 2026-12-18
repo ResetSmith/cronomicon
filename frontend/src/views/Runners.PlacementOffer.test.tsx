@@ -167,3 +167,19 @@ describe("Runners — placement suggestion (DR-7)", () => {
     expect(POST).not.toHaveBeenCalledWith("/runners/{runnerId}/placement", expect.anything());
   });
 });
+
+describe("Runners — a folded Agency section still says an offer waits (2.7.0)", () => {
+  it("marks the folded section", async () => {
+    const { resetSectionChoicesForTests } = await import("../components/sectionChoices");
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    renderRunners();
+    await expand("ansible-rh8");
+    await screen.findByText(/Previous placement found/i);
+    fireEvent.click(screen.getByRole("button", { name: "Agency" }));
+    expect(screen.queryByText(/Previous placement found/i)).toBeNull();
+    expect(screen.getByText("⚠ bindings to restore")).toBeTruthy();
+    localStorage.clear();
+    resetSectionChoicesForTests();
+  });
+});

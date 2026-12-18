@@ -65,6 +65,8 @@ const BINDINGS = [
 ];
 
 const writes: { method: string; path: string; body: unknown }[] = [];
+// When set, the server refuses the job's save (a 422 on a field).
+let refusePut = false;
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -72,6 +74,8 @@ vi.mock("../api/client", async (importOriginal) => {
     vi.fn(async (path: string, opts?: { body?: unknown }) => {
       writes.push({ method, path, body: opts?.body });
       if (path === "/references/validate") return { data: { results: [] }, response: { ok: true, status: 200 } };
+      if (refusePut && method === "PUT" && path === "/jobs/{jobId}")
+        return { error: { code: "validation_failed", message: "timeoutSeconds is out of range" }, response: { ok: false, status: 422 } };
       return { data: { id: 99 }, response: { ok: true, status: 200 } };
     });
   return {
@@ -109,6 +113,7 @@ import { resetSectionChoicesForTests, sectionChoice } from "../components/sectio
 
 beforeEach(() => {
   writes.length = 0;
+  refusePut = false;
   localStorage.clear();
   resetSectionChoicesForTests();
 });
@@ -168,7 +173,46 @@ describe("JobComposer — folding parts (2.7.0)", () => {
     await waitFor(() => expect(sent().some((w) => w.method === "PUT" && w.path === "/jobs/{jobId}")).toBe(true));
     await new Promise((r) => setTimeout(r, 200));
     expect(sent().map((w) => `${w.method} ${w.path}`)).toEqual(["PUT /jobs/{jobId}"]);
-    expect(sent()[0].body).toMatchObject({ targetGroups: ["web"], sshUser: "deploy", env: { REGION: "eu-west-1", EMPTY: "" } });
+    const folded = sent()[0].body;
+
+    // The same job, opened with every part open and saved untouched: the
+    // bodies are the same, field for field (the review of 2.7.0).
+    cleanup();
+    writes.length = 0;
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    const q2 = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q2.getByDisplayValue("Everything set.")).toBeTruthy());
+    await waitFor(() => expect(q2.getByDisplayValue("BECOME")).toBeTruthy());
+    fireEvent.click(q2.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent().some((w) => w.method === "PUT" && w.path === "/jobs/{jobId}")).toBe(true));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(folded).toEqual(sent().find((w) => w.method === "PUT")!.body);
+  });
+
+  it("a folded part still says what needs a look", async () => {
+    localStorage.setItem("am_sections", JSON.stringify({ "compose.receives": false }));
+    const q = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    expect(partOpen(q, "What the script receives")).toBe(false);
+    // EMPTY is a blank fixed value; TICKET is required, has no default and the
+    // job is scheduled, so no schedule can answer it.
+    expect(q.getByText(/⚠ 1 empty fixed value · 1 input no schedule can answer/)).toBeTruthy();
+  });
+
+  it("a save the server refuses opens every part, Limits included", async () => {
+    localStorage.setItem("am_sections", JSON.stringify({ "compose.where": false, "compose.when": false }));
+    refusePut = true;
+    const q = renderComposer("/compose?id=7");
+    await waitFor(() => expect(q.getByDisplayValue("Everything set.")).toBeTruthy());
+    await waitFor(() => expect(q.getByDisplayValue("BECOME")).toBeTruthy());
+    const limits = q.getByText("Limits, retries and tags").closest("details") as HTMLDetailsElement;
+    expect(limits.open).toBe(false);
+    fireEvent.click(q.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(q.getByText("timeoutSeconds is out of range")).toBeTruthy());
+    expect(partOpen(q, "Where it runs")).toBe(true);
+    expect(partOpen(q, "When it runs")).toBe(true);
+    expect(limits.open).toBe(true);
   });
 
   it("a value typed, then folded away, is sent", async () => {

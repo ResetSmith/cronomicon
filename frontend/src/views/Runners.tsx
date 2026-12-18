@@ -1127,6 +1127,8 @@ function RunnerDetail({
               placed a runner in any number of agencies. */}
           <Section
             collapseId="runners.agency"
+            // The placement offer lives here: folded, the title still says so.
+            mark={canConfig && runner.placementSuggestion ? "⚠ bindings to restore" : undefined}
             title="Agency"
             info={
               <>

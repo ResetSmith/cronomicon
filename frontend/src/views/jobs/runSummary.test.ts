@@ -178,7 +178,17 @@ describe("buildRunSummary — where it runs", () => {
     const m = group(base(), "method")!;
     expect(m.rows.map((r) => r.key)).toEqual(["defaultLogin"]);
     expect(m.rows[0].value).toBe("each host's own user and key");
+    expect(m.rows[0].label).toBe("Logs in as");
     expect(m.rows.every((r) => r.accent === undefined)).toBe(true);
+  });
+
+  // The review of 2.7.0: Ansible reads its inventory's login, and a
+  // certificate scope hands no key to the run, so none is named.
+  it("words the default login per type and on a certificate scope", () => {
+    expect(row(base({ ansible: true }), "method", "defaultLogin")!.value).toBe("the inventory's user and key");
+    expect(row(base({ certScope: true }), "method", "defaultLogin")!.value).toBe("a certificate made for the run");
+    const named = row(base({ certScope: true, jobSshUser: "deploy", jobSshCredential: "login_key" }), "method", "connectAs")!;
+    expect(named.value).toBe("user deploy");
   });
 
   it("accents an overridden scope and names the job's default", () => {

@@ -334,6 +334,12 @@ export function JobComposer() {
   // view. Counted per refusal, not from `err` changing: a second identical
   // refusal leaves `err` as it was (submit's setErr(null) is batched away).
   const [openAll, setOpenAll] = useState(0);
+  // A failed save opens the Limits part too: a refused field there would
+  // otherwise stay closed under its summary.
+  const limitsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (openAll && limitsRef.current) limitsRef.current.open = true;
+  }, [openAll]);
   const setErr = (m: string | null) => {
     setErrState(m);
     if (m) setOpenAll((n) => n + 1);
@@ -524,7 +530,11 @@ export function JobComposer() {
   const strayGroups = scopeGroups.length > 0 ? targetGroups.filter((g) => !scopeGroups.some((sg) => sg.name === g)) : [];
   const toggleTargetGroup = (g: string) => {
     setTargetHost("");
-    setTargetGroups((cur) => (cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g]));
+    const next = targetGroups.includes(g) ? targetGroups.filter((x) => x !== g) : [...targetGroups, g];
+    setTargetGroups(next);
+    // The typed box (a scope that lists no groups) shows the same list, so a
+    // switch of scope after ticking does not show an empty box over saved names.
+    setTargetGroupsText(next.join(", "));
   };
 
   // JC-P4 — env context for the chosen scope. '*'/empty scope = a global (mirrors the
@@ -626,6 +636,23 @@ export function JobComposer() {
   const jobEnvKeys = new Set(
     jobEnvRows.filter((r) => r.value.trim() !== "").map((r) => r.key.trim()).filter(Boolean),
   );
+  // The values the job's schedules hand to its runs, for the list and its summary.
+  const scheduleValueRows = [
+    ...scheduleRefs.flatMap((n) =>
+      Object.entries(schedules.find((s) => s.name === n)?.env ?? {}).map(([name, value]) => ({ schedule: n, name, value })),
+    ),
+    ...inlineSchedules
+      .filter((e) => e.name.trim())
+      .flatMap((e) => e.env.filter((r) => r.key.trim()).map((r) => ({ schedule: e.name.trim(), name: r.key.trim(), value: r.value, inline: true }))),
+  ];
+  const namedPrompts = jobPrompts.filter((p) => p.name.trim()).length;
+  const scheduleCount = scheduleRefs.length + inlineSchedules.filter((e) => e.name.trim() && e.cron.trim()).length;
+  // 2.7.0: what a folded part still says (the review of 2.7.0): the warnings
+  // each part draws, counted, so folding one never hides them.
+  const whereMark = [
+    strayGroups.length ? `${strayGroups.length} group${strayGroups.length === 1 ? "" : "s"} not in the scope` : "",
+    scope != null && scope !== "" && chosenScope && (chosenScope.agencies ?? []).length === 0 ? "the scope is in no agency" : "",
+  ].filter(Boolean);
   const unschedulableInputs = !hasSchedule
     ? []
     : jobPrompts
@@ -810,6 +837,8 @@ export function JobComposer() {
       const rerr = await saveReactionsFor("job", name.trim(), reactions.list);
       if (rerr) {
         setReactionErr(`The job was ${isEdit ? "saved" : "created"}, but its reactions were not: ${rerr}`);
+        // It is said in When it runs: open the parts so a folded one cannot hide it.
+        setOpenAll((n) => n + 1);
       } else {
         setReactionErr(null);
         reactions.setBaseline(reactions.list);
@@ -1005,6 +1034,7 @@ export function JobComposer() {
         collapseId="compose.where"
         remembered={isEdit}
         openAll={openAll}
+        mark={whereMark}
         summary={
           scope
             ? `${scope}${targetGroups.length ? ` · groups ${targetGroups.join(", ")}` : targetHost ? ` · ${targetHost}` : " · every host"}`
@@ -1130,7 +1160,13 @@ export function JobComposer() {
           )}
           <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
             {targetGroups.length > 0
-              ? `Every run of this job is limited to ${targetGroups.length === 1 ? "this group" : "these groups"}: Ansible is given the name${targetGroups.length === 1 ? "" : "s"} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
+              ? scopeGroups.length === 0 && runType && runType !== "ansible"
+                ? // A typed name on a scope that lists no groups: only Ansible can
+                  // use it there. A shell run is refused by an agent on its own
+                  // inventory (target_local_inventory) and by Cronomicon's
+                  // inventory when the group is not in it.
+                  `This scope lists no groups, so only an Ansible job can be limited by a typed name. A ${runType} run naming ${targetGroups.length === 1 ? "this group" : "these groups"} is refused: on a runner's own inventory, give the job a scope of its own there instead.`
+                : `Every run of this job is limited to ${targetGroups.length === 1 ? "this group" : "these groups"}: Ansible is given the name${targetGroups.length === 1 ? "" : "s"} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
               : "Limit every run of this job to inventory groups of the scope, in place of one target host."}
           </div>
         </Field>
@@ -1171,9 +1207,17 @@ export function JobComposer() {
         remembered={isEdit}
         openAll={openAll}
         summary={
-          sshUser || sshCredential
-            ? `${sshUser || "each host's own user"}${sshCredential ? ` · key ${sshCredential}` : ""}${becomePasswordSecret ? " · become password" : ""}`
-            : "Each host's own user and key"
+          [
+            sshUser || sshCredential
+              ? `${sshUser || "each host's own user"}${sshCredential ? ` · key ${sshCredential}` : ""}`
+              : runType === "ansible"
+                ? "The inventory's user and key"
+                : "Each host's own user and key",
+            runType === "ansible" && becomePasswordSecret.trim() ? "become password" : "",
+            runType === "ansible" && vaultPasswords.length ? `${vaultPasswords.length} Vault password${vaultPasswords.length === 1 ? "" : "s"}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
         }
         purpose={
           runType === "ansible"
@@ -1304,14 +1348,21 @@ export function JobComposer() {
         collapseId="compose.receives"
         remembered={isEdit}
         openAll={openAll}
+        mark={[
+          blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${blankEnvRows.length === 1 ? "" : "s"}` : "",
+          unschedulableInputs.length ? `${unschedulableInputs.length} input${unschedulableInputs.length === 1 ? "" : "s"} no schedule can answer` : "",
+          driftVars.length ? `${driftVars.length} variable${driftVars.length === 1 ? "" : "s"} nothing declares` : "",
+        ].filter(Boolean)}
         summary={(() => {
           const parts = [
             refBindings.length ? `${refBindings.length} stored` : "",
             sshKeys.length ? `${sshKeys.length} key file${sshKeys.length === 1 ? "" : "s"}` : "",
             jobEnvRows.filter((r) => r.key.trim()).length ? `${jobEnvRows.filter((r) => r.key.trim()).length} fixed` : "",
-            jobPrompts.length ? `${jobPrompts.length} asked at run time` : "",
+            namedPrompts ? `${namedPrompts} asked at run time` : "",
+            scheduleValueRows.length ? `${scheduleValueRows.length} from schedules` : "",
+            runnerOnly && preserved.envPassthrough.length ? `${preserved.envPassthrough.length} from the runner` : "",
           ].filter(Boolean);
-          return parts.length ? parts.join(", ") : "Nothing yet";
+          return parts.length ? parts.join(", ") : "Nothing of its own yet";
         })()}
         purpose={"Every value and key file handed to the script, by the name the script reads it under."}
         info={
@@ -1344,16 +1395,7 @@ export function JobComposer() {
           runType={runType}
           canManageEnv={canManageEnv}
           scriptRef={scriptRef}
-          scheduleValues={[
-            ...scheduleRefs.flatMap((n) =>
-              Object.entries(schedules.find((s) => s.name === n)?.env ?? {}).map(([name, value]) => ({ schedule: n, name, value })),
-            ),
-            ...inlineSchedules
-              .filter((e) => e.name.trim())
-              .flatMap((e) =>
-                e.env.filter((r) => r.key.trim()).map((r) => ({ schedule: e.name.trim(), name: r.key.trim(), value: r.value, inline: true })),
-              ),
-          ]}
+          scheduleValues={scheduleValueRows}
         />
         {/* What the form knows about these values and a list row cannot say:
             the variables the script uses, a fixed value left blank, a name that
@@ -1525,9 +1567,10 @@ export function JobComposer() {
         collapseId="compose.when"
         remembered={isEdit}
         openAll={openAll}
+        mark={[reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "", reactionErr ? "reactions not saved" : ""].filter(Boolean)}
         summary={
-          scheduleRefs.length + inlineSchedules.length
-            ? `${scheduleRefs.length + inlineSchedules.length} schedule${scheduleRefs.length + inlineSchedules.length === 1 ? "" : "s"}`
+          scheduleCount
+            ? `${scheduleCount} schedule${scheduleCount === 1 ? "" : "s"}`
             : "No schedules: it runs when someone runs it, or when a file arrives or a reaction starts it, if set here"
         }
         purpose={"Schedules, the calendars that hold it back, and what else starts it. With none it runs only when someone runs it."}
@@ -1696,7 +1739,10 @@ export function JobComposer() {
 
       {/* JC-P2 — advanced job-definition fields (collapsed by default). Editing these
           and the basics above re-sends the full state so the PUT preserves everything. */}
-      <details style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px" }}>
+      <details
+        ref={limitsRef}
+        style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 14px" }}
+      >
         <summary style={{ cursor: "pointer", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>
           Limits, retries and tags
         </summary>
@@ -2118,6 +2164,7 @@ function ComposeSection({
   summary,
   remembered,
   openAll,
+  mark,
 }: {
   title: string;
   purpose: string;
@@ -2129,6 +2176,8 @@ function ComposeSection({
   remembered?: boolean;
   /** Moves on a failed save: every part opens. */
   openAll?: number;
+  /** What a folded part still says: the warnings it holds (2.7.0). */
+  mark?: string[];
 }) {
   const [showInfo, setShowInfo] = useState(false);
   const [stored, setStored] = useSectionOpen(collapseId && remembered ? collapseId : undefined, true);
@@ -2170,6 +2219,7 @@ function ComposeSection({
         </div>
         <div style={{ fontSize: c.fontSm, color: c.textSec, marginTop: 2, maxWidth: "70ch" }}>
           {open ? purpose : (summary ?? purpose)}
+          {!open && mark && mark.length > 0 && <span style={{ color: c.warning, marginLeft: 8 }}>⚠ {mark.join(" · ")}</span>}
         </div>
         {open && info != null && showInfo && <InfoBody margin="8px 0 0">{info}</InfoBody>}
       </div>

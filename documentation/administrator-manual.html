@@ -9567,7 +9567,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                             </tr>
                             <tr>
                                 <td>Upgrade</td>
-                                <td><strong>From 2.6.2, <a href="#upgrade-2-6-3">2.7.0</a> is a change of image
+                                <td><strong>From 2.6.2, <a href="#upgrade-2-7-0">2.7.0</a> is a change of image
                                         with one migration that applies at the first start.</strong>
                                     <strong>From 2.6.1, <a href="#upgrade-2-6-2">2.6.2</a> is a change of
                                         image.</strong> <strong>From 2.6.0, follow <a href="#upgrade-2-6-1">From 2.6.0 to 2.6.1</a>: run
@@ -9656,7 +9656,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     </table>
                 </div>
 
-                <h4 id="upgrade-2-6-3">From 2.6.2 to 2.7.0</h4>
+                <h4 id="upgrade-2-7-0">From 2.6.2 to 2.7.0</h4>
                 <p>2.7.0 adds one migration, <code>2000_target_groups</code> (schema v2000): a column on
                     <code>jobs</code> and one on <code>runs</code> for a job's target groups
                     (<a href="#target-groups">&sect;4.3</a>). It applies at the first start and changes no
@@ -9668,7 +9668,22 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     secrets that Administration owns, so a person who can read an agency's run can see the name
                     (not the value) of an Administration secret when its value is in that run's output. A tool
                     that looks for the exact text <code>[REDACTED]</code> in a run's log must look for
-                    <code>[REDACTED</code>.</p>
+                    <code>[REDACTED</code>. The same masking now applies to what was typed for a run on the runs
+                    API: <code>overrides.env</code> and <code>overrides.ansibleExtraVars</code> on
+                    <code>GET /runs</code> and <code>GET /runs/{traceId}</code> read
+                    <code>[REDACTED:&lt;name&gt;]</code> where a value is a stored secret's (they were returned as
+                    typed), so a script that reads typed values back from the API gets the masked text; the
+                    stored record is unchanged.</p>
+                <p>One change refuses runs that ran before. A runner that uses its own inventory
+                    (<code>-inventory local</code>) resolves a scope to every host its inventory file lists and
+                    never applied a target to a shell run (Bash, Perl, PowerShell, Python): such a run went to the
+                    whole scope. From 2.7.0 a shell run there that names a target host, hosts or groups is refused
+                    (<code>409 target_local_inventory</code>). Before you upgrade, look for shell jobs with a target
+                    host or groups whose scope such a runner serves: give the hosts the job is meant for a scope of
+                    their own in the runner's file and point the job at it, remove the job's target if it is meant
+                    to run on every host, or run it as Ansible, which takes the target as <code>--limit</code>.
+                    Bind the segment's scopes to the runner, since Cronomicon does not route a run by what the
+                    runner's file holds (the runner install guide's worked example B).</p>
 
                 <h4 id="upgrade-2-6-2">From 2.6.1 to 2.6.2</h4>
                 <p>2.6.2 changes screens only: SSH Targets gains a view by scope and filters, a scope's and a

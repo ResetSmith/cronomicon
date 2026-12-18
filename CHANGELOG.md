@@ -95,8 +95,9 @@ describes 2.7.0.
   a stored secret's shows as `[REDACTED:NAME]`. History lists them under
   *Values it was given*, each tagged **for this run**, **set by Cronomicon**
   (a `CRONOMICON_` name a reaction or a file arrival adds) or **from the job
-  or its schedule**: the run keeps the merged value only, so that tag does
-  not say which of the two. Runs from before the upgrade show theirs too.
+  or its schedule** (**from the job** on a run with no schedule, *from the
+  job, the workflow or an earlier step* on a workflow step's run): the run
+  keeps the merged value only, so that tag does not say which of the two. Runs from before the upgrade show theirs too.
 - **Sections fold.** Every section of an expanded row on Jobs, Workflows,
   Runners, Scripts, Schedules and History's run detail folds from its title,
   and the choice is kept in this browser per page and section (fold
@@ -105,8 +106,9 @@ describes 2.7.0.
   warning it holds (references that will not resolve, serious lint findings,
   required inputs a run went without, a run still going, a runner's keys
   written to disk or open to any of its agency's runners, a certificate grant
-  for a scope that is gone), and what it would
-  load is not asked for. Scopes' three sections are remembered the same way
+  for a scope that is gone), and most folded sections load nothing (a job's
+  and a script's *What the script receives* and three of a runner's sections
+  stay loaded, since they hold a draft or work out their mark). Scopes' three sections are remembered the same way
   and still start closed. History's acknowledgement and notes card does not
   fold, and neither does a runner's Trusted host keys (a key review is worked
   through while it is open). The job composer's five parts fold too, each saying in one line what
@@ -220,8 +222,7 @@ describes 2.7.0.
   - *History's run detail* files what a run recorded under *What the script
     received*, *Where it ran*, *How it logged in* and *Advanced*, where it
     was one *Ad-hoc overrides (this run)* block and an *Injected references*
-    panel. Check mode still leads; empty headings are not drawn; it says a
-    run does not record the job's fixed values.
+    panel. Check mode still leads; empty headings are not drawn.
   - *The Run dialog's confirmation window* heads its inputs *Asked at run
     time* and names changes *Values for this run* (with each value, still an
     override), *Added for this run*, *Logs in as* and *When it runs*. The
@@ -265,7 +266,9 @@ describes 2.7.0.
   stored secret's value typed by hand reads `[REDACTED:<name>]`, and every
   value reads `[REDACTED]` when the masking cannot be built. The names are
   kept and the stored record is unchanged, so dispatch and a re-run are not
-  affected.
+  affected. As with outputs, the runs list masks against stored secrets
+  only; a run's detail also masks the secrets it was handed from an external
+  store, which the list does not read for every row.
 - **History said a run does not record its job's fixed values.** It does
   (see *History lists the values a run was given*); the sentence is gone.
 - **The Run dialog states a job's own target.** A job that names a target

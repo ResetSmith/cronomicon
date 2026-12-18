@@ -18,6 +18,7 @@ const JOB_BINDINGS: Record<number, { kind: string; name: string; reference?: str
   3: [{ kind: "key", name: "git_key", reference: "CRONOMICON_KEY_git_key" }],
   4: [{ kind: "key", name: "deploy", reference: "CRONOMICON_KEY_deploy" }],
   5: [],
+  7: [{ kind: "key", name: "deploy", reference: "CRONOMICON_KEY_deploy" }],
 };
 const SCRIPT_BINDINGS: Record<string, { kind: string; name: string; reference?: string }[]> = {
   "tools/deploy.sh": [{ kind: "var", name: "REGION", reference: "CRONOMICON_VAR_REGION" }],
@@ -31,8 +32,9 @@ const JOBS = {
     { id: 4, name: "job-everything", type: "ansible", scope: "Prod", source: "cronomicon", status: "success" },
     { id: 5, name: "job-terraform", type: "terraform", scope: "Prod", source: "cronomicon", status: "success" },
     { id: 6, name: "job-scheduled", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
+    { id: 7, name: "job-folded", type: "bash", scope: "Prod", source: "cronomicon", status: "success" },
   ],
-  totalItems: 6,
+  totalItems: 7,
   totalPages: 1,
   page: 1,
   pageSize: 50,
@@ -62,6 +64,13 @@ const DETAILS: Record<number, object> = {
       { name: "nightly", cron: "0 2 * * *", sourceRef: "nightly", env: { MODE: "fast", BATCH: "500" } },
       { name: "weekly", cron: "0 3 * * 0", sourceRef: null, env: {} },
     ],
+  },
+  // Scheduled, with a required input nothing answers and a key file a shell
+  // run takes only on an agent: both are said by a folded section's title.
+  7: {
+    ...JOBS.items[6],
+    prompts: [{ name: "TICKET", required: true }],
+    schedules: [{ name: "nightly", cron: "0 2 * * *", sourceRef: "nightly", env: {} }],
   },
 };
 
@@ -247,5 +256,19 @@ describe("Jobs — the panel in the composer's words (2.7.0)", () => {
     const q = await renderJobs("job-no-refs");
     expandRow(q, "job-no-refs");
     await waitFor(() => expect(q.getByText(/Each host.s own user and key/)).toBeTruthy());
+  });
+});
+
+describe("Jobs — a folded What the script receives still says what needs a look (2.7.0)", () => {
+  it("marks inputs no schedule can answer and key files that need an agent", async () => {
+    const { resetSectionChoicesForTests } = await import("../components/sectionChoices");
+    localStorage.clear();
+    resetSectionChoicesForTests();
+    localStorage.setItem("am_sections", JSON.stringify({ "jobs.receives": false }));
+    const q = await renderJobs("job-folded");
+    expandRow(q, "job-folded");
+    expect(await q.findByText("⚠ 1 input no schedule can answer · key files need an agent")).toBeTruthy();
+    localStorage.clear();
+    resetSectionChoicesForTests();
   });
 });

@@ -32,6 +32,24 @@ function SubLabel({ children }: { children: ReactNode }) {
   return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
 }
 
+/** The required inputs of a SCHEDULED job that nothing answers when a schedule
+ *  fires (no default, no non-empty fixed value, no schedule value): every
+ *  scheduled run records them as unfilled. The panel's warning and its folded
+ *  mark both read this. */
+export function unschedulableInputs(job: Pick<Job, "prompts" | "env" | "schedules" | "schedule">): string[] {
+  const scheduled = (job.schedules ?? []).length > 0 || !!job.schedule;
+  if (!scheduled) return [];
+  const jobEnvKeys = new Set(
+    Object.entries(job.env ?? {})
+      .filter(([, v]) => (v ?? "").trim() !== "")
+      .map(([k]) => k),
+  );
+  const scheduleEnvKeys = new Set((job.schedules ?? []).flatMap((s) => Object.keys(s.env ?? {})));
+  return (job.prompts ?? [])
+    .filter((p) => p.required && !!p.name && (p.default ?? "").trim() === "" && !jobEnvKeys.has(p.name) && !scheduleEnvKeys.has(p.name))
+    .map((p) => p.name as string);
+}
+
 export function JobReceives({
   job,
   jobId,
@@ -46,8 +64,9 @@ export function JobReceives({
   loaded: boolean;
   /** How many things the runs receive (inputs, references, fixed values, runner names), for the section's heading; null while loading. */
   onCount?: (n: number | null) => void;
-  /** 2.7.0: how many references will not resolve for the job's scope, for a folded section's mark. */
-  onProblems?: (n: number) => void;
+  /** 2.7.0: what a folded section's mark says (references that will not resolve, inputs no schedule
+   *  can answer, key files a shell run cannot take on the local runner); null when nothing needs a look. */
+  onProblems?: (mark: string | null) => void;
 }) {
   const fromGit = job.source === "git";
   const jobQ = useGet<{ bindings?: ReferenceBinding[] }>(
@@ -95,10 +114,19 @@ export function JobReceives({
   useEffect(() => {
     onCount?.(count);
   }, [count, onCount]);
-  const problems = refs.filter((b) => byKey[vk(b)] && !byKey[vk(b)].ok).length;
+  const unresolved = refs.filter((b) => byKey[vk(b)] && !byKey[vk(b)].ok).length;
+  const unanswered = unschedulableInputs(job).length;
+  const keysNeedAgent = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript) && !isRunnerOnly(job.type);
+  const mark = [
+    unresolved ? `${unresolved} will not resolve` : "",
+    unanswered ? `${unanswered} input${unanswered === 1 ? "" : "s"} no schedule can answer` : "",
+    keysNeedAgent ? "key files need an agent" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   useEffect(() => {
-    onProblems?.(problems);
-  }, [problems, onProblems]);
+    onProblems?.(mark ? `⚠ ${mark}` : null);
+  }, [mark, onProblems]);
 
   if (!ready) return <InlineLoading what="what this job's runs receive" />;
 

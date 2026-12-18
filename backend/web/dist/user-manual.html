@@ -2951,8 +2951,11 @@
                         should see: references that will not resolve, serious lint findings, required inputs a run went
                         without, a run still going, a runner's keys written to disk or open to any of its agency's
                         runners, a certificate grant for a scope that is gone.</li>
-                    <li>A folded section's content is not loaded, so folding what you never read (Analytics, a long
-                        log) makes the row open faster.</li>
+                    <li>A folded section mostly loads nothing, so folding what you never read (Analytics, a long
+                        log, a workflow's runs) makes the row open faster. A few stay loaded while folded, because
+                        they hold an unsaved draft or work out the warning their title shows: a job's and a script's
+                        <em>What the script receives</em>, and a runner's managed settings, scopes served and SSH
+                        certificates.</li>
                     <li>On Scopes the three sections (Inventory, Placement, SSH logins) start closed as before, and
                         are remembered the same way; Placement still opens itself when it has a problem, until you have
                         chosen.</li>
@@ -4096,8 +4099,9 @@
                     marker, the default and any allowed options; the job's and its script's stored secrets,
                     variables and key files, each by its derived <code>CRONOMICON_*</code> name with its kind, its
                     check and, for a script's, <em>from the script</em>; the job's <strong>fixed values</strong>;
-                    and the names it takes from the runner's environment); and <strong>When it runs</strong> (its
-                    working calendars, then file arrivals and the <strong>Schedules</strong> list). Change any of
+                    and the names it takes from the runner's environment); <strong>When it runs</strong> (its
+                    working calendars, drawn only when it has any); and, each a section of its own,
+                    <strong>Schedules</strong> and <strong>File arrivals</strong>. Change any of
                     them in the composer (<strong>Edit in Composer</strong> on the section); a job managed in Git
                     keeps its <strong>SSH key files</strong> editor here, since its file does not state them. The
                     panel also shows last/next run, last duration, a <strong>Waiting because</strong> line when the
@@ -7772,8 +7776,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         then the run's own, merged, so where two set one name you see the value that won. Each row
                         has a tag: <strong>for this run</strong> (given in the Run dialog or by a token),
                         <strong>set by Cronomicon</strong> (a <code>CRONOMICON_</code> name a reaction or a file
-                        arrival adds), or <strong>from the job or its schedule</strong> (<em>from the job, the
-                        workflow or an earlier step</em> on a workflow step's run). The run keeps the merged value
+                        arrival adds), or <strong>from the job or its schedule</strong> on a scheduled run
+                        (<strong>from the job</strong> on a run with no schedule, <em>from the job, the workflow or
+                        an earlier step</em> on a workflow step's run). The run keeps the merged value
                         only, so that last tag cannot say which of the two set it: compare with the job's panel,
                         which lists the schedule's values beside the fixed ones. A value that is a stored secret's is
                         shown masked, <code>[REDACTED:NAME]</code>. Runs from before 2.7.0 show theirs too. Stored

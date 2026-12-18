@@ -1042,7 +1042,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
       <Section
         title="Log output (redacted)"
         collapseId="history.log"
-        mark={d?.status === "running" || d?.status === "queued" ? "● still running" : undefined}
+        mark={d?.status === "running" ? "● still running" : d?.status === "queued" ? "● waiting to start" : undefined}
         actions={d?.status === "running" || d?.status === "queued" ? <TailingChip /> : undefined}
       >
         <RunLog traceId={traceId} label="" height="wide" active={d?.status === "running" || d?.status === "queued"} />

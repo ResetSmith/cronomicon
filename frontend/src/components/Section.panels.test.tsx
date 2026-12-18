@@ -17,6 +17,7 @@ const FILES = [
   "views/Scripts.tsx",
   "views/Schedules.tsx",
   "views/history/ExecutionsTab.tsx",
+  "views/JobComposer.tsx",
 ];
 
 function idsIn(file: string): string[] {
@@ -32,6 +33,11 @@ describe("foldable section ids (2.7.0)", () => {
         "${kind}s.notes",
         "${kind}s.reactedOnBy",
         "${kind}s.reactsTo",
+        "compose.login",
+        "compose.receives",
+        "compose.what",
+        "compose.when",
+        "compose.where",
         "history.advanced",
         "history.log",
         "history.login",
@@ -77,5 +83,14 @@ describe("foldable section ids (2.7.0)", () => {
 
   it("follow <page>.<section>", () => {
     for (const id of FILES.flatMap(idsIn)) expect(id).toMatch(/^(\$\{kind\}s|[a-z]+)\.[a-zA-Z]+$/);
+  });
+
+  // Scopes keeps its three sections' choices through sectionChoice with ids
+  // built from a fixed list, which the pattern above cannot see.
+  it("Scopes remembers inventory, placement and ssh under scopes.<name>", () => {
+    const src = readFileSync(resolve(__dirname, "..", "views/scopes/ScopesTab.tsx"), "latin1");
+    expect(src).toMatch(/const REMEMBERED = new Set\(\["inventory", "placement", "ssh"\]\)/);
+    expect(src).toContain("sectionChoice(`scopes.${name}`)");
+    expect(src).toContain("setSectionChoice(`scopes.${name}`");
   });
 });

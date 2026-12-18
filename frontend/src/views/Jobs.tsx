@@ -27,7 +27,7 @@ import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { RunReceives } from "./jobs/RunReceives";
-import { JobReceives } from "./jobs/JobReceives";
+import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
 import { buildRunSummary, type SummaryAccent, type SummaryRow } from "./jobs/runSummary";
 import { fmtDuration, fmtInAppZone } from "../utils/datetime";
@@ -1120,7 +1120,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // 2.7.0 — the count in What the script receives' heading, from the list
   // itself once its references are read (null while it loads).
   const [receivesCount, setReceivesCount] = useState<number | null>(null);
-  const [receivesProblems, setReceivesProblems] = useState(0);
+  const [receivesProblems, setReceivesProblems] = useState<string | null>(null);
   // Server-side paging (PP-H7 pattern, as History › Executions): fetch only the
   // current page so a job's full history stays reachable past the former 20-row
   // cap. The pager lives here (not in RecentRuns) because the fetch does.
@@ -1324,7 +1324,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               // Kept mounted: the list counts itself for the title, and its
               // checks are what a folded heading would otherwise lose.
               keepMounted
-              mark={receivesProblems > 0 ? `⚠ ${receivesProblems} will not resolve` : undefined}
+              mark={receivesProblems ?? undefined}
               info={
                 <>
                   What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
@@ -1593,26 +1593,9 @@ function JobPrompts({ job }: { job: Job }) {
   // T3.7/G7 — the same compose-time check (T3.6), surfaced read-only for a job that is
   // ALREADY saved and scheduled. Nobody is present to answer when a schedule fires, so
   // a required input with no default that nothing supplies is unfillable on every
-  // scheduled run. Read-only: this panel never edits, it only tells the truth.
-  const jobEnvKeys = new Set(
-    Object.entries(job.env ?? {})
-      .filter(([, v]) => (v ?? "").trim() !== "")
-      .map(([k]) => k),
-  );
-  const scheduleEnvKeys = new Set((job.schedules ?? []).flatMap((s) => Object.keys(s.env ?? {})));
-  const scheduled = (job.schedules ?? []).length > 0 || !!job.schedule;
-  const unschedulable = !scheduled
-    ? []
-    : prompts
-        .filter(
-          (p) =>
-            p.required &&
-            !!p.name &&
-            (p.default ?? "").trim() === "" &&
-            !jobEnvKeys.has(p.name) &&
-            !scheduleEnvKeys.has(p.name),
-        )
-        .map((p) => p.name);
+  // scheduled run. Read-only: this panel never edits, it only tells the truth. One
+  // reader (2.7.0), shared with the folded section's mark.
+  const unschedulable = unschedulableInputs(job);
   return (
     // 2.7.0: the first block of What the script receives (JobReceives), under
     // its "Asked at run time" label; the counts are this line.
@@ -1827,8 +1810,9 @@ export function RunDialog({
   }, [certScope, certLoginsKey, sshUser]);
   // RP-1 — the host subset is offered for every run type: the run carries it as
   // targetHosts, which becomes the connection list, the ansible --limit
-  // (RunLimit) or the manifest target set. The per-type truth ("an agent on its
-  // own inventory ignores it", "terraform ignores it") lives in the helper line
+  // (RunLimit) or the manifest target set. The per-type truth ("terraform
+  // ignores it"; since 2.7.0 a shell run naming one is refused by an agent on
+  // its own inventory, 409 target_local_inventory) lives in the helper line
   // rather than in a hidden control.
   const canPickHosts = scopeHosts.length > 0;
   // RB-26/RB-29 — a job with no declared scope carries no authority of its own, so
@@ -2280,9 +2264,11 @@ export function RunDialog({
   // The identity in force: this run's, else the job's, else the hosts' own.
   const methodSummary = (() => {
     const user = sshUser.trim() || jobDetail.sshUser || "";
-    const key = sshCredential || jobDetail.sshCredential || "";
-    if (!user && !key) return job.type === "ansible" ? "the inventory's user and key" : "each host's own user and key";
-    return [user ? `as ${user}` : "", key ? `key ${key}` : ""].filter(Boolean).join(" · ");
+    // On a certificate scope no key is handed to the run (SC-23), so none is named.
+    const key = certScope ? "" : sshCredential || jobDetail.sshCredential || "";
+    const own = certScope ? "a certificate made for the run" : job.type === "ansible" ? "the inventory's user and key" : "each host's own user and key";
+    if (!user && !key) return own;
+    return [user ? `as ${user}` : "", key ? `key ${key}` : certScope ? "a certificate made for the run" : ""].filter(Boolean).join(" · ");
   })();
 
   // RV — the Advanced section's collapsed line. Check mode leads and stays
@@ -2471,6 +2457,8 @@ export function RunDialog({
     jobSshUser: jobDetail.sshUser ?? "",
     jobSshCredential: jobDetail.sshCredential ?? "",
     identityCapable,
+    ansible: job.type === "ansible",
+    certScope,
     vaultPasswords: job.type === "ansible" ? (jobDetail.vaultPasswords ?? []) : [],
     scopeBound,
     whenPhrase,

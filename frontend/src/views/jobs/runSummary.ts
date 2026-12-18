@@ -130,6 +130,10 @@ export type RunSummaryInput = {
    * server ignores a stored one outright — see the fold in `where` below.
    */
   identityCapable: boolean;
+  /** 2.7.0: the default login's words differ: Ansible reads its inventory's user and key. */
+  ansible?: boolean;
+  /** 2.7.0: a certificate scope hands no key to the run, so none is named. */
+  certScope?: boolean;
   /**
    * 2.5.7 RK-20 — the Ansible Vault password(s) the job names: what the run is
    * given to decrypt with (the runner's own file is ignored). Empty for none,
@@ -256,7 +260,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
   // field with no effect is worse than omitting it.
   if (i.identityCapable) {
     const effUser = i.sshUser.trim() || i.jobSshUser.trim();
-    const effCred = i.sshCredential || i.jobSshCredential;
+    const effCred = i.certScope ? "" : i.sshCredential || i.jobSshCredential;
     if (effUser || effCred) {
       // Per field, again: setting only the user IS an override, even though the
       // key below it is still the job's.
@@ -278,8 +282,16 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
     } else {
       // 2.7.0: How it logs in is a group of its own now, and a stock run still
       // logs in as something: the hosts' (or the inventory's) own user and key.
-      // Quiet, like Runs on. Not "Connect as": nothing names an identity.
-      where.push({ key: "defaultLogin", label: "Connect as", value: "each host's own user and key" });
+      // Quiet, like Runs on, under the section's own words.
+      where.push({
+        key: "defaultLogin",
+        label: "Logs in as",
+        value: i.certScope
+          ? "a certificate made for the run"
+          : i.ansible
+            ? "the inventory's user and key"
+            : "each host's own user and key",
+      });
     }
   }
 

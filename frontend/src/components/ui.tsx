@@ -2526,7 +2526,7 @@ export function Section({
             type="button"
             onClick={() => setOpen(!open)}
             aria-expanded={open}
-            aria-controls={bodyId}
+            aria-controls={open || keepMounted ? bodyId : undefined}
             style={{ ...titleStyle, padding: 0, border: "none", background: "transparent", fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}
           >
             {title}
