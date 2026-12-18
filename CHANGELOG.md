@@ -287,6 +287,14 @@ describes 2.7.0.
   the script receives, when it runs, and what needs a look, kept in view
   while scrolling. It replaces the Effective binding line there; a narrower
   page is as before. The Run dialog's rail and this one share one renderer.
+- **The Workflow Editor in the composer's parts.** Both modes have What
+  runs and When it runs (schedules, calendars, reactions), drawn once for
+  both; the Simple editor adds Steps, with the read-only graph as its one
+  preview (the step chain preview is gone). Parts fold and say what they
+  hold and what needs a look; the graph editor's start folded on an edit. The
+  graph editor now has the reactions editor, and a failed reactions write is
+  said beside the save in both modes (the graph editor said nothing). Every
+  request is the same, pinned before the change.
 - **Schedules → Reactions with none yet** says what a reaction is in one
   example, where to add one (the editor of the definition that should run,
   under *When it runs*, or `spec.reactions`), why *stopped* is an outcome of

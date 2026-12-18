@@ -18,6 +18,7 @@ const FILES = [
   "views/Schedules.tsx",
   "views/history/ExecutionsTab.tsx",
   "views/JobComposer.tsx",
+  "views/WorkflowEditor.tsx",
 ];
 
 function idsIn(file: string): string[] {
@@ -77,6 +78,11 @@ describe("foldable section ids (2.7.0)", () => {
         "workflows.runs",
         "workflows.steps",
         "workflows.tags",
+        "workfloweditor.steps",
+        "workfloweditor.what",
+        "workfloweditor.when",
+        "workflowgraph.what",
+        "workflowgraph.when",
       ].sort(),
     );
   });

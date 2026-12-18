@@ -5017,7 +5017,13 @@
                     in, ending <em>Only a workflow built in the app is edited here.</em> Without Compose the page
                     says <em>“Building a workflow in the app requires the Compose permission on its agency. A
                         workflow that is a file of a repository is managed in Git: it is changed there.”</em> The
-                    editor has two modes that convert into each other losslessly:
+                    editor has two modes that convert into each other losslessly. Since 2.7.0 both are in the Job
+                    Composer's parts: <strong>What runs</strong> (name, description, <em>Enabled</em>),
+                    <strong>Steps</strong> in the Simple editor, and <strong>When it runs</strong> (schedules, the
+                    inline entries' calendars, the workflow's own calendars and its reactions), the same fields in both
+                    modes. A part folds from its heading and says what it holds; folded, it still shows its warnings
+                    (a validation error, a reaction to fix, reactions not saved). A new workflow opens every part; an
+                    edit keeps what you folded, in this browser; a failed save opens every part again.
                 </p>
                 <figure class="shot">
                     <img class="dark" src="manual/workflow-editor-dark.png"
@@ -5039,12 +5045,15 @@
                         cron-driven, leave <strong>Enabled</strong> on, and <strong>Create workflow</strong> (or
                         <strong>Save</strong>). Each job step's <strong>Advanced ▼</strong> reveals its optional label,
                         its <strong>Values from earlier steps</strong> rows (§8.5; before 2.7.0, <em>Inputs (A12)</em>), and per-step retry overrides (<em>Retries ·
-                            Backoff (s) · On error</em>). A read-only canvas preview renders beneath the form;
+                            Backoff (s) · On error</em>). A read-only graph of the steps renders under them (the one
+                        preview since 2.7.0; it is drawn while <strong>Steps</strong> is open);
                         <strong>Graph editor (Advanced) →</strong> switches modes.
                     </li>
                     <li><strong>Graph editor (Advanced)</strong> — the visual canvas, and the only place to author
                         <em>nested</em> pipelines (branch-in-branch, parallel-in-branch), which the linear list cannot
-                        represent. A metadata panel (name · description · <em>Enabled</em> · schedules) sits beside a
+                        represent. <strong>What runs</strong> and <strong>When it runs</strong> sit above the canvas,
+                        folded on an edit so the canvas has the screen (their summaries say what they hold); since 2.7.0
+                        they include the reactions, and a reactions write that fails is said beside the save. Then a
                         structured step tree — <strong>+ Job</strong> / <strong>+ Parallel</strong> / <strong>+
                             Branch</strong> in each lane (a parallel group's lane offers only <strong>+ Job</strong>:
                         containers can't nest inside a parallel), a green <strong>Pass</strong> and red
@@ -5054,7 +5063,7 @@
                         issues, and the server dry-run validates again on save.
                     </li>
                 </ul>
-                <p>On the canvas, drag a job's <strong>handle</strong> onto a downstream job to wire an env input (A12 —
+                <p>On the canvas, drag a job's <strong>handle</strong> onto a downstream job to hand that job one of its outputs (a value from an earlier step,
                     §8.5), and drag a node's <strong>body</strong> to arrange the graph — the hand-made layout saves
                     with the workflow (purely cosmetic; it can never affect execution order) and <strong>Reset
                         layout</strong> returns to automatic arrangement. A minimap appears once the graph grows past
