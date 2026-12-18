@@ -185,3 +185,58 @@ func TestNM_HistoryFindsARunByEitherName(t *testing.T) {
 		}
 	}
 }
+
+// TestNM_ATriggerByAFormerNameReachesTheJobUntilTheNameIsTaken: a service
+// account still calling a job by its old name reaches it while no job holds
+// that name; once one does, the name is that one's. The trigger by identity
+// always reaches the renamed job (NM-Q3).
+func TestNM_ATriggerByAFormerNameReachesTheJobUntilTheNameIsTaken(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, csrf := devLoginWithCSRF(t, ts)
+	seedWorkAgency(t, pool)
+	seed := func(uid, name string) int64 {
+		t.Helper()
+		res, err := pool.Exec(`INSERT INTO jobs (uid, name, source, run_type, command, concurrency_policy, enabled, requestable, created_at, owner_agency)
+			VALUES (?, ?, 'cronomicon', 'bash', 'true', 'Allow', 1, 1, 't', ?)`, uid, name, workAgency)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	rowid := seed("u-nightly", "nightly")
+	_, token := mintAccount(t, ts, client, csrf, map[string]any{"name": "ci", "role": "admin", "allScopes": true})
+
+	rc := &renameClient{t: t, base: ts.URL, client: client, csrf: csrf}
+	workInAgency(t, pool, client)
+	rc.must(http.MethodPost, "/api/v1/jobs/"+itoa(rowid)+"/rename", map[string]any{"name": "nightly-export"})
+
+	ranAs := func(path string) string {
+		t.Helper()
+		resp := triggerAs(t, ts, token, path)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			var buf bytes.Buffer
+			buf.ReadFrom(resp.Body)
+			t.Fatalf("%s = %d: %s", path, resp.StatusCode, buf.String())
+		}
+		var uid string
+		if err := pool.QueryRow(`SELECT job_uid FROM runs ORDER BY rowid DESC LIMIT 1`).Scan(&uid); err != nil {
+			t.Fatal(err)
+		}
+		return uid
+	}
+	if got := ranAs("/api/v1/trigger/jobs/nightly"); got != "u-nightly" {
+		t.Fatalf("the former name ran %s, want the renamed job", got)
+	}
+	if got := ranAs("/api/v1/trigger/jobs/by-uid/u-nightly"); got != "u-nightly" {
+		t.Fatalf("by identity ran %s", got)
+	}
+	seed("u-new", "nightly")
+	if got := ranAs("/api/v1/trigger/jobs/nightly"); got != "u-new" {
+		t.Fatalf("once taken, the name ran %s, want the job that holds it", got)
+	}
+	if got := ranAs("/api/v1/trigger/jobs/by-uid/u-nightly"); got != "u-nightly" {
+		t.Fatalf("by identity after the name was taken ran %s", got)
+	}
+}

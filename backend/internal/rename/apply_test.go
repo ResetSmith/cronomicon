@@ -257,3 +257,21 @@ func TestThePreviewNamesWhatItCannotRewriteAndWhatItCaptures(t *testing.T) {
 		t.Errorf("former names: %v", names)
 	}
 }
+
+// TestTakingAFormerNameIsSaid: a rename onto a name another definition had
+// before says so (its trigger alias ends).
+func TestTakingAFormerNameIsSaid(t *testing.T) {
+	p := pool(t)
+	job(t, p, "u-a", "alpha", "cronomicon", agency)
+	job(t, p, "u-b", "beta", "cronomicon", agency)
+	if _, err := apply(t, p, rename.Request{Kind: "job", UID: "u-a", NewName: "gamma"}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := apply(t, p, rename.Request{Kind: "job", UID: "u-b", NewName: "alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.TakesFormerNameOf) != 1 || rep.TakesFormerNameOf[0].UID != "u-a" {
+		t.Fatalf("takes the former name of: %+v", rep.TakesFormerNameOf)
+	}
+}

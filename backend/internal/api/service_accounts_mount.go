@@ -66,6 +66,10 @@ func (s *Server) mountServiceAccounts(mux *http.ServeMux, eng *workflow.Engine) 
 	token := s.auth.RequireServiceToken
 	mux.Handle("POST /api/v1/trigger/jobs/{name}", token(http.HandlerFunc(s.triggerJobByName)))
 	mux.Handle("POST /api/v1/trigger/workflows/{name}", token(http.HandlerFunc(s.triggerWorkflowByName(eng))))
+	// 2.7.1 NM-Q3: by identity, which no rename changes and no other
+	// definition can take.
+	mux.Handle("POST /api/v1/trigger/jobs/by-uid/{uid}", token(http.HandlerFunc(s.triggerJobByUID)))
+	mux.Handle("POST /api/v1/trigger/workflows/by-uid/{uid}", token(http.HandlerFunc(s.triggerWorkflowByUID(eng))))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -477,6 +481,14 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 	}
 	switch len(hits) {
 	case 0:
+		// 2.7.1 NM-Q3: a name a definition built in the app had before a
+		// rename still reaches it, while no definition holds the name.
+		if id, src, ok, err := s.resolveFormerName(r, table, alias, owner, name, source, everywhere); err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return 0, "", false
+		} else if ok {
+			return id, src, true
+		}
 		httpx.Fail(w, http.StatusNotFound, "not_found", "no such definition: "+name)
 		return 0, "", false
 	case 1:
@@ -499,7 +511,7 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 			how += ", or pass ?source= to say which source"
 		}
 		if len(agencies) == 1 {
-			how = "they are one agency's: delete one of them (a definition built in the app cannot be renamed)"
+			how = "they are one agency's: rename one of them"
 		}
 		httpx.Fail(w, http.StatusConflict, "ambiguous_name",
 			"the name "+strconv.Quote(name)+" is held by more than one definition this token reaches: "+how)
@@ -522,6 +534,20 @@ func (s *Server) triggerJobByName(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.triggerJobRow(w, r, rowid, name)
+}
+
+// triggerJobByUID is the job trigger by identity (2.7.1 NM-Q3).
+func (s *Server) triggerJobByUID(w http.ResponseWriter, r *http.Request) {
+	rowid, name, ok := s.resolveDefinitionByUID(w, r, "jobs", r.PathValue("uid"))
+	if !ok {
+		return
+	}
+	s.triggerJobRow(w, r, rowid, name)
+}
+
+// triggerJobRow is the trigger of the job at rowid, however it was named.
+func (s *Server) triggerJobRow(w http.ResponseWriter, r *http.Request, rowid int64, name string) {
 
 	// PF-Q15 — external triggerability is opt-in per job. `requestable` has been
 	// parsed, persisted and echoed since A7 without ever being enforced; this is
@@ -571,6 +597,21 @@ func (s *Server) triggerWorkflowByName(eng *workflow.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		rowid, _, ok := s.resolveDefinitionByName(w, r, "workflows", name)
+		if !ok {
+			return
+		}
+		r.SetPathValue("workflowId", strconv.FormatInt(rowid, 10))
+		// A service account's start (2.5.3, CA-32): the workflow's own calendars
+		// gate it, as a job's gate the job's token route.
+		inner(w, r.WithContext(context.WithValue(r.Context(), tokenStartKey{}, true)))
+	}
+}
+
+// triggerWorkflowByUID is the workflow trigger by identity (2.7.1 NM-Q3).
+func (s *Server) triggerWorkflowByUID(eng *workflow.Engine) http.HandlerFunc {
+	inner := s.triggerWorkflow(eng)
+	return func(w http.ResponseWriter, r *http.Request) {
+		rowid, _, ok := s.resolveDefinitionByUID(w, r, "workflows", r.PathValue("uid"))
 		if !ok {
 			return
 		}

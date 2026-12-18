@@ -96,6 +96,11 @@ type Report struct {
 	// The new name would capture.
 	NameOnlySteps    []Ref `json:"nameOnlySteps"`    // app workflows with a step by name only naming the new name
 	UnpinnedWatchers int   `json:"unpinnedWatchers"` // reactions watching the new name with no identity
+
+	// TakesFormerNameOf is the definitions of the agency that had the new
+	// name before a rename: a trigger still calling one of them by it will
+	// reach this definition instead (NM-Q3's alias ends when a name is taken).
+	TakesFormerNameOf []Ref `json:"takesFormerNameOf"`
 }
 
 type def struct {
@@ -167,7 +172,7 @@ func Apply(ctx context.Context, tx *sql.Tx, req Request) (*Report, error) {
 	}
 
 	rep := &Report{Kind: req.Kind, UID: req.UID, OldName: d.name, NewName: req.NewName, Agency: d.owner,
-		Workflows: []Ref{}, GitSteps: []Ref{}, GitReactions: []Ref{}, NameOnlySteps: []Ref{}}
+		Workflows: []Ref{}, GitSteps: []Ref{}, GitReactions: []Ref{}, NameOnlySteps: []Ref{}, TakesFormerNameOf: []Ref{}}
 
 	// What the new name would capture and what will stop finding it are read
 	// BEFORE the rewrite, against the names as they are.
@@ -380,6 +385,30 @@ func findOutside(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Repor
 				rep.NameOnlySteps = append(rep.NameOnlySteps, c.ref)
 			}
 		}
+	}
+	table := "jobs"
+	defOwner := agencyid.JobOwnerSQL("d")
+	alias := "d"
+	if req.Kind == "workflow" {
+		table, defOwner, alias = "workflows", agencyid.WorkflowOwnerSQL, "w"
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT `+alias+`.uid, `+alias+`.name, `+defOwner+` FROM `+table+` `+alias+`
+		  JOIN definition_former_names f ON f.kind = ? AND f.uid = `+alias+`.uid AND f.name = ?
+		 WHERE `+alias+`.deleted_at IS NULL AND `+alias+`.uid <> ? AND `+defOwner+` = ?`, req.Kind, req.NewName, req.UID, d.owner)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var ref Ref
+		if err := rows.Scan(&ref.UID, &ref.Name, &ref.Agency); err != nil {
+			rows.Close()
+			return err
+		}
+		rep.TakesFormerNameOf = append(rep.TakesFormerNameOf, ref)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM reactions r
 		 WHERE r.on_kind = ? AND r.on_name = ? AND COALESCE(r.on_uid, '') = ''

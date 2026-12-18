@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/entitycode"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
@@ -274,4 +275,99 @@ func (s *Server) workflowNamesByUID(ctx context.Context, uids []string) map[stri
 		}
 	}
 	return out
+}
+
+// resolveFormerName finds the definition that had name before a rename, for
+// a trigger that still calls it so (2.7.1 NM-Q3). It answers only while no
+// definition of the agency holds the name (live or in the recycle bin, of
+// either source): once one does, the name is that one's and the old caller
+// reaches it, which is why the rename tells people to move callers to the
+// trigger by identity. Every use is logged.
+func (s *Server) resolveFormerName(r *http.Request, table, alias, owner, name, source string, everywhere bool) (int64, string, bool, error) {
+	kind := "job"
+	if table == "workflows" {
+		kind = "workflow"
+	}
+	ctx := r.Context()
+	q := `SELECT ` + alias + `.rowid, ` + alias + `.source, ` + owner + `, ` + alias + `.name FROM ` + table + ` ` + alias + `
+		 WHERE ` + alias + `.deleted_at IS NULL
+		   AND ` + alias + `.uid IN (SELECT f.uid FROM definition_former_names f WHERE f.kind = ? AND f.name = ?)
+		   AND NOT EXISTS (SELECT 1 FROM ` + table + ` held WHERE held.name = ?
+		                     AND ` + agencyHeldSQL(table) + ` = ` + owner + `)`
+	args := []any{kind, name, name}
+	if source != "" {
+		q += ` AND ` + alias + `.source = ?`
+		args = append(args, source)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return 0, "", false, err
+	}
+	defer rows.Close()
+	type hit struct {
+		id            int64
+		src, ag, name string
+	}
+	var hits []hit
+	for rows.Next() {
+		var h hit
+		if err := rows.Scan(&h.id, &h.src, &h.ag, &h.name); err != nil {
+			return 0, "", false, err
+		}
+		if everywhere || readsAgency(r, h.ag) {
+			hits = append(hits, h)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", false, err
+	}
+	if len(hits) != 1 {
+		return 0, "", false, nil
+	}
+	who := ""
+	if id, ok := auth.IdentityFrom(ctx); ok {
+		who = id.Email
+	}
+	s.log.Warn("a trigger called a "+kind+" by a former name; move the caller to the name it has now or to the trigger by identity",
+		"called", name, "now", hits[0].name, "caller", who)
+	return hits[0].id, hits[0].src, true, nil
+}
+
+// agencyHeldSQL is the owner of the row `held` of table, by the no-owner rule.
+func agencyHeldSQL(table string) string {
+	if table == "workflows" {
+		return `COALESCE(NULLIF(held.owner_agency, ''), (SELECT g.agency_id FROM git_repos g WHERE g.id = held.repo_id), 'global')`
+	}
+	return agencyid.JobOwnerSQL("held")
+}
+
+// resolveDefinitionByUID maps a definition's uid to its rowid and name, among
+// the definitions the token reads; a binned or unreadable one is absent.
+func (s *Server) resolveDefinitionByUID(w http.ResponseWriter, r *http.Request, table, uid string) (int64, string, bool) {
+	alias := "d"
+	owner := agencyid.JobOwnerSQL("d")
+	if table == "workflows" {
+		alias, owner = "w", agencyid.WorkflowOwnerSQL
+	}
+	var rowid int64
+	var name, ag string
+	err := s.db.QueryRowContext(r.Context(), `SELECT `+alias+`.rowid, `+alias+`.name, `+owner+` FROM `+table+` `+alias+`
+		 WHERE `+alias+`.uid = ? AND `+alias+`.deleted_at IS NULL`, uid).Scan(&rowid, &name, &ag)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no such definition")
+		return 0, "", false
+	}
+	if err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return 0, "", false
+	}
+	everywhere := false
+	if id, ok := auth.IdentityFrom(r.Context()); ok {
+		everywhere, _ = id.AgenciesRead()
+	}
+	if !everywhere && !readsAgency(r, ag) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no such definition")
+		return 0, "", false
+	}
+	return rowid, name, true
 }

@@ -200,6 +200,8 @@ var writeRouteGates = map[string]routeGate{
 	"DELETE /api/v1/service-accounts/{id}":                                {clsObject, "requireGrantWritable on the existing row (GC-5)"},
 	"POST /api/v1/trigger/jobs/{name}":                                    {clsToken, "a service-account token; delegates to runJob's own gates"},
 	"POST /api/v1/trigger/workflows/{name}":                               {clsToken, "a service-account token; delegates to triggerWorkflow's own gates"},
+	"POST /api/v1/trigger/jobs/by-uid/{uid}":                              {clsToken, "a service-account token; the by-name route's gates, found by identity"},
+	"POST /api/v1/trigger/workflows/by-uid/{uid}":                         {clsToken, "a service-account token; the by-name route's gates, found by identity"},
 	"POST /api/v1/env-vars":                                               {clsObject, "ScopeWritable and requireCreationAgencies"},
 	"PUT /api/v1/env-vars/{envVarId}":                                     {clsObject, "ScopeWritable and requireEntityAgency"},
 	"DELETE /api/v1/env-vars/{envVarId}":                                  {clsObject, "ScopeWritable and requireEntityAgency"},
