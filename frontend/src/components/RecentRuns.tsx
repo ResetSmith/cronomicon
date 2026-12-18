@@ -327,7 +327,7 @@ export function RecentRuns({
                             {/* EP-8b — this is the drill-in an operator opens right
                                 after pressing Run, so it is the surface tailing
                                 matters most on. */}
-                            <RunLog traceId={r.traceId} label="" active={r.status === "running" || r.status === "queued"} />
+                            <RunLog traceId={r.traceId} label="" height={fill ? "column" : "wide"} active={r.status === "running" || r.status === "queued"} />
                           </div>
                         </DetailCell>
                       </tr>

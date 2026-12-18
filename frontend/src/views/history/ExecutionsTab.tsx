@@ -1038,7 +1038,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
       {d && <RunReceived d={d} refs={runRefs.refs} refsError={runRefs.error} />}
       {/* EP-8b — tail while the run is still going. `d` is the fetched detail,
           so a drawer opened on a queued run starts tailing as soon as it moves. */}
-      <RunLog traceId={traceId} active={d?.status === "running" || d?.status === "queued"} />
+      <RunLog traceId={traceId} height="wide" active={d?.status === "running" || d?.status === "queued"} />
     </DetailPanel>
   );
 }

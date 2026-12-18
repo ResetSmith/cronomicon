@@ -7728,6 +7728,11 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         and Runners. Logs are masked when they are <em>written</em>, so a
                         partial read shows exactly what a full read would.
                     </li>
+                    <li>The log scrolls inside its own box: 600&nbsp;px tall where it opens at full width (History, a
+                        job's or a workflow's Recent runs), 400&nbsp;px in a runner's Recent jobs (2.6.3).
+                        <strong>Taller</strong>, beside the copy button, makes it nearly as tall as the window, and
+                        <strong>Shorter</strong> puts it back; the choice is kept in this browser for every log.
+                    </li>
                 </ol>
                 <div class="callout note">
                     <div class="ct"><span class="em">🎛️</span> What the run received, where it ran, how it logged in</div>
