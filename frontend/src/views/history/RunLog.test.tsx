@@ -87,3 +87,12 @@ describe("RunLog — height (2.6.3)", () => {
     expect(localStorage.getItem("am_log_tall")).toBe("0");
   });
 });
+
+describe("RunLog — nothing to make taller (2.6.3)", () => {
+  it("offers no Taller over an empty log", async () => {
+    logBody = "";
+    render(<RunLog traceId="019f0000-1111-2222-3333-000000000002" />);
+    await screen.findByText("No log output recorded for this run.");
+    expect(screen.queryByRole("button", { name: "Taller" })).toBeNull();
+  });
+});

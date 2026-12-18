@@ -190,6 +190,7 @@ export function RunLog({
               top right, so neither covers the other whatever Copy says
               ("Copied") or whether it shows at all (no clipboard access). */}
           <div style={{ position: "absolute", top: 6, right: 6, zIndex: 1, display: "flex", alignItems: "center", gap: 6 }}>
+            {text && (
             <button
               type="button"
               onClick={toggleTall}
@@ -209,6 +210,7 @@ export function RunLog({
             >
               {tall ? "Shorter" : "Taller"}
             </button>
+            )}
             <CopyButton text={text} ariaLabel="Copy log to clipboard" />
           </div>
           <pre
