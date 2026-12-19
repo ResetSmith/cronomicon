@@ -113,7 +113,7 @@ export function RenameDialog({
         </div>
       }
     >
-      <p style={{ marginTop: 0, fontSize: c.fontSm, color: c.textSec }}>
+      <p style={{ marginTop: 0, marginBottom: 14, fontSize: c.fontSm, color: c.textSec }}>
         The {word} stays the same {word}: its runs, notes, tags, schedules, reactions and history are kept. Its runs keep
         the name they ran under, and History shows what it is called now.
       </p>
