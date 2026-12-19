@@ -2681,9 +2681,10 @@
                     <div class="ct"><span class="em">⚠️</span> Two scope traps worth memorizing</div>
                     <p><strong>A job's scope is <em>not</em> validated when you save it in the app — only at run
                             time.</strong> A misspelled or non-existent scope saves fine and fails later. (A job in an
-                        agency's repository is checked at sync: it must name one of that agency's scopes.) And <strong>renaming a scope does
-                            not cascade</strong> to the jobs, workflows, env vars, secrets, schedules or role rules that
-                        reference it — you must update those references by hand or they stop resolving.</p>
+                        agency's repository is checked at sync: it must name one of that agency's scopes.) And <strong>a scope's name is
+                            in job files</strong>: renaming a scope built in the app (<strong>Rename…</strong> on its
+                        panel, since 2.7.1) moves what its agency holds in the app, but a job file of a repository
+                        that names it keeps the old name until you change the file.</p>
                 </div>
 
                 <h3>2.5 Runners, and one run lifecycle</h3>
@@ -6595,8 +6596,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         loading="lazy" width="1600" height="900">
                     <figcaption>The Scopes catalog: each scope's source, tags, host count, agency and bound runners, with
                         Agencies one tab away. <em>Reporting</em> is bound to a runner that is
-                        offline, so its runs are waiting. The footnote under the table is the renaming warning —
-                        scope names are stable identifiers.</figcaption>
+                        offline, so its runs are waiting.</figcaption>
                 </figure>
                 <ul>
                     <li><strong>+ Add Scope</strong> → <strong>Name</strong> (<code>^[A-Za-z0-9_-]+$</code>),
@@ -6615,6 +6615,19 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         read-only here; use <em>Edit in GitLab ↗</em>, whose tooltip says <em>This scope is managed
                             in Git: read-only here. Change its inventory file in its repository.</em>
                     </li>
+                    <li id="rename-scope"><strong>Rename…</strong> (since 2.7.1), in the expanded row of a scope built
+                        in the app, for anyone who may edit it. The editor shows the name read-only; this is where it
+                        changes. Before anything changes, the dialog asks what the rename would do and lists it. What
+                        moves with the scope is what its agency holds under the old name: its jobs built in the app,
+                        its own variables and secrets on the scope, its waiting and deferred runs, and the saved
+                        versions of those jobs. A run that has started keeps the name it ran under, and a rename
+                        waits while a run on the scope is running. The dialog also lists what it cannot change: job
+                        files of the agency's repository that name the scope (the rename waits for the tick <em>I will
+                        change these files</em>), a variable or secret of another agency shared into this one, which
+                        stays on the old name for the other scopes that use it, and runners on their own inventory,
+                        whose files name scopes. If something already names the new name (a job, a variable, a
+                        waiting run), it says so: after the rename it reaches this scope. A Git scope is renamed in its
+                        inventory file.</li>
                     <li><strong>Tags</strong> label a scope so it can be found and grouped — <span
                             class="tag">prod</span> <span class="tag">windows</span> <span class="tag">dmz</span>. The
                         <strong>Tags</strong> column shows them, the <strong>Tag</strong> dropdown filters the table
@@ -7277,7 +7290,13 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     (<code>[A-Za-z_][A-Za-z0-9_]*</code>) and <strong>may not start with <code>CRONOMICON_</code></strong>
                     — a violation returns <code>422</code>. <strong>SSH-key labels
                         additionally drop <code>-</code> and <code>.</code></strong> (they would break the derived
-                    <code>CRONOMICON_KEY_&lt;label&gt;</code> name) — use snake_case. And operator-authored env everywhere
+                    <code>CRONOMICON_KEY_&lt;label&gt;</code> name) — use snake_case. A key's label is changed with
+                    <strong>Rename…</strong> on its panel (since 2.7.1; the editor shows it read-only), which moves
+                    what finds this key by its label: key files bound to jobs and scripts, the login key of jobs
+                    built in the app, waiting runs and host records made by hand. A key file with no variable name of
+                    its own is given the old label as one, so its script still reads
+                    <code>CRONOMICON_KEY_&lt;old label&gt;</code>. Another agency's key of the same label is left alone,
+                    and Git job files and inventories that name it are listed, not changed. And operator-authored env everywhere
                     else (job env, schedule env, per-run overrides, workflow step inputs, inventories) may <strong>not
                         <em>define</em> any <code>CRONOMICON_*</code> key</strong> — a
                     <code>lookup('env','CRONOMICON_…')</code> <em>reference</em> is fine, but a literal

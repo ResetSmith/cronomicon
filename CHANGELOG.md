@@ -15,8 +15,9 @@ before 1.0.0 are kept in their original prose form.
 
 ## [2.7.1] - Unreleased
 
-Renaming a job or a workflow built in the app. One migration (2010, schema
-v2010); the runner protocol stays 15. See UPGRADING.md.
+Renaming a job or a workflow built in the app, and renaming a scope or an
+SSH key safely. One migration (2010, schema v2010); the runner protocol stays
+15. See UPGRADING.md.
 
 ### Added
 
@@ -54,11 +55,43 @@ v2010); the runner protocol stays 15. See UPGRADING.md.
   identity, which no rename changes: `POST /api/v1/trigger/jobs/by-uid/{uid}`
   and `/trigger/workflows/by-uid/{uid}`.
 
+- **Rename a scope built in the app, or an SSH key, and keep what names it**
+  (SR). Rename… on the scope's or the key's panel previews the rename
+  (`?dryRun=1`) and lists what it changes. A scope's rename moves what its
+  agency holds under the old name: its jobs built in the app, its own
+  variables and secrets, its waiting and deferred runs, and those jobs' saved
+  versions. A key's rename moves what finds this key by its label: key files
+  bound to jobs and scripts (a key file with no variable name of its own is
+  given the old label as one, so the script still reads
+  `CRONOMICON_KEY_<old label>`), the login key of jobs built in the app,
+  waiting and deferred runs, host records made by hand, and saved versions;
+  another agency's key of the same label is left alone. Each lists what it
+  cannot change (job files of a repository, which need the tick or
+  `gitFilesChanged: true`; rows of another agency shared into this one, which
+  stay on the old name; inventories and runners on their own inventory), and
+  what already names the new name. A run that has started keeps the name it
+  ran under. `POST /api/v1/scopes/{scopeId}/rename`,
+  `POST /api/v1/ssh/credentials/{credentialId}/rename`.
+
 ### Changed
 
 - A repository file whose name a job or workflow built in the app holds now
   says the app's definition can be renamed. The editors' Name hint points at
   Rename….
+- **A scope's or a key's new name goes through the rename.** The scope and
+  SSH key editors show the name read-only once the item exists; Rename… on
+  its panel changes it. `PATCH /api/v1/scopes/{scopeId}` with a new `scope`
+  and `PUT /api/v1/ssh/credentials/{credentialId}` with a new `label` still
+  rename, through the same writer and with its refusals: a run on the scope,
+  or using the key, that is running (409 `scope_busy`, `key_busy`); a
+  variable or secret of the agency on both names (409 `owner_conflict`); a
+  key binding the rename would write that exists (409
+  `reference_collision`); Git job files that name it without
+  `gitFilesChanged: true` (409 `git_files_named`). Before, a scope's rename
+  moved only its jobs built in the app and listed its variables and secrets
+  as broken, and a key's moved nothing. A bound scope with waiting runs may
+  now be renamed (they move with it); deleting one is still refused
+  (`scope_bound_busy`).
 
 ---
 

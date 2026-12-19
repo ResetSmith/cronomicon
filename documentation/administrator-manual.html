@@ -8068,9 +8068,10 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         per-run key is refused (<code>422 certificate_scope_takes_no_key</code>);</li>
                     <li>a host added later is not ready: set it up with Prepare new hosts;</li>
                     <li><strong>the scope stays where it is</strong>: a move to another agency is refused
-                        (<code>409 certificate_scope_fixed</code>; its CA and grants are the agency's), a rename or a
-                        delete while runs wait under its name is refused (<code>409 scope_bound_busy</code>), and a Git
-                        prune waits, as for a bound scope (&sect;7.10).</li>
+                        (<code>409 certificate_scope_fixed</code>; its CA and grants are the agency's), a delete while
+                        runs wait under its name is refused (<code>409 scope_bound_busy</code>), a rename while a run
+                        on it is running (<code>409 scope_busy</code>), and a Git prune waits, as for a bound scope
+                        (&sect;7.10).</li>
                 </ul>
                 <p><strong>Switch back to keys</strong> asks nothing of the hosts. Neither switch is made while the
                     scope has a setup run waiting or running (<code>409 setup_run_busy</code>): stop it from the
@@ -8674,11 +8675,13 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         <li><strong>Unbind</strong> the scope, or bind a different runner, in the dialog.</li>
                     </ul>
                 </div>
-                <p><strong>A bound scope with runs waiting cannot be renamed or deleted</strong>
+                <p><strong>A bound scope with runs waiting cannot be deleted</strong>
                     (<code>409 scope_bound_busy</code>). A run carries its scope by name. With no row of that name,
                     the run would read as unrestricted. &ldquo;Waiting&rdquo; is a queued runner run, or a deferred
-                    or parked run, on that scope name. An edit that keeps the name is not affected, and an unbound
-                    scope is not affected. For a Git scope, the prune waits in the same way (&sect;5.2).</p>
+                    or parked run, on that scope name. An unbound scope is not affected. For a Git scope, the prune
+                    waits in the same way (&sect;5.2). Since 2.7.1 a <strong>rename</strong> carries the waiting runs
+                    to the new name in the same transaction, and is refused only while a run on the scope is
+                    running (<code>409 scope_busy</code>).</p>
 
                 <h4>When nothing can claim a bound scope's run</h4>
                 <p>The run stays <span class="pill run"><span class="dot"></span>queued</span>; it does not fail.
@@ -9672,7 +9675,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                 </div>
 
                 <h4 id="upgrade-2-7-1">From 2.7.0 to 2.7.1</h4>
-                <p>2.7.1 adds renaming a job or workflow built in the app, and one migration,
+                <p>2.7.1 adds renaming a job or workflow built in the app, makes renaming a scope or an SSH key
+                    move what names it, and adds one migration,
                     <code>2010_definition_renames</code> (schema v2010): it rebuilds
                     <code>definition_revisions</code> so a rename is recorded there, and adds
                     <code>definition_former_names</code>, the names a definition had. It applies at the first
@@ -9685,6 +9689,22 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     (<code>/trigger/jobs/by-uid/{uid}</code>, <code>/trigger/workflows/by-uid/{uid}</code>) are new.
                     Run rows gain <code>jobNameNow</code> and workflow run rows <code>workflowNameNow</code>, only
                     where the definition was renamed after the run.</p>
+                <p>A scope's and a key's rename changes for an API caller. <code>PATCH /api/v1/scopes/{scopeId}</code>
+                    with a new <code>scope</code> and <code>PUT /api/v1/ssh/credentials/{credentialId}</code> with a
+                    new <code>label</code> go through the same writer as the new
+                    <code>POST /api/v1/scopes/{scopeId}/rename</code> and
+                    <code>POST /api/v1/ssh/credentials/{credentialId}/rename</code> (<code>?dryRun=1</code>
+                    previews). A scope's rename moves its agency's jobs built in the app, its own variables and
+                    secrets, its waiting and deferred runs and those jobs' saved versions; a key's moves the key
+                    files that resolve to it (one with no variable name is given the old label as one, so its
+                    script keeps reading <code>CRONOMICON_KEY_&lt;old label&gt;</code>), the login key of jobs built
+                    in the app, waiting and deferred runs, host records made by hand and saved versions. Both are
+                    refused while a run on the scope, or using the key, is running (<code>409 scope_busy</code>,
+                    <code>key_busy</code>), when job files of a repository name it without
+                    <code>gitFilesChanged: true</code> (<code>409 git_files_named</code>), and on a collision:
+                    a variable or secret of the agency on both names (<code>409 owner_conflict</code>), a binding
+                    the rename would write (<code>409 reference_collision</code>). A bound scope with waiting runs,
+                    refused before (<code>scope_bound_busy</code>), may now be renamed: its runs move with it.</p>
                 <h4 id="upgrade-2-7-0">From 2.6.2 to 2.7.0</h4>
                 <p>2.7.0 adds one migration, <code>2000_target_groups</code> (schema v2000): a column on
                     <code>jobs</code> and one on <code>runs</code> for a job's target groups
