@@ -41,7 +41,10 @@ func (e *KeyBadName) Error() string { return e.Reason }
 type KeyBusy struct{ Running int }
 
 func (e *KeyBusy) Error() string {
-	return fmt.Sprintf("%d run(s) using this key are running; rename it when they have finished (waiting runs move with it)", e.Running)
+	if e.Running == 1 {
+		return "a run using this key is running; rename it when it has finished (waiting runs move with it)"
+	}
+	return fmt.Sprintf("%d runs using this key are running; rename it when they have finished (waiting runs move with it)", e.Running)
 }
 
 // BindingRef names a key-file binding: whose it is and the name its script

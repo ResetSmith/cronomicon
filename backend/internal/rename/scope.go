@@ -33,7 +33,10 @@ var (
 type ScopeBusy struct{ Running int }
 
 func (e *ScopeBusy) Error() string {
-	return fmt.Sprintf("%d run(s) are running on this scope; rename it when they have finished (waiting runs move with it)", e.Running)
+	if e.Running == 1 {
+		return "a run is running on this scope; rename it when it has finished (waiting runs move with it)"
+	}
+	return fmt.Sprintf("%d runs are running on this scope; rename it when they have finished (waiting runs move with it)", e.Running)
 }
 
 // RowRef names a variable or a secret.
