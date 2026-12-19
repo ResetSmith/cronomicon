@@ -232,9 +232,9 @@ function ReportView({
   );
 }
 
-const list = { margin: "4px 0 0", paddingLeft: 18 } as const;
+export const list = { margin: "4px 0 0", paddingLeft: 18 } as const;
 
-function Part({ title, tone, children }: { title: string; tone?: string; children: ReactNode }) {
+export function Part({ title, tone, children }: { title: string; tone?: string; children: ReactNode }) {
   return (
     <div>
       <div style={{ fontWeight: 600, marginBottom: 2, color: tone ?? c.text }}>{title}</div>
@@ -243,7 +243,7 @@ function Part({ title, tone, children }: { title: string; tone?: string; childre
   );
 }
 
-function Names({ refs, inline }: { refs: Ref[]; inline?: boolean }) {
+export function Names({ refs, inline }: { refs: Ref[]; inline?: boolean }) {
   const text = refs.map((r) => r.name + (r.binned ? " (in the recycle bin)" : "")).join(", ");
   return inline ? <>{text}</> : <div style={{ color: c.textSec, marginTop: 4 }}>{text}</div>;
 }
