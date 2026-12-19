@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"regexp"
 	"strings"
 
@@ -228,6 +229,11 @@ func ApplyScope(ctx context.Context, tx *sql.Tx, req ScopeRequest) (*ScopeReport
 	if _, err := tx.ExecContext(ctx, `UPDATE host_key_scan_targets SET scope_name = ? WHERE scope_id = ?`, req.NewName, req.ScopeID); err != nil {
 		return nil, fmt.Errorf("relabel the scope's pending scans: %w", err)
 	}
+
+	// The masking dictionary names a value by its secret's or key's name
+	// (2.7.0): it is built again (lazily; the caller's commit lands first in
+	// practice, and the TTL bounds the rest).
+	secrets.RedactionSourceChanged()
 
 	// SR-Q2, judged after the writes and inside the transaction: a run the
 	// claim took before the UPDATE kept the old name and is running now.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"sort"
 	"strings"
 
@@ -458,6 +459,11 @@ func ApplyKey(ctx context.Context, tx *sql.Tx, req KeyRequest) (*KeyReport, erro
 			return nil, err
 		}
 	}
+
+	// The masking dictionary names a value by its secret's or key's name
+	// (2.7.0): it is built again (lazily; the caller's commit lands first in
+	// practice, and the TTL bounds the rest).
+	secrets.RedactionSourceChanged()
 
 	// SR-Q3, after the writes and inside the transaction.
 	running, err := keyRunning(ctx, tx, runningOwn, rep, loginApp)
