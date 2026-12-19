@@ -2291,24 +2291,64 @@ export interface paths {
         /**
          * Update a local scope (S8/S9)
          * @description Only Cronomicon-source scopes are editable (Git scopes are edited in
-         *     GitLab). A rename takes the jobs built in the app that name the scope
-         *     to its new name (v2.4.0); it does not change a job from Git, a variable
-         *     or a secret, which keep the old name and are listed in
-         *     brokenReferences (`entity` jobs, envVars, secrets) so the UI can warn.
+         *     their repository). A new `scope` is a rename, made first by the same
+         *     writer as `POST /scopes/{scopeId}/rename` (2.7.1 SR), with its
+         *     refusals; brokenReferences then lists only what it could not move:
+         *     job files of the agency's repository (`jobs`, which need
+         *     `gitFilesChanged: true`) and rows of another agency shared into this
+         *     one (`envVars`, `secrets`).
          *
          *     **A scope's name is its agency's** (I2): a job finds its scope in its
          *     own agency, so a scope of a name another agency's jobs use takes none
          *     of them. A name the agency already uses is refused (409). (2.4.0's 409
          *     `scope_name_in_use` went with I2.)
          *
-         *     A rename is refused (409 code=scope_bound_busy) while the scope is bound
-         *     to runners and has runs queued or scheduled under its current name: a run
-         *     carries its scope by name, so renaming would let any runner in the agency
-         *     claim them. Edits that keep the name are unaffected.
+         *     Since 2.7.1 a rename carries the runs waiting under the scope's name to
+         *     its new name, and is refused (409 `scope_busy`) while a run on it is
+         *     running. A delete is still refused (409 `scope_bound_busy`) while the
+         *     scope is bound to runners and has runs waiting under its name.
          *     Tags are not part of this body; set them with PUT /scope-tags/{scopeId}.
          *     CSRF required.
          */
         patch: operations["updateScope"];
+        trace?: never;
+    };
+    "/scopes/{scopeId}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename a scope built in the app
+         * @description 2.7.1 (SR). Renames the scope and, in one transaction, moves what its
+         *     agency holds under the old name: its jobs built in the app, its own
+         *     variables and secrets, its waiting and deferred runs, and the saved
+         *     versions of those jobs. A started run keeps the name it ran under.
+         *     The report lists what cannot be changed (job files of the agency's
+         *     repository, runners on their own inventory, rows of another agency
+         *     shared into this one that stay on the old name) and what already names
+         *     the new name.
+         *
+         *     `?dryRun=1` answers what the rename would do and changes nothing.
+         *     `PATCH /scopes/{scopeId}` with a new `scope` goes through the same
+         *     writer.
+         *
+         *     Gated as an edit of the scope. Refused: a scope from Git (409), a name
+         *     its agency holds (409), a malformed name (422), the name it has (422
+         *     `same_name`), a variable or secret of the agency on both names (409
+         *     `owner_conflict`), a run on it that is running (409 `scope_busy`), or
+         *     job files that name it without `gitFilesChanged: true` (409
+         *     `git_files_named`).
+         */
+        post: operations["renameScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/scopes/{scopeId}/inventory": {
@@ -5124,6 +5164,46 @@ export interface paths {
          * @description Refuses with 409 (returning the referencing host records) when the credential is still in use, unless force=true — which clears those references first, then deletes.
          */
         delete: operations["deleteSshCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ssh/credentials/{credentialId}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename an SSH key
+         * @description 2.7.1 (SR). Changes the key's label and, in one transaction, moves
+         *     what finds the key by it: key-file bindings of jobs and scripts (any
+         *     source; a binding with no variable name keeps the old label as its
+         *     name, so a script still reads `CRONOMICON_KEY_<old label>`), the login
+         *     key of jobs built in the app, waiting and deferred runs, host records
+         *     made by hand, and the saved versions of those jobs. Only what resolves
+         *     to THIS key moves: another agency's key of the same label is left
+         *     alone. The report lists Git job files that log in with it and
+         *     inventories whose text names it, which are not changed, and what
+         *     already names the new label.
+         *
+         *     `?dryRun=1` answers what the rename would do and changes nothing.
+         *     `PUT /ssh/credentials/{credentialId}` with a new `label` goes through
+         *     the same writer.
+         *
+         *     Gated as an edit of the key. Refused: a label its agency holds (409),
+         *     a label no binding could name (422), the label it has (422
+         *     `same_name`), a binding the rename would write that exists (409
+         *     `reference_collision`), a running run that uses the key (409
+         *     `key_busy`), or Git job files that log in with it without
+         *     `gitFilesChanged: true` (409 `git_files_named`).
+         */
+        post: operations["renameSshCredential"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9305,6 +9385,74 @@ export interface components {
             path?: string;
             binned?: boolean;
         };
+        RenameRow: {
+            /** @enum {string} */
+            kind: "secret" | "var";
+            key: string;
+            agencyId: string;
+        };
+        RenameBinding: {
+            /** @enum {string} */
+            ownerKind: "job" | "script";
+            ownerName: string;
+            ownerUid?: string;
+            agencyId: string;
+            /** @description The variable name the binding injects as (the key's label when empty). */
+            as: string;
+        };
+        /** @description 2.7.1 (SR) — what a scope's rename did, or (dryRun) would do. */
+        ScopeRenameReport: {
+            /** @enum {string} */
+            kind: "scope";
+            id: string;
+            oldName: string;
+            newName: string;
+            agencyId: string;
+            dryRun: boolean;
+            /** @description The agency's jobs built in the app moved to the new name. */
+            jobs: components["schemas"]["RenameRef"][];
+            /** @description The agency's own variables and secrets moved. */
+            rows: components["schemas"]["RenameRow"][];
+            waitingRuns: number;
+            deferredRuns: number;
+            /** @description Saved versions of the moved jobs rewritten to the new name. */
+            revisions: number;
+            /** @description Job files of the agency's repository that name the old name: not changed, and the reason for gitFilesChanged. */
+            gitJobs: components["schemas"]["RenameRef"][];
+            /** @description Runners on their own inventory that may serve the scope: their files name scopes, and are not changed. */
+            localInventory: components["schemas"]["RenameRef"][];
+            /** @description Rows of another agency shared into this one, on the old name, that the scope's runs received and will not after. */
+            stopReaching: components["schemas"]["RenameRow"][];
+            /** @description Jobs that already name the new name. */
+            alreadyJobs: components["schemas"]["RenameRef"][];
+            alreadyRows: components["schemas"]["RenameRow"][];
+            alreadyRuns: number;
+        };
+        /** @description 2.7.1 (SR) — what an SSH key's rename did, or (dryRun) would do. */
+        KeyRenameReport: {
+            /** @enum {string} */
+            kind: "key";
+            id: string;
+            oldName: string;
+            newName: string;
+            agencyId: string;
+            dryRun: boolean;
+            /** @description What the rename moved or found in agencies the caller may not read: counted, not named. */
+            others: number;
+            bindings: components["schemas"]["RenameBinding"][];
+            loginJobs: components["schemas"]["RenameRef"][];
+            waitingRuns: number;
+            deferredRuns: number;
+            hostRecords: components["schemas"]["RenameRef"][];
+            revisions: number;
+            /** @description Git job files that log in with the old label: not changed, and the reason for gitFilesChanged. */
+            gitJobs: components["schemas"]["RenameRef"][];
+            /** @description Scopes whose inventory text names the old label: not changed. */
+            inventories: components["schemas"]["RenameRef"][];
+            alreadyBindings: components["schemas"]["RenameBinding"][];
+            alreadyJobs: components["schemas"]["RenameRef"][];
+            alreadyRuns: number;
+        };
         /** @description 2.7.1 (NM) — what a rename did, or (dryRun) would do. */
         RenameReport: {
             /** @enum {string} */
@@ -10714,6 +10862,8 @@ export interface components {
             hosts?: string[];
             /** @description Optional raw Ansible inventory (INI format) provided during creation/update. */
             rawInventory?: string;
+            /** @description Update only (2.7.1 SR): as RenameInput's, for an update that gives the scope a new name. */
+            gitFilesChanged?: boolean;
             /** @description Create only (GC-6, 2.2.2): the ONE agency the new scope belongs to (more than one is 422 `one_agency`, v2.3.0). A caller whose configureApp grant is agency-scoped may omit it when they hold the permission on exactly one agency (the scope inherits it) and must name one they hold otherwise (422 `agency_required`, 403 for an agency that is not theirs). A global administrator may omit it to create a scope that is Global's. Ignored on update — a scope is moved with `PUT /scopes/{scopeId}/agency`. */
             agencyIds?: string[];
         };
@@ -12968,8 +13118,10 @@ export interface components {
             hostKeyType?: string;
         };
         SshCredentialInput: {
-            /** @description Operator-facing name for the key. */
+            /** @description Operator-facing name for the key. On update a new label is a rename, made by the same writer as POST /ssh/credentials/{credentialId}/rename (2.7.1 SR), with its refusals. */
             label: string;
+            /** @description Update only (2.7.1 SR): as RenameInput's, for an update that gives the key a new label. */
+            gitFilesChanged?: boolean;
             description?: string | null;
             /**
              * @description stored = key material held envelope-encrypted by Cronomicon; vault = resolved from Vault at vaultRef (resolution is a later phase).
@@ -17337,6 +17489,57 @@ export interface operations {
                 };
             };
             422: components["responses"]["Validation"];
+        };
+    };
+    renameScope: {
+        parameters: {
+            query?: {
+                dryRun?: "1" | "true";
+            };
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                scopeId: components["parameters"]["scopeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameInput"];
+            };
+        };
+        responses: {
+            /** @description Renamed, or (dryRun) what renaming would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeRenameReport"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Refused (see above). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The name is malformed, or the one it has. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getScopeInventory: {
@@ -21911,6 +22114,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SshCredentialUsage"];
+                };
+            };
+        };
+    };
+    renameSshCredential: {
+        parameters: {
+            query?: {
+                dryRun?: "1" | "true";
+            };
+            header: {
+                /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
+                "X-CSRF-Token": components["parameters"]["csrf"];
+            };
+            path: {
+                credentialId: components["parameters"]["credentialId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameInput"];
+            };
+        };
+        responses: {
+            /** @description Renamed, or (dryRun) what renaming would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyRenameReport"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Refused (see above). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The label is malformed, or the one it has. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

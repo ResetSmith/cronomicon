@@ -583,7 +583,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
 			return
 		}
-		inp, agencyIDs, err := decodeCredentialInput(r)
+		inp, agencyIDs, _, err := decodeCredentialInput(r)
 		if err != nil {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 			return
@@ -699,7 +699,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		if !s.requireRowOwner(w, r, id, auth.PermConfigureApp, "ssh_credentials", r.PathValue("credentialId"), "SSH key") {
 			return
 		}
-		inp, _, err := decodeCredentialInput(r)
+		inp, _, gitFilesChanged, err := decodeCredentialInput(r)
 		if err != nil {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 			return
@@ -721,6 +721,19 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				return
 			}
 			if !s.requireVaultPathKeeping(w, r, id, auth.PermConfigureApp, owner, ref, cur.String, "SSH key") {
+				return
+			}
+		}
+		// 2.7.1 SR: a new label is a rename, made first by the one writer of a
+		// key's label (rename.ApplyKey), which moves what resolves to the key;
+		// the rest of the edit follows under the new label.
+		var curLabel string
+		if qerr := s.db.QueryRowContext(r.Context(), `SELECT label FROM ssh_credentials WHERE id = ?`, r.PathValue("credentialId")).Scan(&curLabel); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+			httpx.Fail500(w, s.log, "db_error", qerr)
+			return
+		}
+		if inp.Label != "" && curLabel != "" && inp.Label != curLabel {
+			if _, ok := s.applyKeyRename(w, r, id, r.PathValue("credentialId"), inp.Label, gitFilesChanged, false); !ok {
 				return
 			}
 		}
@@ -1555,25 +1568,45 @@ func (s *Server) handleUpdateScope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := r.PathValue("scopeId")
-	// SU-5: a scope RENAME cascades scope_restrictions (settings.UpdateScope), so it
-	// is an RBAC change — capture the old name to bump the session epoch iff it changes.
-	var oldScopeName string
-	_ = s.db.QueryRowContext(r.Context(), `SELECT name FROM scopes WHERE id=?`, sid).Scan(&oldScopeName)
+	var oldScopeName, oldSource string
+	_ = s.db.QueryRowContext(r.Context(), `SELECT name, source FROM scopes WHERE id=?`, sid).Scan(&oldScopeName, &oldSource)
 	var inp struct {
 		Scope        string   `json:"scope"`
 		Description  *string  `json:"description"`
 		Hosts        []string `json:"hosts"`
 		RawInventory *string  `json:"rawInventory"`
+		// GitFilesChanged (2.7.1 SR-Q5): a new name that job files of the
+		// agency's repository name needs the person's word.
+		GitFilesChanged bool `json:"gitFilesChanged"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 		return
 	}
-	// A rename takes a name in the scope's own agency only (I2): another
-	// agency's jobs that name it find their own agency's scope, so there is
-	// nothing of theirs to take (until then 409 scope_name_in_use, present
-	// defect 51). A name the agency already uses is refused by the key.
-	sc, broken, err := settings.UpdateScope(r.Context(), s.db, sid, settings.LocalScopeInput{
+	// 2.7.1 SR: a new name is a rename, made first by the one writer of a
+	// scope's name (rename.ApplyScope), which moves what names it; the rest of
+	// the edit follows under the new name.
+	if inp.Scope == "" { // an edit that leaves the name alone
+		inp.Scope = oldScopeName
+	}
+	var broken []settings.BrokenReference
+	if oldSource == "cronomicon" && inp.Scope != oldScopeName {
+		rep, ok := s.applyScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged, false)
+		if !ok {
+			return
+		}
+		for _, g := range rep.GitJobs {
+			broken = append(broken, settings.BrokenReference{Entity: "jobs", Name: g.Name})
+		}
+		for _, row := range rep.StopReaching {
+			entity := "secrets"
+			if row.Kind == "var" {
+				entity = "envVars"
+			}
+			broken = append(broken, settings.BrokenReference{Entity: entity, Name: row.Key})
+		}
+	}
+	sc, _, err := settings.UpdateScope(r.Context(), s.db, sid, settings.LocalScopeInput{
 		Scope: inp.Scope, Description: inp.Description, Hosts: inp.Hosts, RawInventory: inp.RawInventory,
 	}, id.Email)
 	if err != nil {
@@ -1604,7 +1637,8 @@ func (s *Server) handleUpdateScope(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
 		return
 	}
-	// Merge brokenReferences into response (S9).
+	// Merge brokenReferences into response (S9): since 2.7.1 what a rename
+	// could not move (Git job files, shared rows), everything else having moved.
 	type updateResp struct {
 		settings.Scope
 		BrokenReferences []settings.BrokenReference `json:"brokenReferences"`
@@ -2433,18 +2467,21 @@ func failProbe(w http.ResponseWriter, log *slog.Logger, err error, kind string) 
 // decodeCredentialInput also returns the agencyIds the caller asked to place a
 // NEW credential in (RF-Q2(a)); the update route ignores them — membership edits
 // stay on PUT /ssh-credential-agencies.
-func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, error) {
+func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, bool, error) {
 	var body struct {
-		Label       string   `json:"label"`
-		Description *string  `json:"description"`
-		Source      string   `json:"source"`
-		Material    string   `json:"material"`
-		VaultRef    string   `json:"vaultRef"`
-		AgencyIDs   []string `json:"agencyIds"`
-		RunnerIDs   []string `json:"runnerIds"`
+		// GitFilesChanged (2.7.1 SR-Q5): an edit giving a key a new label that
+		// Git job files log in with needs the person's word.
+		GitFilesChanged bool     `json:"gitFilesChanged"`
+		Label           string   `json:"label"`
+		Description     *string  `json:"description"`
+		Source          string   `json:"source"`
+		Material        string   `json:"material"`
+		VaultRef        string   `json:"vaultRef"`
+		AgencyIDs       []string `json:"agencyIds"`
+		RunnerIDs       []string `json:"runnerIds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if body.Source == "" {
 		body.Source = "stored"
@@ -2452,7 +2489,7 @@ func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, err
 	return &sshkeys.CreateInput{
 		Label: body.Label, Description: body.Description, Source: body.Source,
 		Material: body.Material, VaultRef: body.VaultRef, RunnerIDs: body.RunnerIDs,
-	}, body.AgencyIDs, nil
+	}, body.AgencyIDs, body.GitFilesChanged, nil
 }
 
 // ── Global Settings handlers ─────────────────────────────────────────────────

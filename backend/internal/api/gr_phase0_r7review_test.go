@@ -241,6 +241,12 @@ func TestGR0_AScopesJobsPassToTheAgencyThatTakesItsOldName(t *testing.T) {
 	}
 
 	rec := gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-renamed","hosts":[]}`)
+	// 2.7.1 SR-Q5: a job file of FIN's repository names the scope, so the
+	// rename needs the word that it will be changed.
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "git_files_named") {
+		t.Fatalf("FIN renames its scope without the word: %d %s, want 409 git_files_named", rec.Code, rec.Body)
+	}
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-renamed","hosts":[],"gitFilesChanged":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("FIN renames its scope: %d %s", rec.Code, rec.Body)
 	}

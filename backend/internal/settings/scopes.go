@@ -488,7 +488,12 @@ func CreateScope(ctx context.Context, database *sql.DB, inp LocalScopeInput, act
 	return GetScope(ctx, database, id)
 }
 
-// UpdateScope updates a local scope. On rename it returns broken references (S9).
+// ErrScopeRenameElsewhere: UpdateScope does not rename (2.7.1 SR).
+var ErrScopeRenameElsewhere = errors.New("a scope is renamed through its rename (rename.ApplyScope), which moves what names it")
+
+// UpdateScope updates a local scope's description and hosts. Its name is
+// changed by rename.ApplyScope (2.7.1 SR); the broken references are kept in
+// the signature for the callers and are always none here.
 func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScopeInput, actor string) (*Scope, []BrokenReference, error) {
 	// LR-78: this changes what an access grant reaches (or what it is shown as),
 	// so the grant snapshot is told on the way out — after the write, on every
@@ -500,6 +505,11 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 	}
 	if existing.Source != "cronomicon" {
 		return nil, nil, fmt.Errorf("only cronomicon-source scopes are editable")
+	}
+	// 2.7.1 SR: a new name goes through rename.ApplyScope, the one writer of a
+	// scope's name, which moves what names it (the API runs it before this).
+	if inp.Scope != existing.Scope {
+		return nil, nil, ErrScopeRenameElsewhere
 	}
 
 	if inp.RawInventory != nil && *inp.RawInventory != "" {
@@ -535,27 +545,13 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	oldName := existing.Scope
-	newName := inp.Scope
+	newName := existing.Scope
 
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-
-	// SB-1 — a rename must not strand work on a bound scope (see ErrBoundScopeBusy).
-	// Checked inside the transaction that renames, and only for a rename: editing
-	// the description or the hosts of a bound scope is unaffected.
-	if oldName != newName {
-		busy, berr := boundScopeBusy(ctx, tx, id, oldName)
-		if berr != nil {
-			return nil, nil, berr
-		}
-		if busy != nil {
-			return nil, nil, busy
-		}
-	}
 
 	if updateInventoryCols {
 		_, err = tx.ExecContext(ctx,
@@ -611,37 +607,7 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 		}
 	}
 
-	// The scope_restrictions cascade that used to live here went with the table
-	// (RB-19, v0.57.8). Grants are authored against an AGENCY, not a scope name, so
-	// a scope rename cannot orphan one — `scope_agencies` keys on scope_id, which a
-	// rename does not touch. The rename is now cascade-free by construction rather
-	// than by remembering to write the UPDATE.
 	var broken []BrokenReference
-	if oldName != newName {
-		// The scope's agency: a scope's name is unique within an agency only (I2),
-		// so what names the old name in ANOTHER agency is that agency's scope's, and
-		// is neither moved nor reported.
-		var scopeOwner string
-		if err := tx.QueryRowContext(ctx, `SELECT owner_agency FROM scopes WHERE id = ?`, id).Scan(&scopeOwner); err != nil {
-			return nil, nil, fmt.Errorf("read the scope's agency: %w", err)
-		}
-		// A job carries its scope by NAME. The jobs built in the app go with the
-		// scope to its new name (present defect 51, the owner's yes to question
-		// 26): left on the old one, they belonged to whatever scope took that
-		// name next, another agency's included, listed to it and run on its
-		// hosts. A job from Git keeps what its file says, and is reported below.
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE jobs SET scope = ? WHERE source = 'cronomicon' AND scope = ? AND owner_agency = ?`, newName, oldName, scopeOwner); err != nil {
-			return nil, nil, fmt.Errorf("move the scope's jobs to its new name: %w", err)
-		}
-		// Lint: find broken references in env_vars, secrets and Git jobs (scope
-		// column). Use the tx (not the pool) to avoid a deadlock on the
-		// single-connection pool.
-		broken = append(broken, brokenEnvVarRefsTx(ctx, tx, oldName, scopeOwner)...)
-		broken = append(broken, brokenSecretRefsTx(ctx, tx, oldName, scopeOwner)...)
-		broken = append(broken, brokenGitJobRefs(ctx, tx, oldName, scopeOwner)...)
-	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
@@ -775,55 +741,6 @@ type dbQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// brokenEnvVarRefs finds env_vars that still reference oldScope.
-func brokenEnvVarRefs(ctx context.Context, q dbQuerier, oldScope, owner string) []BrokenReference {
-	rows, _ := q.QueryContext(ctx, `SELECT key FROM env_vars WHERE scope = ? AND owner_agency = ?`, oldScope, owner)
-	if rows == nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []BrokenReference
-	for rows.Next() {
-		var k string
-		_ = rows.Scan(&k)
-		out = append(out, BrokenReference{Entity: "envVars", Name: k})
-	}
-	return out
-}
-
-// brokenSecretRefs finds secrets that still reference oldScope.
-func brokenSecretRefs(ctx context.Context, q dbQuerier, oldScope, owner string) []BrokenReference {
-	rows, _ := q.QueryContext(ctx, `SELECT key FROM secrets WHERE scope = ? AND owner_agency = ?`, oldScope, owner)
-	if rows == nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []BrokenReference
-	for rows.Next() {
-		var k string
-		_ = rows.Scan(&k)
-		out = append(out, BrokenReference{Entity: "secrets", Name: k})
-	}
-	return out
-}
-
-// brokenGitJobRefs finds the jobs from Git that still name oldScope: a rename
-// cannot change a file, so each is the repository's to change.
-func brokenGitJobRefs(ctx context.Context, q dbQuerier, oldScope, owner string) []BrokenReference {
-	rows, _ := q.QueryContext(ctx, `SELECT name FROM jobs WHERE source = 'git' AND scope = ? AND owner_agency = ? ORDER BY name`, oldScope, owner)
-	if rows == nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []BrokenReference
-	for rows.Next() {
-		var n string
-		_ = rows.Scan(&n)
-		out = append(out, BrokenReference{Entity: "jobs", Name: n})
-	}
-	return out
-}
-
 // ownerOrGlobalAgency is an agency id, Global's for none.
 //
 // (ScopeNameClaimed and its 409 `scope_name_in_use`, present defect 51 and the
@@ -834,14 +751,4 @@ func ownerOrGlobalAgency(agency string) string {
 		return agencyid.Global
 	}
 	return agency
-}
-
-// brokenEnvVarRefsTx is like brokenEnvVarRefs but uses a transaction.
-func brokenEnvVarRefsTx(ctx context.Context, tx *sql.Tx, oldScope, owner string) []BrokenReference {
-	return brokenEnvVarRefs(ctx, tx, oldScope, owner)
-}
-
-// brokenSecretRefsTx is like brokenSecretRefs but uses a transaction.
-func brokenSecretRefsTx(ctx context.Context, tx *sql.Tx, oldScope, owner string) []BrokenReference {
-	return brokenSecretRefs(ctx, tx, oldScope, owner)
 }

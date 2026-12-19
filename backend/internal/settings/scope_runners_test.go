@@ -100,44 +100,29 @@ func TestBoundScopeWithWaitingRunsCannotBeRenamedOrDeleted(t *testing.T) {
 	bind := func(scopeID string) {
 		exec(`INSERT INTO scope_runners (scope_id, runner_id, runner_name, bound_at) VALUES (?, 'r1', 'runner-1', 't')`, scopeID)
 	}
-	rename := func(id, to string) error {
-		_, _, err := UpdateScope(ctx, pool, id, LocalScopeInput{Scope: to, Hosts: []string{"h1"}}, "ops@example")
-		return err
-	}
 	isBusy := func(err error) bool {
 		var busy *ErrBoundScopeBusy
 		return errors.As(err, &busy)
 	}
 
-	// Unbound, with a queued run: free to rename.
+	// 2.7.1 SR: a rename is rename.ApplyScope's (it carries waiting runs to
+	// the new name); UpdateScope refuses one, busy or not.
 	open := mk("open")
 	queue("run-open", "open", "runner")
-	if err := rename(open, "open-2"); err != nil {
-		t.Errorf("renaming an UNBOUND scope with a queued run = %v, want it allowed", err)
+	if _, _, err := UpdateScope(ctx, pool, open, LocalScopeInput{Scope: "open-2", Hosts: []string{"h1"}}, "ops@example"); !errors.Is(err, ErrScopeRenameElsewhere) {
+		t.Errorf("UpdateScope with a new name = %v, want ErrScopeRenameElsewhere", err)
 	}
 
-	// Bound, nothing waiting: free to rename. An ssh run does not count — no
-	// runner claims it, so nothing about it changes.
-	idle := mk("idle")
-	bind(idle)
-	queue("run-ssh", "idle", "ssh")
-	if err := rename(idle, "idle-2"); err != nil {
-		t.Errorf("renaming a bound scope with only an ssh run queued = %v, want it allowed", err)
-	}
-
-	// Bound, with a queued runner run.
+	// Bound, with a queued runner run: a delete would strand it.
 	busy := mk("dmz")
 	bind(busy)
 	queue("run-dmz", "dmz", "runner")
-	if err := rename(busy, "dmz-web"); !isBusy(err) {
-		t.Errorf("renaming a bound scope with a queued run = %v, want ErrBoundScopeBusy", err)
-	}
 	if _, err := DeleteScope(ctx, pool, busy, "ops@example"); !isBusy(err) {
 		t.Errorf("deleting a bound scope with a queued run = %v, want ErrBoundScopeBusy", err)
 	}
 	var name string
 	if err := pool.QueryRow(`SELECT name FROM scopes WHERE id = ?`, busy).Scan(&name); err != nil || name != "dmz" {
-		t.Errorf("after the refusals the scope is %q (err %v), want it untouched as dmz", name, err)
+		t.Errorf("after the refusal the scope is %q (err %v), want it untouched as dmz", name, err)
 	}
 	// An edit that keeps the name is not a rename.
 	if _, _, err := UpdateScope(ctx, pool, busy, LocalScopeInput{Scope: "dmz", Hosts: []string{"h1", "h2"}}, "ops@example"); err != nil {
@@ -148,15 +133,12 @@ func TestBoundScopeWithWaitingRunsCannotBeRenamedOrDeleted(t *testing.T) {
 	exec(`UPDATE runs SET status = 'success' WHERE id = 'run-dmz'`)
 	exec(`INSERT INTO pending_runs (id, kind, name, source, scope, run_at, scheduled_by, created_at, status)
 	      VALUES ('p1', 'job', 'j', 'cronomicon', 'dmz', 't', 'ops@example', 't', 'pending')`)
-	if err := rename(busy, "dmz-web"); !isBusy(err) {
-		t.Errorf("renaming a bound scope with a parked run = %v, want ErrBoundScopeBusy", err)
+	if _, err := DeleteScope(ctx, pool, busy, "ops@example"); !isBusy(err) {
+		t.Errorf("deleting a bound scope with a parked run = %v, want ErrBoundScopeBusy", err)
 	}
 
-	// Drained: both edits go through.
+	// Drained: the delete goes through.
 	exec(`DELETE FROM pending_runs`)
-	if err := rename(busy, "dmz-web"); err != nil {
-		t.Errorf("renaming once nothing is waiting = %v, want it allowed", err)
-	}
 	if found, err := DeleteScope(ctx, pool, busy, "ops@example"); err != nil || !found {
 		t.Errorf("deleting once nothing is waiting = %v, %v; want it allowed", found, err)
 	}

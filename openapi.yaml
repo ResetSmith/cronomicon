@@ -3759,20 +3759,22 @@ paths:
       summary: Update a local scope (S8/S9)
       description: |
         Only Cronomicon-source scopes are editable (Git scopes are edited in
-        GitLab). A rename takes the jobs built in the app that name the scope
-        to its new name (v2.4.0); it does not change a job from Git, a variable
-        or a secret, which keep the old name and are listed in
-        brokenReferences (`entity` jobs, envVars, secrets) so the UI can warn.
+        their repository). A new `scope` is a rename, made first by the same
+        writer as `POST /scopes/{scopeId}/rename` (2.7.1 SR), with its
+        refusals; brokenReferences then lists only what it could not move:
+        job files of the agency's repository (`jobs`, which need
+        `gitFilesChanged: true`) and rows of another agency shared into this
+        one (`envVars`, `secrets`).
 
         **A scope's name is its agency's** (I2): a job finds its scope in its
         own agency, so a scope of a name another agency's jobs use takes none
         of them. A name the agency already uses is refused (409). (2.4.0's 409
         `scope_name_in_use` went with I2.)
 
-        A rename is refused (409 code=scope_bound_busy) while the scope is bound
-        to runners and has runs queued or scheduled under its current name: a run
-        carries its scope by name, so renaming would let any runner in the agency
-        claim them. Edits that keep the name are unaffected.
+        Since 2.7.1 a rename carries the runs waiting under the scope's name to
+        its new name, and is refused (409 `scope_busy`) while a run on it is
+        running. A delete is still refused (409 `scope_bound_busy`) while the
+        scope is bound to runners and has runs waiting under its name.
         Tags are not part of this body; set them with PUT /scope-tags/{scopeId}.
         CSRF required.
       parameters: [{ $ref: '#/components/parameters/scopeId' }, { $ref: '#/components/parameters/csrf' }]
@@ -3830,6 +3832,59 @@ paths:
           description: |
             Scope is Git-source, still referenced by jobs/workflows, or bound to
             runners with runs waiting under its name (code=scope_bound_busy).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /scopes/{scopeId}/rename:
+    post:
+      tags: [Scopes]
+      operationId: renameScope
+      summary: Rename a scope built in the app
+      description: |
+        2.7.1 (SR). Renames the scope and, in one transaction, moves what its
+        agency holds under the old name: its jobs built in the app, its own
+        variables and secrets, its waiting and deferred runs, and the saved
+        versions of those jobs. A started run keeps the name it ran under.
+        The report lists what cannot be changed (job files of the agency's
+        repository, runners on their own inventory, rows of another agency
+        shared into this one that stay on the old name) and what already names
+        the new name.
+
+        `?dryRun=1` answers what the rename would do and changes nothing.
+        `PATCH /scopes/{scopeId}` with a new `scope` goes through the same
+        writer.
+
+        Gated as an edit of the scope. Refused: a scope from Git (409), a name
+        its agency holds (409), a malformed name (422), the name it has (422
+        `same_name`), a variable or secret of the agency on both names (409
+        `owner_conflict`), a run on it that is running (409 `scope_busy`), or
+        job files that name it without `gitFilesChanged: true` (409
+        `git_files_named`).
+      parameters:
+        - { $ref: '#/components/parameters/scopeId' }
+        - { name: dryRun, in: query, required: false, schema: { type: string, enum: ['1', 'true'] } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenameInput' }
+      responses:
+        '200':
+          description: Renamed, or (dryRun) what renaming would do.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScopeRenameReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Refused (see above).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: The name is malformed, or the one it has.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -8138,6 +8193,61 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SshCredentialUsage' }
+
+  /ssh/credentials/{credentialId}/rename:
+    post:
+      tags: [SSH Keys]
+      operationId: renameSshCredential
+      summary: Rename an SSH key
+      description: |
+        2.7.1 (SR). Changes the key's label and, in one transaction, moves
+        what finds the key by it: key-file bindings of jobs and scripts (any
+        source; a binding with no variable name keeps the old label as its
+        name, so a script still reads `CRONOMICON_KEY_<old label>`), the login
+        key of jobs built in the app, waiting and deferred runs, host records
+        made by hand, and the saved versions of those jobs. Only what resolves
+        to THIS key moves: another agency's key of the same label is left
+        alone. The report lists Git job files that log in with it and
+        inventories whose text names it, which are not changed, and what
+        already names the new label.
+
+        `?dryRun=1` answers what the rename would do and changes nothing.
+        `PUT /ssh/credentials/{credentialId}` with a new `label` goes through
+        the same writer.
+
+        Gated as an edit of the key. Refused: a label its agency holds (409),
+        a label no binding could name (422), the label it has (422
+        `same_name`), a binding the rename would write that exists (409
+        `reference_collision`), a running run that uses the key (409
+        `key_busy`), or Git job files that log in with it without
+        `gitFilesChanged: true` (409 `git_files_named`).
+      parameters:
+        - { $ref: '#/components/parameters/credentialId' }
+        - { name: dryRun, in: query, required: false, schema: { type: string, enum: ['1', 'true'] } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenameInput' }
+      responses:
+        '200':
+          description: Renamed, or (dryRun) what renaming would do.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeyRenameReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Refused (see above).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: The label is malformed, or the one it has.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /ssh/credentials/{credentialId}/usage:
     get:
@@ -13930,6 +14040,67 @@ components:
         agencyId: { type: string }
         path: { type: string, description: "A Git file's path in its repository." }
         binned: { type: boolean }
+    RenameRow:
+      type: object
+      required: [kind, key, agencyId]
+      properties:
+        kind: { type: string, enum: [secret, var] }
+        key: { type: string }
+        agencyId: { type: string }
+    RenameBinding:
+      type: object
+      required: [ownerKind, ownerName, agencyId, as]
+      properties:
+        ownerKind: { type: string, enum: [job, script] }
+        ownerName: { type: string }
+        ownerUid: { type: string }
+        agencyId: { type: string }
+        as: { type: string, description: "The variable name the binding injects as (the key's label when empty)." }
+    ScopeRenameReport:
+      type: object
+      description: 2.7.1 (SR) — what a scope's rename did, or (dryRun) would do.
+      required: [kind, id, oldName, newName, agencyId, dryRun, jobs, rows, waitingRuns, deferredRuns, revisions, gitJobs, localInventory, stopReaching, alreadyJobs, alreadyRows, alreadyRuns]
+      properties:
+        kind: { type: string, enum: [scope] }
+        id: { type: string }
+        oldName: { type: string }
+        newName: { type: string }
+        agencyId: { type: string }
+        dryRun: { type: boolean }
+        jobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' }, description: "The agency's jobs built in the app moved to the new name." }
+        rows: { type: array, items: { $ref: '#/components/schemas/RenameRow' }, description: "The agency's own variables and secrets moved." }
+        waitingRuns: { type: integer }
+        deferredRuns: { type: integer }
+        revisions: { type: integer, description: "Saved versions of the moved jobs rewritten to the new name." }
+        gitJobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' }, description: "Job files of the agency's repository that name the old name: not changed, and the reason for gitFilesChanged." }
+        localInventory: { type: array, items: { $ref: '#/components/schemas/RenameRef' }, description: "Runners on their own inventory that may serve the scope: their files name scopes, and are not changed." }
+        stopReaching: { type: array, items: { $ref: '#/components/schemas/RenameRow' }, description: "Rows of another agency shared into this one, on the old name, that the scope's runs received and will not after." }
+        alreadyJobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' }, description: "Jobs that already name the new name." }
+        alreadyRows: { type: array, items: { $ref: '#/components/schemas/RenameRow' } }
+        alreadyRuns: { type: integer }
+    KeyRenameReport:
+      type: object
+      description: 2.7.1 (SR) — what an SSH key's rename did, or (dryRun) would do.
+      required: [kind, id, oldName, newName, agencyId, dryRun, others, bindings, loginJobs, waitingRuns, deferredRuns, hostRecords, revisions, gitJobs, inventories, alreadyBindings, alreadyJobs, alreadyRuns]
+      properties:
+        kind: { type: string, enum: [key] }
+        id: { type: string }
+        oldName: { type: string }
+        newName: { type: string }
+        agencyId: { type: string }
+        dryRun: { type: boolean }
+        others: { type: integer, description: "What the rename moved or found in agencies the caller may not read: counted, not named." }
+        bindings: { type: array, items: { $ref: '#/components/schemas/RenameBinding' } }
+        loginJobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' } }
+        waitingRuns: { type: integer }
+        deferredRuns: { type: integer }
+        hostRecords: { type: array, items: { $ref: '#/components/schemas/RenameRef' } }
+        revisions: { type: integer }
+        gitJobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' }, description: "Git job files that log in with the old label: not changed, and the reason for gitFilesChanged." }
+        inventories: { type: array, items: { $ref: '#/components/schemas/RenameRef' }, description: "Scopes whose inventory text names the old label: not changed." }
+        alreadyBindings: { type: array, items: { $ref: '#/components/schemas/RenameBinding' } }
+        alreadyJobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' } }
+        alreadyRuns: { type: integer }
     RenameReport:
       type: object
       description: 2.7.1 (NM) — what a rename did, or (dryRun) would do.
@@ -15508,6 +15679,9 @@ components:
         rawInventory:
           type: string
           description: Optional raw Ansible inventory (INI format) provided during creation/update.
+        gitFilesChanged:
+          type: boolean
+          description: "Update only (2.7.1 SR): as RenameInput's, for an update that gives the scope a new name."
         agencyIds:
           type: array
           items: { type: string }
@@ -18472,7 +18646,10 @@ components:
       type: object
       required: [label, source]
       properties:
-        label: { type: string, description: Operator-facing name for the key. }
+        label: { type: string, description: "Operator-facing name for the key. On update a new label is a rename, made by the same writer as POST /ssh/credentials/{credentialId}/rename (2.7.1 SR), with its refusals." }
+        gitFilesChanged:
+          type: boolean
+          description: "Update only (2.7.1 SR): as RenameInput's, for an update that gives the key a new label."
         description: { type: [string, 'null'] }
         source:
           type: string
