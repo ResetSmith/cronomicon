@@ -3,9 +3,11 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -17,6 +19,8 @@ type renameClient struct {
 	base   string
 	client *http.Client
 	csrf   string
+	ts     *httptest.Server
+	pool   *sql.DB
 }
 
 func newRenameClient(t *testing.T) (*renameClient, func(q string, args ...any) string) {
@@ -41,7 +45,7 @@ func newRenameClient(t *testing.T) (*renameClient, func(q string, args ...any) s
 		}
 		return *s
 	}
-	return &renameClient{t: t, base: ts.URL, client: client, csrf: csrf}, one
+	return &renameClient{t: t, base: ts.URL, client: client, csrf: csrf, ts: ts, pool: pool}, one
 }
 
 func (c *renameClient) do(method, path string, body any) (int, map[string]any) {

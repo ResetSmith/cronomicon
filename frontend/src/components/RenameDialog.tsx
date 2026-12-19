@@ -44,7 +44,7 @@ export function RenameDialog({
   const changed = trimmed !== name;
 
   async function send(dryRun: boolean): Promise<{ data?: Report; error?: unknown }> {
-    const body = { name: trimmed };
+    const body = dryRun ? { name: trimmed } : { name: trimmed, gitFilesChanged: ack };
     const query = dryRun ? { dryRun: "1" as const } : {};
     const res =
       kind === "job"
@@ -58,11 +58,14 @@ export function RenameDialog({
 
   // Preview once the name has settled.
   useEffect(() => {
+    // Bumped first, so a preview still in flight for an earlier name is
+    // dropped even when this name is not asked about at all.
+    const mine = ++seq.current;
     setReport(null);
     setError("");
     setAck(false);
+    setChecking(false);
     if (!changed || !shapeOk) return;
-    const mine = ++seq.current;
     const t = setTimeout(async () => {
       setChecking(true);
       const { data, error: e } = await send(true);
@@ -188,8 +191,9 @@ function ReportView({
 
       {outside.length > 0 && (
         <Part title="Will stop finding it" tone={c.warning}>
-          These files of its agency&rsquo;s repository name it as <code>{report.oldName}</code>. Cronomicon does not change
-          files: until each is changed, its next sync is refused, and its steps that run it fail.
+          These files of its agency&rsquo;s repository name it as <code>{report.oldName}</code>, and Cronomicon does not
+          change files. Until each is changed, a workflow file&rsquo;s steps that run it fail, and a file whose reaction
+          watches it is not synced.
           <ul style={list}>
             {outside.map((r) => (
               <li key={(r.uid ?? "") + r.name}>

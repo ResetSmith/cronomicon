@@ -73,6 +73,8 @@ describe("RenameDialog", () => {
     expect(rename.disabled).toBe(true);
     fireEvent.click(screen.getByLabelText("I will change these files"));
     expect(rename.disabled).toBe(false);
+    fireEvent.click(rename);
+    await waitFor(() => expect(calls[calls.length - 1]).toMatchObject({ query: {}, body: { name: "compile", gitFilesChanged: true } }));
   });
 
   it("does not ask the server about a malformed name", async () => {

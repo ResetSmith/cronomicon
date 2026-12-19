@@ -386,6 +386,33 @@ func findOutside(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Repor
 			}
 		}
 	}
+	// Git workflows of the agency whose steps name the new name: a Git step
+	// is by name only, so once the definition holds it, the step runs it.
+	rows, err = tx.QueryContext(ctx, `SELECT w.uid, w.name, `+owner+`, COALESCE(w.source_path, ''), w.steps
+		  FROM workflows w
+		 WHERE w.source = 'git' AND w.deleted_at IS NULL AND `+owner+` = ? AND instr(w.steps, ?) > 0`,
+		d.owner, `"`+req.NewName+`"`)
+	if err != nil {
+		return err
+	}
+	var gitNew []cand
+	for rows.Next() {
+		var c cand
+		if err := rows.Scan(&c.ref.UID, &c.ref.Name, &c.ref.Agency, &c.ref.Path, &c.steps); err != nil {
+			rows.Close()
+			return err
+		}
+		gitNew = append(gitNew, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range gitNew {
+		if graphNames(c.steps, req.Kind, req.NewName) {
+			rep.NameOnlySteps = append(rep.NameOnlySteps, c.ref)
+		}
+	}
 	table := "jobs"
 	defOwner := agencyid.JobOwnerSQL("d")
 	alias := "d"

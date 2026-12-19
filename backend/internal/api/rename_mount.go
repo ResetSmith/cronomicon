@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ func (s *Server) mountRename(mux *http.ServeMux) {
 
 type renameInput struct {
 	Name string `json:"name"`
+	// GitFilesChanged is the person's word that they will change the files of
+	// the agency's repository that name the definition (NM-Q4): a rename that
+	// leaves such files is refused without it (409 git_files_named).
+	GitFilesChanged bool `json:"gitFilesChanged"`
 }
 
 func (s *Server) renameJob(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +163,13 @@ func (s *Server) doRename(w http.ResponseWriter, r *http.Request, id auth.Identi
 	if dryRun {
 		_ = tx.Rollback()
 		httpx.JSON(w, http.StatusOK, out)
+		return
+	}
+	if n := len(rep.GitSteps) + len(rep.GitReactions); n > 0 && !in.GitFilesChanged {
+		_ = tx.Rollback()
+		httpx.Fail(w, http.StatusConflict, "git_files_named", fmt.Sprintf(
+			"%d file(s) of its agency's repository name it as %q and Cronomicon does not change files: "+
+				"send gitFilesChanged: true to rename it anyway, and change them", n, rep.OldName))
 		return
 	}
 	if err := tx.Commit(); err != nil {

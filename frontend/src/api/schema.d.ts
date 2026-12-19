@@ -327,7 +327,9 @@ export interface paths {
          *     `same_name`), a malformed name (422), a name its agency holds (409), a
          *     workflow that runs it with another step keyed by the old or the new
          *     name (409 `step_clash`), or with a graph that spells a key in another
-         *     letter case (409 `graph_unreadable`).
+         *     letter case (409 `graph_unreadable`), or files of its agency's
+         *     repository that name it without `gitFilesChanged: true` (409
+         *     `git_files_named`).
          */
         post: operations["renameJob"];
         delete?: never;
@@ -9292,6 +9294,8 @@ export interface components {
         RenameInput: {
             /** @description The new name (slug, [a-z0-9][a-z0-9_-]*, at most 64). */
             name: string;
+            /** @description The person's word that they will change the files of the agency's repository that name the definition (`gitSteps`, `gitReactions` in the report). A rename that leaves such files is refused without it (409 `git_files_named`); a dry run ignores it. */
+            gitFilesChanged?: boolean;
         };
         RenameRef: {
             uid?: string;

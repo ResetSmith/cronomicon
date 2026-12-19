@@ -243,6 +243,7 @@ func TestThePreviewNamesWhatItCannotRewriteAndWhatItCaptures(t *testing.T) {
 	wf(t, p, "u-git", "gitflow", "git", agency, `[{"type":"job","name":"alpha"}]`)
 	wf(t, p, "u-wait", "waiting", "cronomicon", agency, `[{"type":"job","name":"fresh"}]`)
 	wf(t, p, "u-elsewhere", "elsewhere", "cronomicon", other, `[{"type":"job","name":"fresh"}]`)
+	wf(t, p, "u-gitnew", "gitnew", "git", agency, `[{"type":"job","name":"fresh"}]`)
 	rep, err := apply(t, p, rename.Request{Kind: "job", UID: "u-a", NewName: "fresh"})
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +251,13 @@ func TestThePreviewNamesWhatItCannotRewriteAndWhatItCaptures(t *testing.T) {
 	if len(rep.GitSteps) != 1 || rep.GitSteps[0].Path != "workflows/gitflow.yaml" {
 		t.Errorf("Git steps: %+v", rep.GitSteps)
 	}
-	if len(rep.NameOnlySteps) != 1 || rep.NameOnlySteps[0].UID != "u-wait" {
+	// The agency's app workflow with an unpinned step, and its Git workflow
+	// (always by name); never another agency's.
+	var captured []string
+	for _, r := range rep.NameOnlySteps {
+		captured = append(captured, r.UID)
+	}
+	if strings.Join(captured, ",") != "u-wait,u-gitnew" {
 		t.Errorf("captured steps: %+v", rep.NameOnlySteps)
 	}
 	if names, _ := rename.FormerNames(context.Background(), p, "job", "u-a"); strings.Join(names, ",") != "alpha" {
