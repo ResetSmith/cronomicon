@@ -9,7 +9,7 @@ This page collects what to know before you move an installation to a newer relea
 - **Run `preflight` with the new image first.** It reads the existing database without changing it and lists, for this installation, what the upgrade will stop, move or change. Lines marked `!!` need action before you upgrade. You can run it while the old server is still up:
 
   ```bash
-  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.2 \
+  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.7.1 \
     preflight -db /var/lib/cronomicon/cronomicon.db
   ```
 
@@ -35,6 +35,15 @@ To roll back, restore the volume from the archive and start the previous version
 After an upgrade, a global administrator should read the **Notices** page, which lists by agency anything that needs a person.
 
 ## Notes by release
+
+### To 2.7.1 from 2.7.0
+
+A change of image with one migration, `2010_definition_renames` (schema v2010), which applies itself at the first start and changes no definition; no `preflight` section, and the runner protocol stays 15. See the administrator manual's [From 2.7.0 to 2.7.1](documentation/administrator-manual.html#upgrade-2-7-1).
+
+2.7.1 adds **renaming a job or workflow built in the app** (Rename… on its panel). Nothing an existing caller sends changes. Two things to know:
+
+- **Going back to 2.7.0 loses the rename records.** The down migration keeps every definition's current name but drops the names it had before and its *renamed* revisions. After it, a run made under an old name is found by that name only, and a trigger that still calls an old name answers 404.
+- **A trigger by an old name follows the name.** After a rename, a service account that calls the old name still reaches the definition, until another definition of the agency takes that name; from then on the call reaches the new holder. Point callers at the new name, or at the new trigger by identity (`POST /api/v1/trigger/jobs/by-uid/{uid}`, `/trigger/workflows/by-uid/{uid}`), which no rename changes.
 
 ### To 2.7.0 from 2.6.2
 

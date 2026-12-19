@@ -13,6 +13,54 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.7.1] - Unreleased
+
+Renaming a job or a workflow built in the app. One migration (2010, schema
+v2010); the runner protocol stays 15. See UPGRADING.md.
+
+### Added
+
+- **Rename a job or workflow built in the app** (NM). Rename… on its panel,
+  for anyone who may edit it, opens a dialog that asks the server what the
+  rename would do before anything changes (`?dryRun=1`) and lists it: what is
+  updated with it, the triggers that still call it, the files of its agency's
+  repository that name it (the rename waits for a tick, since Cronomicon never
+  changes a file), and what already looks for the new name. The definition
+  keeps its uid and with it its runs, notes, tags, bindings, pause, reactions
+  and revisions; every copy of its name that something finds it by is changed
+  in one transaction: its schedule entries and reactions, the reactions that
+  watch it, its stored references, pause and waiting runs, the alert rules
+  that name it, its log folder's label, and the steps of every workflow built
+  in the app that runs it (a parent workflow's sub-workflow step too). A
+  workflow whose other step is keyed by the old or the new name refuses the
+  rename (`step_clash`), as one that spells a key in another letter case
+  does (`graph_unreadable`); a definition managed in Git, one in the recycle
+  bin and one marked to move to its repository are not renamed. Schedules are
+  not renamed in this release. `POST /api/v1/jobs/{jobId}/rename`,
+  `POST /api/v1/workflows/{workflowId}/rename`.
+- **A run keeps the name it ran under.** History's row and detail, a
+  runner's Recent jobs and the workflow runs table show *now <name>* beside
+  a renamed definition's run (`jobNameNow`, `workflowNameNow` on the API,
+  present only then), and History's job and workflow filters find a run by
+  either name. A definition's History lists its revisions by identity, so
+  they follow a rename, with a *renamed* entry; restoring a workflow's
+  earlier revision gives its pinned steps their jobs' current names.
+- **Triggers by an old name and by identity.** A service account calling a
+  name a definition had before a rename still reaches it while no definition
+  of the agency holds that name; each such call is logged. Once another
+  takes it, the name is that one's, and the rename dialog says so when the
+  new name is another definition's former name. New routes trigger by
+  identity, which no rename changes: `POST /api/v1/trigger/jobs/by-uid/{uid}`
+  and `/trigger/workflows/by-uid/{uid}`.
+
+### Changed
+
+- A repository file whose name a job or workflow built in the app holds now
+  says the app's definition can be renamed. The editors' Name hint points at
+  Rename….
+
+---
+
 ## [2.7.0] - 2026-12-18
 
 A minor release (it began as 2.6.3): a job can target inventory groups; a
