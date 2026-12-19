@@ -466,6 +466,95 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /jobs/{jobId}/rename:
+    post:
+      tags: [Jobs]
+      operationId: renameJob
+      summary: Rename a job built in the app
+      description: |
+        2.7.1 (NM). The job keeps its uid, and with it its runs, notes, tags,
+        bindings, pause, reactions and revisions. Every copy of its name that
+        something finds it by is changed with it in one transaction (its
+        schedule entries and reactions, the reactions that watch it, its
+        bindings, pause and parked runs, the alert rules that name it, and
+        the steps of every workflow built in the app that runs it). A run keeps
+        the name it was made under (see `Run.jobNameNow`).
+
+        `?dryRun=1` answers what the rename would do and changes nothing.
+
+        Gated as an edit of the job. Refused: a job managed in Git (409, it is
+        renamed in its file), one in the recycle bin (409), one marked to move
+        to its repository (409 `move_marked`), the name it has (422
+        `same_name`), a malformed name (422), a name its agency holds (409), a
+        workflow that runs it with another step keyed by the old or the new
+        name (409 `step_clash`), or with a graph that spells a key in another
+        letter case (409 `graph_unreadable`).
+      parameters:
+        - { $ref: '#/components/parameters/jobId' }
+        - { name: dryRun, in: query, required: false, schema: { type: string, enum: ['1', 'true'] } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenameInput' }
+      responses:
+        '200':
+          description: Renamed, or (dryRun) what renaming would do.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RenameReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Refused (see above).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: The name is malformed, or the one it has.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /workflows/{workflowId}/rename:
+    post:
+      tags: [Workflows]
+      operationId: renameWorkflow
+      summary: Rename a workflow built in the app
+      description: |
+        2.7.1 (NM). As POST /jobs/{jobId}/rename, for a workflow: a parent
+        workflow that runs it as a sub-workflow is given the new name in the
+        step's `workflow` (its step key stays). Gated as an edit of the
+        workflow.
+      parameters:
+        - { name: workflowId, in: path, required: true, schema: { type: integer } }
+        - { name: dryRun, in: query, required: false, schema: { type: string, enum: ['1', 'true'] } }
+        - { $ref: '#/components/parameters/csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenameInput' }
+      responses:
+        '200':
+          description: Renamed, or (dryRun) what renaming would do.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RenameReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Refused (see POST /jobs/{jobId}/rename).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: The name is malformed, or the one it has.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /jobs/{jobId}/run:
     post:
       tags: [Jobs]
@@ -2245,7 +2334,7 @@ paths:
       parameters:
         - { name: workflowUid, in: query, schema: { type: string }, description: "R2-1 — filter by the workflow's permanent identity. Outranks both alternatives: unlike workflowName it cannot come to mean two workflows once per-agency naming lands, and unlike workflowId it is never reused." }
         - { name: workflowId, in: query, schema: { type: integer }, description: "Filter by the workflow rowid (legacy; prefer workflowUid)." }
-        - { name: workflowName, in: query, schema: { type: string }, description: "WB-D2 — filter by the stable workflow name (survives rename/recreate); pair with workflowSource to disambiguate." }
+        - { name: workflowName, in: query, schema: { type: string }, description: "WB-D2 — filter by name; pair with workflowSource to disambiguate. Since 2.7.1 it finds the runs made under the name and every run of a workflow called it now or before a rename." }
         - { name: workflowSource, in: query, schema: { type: string, enum: [git, cronomicon] }, description: "WB-D2 — narrows workflowName to one source." }
         - { name: status, in: query, schema: { $ref: '#/components/schemas/RunStatus' }, description: "Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued, matching the console's one-word fold." }
         - name: calendar
@@ -4301,6 +4390,12 @@ paths:
         `requestable: true` to be externally triggerable at all (403
         `not_requestable`), and a bare name that names more than one job this
         token reaches is a 409 rather than a silent pick.
+
+        2.7.1 (NM-Q3): a name a job built in the app had before a rename still
+        reaches it while no job of its agency holds that name (live or in the
+        recycle bin, of either source); each such call is logged. Once another
+        job takes the name, the name is that job's. A caller that must not
+        follow a name uses POST /trigger/jobs/by-uid/{uid}.
       parameters:
         - name: name
           in: path
@@ -4427,6 +4522,92 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: Ambiguous name, or a concurrency gate refused the run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trigger/jobs/by-uid/{uid}:
+    post:
+      tags: [Service Accounts]
+      operationId: triggerJobByUid
+      summary: Start a job run as a service account, by the job's identity
+      security:
+        - serviceToken: []
+      description: |
+        2.7.1 (NM-Q3): /trigger/jobs/{name} addressed by the job's uid, which
+        no rename changes and no other job can take. The body, the gates and
+        the answers are that route's.
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: Run enqueued (or parked, when the body carried `runAt`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: As /trigger/jobs/{name}.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: As /trigger/jobs/{name}, less `ambiguous_name`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: As /trigger/jobs/{name}.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trigger/workflows/by-uid/{uid}:
+    post:
+      tags: [Service Accounts]
+      operationId: triggerWorkflowByUid
+      summary: Trigger a workflow as a service account, by its identity
+      security:
+        - serviceToken: []
+      description: |
+        2.7.1 (NM-Q3): /trigger/workflows/{name} addressed by the workflow's
+        uid.
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: Workflow run started.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: A concurrency gate refused the run.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -12193,7 +12374,7 @@ components:
         scope of the name (name the agency with `ownerAgency`).
       required: [scriptRef, scope]
       properties:
-        name: { type: string, description: "Job name (slug, [a-z0-9][a-z0-9_-]*). Immutable on edit." }
+        name: { type: string, description: "Job name (slug, [a-z0-9][a-z0-9_-]*). Ignored on an edit: a job built in the app is renamed through POST /jobs/{jobId}/rename (2.7.1)." }
         scriptRef: { type: string, description: Name of the Git Script to bind (its run_type and body are denormalized onto the job). }
         scope:
           type: string
@@ -13016,7 +13197,7 @@ components:
       description: Request body for composing (POST) or editing (PUT) an cronomicon-source workflow (A11).
       required: [steps]
       properties:
-        name: { type: string, description: "Workflow name (slug). Immutable on edit." }
+        name: { type: string, description: "Workflow name (slug). Ignored on an edit: a workflow built in the app is renamed through POST /workflows/{workflowId}/rename (2.7.1)." }
         forbidCalendars:
           type: array
           items: { type: string }
@@ -13726,6 +13907,59 @@ components:
         suppressedLabel: { type: string, description: The day's label in that calendar, when it has one. }
 
     # ── Runs ─────────────────────────────────────────────────────────────────
+    RenameInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "The new name (slug, [a-z0-9][a-z0-9_-]*, at most 64)." }
+    RenameRef:
+      type: object
+      required: [name, agencyId]
+      properties:
+        uid: { type: string }
+        name: { type: string }
+        agencyId: { type: string }
+        path: { type: string, description: "A Git file's path in its repository." }
+        binned: { type: boolean }
+    RenameReport:
+      type: object
+      description: 2.7.1 (NM) — what a rename did, or (dryRun) would do.
+      required: [kind, uid, oldName, newName, agencyId, dryRun, workflows, otherWorkflows, scheduleEntries, reactions, watching, alertRules, parkedRuns, bindings, gitSteps, gitReactions, nameOnlySteps, unpinnedWatchers, takesFormerNameOf]
+      properties:
+        kind: { type: string, enum: [job, workflow] }
+        uid: { type: string }
+        oldName: { type: string }
+        newName: { type: string }
+        agencyId: { type: string }
+        dryRun: { type: boolean }
+        workflows:
+          type: array
+          description: Workflows built in the app whose steps run it, rewritten (those of agencies the caller composes in).
+          items: { $ref: '#/components/schemas/RenameRef' }
+        otherWorkflows: { type: integer, description: "Workflows of other agencies that run it, rewritten and only counted." }
+        scheduleEntries: { type: integer }
+        reactions: { type: integer, description: Its own reactions. }
+        watching: { type: integer, description: Reactions that watch it by identity. }
+        alertRules: { type: integer }
+        parkedRuns: { type: integer }
+        bindings: { type: integer }
+        gitSteps:
+          type: array
+          description: Files of its agency's repository whose workflow steps name the old name; they will stop finding it until changed.
+          items: { $ref: '#/components/schemas/RenameRef' }
+        gitReactions:
+          type: array
+          description: Files of its agency's repository with a reaction that watches the old name; the next sync refuses them until changed.
+          items: { $ref: '#/components/schemas/RenameRef' }
+        nameOnlySteps:
+          type: array
+          description: Workflows built in the app with a step by name only that names the new name; once it holds the name, they find it.
+          items: { $ref: '#/components/schemas/RenameRef' }
+        unpinnedWatchers: { type: integer, description: Reactions of its agency that watch the new name with no identity; they will fire on it. }
+        takesFormerNameOf:
+          type: array
+          description: Definitions of its agency that had the new name before a rename; a trigger still calling one of them by it will reach this one.
+          items: { $ref: '#/components/schemas/RenameRef' }
     Run:
       type: object
       properties:
@@ -13823,7 +14057,13 @@ components:
             migration 1010 backfilled. Unlike `jobName` it never comes to mean
             two jobs, and unlike `jobId` (a database rowid) it is never reused —
             key integrations on this.
-        jobName: { type: string, readOnly: true }
+        jobName: { type: string, readOnly: true, description: "The name the job had when the run was made; a rename leaves it." }
+        jobNameNow:
+          type: string
+          readOnly: true
+          description: >-
+            2.7.1 (NM-Q2): the job's name now, present only when the job (by
+            `jobUid`) has been renamed since the run was made.
         annotation:
           $ref: '#/components/schemas/RunAnnotation'
           description: >-
@@ -14053,6 +14293,12 @@ components:
             it survives rename and deletion, never repeats, and is what a
             workflow's history should be keyed on.
         workflowName: { type: string, readOnly: true }
+        workflowNameNow:
+          type: string
+          readOnly: true
+          description: >-
+            2.7.1 (NM-Q2): the workflow's name now, present only when the
+            workflow (by `workflowUid`) has been renamed since the run was made.
         agencies:
           type: array
           readOnly: true

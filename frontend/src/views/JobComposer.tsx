@@ -1068,7 +1068,11 @@ export function JobComposer() {
           placeholder="nightly-backup"
           disabled={isEdit}
         />
-        {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit.</div>}
+        {isEdit && (
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
+            To change the name, use Rename… on the job's panel on the Jobs page: the job keeps its runs and history.
+          </div>
+        )}
       </Field>
 
       <Field label="Script">

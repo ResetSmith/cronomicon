@@ -33,6 +33,8 @@ interface WorkflowRun {
   traceId: string;
   workflowId?: number;
   workflowName?: string;
+  /** 2.7.1 NM-Q2: the workflow's name now, when it was renamed after this run. */
+  workflowNameNow?: string;
   // R2-1 identity + the union of the workflow's jobs' agencies (R2F-3), so a
   // run row can qualify a name two departments share.
   workflowUid?: string | null;
@@ -261,7 +263,12 @@ export function WorkflowRunsTable({
             width: COL_W.workflow,
             pin: "first" as const,
             tdStyle: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" },
-            cell: (w: WorkflowRun) => wfLabel(w) || "—",
+            cell: (w: WorkflowRun) => (
+              <>
+                {wfLabel(w) || "—"}
+                {w.workflowNameNow && <span style={{ color: c.textSec }}> (now {w.workflowNameNow})</span>}
+              </>
+            ),
           },
         ]),
     {

@@ -16,7 +16,7 @@ import { fmtInAppZone } from "../utils/datetime";
 
 type Revision = {
   revisionNo: number;
-  action: "created" | "updated" | "deleted" | "restored";
+  action: "created" | "updated" | "deleted" | "restored" | "handed_over" | "returned" | "renamed";
   actor: string;
   createdAt: string;
   digest: string;
@@ -28,6 +28,7 @@ const ACTION_TONE: Record<string, string> = {
   updated: c.info,
   deleted: c.danger,
   restored: c.warning,
+  renamed: c.info,
 };
 
 function pretty(v: unknown): string {
