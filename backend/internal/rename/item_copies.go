@@ -33,9 +33,9 @@ var ItemCopies = map[string]ItemCopy{
 
 	// History: what the item was called when the row was written.
 	"activity.scope":                      {Scope: History, Key: Unrelated},
-	"host_key_ledger.scope_name":          {Scope: History, Key: Unrelated}, // keyed by scope_id
-	"host_key_scan_targets.scope_name":    {Scope: History, Key: Unrelated},
-	"pending_host_keys.scope_name":        {Scope: History, Key: Unrelated},
+	"host_key_ledger.scope_name":          {Scope: History, Key: Unrelated},   // keyed by scope_id
+	"host_key_scan_targets.scope_name":    {Scope: Rewritten, Key: Unrelated}, // by scope_id
+	"pending_host_keys.scope_name":        {Scope: Rewritten, Key: Unrelated}, // undecided rows, by scope_id
 	"retired_runner_pins.scope":           {Scope: History, Key: Unrelated},
 	"runner_tests.scope":                  {Scope: History, Key: Unrelated},
 	"runner_tests.credential_label":       {Scope: Unrelated, Key: History},

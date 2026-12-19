@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
@@ -24,9 +25,13 @@ import (
 // The scope refusals ApplyScope returns besides ErrNotFound and ErrSameName.
 var (
 	ErrScopeInGit     = errors.New("a scope managed in Git is renamed in its repository")
-	ErrScopeBadName   = errors.New("a scope's name may not be empty or start or end with a space")
+	ErrScopeBadName   = errors.New("a scope's name is letters, digits, - and _ (as when it is created)")
 	ErrScopeNameInUse = errors.New("the agency has a scope of that name")
 )
+
+// scopeNameRE is a scope's name as the API's LocalScopeInput states it and
+// the create form checks it.
+var scopeNameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // ScopeBusy is a refusal: a run is running on the scope (SR-Q2). A running
 // run's certificate renewal and its setup handover find the scope by name.
@@ -121,7 +126,7 @@ func ApplyScope(ctx context.Context, tx *sql.Tx, req ScopeRequest) (*ScopeReport
 	switch {
 	case source != "cronomicon":
 		return nil, ErrScopeInGit
-	case req.NewName == "" || strings.TrimSpace(req.NewName) != req.NewName:
+	case !scopeNameRE.MatchString(req.NewName):
 		return nil, ErrScopeBadName
 	case req.NewName == name:
 		return nil, ErrSameName
@@ -212,6 +217,16 @@ func ApplyScope(ctx context.Context, tx *sql.Tx, req ScopeRequest) (*ScopeReport
 	if rep.Revisions, err = rewriteRevisions(ctx, tx, "$.scope", name, req.NewName, `SELECT d.uid FROM jobs d
 		 WHERE d.source = 'cronomicon' AND `+jobOwner+` = ?`, owner); err != nil {
 		return nil, err
+	}
+	// A host-key review not yet decided, and a scan not yet answered, carry the
+	// scope's id and its name as a label for the review screen: the label
+	// follows (by id, so another agency's scope of the name is untouched).
+	if _, err := tx.ExecContext(ctx, `UPDATE pending_host_keys SET scope_name = ?
+		 WHERE scope_id = ? AND approved_at IS NULL AND rejected_at IS NULL`, req.NewName, req.ScopeID); err != nil {
+		return nil, fmt.Errorf("relabel the scope's pending host keys: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE host_key_scan_targets SET scope_name = ? WHERE scope_id = ?`, req.NewName, req.ScopeID); err != nil {
+		return nil, fmt.Errorf("relabel the scope's pending scans: %w", err)
 	}
 
 	// SR-Q2, judged after the writes and inside the transaction: a run the

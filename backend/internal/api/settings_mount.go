@@ -724,18 +724,22 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				return
 			}
 		}
-		// 2.7.1 SR: a new label is a rename, made first by the one writer of a
-		// key's label (rename.ApplyKey), which moves what resolves to the key;
-		// the rest of the edit follows under the new label.
+		// 2.7.1 SR: a new label is a rename by the one writer of a key's label
+		// (rename.ApplyKey), which moves what resolves to the key. It is
+		// checked first (a dry run, so a refusal writes nothing), the rest of
+		// the edit is made under the old label, and the rename last.
 		var curLabel string
 		if qerr := s.db.QueryRowContext(r.Context(), `SELECT label FROM ssh_credentials WHERE id = ?`, r.PathValue("credentialId")).Scan(&curLabel); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
 			httpx.Fail500(w, s.log, "db_error", qerr)
 			return
 		}
-		if inp.Label != "" && curLabel != "" && inp.Label != curLabel {
-			if _, ok := s.applyKeyRename(w, r, id, r.PathValue("credentialId"), inp.Label, gitFilesChanged, false); !ok {
+		newLabel := inp.Label
+		relabel := newLabel != "" && curLabel != "" && newLabel != curLabel
+		if relabel {
+			if !s.precheckKeyRename(w, r, id, r.PathValue("credentialId"), newLabel, gitFilesChanged) {
 				return
 			}
+			inp.Label = curLabel
 		}
 		c, err := keys.Update(r.Context(), r.PathValue("credentialId"), *inp, id.Email)
 		if err != nil {
@@ -749,6 +753,12 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		if c == nil {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "ssh credential not found")
 			return
+		}
+		if relabel {
+			if _, ok := s.applyKeyRename(w, r, id, c.ID, newLabel, gitFilesChanged, false); !ok {
+				return
+			}
+			c.Label = newLabel
 		}
 		// SG-12: new material, or a new Vault path for it, is a rotation.
 		keyAction := "updated"
@@ -1583,31 +1593,19 @@ func (s *Server) handleUpdateScope(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 		return
 	}
-	// 2.7.1 SR: a new name is a rename, made first by the one writer of a
-	// scope's name (rename.ApplyScope), which moves what names it; the rest of
-	// the edit follows under the new name.
+	// 2.7.1 SR: a new name is a rename by the one writer of a scope's name
+	// (rename.ApplyScope), which moves what names it. It is checked first (a
+	// dry run, so a refusal writes nothing), the rest of the edit is made
+	// under the old name, and the rename last.
 	if inp.Scope == "" { // an edit that leaves the name alone
 		inp.Scope = oldScopeName
 	}
-	var broken []settings.BrokenReference
-	if oldSource == "cronomicon" && inp.Scope != oldScopeName {
-		rep, ok := s.applyScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged, false)
-		if !ok {
-			return
-		}
-		for _, g := range rep.GitJobs {
-			broken = append(broken, settings.BrokenReference{Entity: "jobs", Name: g.Name})
-		}
-		for _, row := range rep.StopReaching {
-			entity := "secrets"
-			if row.Kind == "var" {
-				entity = "envVars"
-			}
-			broken = append(broken, settings.BrokenReference{Entity: entity, Name: row.Key})
-		}
+	renaming := oldSource == "cronomicon" && inp.Scope != oldScopeName
+	if renaming && !s.precheckScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged) {
+		return
 	}
 	sc, _, err := settings.UpdateScope(r.Context(), s.db, sid, settings.LocalScopeInput{
-		Scope: inp.Scope, Description: inp.Description, Hosts: inp.Hosts, RawInventory: inp.RawInventory,
+		Scope: oldScopeName, Description: inp.Description, Hosts: inp.Hosts, RawInventory: inp.RawInventory,
 	}, id.Email)
 	if err != nil {
 		if validationErr, ok := errors.AsType[settings.InventoryValidationError](err); ok {
@@ -1636,6 +1634,27 @@ func (s *Server) handleUpdateScope(w http.ResponseWriter, r *http.Request) {
 	if sc == nil {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
 		return
+	}
+	var broken []settings.BrokenReference
+	if renaming {
+		rep, ok := s.applyScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged, false)
+		if !ok {
+			return
+		}
+		for _, g := range rep.GitJobs {
+			broken = append(broken, settings.BrokenReference{Entity: "jobs", Name: g.Name})
+		}
+		for _, row := range rep.StopReaching {
+			entity := "secrets"
+			if row.Kind == "var" {
+				entity = "envVars"
+			}
+			broken = append(broken, settings.BrokenReference{Entity: entity, Name: row.Key})
+		}
+		if sc, err = settings.GetScope(r.Context(), s.db, sid); err != nil || sc == nil {
+			httpx.Fail500(w, s.log, "update_failed", err)
+			return
+		}
 	}
 	// Merge brokenReferences into response (S9): since 2.7.1 what a rename
 	// could not move (Git job files, shared rows), everything else having moved.

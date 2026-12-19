@@ -14,9 +14,10 @@ type KeyReport = components["schemas"]["KeyRenameReport"];
 type Row = components["schemas"]["RenameRow"];
 type Binding = components["schemas"]["RenameBinding"];
 
-// A key's label is a variable name (envref.ValidateRowName); a scope's is
-// any name with no space at either end.
+// A key's label is a variable name (envref.ValidateRowName); a scope's name
+// is the create form's rule (the API's LocalScopeInput).
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SCOPE_RE = /^[A-Za-z0-9_-]+$/;
 
 export function ItemRenameDialog({
   kind,
@@ -40,7 +41,7 @@ export function ItemRenameDialog({
   const seq = useRef(0);
 
   const trimmed = next.trim();
-  const shapeOk = kind === "key" ? KEY_RE.test(trimmed) : trimmed !== "" && trimmed === next;
+  const shapeOk = (kind === "key" ? KEY_RE : SCOPE_RE).test(trimmed);
   const changed = trimmed !== name;
 
   async function send(dryRun: boolean): Promise<{ data?: ScopeReport | KeyReport; error?: unknown }> {
@@ -131,7 +132,7 @@ export function ItemRenameDialog({
         <div style={{ color: c.danger, fontSize: c.fontXs, marginTop: 4 }}>
           {kind === "key"
             ? "Letters, digits and _, not starting with a digit: the label is part of a variable name."
-            : "No space at the start or end."}
+            : "Letters, digits, - and _ only."}
         </div>
       )}
       {checking && <div style={{ fontSize: c.fontSm, color: c.textSec, marginTop: 12 }}>Checking…</div>}

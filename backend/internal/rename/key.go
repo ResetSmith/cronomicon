@@ -286,6 +286,43 @@ func ApplyKey(ctx context.Context, tx *sql.Tx, req KeyRequest) (*KeyReport, erro
 		}
 	}
 
+	// Saved versions of the agency's app jobs that logged in with the label
+	// when they were saved: every one whose job's agency finds this key by it,
+	// so restoring an older version does not bring the old label back.
+	var revJobs []string
+	{
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.uid, `+agencyid.JobSQL("d")+`
+			 FROM definition_revisions r JOIN jobs d ON d.uid = r.uid
+			WHERE r.kind = 'job' AND d.source = 'cronomicon' AND json_valid(r.snapshot_json)
+			  AND json_extract(r.snapshot_json, '$.sshCredential') = ?`, label)
+		if err != nil {
+			return nil, fmt.Errorf("read saved versions: %w", err)
+		}
+		type cand struct{ uid, agency string }
+		var cands []cand
+		for rows.Next() {
+			var c cand
+			if err := rows.Scan(&c.uid, &c.agency); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			cands = append(cands, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, c := range cands {
+			ok, err := kr.here(label, c.agency)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				revJobs = append(revJobs, c.uid)
+			}
+		}
+	}
+
 	waiting, err := keyRuns(ctx, tx, kr, "queued", label)
 	if err != nil {
 		return nil, err
@@ -410,10 +447,10 @@ func ApplyKey(ctx context.Context, tx *sql.Tx, req KeyRequest) (*KeyReport, erro
 			return nil, fmt.Errorf("move the key's deferred runs: %w", err)
 		}
 	}
-	if len(loginApp) > 0 {
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(loginApp)), ",")
-		args := make([]any, len(loginApp))
-		for i, u := range loginApp {
+	if len(revJobs) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(revJobs)), ",")
+		args := make([]any, len(revJobs))
+		for i, u := range revJobs {
 			args[i] = u
 		}
 		if rep.Revisions, err = rewriteRevisions(ctx, tx, "$.sshCredential", label, req.NewName,

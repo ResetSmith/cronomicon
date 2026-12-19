@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -25,8 +26,8 @@ func TestSR_ScopeRenameRoute(t *testing.T) {
 	}
 
 	// Another agency's administrator: the scope is not theirs (as its edit).
-	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scopes/sc:fin/rename", gTaxAdmin, `{"name":"x"}`); rec.Code == http.StatusOK {
-		t.Errorf("TAX renames FIN's scope: %d %s", rec.Code, rec.Body)
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scopes/sc:fin/rename", gTaxAdmin, `{"name":"x"}`); rec.Code != http.StatusForbidden || scopeName() != "fin-hosts" {
+		t.Errorf("TAX renames FIN's scope: %d %s (name %q)", rec.Code, rec.Body, scopeName())
 	}
 	// A viewer holds no verb.
 	if rec := gateReq(t, h, http.MethodPost, "/api/v1/scopes/sc:fin/rename", gFinViewer, `{"name":"x"}`); rec.Code != http.StatusForbidden {
@@ -84,6 +85,28 @@ func TestSR_ScopeRenameRoute(t *testing.T) {
 		t.Errorf("the change log has %d rename rows for FIN", logged)
 	}
 
+	exec(`UPDATE jobs SET scope = 'fin-prod' WHERE uid = 'j-git'`) // its file, changed (the word given above)
+	// An edit whose other half is refused renames nothing.
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin,
+		`{"scope":"fin-third","hosts":[],"rawInventory":"[all]\nh1 ansible_password=hunter2\n","gitFilesChanged":true}`)
+	if rec.Code != http.StatusUnprocessableEntity || scopeName() != "fin-prod" {
+		t.Errorf("a refused edit with a new name: %d %s (name %q)", rec.Code, rec.Body, scopeName())
+	}
+	// And one whose rename is refused writes nothing either.
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-third","description":"changed","hosts":[]}`)
+	var desc sql.NullString
+	_ = pool.QueryRow(`SELECT description FROM scopes WHERE id = 'sc:fin'`).Scan(&desc)
+	if rec.Code != http.StatusConflict || scopeName() != "fin-prod" || desc.String == "changed" {
+		t.Errorf("an edit whose rename is refused: %d %s (name %q, description %q)", rec.Code, rec.Body, scopeName(), desc.String)
+	}
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-third","description":"changed","hosts":[],"gitFilesChanged":true}`)
+	_ = pool.QueryRow(`SELECT description FROM scopes WHERE id = 'sc:fin'`).Scan(&desc)
+	if rec.Code != http.StatusOK || scopeName() != "fin-third" || desc.String != "changed" || !strings.Contains(rec.Body.String(), `"scope":"fin-third"`) {
+		t.Errorf("an edit that renames: %d %s (name %q, description %q)", rec.Code, rec.Body, scopeName(), desc.String)
+	}
+	exec(`UPDATE scopes SET name = 'fin-prod' WHERE id = 'sc:fin'`)
+	exec(`UPDATE runs SET scope = 'fin-prod' WHERE id = 'r-wait'`)
+
 	// A running run refuses it (SR-Q2).
 	exec(`UPDATE runs SET status = 'running', scope = 'fin-prod' WHERE id = 'r-wait'`)
 	rec = gateReq(t, h, http.MethodPost, "/api/v1/scopes/sc:fin/rename", gFinAdmin, `{"name":"fin-other","gitFilesChanged":true}`)
@@ -104,32 +127,41 @@ func TestSR_ScopeRenameRoute(t *testing.T) {
 func TestSR_KeyRenameRoute(t *testing.T) {
 	h, pool := gateServer(t)
 	exec := mustExec(t, pool)
-	exec(`INSERT INTO ssh_credentials (id, label, source, created_at, owner_agency) VALUES ('k-fin', 'deploy', 'stored', 't', 'ag:FIN')`)
-	exec(`DELETE FROM ssh_credential_agencies WHERE credential_id = 'k-fin'`)
-	exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES ('k-fin', 'ag:FIN')`)
+	// A real key (an update reads its material back).
+	pem, _ := json.Marshal(credKeyPEM(t))
+	rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials", gFinAdmin,
+		`{"label":"deploy","source":"stored","agencyIds":["ag:FIN"],"material":`+string(pem)+`}`)
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("create the key: %d %s", rec.Code, rec.Body)
+	}
+	var made struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &made)
+	kid := made.ID
 	exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, content_hash, created_at, owner_agency)
 	      VALUES ('j-fin', 'fin-app', 'cronomicon', 'bash', 'true', 'fin-hosts', 'h', 't', 'ag:FIN')`)
 	exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, alias, created_at)
 	      VALUES ('job', 'cronomicon', 'fin-app', 'j-fin', 'key', 'deploy', '', 't')`)
 	label := func() string {
 		var n string
-		if err := pool.QueryRow(`SELECT label FROM ssh_credentials WHERE id = 'k-fin'`).Scan(&n); err != nil {
+		if err := pool.QueryRow(`SELECT label FROM ssh_credentials WHERE id = ?`, kid).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
 
-	if rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/k-fin/rename", gTaxAdmin, `{"name":"x"}`); rec.Code == http.StatusOK {
-		t.Errorf("TAX renames FIN's key: %d %s", rec.Code, rec.Body)
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/"+kid+"/rename", gTaxAdmin, `{"name":"x"}`); rec.Code != http.StatusNotFound || label() != "deploy" {
+		t.Errorf("TAX renames FIN's key: %d %s (label %q)", rec.Code, rec.Body, label())
 	}
-	if rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/k-fin/rename", gFinAdmin, `{"name":"has-dash"}`); rec.Code != http.StatusUnprocessableEntity {
+	if rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/"+kid+"/rename", gFinAdmin, `{"name":"has-dash"}`); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a label no binding could name: %d %s", rec.Code, rec.Body)
 	}
-	rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/k-fin/rename?dryRun=1", gFinAdmin, `{"name":"deploy_prod"}`)
+	rec = gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/"+kid+"/rename?dryRun=1", gFinAdmin, `{"name":"deploy_prod"}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"dryRun":true`) || label() != "deploy" {
 		t.Fatalf("preview: %d %s (label %q)", rec.Code, rec.Body, label())
 	}
-	rec = gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/k-fin/rename", gFinAdmin, `{"name":"deploy_prod"}`)
+	rec = gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/"+kid+"/rename", gFinAdmin, `{"name":"deploy_prod"}`)
 	if rec.Code != http.StatusOK || label() != "deploy_prod" {
 		t.Fatalf("rename: %d %s (label %q)", rec.Code, rec.Body, label())
 	}
@@ -139,9 +171,15 @@ func TestSR_KeyRenameRoute(t *testing.T) {
 		t.Errorf("the binding is %q as %q, want deploy_prod as deploy", ref, alias)
 	}
 
+	// An edit whose other half is refused renames nothing (the rename is
+	// checked first and made last).
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid+"", gFinAdmin, `{"label":"deploy_two","source":"stored","material":"not a key"}`)
+	if rec.Code != http.StatusUnprocessableEntity || label() != "deploy_prod" {
+		t.Errorf("a refused edit with a new label: %d %s (label %q)", rec.Code, rec.Body, label())
+	}
 	// The key's edit with a new label goes through the same writer.
-	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/k-fin", gFinAdmin, `{"label":"deploy_two","source":"stored"}`)
-	if label() != "deploy_two" {
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid+"", gFinAdmin, `{"label":"deploy_two","source":"stored"}`)
+	if rec.Code != http.StatusOK || label() != "deploy_two" || !strings.Contains(rec.Body.String(), `"deploy_two"`) {
 		t.Errorf("the edit's new label: %d %s (label %q)", rec.Code, rec.Body, label())
 	}
 	_ = pool.QueryRow(`SELECT ref_name, alias FROM reference_bindings WHERE owner_uid = 'j-fin'`).Scan(&ref, &alias)

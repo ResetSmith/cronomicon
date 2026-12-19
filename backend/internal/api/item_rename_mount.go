@@ -89,9 +89,7 @@ func (s *Server) applyScopeRename(w http.ResponseWriter, r *http.Request, id aut
 		return rep, true
 	}
 	if rep.NeedsAck() && !ack {
-		httpx.Fail(w, http.StatusConflict, "git_files_named", fmt.Sprintf(
-			"%d job file(s) of its agency's repository name the scope %q and Cronomicon does not change files: "+
-				"send gitFilesChanged: true to rename it anyway, and change them", len(rep.GitJobs), rep.OldName))
+		failGitFilesNamed(w, len(rep.GitJobs), "name the scope", rep.OldName)
 		return nil, false
 	}
 	if err := tx.Commit(); err != nil {
@@ -146,9 +144,7 @@ func (s *Server) applyKeyRename(w http.ResponseWriter, r *http.Request, id auth.
 		return rep, true
 	}
 	if rep.NeedsAck() && !ack {
-		httpx.Fail(w, http.StatusConflict, "git_files_named", fmt.Sprintf(
-			"%d job file(s) of a repository log in with the key %q and Cronomicon does not change files: "+
-				"send gitFilesChanged: true to rename it anyway, and change them", len(rep.GitJobs), rep.OldName))
+		failGitFilesNamed(w, len(rep.GitJobs), "log in with the key", rep.OldName)
 		return nil, false
 	}
 	if err := tx.Commit(); err != nil {
@@ -272,4 +268,43 @@ func listsNotNull(rep any) {
 			}
 		}
 	}
+}
+
+// failGitFilesNamed is the refusal of a rename that Git job files would stop
+// finding, without the person's word that they will change them (SR-Q5).
+func failGitFilesNamed(w http.ResponseWriter, n int, what, old string) {
+	files := "1 job file of a repository " + strings.Replace(what, "name ", "names ", 1)
+	files = strings.Replace(files, "log in", "logs in", 1)
+	if n != 1 {
+		files = fmt.Sprintf("%d job files of a repository %s", n, what)
+	}
+	httpx.Fail(w, http.StatusConflict, "git_files_named", fmt.Sprintf(
+		"%s %q and Cronomicon does not change files: send gitFilesChanged: true to rename it anyway, and change them", files, old))
+}
+
+// precheckRename runs a rename as a dry run, with the word for Git files, so
+// an edit that also renames is refused before it writes anything (the rename
+// and the rest of the edit are two transactions on a one-connection pool).
+func (s *Server) precheckScopeRename(w http.ResponseWriter, r *http.Request, id auth.Identity, scopeID, name string, ack bool) bool {
+	rep, ok := s.applyScopeRename(w, r, id, scopeID, name, ack, true)
+	if !ok {
+		return false
+	}
+	if rep.NeedsAck() && !ack {
+		failGitFilesNamed(w, len(rep.GitJobs), "name the scope", rep.OldName)
+		return false
+	}
+	return true
+}
+
+func (s *Server) precheckKeyRename(w http.ResponseWriter, r *http.Request, id auth.Identity, keyID, name string, ack bool) bool {
+	rep, ok := s.applyKeyRename(w, r, id, keyID, name, ack, true)
+	if !ok {
+		return false
+	}
+	if rep.NeedsAck() && !ack {
+		failGitFilesNamed(w, len(rep.GitJobs), "log in with the key", rep.OldName)
+		return false
+	}
+	return true
 }

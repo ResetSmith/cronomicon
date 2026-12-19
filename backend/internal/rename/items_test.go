@@ -132,9 +132,15 @@ func TestScopeRenameMovesWhatTheAppHolds(t *testing.T) {
 		VALUES ('rev1', 'job', 'cronomicon', 'app', 1, 'created', 'x', 't', '{"name":"app","scope":"work-hosts"}', 'd', 'u-app')`)
 	exec(t, p, `INSERT INTO runners (id, name, kind, status, registered_at, created_at, owner_agency, inventory) VALUES ('rn-local', 'segment', 'agent', 'online', 't', 't', ?, 'local')`, agency)
 
+	exec(t, p, `INSERT INTO pending_host_keys (id, runner_id, host, key_type, fingerprint, known_hosts_line, scanned_at, scope_id, scope_name)
+		VALUES ('pk1', 'rn-local', 'h1', 'ssh-ed25519', 'f', 'l', 't', 's-work', 'work-hosts'),
+		       ('pk2', 'rn-local', 'h2', 'ssh-ed25519', 'f', 'l', 't', 's-other', 'work-hosts')`)
 	rep, err := renameScope(t, p, "s-work", "prod-hosts")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := str(t, p, `SELECT scope_name FROM pending_host_keys WHERE id = 'pk1'`) + "/" + str(t, p, `SELECT scope_name FROM pending_host_keys WHERE id = 'pk2'`); got != "prod-hosts/work-hosts" {
+		t.Errorf("pending host keys' labels: %q", got)
 	}
 	if got := str(t, p, `SELECT name FROM scopes WHERE id = 's-work'`); got != "prod-hosts" {
 		t.Errorf("scope name %q", got)
@@ -240,6 +246,12 @@ func TestKeyRenameMovesWhatResolvesToIt(t *testing.T) {
 	exec(t, p, `INSERT INTO ssh_hosts (id, hostname, port, created_at, auth_key_env_var, owner_agency) VALUES ('h-hand', 'bastion1', 22, 't', 'CRONOMICON_KEY_deploy', ?)`, agency)
 	exec(t, p, `INSERT INTO definition_revisions (id, kind, source, name, revision_no, action, actor, created_at, snapshot_json, snapshot_digest, uid)
 		VALUES ('rev1', 'job', 'cronomicon', 'app', 1, 'created', 'x', 't', '{"name":"app","sshCredential":"deploy"}', 'd', 'u-app')`)
+	// A job that logs in with another key now, saved when it used this one.
+	scopedJob(t, p, "u-then", "then", "cronomicon", agency, "work-hosts")
+	exec(t, p, `UPDATE jobs SET ssh_credential = 'other' WHERE uid = 'u-then'`)
+	exec(t, p, `INSERT INTO definition_revisions (id, kind, source, name, revision_no, action, actor, created_at, snapshot_json, snapshot_digest, uid)
+		VALUES ('rev2', 'job', 'cronomicon', 'then', 1, 'created', 'x', 't', '{"name":"then","sshCredential":"deploy"}', 'd', 'u-then'),
+		       ('rev3', 'job', 'cronomicon', 'oth', 1, 'created', 'x', 't', '{"name":"oth","sshCredential":"deploy"}', 'd', 'u-oth')`)
 
 	rep, err := renameKey(t, p, "k-work", "deploy_prod")
 	if err != nil {
@@ -265,12 +277,14 @@ func TestKeyRenameMovesWhatResolvesToIt(t *testing.T) {
 		`SELECT json_extract(json_extract(params_json, '$.OverrideJSON'), '$.references[0].as') FROM pending_runs WHERE id = 'pr1'`:   "MINE",
 		`SELECT auth_key_env_var FROM ssh_hosts WHERE id = 'h-hand'`:                                                                  "CRONOMICON_KEY_deploy_prod",
 		`SELECT json_extract(snapshot_json, '$.sshCredential') FROM definition_revisions WHERE id = 'rev1'`:                           "deploy_prod",
+		`SELECT json_extract(snapshot_json, '$.sshCredential') FROM definition_revisions WHERE id = 'rev2'`:                           "deploy_prod",
+		`SELECT json_extract(snapshot_json, '$.sshCredential') FROM definition_revisions WHERE id = 'rev3'`:                           "deploy", // another agency's key
 	} {
 		if got := str(t, p, q); got != want {
 			t.Errorf("%s = %q, want %q", q, got, want)
 		}
 	}
-	if len(rep.Bindings) != 2 || len(rep.LoginJobs) != 1 || rep.WaitingRuns != 1 || rep.DeferredRuns != 1 || len(rep.HostRecords) != 1 || rep.Revisions != 1 {
+	if len(rep.Bindings) != 2 || len(rep.LoginJobs) != 1 || rep.WaitingRuns != 1 || rep.DeferredRuns != 1 || len(rep.HostRecords) != 1 || rep.Revisions != 2 {
 		t.Errorf("moved: %+v", rep)
 	}
 	if len(rep.GitJobs) != 1 || rep.GitJobs[0].UID != "u-git" || !rep.NeedsAck() {

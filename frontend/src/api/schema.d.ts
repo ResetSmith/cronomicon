@@ -9372,9 +9372,9 @@ export interface components {
             suppressedLabel?: string;
         };
         RenameInput: {
-            /** @description The new name (slug, [a-z0-9][a-z0-9_-]*, at most 64). */
+            /** @description The new name. A job or workflow: a slug, [a-z0-9][a-z0-9_-]*, at most 64. A scope: [A-Za-z0-9_-]+, as at its creation. An SSH key: a variable name, [A-Za-z_][A-Za-z0-9_]*. */
             name: string;
-            /** @description The person's word that they will change the files of the agency's repository that name the definition (`gitSteps`, `gitReactions` in the report). A rename that leaves such files is refused without it (409 `git_files_named`); a dry run ignores it. */
+            /** @description The person's word that they will change the repository files that name what is renamed (a job's or workflow's `gitSteps` and `gitReactions`, a scope's or a key's `gitJobs` in the report). A rename that leaves such files is refused without it (409 `git_files_named`); a dry run ignores it. */
             gitFilesChanged?: boolean;
         };
         RenameRef: {
