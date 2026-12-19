@@ -25,7 +25,8 @@ v2010); the runner protocol stays 15. See UPGRADING.md.
   rename would do before anything changes (`?dryRun=1`) and lists it: what is
   updated with it, the triggers that still call it, the files of its agency's
   repository that name it (the rename waits for a tick, since Cronomicon never
-  changes a file), and what already looks for the new name. The definition
+  changes a file; through the API, `gitFilesChanged: true`, else 409
+  `git_files_named`), and what already looks for the new name. The definition
   keeps its uid and with it its runs, notes, tags, bindings, pause, reactions
   and revisions; every copy of its name that something finds it by is changed
   in one transaction: its schedule entries and reactions, the reactions that
