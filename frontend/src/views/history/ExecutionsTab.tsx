@@ -571,7 +571,10 @@ export function ExecutionsTab() {
   const q = search.toLowerCase();
   const filtered = items.filter(
     (r) =>
-      (!q || (r.jobName ?? "").toLowerCase().includes(q) || r.traceId.toLowerCase().includes(q)) &&
+      (!q ||
+        (r.jobName ?? "").toLowerCase().includes(q) ||
+        (r.jobNameNow ?? "").toLowerCase().includes(q) ||
+        r.traceId.toLowerCase().includes(q)) &&
       matchesStatus(status, r.status),
   );
 

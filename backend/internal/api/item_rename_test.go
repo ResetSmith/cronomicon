@@ -113,6 +113,24 @@ func TestSR_ScopeRenameRoute(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "scope_busy") {
 		t.Errorf("with a running run: %d %s", rec.Code, rec.Body)
 	}
+	// An edit that also renames is one transaction: its rename refused, the
+	// rest of it is not kept either.
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-other","description":"half","hosts":[],"gitFilesChanged":true}`)
+	_ = pool.QueryRow(`SELECT description FROM scopes WHERE id = 'sc:fin'`).Scan(&desc)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "scope_busy") || desc.String == "half" || scopeName() != "fin-prod" {
+		t.Errorf("an edit whose rename a running run refuses: %d %s (description %q, name %q)", rec.Code, rec.Body, desc.String, scopeName())
+	}
+	// A form opened before a rename does not rename it back (nameAsRead).
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-third","nameAsRead":"fin-third","description":"stale","hosts":[]}`)
+	_ = pool.QueryRow(`SELECT description FROM scopes WHERE id = 'sc:fin'`).Scan(&desc)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "renamed_since_read") || desc.String == "stale" || scopeName() != "fin-prod" {
+		t.Errorf("a stale edit: %d %s (description %q, name %q)", rec.Code, rec.Body, desc.String, scopeName())
+	}
+	rec = gateReq(t, h, http.MethodPatch, "/api/v1/scopes/sc:fin", gFinAdmin, `{"scope":"fin-prod","nameAsRead":"fin-prod","description":"fresh","hosts":[]}`)
+	_ = pool.QueryRow(`SELECT description FROM scopes WHERE id = 'sc:fin'`).Scan(&desc)
+	if rec.Code != http.StatusOK || desc.String != "fresh" {
+		t.Errorf("an edit from a fresh form: %d %s (description %q)", rec.Code, rec.Body, desc.String)
+	}
 	// A name the agency holds.
 	exec(`INSERT INTO scopes (id, name, source, created_at, owner_agency) VALUES ('sc:fin2', 'fin-two', 'cronomicon', 't', 'ag:FIN')`)
 	exec(`DELETE FROM scope_agencies WHERE scope_id = 'sc:fin2'`)
@@ -185,5 +203,23 @@ func TestSR_KeyRenameRoute(t *testing.T) {
 	_ = pool.QueryRow(`SELECT ref_name, alias FROM reference_bindings WHERE owner_uid = 'j-fin'`).Scan(&ref, &alias)
 	if ref != "deploy_two" || alias != "deploy" {
 		t.Errorf("after the edit the binding is %q as %q", ref, alias)
+	}
+	desc := func() string {
+		var d sql.NullString
+		_ = pool.QueryRow(`SELECT description FROM ssh_credentials WHERE id = ?`, kid).Scan(&d)
+		return d.String
+	}
+	// A form opened before a rename does not rename it back (labelAsRead).
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy_prod","labelAsRead":"deploy_prod","description":"stale","source":"stored"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "renamed_since_read") || label() != "deploy_two" || desc() == "stale" {
+		t.Errorf("a stale edit: %d %s (label %q, description %q)", rec.Code, rec.Body, label(), desc())
+	}
+	// A running run of the job that binds it refuses the rename, and the
+	// edit's other half with it (one transaction).
+	exec(`INSERT INTO runs (id, job_name, job_uid, run_type, scope, status, triggered_by, trigger_kind, created_at, agencies_json)
+	      VALUES ('r-run', 'fin-app', 'j-fin', 'bash', 'fin-hosts', 'running', 'x', 'manual', 't', '["FIN"]')`)
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy_three","labelAsRead":"deploy_two","description":"half","source":"stored"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "key_busy") || label() != "deploy_two" || desc() == "half" {
+		t.Errorf("an edit whose rename a running run refuses: %d %s (label %q, description %q)", rec.Code, rec.Body, label(), desc())
 	}
 }

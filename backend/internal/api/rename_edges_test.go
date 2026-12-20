@@ -253,3 +253,48 @@ func TestNM_GitFilesThatNameItNeedTheWord(t *testing.T) {
 		t.Fatalf("job name = %s", got)
 	}
 }
+
+// TestNM_ANameTakenAfterARenameHasItsOwnHistory (the review of 2.7.1): a
+// global administrator's revision list of a name is the name's definitions'
+// by identity; the one renamed away keeps what it saved under the name in its
+// own history, not in that of the job that took the name.
+func TestNM_ANameTakenAfterARenameHasItsOwnHistory(t *testing.T) {
+	c, _ := newRenameClient(t)
+	first := c.must(http.MethodPost, "/api/v1/jobs", map[string]any{"name": "build", "scriptRef": "backup-db", "scope": "Prod", "description": "first"})
+	c.must(http.MethodPost, "/api/v1/jobs/"+itoa(int64(first["id"].(float64)))+"/rename", map[string]any{"name": "compile"})
+	c.must(http.MethodPost, "/api/v1/jobs", map[string]any{"name": "build", "scriptRef": "backup-db", "scope": "Prod", "description": "second"})
+
+	list := func(name string) []map[string]any {
+		code, revs := c.do(http.MethodGet, "/api/v1/definitions/job/"+name+"/revisions", nil)
+		if code != http.StatusOK {
+			t.Fatalf("revisions of %s = %d %v", name, code, revs)
+		}
+		var out []map[string]any
+		for _, it := range revs["items"].([]any) {
+			out = append(out, it.(map[string]any))
+		}
+		return out
+	}
+	build := list("build")
+	seen := map[any]bool{}
+	for _, it := range build {
+		if seen[it["revisionNo"]] {
+			t.Errorf("revision %v listed twice under build: %v", it["revisionNo"], build)
+		}
+		seen[it["revisionNo"]] = true
+		if b, _ := json.Marshal(it); strings.Contains(string(b), "first") {
+			t.Errorf("build lists the renamed job's revision: %s", b)
+		}
+	}
+	if len(build) != 1 {
+		t.Errorf("build has %d revisions, want the new job's one: %v", len(build), build)
+	}
+	compile := list("compile")
+	var actions []string
+	for _, it := range compile {
+		actions = append(actions, it["action"].(string))
+	}
+	if got := strings.Join(actions, ","); !strings.Contains(got, "created") || !strings.Contains(got, "renamed") {
+		t.Errorf("compile's history: %s", got)
+	}
+}

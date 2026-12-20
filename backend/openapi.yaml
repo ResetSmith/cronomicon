@@ -3759,12 +3759,15 @@ paths:
       summary: Update a local scope (S8/S9)
       description: |
         Only Cronomicon-source scopes are editable (Git scopes are edited in
-        their repository). A new `scope` is a rename, made first by the same
-        writer as `POST /scopes/{scopeId}/rename` (2.7.1 SR), with its
-        refusals; brokenReferences then lists only what it could not move:
-        job files of the agency's repository (`jobs`, which need
+        their repository). A new `scope` is a rename by the same writer as
+        `POST /scopes/{scopeId}/rename` (2.7.1 SR), with its refusals, made in
+        one transaction with the rest of the edit: a refusal of either half
+        changes nothing. brokenReferences then lists only what it could not
+        move: job files of the agency's repository (`jobs`, which need
         `gitFilesChanged: true`) and rows of another agency shared into this
-        one (`envVars`, `secrets`).
+        one (`envVars`, `secrets`). An editor sends `nameAsRead`, so an edit
+        from a form opened before a rename is refused (409
+        `renamed_since_read`) rather than read as a rename back.
 
         **A scope's name is its agency's** (I2): a job finds its scope in its
         own agency, so a scope of a name another agency's jobs use takes none
@@ -8166,6 +8169,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: A new label refused as POST /ssh/credentials/{credentialId}/rename refuses it, or the key renamed since the caller read it (`renamed_since_read`); nothing changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '422': { $ref: '#/components/responses/Validation' }
     delete:
       tags: [Settings]
@@ -14087,7 +14095,7 @@ components:
     KeyRenameReport:
       type: object
       description: 2.7.1 (SR) — what an SSH key's rename did, or (dryRun) would do.
-      required: [kind, id, oldName, newName, agencyId, dryRun, others, bindings, loginJobs, waitingRuns, deferredRuns, hostRecords, revisions, gitJobs, inventories, alreadyBindings, alreadyJobs, alreadyRuns]
+      required: [kind, id, oldName, newName, agencyId, dryRun, others, othersGitJobs, othersUnchanged, bindings, loginJobs, waitingRuns, deferredRuns, hostRecords, revisions, gitJobs, inventories, alreadyBindings, alreadyJobs, alreadyRuns]
       properties:
         kind: { type: string, enum: [key] }
         id: { type: string }
@@ -14095,7 +14103,9 @@ components:
         newName: { type: string }
         agencyId: { type: string }
         dryRun: { type: boolean }
-        others: { type: integer, description: "What the rename moved or found in agencies the caller may not read: counted, not named." }
+        others: { type: integer, description: "Bindings, logins and host records of agencies the caller may not read that the rename moves: counted, not named." }
+        othersGitJobs: { type: integer, description: "Git job files of agencies the caller may not read that log in with the old label: not changed, and covered by gitFilesChanged as gitJobs are." }
+        othersUnchanged: { type: integer, description: "Inventories naming the old label, and what already looks for the new one, in agencies the caller may not read: not changed." }
         bindings: { type: array, items: { $ref: '#/components/schemas/RenameBinding' } }
         loginJobs: { type: array, items: { $ref: '#/components/schemas/RenameRef' } }
         waitingRuns: { type: integer }
@@ -15688,6 +15698,9 @@ components:
         gitFilesChanged:
           type: boolean
           description: "Update only (2.7.1 SR): as RenameInput's, for an update that gives the scope a new name."
+        nameAsRead:
+          type: string
+          description: "Update only (2.7.1 SR): the name the caller read. When the scope's name is no longer it (it was renamed since), the update is refused with 409 `renamed_since_read` and nothing changes."
         agencyIds:
           type: array
           items: { type: string }
@@ -18652,10 +18665,13 @@ components:
       type: object
       required: [label, source]
       properties:
-        label: { type: string, description: "Operator-facing name for the key. On update a new label is a rename, made by the same writer as POST /ssh/credentials/{credentialId}/rename (2.7.1 SR), with its refusals." }
+        label: { type: string, description: "Operator-facing name for the key. On update a new label is a rename by the same writer as POST /ssh/credentials/{credentialId}/rename (2.7.1 SR), with its refusals, in one transaction with the rest of the update." }
         gitFilesChanged:
           type: boolean
           description: "Update only (2.7.1 SR): as RenameInput's, for an update that gives the key a new label."
+        labelAsRead:
+          type: string
+          description: "Update only (2.7.1 SR): the label the caller read. When the key's label is no longer it (it was renamed since), the update is refused with 409 `renamed_since_read` and nothing changes."
         description: { type: [string, 'null'] }
         source:
           type: string

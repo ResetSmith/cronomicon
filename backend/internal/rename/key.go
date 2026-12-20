@@ -227,11 +227,23 @@ func ApplyKey(ctx context.Context, tx *sql.Tx, req KeyRequest) (*KeyReport, erro
 		if as == "" {
 			as = label
 		}
+		// The same owner already binding the new label under the same name.
+		// A job's bindings are its uid's (names are per agency): matching by
+		// name would refuse on another agency's job of the name.
 		var dup int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM reference_bindings
-			 WHERE owner_kind = ? AND owner_source = ? AND owner_name = ? AND ref_kind = 'key' AND ref_name = ? AND alias = ?`,
-			b.ownerKind, b.ownerSource, b.ownerName, req.NewName, as).Scan(&dup); err != nil {
-			return nil, err
+		var derr error
+		if b.ownerUID != "" {
+			derr = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM reference_bindings
+				 WHERE owner_kind = ? AND owner_uid = ? AND ref_kind = 'key' AND ref_name = ? AND alias = ?`,
+				b.ownerKind, b.ownerUID, req.NewName, as).Scan(&dup)
+		} else {
+			derr = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM reference_bindings
+				 WHERE owner_kind = ? AND owner_source = ? AND owner_name = ? AND COALESCE(owner_uid, '') = ''
+				   AND ref_kind = 'key' AND ref_name = ? AND alias = ?`,
+				b.ownerKind, b.ownerSource, b.ownerName, req.NewName, as).Scan(&dup)
+		}
+		if derr != nil {
+			return nil, derr
 		}
 		ref := BindingRef{OwnerKind: b.ownerKind, OwnerName: b.ownerName, OwnerUID: b.ownerUID, Agency: b.agency, As: as}
 		if dup > 0 {
@@ -623,6 +635,32 @@ func keyRunning(ctx context.Context, tx *sql.Tx, own []keyRun, rep *KeyReport, l
 	}
 	for _, u := range loginApp {
 		owners[u] = true
+	}
+	// A hand-made host record that names the key is read host by host while a
+	// run goes through its targets (the local runner loads each key by label
+	// as it dials): a running run of the record's agency that can reach the
+	// host (its target host, or a host of its scope) is using the key.
+	for _, h := range rep.HostRecords {
+		owner := agencyid.Owner("r.owner_agency")
+		rows, err := tx.QueryContext(ctx, `SELECT r.id FROM runs r
+			 WHERE r.status = 'running' AND `+owner+` = ?1
+			   AND (r.target_host = ?2 OR EXISTS (SELECT 1 FROM scope_hosts sh JOIN scopes sc ON sc.id = sh.scope_id
+			         WHERE sc.name = r.scope AND sc.owner_agency = `+owner+` AND sh.host = ?2))`, h.Agency, h.Name)
+		if err != nil {
+			return 0, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			seen[id] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
 	}
 	if len(owners) > 0 {
 		rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(job_uid, ''), COALESCE(script_uid, '') FROM runs WHERE status = 'running'`)

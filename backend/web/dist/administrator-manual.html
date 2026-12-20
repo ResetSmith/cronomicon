@@ -9704,7 +9704,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <code>gitFilesChanged: true</code> (<code>409 git_files_named</code>), and on a collision:
                     a variable or secret of the agency on both names (<code>409 owner_conflict</code>), a binding
                     the rename would write (<code>409 reference_collision</code>). A bound scope with waiting runs,
-                    refused before (<code>scope_bound_busy</code>), may now be renamed: its runs move with it.</p>
+                    refused before (<code>scope_bound_busy</code>), may now be renamed: its runs move with it.
+                    Such an edit and its rename are one transaction, so a refusal of either half saves nothing.
+                    A caller that sends <code>nameAsRead</code> (a scope) or <code>labelAsRead</code> (a key) is
+                    refused with <code>409 renamed_since_read</code> when the item was renamed after it read
+                    it; the app's editors send them.</p>
                 <h4 id="upgrade-2-7-0">From 2.6.2 to 2.7.0</h4>
                 <p>2.7.0 adds one migration, <code>2000_target_groups</code> (schema v2000): a column on
                     <code>jobs</code> and one on <code>runs</code> for a job's target groups

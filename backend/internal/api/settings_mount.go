@@ -699,7 +699,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		if !s.requireRowOwner(w, r, id, auth.PermConfigureApp, "ssh_credentials", r.PathValue("credentialId"), "SSH key") {
 			return
 		}
-		inp, _, gitFilesChanged, err := decodeCredentialInput(r)
+		inp, _, edit, err := decodeCredentialInput(r)
 		if err != nil {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 			return
@@ -725,40 +725,59 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			}
 		}
 		// 2.7.1 SR: a new label is a rename by the one writer of a key's label
-		// (rename.ApplyKey), which moves what resolves to the key. It is
-		// checked first (a dry run, so a refusal writes nothing), the rest of
-		// the edit is made under the old label, and the rename last.
+		// (rename.ApplyKey), which moves what resolves to the key. The rest of
+		// the edit is made under the old label and the rename after it, in one
+		// transaction, so a refusal of either half changes nothing.
+		keyID := r.PathValue("credentialId")
 		var curLabel string
-		if qerr := s.db.QueryRowContext(r.Context(), `SELECT label FROM ssh_credentials WHERE id = ?`, r.PathValue("credentialId")).Scan(&curLabel); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+		if qerr := s.db.QueryRowContext(r.Context(), `SELECT label FROM ssh_credentials WHERE id = ?`, keyID).Scan(&curLabel); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
 			httpx.Fail500(w, s.log, "db_error", qerr)
 			return
 		}
-		newLabel := inp.Label
-		relabel := newLabel != "" && curLabel != "" && newLabel != curLabel
-		if relabel {
-			if !s.precheckKeyRename(w, r, id, r.PathValue("credentialId"), newLabel, gitFilesChanged) {
-				return
-			}
-			inp.Label = curLabel
+		if edit.LabelAsRead != nil && curLabel != "" && *edit.LabelAsRead != curLabel {
+			httpx.Fail(w, http.StatusConflict, "renamed_since_read", fmt.Sprintf(
+				"the key has been renamed to %q since it was opened; open it again", curLabel))
+			return
 		}
-		c, err := keys.Update(r.Context(), r.PathValue("credentialId"), *inp, id.Email)
-		if err != nil {
+		newLabel := strings.TrimSpace(inp.Label)
+		relabel := newLabel != "" && curLabel != "" && newLabel != curLabel
+		failKeyUpdate := func(err error) {
 			if sshkeys.IsValidationError(err) {
 				httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
 				return
 			}
 			httpx.Fail500(w, s.log, "update_failed", err)
-			return
+		}
+		var c *sshkeys.Credential
+		if !relabel {
+			if c, err = keys.Update(r.Context(), keyID, *inp, id.Email); err != nil {
+				failKeyUpdate(err)
+				return
+			}
+		} else {
+			inp.Label = curLabel
+			if _, ok := s.applyKeyRename(w, r, id, keyID, newLabel, edit.GitFilesChanged, false, func(tx *sql.Tx) bool {
+				found, uerr := keys.UpdateIn(r.Context(), tx, keyID, *inp, id.Email)
+				if uerr != nil {
+					failKeyUpdate(uerr)
+					return false
+				}
+				if !found {
+					httpx.Fail(w, http.StatusNotFound, "not_found", "ssh credential not found")
+					return false
+				}
+				return true
+			}); !ok {
+				return
+			}
+			if c, err = keys.Get(r.Context(), keyID); err != nil {
+				httpx.Fail500(w, s.log, "update_failed", err)
+				return
+			}
 		}
 		if c == nil {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "ssh credential not found")
 			return
-		}
-		if relabel {
-			if _, ok := s.applyKeyRename(w, r, id, c.ID, newLabel, gitFilesChanged, false); !ok {
-				return
-			}
-			c.Label = newLabel
 		}
 		// SG-12: new material, or a new Vault path for it, is a rotation.
 		keyAction := "updated"
@@ -1588,59 +1607,61 @@ func (s *Server) handleUpdateScope(w http.ResponseWriter, r *http.Request) {
 		// GitFilesChanged (2.7.1 SR-Q5): a new name that job files of the
 		// agency's repository name needs the person's word.
 		GitFilesChanged bool `json:"gitFilesChanged"`
+		// NameAsRead (2.7.1 SR): the name the caller read. An editor sends it,
+		// so an edit made from a form opened before a rename is refused rather
+		// than read as a rename back.
+		NameAsRead *string `json:"nameAsRead"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
 		return
 	}
+	if inp.NameAsRead != nil && oldScopeName != "" && *inp.NameAsRead != oldScopeName {
+		httpx.Fail(w, http.StatusConflict, "renamed_since_read", fmt.Sprintf(
+			"the scope has been renamed to %q since it was opened; open it again", oldScopeName))
+		return
+	}
 	// 2.7.1 SR: a new name is a rename by the one writer of a scope's name
-	// (rename.ApplyScope), which moves what names it. It is checked first (a
-	// dry run, so a refusal writes nothing), the rest of the edit is made
-	// under the old name, and the rename last.
+	// (rename.ApplyScope), which moves what names it. The rest of the edit is
+	// made under the old name and the rename after it, in one transaction, so
+	// a refusal of either half changes nothing.
+	inp.Scope = strings.TrimSpace(inp.Scope)
 	if inp.Scope == "" { // an edit that leaves the name alone
 		inp.Scope = oldScopeName
 	}
 	renaming := oldSource == "cronomicon" && inp.Scope != oldScopeName
-	if renaming && !s.precheckScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged) {
-		return
-	}
-	sc, _, err := settings.UpdateScope(r.Context(), s.db, sid, settings.LocalScopeInput{
+	fields := settings.LocalScopeInput{
 		Scope: oldScopeName, Description: inp.Description, Hosts: inp.Hosts, RawInventory: inp.RawInventory,
-	}, id.Email)
-	if err != nil {
-		if validationErr, ok := errors.AsType[settings.InventoryValidationError](err); ok {
-			httpx.JSON(w, http.StatusUnprocessableEntity, struct {
-				Code    string               `json:"code"`
-				Message string               `json:"message"`
-				Errors  []settings.LineError `json:"errors"`
-			}{"inventory_secret_rejected", "the inventory contains inline secret values; use env-var-NAME indirection", validationErr.Errors})
-			return
-		}
-		if busy, ok := errors.AsType[*settings.ErrBoundScopeBusy](err); ok {
-			httpx.Fail(w, http.StatusConflict, "scope_bound_busy", busy.Error())
-			return
-		}
-		if strings.Contains(err.Error(), "only cronomicon-source") {
-			httpx.Fail(w, http.StatusConflict, "conflict", err.Error())
-			return
-		}
-		if strings.Contains(err.Error(), "UNIQUE") {
-			httpx.Fail(w, http.StatusConflict, "conflict", "scope name already exists")
-			return
-		}
-		httpx.Fail500(w, s.log, "update_failed", err)
-		return
 	}
-	if sc == nil {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
-		return
-	}
+	var sc *settings.Scope
 	var broken []settings.BrokenReference
-	if renaming {
-		rep, ok := s.applyScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged, false)
+	if !renaming {
+		var err error
+		if sc, _, err = settings.UpdateScope(r.Context(), s.db, sid, fields, id.Email); err != nil {
+			s.failScopeUpdate(w, err)
+			return
+		}
+		if sc == nil {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
+			return
+		}
+	} else {
+		rep, ok := s.applyScopeRename(w, r, id, sid, inp.Scope, inp.GitFilesChanged, false, func(tx *sql.Tx) bool {
+			found, err := settings.UpdateScopeIn(r.Context(), s.db, tx, sid, fields, id.Email)
+			if err != nil {
+				s.failScopeUpdate(w, err)
+				return false
+			}
+			if !found {
+				httpx.Fail(w, http.StatusNotFound, "not_found", "scope not found")
+				return false
+			}
+			return true
+		})
 		if !ok {
 			return
 		}
+		settings.RecordScopeUpdated(r.Context(), s.db, sid, id.Email)
 		for _, g := range rep.GitJobs {
 			broken = append(broken, settings.BrokenReference{Entity: "jobs", Name: g.Name})
 		}
@@ -1651,6 +1672,7 @@ func (s *Server) handleUpdateScope(w http.ResponseWriter, r *http.Request) {
 			}
 			broken = append(broken, settings.BrokenReference{Entity: entity, Name: row.Key})
 		}
+		var err error
 		if sc, err = settings.GetScope(r.Context(), s.db, sid); err != nil || sc == nil {
 			httpx.Fail500(w, s.log, "update_failed", err)
 			return
@@ -2486,11 +2508,48 @@ func failProbe(w http.ResponseWriter, log *slog.Logger, err error, kind string) 
 // decodeCredentialInput also returns the agencyIds the caller asked to place a
 // NEW credential in (RF-Q2(a)); the update route ignores them — membership edits
 // stay on PUT /ssh-credential-agencies.
-func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, bool, error) {
+// failScopeUpdate answers a refused scope update (settings.UpdateScope,
+// UpdateScopeIn).
+func (s *Server) failScopeUpdate(w http.ResponseWriter, err error) {
+	if validationErr, ok := errors.AsType[settings.InventoryValidationError](err); ok {
+		httpx.JSON(w, http.StatusUnprocessableEntity, struct {
+			Code    string               `json:"code"`
+			Message string               `json:"message"`
+			Errors  []settings.LineError `json:"errors"`
+		}{"inventory_secret_rejected", "the inventory contains inline secret values; use env-var-NAME indirection", validationErr.Errors})
+		return
+	}
+	if busy, ok := errors.AsType[*settings.ErrBoundScopeBusy](err); ok {
+		httpx.Fail(w, http.StatusConflict, "scope_bound_busy", busy.Error())
+		return
+	}
+	if strings.Contains(err.Error(), "only cronomicon-source") {
+		httpx.Fail(w, http.StatusConflict, "conflict", err.Error())
+		return
+	}
+	if strings.Contains(err.Error(), "UNIQUE") {
+		httpx.Fail(w, http.StatusConflict, "conflict", "scope name already exists")
+		return
+	}
+	httpx.Fail500(w, s.log, "update_failed", err)
+}
+
+// credentialEdit is what a key's edit carries beside the key (2.7.1 SR).
+type credentialEdit struct {
+	// GitFilesChanged (SR-Q5): an edit giving a key a new label that Git job
+	// files log in with needs the person's word.
+	GitFilesChanged bool
+	// LabelAsRead: the label the caller read; an editor sends it, so an edit
+	// from a form opened before a rename is refused, not read as a rename back.
+	LabelAsRead *string
+}
+
+func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, credentialEdit, error) {
 	var body struct {
 		// GitFilesChanged (2.7.1 SR-Q5): an edit giving a key a new label that
 		// Git job files log in with needs the person's word.
 		GitFilesChanged bool     `json:"gitFilesChanged"`
+		LabelAsRead     *string  `json:"labelAsRead"`
 		Label           string   `json:"label"`
 		Description     *string  `json:"description"`
 		Source          string   `json:"source"`
@@ -2500,7 +2559,7 @@ func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, boo
 		RunnerIDs       []string `json:"runnerIds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		return nil, nil, false, err
+		return nil, nil, credentialEdit{}, err
 	}
 	if body.Source == "" {
 		body.Source = "stored"
@@ -2508,7 +2567,7 @@ func decodeCredentialInput(r *http.Request) (*sshkeys.CreateInput, []string, boo
 	return &sshkeys.CreateInput{
 		Label: body.Label, Description: body.Description, Source: body.Source,
 		Material: body.Material, VaultRef: body.VaultRef, RunnerIDs: body.RunnerIDs,
-	}, body.AgencyIDs, body.GitFilesChanged, nil
+	}, body.AgencyIDs, credentialEdit{GitFilesChanged: body.GitFilesChanged, LabelAsRead: body.LabelAsRead}, nil
 }
 
 // ── Global Settings handlers ─────────────────────────────────────────────────

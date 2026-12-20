@@ -24,7 +24,9 @@ import (
 //	POST /api/v1/ssh/credentials/{credentialId}/rename {name, gitFilesChanged}; ?dryRun=1 previews
 //
 // The existing edits (PATCH /scopes/{scopeId}, PUT /ssh/credentials/{id})
-// still take a new name, and go through the same writer first.
+// still take a new name: the edit's own writes and the rename are then one
+// transaction (applyScopeRename's and applyKeyRename's before), so a refusal
+// of either half changes nothing.
 func (s *Server) mountItemRename(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/scopes/{scopeId}/rename",
 		s.requirePerm("configureApp", permConfigureApp)(s.requireScopeAgency("scopeId", http.HandlerFunc(s.renameScopeRoute))))
@@ -40,9 +42,20 @@ type scopeRenameResponse struct {
 type keyRenameResponse struct {
 	*rename.KeyReport
 	DryRun bool `json:"dryRun"`
-	// Others counts what the rename moved or found in agencies the caller may
-	// not read: counted, not named.
+	keyHidden
+}
+
+// keyHidden counts what a key's rename moved or found in agencies the caller
+// may not read: counted, not named.
+type keyHidden struct {
+	// Others: bindings, logins and host records that move.
 	Others int `json:"others"`
+	// OthersGitJobs: Git job files that log in with the old label, which the
+	// person's word (gitFilesChanged) covers as it covers those shown.
+	OthersGitJobs int `json:"othersGitJobs"`
+	// OthersUnchanged: inventories that name the old label, and what already
+	// looks for the new one; not changed.
+	OthersUnchanged int `json:"othersUnchanged"`
 }
 
 func readRenameInput(w http.ResponseWriter, r *http.Request) (renameInput, bool, bool) {
@@ -61,7 +74,7 @@ func (s *Server) renameScopeRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rep, ok := s.applyScopeRename(w, r, id, r.PathValue("scopeId"), in.Name, in.GitFilesChanged, dry)
+	rep, ok := s.applyScopeRename(w, r, id, r.PathValue("scopeId"), in.Name, in.GitFilesChanged, dry, nil)
 	if !ok {
 		return
 	}
@@ -70,8 +83,10 @@ func (s *Server) renameScopeRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 // applyScopeRename runs one scope rename in its own transaction and answers
-// any refusal itself (false). A dry run rolls back.
-func (s *Server) applyScopeRename(w http.ResponseWriter, r *http.Request, id auth.Identity, scopeID, name string, ack, dry bool) (*rename.ScopeReport, bool) {
+// any refusal itself (false). A dry run rolls back. before, when given, makes
+// the rest of an edit in the same transaction first, under the old name, and
+// answers its own refusal (false).
+func (s *Server) applyScopeRename(w http.ResponseWriter, r *http.Request, id auth.Identity, scopeID, name string, ack, dry bool, before func(*sql.Tx) bool) (*rename.ScopeReport, bool) {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -79,6 +94,9 @@ func (s *Server) applyScopeRename(w http.ResponseWriter, r *http.Request, id aut
 		return nil, false
 	}
 	defer func() { _ = tx.Rollback() }()
+	if before != nil && !before(tx) {
+		return nil, false
+	}
 	rep, err := rename.ApplyScope(ctx, tx, rename.ScopeRequest{
 		ScopeID: scopeID, NewName: name, Actor: id.Email, At: time.Now().UTC().Format(time.RFC3339)})
 	if err != nil {
@@ -96,8 +114,11 @@ func (s *Server) applyScopeRename(w http.ResponseWriter, r *http.Request, id aut
 		httpx.Fail500(w, s.log, "db_error", err)
 		return nil, false
 	}
-	// A scope's name is what the grant snapshot shows and covers (LR-78).
+	// A scope's name is what the grant snapshot shows and covers (LR-78), and
+	// its rows moved: the masking dictionary is built again after the commit
+	// (ApplyScope's own call is inside the transaction).
 	auth.GrantsChanged()
+	secrets.RedactionSourceChanged()
 	s.mountWriteChangeLogDetails(r, rep.Agency, "Scopes", "renamed", rep.NewName, "from "+rep.OldName, id.Email)
 	return rep, true
 }
@@ -114,19 +135,19 @@ func (s *Server) renameKeyRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rep, ok := s.applyKeyRename(w, r, id, keyID, in.Name, in.GitFilesChanged, dry)
+	rep, ok := s.applyKeyRename(w, r, id, keyID, in.Name, in.GitFilesChanged, dry, nil)
 	if !ok {
 		return
 	}
 	out := keyRenameResponse{KeyReport: rep, DryRun: dry}
-	out.Others = maskKeyReport(id, rep)
+	out.keyHidden = maskKeyReport(id, rep)
 	listsNotNull(rep)
 	httpx.JSON(w, http.StatusOK, out)
 }
 
 // applyKeyRename runs one key rename in its own transaction and answers any
-// refusal itself (false). A dry run rolls back.
-func (s *Server) applyKeyRename(w http.ResponseWriter, r *http.Request, id auth.Identity, keyID, name string, ack, dry bool) (*rename.KeyReport, bool) {
+// refusal itself (false). A dry run rolls back. before, as applyScopeRename's.
+func (s *Server) applyKeyRename(w http.ResponseWriter, r *http.Request, id auth.Identity, keyID, name string, ack, dry bool, before func(*sql.Tx) bool) (*rename.KeyReport, bool) {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -134,6 +155,9 @@ func (s *Server) applyKeyRename(w http.ResponseWriter, r *http.Request, id auth.
 		return nil, false
 	}
 	defer func() { _ = tx.Rollback() }()
+	if before != nil && !before(tx) {
+		return nil, false
+	}
 	rep, err := rename.ApplyKey(ctx, tx, rename.KeyRequest{
 		KeyID: keyID, NewName: strings.TrimSpace(name), Actor: id.Email, At: time.Now().UTC().Format(time.RFC3339)})
 	if err != nil {
@@ -162,38 +186,38 @@ func (s *Server) applyKeyRename(w http.ResponseWriter, r *http.Request, id auth.
 // maskKeyReport drops from the report what belongs to agencies the caller may
 // not read (a key shared across agencies is bound by their jobs too) and
 // returns how many it dropped.
-func maskKeyReport(id auth.Identity, rep *rename.KeyReport) int {
-	n := 0
-	keepB := func(in []rename.BindingRef) []rename.BindingRef {
+func maskKeyReport(id auth.Identity, rep *rename.KeyReport) keyHidden {
+	var h keyHidden
+	keepB := func(in []rename.BindingRef, n *int) []rename.BindingRef {
 		out := in[:0:0]
 		for _, b := range in {
 			if id.ReadsAgency(b.Agency) {
 				out = append(out, b)
 			} else {
-				n++
+				*n++
 			}
 		}
 		return out
 	}
-	keepR := func(in []rename.Ref) []rename.Ref {
+	keepR := func(in []rename.Ref, n *int) []rename.Ref {
 		out := in[:0:0]
 		for _, x := range in {
 			if id.ReadsAgency(x.Agency) {
 				out = append(out, x)
 			} else {
-				n++
+				*n++
 			}
 		}
 		return out
 	}
-	rep.Bindings = keepB(rep.Bindings)
-	rep.AlreadyBindings = keepB(rep.AlreadyBindings)
-	rep.LoginJobs = keepR(rep.LoginJobs)
-	rep.GitJobs = keepR(rep.GitJobs)
-	rep.HostRecords = keepR(rep.HostRecords)
-	rep.Inventories = keepR(rep.Inventories)
-	rep.AlreadyJobs = keepR(rep.AlreadyJobs)
-	return n
+	rep.Bindings = keepB(rep.Bindings, &h.Others)
+	rep.LoginJobs = keepR(rep.LoginJobs, &h.Others)
+	rep.HostRecords = keepR(rep.HostRecords, &h.Others)
+	rep.GitJobs = keepR(rep.GitJobs, &h.OthersGitJobs)
+	rep.AlreadyBindings = keepB(rep.AlreadyBindings, &h.OthersUnchanged)
+	rep.Inventories = keepR(rep.Inventories, &h.OthersUnchanged)
+	rep.AlreadyJobs = keepR(rep.AlreadyJobs, &h.OthersUnchanged)
+	return h
 }
 
 // failItemRename answers a scope's or a key's rename refusal.
@@ -280,31 +304,4 @@ func failGitFilesNamed(w http.ResponseWriter, n int, what, old string) {
 	}
 	httpx.Fail(w, http.StatusConflict, "git_files_named", fmt.Sprintf(
 		"%s %q and Cronomicon does not change files: send gitFilesChanged: true to rename it anyway, and change them", files, old))
-}
-
-// precheckRename runs a rename as a dry run, with the word for Git files, so
-// an edit that also renames is refused before it writes anything (the rename
-// and the rest of the edit are two transactions on a one-connection pool).
-func (s *Server) precheckScopeRename(w http.ResponseWriter, r *http.Request, id auth.Identity, scopeID, name string, ack bool) bool {
-	rep, ok := s.applyScopeRename(w, r, id, scopeID, name, ack, true)
-	if !ok {
-		return false
-	}
-	if rep.NeedsAck() && !ack {
-		failGitFilesNamed(w, len(rep.GitJobs), "name the scope", rep.OldName)
-		return false
-	}
-	return true
-}
-
-func (s *Server) precheckKeyRename(w http.ResponseWriter, r *http.Request, id auth.Identity, keyID, name string, ack bool) bool {
-	rep, ok := s.applyKeyRename(w, r, id, keyID, name, ack, true)
-	if !ok {
-		return false
-	}
-	if rep.NeedsAck() && !ack {
-		failGitFilesNamed(w, len(rep.GitJobs), "log in with the key", rep.OldName)
-		return false
-	}
-	return true
 }

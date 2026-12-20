@@ -499,17 +499,48 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 	// so the grant snapshot is told on the way out — after the write, on every
 	// return path, a failed half-write included.
 	defer auth.GrantsChanged()
-	existing, err := GetScope(ctx, database, id)
-	if err != nil || existing == nil {
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
 		return nil, nil, err
 	}
+	defer tx.Rollback() //nolint:errcheck
+	found, err := UpdateScopeIn(ctx, database, tx, id, inp, actor)
+	if err != nil || !found {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	RecordScopeUpdated(ctx, database, id, actor)
+	sc, err := GetScope(ctx, database, id)
+	return sc, nil, err
+}
+
+// RecordScopeUpdated writes the change-log row of an update made with
+// UpdateScopeIn, once its transaction has committed.
+func RecordScopeUpdated(ctx context.Context, database *sql.DB, id, actor string) {
+	var name string
+	_ = database.QueryRowContext(ctx, `SELECT name FROM scopes WHERE id=?`, id).Scan(&name)
+	audit(ctx, database, RowAgency(ctx, database, "scopes", "owner_agency", id), actor, "Scopes", "updated", name, "")
+}
+
+// UpdateScopeIn is UpdateScope's writes in the caller's transaction, so an
+// edit that also renames (rename.ApplyScope, 2.7.1 SR) is one transaction: a
+// refusal of either half changes nothing. It reads the scope through database
+// (before its writes) and reports false for a scope that is not there. The
+// caller commits, then calls auth.GrantsChanged and RecordScopeUpdated.
+func UpdateScopeIn(ctx context.Context, database *sql.DB, tx *sql.Tx, id string, inp LocalScopeInput, actor string) (bool, error) {
+	existing, err := GetScope(ctx, database, id)
+	if err != nil || existing == nil {
+		return false, err
+	}
 	if existing.Source != "cronomicon" {
-		return nil, nil, fmt.Errorf("only cronomicon-source scopes are editable")
+		return false, fmt.Errorf("only cronomicon-source scopes are editable")
 	}
 	// 2.7.1 SR: a new name goes through rename.ApplyScope, the one writer of a
 	// scope's name, which moves what names it (the API runs it before this).
 	if inp.Scope != existing.Scope {
-		return nil, nil, ErrScopeRenameElsewhere
+		return false, ErrScopeRenameElsewhere
 	}
 
 	if inp.RawInventory != nil && *inp.RawInventory != "" {
@@ -518,7 +549,7 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 			for _, se := range secErrs {
 				out = append(out, LineError{File: se.File, Line: se.Line, Message: se.Message})
 			}
-			return nil, nil, InventoryValidationError{Errors: out}
+			return false, InventoryValidationError{Errors: out}
 		}
 	}
 
@@ -547,12 +578,6 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 	now := time.Now().UTC().Format(time.RFC3339)
 	newName := existing.Scope
 
-	tx, err := database.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-
 	if updateInventoryCols {
 		_, err = tx.ExecContext(ctx,
 			`UPDATE scopes SET name=?, description=?, last_modified_by=?, last_modified_at=?,
@@ -564,56 +589,50 @@ func UpdateScope(ctx context.Context, database *sql.DB, id string, inp LocalScop
 			newName, inp.Description, actor, now, id)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("update scope: %w", err)
+		return false, fmt.Errorf("update scope: %w", err)
 	}
 
 	// Update scope_hosts & projection tables.
 	if updateInventoryCols {
 		if p != nil {
 			if err := inventory.WriteProjectionTables(ctx, tx, id, *p); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 			if _, err = tx.ExecContext(ctx, `DELETE FROM scope_hosts WHERE scope_id=?`, id); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 			membership := p.ConnHosts
 			if p.PreviewUnavailable {
 				membership = p.Hosts
 			}
 			if err := insertScopeHosts(ctx, tx, id, membership); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 		} else {
 			// Cleared inventory — reset projection tables and write flat hosts.
 			if err := inventory.WriteProjectionTables(ctx, tx, id, inventory.Projection{PreviewUnavailable: true}); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 			if _, err = tx.ExecContext(ctx, `DELETE FROM scope_hosts WHERE scope_id=?`, id); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 			if err := insertScopeHosts(ctx, tx, id, inp.Hosts); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 		}
 	} else {
 		// Non-inventory update: only replace hosts if scope does NOT have an inventory.
 		if !existing.HasInventory {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM scope_hosts WHERE scope_id=?`, id); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 			if err := insertScopeHosts(ctx, tx, id, inp.Hosts); err != nil {
-				return nil, nil, err
+				return false, err
 			}
 		}
 	}
 
-	var broken []BrokenReference
-	if err := tx.Commit(); err != nil {
-		return nil, nil, err
-	}
-	audit(ctx, database, RowAgency(ctx, database, "scopes", "owner_agency", id), actor, "Scopes", "updated", newName, "")
-	sc, err := GetScope(ctx, database, id)
-	return sc, broken, err
+	return true, nil
 }
 
 // DeleteScope removes an cronomicon-source scope. Returns 409 if jobs reference it.

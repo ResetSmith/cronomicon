@@ -8,6 +8,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 type Call = { path: string; query?: unknown; body?: unknown };
 const calls: Call[] = [];
 let report: Record<string, unknown> = {};
+// A rename (not a preview) answered with this refusal once, after which the
+// report the next preview returns is afterRefusal.
+let refuseRename: { code: string; message: string } | null = null;
+let afterRefusal: Record<string, unknown> | null = null;
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -16,7 +20,14 @@ vi.mock("../api/client", async (importOriginal) => {
     api: {
       POST: vi.fn(async (path: string, init: { params: { query?: unknown }; body?: unknown }) => {
         calls.push({ path, query: init.params.query, body: init.body });
-        return { data: { ...report, dryRun: !!(init.params.query as { dryRun?: string })?.dryRun } };
+        const dry = !!(init.params.query as { dryRun?: string })?.dryRun;
+        if (!dry && refuseRename) {
+          const error = refuseRename;
+          refuseRename = null;
+          if (afterRefusal) report = afterRefusal;
+          return { error };
+        }
+        return { data: { ...report, dryRun: dry } };
       }),
     } as unknown as typeof actual.api,
   };
@@ -50,6 +61,8 @@ const keyBase = {
   newName: "deploy_prod",
   agencyId: "ag",
   others: 0,
+  othersGitJobs: 0,
+  othersUnchanged: 0,
   bindings: [{ ownerKind: "job", ownerName: "app", agencyId: "ag", as: "deploy" }],
   loginJobs: [],
   waitingRuns: 0,
@@ -66,6 +79,8 @@ const keyBase = {
 afterEach(() => {
   cleanup();
   calls.length = 0;
+  refuseRename = null;
+  afterRefusal = null;
 });
 
 describe("ItemRenameDialog", () => {
@@ -92,6 +107,35 @@ describe("ItemRenameDialog", () => {
     expect(btn.disabled).toBe(true);
     fireEvent.click(screen.getByLabelText("I will change these files"));
     expect(btn.disabled).toBe(false);
+  });
+
+  it("needs the tick when only files of an agency the caller cannot see log in with the key", async () => {
+    report = { ...keyBase, othersGitJobs: 2 };
+    render(<ItemRenameDialog kind="key" id="k1" name="deploy" onClose={() => {}} onRenamed={() => {}} />);
+    fireEvent.change(screen.getByLabelText("New label"), { target: { value: "deploy_prod" } });
+    await screen.findByText(/2 files in the repository of an agency you cannot see/);
+    const btn = screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("I will change these files"));
+    expect(btn.disabled).toBe(false);
+  });
+
+  it("asks again when a file came to name the scope after the preview", async () => {
+    report = scopeBase;
+    refuseRename = { code: "git_files_named", message: "1 job file of a repository names the scope" };
+    afterRefusal = { ...scopeBase, gitJobs: [{ uid: "g", name: "nightly", agencyId: "ag", path: "jobs/nightly.yaml" }] };
+    const onRenamed = vi.fn();
+    render(<ItemRenameDialog kind="scope" id="s1" name="work-hosts" onClose={() => {}} onRenamed={onRenamed} />);
+    fireEvent.change(screen.getByLabelText("New name"), { target: { value: "prod-hosts" } });
+    await screen.findByText("1 job");
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await screen.findByText("jobs/nightly.yaml");
+    expect(screen.getByRole("alert").textContent).toMatch(/names the scope/);
+    expect(onRenamed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("I will change these files"));
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith("prod-hosts"));
+    expect(calls[calls.length - 1]).toMatchObject({ query: {}, body: { name: "prod-hosts", gitFilesChanged: true } });
   });
 
   it("says a key's scripts keep reading the old name, and refuses a label no binding could name", async () => {

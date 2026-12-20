@@ -76,7 +76,9 @@ export function ItemRenameDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trimmed]);
 
-  const outside = report?.gitJobs.length ?? 0;
+  // Files of agencies the caller may not read are counted, not listed; the
+  // word covers them as it covers those shown.
+  const outside = (report?.gitJobs.length ?? 0) + (report && "othersGitJobs" in report ? report.othersGitJobs : 0);
   const canRename = !!report && !busy && !checking && (outside === 0 || ack);
 
   async function rename() {
@@ -86,6 +88,15 @@ export function ItemRenameDialog({
     setBusy(false);
     if (e) {
       setError(errMsg(e));
+      // Something changed since the preview (a sync added a file that names
+      // it, a run started): ask again, so the dialog shows what is true now
+      // and the tick appears when it is needed.
+      if ((e as { code?: string })?.code === "git_files_named") {
+        const mine = ++seq.current;
+        setAck(false);
+        const again = await send(true);
+        if (mine === seq.current && again.data) setReport(again.data);
+      }
       return;
     }
     onRenamed(trimmed);
@@ -157,7 +168,21 @@ function Moved({ items }: { items: string[] }) {
   );
 }
 
-function Ack({ files, old, ack, onAck, what }: { files: { name: string; path?: string; uid?: string }[]; old: string; ack: boolean; onAck: (v: boolean) => void; what: string }) {
+function Ack({
+  files,
+  hidden = 0,
+  old,
+  ack,
+  onAck,
+  what,
+}: {
+  files: { name: string; path?: string; uid?: string }[];
+  hidden?: number;
+  old: string;
+  ack: boolean;
+  onAck: (v: boolean) => void;
+  what: string;
+}) {
   return (
     <Part title="Will stop finding it" tone={c.warning}>
       These job files of a repository {what} <code>{old}</code>, and Cronomicon does not change files. Until each is
@@ -168,6 +193,12 @@ function Ack({ files, old, ack, onAck, what }: { files: { name: string; path?: s
             <code>{r.path || r.name}</code>
           </li>
         ))}
+        {hidden > 0 && (
+          <li style={{ color: c.textSec }}>
+            {n(hidden, "file", "files")} in the repository of an agency you cannot see; ask its administrators to
+            change {hidden === 1 ? "it" : "them"}.
+          </li>
+        )}
       </ul>
       <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
         <input type="checkbox" checked={ack} onChange={(e) => onAck(e.target.checked)} />I will change these files
@@ -245,7 +276,7 @@ function KeyView({ r, ack, onAck }: { r: KeyReport; ack: boolean; onAck: (v: boo
         <Moved items={moved} />
         {r.others > 0 && (
           <div style={{ color: c.textSec, marginTop: 4 }}>
-            {n(r.others, "more of another agency", "more of other agencies")}, not shown.
+            And {n(r.others, "more", "more")} in agencies you cannot see, not shown.
           </div>
         )}
       </Part>
@@ -255,11 +286,19 @@ function KeyView({ r, ack, onAck }: { r: KeyReport; ack: boolean; onAck: (v: boo
           the scripts that read it need no change. Rename the variable on the job when you change the script.
         </Part>
       )}
-      {r.gitJobs.length > 0 && <Ack files={r.gitJobs} old={r.oldName} ack={ack} onAck={onAck} what="log in with" />}
+      {(r.gitJobs.length > 0 || r.othersGitJobs > 0) && (
+        <Ack files={r.gitJobs} hidden={r.othersGitJobs} old={r.oldName} ack={ack} onAck={onAck} what="log in with" />
+      )}
       {r.inventories.length > 0 && (
         <Part title="Inventories that name it">
           Their text is not changed; change <code>{r.oldName}</code> there: {r.inventories.map((x) => x.name).join(", ")}.
         </Part>
+      )}
+      {r.othersUnchanged > 0 && (
+        <div style={{ color: c.textSec }}>
+          {n(r.othersUnchanged, "inventory or reference", "inventories or references")} in agencies you cannot see name
+          the old or the new label; they are not changed.
+        </div>
       )}
       {already > 0 && (
         <Part title={`The label ${r.newName} is already looked for`} tone={c.warning}>

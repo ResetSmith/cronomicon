@@ -44,8 +44,9 @@ SSH key safely. One migration (2010, schema v2010); the runner protocol stays
   runner's Recent jobs and the workflow runs table show *now <name>* beside
   a renamed definition's run (`jobNameNow`, `workflowNameNow` on the API,
   present only then), and History's job and workflow filters find a run by
-  either name. A definition's History lists its revisions by identity, so
-  they follow a rename, with a *renamed* entry; restoring a workflow's
+  either name, as does History's search box. A definition's History lists
+  its revisions by identity, so they follow a rename, with a *renamed* entry,
+  and a name another definition takes afterwards starts a history of its own; restoring a workflow's
   earlier revision gives its pinned steps their jobs' current names.
 - **Triggers by an old name and by identity.** A service account calling a
   name a definition had before a rename still reaches it while no definition
@@ -89,9 +90,17 @@ SSH key safely. One migration (2010, schema v2010); the runner protocol stays
   `reference_collision`); Git job files that name it without
   `gitFilesChanged: true` (409 `git_files_named`). Before, a scope's rename
   moved only its jobs built in the app and listed its variables and secrets
-  as broken, and a key's moved nothing. A bound scope with waiting runs may
-  now be renamed (they move with it); deleting one is still refused
-  (`scope_bound_busy`).
+  as broken, and a key's moved nothing. The rest of such an edit and the
+  rename are one transaction: a refusal of either half changes nothing. An
+  editor sends the name it was opened on (`nameAsRead`, `labelAsRead`), so a
+  save from a form opened before someone else's rename is refused (409
+  `renamed_since_read`), not taken as a rename back. A bound scope with
+  waiting runs may now be renamed (they move with it); deleting one is still
+  refused (`scope_bound_busy`). A key's rename is also refused while a running
+  run can reach a host record made by hand that names the key (the local
+  runner loads such a key host by host). A key's preview counts what it
+  found in agencies the caller cannot see by what happens to it (`others`
+  moves, `othersGitJobs` needs the tick, `othersUnchanged`).
 
 ---
 

@@ -456,3 +456,49 @@ func TestScopeRenameResolvesAsBefore(t *testing.T) {
 }
 
 var _ = json.Marshal
+
+// The review of 2.7.1 (2026-12-19): a binding clash is judged on the job's
+// own bindings (by uid), never on another agency's job of the same name; and
+// a running run that reaches a host record naming the key holds the rename.
+func TestKeyRenameReviewCases(t *testing.T) {
+	t.Run("another agency's job of the name is not a clash", func(t *testing.T) {
+		p := pool(t)
+		key(t, p, "k-work", "deploy", agency)
+		key(t, p, "k-ops", "ops", other)
+		scopedJob(t, p, "u-work", "backup", "cronomicon", agency, "work-hosts")
+		scopedJob(t, p, "u-oth", "backup", "cronomicon", other, "other-hosts")
+		bindKey(t, p, "job", "cronomicon", "backup", "u-work", "deploy", "")
+		bindKey(t, p, "job", "cronomicon", "backup", "u-oth", "ops", "deploy")
+		if _, err := renameKey(t, p, "k-work", "ops"); err != nil {
+			t.Fatalf("refused on the other agency's binding: %v", err)
+		}
+		if got := str(t, p, `SELECT ref_name || ' as ' || alias FROM reference_bindings WHERE owner_uid = 'u-work'`); got != "ops as deploy" {
+			t.Errorf("the agency's binding is %q", got)
+		}
+		if got := str(t, p, `SELECT ref_name || ' as ' || alias FROM reference_bindings WHERE owner_uid = 'u-oth'`); got != "ops as deploy" {
+			t.Errorf("the other agency's binding is %q", got)
+		}
+	})
+	t.Run("a running run reaching a host record that names it", func(t *testing.T) {
+		p := pool(t)
+		key(t, p, "k-work", "deploy", agency)
+		scope(t, p, "sc-work", "work-hosts", "cronomicon", agency)
+		exec(t, p, `INSERT INTO scope_hosts (scope_id, host) VALUES ('sc-work', 'h1')`)
+		exec(t, p, `INSERT INTO ssh_hosts (id, hostname, port, created_at, auth_key_env_var, owner_agency) VALUES ('host-1', 'h1', 22, 't', 'CRONOMICON_KEY_deploy', ?)`, agency)
+		run(t, p, "r-run", "running", "work-hosts", "Work", "", "")
+		var busy *rename.KeyBusy
+		if _, err := renameKey(t, p, "k-work", "deploy_prod"); !errors.As(err, &busy) {
+			t.Fatalf("a running run on a scope whose host record names the key: %v", err)
+		}
+		if got := str(t, p, `SELECT auth_key_env_var FROM ssh_hosts WHERE id = 'host-1'`); got != "CRONOMICON_KEY_deploy" {
+			t.Errorf("a refused rename changed the record: %q", got)
+		}
+		exec(t, p, `UPDATE runs SET status = 'success' WHERE id = 'r-run'`)
+		if _, err := renameKey(t, p, "k-work", "deploy_prod"); err != nil {
+			t.Fatalf("once the run ended: %v", err)
+		}
+		if got := str(t, p, `SELECT auth_key_env_var FROM ssh_hosts WHERE id = 'host-1'`); got != "CRONOMICON_KEY_deploy_prod" {
+			t.Errorf("the record names %q", got)
+		}
+	})
+}

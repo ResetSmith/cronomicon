@@ -88,6 +88,15 @@ export function RenameDialog({
     setBusy(false);
     if (e) {
       setError(errMsg(e));
+      // Something changed since the preview (a sync added a file that names
+      // it, a run started): ask again, so the dialog shows what is true now
+      // and the tick appears when it is needed.
+      if ((e as { code?: string })?.code === "git_files_named") {
+        const mine = ++seq.current;
+        setAck(false);
+        const again = await send(true);
+        if (mine === seq.current && again.data) setReport(again.data);
+      }
       return;
     }
     onRenamed(trimmed);
@@ -162,7 +171,10 @@ function ReportView({
   if (report.alertRules > 0) updated.push(n(report.alertRules, "alert rule", "alert rules"));
   if (report.parkedRuns > 0) updated.push(n(report.parkedRuns, "waiting run", "waiting runs"));
   if (report.bindings > 0) updated.push(n(report.bindings, "stored reference", "stored references"));
-  const outside = [...report.gitSteps, ...report.gitReactions];
+  // A file that both runs it and watches it is listed once.
+  const outside = [...report.gitSteps, ...report.gitReactions].filter(
+    (f, i, all) => all.findIndex((g) => (g.path || g.name) === (f.path || f.name) && g.agencyId === f.agencyId) === i,
+  );
   return (
     <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 14, fontSize: c.fontSm }}>
       <Part title="Updated with it">
@@ -185,7 +197,7 @@ function ReportView({
 
       <Part title="Triggers">
         Service accounts calling it as <code>{report.oldName}</code> still reach it until another {word} takes that
-        name. Point them at its new name, or at the trigger by identity (<code>/trigger/{word}s/by-uid/{report.uid}</code>
+        name. Point them at its new name, or at the trigger by identity (<code>/api/v1/trigger/{word}s/by-uid/{report.uid}</code>
         ), which no rename changes.
       </Part>
 

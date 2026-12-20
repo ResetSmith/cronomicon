@@ -604,7 +604,9 @@ function SshKeyFormModal({
       source: "stored",
       ...(material.trim() ? { material } : {}),
       ...agencyPick.body,
-      ...(isEdit ? {} : { runnerIds }),
+      // On an edit the label is read-only: say which one this form was opened
+      // on, so a save after someone else renamed the key is refused.
+      ...(isEdit ? { labelAsRead: label.trim() } : { runnerIds }),
     };
     const res =
       isEdit && initial

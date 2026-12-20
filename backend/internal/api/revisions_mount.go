@@ -276,7 +276,12 @@ func (s *Server) listRevisions(w http.ResponseWriter, r *http.Request) {
 		 WHERE kind = ? AND source = 'cronomicon'`
 	args := []any{kind}
 	if id, _ := auth.IdentityFrom(r.Context()); id.GlobalAdmin(auth.PermCompose) {
-		q += ` AND (name = ? OR uid IN (SELECT uid FROM ` + table + ` WHERE name = ? AND COALESCE(uid, '') <> ''))`
+		// The name's definitions by identity, and what was saved under the name
+		// by a definition that is gone (purged) or carried no uid. A definition
+		// renamed away from the name keeps its revisions in its own history,
+		// not in that of the one that took the name.
+		q += ` AND (uid IN (SELECT uid FROM ` + table + ` WHERE name = ? AND COALESCE(uid, '') <> '')
+		        OR (name = ? AND (COALESCE(uid, '') = '' OR uid NOT IN (SELECT uid FROM ` + table + ` WHERE COALESCE(uid, '') <> ''))))`
 		args = append(args, name, name)
 	} else {
 		mine, all, derr := s.composableByName(r, kind, name)

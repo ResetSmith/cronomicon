@@ -2291,12 +2291,15 @@ export interface paths {
         /**
          * Update a local scope (S8/S9)
          * @description Only Cronomicon-source scopes are editable (Git scopes are edited in
-         *     their repository). A new `scope` is a rename, made first by the same
-         *     writer as `POST /scopes/{scopeId}/rename` (2.7.1 SR), with its
-         *     refusals; brokenReferences then lists only what it could not move:
-         *     job files of the agency's repository (`jobs`, which need
+         *     their repository). A new `scope` is a rename by the same writer as
+         *     `POST /scopes/{scopeId}/rename` (2.7.1 SR), with its refusals, made in
+         *     one transaction with the rest of the edit: a refusal of either half
+         *     changes nothing. brokenReferences then lists only what it could not
+         *     move: job files of the agency's repository (`jobs`, which need
          *     `gitFilesChanged: true`) and rows of another agency shared into this
-         *     one (`envVars`, `secrets`).
+         *     one (`envVars`, `secrets`). An editor sends `nameAsRead`, so an edit
+         *     from a form opened before a rename is refused (409
+         *     `renamed_since_read`) rather than read as a rename back.
          *
          *     **A scope's name is its agency's** (I2): a job finds its scope in its
          *     own agency, so a scope of a name another agency's jobs use takes none
@@ -9437,8 +9440,12 @@ export interface components {
             newName: string;
             agencyId: string;
             dryRun: boolean;
-            /** @description What the rename moved or found in agencies the caller may not read: counted, not named. */
+            /** @description Bindings, logins and host records of agencies the caller may not read that the rename moves: counted, not named. */
             others: number;
+            /** @description Git job files of agencies the caller may not read that log in with the old label: not changed, and covered by gitFilesChanged as gitJobs are. */
+            othersGitJobs: number;
+            /** @description Inventories naming the old label, and what already looks for the new one, in agencies the caller may not read: not changed. */
+            othersUnchanged: number;
             bindings: components["schemas"]["RenameBinding"][];
             loginJobs: components["schemas"]["RenameRef"][];
             waitingRuns: number;
@@ -10864,6 +10871,8 @@ export interface components {
             rawInventory?: string;
             /** @description Update only (2.7.1 SR): as RenameInput's, for an update that gives the scope a new name. */
             gitFilesChanged?: boolean;
+            /** @description Update only (2.7.1 SR): the name the caller read. When the scope's name is no longer it (it was renamed since), the update is refused with 409 `renamed_since_read` and nothing changes. */
+            nameAsRead?: string;
             /** @description Create only (GC-6, 2.2.2): the ONE agency the new scope belongs to (more than one is 422 `one_agency`, v2.3.0). A caller whose configureApp grant is agency-scoped may omit it when they hold the permission on exactly one agency (the scope inherits it) and must name one they hold otherwise (422 `agency_required`, 403 for an agency that is not theirs). A global administrator may omit it to create a scope that is Global's. Ignored on update — a scope is moved with `PUT /scopes/{scopeId}/agency`. */
             agencyIds?: string[];
         };
@@ -13118,10 +13127,12 @@ export interface components {
             hostKeyType?: string;
         };
         SshCredentialInput: {
-            /** @description Operator-facing name for the key. On update a new label is a rename, made by the same writer as POST /ssh/credentials/{credentialId}/rename (2.7.1 SR), with its refusals. */
+            /** @description Operator-facing name for the key. On update a new label is a rename by the same writer as POST /ssh/credentials/{credentialId}/rename (2.7.1 SR), with its refusals, in one transaction with the rest of the update. */
             label: string;
             /** @description Update only (2.7.1 SR): as RenameInput's, for an update that gives the key a new label. */
             gitFilesChanged?: boolean;
+            /** @description Update only (2.7.1 SR): the label the caller read. When the key's label is no longer it (it was renamed since), the update is refused with 409 `renamed_since_read` and nothing changes. */
+            labelAsRead?: string;
             description?: string | null;
             /**
              * @description stored = key material held envelope-encrypted by Cronomicon; vault = resolved from Vault at vaultRef (resolution is a later phase).
@@ -22077,6 +22088,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description A new label refused as POST /ssh/credentials/{credentialId}/rename refuses it, or the key renamed since the caller read it (`renamed_since_read`); nothing changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["Validation"];
         };
     };

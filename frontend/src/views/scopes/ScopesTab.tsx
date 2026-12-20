@@ -1371,9 +1371,12 @@ function ScopeFormModal({
     setLineErrs([]);
     const body = { scope: scopeName, description, hosts, rawInventory: rawInv };
     if (isEdit && initial.id != null) {
+      // The name is read-only here: say which one this form was opened on, so
+      // a save after someone else renamed it is refused, not a rename back.
+      const edit = { ...body, nameAsRead: scopeName };
       const { data, error: e } = await api.PATCH("/scopes/{scopeId}", {
         params: { path: { scopeId: initial.id }, header: csrfHeader },
-        body,
+        body: edit,
       });
       setBusy(false);
       if (e) {
