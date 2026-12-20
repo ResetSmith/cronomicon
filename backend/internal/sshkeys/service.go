@@ -259,64 +259,82 @@ func (s *Service) Create(ctx context.Context, inp CreateInput, actor string) (*C
 
 // Update relabels/redescribes, rotates the key material, or converts source.
 func (s *Service) Update(ctx context.Context, id string, inp UpdateInput, actor string) (*Credential, error) {
+	found, err := s.UpdateIn(ctx, s.db, id, inp, actor)
+	if err != nil || !found {
+		return nil, err
+	}
+	secrets.RedactionSourceChanged() // AM-4b (a metadata-only update is a harmless extra rebuild)
+	return s.Get(ctx, id)
+}
+
+// Execer is what UpdateIn writes through: the pool, or a transaction.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// UpdateIn is Update's writes through q, so an edit that also relabels
+// (rename.ApplyKey, 2.7.1 SR) is one transaction: a refusal of either half
+// changes nothing. It reads the key through the service (before its writes)
+// and reports false for a key that is not there. A caller with a transaction
+// commits, then calls secrets.RedactionSourceChanged.
+func (s *Service) UpdateIn(ctx context.Context, q Execer, id string, inp UpdateInput, actor string) (bool, error) {
 	existing, err := s.Get(ctx, id)
 	if err != nil || existing == nil {
-		return nil, err
+		return false, err
 	}
 	if inp.Label == "" {
-		return nil, ErrLabelRequired
+		return false, ErrLabelRequired
 	}
 	if err := envref.ValidateRowName(inp.Label); err != nil {
-		return nil, err
+		return false, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	switch {
 	case inp.Source == "vault":
 		if inp.VaultRef == "" {
-			return nil, ErrVaultRefRequired
+			return false, ErrVaultRefRequired
 		}
-		if _, err := s.db.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`UPDATE ssh_credentials SET label=?, description=?, source='vault', vault_ref=?,
 			  ciphertext=NULL, nonce=NULL, wrapped_dek=NULL, kek_version=NULL,
 			  key_type=NULL, fingerprint=NULL, public_key=NULL,
 			  last_modified_by=?, last_modified_at=? WHERE id=?`,
 			inp.Label, inp.Description, inp.VaultRef, actor, now, id); err != nil {
-			return nil, fmt.Errorf("update ssh credential: %w", err)
+			return false, fmt.Errorf("update ssh credential: %w", err)
 		}
 	case inp.Material != "":
 		// Rotate key material in place (id preserved → FK references follow).
 		keyType, fingerprint, publicKey, perr := Parse(inp.Material)
 		if perr != nil {
-			return nil, perr
+			return false, perr
 		}
 		sealed, serr := s.sealer.Seal(secrets.RowBinding("ssh_credentials", id), []byte(inp.Material))
 		if serr != nil {
-			return nil, fmt.Errorf("encrypt ssh credential: %w", serr)
+			return false, fmt.Errorf("encrypt ssh credential: %w", serr)
 		}
-		if _, err := s.db.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`UPDATE ssh_credentials SET label=?, description=?, source='stored', vault_ref=NULL,
 			  ciphertext=?, nonce=?, wrapped_dek=?, kek_version=?, seal_format=?,
 			  key_type=?, fingerprint=?, public_key=?,
 			  last_modified_by=?, last_modified_at=? WHERE id=?`,
 			inp.Label, inp.Description, sealed.Ciphertext, sealed.Nonce, sealed.WrappedDEK, sealed.KEKVersion, sealed.Format,
 			keyType, fingerprint, publicKey, actor, now, id); err != nil {
-			return nil, fmt.Errorf("update ssh credential: %w", err)
+			return false, fmt.Errorf("update ssh credential: %w", err)
 		}
 	default:
 		// Metadata-only update; preserves the existing stored key. Converting a
 		// vault credential to stored requires new material, so reject that here.
 		if existing.Source != "stored" {
-			return nil, ErrMaterialRequired
+			return false, ErrMaterialRequired
 		}
-		if _, err := s.db.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`UPDATE ssh_credentials SET label=?, description=?, last_modified_by=?, last_modified_at=? WHERE id=?`,
 			inp.Label, inp.Description, actor, now, id); err != nil {
-			return nil, fmt.Errorf("update ssh credential: %w", err)
+			return false, fmt.Errorf("update ssh credential: %w", err)
 		}
 	}
-	secrets.RedactionSourceChanged() // AM-4b (a metadata-only update is a harmless extra rebuild)
-	return s.Get(ctx, id)
+	return true, nil
 }
 
 // Usage returns the hosts that reference the credential by FK.

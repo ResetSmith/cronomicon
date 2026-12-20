@@ -13,6 +13,104 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.7.1] - Unreleased
+
+Renaming a job or a workflow built in the app, and renaming a scope or an
+SSH key safely. One migration (2010, schema v2010); the runner protocol stays
+15. See UPGRADING.md.
+
+### Added
+
+- **Rename a job or workflow built in the app** (NM). Rename… on its panel,
+  for anyone who may edit it, opens a dialog that asks the server what the
+  rename would do before anything changes (`?dryRun=1`) and lists it: what is
+  updated with it, the triggers that still call it, the files of its agency's
+  repository that name it (the rename waits for a tick, since Cronomicon never
+  changes a file; through the API, `gitFilesChanged: true`, else 409
+  `git_files_named`), and what already looks for the new name. The definition
+  keeps its uid and with it its runs, notes, tags, bindings, pause, reactions
+  and revisions; every copy of its name that something finds it by is changed
+  in one transaction: its schedule entries and reactions, the reactions that
+  watch it, its stored references, pause and waiting runs, the alert rules
+  that name it, its log folder's label, and the steps of every workflow built
+  in the app that runs it (a parent workflow's sub-workflow step too). A
+  workflow whose other step is keyed by the old or the new name refuses the
+  rename (`step_clash`), as one that spells a key in another letter case
+  does (`graph_unreadable`), as does a workflow built in the app that runs
+  it and is marked to move to its repository (`workflow_moving`: the file
+  written for the handover names the old name); a definition managed in Git,
+  one in the recycle bin and one marked to move to its repository are not
+  renamed (Rename… is shown disabled on the last, with the reason). Schedules are
+  not renamed in this release. `POST /api/v1/jobs/{jobId}/rename`,
+  `POST /api/v1/workflows/{workflowId}/rename`.
+- **A run keeps the name it ran under.** History's row and detail, a
+  runner's Recent jobs and the workflow runs table show *now <name>* beside
+  a renamed definition's run (`jobNameNow`, `workflowNameNow` on the API,
+  present only then), and History's job and workflow filters find a run by
+  either name, as does History's search box. A definition's History lists
+  its revisions by identity, so they follow a rename, with a *renamed* entry,
+  and a name another definition takes afterwards starts a history of its own; restoring a workflow's
+  earlier revision gives its pinned steps their jobs' current names.
+- **Triggers by identity; an old name reaches nothing.** A name a
+  definition had before a rename reaches nothing: a service account calling
+  it is answered 404, as for a name nobody holds, so a pipeline never starts
+  another definition that later takes the name without anyone knowing. New routes trigger by
+  identity, which no rename changes: `POST /api/v1/trigger/jobs/by-uid/{uid}`
+  and `/trigger/workflows/by-uid/{uid}`. The rename dialog says callers of
+  the old name stop reaching the definition, and says so when the new name
+  is another definition's former name.
+
+- **Rename a scope built in the app, or an SSH key, and keep what names it**
+  (SR). Rename… on the scope's or the key's panel previews the rename
+  (`?dryRun=1`) and lists what it changes. A scope's rename moves what its
+  agency holds under the old name: its jobs built in the app, its own
+  variables and secrets, its waiting and deferred runs, and those jobs' saved
+  versions. A key's rename moves what finds this key by its label: key files
+  bound to jobs and scripts (a key file with no variable name of its own is
+  given the old label as one, so the script still reads
+  `CRONOMICON_KEY_<old label>`), the login key of jobs built in the app,
+  waiting and deferred runs, host records made by hand, and saved versions;
+  another agency's key of the same label is left alone. Each lists what it
+  cannot change (job files of a repository, which need the tick or
+  `gitFilesChanged: true`; rows of another agency shared into this one, which
+  stay on the old name; inventories and runners on their own inventory), and
+  what already names the new name. A scope of the built-in agency is not
+  renamed while its variables or secrets are read by another scope of the
+  same name (409 `scope_rows_shared`): the built-in agency's rows are every
+  agency's, so moving them would take them from that scope's runs. A run
+  that has started keeps the name it ran under. `POST /api/v1/scopes/{scopeId}/rename`,
+  `POST /api/v1/ssh/credentials/{credentialId}/rename`.
+
+### Changed
+
+- A repository file whose name a job or workflow built in the app holds now
+  says the app's definition can be renamed. The editors' Name hint points at
+  Rename….
+- **A scope's or a key's new name goes through the rename.** The scope and
+  SSH key editors show the name read-only once the item exists; Rename… on
+  its panel changes it. `PATCH /api/v1/scopes/{scopeId}` with a new `scope`
+  and `PUT /api/v1/ssh/credentials/{credentialId}` with a new `label` still
+  rename, through the same writer and with its refusals: a run on the scope,
+  or using the key, that is running (409 `scope_busy`, `key_busy`); a
+  variable or secret of the agency on both names (409 `owner_conflict`); a
+  key binding the rename would write that exists (409
+  `reference_collision`); Git job files that name it without
+  `gitFilesChanged: true` (409 `git_files_named`). Before, a scope's rename
+  moved only its jobs built in the app and listed its variables and secrets
+  as broken, and a key's moved nothing. The rest of such an edit and the
+  rename are one transaction: a refusal of either half changes nothing. An
+  editor sends the name it was opened on (`nameAsRead`, `labelAsRead`), so a
+  save from a form opened before someone else's rename is refused (409
+  `renamed_since_read`), not taken as a rename back. A bound scope with
+  waiting runs may now be renamed (they move with it); deleting one is still
+  refused (`scope_bound_busy`). A key's rename is also refused while a running
+  run can reach a host record made by hand that names the key (the local
+  runner loads such a key host by host). A key's preview counts what it
+  found in agencies the caller cannot see by what happens to it (`others`
+  moves, `othersGitJobs` needs the tick, `othersUnchanged`).
+
+---
+
 ## [2.7.0] - 2026-12-18
 
 A minor release (it began as 2.6.3): a job can target inventory groups; a

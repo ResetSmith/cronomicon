@@ -287,6 +287,7 @@ export function RecentRuns({
                       {showJob && (
                         <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · by ${r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}`}>
                           {r.jobName ?? "—"}
+                          {r.jobNameNow && <span style={{ color: c.textSec }}> (now {r.jobNameNow})</span>}
                         </td>
                       )}
                       <td style={runTd}>

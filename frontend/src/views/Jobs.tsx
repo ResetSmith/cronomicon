@@ -5,7 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
-import { MovePanel } from "../components/MoveMark";
+import { MovePanel, RenameButton } from "../components/MoveMark";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
@@ -20,6 +20,7 @@ import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Dis
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
+import { RenameDialog } from "../components/RenameDialog";
 import { RunAnalytics } from "../components/RunAnalytics";
 import { useRunReferencePreflight } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
@@ -340,6 +341,8 @@ export function Jobs() {
   const [runFor, setRunFor] = useState<Job | null>(null);
   const [killFor, setKillFor] = useState<Job | null>(null);
   const [deleting, setDeleting] = useState<Job | null>(null);
+  // 2.7.1 NM — the job being renamed.
+  const [renaming, setRenaming] = useState<Job | null>(null);
   // RH: which cronomicon-source job's revision history is open, by name.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [delBusy, setDelBusy] = useState(false);
@@ -809,6 +812,10 @@ export function Jobs() {
                       <Btn small>Clone</Btn>
                     </Link>
                   )}
+                  {/* 2.7.1 NM: a job built in the app is renamed and stays itself. */}
+                  {canComposeHere && j.source === "cronomicon" && j.id != null && (
+                    <RenameButton kind="job" uid={j.uid} onClick={() => setRenaming(j)} />
+                  )}
                   {/* RH: in-app definitions get history here; git rows get it from Git. */}
                   {canComposeHere && j.source === "cronomicon" && (
                     <Btn
@@ -1061,6 +1068,18 @@ export function Jobs() {
         />
       )}
 
+      {renaming && renaming.id != null && (
+        <RenameDialog
+          kind="job"
+          id={renaming.id}
+          name={renaming.name ?? ""}
+          onClose={() => setRenaming(null)}
+          onRenamed={() => {
+            setRenaming(null);
+            setBump((n) => n + 1);
+          }}
+        />
+      )}
       {historyFor && (
         <RevisionHistory kind="job" name={historyFor} onClose={() => setHistoryFor(null)} onRestored={() => setBump((n) => n + 1)} />
       )}

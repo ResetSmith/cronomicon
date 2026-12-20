@@ -160,6 +160,8 @@ var secretKeyWriteProbes = map[string]secretKeyWrite{
 	"PUT /api/v1/env-secret-tags/{secretId}":          {http.MethodPut, func(o map[string]string, k string) string { return "/api/v1/env-secret-tags/" + o["s:"+k] }, `{"tags":["probe"]}`},
 	"PUT /api/v1/ssh/credentials/{credentialId}": {http.MethodPut, func(o map[string]string, k string) string { return "/api/v1/ssh/credentials/pk-" + k },
 		`{"label":"PROBE_KEY","source":"stored","description":"rewritten"}`},
+	"POST /api/v1/ssh/credentials/{credentialId}/rename": {http.MethodPost, func(o map[string]string, k string) string { return "/api/v1/ssh/credentials/pk-" + k + "/rename" },
+		`{"name":"PROBE_KEY"}`},
 	"DELETE /api/v1/ssh/credentials/{credentialId}":      {http.MethodDelete, func(o map[string]string, k string) string { return "/api/v1/ssh/credentials/pk-" + k + "?force=true" }, ``},
 	"PUT /api/v1/ssh-credential-tags/{credentialId}":     {http.MethodPut, func(o map[string]string, k string) string { return "/api/v1/ssh-credential-tags/pk-" + k }, `{"tags":["probe"]}`},
 	"PUT /api/v1/ssh/credentials/{credentialId}/runners": {http.MethodPut, func(o map[string]string, k string) string { return "/api/v1/ssh/credentials/pk-" + k + "/runners" }, `{"runnerIds":[]}`},

@@ -3601,8 +3601,8 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	// the 270 composite index) over the bare, reusable workflow_id rowid. Falls back
 	// to workflow_id for older callers.
 	if workflowName != "" {
-		base += " AND workflow_name = ?"
-		args = append(args, workflowName)
+		base += " AND " + byNameOrIdentity("workflow_name", "workflow_uid", "workflows", "workflow")
+		args = append(args, workflowName, workflowName, workflowName)
 		if workflowSource != "" {
 			base += " AND workflow_source = ?"
 			args = append(args, workflowSource)
@@ -3755,6 +3755,7 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	runAgencies := s.workflowAgenciesByUID(r, wfUIDs)
+	wfNamesNow := s.workflowNamesByUID(r.Context(), wfUIDs)
 
 	items := []map[string]any{}
 	for _, b := range bases {
@@ -3780,6 +3781,10 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 			"reactionDepth":        b.reactionDepth.Int64,
 			"jobTraceIds":          s.childTraceIDs(r, b.traceID),
 		})
+		// 2.7.1 NM-Q2: the workflow's name now, when it was renamed since.
+		if now := wfNamesNow[b.workflowUID.String]; now != "" && now != b.wfName {
+			items[len(items)-1]["workflowNameNow"] = now
+		}
 	}
 	s.attachRunNoteSummaries(r.Context(), runNotesByWR, items) // 2.5.2 OP-18
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
@@ -4491,8 +4496,10 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		args = append(args, jobUIDFilter)
 	}
 	if jobFilter != "" {
-		base += " AND job_name = ?"
-		args = append(args, jobFilter)
+		// A name finds the runs made under it and every run of a job that is
+		// called it now or was before (2.7.1 NM-Q2: either name finds a run).
+		base += " AND " + byNameOrIdentity("job_name", "job_uid", "jobs", "job")
+		args = append(args, jobFilter, jobFilter, jobFilter)
 	}
 	if typeFilter != "" {
 		base += " AND run_type = ?"
@@ -4916,6 +4923,9 @@ type runMapCaches struct {
 	// jobIDsByUID is jobs.uid → jobs.rowid: a run that records its job's uid
 	// (every run since 1010) is linked to that job (2.5.0 C12, defect 97).
 	jobIDsByUID map[string]int64
+	// jobNamesByUID is jobs.uid → the job's name now: a run made under
+	// another name says what its job is called now (2.7.1 NM-Q2).
+	jobNamesByUID map[string]string
 	// detail is set for a single-run detail render. Only then does redactOutputs
 	// pay the per-run injected-value resolution (a possible Vault round-trip), so a
 	// large runs-list page is never slowed for the rare row that carries outputs
@@ -4971,7 +4981,7 @@ func runJobKey(source, name, owner string) string { return source + "\x00" + nam
 // every agency (present defect 97): FIN's run of `backup` could link to TAX's.
 func (s *Server) newRunMapCaches(ctx context.Context, raws []runRaw) *runMapCaches {
 	c := &runMapCaches{s: s, ctx: ctx, redactors: map[string]*runner.Redactor{},
-		jobIDs: map[string]int64{}, jobIDsByUID: map[string]int64{}}
+		jobIDs: map[string]int64{}, jobIDsByUID: map[string]int64{}, jobNamesByUID: map[string]string{}}
 	if len(raws) == 0 {
 		return c
 	}
@@ -5005,6 +5015,7 @@ func (s *Server) newRunMapCaches(ctx context.Context, raws []runRaw) *runMapCach
 			c.jobIDs[runJobKey(source, name, owner)] = id
 			if uid.Valid {
 				c.jobIDsByUID[uid.String] = id
+				c.jobNamesByUID[uid.String] = name
 			}
 		}
 	}
@@ -5191,6 +5202,14 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	if rr.targetGroups.Valid && rr.targetGroups.String != "" {
 		if groups := storedTargetGroups(rr.targetGroups.String); len(groups) > 0 {
 			out["targetGroups"] = groups
+		}
+	}
+	// 2.7.1 NM-Q2: the run keeps the name its job had when it was made; when
+	// the job has been renamed since, its name now beside it. Absent on every
+	// other run (the goldens again).
+	if rr.jobUID.Valid {
+		if now := caches.jobNamesByUID[rr.jobUID.String]; now != "" && now != rr.jobName {
+			out["jobNameNow"] = now
 		}
 	}
 	return out

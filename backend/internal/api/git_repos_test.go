@@ -62,8 +62,8 @@ func TestAnAgencysAdministratorConnectsTheirAgencysRepository(t *testing.T) {
 
 	type repo struct {
 		ID, AgencyID, AgencyName, RepoUrl, Pat, WriteBranch, Kind string
-		PatSet                                                       bool
-		Supplies                                                     map[string]int
+		PatSet                                                    bool
+		Supplies                                                  map[string]int
 	}
 	put := func(who, agency, body string) (int, repo, string) {
 		t.Helper()
