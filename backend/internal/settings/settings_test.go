@@ -288,7 +288,7 @@ func TestScopeCRUD(t *testing.T) {
 	}
 }
 
-func TestScopeRenameKeepsGrantsAndFlagsBrokenRefs(t *testing.T) {
+func TestUpdateScopeLeavesARenameToTheRename(t *testing.T) {
 	pool := openTestPool(t)
 	ctx := context.Background()
 
@@ -334,45 +334,29 @@ func TestScopeRenameKeepsGrantsAndFlagsBrokenRefs(t *testing.T) {
 		t.Fatalf("insert env_var: %v", err)
 	}
 
-	// Rename.
-	updated, broken, err := UpdateScope(ctx, pool, sc.ID, LocalScopeInput{
+	// 2.7.1 SR: UpdateScope does not rename (rename.ApplyScope does, and moves
+	// the variable with it: rename's tests). It refuses, and changes nothing.
+	if _, _, err := UpdateScope(ctx, pool, sc.ID, LocalScopeInput{
 		Scope: "new-name",
 		Hosts: []string{"host.example.com"},
-	}, "alice@example.com")
-	if err != nil {
-		t.Fatalf("UpdateScope rename: %v", err)
+	}, "alice@example.com"); !errors.Is(err, ErrScopeRenameElsewhere) {
+		t.Fatalf("UpdateScope with a new name = %v, want ErrScopeRenameElsewhere", err)
 	}
-	if updated.Scope != "new-name" {
-		t.Fatalf("expected scope name to be new-name, got %s", updated.Scope)
+	var name, evScope string
+	if err := pool.QueryRowContext(ctx, `SELECT name FROM scopes WHERE id = ?`, sc.ID).Scan(&name); err != nil || name != "old-name" {
+		t.Errorf("the refused rename changed the scope: %q (%v)", name, err)
+	}
+	if err := pool.QueryRowContext(ctx, `SELECT scope FROM env_vars WHERE id = 'ev1'`).Scan(&evScope); err != nil || evScope != "old-name" {
+		t.Errorf("the refused rename changed the variable: %q (%v)", evScope, err)
 	}
 
-	// The grant still reaches the renamed scope, with nothing having been cascaded:
-	// membership is by id, and the rename did not touch an id.
+	// The grant reaches the scope by id, so a rename cannot orphan it.
 	var reach int
 	if err := pool.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM access_grants g
 		JOIN scope_agencies sa ON sa.agency_id = g.agency_id
-		JOIN scopes s          ON s.id = sa.scope_id
-		WHERE g.id = 'g1' AND s.name = 'new-name'`).Scan(&reach); err != nil {
-		t.Fatalf("query grant reach after rename: %v", err)
-	}
-	if reach != 1 {
-		t.Errorf("the grant stopped reaching its scope after a rename (%d rows); membership "+
-			"is keyed on ids precisely so a rename cannot break it", reach)
-	}
-
-	// env_var still references old-name → should appear in brokenReferences.
-	if len(broken) == 0 {
-		t.Error("expected at least one broken reference (env var still references old scope name)")
-	}
-	foundEnvVarRef := false
-	for _, b := range broken {
-		if b.Entity == "envVars" && b.Name == "MY_KEY" {
-			foundEnvVarRef = true
-		}
-	}
-	if !foundEnvVarRef {
-		t.Errorf("expected MY_KEY in broken references, got: %+v", broken)
+		WHERE g.id = 'g1' AND sa.scope_id = ?`, sc.ID).Scan(&reach); err != nil || reach != 1 {
+		t.Errorf("the grant reaches its scope by id: %d (%v)", reach, err)
 	}
 }
 

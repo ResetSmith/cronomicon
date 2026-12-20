@@ -31,7 +31,7 @@ type MoveRef = components["schemas"]["DefinitionMoveRef"];
 /** The definition's move, read again when refreshKey changes (a save in the
  *  editor, a list row whose source changed under an open panel). An answer
  *  for another definition, or one overtaken by a later read, is dropped. */
-export function useMove(kind: DefinitionKind, uid: string | null | undefined, refreshKey?: unknown) {
+export function useMove(kind: DefinitionKind, uid: string | null | undefined, refreshKey?: unknown, followOthers = false) {
   const [data, setData] = useState<MoveView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -59,8 +59,27 @@ export function useMove(kind: DefinitionKind, uid: string | null | undefined, re
       current = false;
     };
   }, [kind, uid, refreshKey, tick]);
+  // followOthers: the panel's MovePanel changed the mark, and this reader is
+  // another (Rename… on the same panel): read it again. The MovePanel itself
+  // takes the PUT's answer and is not asked to read twice.
+  useEffect(() => {
+    if (!followOthers) return;
+    const onChanged = (e: Event) => {
+      const d = (e as CustomEvent<{ kind: string; uid: string }>).detail;
+      if (d && d.kind === kind && d.uid === uid) setTick((n) => n + 1);
+    };
+    window.addEventListener(MOVE_CHANGED, onChanged);
+    return () => window.removeEventListener(MOVE_CHANGED, onChanged);
+  }, [kind, uid, followOthers]);
   const reload = useCallback(() => setTick((n) => n + 1), []);
   return { data, setData, error, loading, reload };
+}
+
+const MOVE_CHANGED = "cronomicon:move-changed";
+
+/** Tells every useMove of the definition that its mark changed. */
+function announceMoveChanged(kind: string, uid: string) {
+  window.dispatchEvent(new CustomEvent(MOVE_CHANGED, { detail: { kind, uid } }));
 }
 
 /** A request's error in words, or that there was no answer at all. */
@@ -69,10 +88,12 @@ function why(e: unknown): string {
 }
 
 async function putMark(kind: string, uid: string, direction: "handover" | "return") {
-  return api.PUT("/moves/{kind}/{uid}", {
+  const res = await api.PUT("/moves/{kind}/{uid}", {
     params: { path: { kind: kind as DefinitionKind, uid } },
     body: { direction },
   });
+  if (!res.error) announceMoveChanged(kind, uid);
+  return res;
 }
 
 const noteStyle = () => ({ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.6, maxWidth: 720 }) as const;
@@ -160,6 +181,7 @@ export function MovePanel({
     // Read again: what it uses may have been marked with it since the read
     // the panel holds (the review of HO5).
     reload();
+    announceMoveChanged(kind, uid);
   };
   const mark = data.mark;
   const builtInApp = data.source === "cronomicon";
@@ -494,5 +516,23 @@ export function MoveEditorNote({
         </AlertBanner>
       )}
     </div>
+  );
+}
+
+/** Rename… on a definition's panel (2.7.1 NM). A definition marked to move
+ *  to its repository is not renamed (the server refuses, `move_marked`): the
+ *  button is there, disabled, and says why (FX-7). */
+export function RenameButton({ kind, uid, onClick }: { kind: "job" | "workflow"; uid: string | null | undefined; onClick: () => void }) {
+  const { data } = useMove(kind, uid, undefined, true);
+  const marked = data?.mark?.direction === "handover";
+  return (
+    <Btn
+      small
+      onClick={onClick}
+      disabled={marked}
+      title={marked ? `This ${kind} is marked to be handed over to its repository: withdraw the mark to rename it` : undefined}
+    >
+      Rename…
+    </Btn>
   );
 }

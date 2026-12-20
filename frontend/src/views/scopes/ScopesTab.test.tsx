@@ -13,6 +13,9 @@ import { MemoryRouter } from "react-router-dom";
 const deletes: { path: string; params: unknown }[] = [];
 const puts: { path: string; params: unknown; body: unknown }[] = [];
 const posts: { path: string; body: unknown }[] = [];
+// 2.7.1: the scope editor's save, and what the server answers it.
+const patches: { path: string; body: unknown }[] = [];
+let patchAnswer: { data?: unknown; error?: { code: string; message: string } } = { data: {} };
 // SB — the notice list the Scopes tab reads for callers who may configure the app.
 let bindingNotices: unknown[] = [];
 // GC (v2.2.2) — what GET /capabilities answers. The Add Scope dialog reads it to
@@ -61,6 +64,10 @@ vi.mock("../../api/client", async (importOriginal) => {
           };
         }
         return { data: {} };
+      }),
+      PATCH: vi.fn(async (path: string, opts: { body?: unknown }) => {
+        patches.push({ path, body: opts.body });
+        return patchAnswer;
       }),
       // The scope-tags write answers with the scope carrying its normalized tags.
       PUT: vi.fn(async (path: string, opts: { params?: unknown; body?: { tags?: string[] } }) => {
@@ -123,6 +130,8 @@ beforeEach(() => {
   deletes.length = 0;
   puts.length = 0;
   posts.length = 0;
+  patches.length = 0;
+  patchAnswer = { data: {} };
   bindingNotices = [];
   caps = {};
   agencies = [];
@@ -732,5 +741,37 @@ describe("ScopesTab — the expanded panel's layout", () => {
     expand(q, "edge-lab");
     fireEvent.click(await waitFor(() => q.getByRole("button", { name: "Bind runners…" })));
     expect(await screen.findByText("Runners for edge-lab")).toBeTruthy();
+  });
+});
+
+// 2.7.1 SR: the editor shows the name read-only and tells the server which
+// name it was opened on, so a save after someone else renamed the scope is
+// refused (409 renamed_since_read) and not a rename back.
+describe("ScopesTab — the editor says which name it opened on", () => {
+  const openEditor = async () => {
+    const { container } = renderTab([LOCAL], true);
+    const q = within(container);
+    expand(q, "edge-lab");
+    fireEvent.click(await q.findByRole("button", { name: "Edit" }));
+    return (await screen.findByDisplayValue("edge-lab")) as HTMLInputElement;
+  };
+
+  it("shows the name read-only and sends nameAsRead with the edit", async () => {
+    const name = await openEditor();
+    expect(name.readOnly || name.disabled).toBe(true);
+    expect(screen.getByText(/To change the name, use Rename…/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0].path).toBe("/scopes/{scopeId}");
+    expect(patches[0].body).toMatchObject({ scope: "edge-lab", nameAsRead: "edge-lab" });
+  });
+
+  it("shows the refusal of a save made after someone else's rename", async () => {
+    await openEditor();
+    patchAnswer = { error: { code: "renamed_since_read", message: 'the scope has been renamed to "edge" since it was opened; open it again' } };
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(await screen.findByText(/has been renamed to "edge" since it was opened; open it again/)).toBeTruthy();
+    // The form stays open on what was typed.
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeTruthy();
   });
 });

@@ -666,7 +666,11 @@ export function WorkflowEditor() {
           placeholder="release-pipeline"
           disabled={isEdit}
         />
-        {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit.</div>}
+        {isEdit && (
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
+            To change the name, use Rename… on the workflow's panel on the Workflows page: the workflow keeps its runs and history.
+          </div>
+        )}
       </Field>
       <Field label="Description (optional)">
         <input

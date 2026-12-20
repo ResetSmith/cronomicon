@@ -613,8 +613,8 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	heldByApp := func(kind, file, name string) {
 		res.Errors = append(res.Errors, ValidationError{File: file, Message: fmt.Sprintf(
 			"the %s name %q is held by a %s built in the app, so this file was not synced. Change the name in this file, "+
-				"or delete the app's %s and purge it from the recycle bin (a deleted one holds its name until it is purged, and a %s built in the app cannot be renamed)",
-			kind, name, kind, kind, kind)})
+				"%sor delete the app's %s and purge it from the recycle bin (a deleted one holds its name until it is purged)",
+			kind, name, kind, renameAdvice(kind), kind)})
 	}
 	// The definitions of this agency marked to be handed over to this
 	// repository (2.6.1 HO-2, handover.go). A file whose name one of them holds
@@ -4688,4 +4688,13 @@ func (j JobYAML) StoredName() string {
 		return j.Metadata.Name
 	}
 	return strings.TrimSuffix(filepath.Base(j.Spec.TargetHost), ".yaml")
+}
+
+// renameAdvice is the held-name problem's offer of a rename (2.7.1 NM): a job
+// or a workflow built in the app can be renamed, a schedule cannot.
+func renameAdvice(kind string) string {
+	if kind == "job" || kind == "workflow" {
+		return "rename the app's " + kind + " (Rename… on its panel), "
+	}
+	return ""
 }

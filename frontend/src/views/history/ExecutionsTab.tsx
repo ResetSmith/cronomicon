@@ -52,6 +52,8 @@ interface Run {
   // backfill could not attribute. R2F-3 keys the name badge on it.
   jobUid?: string | null;
   jobName?: string;
+  /** 2.7.1 NM-Q2: the job's name now, when it was renamed after this run. */
+  jobNameNow?: string;
   /** 2.5.8 SC-19: a scope's setup run, which has no job behind it. */
   setupAction?: string;
   /** 2.5.9 FO-6: started during a freeze: who, why, and which freezes. */
@@ -569,7 +571,10 @@ export function ExecutionsTab() {
   const q = search.toLowerCase();
   const filtered = items.filter(
     (r) =>
-      (!q || (r.jobName ?? "").toLowerCase().includes(q) || r.traceId.toLowerCase().includes(q)) &&
+      (!q ||
+        (r.jobName ?? "").toLowerCase().includes(q) ||
+        (r.jobNameNow ?? "").toLowerCase().includes(q) ||
+        r.traceId.toLowerCase().includes(q)) &&
       matchesStatus(status, r.status),
   );
 
@@ -596,6 +601,9 @@ export function ExecutionsTab() {
       cell: (r) => (
         <>
           {r.setupAction ? `Setup: ${setupActionWords(r.setupAction)}` : jobLabel(r) || <EmptyCell />}
+          {r.jobNameNow && (
+            <RunChip title={`Ran as ${r.jobName ?? "—"}; the job is called ${r.jobNameNow} now`} label={`now ${r.jobNameNow}`} />
+          )}
           {r.workflowTraceId && <RunChip title={`Part of workflow run ${r.workflowTraceId}`} label="workflow" />}
           {/* 2.5.9 FO-6: started through a freeze, by a person, with a reason. */}
           {r.freezeOverride && (
@@ -969,6 +977,11 @@ export function RunDetail({ traceId }: { traceId: string }) {
               <Link to={definitionHref("job", d.jobUid, d.ownerAgency)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
                 Open job
               </Link>
+              {d.jobNameNow && (
+                <span style={{ color: c.textSec, marginLeft: 8 }}>
+                  called {d.jobNameNow} now; this run was made as {d.jobName}
+                </span>
+              )}
             </Field>
           )}
           {/* RX-17 — "why did this run?", answered by pointing rather than by

@@ -5,7 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
-import { MovePanel } from "../components/MoveMark";
+import { MovePanel, RenameButton } from "../components/MoveMark";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -32,6 +32,7 @@ import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
+import { RenameDialog } from "../components/RenameDialog";
 import { fmtInAppZone } from "../utils/datetime";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { TodayForbiddenNote } from "./scheduling/TodayForbiddenNote";
@@ -215,6 +216,8 @@ export function Workflows() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, fireToast] = useToast();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
+  // 2.7.1 NM — the workflow being renamed.
+  const [renaming, setRenaming] = useState<Workflow | null>(null);
   // RH: which cronomicon-source workflow's revision history is open, by name.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [delBusy, setDelBusy] = useState(false);
@@ -721,6 +724,10 @@ export function Workflows() {
                   {/* Delete was previously editor-only; it is now also a row action
                       here, behind the same confirm and the same cronomicon-only gate
                       as Edit. Destructive last, dangerQuiet — Runners' order. */}
+                  {/* 2.7.1 NM: a workflow built in the app is renamed and stays itself. */}
+                  {canComposeHere && w.source === "cronomicon" && w.id != null && (
+                    <RenameButton kind="workflow" uid={w.uid} onClick={() => setRenaming(w)} />
+                  )}
                   {/* RH: in-app definitions get history here; git rows get it from Git. */}
                   {canComposeHere && w.source === "cronomicon" && (
                     <Btn
@@ -945,6 +952,18 @@ export function Workflows() {
         </Modal>
       )}
 
+      {renaming && renaming.id != null && (
+        <RenameDialog
+          kind="workflow"
+          id={renaming.id}
+          name={renaming.name ?? ""}
+          onClose={() => setRenaming(null)}
+          onRenamed={() => {
+            setRenaming(null);
+            setRefresh((n) => n + 1);
+          }}
+        />
+      )}
       {historyFor && (
         <RevisionHistory
           kind="workflow"

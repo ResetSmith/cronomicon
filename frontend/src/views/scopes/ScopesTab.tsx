@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { ItemRenameDialog } from "../../components/ItemRenameDialog";
 import { sectionChoice, setSectionChoice, useSectionChoices } from "../../components/sectionChoices";
 import { api } from "../../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../../components/RepoPicker";
@@ -158,6 +159,7 @@ export function ScopesTab({
   const [editing, setEditing] = useState<ScopeRow | null>(null);
   const [deleting, setDeleting] = useState<ScopeRow | null>(null);
   const [cloning, setCloning] = useState<ScopeRow | null>(null);
+  const [renaming, setRenaming] = useState<ScopeRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
@@ -547,6 +549,12 @@ export function ScopesTab({
                                 Edit in GitLab ↗
                                 </a>
                                 ) : null}
+                                {/* 2.7.1 SR: a scope built in the app is renamed and moves what names it. */}
+                                {isLocal && s.id != null && (s.canEdit ?? canEdit) && (
+                                  <Btn small onClick={() => setRenaming(s)}>
+                                    Rename…
+                                  </Btn>
+                                )}
                                 {canEdit && s.id != null && s.canEdit !== false && <Btn small onClick={() => setCloning(s)}>Clone to an agency…</Btn>}
                                 {canEdit && s.id != null && isLocal && s.canDelete !== false && (
                                   <Btn small dangerQuiet onClick={() => setDeleting(s)}>
@@ -885,12 +893,20 @@ export function ScopesTab({
         </div>
       )}
 
-      <div style={{ marginTop: 12, fontSize: c.fontXs, color: c.textSec, display: "flex", gap: 6, alignItems: "center" }}>
-        <span style={{ color: c.warning }}>⚠</span>
-        Scope names are stable identifiers referenced by jobs, workflows, env vars, secrets and schedules. Renaming does
-        not cascade — references must be updated manually.
-      </div>
 
+      {renaming && renaming.id != null && (
+        <ItemRenameDialog
+          kind="scope"
+          id={renaming.id}
+          name={renaming.scope ?? ""}
+          onClose={() => setRenaming(null)}
+          onRenamed={(to) => {
+            setRenaming(null);
+            setNotice({ kind: "info", text: `Scope renamed to ${to}.` });
+            refetch();
+          }}
+        />
+      )}
       {binding && binding.id != null && (
         <ScopeRunnersDialog
           scope={binding}
@@ -913,9 +929,11 @@ export function ScopesTab({
           onSaved={(text, broken) => {
             setAdding(false);
             setEditing(null);
+            // The editor no longer renames (2.7.1 SR), so nothing is left
+            // naming an old name; a server that still lists some is shown.
             const brokenText =
               broken && broken.length > 0
-                ? ` Broken references: ${broken.map((b) => `${b.entity ?? "?"}: ${b.name ?? "?"}`).join(", ")} — update them manually.`
+                ? ` Still naming its old name: ${broken.map((b) => `${b.entity ?? "?"}: ${b.name ?? "?"}`).join(", ")}.`
                 : "";
             setNotice({ kind: broken && broken.length > 0 ? "error" : "info", text: text + brokenText });
             refetch();
@@ -1309,7 +1327,6 @@ function ScopeFormModal({
     }
   }, [isEdit, initial]);
 
-  const renameDiffers = isEdit && name.trim() !== initial.scope;
 
   const save = async () => {
     const scopeName = name.trim();
@@ -1354,9 +1371,12 @@ function ScopeFormModal({
     setLineErrs([]);
     const body = { scope: scopeName, description, hosts, rawInventory: rawInv };
     if (isEdit && initial.id != null) {
+      // The name is read-only here: say which one this form was opened on, so
+      // a save after someone else renamed it is refused, not a rename back.
+      const edit = { ...body, nameAsRead: scopeName };
       const { data, error: e } = await api.PATCH("/scopes/{scopeId}", {
         params: { path: { scopeId: initial.id }, header: csrfHeader },
-        body,
+        body: edit,
       });
       setBusy(false);
       if (e) {
@@ -1412,24 +1432,18 @@ function ScopeFormModal({
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div>
           <label style={labelStyle()}>Name *</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Edge-Lab" style={inputStyle()} />
-          {renameDiffers && (
-            <div
-              style={{
-                marginTop: 6,
-                padding: "8px 12px",
-                border: `1px solid ${c.warning}40`,
-                borderRadius: c.radiusSurface,
-                color: c.warning,
-                fontSize: c.fontXs,
-                lineHeight: 1.5,
-              }}
-            >
-              <strong>⚠ Heads up:</strong> Renaming this scope does <strong>not</strong> automatically update references
-              to the current name (<code style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{initial.scope}</code>). Jobs,
-              workflows, env vars, secrets, schedules and role access rules that target this scope by name may fail to
-              resolve until updated manually.
-            </div>
+          {/* 2.7.1 SR-Q6: a scope is renamed with Rename… on its panel, which
+              moves what names it; the editor keeps its name. */}
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Edge-Lab"
+            readOnly={isEdit}
+            title={isEdit ? "Use Rename… on the scope's panel to change its name" : undefined}
+            style={{ ...inputStyle(), ...(isEdit ? { background: c.bg, color: c.textSec } : {}) }}
+          />
+          {isEdit && (
+            <div style={{ marginTop: 4, fontSize: c.fontXs, color: c.textSec }}>To change the name, use Rename… on the scope&rsquo;s panel.</div>
           )}
         </div>
         <div>

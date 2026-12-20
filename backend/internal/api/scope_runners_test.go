@@ -461,8 +461,9 @@ func TestStuckRunHintNamesTheScopeBinding(t *testing.T) {
 }
 
 // TestBoundScopeBusyIsAConflict — the API face of settings.ErrBoundScopeBusy:
-// renaming or deleting a bound scope with runs waiting under its name is a 409
-// that says why, not a 500 and not a silent success.
+// deleting a bound scope with runs waiting under its name is a 409 that says
+// why, not a 500 and not a silent success. Since 2.7.1 (SR) a RENAME carries
+// the waiting runs to the new name instead.
 func TestBoundScopeBusyIsAConflict(t *testing.T) {
 	h, pool := secretRBACServer(t, nil)
 	exec := mustExec(t, pool)
@@ -472,17 +473,20 @@ func TestBoundScopeBusyIsAConflict(t *testing.T) {
 	exec(`INSERT INTO runs (id, job_name, run_type, scope, status, triggered_by, trigger_kind, executor, created_at)
 	      VALUES ('run-1','j','bash','dmz','queued','seed','manual','runner','2026-10-05T00:00:00Z')`)
 
-	rec := reqAs(t, h, http.MethodPatch, "/api/v1/scopes/s-dmz", "sec-admins", `{"scope":"dmz-web","hosts":[]}`)
-	if rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "scope_bound_busy" {
-		t.Errorf("rename = %d %q, want 409 scope_bound_busy (%s)", rec.Code, errCode(rec.Body.Bytes()), rec.Body)
-	}
-	rec = reqAs(t, h, http.MethodDelete, "/api/v1/scopes/s-dmz", "sec-admins", "")
+	rec := reqAs(t, h, http.MethodDelete, "/api/v1/scopes/s-dmz", "sec-admins", "")
 	if rec.Code != http.StatusConflict || errCode(rec.Body.Bytes()) != "scope_bound_busy" {
 		t.Errorf("delete = %d %q, want 409 scope_bound_busy (%s)", rec.Code, errCode(rec.Body.Bytes()), rec.Body)
 	}
 	var name string
 	if err := pool.QueryRow(`SELECT name FROM scopes WHERE id='s-dmz'`).Scan(&name); err != nil || name != "dmz" {
-		t.Errorf("after the refusals the scope is %q (err %v), want dmz", name, err)
+		t.Errorf("after the refusal the scope is %q (err %v), want dmz", name, err)
+	}
+	rec = reqAs(t, h, http.MethodPatch, "/api/v1/scopes/s-dmz", "sec-admins", `{"scope":"dmz-web","hosts":[]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename = %d (%s), want 200: the waiting run moves with the scope", rec.Code, rec.Body)
+	}
+	if err := pool.QueryRow(`SELECT scope FROM runs WHERE id='run-1'`).Scan(&name); err != nil || name != "dmz-web" {
+		t.Errorf("the waiting run is on %q (err %v), want dmz-web", name, err)
 	}
 }
 

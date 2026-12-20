@@ -332,12 +332,12 @@ type moveDefRef struct {
 }
 
 type moveView struct {
-	Kind     string        `json:"kind"`
-	UID      string        `json:"uid"`
-	Name     string        `json:"name"`
-	Source   string        `json:"source"`
-	AgencyID string        `json:"agencyId"`
-	Mark     *moveMark     `json:"mark"`
+	Kind     string    `json:"kind"`
+	UID      string    `json:"uid"`
+	Name     string    `json:"name"`
+	Source   string    `json:"source"`
+	AgencyID string    `json:"agencyId"`
+	Mark     *moveMark `json:"mark"`
 	// CanMark: the caller may set and withdraw this definition's mark (the
 	// mark's own gate, asked without writing a denial to the audit stream).
 	CanMark bool `json:"canMark"`

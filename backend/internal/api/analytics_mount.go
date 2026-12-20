@@ -120,8 +120,8 @@ func (s *Server) runAnalytics(w http.ResponseWriter, r *http.Request) {
 		where += " AND job_uid = ?"
 		args = append(args, jobUID)
 	case job != "":
-		where += " AND job_name = ?"
-		args = append(args, job)
+		where += " AND " + byNameOrIdentity("job_name", "job_uid", "jobs", "job")
+		args = append(args, job, job, job)
 		if source != "" {
 			where += " AND COALESCE(job_source,'git') = ?"
 			args = append(args, source)

@@ -9,7 +9,7 @@ This page collects what to know before you move an installation to a newer relea
 - **Run `preflight` with the new image first.** It reads the existing database without changing it and lists, for this installation, what the upgrade will stop, move or change. Lines marked `!!` need action before you upgrade. You can run it while the old server is still up:
 
   ```bash
-  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.6.2 \
+  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.7.1 \
     preflight -db /var/lib/cronomicon/cronomicon.db
   ```
 
@@ -35,6 +35,16 @@ To roll back, restore the volume from the archive and start the previous version
 After an upgrade, a global administrator should read the **Notices** page, which lists by agency anything that needs a person.
 
 ## Notes by release
+
+### To 2.7.1 from 2.7.0
+
+A change of image with one migration, `2010_definition_renames` (schema v2010), which applies itself at the first start and changes no definition; no `preflight` section, and the runner protocol stays 15. See the administrator manual's [From 2.7.0 to 2.7.1](documentation/administrator-manual.html#upgrade-2-7-1).
+
+2.7.1 adds **renaming a job or workflow built in the app** (Rename… on its panel), and makes **renaming a scope or an SSH key** move what names it. Three things to know:
+
+- **Going back to 2.7.0 loses the rename records.** The down migration keeps every definition's current name but drops the names it had before and its *renamed* revisions. After it, a run made under an old name is found by that name only.
+- **A scope's or a key's rename does more, and can be refused.** Through the API, `PATCH /api/v1/scopes/{scopeId}` with a new `scope` and `PUT /api/v1/ssh/credentials/{credentialId}` with a new `label` now move what the agency holds under the old name (variables, secrets, key bindings, waiting runs) and are refused while a run on the scope, or using the key, is running (409 `scope_busy`, `key_busy`), and when job files of a repository name it unless the body says `gitFilesChanged: true` (409 `git_files_named`). A key binding with no variable name of its own is given the old label as one, so its script keeps reading `CRONOMICON_KEY_<old label>`. A script that renamed scopes or keys through the API should send `gitFilesChanged` where it expects Git files to name them. Such an edit is one transaction with the rename, so a refusal leaves the rest of the edit unsaved too; a script that sends `nameAsRead` or `labelAsRead` is refused (409 `renamed_since_read`) when the item was renamed after it read it.
+- **A trigger by an old name stops working at the rename.** After a rename, a service account that calls the old name is answered 404, as for a name nobody holds. Before you rename a job or workflow that pipelines call, point them at the new trigger by identity (`POST /api/v1/trigger/jobs/by-uid/{uid}`, `/trigger/workflows/by-uid/{uid}`), which no rename changes.
 
 ### To 2.7.0 from 2.6.2
 

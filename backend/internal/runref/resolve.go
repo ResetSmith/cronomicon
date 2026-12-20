@@ -681,8 +681,21 @@ func scopeOrMissing(ctx context.Context, database *sql.DB, table string, b Bindi
 // this run is not in": the two are different facts that must collapse to one operator
 // message (M2), and the caller does exactly that.
 func lookupKeyID(ctx context.Context, database *sql.DB, label string, runAgencies []string) (id string, found bool, err error) {
-	g := agencyid.CurrentGlobalName(ctx, database) // the built-in agency's name now (2.5.2 GR)
-	rows, qerr := database.QueryContext(ctx, `
+	return LookupKeyIDIn(ctx, database, label, runAgencies)
+}
+
+// KeyQuerier is what LookupKeyIDIn reads through: a *sql.DB or a *sql.Tx.
+type KeyQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// LookupKeyIDIn is lookupKeyID read through q, so a caller holding a write
+// transaction asks the resolver's own question of what that transaction sees
+// (2.7.1 SR: a key's rename moves exactly the references that resolve to it).
+func LookupKeyIDIn(ctx context.Context, q KeyQuerier, label string, runAgencies []string) (id string, found bool, err error) {
+	g := agencyid.CurrentGlobalName(ctx, q) // the built-in agency's name now (2.5.2 GR)
+	rows, qerr := q.QueryContext(ctx, `
 		SELECT c.id, `+ownerNameSQL("c")+`
 		FROM ssh_credentials c
 		LEFT JOIN agencies ag ON ag.id = c.owner_agency

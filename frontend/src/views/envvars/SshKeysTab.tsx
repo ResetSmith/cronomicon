@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { ItemRenameDialog } from "../../components/ItemRenameDialog";
 import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet, rows, useColumnWidths, useInlineTags, useTableSort } from "../../hooks";
@@ -126,6 +127,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Credential | null>(null);
   const [deleting, setDeleting] = useState<Credential | null>(null);
+  const [renaming, setRenaming] = useState<Credential | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
@@ -371,6 +373,17 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                   >
                                     Edit
                                   </Btn>
+                                  {/* 2.7.1 SR: a relabel moves what finds the key by its label. */}
+                                  {v.id && (
+                                    <Btn
+                                      small
+                                      onClick={() => setRenaming(v)}
+                                      disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key")}
+                                      title={rowFlagWhy(v.canEdit, v.ownerAgency, "SSH key") || undefined}
+                                    >
+                                      Rename…
+                                    </Btn>
+                                  )}
                                   {v.id && (
                                     <MoveAgency
                                       inline
@@ -493,6 +506,19 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
         </div>
       )}
 
+      {renaming && renaming.id && (
+        <ItemRenameDialog
+          kind="key"
+          id={renaming.id}
+          name={renaming.label}
+          onClose={() => setRenaming(null)}
+          onRenamed={(to) => {
+            setRenaming(null);
+            setNotice({ kind: "info", text: `SSH key renamed to ${to}.` });
+            refetch();
+          }}
+        />
+      )}
       {(adding || editing) && (
         <SshKeyFormModal
           initial={editing}
@@ -534,7 +560,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function SshKeyFormModal({
+export function SshKeyFormModal({
   initial,
   onClose,
   onSaved,
@@ -578,7 +604,9 @@ function SshKeyFormModal({
       source: "stored",
       ...(material.trim() ? { material } : {}),
       ...agencyPick.body,
-      ...(isEdit ? {} : { runnerIds }),
+      // On an edit the label is read-only: say which one this form was opened
+      // on, so a save after someone else renamed the key is refused.
+      ...(isEdit ? { labelAsRead: label.trim() } : { runnerIds }),
     };
     const res =
       isEdit && initial
@@ -666,7 +694,19 @@ function SshKeyFormModal({
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div>
           <label style={labelStyle()}>Label *</label>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="prod-deploy-ed25519" style={inputStyle()} />
+          {/* 2.7.1 SR-Q6: a key is renamed with Rename… on its panel, which
+              moves what finds it by its label; the editor keeps the label. */}
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="prod_deploy_ed25519"
+            readOnly={isEdit}
+            title={isEdit ? "Use Rename… on the key's panel to change its label" : undefined}
+            style={{ ...inputStyle(), ...(isEdit ? { background: c.bg, color: c.textSec } : {}) }}
+          />
+          {isEdit && (
+            <div style={{ marginTop: 4, fontSize: c.fontXs, color: c.textSec }}>To change the label, use Rename… on the key&rsquo;s panel.</div>
+          )}
         </div>
         <div>
           <label style={labelStyle()}>Description</label>
