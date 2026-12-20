@@ -749,9 +749,47 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			httpx.Fail500(w, s.log, "update_failed", err)
 		}
 		var c *sshkeys.Credential
-		if !relabel {
+		if !relabel && curLabel == "" {
 			if c, err = keys.Update(r.Context(), keyID, *inp, id.Email); err != nil {
 				failKeyUpdate(err)
+				return
+			}
+		} else if !relabel {
+			// The edit writes the label it read: hold it to the label the row
+			// has as it writes, so a rename that lands meanwhile is not undone
+			// (the guard takes the write lock before anything else is written).
+			tx, terr := s.db.BeginTx(r.Context(), nil)
+			if terr != nil {
+				httpx.Fail500(w, s.log, "db_error", terr)
+				return
+			}
+			defer func() { _ = tx.Rollback() }()
+			res, gerr := tx.ExecContext(r.Context(), `UPDATE ssh_credentials SET label = label WHERE id = ? AND label = ?`, keyID, curLabel)
+			if gerr != nil {
+				httpx.Fail500(w, s.log, "db_error", gerr)
+				return
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				httpx.Fail(w, http.StatusConflict, "renamed_since_read", "the key has been renamed or removed since it was read; open it again")
+				return
+			}
+			inp.Label = curLabel
+			found, uerr := keys.UpdateIn(r.Context(), tx, keyID, *inp, id.Email)
+			if uerr != nil {
+				failKeyUpdate(uerr)
+				return
+			}
+			if !found {
+				httpx.Fail(w, http.StatusNotFound, "not_found", "ssh credential not found")
+				return
+			}
+			if cerr := tx.Commit(); cerr != nil {
+				httpx.Fail500(w, s.log, "db_error", cerr)
+				return
+			}
+			secrets.RedactionSourceChanged()
+			if c, err = keys.Get(r.Context(), keyID); err != nil {
+				httpx.Fail500(w, s.log, "update_failed", err)
 				return
 			}
 		} else {
