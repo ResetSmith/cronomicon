@@ -260,7 +260,7 @@ func TestThePreviewNamesWhatItCannotRewriteAndWhatItCaptures(t *testing.T) {
 	if strings.Join(captured, ",") != "u-wait,u-gitnew" {
 		t.Errorf("captured steps: %+v", rep.NameOnlySteps)
 	}
-	if names, _ := rename.FormerNames(context.Background(), p, "job", "u-a"); strings.Join(names, ",") != "alpha" {
+	if names := one(t, p, `SELECT group_concat(name) FROM definition_former_names WHERE kind = 'job' AND uid = 'u-a'`); names != "alpha" {
 		t.Errorf("former names: %v", names)
 	}
 }

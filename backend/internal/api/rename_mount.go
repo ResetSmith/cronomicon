@@ -247,21 +247,6 @@ func (s *Server) failRename(w http.ResponseWriter, id auth.Identity, err error) 
 	}
 }
 
-// formerNamesOf is a definition's former names, most recent first; none when
-// they cannot be read.
-func formerNamesOf(ctx context.Context, q interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, kind, uid string) []string {
-	if uid == "" {
-		return nil
-	}
-	names, err := rename.FormerNames(ctx, q, kind, uid)
-	if err != nil {
-		return nil
-	}
-	return names
-}
-
 // byNameOrIdentity is a run filter by name that a rename does not split: the
 // runs made under the name, and every run of a definition called it now or
 // before. Three arguments, each the name.
