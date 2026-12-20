@@ -745,6 +745,7 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			return
 		}
 		relabel := newLabel != "" && curLabel != "" && newLabel != curLabel
+		keyLabelRead()
 		failKeyUpdate := func(err error) {
 			if sshkeys.IsValidationError(err) {
 				httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", err.Error())
@@ -768,13 +769,13 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				return
 			}
 			defer func() { _ = tx.Rollback() }()
-			res, gerr := tx.ExecContext(r.Context(), `UPDATE ssh_credentials SET label = label WHERE id = ? AND label = ?`, keyID, curLabel)
+			held, gerr := holdKeyLabel(r.Context(), tx, keyID, curLabel)
 			if gerr != nil {
 				httpx.Fail500(w, s.log, "db_error", gerr)
 				return
 			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				httpx.Fail(w, http.StatusConflict, "renamed_since_read", "the key has been renamed or removed since it was read; open it again")
+			if !held {
+				httpx.Fail(w, http.StatusConflict, "renamed_since_read", keyRenamedMeanwhile)
 				return
 			}
 			inp.Label = curLabel
@@ -802,13 +803,13 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 				// The edit's half writes the label it read: hold it to the
 				// row's, so a rename that landed meanwhile is refused, not
 				// undone (the review of 2.7.1).
-				res, gerr := tx.ExecContext(r.Context(), `UPDATE ssh_credentials SET label = label WHERE id = ? AND label = ?`, keyID, curLabel)
+				held, gerr := holdKeyLabel(r.Context(), tx, keyID, curLabel)
 				if gerr != nil {
 					httpx.Fail500(w, s.log, "db_error", gerr)
 					return false
 				}
-				if n, _ := res.RowsAffected(); n == 0 {
-					httpx.Fail(w, http.StatusConflict, "renamed_since_read", "the key has been renamed or removed since it was read; open it again")
+				if !held {
+					httpx.Fail(w, http.StatusConflict, "renamed_since_read", keyRenamedMeanwhile)
 					return false
 				}
 				found, uerr := keys.UpdateIn(r.Context(), tx, keyID, *inp, id.Email)

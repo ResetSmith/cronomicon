@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/ResetSmith/cronomicon/internal/api"
 )
 
 // 2.7.1 SR: the scope and key renames through the API, across two agencies.
@@ -226,5 +228,78 @@ func TestSR_KeyRenameRoute(t *testing.T) {
 	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy_three","labelAsRead":"deploy_two","description":"half","source":"stored"}`)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "key_busy") || label() != "deploy_two" || desc() == "half" {
 		t.Errorf("an edit whose rename a running run refuses: %d %s (label %q, description %q)", rec.Code, rec.Body, label(), desc())
+	}
+}
+
+// TestSR_AKeyEditHoldsToTheLabelItRead: another person's rename that lands
+// after a key's edit has read the label, and before the edit's transaction, is
+// not undone. Both edits are refused (409 renamed_since_read): the plain one,
+// which would write the old label back, and the one that changes the label,
+// which would write it back and then rename from it, leaving what the other
+// rename moved naming a label no key has. The rename in between is a real one,
+// made through its route at the seam between the read and the transaction.
+func TestSR_AKeyEditHoldsToTheLabelItRead(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	pem, _ := json.Marshal(credKeyPEM(t))
+	rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials", gFinAdmin,
+		`{"label":"deploy","source":"stored","agencyIds":["ag:FIN"],"material":`+string(pem)+`}`)
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("create the key: %d %s", rec.Code, rec.Body)
+	}
+	var made struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &made)
+	kid := made.ID
+	exec(`INSERT INTO jobs (uid, name, source, run_type, command, scope, content_hash, created_at, owner_agency)
+	      VALUES ('j-fin', 'fin-app', 'cronomicon', 'bash', 'true', 'fin-hosts', 'h', 't', 'ag:FIN')`)
+	exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, alias, created_at)
+	      VALUES ('job', 'cronomicon', 'fin-app', 'j-fin', 'key', 'deploy', '', 't')`)
+	state := func() (label, desc, bound string) {
+		t.Helper()
+		var d sql.NullString
+		if err := pool.QueryRow(`SELECT label, description FROM ssh_credentials WHERE id = ?`, kid).Scan(&label, &d); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(`SELECT ref_name FROM reference_bindings WHERE owner_uid = 'j-fin'`).Scan(&bound); err != nil {
+			t.Fatal(err)
+		}
+		return label, d.String, bound
+	}
+	// renameMeanwhile makes the next key edit's read stale: once it has read
+	// the label, someone else renames the key.
+	renameMeanwhile := func(to string) {
+		t.Cleanup(api.AfterKeyLabelRead(func() {
+			if rec := gateReq(t, h, http.MethodPost, "/api/v1/ssh/credentials/"+kid+"/rename", gFinAdmin, `{"name":"`+to+`"}`); rec.Code != http.StatusOK {
+				t.Errorf("the rename in between: %d %s", rec.Code, rec.Body)
+			}
+		}))
+	}
+
+	// A plain edit (the label as it read it).
+	renameMeanwhile("deploy_b")
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy","description":"stale","source":"stored"}`)
+	if label, desc, bound := state(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "renamed_since_read") ||
+		label != "deploy_b" || desc == "stale" || bound != "deploy_b" {
+		t.Errorf("a plain edit over a rename: %d %s (label %q, description %q, binding %q)", rec.Code, rec.Body, label, desc, bound)
+	}
+
+	// An edit that changes the label.
+	renameMeanwhile("deploy_c")
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy_z","description":"stale","source":"stored"}`)
+	if label, desc, bound := state(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "renamed_since_read") ||
+		label != "deploy_c" || desc == "stale" || bound != "deploy_c" {
+		t.Errorf("a relabelling edit over a rename: %d %s (label %q, description %q, binding %q)", rec.Code, rec.Body, label, desc, bound)
+	}
+
+	// With nothing in between, both edits go through.
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy_c","description":"fresh","source":"stored"}`)
+	if label, desc, _ := state(); rec.Code != http.StatusOK || label != "deploy_c" || desc != "fresh" {
+		t.Errorf("a plain edit: %d %s (label %q, description %q)", rec.Code, rec.Body, label, desc)
+	}
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"deploy_z","source":"stored"}`)
+	if label, _, bound := state(); rec.Code != http.StatusOK || label != "deploy_z" || bound != "deploy_z" {
+		t.Errorf("a relabelling edit: %d %s (label %q, binding %q)", rec.Code, rec.Body, label, bound)
 	}
 }

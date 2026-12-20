@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -304,4 +305,26 @@ func failGitFilesNamed(w http.ResponseWriter, n int, what, old string) {
 	}
 	httpx.Fail(w, http.StatusConflict, "git_files_named", fmt.Sprintf(
 		"%s %q and Cronomicon does not change files: send gitFilesChanged: true to rename it anyway, and change them", files, old))
+}
+
+const keyRenamedMeanwhile = "the key has been renamed or removed since it was read; open it again"
+
+// keyLabelRead is a test seam: a key's edit calls it after it has read the
+// key's label and before the transaction that writes, which is where another
+// person's rename can land.
+var keyLabelRead = func() {}
+
+// holdKeyLabel holds a key's edit to the label it read: a write that matches
+// the row only while it still carries that label, made first in the edit's
+// transaction, so it also takes the write lock. False is a key renamed or
+// removed since the read; the edit must stop, or it would write the old label
+// back over the rename and leave what the rename moved naming a label no key
+// has.
+func holdKeyLabel(ctx context.Context, tx *sql.Tx, keyID, label string) (bool, error) {
+	res, err := tx.ExecContext(ctx, `UPDATE ssh_credentials SET label = label WHERE id = ? AND label = ?`, keyID, label)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }

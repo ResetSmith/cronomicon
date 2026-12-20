@@ -560,7 +560,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function SshKeyFormModal({
+export function SshKeyFormModal({
   initial,
   onClose,
   onSaved,
