@@ -13,7 +13,7 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.7.1] - 2026-12-20
+## [2.7.1] - 2026-12-19
 
 Renaming a job or a workflow built in the app, and renaming a scope or an
 SSH key safely. One migration (2010, schema v2010); the runner protocol stays
