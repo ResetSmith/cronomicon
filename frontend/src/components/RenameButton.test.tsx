@@ -40,3 +40,15 @@ describe("RenameButton", () => {
     expect(btn.title).toMatch(/withdraw the mark to rename it/);
   });
 });
+
+describe("RenameButton after the mark changes", () => {
+  it("is enabled again once the panel withdraws the mark", async () => {
+    mark = { direction: "handover", markedBy: "x", markedAt: "2026-12-20T00:00:00Z" };
+    render(<RenameButton kind="job" uid="u1" onClick={() => {}} />);
+    const btn = screen.getByRole("button", { name: "Rename…" }) as HTMLButtonElement;
+    await waitFor(() => expect(btn.disabled).toBe(true));
+    mark = null;
+    window.dispatchEvent(new CustomEvent("cronomicon:move-changed", { detail: { kind: "job", uid: "u1" } }));
+    await waitFor(() => expect(btn.disabled).toBe(false));
+  });
+});

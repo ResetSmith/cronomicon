@@ -13,7 +13,7 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.7.1] - Unreleased
+## [2.7.1] - 2026-12-20
 
 Renaming a job or a workflow built in the app, and renaming a scope or an
 SSH key safely. One migration (2010, schema v2010); the runner protocol stays
@@ -74,11 +74,8 @@ SSH key safely. One migration (2010, schema v2010); the runner protocol stays
   cannot change (job files of a repository, which need the tick or
   `gitFilesChanged: true`; rows of another agency shared into this one, which
   stay on the old name; inventories and runners on their own inventory), and
-  what already names the new name. A scope of the built-in agency is not
-  renamed while its variables or secrets are read by another scope of the
-  same name (409 `scope_rows_shared`): the built-in agency's rows are every
-  agency's, so moving them would take them from that scope's runs. A run
-  that has started keeps the name it ran under. `POST /api/v1/scopes/{scopeId}/rename`,
+  what already names the new name. A run that has started keeps the name it
+  ran under. `POST /api/v1/scopes/{scopeId}/rename`,
   `POST /api/v1/ssh/credentials/{credentialId}/rename`.
 
 ### Changed

@@ -502,35 +502,3 @@ func TestKeyRenameReviewCases(t *testing.T) {
 		}
 	})
 }
-
-// The review of 2.7.1: the built-in agency's variables and secrets on a
-// scope's name are read by every agency's scope of that name. Renaming the
-// built-in agency's scope of it is refused while another scope has the name,
-// and allowed once none does.
-func TestScopeRenameKeepsTheBuiltInAgencysSharedRows(t *testing.T) {
-	p := pool(t)
-	scope(t, p, "sc-g", "shared-hosts", "cronomicon", "global")
-	scope(t, p, "sc-w", "shared-hosts", "cronomicon", agency)
-	secret(t, p, "s-g", "DB_PASS", "shared-hosts", "global")
-	var shared *rename.ScopeRowsShared
-	if _, err := renameScope(t, p, "sc-g", "core-hosts"); !errors.As(err, &shared) || shared.Scopes != 1 || shared.Rows != 1 {
-		t.Fatalf("another agency's scope reads its rows: %v", err)
-	}
-	if got := str(t, p, `SELECT scope FROM secrets WHERE id = 's-g'`); got != "shared-hosts" {
-		t.Errorf("a refused rename moved the secret: %q", got)
-	}
-	// The agency's own scope of the name renames as before: the built-in
-	// agency's row stays where it is.
-	if _, err := renameScope(t, p, "sc-w", "work-hosts"); err != nil {
-		t.Fatalf("the agency's scope: %v", err)
-	}
-	if got := str(t, p, `SELECT scope FROM secrets WHERE id = 's-g'`); got != "shared-hosts" {
-		t.Errorf("the agency's rename moved the built-in agency's secret: %q", got)
-	}
-	if _, err := renameScope(t, p, "sc-g", "core-hosts"); err != nil {
-		t.Fatalf("no other scope of the name: %v", err)
-	}
-	if got := str(t, p, `SELECT scope FROM secrets WHERE id = 's-g'`); got != "core-hosts" {
-		t.Errorf("the secret is on %q", got)
-	}
-}

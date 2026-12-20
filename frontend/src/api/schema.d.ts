@@ -2345,10 +2345,8 @@ export interface paths {
          *     Gated as an edit of the scope. Refused: a scope from Git (409), a name
          *     its agency holds (409), a malformed name (422), the name it has (422
          *     `same_name`), a variable or secret of the agency on both names (409
-         *     `owner_conflict`), a run on it that is running (409 `scope_busy`), a
-         *     scope of the built-in agency whose variables or secrets another
-         *     scope of the same name reads too (409 `scope_rows_shared`), or job
-         *     files that name it without `gitFilesChanged: true` (409
+         *     `owner_conflict`), a run on it that is running (409 `scope_busy`), or
+         *     job files that name it without `gitFilesChanged: true` (409
          *     `git_files_named`).
          */
         post: operations["renameScope"];
@@ -2745,11 +2743,10 @@ export interface paths {
          *     `not_requestable`), and a bare name that names more than one job this
          *     token reaches is a 409 rather than a silent pick.
          *
-         *     2.7.1 (NM-Q3): a name a job built in the app had before a rename still
-         *     reaches it while no job of its agency holds that name (live or in the
-         *     recycle bin, of either source); each such call is logged. Once another
-         *     job takes the name, the name is that job's. A caller that must not
-         *     follow a name uses POST /trigger/jobs/by-uid/{uid}.
+         *     2.7.1: a name a job built in the app had before a rename reaches
+         *     nothing: it is answered 404, as a name nobody holds. Once another job
+         *     takes the name, the name is that job's. A caller that must survive a
+         *     rename uses POST /trigger/jobs/by-uid/{uid}.
          */
         post: operations["triggerJobByName"];
         delete?: never;

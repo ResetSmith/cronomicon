@@ -214,6 +214,11 @@ func TestSR_KeyRenameRoute(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "renamed_since_read") || label() != "deploy_two" || desc() == "stale" {
 		t.Errorf("a stale edit: %d %s (label %q, description %q)", rec.Code, rec.Body, label(), desc())
 	}
+	// An empty label is still refused, not read as "keep it".
+	rec = gateReq(t, h, http.MethodPut, "/api/v1/ssh/credentials/"+kid, gFinAdmin, `{"label":"  ","source":"stored"}`)
+	if rec.Code != http.StatusUnprocessableEntity || label() != "deploy_two" {
+		t.Errorf("an empty label: %d %s (label %q)", rec.Code, rec.Body, label())
+	}
 	// A running run of the job that binds it refuses the rename, and the
 	// edit's other half with it (one transaction).
 	exec(`INSERT INTO runs (id, job_name, job_uid, run_type, scope, status, triggered_by, trigger_kind, created_at, agencies_json)

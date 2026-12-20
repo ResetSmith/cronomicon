@@ -740,6 +740,10 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 			return
 		}
 		newLabel := strings.TrimSpace(inp.Label)
+		if newLabel == "" && curLabel != "" {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "label is required")
+			return
+		}
 		relabel := newLabel != "" && curLabel != "" && newLabel != curLabel
 		failKeyUpdate := func(err error) {
 			if sshkeys.IsValidationError(err) {
@@ -795,6 +799,18 @@ func (s *Server) mountSettings(mux *http.ServeMux) {
 		} else {
 			inp.Label = curLabel
 			if _, ok := s.applyKeyRename(w, r, id, keyID, newLabel, edit.GitFilesChanged, false, func(tx *sql.Tx) bool {
+				// The edit's half writes the label it read: hold it to the
+				// row's, so a rename that landed meanwhile is refused, not
+				// undone (the review of 2.7.1).
+				res, gerr := tx.ExecContext(r.Context(), `UPDATE ssh_credentials SET label = label WHERE id = ? AND label = ?`, keyID, curLabel)
+				if gerr != nil {
+					httpx.Fail500(w, s.log, "db_error", gerr)
+					return false
+				}
+				if n, _ := res.RowsAffected(); n == 0 {
+					httpx.Fail(w, http.StatusConflict, "renamed_since_read", "the key has been renamed or removed since it was read; open it again")
+					return false
+				}
 				found, uerr := keys.UpdateIn(r.Context(), tx, keyID, *inp, id.Email)
 				if uerr != nil {
 					failKeyUpdate(uerr)

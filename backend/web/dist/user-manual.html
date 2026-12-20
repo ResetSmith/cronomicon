@@ -4304,6 +4304,15 @@
                         to its repository, or one in the Recycle Bin, is not renamed. A job managed in Git is renamed
                         in its file, where a new name is a new job.</p>
                 </div>
+                <figure class="shot">
+                    <img class="dark" src="manual/rename-job-dark.png"
+                        alt="The Rename dialog of the job nightly-report: the new name disk-usage-report typed in, the one workflow that runs it listed under Updated with it, and the Triggers part saying callers of the old name are refused and pointing at the trigger by identity"
+                        loading="lazy" width="504" height="478">
+                    <img class="light" src="manual/rename-job-light.png"
+                        alt="The Rename dialog of the job nightly-report: the new name disk-usage-report typed in, the one workflow that runs it listed under Updated with it, and the Triggers part saying callers of the old name are refused and pointing at the trigger by identity"
+                        loading="lazy" width="504" height="478">
+                    <figcaption>Renaming a job: the dialog has already asked the server what the rename would do. The workflow that runs the job is updated with it, and service accounts that call the old name stop reaching it (404), so point them at the new name or at the trigger by identity.</figcaption>
+                </figure>
                 <p class="muted" style="font-size:13.5px">Delete is also available inside the Composer's edit view; the
                     row control and the Composer's are the same action.</p>
                 <div class="callout note">
@@ -7657,6 +7666,15 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             Dismiss the chip to see every run again. If the job has never run, the empty state says so
                             by name rather than blaming your filters.</li>
                     </ul>
+                <figure class="shot">
+                    <img class="dark" src="manual/rename-scope-dark.png"
+                        alt="The Rename dialog of the scope Windows-Fleet: the new name windows-servers typed in, one secret and one waiting run listed under Updated with it, and a job file of the repository listed under Will stop finding it, with the tick I will change these files unticked and Rename disabled"
+                        loading="lazy" width="504" height="466">
+                    <img class="light" src="manual/rename-scope-light.png"
+                        alt="The Rename dialog of the scope Windows-Fleet: the new name windows-servers typed in, one secret and one waiting run listed under Updated with it, and a job file of the repository listed under Will stop finding it, with the tick I will change these files unticked and Rename disabled"
+                        loading="lazy" width="504" height="466">
+                    <figcaption>Renaming a scope: its agency's secret and waiting run move with it. A job file of the repository that names the scope is listed under <em>Will stop finding it</em>, and Rename waits for the tick.</figcaption>
+                </figure>
                 </div>
                 <div class="callout tip">
                     <div class="ct"><span class="em">🗓</span> <strong>Calendar</strong> — proving what a holiday held
