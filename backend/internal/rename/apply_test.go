@@ -302,3 +302,16 @@ func TestApplyRefusesAWorkflowMarkedToMove(t *testing.T) {
 		t.Fatalf("once the mark is withdrawn: %v", err)
 	}
 }
+
+// The same for a workflow's rename: a parent workflow marked to move that runs
+// it as a sub-workflow holds it.
+func TestApplyRefusesAParentWorkflowMarkedToMove(t *testing.T) {
+	p := pool(t)
+	wf(t, p, "w-child", "child", "cronomicon", agency, `[]`)
+	wf(t, p, "w-parent", "parent", "cronomicon", agency, `[{"type":"workflow","name":"child","workflow":"child","workflowUid":"w-child"}]`)
+	exec(t, p, `INSERT INTO definition_moves (kind, uid, direction, marked_by, marked_at) VALUES ('workflow', 'w-parent', 'handover', 'x', 't')`)
+	var moving *rename.WorkflowMoving
+	if _, err := apply(t, p, rename.Request{Kind: "workflow", UID: "w-child", NewName: "child-two", Actor: "x"}); !errors.As(err, &moving) || moving.WorkflowUID != "w-parent" {
+		t.Fatalf("a parent marked to move: %v", err)
+	}
+}

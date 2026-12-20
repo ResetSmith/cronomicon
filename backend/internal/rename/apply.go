@@ -113,8 +113,8 @@ type Report struct {
 	UnpinnedWatchers int   `json:"unpinnedWatchers"` // reactions watching the new name with no identity
 
 	// TakesFormerNameOf is the definitions of the agency that had the new
-	// name before a rename: a trigger still calling one of them by it will
-	// reach this definition instead (NM-Q3's alias ends when a name is taken).
+	// name before a rename: a trigger still calling one of them by it (refused
+	// until now, a former name reaching nothing) will reach this definition.
 	TakesFormerNameOf []Ref `json:"takesFormerNameOf"`
 }
 
@@ -309,7 +309,9 @@ func rewriteGraphs(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Rep
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM definition_moves WHERE kind = 'workflow' AND uid = ?`, w.ref.UID).Scan(&marked); err != nil {
 			return err
 		}
-		if marked > 0 && !w.ref.Binned {
+		// (Binning a workflow drops its mark, trigger
+		// definition_moves_workflow_binned, so a binned one has none.)
+		if marked > 0 {
 			return &WorkflowMoving{WorkflowUID: w.ref.UID, WorkflowName: w.ref.Name, Agency: w.ref.Agency}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE workflows SET steps = ? WHERE uid = ?`, string(out), w.ref.UID); err != nil {

@@ -31,8 +31,9 @@ CREATE INDEX idx_definition_revisions_uid ON definition_revisions(uid);
 CREATE UNIQUE INDEX uq_definition_revisions ON definition_revisions(kind, uid, revision_no) WHERE uid IS NOT NULL;
 
 -- The names a definition had before. History finds a run by either name
--- (NM-Q2), and a trigger that still calls a job or workflow by a former name
--- reaches it while no definition holds that name (NM-Q3). One row per rename:
+-- (NM-Q2), and the rename dialog says when a new name is another
+-- definition's former name (a trigger by a former name reaches nothing since
+-- the owner's decision of 2026-12-20). One row per rename:
 -- the name the definition left, in the agency that held it.
 --
 -- No foreign key, as definition_moves: the uid is not a key the two tables

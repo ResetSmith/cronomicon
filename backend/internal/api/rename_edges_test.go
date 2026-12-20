@@ -58,9 +58,9 @@ func TestNM_AStaleEditAndARestoreDoNotUndoARename(t *testing.T) {
 
 // TestNM_TheTriggersCorners: a workflow by its former name (404, as a name
 // nobody holds) and by identity; a job that is not requestable stays so by
-// identity; a binned holder of a
-// name ends the alias; a name two definitions had before reaches neither; a
-// binned definition is not triggered by identity.
+// identity; a former name held in the recycle bin, and one two definitions
+// had, answer as any name nobody live holds (404); a binned definition is not
+// triggered by identity.
 func TestNM_TheTriggersCorners(t *testing.T) {
 	c, _ := newRenameClient(t)
 	_, token := mintAccount(t, c.ts, c.client, c.csrf, map[string]any{"name": "ci", "role": "admin", "agencyId": workAgency})
@@ -114,22 +114,22 @@ func TestNM_TheTriggersCorners(t *testing.T) {
 		t.Errorf("a job not requestable, by identity = %d, want 403", got)
 	}
 
-	// A binned holder of the former name ends the alias.
+	// A former name whose new holder is in the recycle bin.
 	aID, _ := newJob("alpha", true)
 	rename("job", aID, "alpha-two")
 	holderID, _ := newJob("alpha", true)
 	c.must(http.MethodDelete, "/api/v1/jobs/"+holderID, nil)
-	if got := trigger("/api/v1/trigger/jobs/alpha"); got == http.StatusAccepted {
-		t.Errorf("a name held in the recycle bin still reached the renamed job")
+	if got := trigger("/api/v1/trigger/jobs/alpha"); got != http.StatusNotFound {
+		t.Errorf("a former name held in the recycle bin = %d, want 404", got)
 	}
 
-	// Two definitions that had one name reach neither by it.
+	// A name two definitions had before.
 	xID, _ := newJob("shared", true)
 	rename("job", xID, "shared-one")
 	yID, _ := newJob("shared", true)
 	rename("job", yID, "shared-two")
-	if got := trigger("/api/v1/trigger/jobs/shared"); got == http.StatusAccepted {
-		t.Errorf("a former name of two jobs reached one of them")
+	if got := trigger("/api/v1/trigger/jobs/shared"); got != http.StatusNotFound {
+		t.Errorf("a former name of two jobs = %d, want 404", got)
 	}
 
 	// A binned definition by identity.
