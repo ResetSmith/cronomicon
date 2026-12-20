@@ -299,3 +299,76 @@ func TestNM_ANameTakenAfterARenameHasItsOwnHistory(t *testing.T) {
 		t.Errorf("compile's history: %s", got)
 	}
 }
+
+// TestNM_AWorkflowMarkedToMoveHoldsTheRename: a workflow marked to be handed
+// over to its repository holds the rename of a job it runs (409
+// workflow_moving), in the preview as in the rename, since the file waiting to
+// take the workflow over names the job by its current name. The caller is told
+// which workflow only where they compose: another agency's is not named.
+func TestNM_AWorkflowMarkedToMoveHoldsTheRename(t *testing.T) {
+	h, db := gateServer(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	exec(`INSERT INTO jobs (uid, name, source, run_type, command, concurrency_policy, enabled, requestable, created_at, owner_agency, scope)
+		VALUES ('u-tax', 'taxjob', 'cronomicon', 'bash', 'true', 'Allow', 1, 1, 't', 'ag:TAX', 'tax-hosts')`)
+	exec(`INSERT INTO workflows (uid, name, source, steps, created_at, owner_agency)
+		VALUES ('u-taxwf', 'taxflow', 'cronomicon', '[{"type":"job","name":"taxjob","jobUid":"u-tax"}]', 't', 'ag:TAX'),
+		       ('u-finwf', 'finflow', 'cronomicon', '[{"type":"job","name":"taxjob","jobUid":"u-tax"}]', 't', 'ag:FIN')`)
+	var id string
+	if err := db.QueryRow(`SELECT rowid FROM jobs WHERE uid = 'u-tax'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/jobs/" + id + "/rename"
+	body := `{"name":"taxjob-two"}`
+	name := func() string {
+		var n string
+		_ = db.QueryRow(`SELECT name FROM jobs WHERE uid = 'u-tax'`).Scan(&n)
+		return n
+	}
+	held := func(who, group string, wantNamed, wantUnnamed string) {
+		t.Helper()
+		for _, p := range []string{path + "?dryRun=1", path} {
+			rec := gateReq(t, h, http.MethodPost, p, group, body)
+			got := rec.Body.String()
+			if rec.Code != http.StatusConflict || !strings.Contains(got, `"workflow_moving"`) {
+				t.Errorf("%s, %s = %d %s, want 409 workflow_moving", who, p, rec.Code, got)
+				continue
+			}
+			if wantNamed != "" && !strings.Contains(got, wantNamed) {
+				t.Errorf("%s, %s does not name %s: %s", who, p, wantNamed, got)
+			}
+			if wantUnnamed != "" && strings.Contains(got, wantUnnamed) {
+				t.Errorf("%s, %s names %s: %s", who, p, wantUnnamed, got)
+			}
+		}
+		if name() != "taxjob" {
+			t.Fatalf("%s: the job was renamed to %s", who, name())
+		}
+	}
+
+	// Another agency's workflow: TAX's administrator is not told which.
+	exec(`INSERT INTO definition_moves (kind, uid, direction, marked_by, marked_at) VALUES ('workflow', 'u-finwf', 'handover', 'x', 't')`)
+	held("TAX's administrator, FIN's workflow marked", gTaxAdmin, "", "finflow")
+	// A global administrator composes there, and is.
+	held("a global administrator, FIN's workflow marked", gRoot, "finflow", "")
+
+	// The agency's own workflow: named.
+	exec(`DELETE FROM definition_moves`)
+	exec(`INSERT INTO definition_moves (kind, uid, direction, marked_by, marked_at) VALUES ('workflow', 'u-taxwf', 'handover', 'x', 't')`)
+	held("TAX's administrator, TAX's workflow marked", gTaxAdmin, "taxflow", "finflow")
+
+	// The mark withdrawn: the rename goes through and both graphs follow.
+	exec(`DELETE FROM definition_moves`)
+	if rec := gateReq(t, h, http.MethodPost, path, gTaxAdmin, body); rec.Code != http.StatusOK || name() != "taxjob-two" {
+		t.Fatalf("the rename with no mark = %d %s (name %s)", rec.Code, rec.Body.String(), name())
+	}
+	var steps int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM workflows WHERE steps LIKE '%taxjob-two%'`).Scan(&steps)
+	if steps != 2 {
+		t.Errorf("%d of the two workflows' graphs name the new name", steps)
+	}
+}

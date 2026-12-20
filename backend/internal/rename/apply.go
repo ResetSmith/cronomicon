@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
@@ -499,28 +498,4 @@ func unpinnedJobStep(raw, name string) bool {
 		}
 	})
 	return found
-}
-
-// FormerNames lists a definition's former names, most recent first.
-func FormerNames(ctx context.Context, q interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, kind, uid string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM definition_former_names WHERE kind = ? AND uid = ? ORDER BY renamed_at DESC, rowid DESC`, kind, uid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	seen := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		if !seen[strings.ToLower(n)] {
-			seen[strings.ToLower(n)] = true
-			out = append(out, n)
-		}
-	}
-	return out, rows.Err()
 }

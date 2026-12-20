@@ -31,7 +31,7 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
-import { MoveEditorNote, MovePanel } from "./MoveMark";
+import { MoveEditorNote, MovePanel, RenameButton } from "./MoveMark";
 
 const appJob = (over: Record<string, unknown> = {}) => ({
   kind: "job",
@@ -256,5 +256,54 @@ describe("what the review of HO5 found", () => {
     view = appJob();
     rerender(<MoveEditorNote kind="job" uid="u-load" refreshKey={1} />);
     await waitFor(() => expect(screen.queryByText("its file changed after it was marked")).toBeNull());
+  });
+});
+
+// 2.7.1 (the second review): the panel's Rename… reads the mark for itself,
+// so it follows what the panel does to it. Withdrawing the mark, which is
+// what the disabled button's reason tells the person to do, enables it
+// without the row being collapsed and opened again; marking disables it.
+describe("Rename… beside the panel", () => {
+  const rename = () => screen.getByRole("button", { name: "Rename…" }) as HTMLButtonElement;
+
+  it("is enabled once the panel withdraws the mark", async () => {
+    view = appJob({ mark: { direction: "handover", markedBy: "a", markedAt: "2026-12-01T00:00:00Z" } });
+    render(
+      <>
+        <RenameButton kind="job" uid="u-load" onClick={() => {}} />
+        <MovePanel kind="job" uid="u-load" name="load" />
+      </>,
+    );
+    await waitFor(() => expect(rename().disabled).toBe(true));
+    expect(rename().title).toMatch(/withdraw the mark to rename it/);
+    view = appJob();
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw the handover" }));
+    await waitFor(() => expect(rename().disabled).toBe(false));
+    expect(rename().title).toBe("");
+  });
+
+  it("is disabled once the panel marks the definition", async () => {
+    view = appJob();
+    render(
+      <>
+        <RenameButton kind="job" uid="u-load" onClick={() => {}} />
+        <MovePanel kind="job" uid="u-load" name="load" />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Hand over to its repository…" }));
+    expect(rename().disabled).toBe(false);
+    view = appJob({ mark: { direction: "handover", markedBy: "me@example.com", markedAt: "2026-12-13T10:00:00Z" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark to hand over" }));
+    await waitFor(() => expect(rename().disabled).toBe(true));
+  });
+
+  it("does not follow another definition's mark", async () => {
+    view = appJob();
+    render(<RenameButton kind="job" uid="u-load" onClick={() => {}} />);
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET")).toHaveLength(1));
+    window.dispatchEvent(new CustomEvent("cronomicon:move-changed", { detail: { kind: "job", uid: "u-other" } }));
+    window.dispatchEvent(new CustomEvent("cronomicon:move-changed", { detail: { kind: "workflow", uid: "u-load" } }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.filter((c) => c.method === "GET")).toHaveLength(1);
   });
 });
