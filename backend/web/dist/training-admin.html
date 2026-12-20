@@ -3879,7 +3879,9 @@
             and one schedule, whichever way it was made. Two agencies may each hold the same name. A
             definition in the recycle bin holds its name until it is deleted for good. A job or workflow
             built in the app can be renamed (since 2.7.1, <strong>Rename…</strong> on its panel) and keeps
-            its runs and history; one managed in Git takes its name from its file.</p>
+            its runs and history; one managed in Git takes its name from its file. A trigger that still
+            calls the old name is refused and listed on the Notices page, so have pipelines trigger by
+            identity (<code>/api/v1/trigger/jobs/by-uid/&lt;uid&gt;</code>), which no rename changes.</p>
         <ul>
             <li>In the editors, a name the agency already holds is refused with <em>name already in
                     use</em>.</li>

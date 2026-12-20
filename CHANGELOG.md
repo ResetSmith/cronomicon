@@ -51,13 +51,17 @@ SSH key safely. One migration (2010, schema v2010); the runner protocol stays
   its revisions by identity, so they follow a rename, with a *renamed* entry,
   and a name another definition takes afterwards starts a history of its own; restoring a workflow's
   earlier revision gives its pinned steps their jobs' current names.
-- **Triggers by an old name and by identity.** A service account calling a
-  name a definition had before a rename still reaches it while no definition
-  of the agency holds that name; each such call is logged. Once another
-  takes it, the name is that one's, and the rename dialog says so when the
-  new name is another definition's former name. New routes trigger by
+- **Triggers by identity, and a notice for an old name.** A name a
+  definition had before a rename reaches nothing: a service account calling
+  it is answered 404, as for a name nobody holds, so a pipeline never starts
+  another definition that later takes the name without anyone knowing. Each
+  such call is the notice `former_name_called` for the definition's agency,
+  naming the caller, the name the definition has now and its trigger by
+  identity; it clears a week after the last such call. New routes trigger by
   identity, which no rename changes: `POST /api/v1/trigger/jobs/by-uid/{uid}`
-  and `/trigger/workflows/by-uid/{uid}`.
+  and `/trigger/workflows/by-uid/{uid}`. The rename dialog says callers of
+  the old name stop reaching the definition, and says so when the new name
+  is another definition's former name.
 
 - **Rename a scope built in the app, or an SSH key, and keep what names it**
   (SR). Rename… on the scope's or the key's panel previews the rename

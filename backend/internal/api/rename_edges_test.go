@@ -56,8 +56,9 @@ func TestNM_AStaleEditAndARestoreDoNotUndoARename(t *testing.T) {
 	}
 }
 
-// TestNM_TheTriggersCorners: a workflow by its former name and by identity;
-// a job that is not requestable stays so by either door; a binned holder of a
+// TestNM_TheTriggersCorners: a workflow by its former name (404, as a name
+// nobody holds) and by identity; a job that is not requestable stays so by
+// identity; a binned holder of a
 // name ends the alias; a name two definitions had before reaches neither; a
 // binned definition is not triggered by identity.
 func TestNM_TheTriggersCorners(t *testing.T) {
@@ -87,14 +88,14 @@ func TestNM_TheTriggersCorners(t *testing.T) {
 	wfID, wfUID := itoa(int64(wf["id"].(float64))), wf["uid"].(string)
 	rename("workflow", wfID, "pipeline")
 	// The token's grant decides the answer (this one does not reach the
-	// step's scope): each door must reach the workflow and be answered as its
-	// current name is, never as a name nobody holds.
+	// step's scope): identity is answered as the current name is; a former
+	// name as a name nobody holds (2.7.1: former names reach nothing).
 	current := trigger("/api/v1/trigger/workflows/pipeline")
 	if current == http.StatusNotFound {
 		t.Fatalf("the workflow by its current name = 404")
 	}
-	if got := trigger("/api/v1/trigger/workflows/flow"); got != current {
-		t.Errorf("a workflow by its former name = %d, by its name %d", got, current)
+	if got := trigger("/api/v1/trigger/workflows/flow"); got != http.StatusNotFound {
+		t.Errorf("a workflow by its former name = %d, want 404", got)
 	}
 	if got := trigger("/api/v1/trigger/workflows/by-uid/" + wfUID); got != current {
 		t.Errorf("a workflow by identity = %d, by its name %d", got, current)
@@ -106,8 +107,8 @@ func TestNM_TheTriggersCorners(t *testing.T) {
 	// Not requestable, by either door.
 	closedID, closedUID := newJob("closed", false)
 	rename("job", closedID, "closed-two")
-	if got := trigger("/api/v1/trigger/jobs/closed"); got != http.StatusForbidden {
-		t.Errorf("a job not requestable, by its former name = %d, want 403", got)
+	if got := trigger("/api/v1/trigger/jobs/closed"); got != http.StatusNotFound {
+		t.Errorf("a job not requestable, by its former name = %d, want 404", got)
 	}
 	if got := trigger("/api/v1/trigger/jobs/by-uid/" + closedUID); got != http.StatusForbidden {
 		t.Errorf("a job not requestable, by identity = %d, want 403", got)

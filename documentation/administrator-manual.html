@@ -6214,10 +6214,10 @@ cronomicon validate .                # any checkout, without the -agency checks
                         source&rdquo;</em> only where the two differ in source. Where both are one agency's (two
                     definitions built in the app, left from before a name was one for each agency), it says to
                     rename or delete one of them. Since 2.7.1 a name a job or workflow built in the app had before
-                    a rename still reaches it while no definition of its agency holds that name (in the app, the
-                    Recycle Bin or a file); each such call is logged with the name it has now, and once another
-                    definition takes the name the call reaches that one. A caller that must not follow a name uses
-                    <code>POST /api/v1/trigger/jobs/by-uid/{uid}</code> or
+                    a rename reaches nothing: the call is answered 404, as for a name nobody holds, and is the
+                    notice <code>former_name_called</code> for the definition's agency, naming the caller and the
+                    name the definition has now (it clears a week after the last such call). A caller that must
+                    survive a rename uses <code>POST /api/v1/trigger/jobs/by-uid/{uid}</code> or
                     <code>/trigger/workflows/by-uid/{uid}</code>, which take the same body and gates.
                     <code>?source=git</code> or <code>?source=cronomicon</code> is a statement
                     that must hold: the name then resolves only to a definition of that source. Runs started this way
@@ -9682,8 +9682,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <code>definition_former_names</code>, the names a definition had. It applies at the first
                     start and changes no definition. Its down migration is lossy: after a return to 2.7.0 a renamed
                     definition keeps its new name, but its former names and its <em>renamed</em> revisions are
-                    dropped, so a run made under an old name is found by that name only and a trigger calling an
-                    old name answers 404. <code>cronomicon preflight</code> has no section for 2.7.1, and the runner
+                    dropped, so a run made under an old name is found by that name only. <code>cronomicon preflight</code> has no section for 2.7.1, and the runner
                     protocol stays <strong>15</strong>. Nothing an existing caller sends changes: the editors'
                     saves are as before, and the rename routes and the triggers by identity
                     (<code>/trigger/jobs/by-uid/{uid}</code>, <code>/trigger/workflows/by-uid/{uid}</code>) are new.
@@ -11252,6 +11251,17 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                     The agency's.</td>
                                 <td>The agency's administrator connects its repository (Settings &rarr;
                                     Repositories): a URL on the allowed hosts, and a token that can read it.</td>
+                            </tr>
+                            <tr>
+                                <td><em>A trigger called a renamed job or workflow by its former name</em>
+                                    (<code>former_name_called</code>, since 2.7.1)</td>
+                                <td>A service account's trigger called a job or workflow by a name it had before a
+                                    rename and was refused (404): a former name reaches nothing. It names the caller,
+                                    the name now and the trigger by identity, and clears a week after the last such
+                                    call or once the definition is gone. The definition's agency's.</td>
+                                <td>Point the caller at the name the definition has now, or at its trigger by identity
+                                    (<code>/api/v1/trigger/jobs/by-uid/{uid}</code>,
+                                    <code>/trigger/workflows/by-uid/{uid}</code>), which no rename changes.</td>
                             </tr>
                             <tr>
                                 <td><em>Definitions marked to be handed over are waiting for their files</em>

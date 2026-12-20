@@ -481,14 +481,10 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 	}
 	switch len(hits) {
 	case 0:
-		// 2.7.1 NM-Q3: a name a definition built in the app had before a
-		// rename still reaches it, while no definition holds the name.
-		if id, src, ok, err := s.resolveFormerName(r, table, alias, owner, name, source, everywhere); err != nil {
-			httpx.Fail500(w, s.log, "db_error", err)
-			return 0, "", false
-		} else if ok {
-			return id, src, true
-		}
+		// 2.7.1: a name a definition had before a rename reaches nothing. The
+		// answer is a name nobody holds; the call is a notice for the
+		// definition's agency, so its people find the caller to fix.
+		s.noteFormerNameCall(r, table, alias, owner, name, source, everywhere)
 		httpx.Fail(w, http.StatusNotFound, "not_found", "no such definition: "+name)
 		return 0, "", false
 	case 1:

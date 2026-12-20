@@ -4284,10 +4284,11 @@
                             new name; another agency's are counted, not named), its schedule entries, the reactions it
                             has and the ones that watch it, the alert rules that name it, its waiting runs and its stored
                             references.</li>
-                        <li><strong>Triggers</strong>: a service account that calls it by its old name still reaches it
-                            until another job of the agency takes that name. To be safe from that, point it at the
-                            trigger by identity, <code>POST /api/v1/trigger/jobs/by-uid/&lt;uid&gt;</code>, which no rename
-                            changes.</li>
+                        <li><strong>Triggers</strong>: a service account that calls it by its old name stops reaching
+                            it. From the rename such a call is refused (404), and the Notices page lists it under the
+                            job's agency with the caller (<em>A trigger called a renamed job or workflow by its former
+                            name</em>). Point callers at the new name, or better at the trigger by identity,
+                            <code>POST /api/v1/trigger/jobs/by-uid/&lt;uid&gt;</code>, which no rename changes.</li>
                         <li><strong>Will stop finding it</strong>: files of the agency's repository that name it.
                             Cronomicon never changes a file, so each must be changed by hand: until it is, the file's
                             workflow steps that run the job fail, and a file whose reaction watches it is not synced.
@@ -4295,7 +4296,7 @@
                         <li><strong>The new name is already looked for</strong>: workflows with a step that names the
                             new name and has no identity, and reactions that watch it, will run or fire on this job once
                             it holds the name; and a name another job had before a rename is that job's former name, so
-                            a trigger still calling it reaches this one instead.</li>
+                            a trigger still calling it (refused until now) starts this one.</li>
                     </ul>
                     <p class="muted">The new name follows the same rules as a new job's, and one the agency already
                         holds (in the app, in the Recycle Bin or in its repository) is refused. Its runs keep the name
@@ -9182,6 +9183,15 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                                     name: change the name in the file, or delete the app's definition and purge it (one in
                                     the Recycle Bin holds its name until it is purged), or mark the app's definition to
                                     be handed over.</td>
+                            </tr>
+                            <tr>
+                                <td>A trigger called a renamed job or workflow by its former name<br><code>former_name_called</code></td>
+                                <td>A service account called a job or workflow by a name it had before a rename (since
+                                    2.7.1). An old name reaches nothing, so the call was refused (404): the pipeline or
+                                    script behind it is not running the job. One per definition and old name, naming
+                                    the caller.</td>
+                                <td>Point the caller at the name it has now, or at its trigger by identity (named in the
+                                    notice), which no rename changes. It clears a week after the last such call.</td>
                             </tr>
                             <tr>
                                 <td>Definitions marked to be handed over are waiting for their files<br><code>handover_waiting</code></td>

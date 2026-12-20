@@ -74,6 +74,7 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindRunnerLocalKeys, checkRunnerLocalKeys},
 		{KindRunnerVaultFileIgnored, checkRunnerVaultFileIgnored},
 		{KindLocalInventoryUnbound, checkLocalInventoryUnbound}, // 2.7.0 deferred item 8
+		{KindFormerNameCalled, checkFormerNameCalled},           // 2.7.1: a trigger by a former name
 	} {
 		if err := c.run(ctx, database); err != nil {
 			errs = append(errs, c.name+": "+err.Error())

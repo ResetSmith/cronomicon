@@ -15,6 +15,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/entitycode"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/rename"
 	"github.com/ResetSmith/cronomicon/internal/runner"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
@@ -296,68 +297,55 @@ func (s *Server) workflowNamesByUID(ctx context.Context, uids []string) map[stri
 	return out
 }
 
-// resolveFormerName finds the definition that had name before a rename, for
-// a trigger that still calls it so (2.7.1 NM-Q3). It answers only while no
-// definition of the agency holds the name (live or in the recycle bin, of
-// either source): once one does, the name is that one's and the old caller
-// reaches it, which is why the rename tells people to move callers to the
-// trigger by identity. Every use is logged.
-func (s *Server) resolveFormerName(r *http.Request, table, alias, owner, name, source string, everywhere bool) (int64, string, bool, error) {
+// noteFormerNameCall records a trigger's call by a name a definition built in
+// the app had before a rename (2.7.1): the call reaches nothing (the caller is
+// answered 404), and the definition's agency gets a notice naming the caller.
+// Only a definition the token may read is noted, and only one: a name two
+// definitions once had says nothing certain. A failure to note is logged; the
+// answer is the 404 either way.
+func (s *Server) noteFormerNameCall(r *http.Request, table, alias, owner, name, source string, everywhere bool) {
 	kind := "job"
 	if table == "workflows" {
 		kind = "workflow"
 	}
 	ctx := r.Context()
-	q := `SELECT ` + alias + `.rowid, ` + alias + `.source, ` + owner + `, ` + alias + `.name FROM ` + table + ` ` + alias + `
+	q := `SELECT ` + alias + `.uid, ` + owner + `, ` + alias + `.name FROM ` + table + ` ` + alias + `
 		 WHERE ` + alias + `.deleted_at IS NULL
-		   AND ` + alias + `.uid IN (SELECT f.uid FROM definition_former_names f WHERE f.kind = ? AND f.name = ?)
-		   AND NOT EXISTS (SELECT 1 FROM ` + table + ` held WHERE held.name = ?
-		                     AND ` + agencyHeldSQL(table) + ` = ` + owner + `)`
-	args := []any{kind, name, name}
+		   AND ` + alias + `.uid IN (SELECT f.uid FROM definition_former_names f WHERE f.kind = ? AND f.name = ?)`
+	args := []any{kind, name}
 	if source != "" {
 		q += ` AND ` + alias + `.source = ?`
 		args = append(args, source)
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return 0, "", false, err
+		s.log.Warn("a trigger's former-name call could not be noted", "called", name, "err", err)
+		return
 	}
-	defer rows.Close()
-	type hit struct {
-		id            int64
-		src, ag, name string
-	}
+	type hit struct{ uid, ag, name string }
 	var hits []hit
 	for rows.Next() {
 		var h hit
-		if err := rows.Scan(&h.id, &h.src, &h.ag, &h.name); err != nil {
-			return 0, "", false, err
+		if err := rows.Scan(&h.uid, &h.ag, &h.name); err != nil {
+			rows.Close()
+			s.log.Warn("a trigger's former-name call could not be noted", "called", name, "err", err)
+			return
 		}
 		if everywhere || readsAgency(r, h.ag) {
 			hits = append(hits, h)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return 0, "", false, err
-	}
+	rows.Close()
 	if len(hits) != 1 {
-		return 0, "", false, nil
+		return
 	}
 	who := ""
 	if id, ok := auth.IdentityFrom(ctx); ok {
 		who = id.Email
 	}
-	s.log.Warn("a trigger called a "+kind+" by a former name; move the caller to the name it has now or to the trigger by identity",
-		"called", name, "now", hits[0].name, "caller", who)
-	return hits[0].id, hits[0].src, true, nil
-}
-
-// agencyHeldSQL is the owner of the row `held` of table, by the no-owner rule.
-func agencyHeldSQL(table string) string {
-	if table == "workflows" {
-		return `COALESCE(NULLIF(held.owner_agency, ''), (SELECT g.agency_id FROM git_repos g WHERE g.id = held.repo_id), 'global')`
+	if err := notices.FormerNameCalled(context.WithoutCancel(ctx), s.db, kind, hits[0].uid, name, hits[0].name, hits[0].ag, who); err != nil {
+		s.log.Warn("a trigger's former-name call could not be noted", "called", name, "err", err)
 	}
-	return agencyid.JobOwnerSQL("held")
 }
 
 // resolveDefinitionByUID maps a definition's uid to its rowid and name, among

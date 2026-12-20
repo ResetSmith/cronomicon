@@ -190,11 +190,12 @@ func TestNM_HistoryFindsARunByEitherName(t *testing.T) {
 	}
 }
 
-// TestNM_ATriggerByAFormerNameReachesTheJobUntilTheNameIsTaken: a service
-// account still calling a job by its old name reaches it while no job holds
-// that name; once one does, the name is that one's. The trigger by identity
-// always reaches the renamed job (NM-Q3).
-func TestNM_ATriggerByAFormerNameReachesTheJobUntilTheNameIsTaken(t *testing.T) {
+// TestNM_AFormerNameReachesNothingAndIsANotice (2.7.1, the owner's decision
+// of 2026-12-20): a trigger by a name the job had before a rename is answered
+// 404, as a name nobody holds, and the job's agency gets a notice naming the
+// caller. Identity still reaches it, and a job that takes the name later is
+// the one the name reaches.
+func TestNM_AFormerNameReachesNothingAndIsANotice(t *testing.T) {
 	ts, pool := newTestServer(t)
 	client, csrf := devLoginWithCSRF(t, ts)
 	seedWorkAgency(t, pool)
@@ -215,32 +216,45 @@ func TestNM_ATriggerByAFormerNameReachesTheJobUntilTheNameIsTaken(t *testing.T) 
 	workInAgency(t, pool, client)
 	rc.must(http.MethodPost, "/api/v1/jobs/"+itoa(rowid)+"/rename", map[string]any{"name": "nightly-export"})
 
-	ranAs := func(path string) string {
+	status := func(path string) int {
 		t.Helper()
 		resp := triggerAs(t, ts, token, path)
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusAccepted {
-			var buf bytes.Buffer
-			buf.ReadFrom(resp.Body)
-			t.Fatalf("%s = %d: %s", path, resp.StatusCode, buf.String())
-		}
+		return resp.StatusCode
+	}
+	lastRun := func() string {
+		t.Helper()
 		var uid string
 		if err := pool.QueryRow(`SELECT job_uid FROM runs ORDER BY rowid DESC LIMIT 1`).Scan(&uid); err != nil {
 			t.Fatal(err)
 		}
 		return uid
 	}
-	if got := ranAs("/api/v1/trigger/jobs/nightly"); got != "u-nightly" {
-		t.Fatalf("the former name ran %s, want the renamed job", got)
+	noticeOf := func() (string, string) {
+		var agency, detail string
+		_ = pool.QueryRow(`SELECT agency_id, detail FROM notices WHERE kind = 'former_name_called' AND subject = 'job:u-nightly:nightly' AND resolved_at IS NULL`).Scan(&agency, &detail)
+		return agency, detail
 	}
-	if got := ranAs("/api/v1/trigger/jobs/by-uid/u-nightly"); got != "u-nightly" {
-		t.Fatalf("by identity ran %s", got)
+	if got := status("/api/v1/trigger/jobs/nightly"); got != http.StatusNotFound {
+		t.Fatalf("the former name = %d, want 404", got)
+	}
+	var runs int
+	_ = pool.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&runs)
+	if runs != 0 {
+		t.Errorf("the former name started %d runs", runs)
+	}
+	agency, detail := noticeOf()
+	if agency != workAgency || !strings.Contains(detail, "nightly-export") || !strings.Contains(detail, "by-uid/u-nightly") {
+		t.Errorf("the notice: agency %q, detail %q", agency, detail)
+	}
+	if got := status("/api/v1/trigger/jobs/by-uid/u-nightly"); got != http.StatusAccepted || lastRun() != "u-nightly" {
+		t.Fatalf("by identity = %d", got)
+	}
+	if got := status("/api/v1/trigger/jobs/nightly-export"); got != http.StatusAccepted || lastRun() != "u-nightly" {
+		t.Fatalf("by its name now = %d", got)
 	}
 	seed("u-new", "nightly")
-	if got := ranAs("/api/v1/trigger/jobs/nightly"); got != "u-new" {
-		t.Fatalf("once taken, the name ran %s, want the job that holds it", got)
-	}
-	if got := ranAs("/api/v1/trigger/jobs/by-uid/u-nightly"); got != "u-nightly" {
-		t.Fatalf("by identity after the name was taken ran %s", got)
+	if got := status("/api/v1/trigger/jobs/nightly"); got != http.StatusAccepted || lastRun() != "u-new" {
+		t.Fatalf("once taken, the name = %d and ran %s, want the job that holds it", got, lastRun())
 	}
 }

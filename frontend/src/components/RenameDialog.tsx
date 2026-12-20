@@ -196,9 +196,9 @@ function ReportView({
       </Part>
 
       <Part title="Triggers">
-        Service accounts calling it as <code>{report.oldName}</code> still reach it until another {word} takes that
-        name. Point them at its new name, or at the trigger by identity (<code>/api/v1/trigger/{word}s/by-uid/{report.uid}</code>
-        ), which no rename changes.
+        Service accounts calling it as <code>{report.oldName}</code> stop reaching it: from the rename such a call is
+        refused, and listed on the Notices page with the caller. Point them at its new name, or at the trigger by
+        identity (<code>/api/v1/trigger/{word}s/by-uid/{report.uid}</code>), which no rename changes.
       </Part>
 
       {outside.length > 0 && (
@@ -233,8 +233,8 @@ function ReportView({
             )}
             {report.takesFormerNameOf.length > 0 && (
               <li>
-                It was the name of <Names refs={report.takesFormerNameOf} inline /> before: a trigger still calling it so
-                will reach this {word} instead.
+                It was the name of <Names refs={report.takesFormerNameOf} inline /> before: a trigger still calling that
+                name (refused until now) will start this {word}.
               </li>
             )}
           </ul>
