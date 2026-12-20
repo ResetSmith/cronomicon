@@ -4285,9 +4285,8 @@
                             has and the ones that watch it, the alert rules that name it, its waiting runs and its stored
                             references.</li>
                         <li><strong>Triggers</strong>: a service account that calls it by its old name stops reaching
-                            it. From the rename such a call is refused (404), and the Notices page lists it under the
-                            job's agency with the caller (<em>A trigger called a renamed job or workflow by its former
-                            name</em>). Point callers at the new name, or better at the trigger by identity,
+                            it. From the rename such a call is refused (404), as for a name nobody holds. Point
+                            callers at the new name, or better at the trigger by identity,
                             <code>POST /api/v1/trigger/jobs/by-uid/&lt;uid&gt;</code>, which no rename changes.</li>
                         <li><strong>Will stop finding it</strong>: files of the agency's repository that name it.
                             Cronomicon never changes a file, so each must be changed by hand: until it is, the file's
@@ -9183,15 +9182,6 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                                     name: change the name in the file, or delete the app's definition and purge it (one in
                                     the Recycle Bin holds its name until it is purged), or mark the app's definition to
                                     be handed over.</td>
-                            </tr>
-                            <tr>
-                                <td>A trigger called a renamed job or workflow by its former name<br><code>former_name_called</code></td>
-                                <td>A service account called a job or workflow by a name it had before a rename (since
-                                    2.7.1). An old name reaches nothing, so the call was refused (404): the pipeline or
-                                    script behind it is not running the job. One per definition and old name, naming
-                                    the caller.</td>
-                                <td>Point the caller at the name it has now, or at its trigger by identity (named in the
-                                    notice), which no rename changes. It clears a week after the last such call.</td>
                             </tr>
                             <tr>
                                 <td>Definitions marked to be handed over are waiting for their files<br><code>handover_waiting</code></td>

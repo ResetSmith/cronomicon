@@ -15,7 +15,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/entitycode"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
-	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/rename"
 	"github.com/ResetSmith/cronomicon/internal/runner"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
@@ -295,57 +294,6 @@ func (s *Server) workflowNamesByUID(ctx context.Context, uids []string) map[stri
 		}
 	}
 	return out
-}
-
-// noteFormerNameCall records a trigger's call by a name a definition built in
-// the app had before a rename (2.7.1): the call reaches nothing (the caller is
-// answered 404), and the definition's agency gets a notice naming the caller.
-// Only a definition the token may read is noted, and only one: a name two
-// definitions once had says nothing certain. A failure to note is logged; the
-// answer is the 404 either way.
-func (s *Server) noteFormerNameCall(r *http.Request, table, alias, owner, name, source string, everywhere bool) {
-	kind := "job"
-	if table == "workflows" {
-		kind = "workflow"
-	}
-	ctx := r.Context()
-	q := `SELECT ` + alias + `.uid, ` + owner + `, ` + alias + `.name FROM ` + table + ` ` + alias + `
-		 WHERE ` + alias + `.deleted_at IS NULL
-		   AND ` + alias + `.uid IN (SELECT f.uid FROM definition_former_names f WHERE f.kind = ? AND f.name = ?)`
-	args := []any{kind, name}
-	if source != "" {
-		q += ` AND ` + alias + `.source = ?`
-		args = append(args, source)
-	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		s.log.Warn("a trigger's former-name call could not be noted", "called", name, "err", err)
-		return
-	}
-	type hit struct{ uid, ag, name string }
-	var hits []hit
-	for rows.Next() {
-		var h hit
-		if err := rows.Scan(&h.uid, &h.ag, &h.name); err != nil {
-			rows.Close()
-			s.log.Warn("a trigger's former-name call could not be noted", "called", name, "err", err)
-			return
-		}
-		if everywhere || readsAgency(r, h.ag) {
-			hits = append(hits, h)
-		}
-	}
-	rows.Close()
-	if len(hits) != 1 {
-		return
-	}
-	who := ""
-	if id, ok := auth.IdentityFrom(ctx); ok {
-		who = id.Email
-	}
-	if err := notices.FormerNameCalled(context.WithoutCancel(ctx), s.db, kind, hits[0].uid, name, hits[0].name, hits[0].ag, who); err != nil {
-		s.log.Warn("a trigger's former-name call could not be noted", "called", name, "err", err)
-	}
 }
 
 // resolveDefinitionByUID maps a definition's uid to its rowid and name, among

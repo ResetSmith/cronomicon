@@ -190,12 +190,11 @@ func TestNM_HistoryFindsARunByEitherName(t *testing.T) {
 	}
 }
 
-// TestNM_AFormerNameReachesNothingAndIsANotice (2.7.1, the owner's decision
-// of 2026-12-20): a trigger by a name the job had before a rename is answered
-// 404, as a name nobody holds, and the job's agency gets a notice naming the
-// caller. Identity still reaches it, and a job that takes the name later is
-// the one the name reaches.
-func TestNM_AFormerNameReachesNothingAndIsANotice(t *testing.T) {
+// TestNM_AFormerNameReachesNothing (2.7.1, the owner's decision of
+// 2026-12-20): a trigger by a name the job had before a rename is answered
+// 404, as a name nobody holds, and starts nothing. Identity still reaches it,
+// and a job that takes the name later is the one the name reaches.
+func TestNM_AFormerNameReachesNothing(t *testing.T) {
 	ts, pool := newTestServer(t)
 	client, csrf := devLoginWithCSRF(t, ts)
 	seedWorkAgency(t, pool)
@@ -230,11 +229,6 @@ func TestNM_AFormerNameReachesNothingAndIsANotice(t *testing.T) {
 		}
 		return uid
 	}
-	noticeOf := func() (string, string) {
-		var agency, detail string
-		_ = pool.QueryRow(`SELECT agency_id, detail FROM notices WHERE kind = 'former_name_called' AND subject = 'job:u-nightly:nightly' AND resolved_at IS NULL`).Scan(&agency, &detail)
-		return agency, detail
-	}
 	if got := status("/api/v1/trigger/jobs/nightly"); got != http.StatusNotFound {
 		t.Fatalf("the former name = %d, want 404", got)
 	}
@@ -242,10 +236,6 @@ func TestNM_AFormerNameReachesNothingAndIsANotice(t *testing.T) {
 	_ = pool.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&runs)
 	if runs != 0 {
 		t.Errorf("the former name started %d runs", runs)
-	}
-	agency, detail := noticeOf()
-	if agency != workAgency || !strings.Contains(detail, "nightly-export") || !strings.Contains(detail, "by-uid/u-nightly") {
-		t.Errorf("the notice: agency %q, detail %q", agency, detail)
 	}
 	if got := status("/api/v1/trigger/jobs/by-uid/u-nightly"); got != http.StatusAccepted || lastRun() != "u-nightly" {
 		t.Fatalf("by identity = %d", got)

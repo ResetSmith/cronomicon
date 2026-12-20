@@ -197,8 +197,8 @@ function ReportView({
 
       <Part title="Triggers">
         Service accounts calling it as <code>{report.oldName}</code> stop reaching it: from the rename such a call is
-        refused, and listed on the Notices page with the caller. Point them at its new name, or at the trigger by
-        identity (<code>/api/v1/trigger/{word}s/by-uid/{report.uid}</code>), which no rename changes.
+        refused (404). Point them at its new name, or at the trigger by identity
+        (<code>/api/v1/trigger/{word}s/by-uid/{report.uid}</code>), which no rename changes.
       </Part>
 
       {outside.length > 0 && (

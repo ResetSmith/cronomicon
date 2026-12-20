@@ -87,8 +87,6 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string; noun
   local_inventory_unbound_scopes: { title: "Scopes name no runner beside an agent on its own inventory", to: "/scopes", toLabel: "Scopes" },
   // 2.5.6 VP-4: Ansible Vault jobs that name no password, before 2.5.7 needs one.
   vault_password_unnamed: { title: "Ansible Vault jobs name no password", to: "/jobs", toLabel: "Jobs" },
-  // 2.7.1: a trigger called a renamed job or workflow by its former name (404).
-  former_name_called: { title: "A trigger called a renamed job or workflow by its former name", to: "/settings?tab=serviceaccounts", toLabel: "Service Accounts" },
   // 2.6.1 HO-10: a mark to hand a definition over to the repository has waited.
   handover_waiting: { title: "Definitions marked to be handed over are waiting for their files", to: "/jobs", toLabel: "Jobs" },
   // 2.6.1 HO5: a definition a return kept in the app with something to check.

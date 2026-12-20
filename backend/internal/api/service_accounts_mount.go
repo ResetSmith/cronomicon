@@ -481,10 +481,9 @@ func (s *Server) resolveDefinitionByName(w http.ResponseWriter, r *http.Request,
 	}
 	switch len(hits) {
 	case 0:
-		// 2.7.1: a name a definition had before a rename reaches nothing. The
-		// answer is a name nobody holds; the call is a notice for the
-		// definition's agency, so its people find the caller to fix.
-		s.noteFormerNameCall(r, table, alias, owner, name, source, everywhere)
+		// 2.7.1 (the owner, 2026-12-20): a name a definition had before a
+		// rename reaches nothing. The answer is a name nobody holds; a caller
+		// that must survive a rename triggers by identity.
 		httpx.Fail(w, http.StatusNotFound, "not_found", "no such definition: "+name)
 		return 0, "", false
 	case 1:

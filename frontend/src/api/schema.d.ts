@@ -10255,13 +10255,6 @@ export interface components {
              *       takes any of them, including one its file does not list, and fails
              *       it. It names the scopes and the agents, and changes nothing. One
              *       per agency; subject: the agency's id.
-             *     - `former_name_called` (v2.7.1) — a service account's trigger called
-             *       a job or workflow by a name it had before a rename. A former name
-             *       reaches nothing: the call was answered 404. It names the
-             *       definition's name now, the caller and its trigger by identity, and
-             *       clears a week after the last such call, or once the definition is
-             *       gone. Subject `<kind>:<uid>:<former name>`; filed under the
-             *       definition's agency.
              *     - `record_key_outside_owner` — a hand-written host record that
              *       names an SSH key its owner may not use. It connects only for runs
              *       of the key's own agency. Subject `ssh-host:<id>` (`bastion:<id>`

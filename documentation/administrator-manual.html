@@ -6214,9 +6214,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                         source&rdquo;</em> only where the two differ in source. Where both are one agency's (two
                     definitions built in the app, left from before a name was one for each agency), it says to
                     rename or delete one of them. Since 2.7.1 a name a job or workflow built in the app had before
-                    a rename reaches nothing: the call is answered 404, as for a name nobody holds, and is the
-                    notice <code>former_name_called</code> for the definition's agency, naming the caller and the
-                    name the definition has now (it clears a week after the last such call). A caller that must
+                    a rename reaches nothing: the call is answered 404, as for a name nobody holds. A caller that must
                     survive a rename uses <code>POST /api/v1/trigger/jobs/by-uid/{uid}</code> or
                     <code>/trigger/workflows/by-uid/{uid}</code>, which take the same body and gates.
                     <code>?source=git</code> or <code>?source=cronomicon</code> is a statement
@@ -11251,17 +11249,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                     The agency's.</td>
                                 <td>The agency's administrator connects its repository (Settings &rarr;
                                     Repositories): a URL on the allowed hosts, and a token that can read it.</td>
-                            </tr>
-                            <tr>
-                                <td><em>A trigger called a renamed job or workflow by its former name</em>
-                                    (<code>former_name_called</code>, since 2.7.1)</td>
-                                <td>A service account's trigger called a job or workflow by a name it had before a
-                                    rename and was refused (404): a former name reaches nothing. It names the caller,
-                                    the name now and the trigger by identity, and clears a week after the last such
-                                    call or once the definition is gone. The definition's agency's.</td>
-                                <td>Point the caller at the name the definition has now, or at its trigger by identity
-                                    (<code>/api/v1/trigger/jobs/by-uid/{uid}</code>,
-                                    <code>/trigger/workflows/by-uid/{uid}</code>), which no rename changes.</td>
                             </tr>
                             <tr>
                                 <td><em>Definitions marked to be handed over are waiting for their files</em>
