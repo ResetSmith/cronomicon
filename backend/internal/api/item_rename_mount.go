@@ -227,6 +227,7 @@ func (s *Server) failItemRename(w http.ResponseWriter, id auth.Identity, err err
 	var rows *rename.RowClash
 	var binds *rename.BindingClash
 	var bad *rename.KeyBadName
+	var shared *rename.ScopeRowsShared
 	switch {
 	case errors.Is(err, rename.ErrNotFound), errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, http.StatusNotFound, "not_found", "not found")
@@ -242,6 +243,8 @@ func (s *Server) failItemRename(w http.ResponseWriter, id auth.Identity, err err
 		httpx.Fail(w, http.StatusConflict, "key_busy", err.Error())
 	case errors.As(err, &rows):
 		httpx.Fail(w, http.StatusConflict, "owner_conflict", err.Error())
+	case errors.As(err, &shared):
+		httpx.Fail(w, http.StatusConflict, "scope_rows_shared", err.Error())
 	case errors.As(err, &binds):
 		var named []string
 		hidden := 0

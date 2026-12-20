@@ -488,9 +488,11 @@ paths:
         `same_name`), a malformed name (422), a name its agency holds (409), a
         workflow that runs it with another step keyed by the old or the new
         name (409 `step_clash`), or with a graph that spells a key in another
-        letter case (409 `graph_unreadable`), or files of its agency's
-        repository that name it without `gitFilesChanged: true` (409
-        `git_files_named`).
+        letter case (409 `graph_unreadable`), a workflow built in the app that
+        runs it and is marked to move to its repository (409
+        `workflow_moving`: the handover's file names it by its current name),
+        or files of its agency's repository that name it without
+        `gitFilesChanged: true` (409 `git_files_named`).
       parameters:
         - { $ref: '#/components/parameters/jobId' }
         - { name: dryRun, in: query, required: false, schema: { type: string, enum: ['1', 'true'] } }
@@ -3861,8 +3863,10 @@ paths:
         Gated as an edit of the scope. Refused: a scope from Git (409), a name
         its agency holds (409), a malformed name (422), the name it has (422
         `same_name`), a variable or secret of the agency on both names (409
-        `owner_conflict`), a run on it that is running (409 `scope_busy`), or
-        job files that name it without `gitFilesChanged: true` (409
+        `owner_conflict`), a run on it that is running (409 `scope_busy`), a
+        scope of the built-in agency whose variables or secrets another
+        scope of the same name reads too (409 `scope_rows_shared`), or job
+        files that name it without `gitFilesChanged: true` (409
         `git_files_named`).
       parameters:
         - { $ref: '#/components/parameters/scopeId' }

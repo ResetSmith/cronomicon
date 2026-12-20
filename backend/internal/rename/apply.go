@@ -41,6 +41,21 @@ func (e *StepClash) Error() string {
 	return "a step of workflow " + e.WorkflowName + " is keyed " + e.Step + "; give that step another name in the editor first"
 }
 
+// WorkflowMoving is a refusal: a workflow built in the app that runs the
+// definition is marked to move to its repository. Its file, already written
+// for the handover, names the old name: the handover would take the workflow
+// over with that step broken. Withdraw the mark, or rename after the handover
+// (the review of 2.7.1).
+type WorkflowMoving struct {
+	WorkflowUID  string
+	WorkflowName string
+	Agency       string
+}
+
+func (e *WorkflowMoving) Error() string {
+	return "workflow " + e.WorkflowName + " runs it and is marked to move to its repository, whose file names it by its current name; withdraw that mark, or rename it after the handover"
+}
+
 // GraphUnreadable is a refusal: a workflow pinning the definition has a graph
 // the rewrite could not make as the engine reads it.
 type GraphUnreadable struct {
@@ -289,6 +304,13 @@ func rewriteGraphs(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Rep
 			return &GraphUnreadable{WorkflowUID: w.ref.UID, WorkflowName: w.ref.Name, Agency: w.ref.Agency, Reason: err.Error()}
 		case !changed:
 			continue
+		}
+		var marked int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM definition_moves WHERE kind = 'workflow' AND uid = ?`, w.ref.UID).Scan(&marked); err != nil {
+			return err
+		}
+		if marked > 0 && !w.ref.Binned {
+			return &WorkflowMoving{WorkflowUID: w.ref.UID, WorkflowName: w.ref.Name, Agency: w.ref.Agency}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE workflows SET steps = ? WHERE uid = ?`, string(out), w.ref.UID); err != nil {
 			return err

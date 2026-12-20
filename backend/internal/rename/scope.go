@@ -65,6 +65,22 @@ func (e *RowClash) Error() string {
 	return "the agency already has " + strings.Join(names, ", ") + " on the new name: delete or rename one of each pair first"
 }
 
+// ScopeRowsShared is a refusal: the scope is the built-in agency's, and its
+// variables or secrets on the scope's name are every agency's to use, so
+// another agency's scope of the same name reads them too. Moving them with
+// the rename would take them from that scope's runs; leaving them would take
+// them from this scope's (the review of 2.7.1). Scopes counts the other
+// scopes of the name, Rows the built-in agency's rows on it.
+type ScopeRowsShared struct{ Scopes, Rows int }
+
+func (e *ScopeRowsShared) Error() string {
+	scopes := "another agency's scope of the same name reads them too"
+	if e.Scopes > 1 {
+		scopes = fmt.Sprintf("%d other scopes of the same name read them too", e.Scopes)
+	}
+	return fmt.Sprintf("this scope's %d variables and secrets belong to the built-in agency and %s: renaming would take them from those scopes' runs. Give the other scopes their own copies first, or move these to an agency", e.Rows, scopes)
+}
+
 // ScopeRequest is one scope rename.
 type ScopeRequest struct {
 	ScopeID string
@@ -160,6 +176,23 @@ func ApplyScope(ctx context.Context, tx *sql.Tx, req ScopeRequest) (*ScopeReport
 	}
 	if len(clash) > 0 {
 		return nil, &RowClash{Rows: clash}
+	}
+	// The built-in agency's rows on the name are read by every agency's scope
+	// of it: move them only when no other scope has the name.
+	if owner == agencyid.Global {
+		var others, shared int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scopes WHERE name = ? AND id <> ?`, name, req.ScopeID).Scan(&others); err != nil {
+			return nil, err
+		}
+		if others > 0 {
+			if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM secrets WHERE scope = ?1 AND `+agencyid.Owner("owner_agency")+` = ?2)
+				 + (SELECT COUNT(*) FROM env_vars WHERE scope = ?1 AND `+agencyid.Owner("owner_agency")+` = ?2)`, name, owner).Scan(&shared); err != nil {
+				return nil, err
+			}
+			if shared > 0 {
+				return nil, &ScopeRowsShared{Scopes: others, Rows: shared}
+			}
+		}
 	}
 
 	if err := findScopeOutside(ctx, tx, req, name, owner, rep); err != nil {

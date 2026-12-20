@@ -36,8 +36,11 @@ SSH key safely. One migration (2010, schema v2010); the runner protocol stays
   in the app that runs it (a parent workflow's sub-workflow step too). A
   workflow whose other step is keyed by the old or the new name refuses the
   rename (`step_clash`), as one that spells a key in another letter case
-  does (`graph_unreadable`); a definition managed in Git, one in the recycle
-  bin and one marked to move to its repository are not renamed. Schedules are
+  does (`graph_unreadable`), as does a workflow built in the app that runs
+  it and is marked to move to its repository (`workflow_moving`: the file
+  written for the handover names the old name); a definition managed in Git,
+  one in the recycle bin and one marked to move to its repository are not
+  renamed (Rename… is shown disabled on the last, with the reason). Schedules are
   not renamed in this release. `POST /api/v1/jobs/{jobId}/rename`,
   `POST /api/v1/workflows/{workflowId}/rename`.
 - **A run keeps the name it ran under.** History's row and detail, a
@@ -70,8 +73,11 @@ SSH key safely. One migration (2010, schema v2010); the runner protocol stays
   cannot change (job files of a repository, which need the tick or
   `gitFilesChanged: true`; rows of another agency shared into this one, which
   stay on the old name; inventories and runners on their own inventory), and
-  what already names the new name. A run that has started keeps the name it
-  ran under. `POST /api/v1/scopes/{scopeId}/rename`,
+  what already names the new name. A scope of the built-in agency is not
+  renamed while its variables or secrets are read by another scope of the
+  same name (409 `scope_rows_shared`): the built-in agency's rows are every
+  agency's, so moving them would take them from that scope's runs. A run
+  that has started keeps the name it ran under. `POST /api/v1/scopes/{scopeId}/rename`,
   `POST /api/v1/ssh/credentials/{credentialId}/rename`.
 
 ### Changed

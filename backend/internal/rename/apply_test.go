@@ -282,3 +282,23 @@ func TestTakingAFormerNameIsSaid(t *testing.T) {
 		t.Fatalf("takes the former name of: %+v", rep.TakesFormerNameOf)
 	}
 }
+
+// The review of 2.7.1: a workflow that runs the job and is marked to move to
+// its repository holds the rename (its handover file names the old name).
+func TestApplyRefusesAWorkflowMarkedToMove(t *testing.T) {
+	p := pool(t)
+	job(t, p, "u-build", "build", "cronomicon", agency)
+	wf(t, p, "w-flow", "flow", "cronomicon", agency, `[{"type":"job","name":"build","jobUid":"u-build"}]`)
+	exec(t, p, `INSERT INTO definition_moves (kind, uid, direction, marked_by, marked_at) VALUES ('workflow', 'w-flow', 'handover', 'x', 't')`)
+	var moving *rename.WorkflowMoving
+	if _, err := apply(t, p, rename.Request{Kind: "job", UID: "u-build", NewName: "compile", Actor: "x"}); !errors.As(err, &moving) || moving.WorkflowUID != "w-flow" {
+		t.Fatalf("a workflow marked to move: %v", err)
+	}
+	if got := one(t, p, `SELECT name FROM jobs WHERE uid = 'u-build'`); got != "build" {
+		t.Errorf("the refused rename renamed the job: %q", got)
+	}
+	exec(t, p, `DELETE FROM definition_moves WHERE uid = 'w-flow'`)
+	if _, err := apply(t, p, rename.Request{Kind: "job", UID: "u-build", NewName: "compile", Actor: "x"}); err != nil {
+		t.Fatalf("once the mark is withdrawn: %v", err)
+	}
+}

@@ -496,3 +496,21 @@ export function MoveEditorNote({
     </div>
   );
 }
+
+/** Rename… on a definition's panel (2.7.1 NM). A definition marked to move
+ *  to its repository is not renamed (the server refuses, `move_marked`): the
+ *  button is there, disabled, and says why (FX-7). */
+export function RenameButton({ kind, uid, onClick }: { kind: "job" | "workflow"; uid: string | null | undefined; onClick: () => void }) {
+  const { data } = useMove(kind, uid);
+  const marked = data?.mark?.direction === "handover";
+  return (
+    <Btn
+      small
+      onClick={onClick}
+      disabled={marked}
+      title={marked ? `This ${kind} is marked to be handed over to its repository: withdraw the mark to rename it` : undefined}
+    >
+      Rename…
+    </Btn>
+  );
+}

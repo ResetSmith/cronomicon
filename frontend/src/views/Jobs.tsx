@@ -5,7 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
-import { MovePanel } from "../components/MoveMark";
+import { MovePanel, RenameButton } from "../components/MoveMark";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
@@ -814,9 +814,7 @@ export function Jobs() {
                   )}
                   {/* 2.7.1 NM: a job built in the app is renamed and stays itself. */}
                   {canComposeHere && j.source === "cronomicon" && j.id != null && (
-                    <Btn small onClick={() => setRenaming(j)}>
-                      Rename…
-                    </Btn>
+                    <RenameButton kind="job" uid={j.uid} onClick={() => setRenaming(j)} />
                   )}
                   {/* RH: in-app definitions get history here; git rows get it from Git. */}
                   {canComposeHere && j.source === "cronomicon" && (

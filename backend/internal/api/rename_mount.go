@@ -210,6 +210,7 @@ func (s *Server) refreshRenamedLogFolder(ctx context.Context, kind, uid string) 
 func (s *Server) failRename(w http.ResponseWriter, id auth.Identity, err error) {
 	var clash *rename.StepClash
 	var bad *rename.GraphUnreadable
+	var moving *rename.WorkflowMoving
 	switch {
 	case errors.Is(err, rename.ErrNotFound):
 		httpx.Fail(w, http.StatusNotFound, "not_found", "not found")
@@ -235,6 +236,12 @@ func (s *Server) failRename(w http.ResponseWriter, id auth.Identity, err error) 
 			msg = "a workflow of another agency that runs it cannot be rewritten; its agency must open it in the editor and save it first"
 		}
 		httpx.Fail(w, http.StatusConflict, "graph_unreadable", msg)
+	case errors.As(err, &moving):
+		msg := moving.Error()
+		if !id.CanAgency(auth.PermCompose, moving.Agency) {
+			msg = "a workflow of another agency that runs it is marked to move to that agency's repository; rename it after the handover"
+		}
+		httpx.Fail(w, http.StatusConflict, "workflow_moving", msg)
 	default:
 		httpx.Fail500(w, s.log, "db_error", err)
 	}

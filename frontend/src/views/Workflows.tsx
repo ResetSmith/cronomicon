@@ -5,7 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
-import { MovePanel } from "../components/MoveMark";
+import { MovePanel, RenameButton } from "../components/MoveMark";
 import type { components } from "../api/schema";
 import { useLiveGet, rows, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -726,9 +726,7 @@ export function Workflows() {
                       as Edit. Destructive last, dangerQuiet — Runners' order. */}
                   {/* 2.7.1 NM: a workflow built in the app is renamed and stays itself. */}
                   {canComposeHere && w.source === "cronomicon" && w.id != null && (
-                    <Btn small onClick={() => setRenaming(w)}>
-                      Rename…
-                    </Btn>
+                    <RenameButton kind="workflow" uid={w.uid} onClick={() => setRenaming(w)} />
                   )}
                   {/* RH: in-app definitions get history here; git rows get it from Git. */}
                   {canComposeHere && w.source === "cronomicon" && (
