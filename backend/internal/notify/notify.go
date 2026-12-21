@@ -27,6 +27,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // RunEvent is the terminal-run signal the runner hands the dispatcher.
@@ -495,7 +496,7 @@ func (d *Dispatcher) markTransport(ctx context.Context, transport, status string
 	default:
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO notification_config (id, `+atCol+`, `+statusCol+`) VALUES (1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET `+atCol+` = excluded.`+atCol+`, `+statusCol+` = excluded.`+statusCol,
