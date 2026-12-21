@@ -67,16 +67,28 @@ func checkReactionIntervalUnanchored(ctx context.Context, database *sql.DB) erro
 	if !bounded {
 		return Reconcile(ctx, database, KindReactionIntervalUnanchored, nil)
 	}
-	owner := agencyid.Owner(agencyid.DefinitionOf("r.owner_uid", "r.owner_kind"))
+	// The reacting definition by its uid, else (a row from before 1020's
+	// backfill that recorded none) the ONE live definition of its source and
+	// name, never a guess between two (AGENTS.md: identity from a name). The
+	// reactor still loads such a row, so it is listed like any other.
+	ownerUID := `COALESCE(r.owner_uid, CASE r.owner_kind
+		WHEN 'job' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(d.uid) END FROM jobs d
+		                  WHERE d.source = r.owner_source AND d.name = r.owner_name AND d.deleted_at IS NULL)
+		ELSE (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(d.uid) END FROM workflows d
+		       WHERE d.source = r.owner_source AND d.name = r.owner_name AND d.deleted_at IS NULL)
+		END)`
+	owner := agencyid.Owner(agencyid.DefinitionOf("y.owner_uid", "y.owner_kind"))
 	rows, err := database.QueryContext(ctx, `
 		SELECT x.agency, COALESCE(a.name, x.agency), x.owner_kind, x.owner_name, x.name, x.min_interval_seconds
-		  FROM (SELECT `+owner+` AS agency, r.owner_kind, r.owner_name, r.name, r.min_interval_seconds
-		  FROM reactions r
-		 WHERE r.enabled = 1 AND r.min_interval_seconds > ?
-		   AND CASE r.owner_kind
-		         WHEN 'job' THEN EXISTS (SELECT 1 FROM jobs j WHERE j.uid = r.owner_uid AND j.deleted_at IS NULL)
-		         ELSE EXISTS (SELECT 1 FROM workflows w WHERE w.uid = r.owner_uid AND w.deleted_at IS NULL)
-		       END) x
+		  FROM (SELECT `+owner+` AS agency, y.owner_kind, y.owner_name, y.name, y.min_interval_seconds
+		          FROM (SELECT `+ownerUID+` AS owner_uid, r.owner_kind, r.owner_name, r.name, r.min_interval_seconds
+		                  FROM reactions r
+		                 WHERE r.enabled = 1 AND r.min_interval_seconds > ?) y
+		         WHERE y.owner_uid IS NOT NULL
+		           AND CASE y.owner_kind
+		                 WHEN 'job' THEN EXISTS (SELECT 1 FROM jobs j WHERE j.uid = y.owner_uid AND j.deleted_at IS NULL)
+		                 ELSE EXISTS (SELECT 1 FROM workflows w WHERE w.uid = y.owner_uid AND w.deleted_at IS NULL)
+		               END) x
 		  LEFT JOIN agencies a ON a.id = x.agency
 		 ORDER BY x.agency, x.owner_kind, x.owner_name, x.name`, ceiling)
 	if err != nil {

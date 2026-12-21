@@ -22,6 +22,7 @@ func TestReactionsLongerThanTheRunsWindowAreListed(t *testing.T) {
 		('report', 'u-report', 'cronomicon', 'bash', 'hosts', 't', 'ag-gto', NULL),
 		('binned', 'u-binned', 'cronomicon', 'bash', 'hosts', 't', 'ag-gto', 't'),
 		('tax-job', 'u-tax', 'cronomicon', 'bash', 'hosts', 't', 'ag-tax', NULL)`)
+	mustExec(t, pool, `INSERT INTO workflows (name, uid, source, steps, synced_at, owner_agency) VALUES ('nightly', 'u-nightly', 'cronomicon', '[]', 't', 'ag-tax')`)
 	reaction := func(ownerSource, ownerName, ownerUID, name string, intervalDays, enabled int) {
 		t.Helper()
 		mustExec(t, pool, `INSERT INTO reactions (owner_source, owner_kind, owner_name, owner_uid, name,
@@ -35,6 +36,13 @@ func TestReactionsLongerThanTheRunsWindowAreListed(t *testing.T) {
 	reaction("cronomicon", "report", "u-report", "off", 60, 0)
 	reaction("cronomicon", "binned", "u-binned", "gone", 60, 1)
 	reaction("cronomicon", "tax-job", "u-tax", "short", 7, 1)
+	// A workflow's reaction, and one from before 1020's backfill that records
+	// no owner_uid (found by its one live definition of the name).
+	mustExec(t, pool, `INSERT INTO reactions (owner_source, owner_kind, owner_name, owner_uid, name,
+	                       on_source, on_kind, on_name, on_outcome, min_interval_seconds, enabled)
+	                   VALUES ('cronomicon', 'workflow', 'nightly', 'u-nightly', 'wf-slow', 'git', 'job', 'extract', 'success', ?, 1),
+	                          ('cronomicon', 'job', 'tax-job', NULL, 'unattributed', 'git', 'job', 'extract', 'success', ?, 1)`,
+		50*86400, 40*86400)
 	setRuns := func(days int) {
 		t.Helper()
 		mustExec(t, pool, `INSERT INTO settings (key, value, last_modified_by, last_modified_at)
@@ -48,8 +56,14 @@ func TestReactionsLongerThanTheRunsWindowAreListed(t *testing.T) {
 	}
 	got := openOf(t, pool, notices.KindReactionIntervalUnanchored)
 	n, ok := got["ag-gto"]
-	if len(got) != 1 || !ok || n.AgencyID != "ag-gto" {
-		t.Fatalf("notices: %+v; want one, GTO's", got)
+	if len(got) != 2 || !ok || n.AgencyID != "ag-gto" {
+		t.Fatalf("notices: %+v; want GTO's and Tax's", got)
+	}
+	tax := got["ag-tax"]
+	for _, want := range []string{"2 of Tax's reactions", "wf-slow (workflow nightly, 50 days)", "unattributed (job tax-job, 40 days)"} {
+		if !strings.Contains(tax.Detail, want) {
+			t.Errorf("Tax's detail does not say %q: %s", want, tax.Detail)
+		}
 	}
 	for _, want := range []string{"2 of GTO's reactions", "after-extract (job load, 60 days)", "weekly (job report, 45 days)", "30 days", "Audit & Compliance"} {
 		if !strings.Contains(n.Detail, want) {
@@ -76,10 +90,10 @@ func TestReactionsLongerThanTheRunsWindowAreListed(t *testing.T) {
 	if err := notices.RunChecks(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if got := openOf(t, pool, notices.KindReactionIntervalUnanchored); len(got) != 1 {
-		t.Fatalf("after lowering the window again: %+v, want GTO's", got)
+	if got := openOf(t, pool, notices.KindReactionIntervalUnanchored); len(got) != 2 {
+		t.Fatalf("after lowering the window again: %+v, want GTO's and Tax's", got)
 	}
-	mustExec(t, pool, `UPDATE reactions SET min_interval_seconds = 86400 WHERE owner_name IN ('load', 'report')`)
+	mustExec(t, pool, `UPDATE reactions SET min_interval_seconds = 86400`)
 	if err := notices.RunChecks(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
