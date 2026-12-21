@@ -229,3 +229,54 @@ func TestCA4b_UpcomingMarksTheDaysAJobForbids(t *testing.T) {
 		t.Fatalf("Upcoming has no fires of the job: %v", out.Items)
 	}
 }
+
+// 2.7.2 (item 18) — a service account's workflow start is recorded as a
+// token's (`webhook`), as its job runs and its refused workflow starts always
+// were, and as History's filter finds it; a person's start of the same
+// workflow stays `manual`. The two token routes (by name, by uid) both.
+func TestATokensWorkflowStartIsRecordedAsATokens(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, csrf := devLoginWithCSRF(t, ts)
+	seedTriggerJob(t, pool, "step", 1)
+	if _, err := pool.Exec(`INSERT INTO workflows (uid, name, source, steps, enabled, synced_at, owner_agency) VALUES ('wf-rel', 'release', 'cronomicon', '[{"type":"job","name":"step"}]', 1, 't', ?)`, workAgency); err != nil {
+		t.Fatal(err)
+	}
+	_, token := mintAccount(t, ts, client, csrf, map[string]any{"name": "ci", "role": "admin", "allScopes": true})
+	for _, path := range []string{"/api/v1/trigger/workflows/release", "/api/v1/trigger/workflows/by-uid/wf-rel"} {
+		resp := triggerAs(t, ts, token, path)
+		resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			t.Fatalf("token start %s = %d", path, resp.StatusCode)
+		}
+	}
+	var id int64
+	if err := pool.QueryRow(`SELECT rowid FROM workflows WHERE uid = 'wf-rel'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/workflows/"+itoa(id)+"/trigger", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("a person's start = %d", resp.StatusCode)
+	}
+
+	count := func(kind string) int {
+		t.Helper()
+		var page struct {
+			TotalItems int `json:"totalItems"`
+		}
+		getJSON(t, client, ts.URL+"/api/v1/workflow-runs?triggerKind="+kind, &page)
+		return page.TotalItems
+	}
+	if got := count("webhook"); got != 2 {
+		t.Errorf("workflow runs listed as a token's = %d, want 2 (by name and by uid)", got)
+	}
+	if got := count("manual"); got != 1 {
+		t.Errorf("workflow runs listed as a person's = %d, want 1", got)
+	}
+}

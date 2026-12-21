@@ -3406,12 +3406,21 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 			return
 		}
 
+		// 2.7.2 (item 18): a service account's start is recorded as one, as its
+		// job runs are (runJobWithKind) and as its refused workflow start is
+		// (recordRefusedWorkflowTokenStart). Left empty, the engine records
+		// "manual", which History showed as a person's start.
+		triggerKind := ""
+		if isTokenStart(r) {
+			triggerKind = triggerKindAPI
+		}
 		result, err := eng.Trigger(r.Context(), workflow.TriggerParams{
 			WorkflowName:   wr.Name,
 			WorkflowSource: wr.Source,
 			WorkflowID:     wr.ID,
 			Steps:          wr.Steps,
 			TriggeredBy:    id.Email,
+			TriggerKind:    triggerKind,
 		})
 		if err != nil {
 			httpx.Fail500(w, s.log, "trigger_failed", err)
