@@ -5704,7 +5704,12 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 		   FROM scope_agencies sa
 		   JOIN agencies a ON a.id = sa.agency_id
 		   JOIN scopes   sc ON sc.id = sa.scope_id
-		  WHERE ` + agencyid.ScopeInOrGlobal("sc", "activity.scope", activityOwnerSQL) + `) AS agencies ` +
+		  WHERE ` + agencyid.ScopeInOrGlobal("sc", "activity.scope", activityOwnerSQL) + `
+		     -- A row 1520 could not attribute records no agency: its scope is
+		     -- the ONE of the name when there is one, else unknown (2.7.2 B3,
+		     -- the review of phase 1: it badged before and must not guess).
+		     OR (activity.agency_id IS NULL AND sc.name = activity.scope
+		         AND (SELECT COUNT(*) FROM scopes one_sc WHERE one_sc.name = activity.scope) = 1)) AS agencies ` +
 		base + " ORDER BY at DESC LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 

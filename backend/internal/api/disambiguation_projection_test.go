@@ -67,6 +67,11 @@ func TestActivityProjectsIdentityAndAgencies(t *testing.T) {
 			if it.JobUID != "" {
 				t.Errorf("unattributable row invented a uid: %q", it.JobUID)
 			}
+			// It records no agency either (1520 could not attribute it): its
+			// scope is the one of the name, which is FIN's (2.7.2 B3).
+			if len(it.Agencies) != 1 || it.Agencies[0] != "FIN" {
+				t.Errorf("unattributed row's agencies = %v, want [FIN], the one scope of its name", it.Agencies)
+			}
 		}
 	}
 	if !seenDeploy || !seenLegacy {

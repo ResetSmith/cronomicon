@@ -54,7 +54,8 @@ func TestScopeBadgesFindTheScopeInTheRowsAgency(t *testing.T) {
 
 	exec(`INSERT INTO activity (kind, actor, job_name, job_uid, scope, agency_id, at, created_at) VALUES
 	       ('run-end', 'ops@x', 'ship', 'u-ship', 'shared', 'ag-a', '2026-08-14T00:00:00Z', 't'),
-	       ('run-end', 'ops@x', 'old', 'u-old', 'legacy', 'ag-a', '2026-08-14T00:00:01Z', 't')`)
+	       ('run-end', 'ops@x', 'old', 'u-old', 'legacy', 'ag-a', '2026-08-14T00:00:01Z', 't'),
+	       ('run-end', 'ops@x', 'unknown', NULL, 'shared', NULL, '2026-08-14T00:00:03Z', 't')`)
 	var page struct {
 		Items []struct {
 			JobName  string   `json:"jobName"`
@@ -71,6 +72,10 @@ func TestScopeBadgesFindTheScopeInTheRowsAgency(t *testing.T) {
 	}
 	if a := feed["old"]; len(a) != 1 {
 		t.Errorf("activity of old (scope legacy, the built-in agency's): agencies %v, want that scope's one agency", a)
+	}
+	// A row that records no agency, on a name two agencies hold: no guess.
+	if a := feed["unknown"]; len(a) != 0 {
+		t.Errorf("unattributed activity on scope shared (two agencies hold the name): agencies %v, want none", a)
 	}
 
 	// A scope two agencies shared before 2.3.0 (a supported state, written raw
