@@ -40,6 +40,12 @@ type VaultConfig struct {
 	// EnvironmentAddr is CRONOMICON_VAULT_ADDR when it is set: in force when
 	// Source is "environment", ignored (no AppRole beside it) when "stored".
 	EnvironmentAddr string `json:"environmentAddr,omitempty"`
+	// EnvironmentNamespace is CRONOMICON_VAULT_NAMESPACE when it is set. Unlike
+	// the address it is in force on its own, whichever connection is
+	// (ResolveVaultNamespace), so while it is set Namespace above, the stored
+	// one, is not used. Reported so the card does not show a namespace no
+	// request sends (2.7.2, B2's namespace half).
+	EnvironmentNamespace string `json:"environmentNamespace,omitempty"`
 }
 
 // VaultSourceEnvironment and VaultSourceStored are VaultConfig.Source's values.
@@ -100,6 +106,7 @@ func GetVaultConfig(ctx context.Context, database *sql.DB, appCfg *config.Config
 	// environment's address into vault_config. Which connection is in force is
 	// Source; the status is the health of THAT connection.
 	cfg.EnvironmentAddr = appCfg.VaultAddr
+	cfg.EnvironmentNamespace = appCfg.VaultNamespace
 	var addrInForce, methodInForce, roleInForce, secretInForce string
 	if envRoleID, envSecretID, envOk := appCfg.VaultAppRole(); envOk {
 		cfg.Source = VaultSourceEnvironment

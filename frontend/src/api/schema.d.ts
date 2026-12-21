@@ -12767,6 +12767,8 @@ export interface components {
             readonly source?: "environment" | "stored";
             /** @description v2.7.2: CRONOMICON_VAULT_ADDR, when it is set. In force when source is `environment`; ignored (no AppRole beside it) when `stored`. */
             readonly environmentAddr?: string;
+            /** @description v2.7.2: CRONOMICON_VAULT_NAMESPACE, when it is set. Unlike the address it is in force on its own, whichever connection is: every request carries it, and `namespace` (the stored one) is not used while it is set. */
+            readonly environmentNamespace?: string;
         } & components["schemas"]["AuditFields"];
         NotificationConfig: {
             /** @enum {string} */

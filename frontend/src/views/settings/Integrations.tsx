@@ -114,6 +114,8 @@ function VaultForm() {
   const fromEnv = form?.source === "environment";
   const envAddrIgnored = form?.source === "stored" && !!form?.environmentAddr;
   const envReason = fromEnv ? "The environment's connection is in force; the stored one cannot be changed here while it is" : undefined;
+  // CRONOMICON_VAULT_NAMESPACE is in force on its own, whichever connection is.
+  const envNamespace = form?.environmentNamespace || "";
 
   return (
     <Card
@@ -138,8 +140,8 @@ function VaultForm() {
         <div style={{ marginBottom: 10 }}>
           <AlertBanner type="warning">
             CRONOMICON_VAULT_ADDR is set (<code>{form?.environmentAddr}</code>) without an AppRole, so it is ignored: the
-            connection below is the one in use. Set CRONOMICON_VAULT_ROLE_ID and CRONOMICON_VAULT_SECRET_ID beside it to use
-            the environment&apos;s, or remove it.
+            connection below is the one in use{envNamespace ? ", in the environment's namespace (below)" : ""}. Set
+            CRONOMICON_VAULT_ROLE_ID and CRONOMICON_VAULT_SECRET_ID beside it to use the environment&apos;s, or remove it.
           </AlertBanner>
         </div>
       )}
@@ -182,8 +184,16 @@ function VaultForm() {
           >
             <input type="password" value={newSecretId} onChange={(e) => setNewSecretId(e.target.value)} placeholder={form.secretIdSet ? "•••• (set)" : "not set"} style={wide()} />
           </SettingRow>
-          <SettingRow label="Namespace" hint="Vault Enterprise namespace (optional)" last>
-            <input value={form.namespace ?? ""} onChange={(e) => patch({ namespace: e.target.value || null })} style={wide()} />
+          <SettingRow
+            label="Namespace"
+            hint={
+              envNamespace
+                ? `In force: ${envNamespace}, from CRONOMICON_VAULT_NAMESPACE, whichever connection is in use. The stored namespace here is not used while it is set.`
+                : "Vault Enterprise namespace (optional)"
+            }
+            last
+          >
+            <input value={form.namespace ?? ""} onChange={(e) => patch({ namespace: e.target.value || null })} disabled={!!envNamespace} style={wide()} />
           </SettingRow>
         </div>
         </ReadOnlyFields>

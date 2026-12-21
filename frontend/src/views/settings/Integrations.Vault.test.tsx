@@ -62,6 +62,16 @@ describe("the installation Vault card (2.7.2 B2)", () => {
     expect((screen.getByRole("button", { name: /Save Changes/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("names the environment's namespace, which is in force whichever connection is", async () => {
+    VAULT = { ...stored, namespace: "team-stored", source: "stored", environmentNamespace: "team-env" };
+    show();
+    expect(await screen.findByText(/In force: team-env, from CRONOMICON_VAULT_NAMESPACE/)).toBeTruthy();
+    const ns = screen.getByDisplayValue("team-stored") as HTMLInputElement;
+    expect(ns.disabled).toBe(true);
+    // The rest of the stored connection stays editable.
+    expect((screen.getByRole("button", { name: /Save Changes/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("says nothing of the environment when it sets nothing", async () => {
     VAULT = { ...stored, source: "stored" };
     show();

@@ -149,3 +149,39 @@ func vaultRow(t *testing.T, pool *sql.DB, cfg *config.Config) vaultRowState {
 	st.role = got.RoleId
 	return st
 }
+
+// 2.7.2 (B2, the namespace half) — CRONOMICON_VAULT_NAMESPACE is in force on
+// its own, whichever connection is (ResolveVaultNamespace). The read reports
+// it beside the stored namespace, so the card can say which is sent; saving
+// what was read keeps the stored namespace as it was.
+func TestVaultCardReportsTheEnvironmentsNamespace(t *testing.T) {
+	pool := openTestPool(t)
+	ctx := context.Background()
+	cfg := vaultTestConfig(t)
+	stored := "team-stored"
+	if _, err := UpdateVaultConfig(ctx, pool, cfg, VaultConfig{
+		Addr: healthyVault(t), AuthMethod: "approle", RoleId: "r", SecretId: "s", Namespace: &stored,
+	}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.VaultNamespace = "team-env"
+
+	got, err := GetVaultConfig(ctx, pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Namespace == nil || *got.Namespace != "team-stored" || got.EnvironmentNamespace != "team-env" {
+		t.Errorf("read namespace %v, environmentNamespace %q; want the stored team-stored and the environment's team-env",
+			got.Namespace, got.EnvironmentNamespace)
+	}
+	if ns := ResolveVaultNamespace(ctx, pool, cfg); ns != "team-env" {
+		t.Errorf("namespace in force = %q, want the environment's team-env", ns)
+	}
+	if _, err := UpdateVaultConfig(ctx, pool, cfg, *got, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.VaultNamespace = ""
+	if ns := ResolveVaultNamespace(ctx, pool, cfg); ns != "team-stored" {
+		t.Errorf("after saving what was read and unsetting the variable: namespace %q, want the stored team-stored", ns)
+	}
+}
