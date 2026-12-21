@@ -10979,10 +10979,12 @@ paths:
         `defaultAgencyId` is where a visit starts: an agency they may read, `global`, or `overview`
         for one whose grant reaches every agency. Anything else is 422 `invalid_default_agency`,
         whether or not the agency exists. A default the caller later loses access to is ignored,
-        not removed. `clock` (v2.7.2) is how the app shows them times, `24h` or `12h`; `null` is
-        the default, 24-hour; anything else is 422 `invalid_clock`. A field that is not a string
-        or null, or a body that is not an object, is 422 `invalid_json`. CSRF required. Answers
-        as GET /me/context.
+        not removed; an empty string clears it as `null` does. `clock` (v2.7.2) is how the app
+        shows them times, `24h` or `12h`; `null` is the default, 24-hour; anything else, the empty
+        string included, is 422 `invalid_clock`. A field that is not a string or null, or a body
+        that is not an object, is 422 `invalid_json`. Field names are matched exactly (since
+        v2.7.2: `defaultagencyid` is not `defaultAgencyId`); other fields are ignored. Nothing is
+        written unless every named field is valid. CSRF required. Answers as GET /me/context.
       parameters: [{ $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: true

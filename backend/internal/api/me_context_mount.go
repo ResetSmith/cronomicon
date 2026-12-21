@@ -247,15 +247,12 @@ func (s *Server) putMyPreferences(w http.ResponseWriter, r *http.Request) {
 			"name defaultAgencyId or clock: a field left out is kept, and null clears one")
 		return
 	}
-	// optString reads a present field: null (or an empty string) is nil.
+	// optString reads a present field: null is nil.
 	optString := func(raw json.RawMessage, field string) (*string, bool) {
 		var v *string
 		if err := json.Unmarshal(raw, &v); err != nil {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", field+" must be a string or null")
 			return nil, false
-		}
-		if v != nil && strings.TrimSpace(*v) == "" {
-			v = nil
 		}
 		return v, true
 	}
@@ -265,6 +262,11 @@ func (s *Server) putMyPreferences(w http.ResponseWriter, r *http.Request) {
 		want, ok := optString(rawDefault, "defaultAgencyId")
 		if !ok {
 			return
+		}
+		// An empty default clears it, as it always has (the switcher's "use
+		// the rule" sends null; an older client may send "").
+		if want != nil && strings.TrimSpace(*want) == "" {
+			want = nil
 		}
 		var stored any
 		if want != nil {

@@ -193,16 +193,23 @@ func TestAPersonsClockAndDefaultAreSavedApart(t *testing.T) {
 	if c, b := put(`{"clock":null}`); c != http.StatusOK || !strings.Contains(b, `"clock":"24h"`) {
 		t.Errorf("clearing the clock = %d %s, want 200 and 24h", c, b)
 	}
+	// Both set before the refusals, so a refusal that wrote anything shows.
+	if c, b := put(`{"defaultAgencyId":"ag:TAX","clock":"12h"}`); c != http.StatusOK {
+		t.Fatalf("setting both = %d %s", c, b)
+	}
 	for _, tc := range []struct {
 		body, code string
 	}{
-		{`{}`, "validation_failed"},                   // names nothing (it used to clear the default)
-		{`{"other":1}`, "validation_failed"},          // only fields the save does not know
-		{`{"clock":"24"}`, "invalid_clock"},           // not one of the two
-		{`{"clock":"auto"}`, "invalid_clock"},         // there is no automatic clock (UN-Q17's answer)
-		{`{"clock":12}`, "invalid_json"},              // not a string
-		{`{"defaultAgencyId":["x"]}`, "invalid_json"}, // not a string
-		{`[]`, "invalid_json"},                        // not an object
+		{`{}`, "validation_failed"},                                               // names nothing (it used to clear the default)
+		{`{"other":1}`, "validation_failed"},                                      // only fields the save does not know
+		{`{"clock":"24"}`, "invalid_clock"},                                       // not one of the two
+		{`{"clock":"auto"}`, "invalid_clock"},                                     // there is no automatic clock (UN-Q17's answer)
+		{`{"clock":12}`, "invalid_json"},                                          // not a string
+		{`{"defaultAgencyId":["x"]}`, "invalid_json"},                             // not a string
+		{`{"clock":""}`, "invalid_clock"},                                         // empty is not null for the clock
+		{`{"defaultAgencyId":"ag:FIN","clock":"bad"}`, "invalid_clock"},           // one bad field: nothing is written
+		{`{"defaultAgencyId":"ag:NOPE","clock":"24h"}`, "invalid_default_agency"}, // the other way round
+		{`[]`, "invalid_json"},                                                    // not an object
 		{`null`, "invalid_json"},
 	} {
 		if c, b := put(tc.body); c != http.StatusUnprocessableEntity || !strings.Contains(b, `"`+tc.code+`"`) {
@@ -210,8 +217,15 @@ func TestAPersonsClockAndDefaultAreSavedApart(t *testing.T) {
 		}
 	}
 	// Each refusal changed nothing.
-	if got := readContext(t, h, finTax); got.Clock != "24h" || got.StoredDefault != nil {
-		t.Errorf("after the refusals: clock %q, stored default %v; want 24h and none", got.Clock, got.StoredDefault)
+	if got := readContext(t, h, finTax); got.Clock != "12h" || got.StoredDefault == nil || *got.StoredDefault != "ag:TAX" {
+		t.Errorf("after the refusals: clock %q, stored default %v; want 12h and ag:TAX, as set", got.Clock, got.StoredDefault)
+	}
+	// An empty default still clears it, as before 2.7.2.
+	if c, b := put(`{"defaultAgencyId":""}`); c != http.StatusOK {
+		t.Errorf("an empty default = %d %s, want 200", c, b)
+	}
+	if got := readContext(t, h, finTax); got.StoredDefault != nil || got.Clock != "12h" {
+		t.Errorf("after an empty default: stored %v, clock %q; want none and 12h kept", got.StoredDefault, got.Clock)
 	}
 	// A clock saved by someone with no stored row yet creates it with no default.
 	if c, _ := gateReq(t, h, http.MethodPut, "/api/v1/me/preferences", gFinAdmin, `{"clock":"12h"}`).Code, ""; c != http.StatusOK {
