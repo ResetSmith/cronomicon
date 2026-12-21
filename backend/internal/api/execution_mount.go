@@ -3382,6 +3382,13 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 				_, err = s.db.ExecContext(r.Context(),
 					`UPDATE pending_runs SET owner_uid = ? WHERE id = ?`, wr.UID, pendingID)
 			}
+			if err == nil && isTokenStart(r) {
+				// 2.7.2 (item 18): a token's deferred start is promoted as a
+				// token's (webhook), as its immediate start is; a workflow row
+				// freezes no params that could carry the kind.
+				_, err = s.db.ExecContext(r.Context(),
+					`UPDATE pending_runs SET origin_kind = ? WHERE id = ?`, scheduler.OriginKindToken, pendingID)
+			}
 			if err != nil {
 				httpx.Fail500(w, s.log, "db_error", err)
 				return

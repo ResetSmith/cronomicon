@@ -221,6 +221,42 @@ func TestPendingWorkflowRunFires(t *testing.T) {
 	}
 }
 
+// 2.7.2 (item 18) — a workflow a service account deferred is promoted as a
+// token's start (webhook), as its immediate start is: the row records
+// origin_kind 'token', since a workflow row freezes no params to carry it.
+func TestAPendingWorkflowATokenDeferredFiresAsAToken(t *testing.T) {
+	pool := openPool(t)
+	ctx := context.Background()
+	seedOpsAgency(t, pool)
+	if _, err := pool.ExecContext(ctx, `
+		INSERT INTO workflows (name, source, steps, synced_at, repo_id) VALUES ('deferred-wf', 'git', '[]', 't', 'repo-ops')`); err != nil {
+		t.Fatalf("seed workflow: %v", err)
+	}
+	s := scheduler.New(pool, discardLog(), nil)
+	fired := make(chan scheduler.PendingWorkflowFire, 1)
+	s.SetPendingWorkflowFirer(func(_ context.Context, p scheduler.PendingWorkflowFire) { fired <- p })
+	id, err := scheduler.InsertPendingRun(ctx, pool, "workflow", "deferred-wf", "git", "",
+		time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), "svc:ci", nil)
+	if err != nil {
+		t.Fatalf("insert pending workflow: %v", err)
+	}
+	if _, err := pool.ExecContext(ctx, `UPDATE pending_runs SET origin_kind = ? WHERE id = ?`, scheduler.OriginKindToken, id); err != nil {
+		t.Fatal(err)
+	}
+	s.PromotePending(ctx)
+	select {
+	case got := <-fired:
+		if got.TriggerKind != "webhook" || got.TriggeredBy != "svc:ci" {
+			t.Errorf("fired %+v, want trigger kind webhook by svc:ci", got)
+		}
+		if got.ReactionDepth != 0 || got.ReactedToRunID != "" {
+			t.Errorf("a token's deferral carried reaction provenance: %+v", got)
+		}
+	default:
+		t.Fatal("pending workflow run did not fire")
+	}
+}
+
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
 
 // ─── FX-A3: the recycle bin holds a parked run, it does not destroy it ────────

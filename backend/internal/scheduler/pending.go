@@ -149,6 +149,12 @@ type pendingRow struct {
 // /schedules/upcoming adHoc label (FX2-D3, via the SQL twin in
 // schedules_api.go pendingRunItems) — which is why it is a method rather than
 // two hand-copies that can drift.
+// OriginKindToken is pending_runs.origin_kind for a WORKFLOW a service account
+// deferred (2.7.2, item 18): it is promoted with trigger_kind 'webhook', as the
+// token's immediate start is. A job needs none: its frozen params carry the
+// kind. Like any kind but 'reaction', it is an ad-hoc deferral (isAdHoc).
+const OriginKindToken = "token"
+
 func (p pendingRow) isAdHoc() bool {
 	return p.originKind.String != "reaction" && p.gateKind.String != gateConcurrency
 }
@@ -340,6 +346,9 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 			Name:        p.name,
 			TriggeredBy: p.scheduledBy,
 			TriggerKind: "manual",
+		}
+		if p.originKind.String == OriginKindToken {
+			fire.TriggerKind = "webhook"
 		}
 		if p.originKind.String == "reaction" {
 			fire.TriggerKind = "reaction"

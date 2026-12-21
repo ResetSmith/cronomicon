@@ -279,4 +279,23 @@ func TestATokensWorkflowStartIsRecordedAsATokens(t *testing.T) {
 	if got := count("manual"); got != 1 {
 		t.Errorf("workflow runs listed as a person's = %d, want 1", got)
 	}
+
+	// A token's DEFERRED start is parked marked as a token's, so promotion
+	// records it as one (the review of phase 1: only the immediate start was).
+	later := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/trigger/workflows/release", strings.NewReader(`{"runAt":"`+later+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("a token's deferred start = %d", resp.StatusCode)
+	}
+	var origin string
+	if err := pool.QueryRow(`SELECT COALESCE(origin_kind, '') FROM pending_runs WHERE kind = 'workflow' AND name = 'release'`).Scan(&origin); err != nil || origin != "token" {
+		t.Errorf("the parked row's origin_kind = %q (%v), want token", origin, err)
+	}
 }
