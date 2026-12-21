@@ -10971,12 +10971,18 @@ paths:
     put:
       tags: [Access]
       operationId: putMyPreferences
-      summary: Store the caller's own default agency (v2.4.4)
+      summary: Store the caller's own choices (v2.4.4; the clock v2.7.2)
       description: >-
-        The caller's own choice of where a visit starts: an agency they may read, `global`, or
-        `overview` for one whose grant reaches every agency; `null` clears it. Anything else is
-        422 `invalid_default_agency`, whether or not the agency exists. A default the caller later
-        loses access to is ignored, not removed. CSRF required. Answers as GET /me/context.
+        The caller's own choices, each saved on its own: a field left out is KEPT, a field sent as
+        `null` is cleared, and a body that names neither field is 422 `validation_failed` (before
+        v2.7.2 a body without `defaultAgencyId`, `{}` included, cleared the default; send `null`).
+        `defaultAgencyId` is where a visit starts: an agency they may read, `global`, or `overview`
+        for one whose grant reaches every agency. Anything else is 422 `invalid_default_agency`,
+        whether or not the agency exists. A default the caller later loses access to is ignored,
+        not removed. `clock` (v2.7.2) is how the app shows them times, `24h` or `12h`; `null` is
+        the default, 24-hour; anything else is 422 `invalid_clock`. A field that is not a string
+        or null, or a body that is not an object, is 422 `invalid_json`. CSRF required. Answers
+        as GET /me/context.
       parameters: [{ $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: true
@@ -10984,9 +10990,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [defaultAgencyId]
+              minProperties: 1
               properties:
                 defaultAgencyId: { type: [string, 'null'] }
+                clock:
+                  type: [string, 'null']
+                  enum: ['24h', '12h', null]
       responses:
         '200':
           description: Stored; the caller's choices and defaults.
@@ -10995,7 +11004,10 @@ paths:
               schema: { $ref: '#/components/schemas/MyAgencyContext' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422':
-          description: Not an agency the caller may start in.
+          description: >-
+            Names neither field (`validation_failed`), not an agency the caller may start in
+            (`invalid_default_agency`), not a clock (`invalid_clock`), or not a string or null
+            (`invalid_json`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -19202,6 +19214,10 @@ components:
         workingAgency: { type: string, description: The agency the lists use; on the overview, the rule without it. }
         canOverview: { type: boolean, description: True when the caller's grant reaches every agency. }
         globalName: { type: string, description: '2.5.2 (GR) — the built-in agency''s name now (id `global`): Administration on a new installation (2.5.3; Central on one made with 2.5.2, Global before), until renamed.' }
+        clock:
+          type: string
+          enum: ['24h', '12h']
+          description: v2.7.2 — how the caller reads times, as they chose it (PUT /me/preferences); `24h` until they choose.
     OperationsOverview:
       type: object
       description: The Operations overview (v2.4.4; GET /overview).

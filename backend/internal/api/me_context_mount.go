@@ -40,7 +40,17 @@ type myAgencyContext struct {
 	// GlobalName is the built-in agency's name now (2.5.2 GR), for everyone:
 	// an agency's people do not read Global's rows, but they see its name.
 	GlobalName string `json:"globalName"`
+	// Clock is how the caller reads times (2.7.2 UN-3): "24h" or "12h",
+	// "24h" when they have not chosen (user_preferences.clock NULL).
+	Clock string `json:"clock"`
 }
+
+// The clock's values (2.7.2 UN-3); clockDefault is a person's who never chose.
+const (
+	clock24h     = "24h"
+	clock12h     = "12h"
+	clockDefault = clock24h
+)
 
 func (s *Server) mountMeContext(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/me/context", s.auth.RequireSession(http.HandlerFunc(s.getMyAgencyContext)))
@@ -148,10 +158,14 @@ func (s *Server) myAgencyContextFor(ctx context.Context, id auth.Identity) (myAg
 		return myAgencyContext{}, err
 	}
 	out := myAgencyContext{Choices: choices, CanOverview: canSeeOverview(id), GlobalName: agencyid.CurrentGlobalName(ctx, s.db)}
-	var stored sql.NullString
-	err = s.db.QueryRowContext(ctx, `SELECT default_agency FROM user_preferences WHERE email = ?`, prefKey(id)).Scan(&stored)
+	var stored, clock sql.NullString
+	err = s.db.QueryRowContext(ctx, `SELECT default_agency, clock FROM user_preferences WHERE email = ?`, prefKey(id)).Scan(&stored, &clock)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return myAgencyContext{}, err
+	}
+	out.Clock = clockDefault
+	if clock.Valid && clock.String != "" {
+		out.Clock = clock.String
 	}
 	if stored.Valid && stored.String != "" {
 		v := stored.String
@@ -212,33 +226,95 @@ func (s *Server) putMyPreferences(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
 		return
 	}
-	var in struct {
-		DefaultAgencyID *string `json:"defaultAgencyId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", err.Error())
+	// 2.7.2 (UN-3): two choices now, each saved on its own. A field left out is
+	// KEPT, a field sent as null is cleared, and a body that names neither is
+	// refused. Decoded ONCE into raw fields, since a plain *string cannot tell
+	// a missing key from null (before 2.7.2 a body without defaultAgencyId,
+	// {} included, cleared the default). Other keys are ignored, as before.
+	var in map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in == nil {
+		msg := "the body must be a JSON object"
+		if err != nil {
+			msg = err.Error()
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", msg)
 		return
 	}
-	var stored any
-	if in.DefaultAgencyID != nil && strings.TrimSpace(*in.DefaultAgencyID) != "" {
-		want := strings.TrimSpace(*in.DefaultAgencyID)
-		choices, err := s.agencyChoices(r.Context(), id)
-		if err != nil {
-			httpx.Fail500(w, s.log, "db_error", err)
-			return
-		}
-		// One answer whether the agency is not there or not the caller's.
-		if !isChoice(choices, want) {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_default_agency",
-				"that is not an agency you can start in")
-			return
-		}
-		stored = want
+	rawDefault, hasDefault := in["defaultAgencyId"]
+	rawClock, hasClock := in["clock"]
+	if !hasDefault && !hasClock {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
+			"name defaultAgencyId or clock: a field left out is kept, and null clears one")
+		return
 	}
-	if _, err := s.db.ExecContext(r.Context(), `
-		INSERT INTO user_preferences (email, default_agency, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT(email) DO UPDATE SET default_agency = excluded.default_agency, updated_at = excluded.updated_at`,
-		prefKey(id), stored, timetext.Now()); err != nil {
+	// optString reads a present field: null (or an empty string) is nil.
+	optString := func(raw json.RawMessage, field string) (*string, bool) {
+		var v *string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", field+" must be a string or null")
+			return nil, false
+		}
+		if v != nil && strings.TrimSpace(*v) == "" {
+			v = nil
+		}
+		return v, true
+	}
+	set := []string{}
+	args := []any{}
+	if hasDefault {
+		want, ok := optString(rawDefault, "defaultAgencyId")
+		if !ok {
+			return
+		}
+		var stored any
+		if want != nil {
+			choice := strings.TrimSpace(*want)
+			choices, err := s.agencyChoices(r.Context(), id)
+			if err != nil {
+				httpx.Fail500(w, s.log, "db_error", err)
+				return
+			}
+			// One answer whether the agency is not there or not the caller's.
+			if !isChoice(choices, choice) {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_default_agency",
+					"that is not an agency you can start in")
+				return
+			}
+			stored = choice
+		}
+		set = append(set, "default_agency")
+		args = append(args, stored)
+	}
+	if hasClock {
+		want, ok := optString(rawClock, "clock")
+		if !ok {
+			return
+		}
+		var stored any
+		if want != nil {
+			if *want != clock24h && *want != clock12h {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_clock", `clock must be "24h" or "12h", or null for the default`)
+				return
+			}
+			stored = *want
+		}
+		set = append(set, "clock")
+		args = append(args, stored)
+	}
+	// Insert with the named columns (the others NULL: their defaults), or
+	// update the named columns only.
+	cols := strings.Join(set, ", ")
+	marks := strings.TrimSuffix(strings.Repeat("?, ", len(set)), ", ")
+	updates := make([]string, 0, len(set)+1)
+	for _, c := range set {
+		updates = append(updates, c+" = excluded."+c)
+	}
+	updates = append(updates, "updated_at = excluded.updated_at")
+	//nolint:gosec // the column names are two literals above
+	q := `INSERT INTO user_preferences (email, ` + cols + `, updated_at) VALUES (?, ` + marks + `, ?)
+		ON CONFLICT(email) DO UPDATE SET ` + strings.Join(updates, ", ")
+	qargs := append(append([]any{prefKey(id)}, args...), timetext.Now())
+	if _, err := s.db.ExecContext(r.Context(), q, qargs...); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}

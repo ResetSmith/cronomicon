@@ -20,6 +20,7 @@ type myContext struct {
 	EffectiveDefault string  `json:"effectiveDefault"`
 	WorkingAgency    string  `json:"workingAgency"`
 	CanOverview      bool    `json:"canOverview"`
+	Clock            string  `json:"clock"`
 }
 
 func (c myContext) ids() string {
@@ -154,4 +155,69 @@ func dropAgency(t *testing.T, pool *sql.DB, agency string) {
 	exec(`DELETE FROM agency_groups WHERE agency_id = ?`, agency)
 	exec(`DELETE FROM git_repos WHERE agency_id = ?`, agency)
 	exec(`DELETE FROM agencies WHERE id = ?`, agency)
+}
+
+// 2.7.2 (UN-3): a person's clock is theirs, saved beside their default agency
+// and on its own: a field left out of the save is kept, null clears one, a
+// body that names neither is refused (it used to clear the default), and a
+// clock is "24h" or "12h". GET /me/context answers "24h" until one is chosen.
+func TestAPersonsClockAndDefaultAreSavedApart(t *testing.T) {
+	h, _ := gateServer(t)
+	finTax := gFinAdmin + "," + gTaxAdmin
+	put := func(body string) (int, string) {
+		t.Helper()
+		rec := gateReq(t, h, http.MethodPut, "/api/v1/me/preferences", finTax, body)
+		return rec.Code, rec.Body.String()
+	}
+	if got := readContext(t, h, finTax); got.Clock != "24h" {
+		t.Errorf("before any choice: clock %q, want 24h", got.Clock)
+	}
+	if c, b := put(`{"defaultAgencyId":"ag:TAX"}`); c != http.StatusOK {
+		t.Fatalf("choosing TAX = %d %s", c, b)
+	}
+	// The clock alone: the default stays.
+	if c, b := put(`{"clock":"12h"}`); c != http.StatusOK || !strings.Contains(b, `"clock":"12h"`) {
+		t.Fatalf("choosing 12h = %d %s", c, b)
+	}
+	if got := readContext(t, h, finTax); got.Clock != "12h" || got.StoredDefault == nil || *got.StoredDefault != "ag:TAX" {
+		t.Errorf("after the clock alone: clock %q, stored default %v; want 12h and ag:TAX kept", got.Clock, got.StoredDefault)
+	}
+	// The default alone: the clock stays.
+	if c, b := put(`{"defaultAgencyId":null}`); c != http.StatusOK {
+		t.Fatalf("clearing the default = %d %s", c, b)
+	}
+	if got := readContext(t, h, finTax); got.Clock != "12h" || got.StoredDefault != nil {
+		t.Errorf("after clearing the default: clock %q, stored default %v; want 12h kept and none", got.Clock, got.StoredDefault)
+	}
+	// null clears the clock: the default 24h again.
+	if c, b := put(`{"clock":null}`); c != http.StatusOK || !strings.Contains(b, `"clock":"24h"`) {
+		t.Errorf("clearing the clock = %d %s, want 200 and 24h", c, b)
+	}
+	for _, tc := range []struct {
+		body, code string
+	}{
+		{`{}`, "validation_failed"},                   // names nothing (it used to clear the default)
+		{`{"other":1}`, "validation_failed"},          // only fields the save does not know
+		{`{"clock":"24"}`, "invalid_clock"},           // not one of the two
+		{`{"clock":"auto"}`, "invalid_clock"},         // there is no automatic clock (UN-Q17's answer)
+		{`{"clock":12}`, "invalid_json"},              // not a string
+		{`{"defaultAgencyId":["x"]}`, "invalid_json"}, // not a string
+		{`[]`, "invalid_json"},                        // not an object
+		{`null`, "invalid_json"},
+	} {
+		if c, b := put(tc.body); c != http.StatusUnprocessableEntity || !strings.Contains(b, `"`+tc.code+`"`) {
+			t.Errorf("%s = %d %s, want 422 %s", tc.body, c, b, tc.code)
+		}
+	}
+	// Each refusal changed nothing.
+	if got := readContext(t, h, finTax); got.Clock != "24h" || got.StoredDefault != nil {
+		t.Errorf("after the refusals: clock %q, stored default %v; want 24h and none", got.Clock, got.StoredDefault)
+	}
+	// A clock saved by someone with no stored row yet creates it with no default.
+	if c, _ := gateReq(t, h, http.MethodPut, "/api/v1/me/preferences", gFinAdmin, `{"clock":"12h"}`).Code, ""; c != http.StatusOK {
+		t.Fatalf("a first save of the clock alone = %d", c)
+	}
+	if got := readContext(t, h, gFinAdmin); got.Clock != "12h" || got.StoredDefault != nil || got.EffectiveDefault != "ag:FIN" {
+		t.Errorf("first save of the clock: clock %q, stored %v, starts %s; want 12h, none, ag:FIN", got.Clock, got.StoredDefault, got.EffectiveDefault)
+	}
 }

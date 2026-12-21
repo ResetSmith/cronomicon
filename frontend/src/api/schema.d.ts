@@ -7168,8 +7168,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Store the caller's own default agency (v2.4.4)
-         * @description The caller's own choice of where a visit starts: an agency they may read, `global`, or `overview` for one whose grant reaches every agency; `null` clears it. Anything else is 422 `invalid_default_agency`, whether or not the agency exists. A default the caller later loses access to is ignored, not removed. CSRF required. Answers as GET /me/context.
+         * Store the caller's own choices (v2.4.4; the clock v2.7.2)
+         * @description The caller's own choices, each saved on its own: a field left out is KEPT, a field sent as `null` is cleared, and a body that names neither field is 422 `validation_failed` (before v2.7.2 a body without `defaultAgencyId`, `{}` included, cleared the default; send `null`). `defaultAgencyId` is where a visit starts: an agency they may read, `global`, or `overview` for one whose grant reaches every agency. Anything else is 422 `invalid_default_agency`, whether or not the agency exists. A default the caller later loses access to is ignored, not removed. `clock` (v2.7.2) is how the app shows them times, `24h` or `12h`; `null` is the default, 24-hour; anything else is 422 `invalid_clock`. A field that is not a string or null, or a body that is not an object, is 422 `invalid_json`. CSRF required. Answers as GET /me/context.
          */
         put: operations["putMyPreferences"];
         post?: never;
@@ -13482,6 +13482,11 @@ export interface components {
             canOverview: boolean;
             /** @description 2.5.2 (GR) — the built-in agency's name now (id `global`): Administration on a new installation (2.5.3; Central on one made with 2.5.2, Global before), until renamed. */
             globalName?: string;
+            /**
+             * @description v2.7.2 — how the caller reads times, as they chose it (PUT /me/preferences); `24h` until they choose.
+             * @enum {string}
+             */
+            clock?: "24h" | "12h";
         };
         /** @description The Operations overview (v2.4.4; GET /overview). */
         OperationsOverview: {
@@ -24776,7 +24781,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    defaultAgencyId: string | null;
+                    defaultAgencyId?: string | null;
+                    /** @enum {string|null} */
+                    clock?: "24h" | "12h" | null;
                 };
             };
         };
@@ -24791,7 +24798,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an agency the caller may start in. */
+            /** @description Names neither field (`validation_failed`), not an agency the caller may start in (`invalid_default_agency`), not a clock (`invalid_clock`), or not a string or null (`invalid_json`). */
             422: {
                 headers: {
                     [name: string]: unknown;
