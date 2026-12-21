@@ -65,6 +65,8 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindHandoverWaiting, checkHandoverWaiting}, // 2.6.1 HO-10
 		{KindReturnedToCheck, checkReturnedToCheck}, // 2.6.1 HO5
 		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
+		// 2.7.2 B1
+		{KindReactionIntervalUnanchored, checkReactionIntervalUnanchored},
 		{KindKeyBindingUnused, checkKeyBindingUnused}, // 2.5.8 SC-23
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},
 		{KindKeyUnrestricted, checkKeyUnrestricted},

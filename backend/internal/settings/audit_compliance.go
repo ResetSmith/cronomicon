@@ -232,7 +232,8 @@ func SeedAuditComplianceFromEnv(ctx context.Context, db *sql.DB, runsDays, chang
 }
 
 // GetAuditCompliance returns the stored settings, or A4 defaults if unset.
-func GetAuditCompliance(ctx context.Context, db *sql.DB) (*AuditCompliance, error) {
+// db is a *sql.DB or a *sql.Tx (a sync reads it inside its transaction).
+func GetAuditCompliance(ctx context.Context, db rowQuerier) (*AuditCompliance, error) {
 	ac := defaultAuditCompliance()
 	var raw string
 	err := db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, auditComplianceKey).Scan(&raw)

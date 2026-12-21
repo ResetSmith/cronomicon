@@ -652,6 +652,61 @@ func TestMinIntervalBeyondRetentionIsRefused(t *testing.T) {
 	}
 }
 
+// setRunsRetention stores Settings → Audit & Compliance's runs window, the
+// value the prune reads (2.7.2 B1). The blob is unmarshalled over the
+// defaults, so naming one key is enough.
+func setRunsRetention(t *testing.T, pool *sql.DB, days int) {
+	t.Helper()
+	if _, err := pool.ExecContext(context.Background(), `
+		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
+		VALUES ('auditCompliance', json_object('retentionDays', json_object('runs', ?)), 't', 't')
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, days); err != nil {
+		t.Fatalf("store the runs retention: %v", err)
+	}
+}
+
+// 2.7.2 (B1) — the ceiling is the STORED runs window, which is what prunes
+// the anchor, not CRONOMICON_RETENTION_RUNS_DAYS (a first-start seed). A
+// window lowered in the app lowers the ceiling with it.
+func TestMinIntervalCeilingFollowsTheStoredRetention(t *testing.T) {
+	api, pool := newRxAPI(t)
+	seedRxJob(t, pool, "up")
+	seedRxJob(t, pool, "down")
+	setRunsRetention(t, pool, 30)
+
+	reactionWith := func(days int) map[string]any {
+		return map[string]any{"reactions": []map[string]any{{"name": "r", "onKind": "job", "onName": "up",
+			"onSource": "cronomicon", "onOutcome": "success", "minIntervalSeconds": days * 24 * 60 * 60}}}
+	}
+	code, body := api.doRaw(http.MethodPut, "/api/v1/reactions/job/down", reactionWith(60))
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("60 days against a stored 30-day window = %d, want 422 (%s)", code, body)
+	}
+	if !strings.Contains(body, "Compliance") { // JSON escapes the &
+		t.Errorf("refusal %q should say where the window is set", body)
+	}
+	if code, body := api.doRaw(http.MethodPut, "/api/v1/reactions/job/down", reactionWith(30)); code != http.StatusOK {
+		t.Fatalf("30 days against a stored 30-day window = %d, want 200 (%s)", code, body)
+	}
+}
+
+// 2.7.2 (B1) — a window of 0 keeps runs forever: nothing is pruned, so there
+// is no ceiling. (The env seed's 0 used to be read as 90 days.)
+func TestMinIntervalHasNoCeilingWhenRunsAreKeptForever(t *testing.T) {
+	api, pool := newRxAPI(t)
+	seedRxJob(t, pool, "up")
+	seedRxJob(t, pool, "down")
+	setRunsRetention(t, pool, 0)
+
+	long := map[string]any{"name": "r", "onKind": "job", "onName": "up",
+		"onSource": "cronomicon", "onOutcome": "success",
+		"minIntervalSeconds": 400 * 24 * 60 * 60}
+	if code, body := api.doRaw(http.MethodPut, "/api/v1/reactions/job/down",
+		map[string]any{"reactions": []map[string]any{long}}); code != http.StatusOK {
+		t.Fatalf("a 400-day interval with runs kept forever = %d, want 200 (%s)", code, body)
+	}
+}
+
 // The API and YAML surfaces must agree on what a legal name is, or "move this
 // reaction into Git" becomes a debugging session.
 func TestReactionNameSlugMatchesTheYamlRule(t *testing.T) {

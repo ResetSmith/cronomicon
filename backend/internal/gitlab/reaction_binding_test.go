@@ -318,3 +318,66 @@ func TestReactionToASiblingInTheSameRepoValidatesOnFirstSync(t *testing.T) {
 			"definitions, so this must not need a second sync", n)
 	}
 }
+
+// 2.7.2 (B1) — a reaction in a file whose minimum interval is longer than the
+// STORED runs window is stored as written (a retention change must not drop a
+// reaction) and named in the repository's problems as a warning. Inside the
+// window, nothing is said.
+func TestReactionLongerThanTheRunsWindowIsAWarningNotARefusal(t *testing.T) {
+	pool := mustOpenDB(t)
+	svc := &Service{db: pool, cloneDir: t.TempDir()}
+	seedRxDefinition(t, pool, "job", "git", "extract")
+	if _, err := pool.Exec(`INSERT INTO settings (key, value, last_modified_by, last_modified_at)
+		VALUES ('auditCompliance', '{"retentionDays":{"runs":30}}', 't', 't')`); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(minInterval int) []syncProblem {
+		t.Helper()
+		set := &problemSet{}
+		svc.setProblems(set)
+		defer svc.setProblems(nil)
+		j := rxJob("load", ReactionEntry{
+			Name: "after-extract", OnKind: "job", OnName: "extract", OnOutcome: "success",
+			MinIntervalSeconds: minInterval,
+		})
+		j.SourcePath = "jobs/load.yaml"
+		tx, err := pool.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		now := time.Now().UTC().Format(time.RFC3339)
+		if err := svc.upsertJobs(context.Background(), tx, []JobYAML{j}, nil, nil, now, "sha1"); err != nil {
+			t.Fatalf("upsertJobs: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		var stored int
+		if err := pool.QueryRow(`SELECT min_interval_seconds FROM reactions WHERE owner_name='load' AND name='after-extract'`).Scan(&stored); err != nil {
+			t.Fatalf("the reaction was not stored: %v", err)
+		}
+		if stored != minInterval {
+			t.Errorf("stored min_interval_seconds = %d, want %d (as written)", stored, minInterval)
+		}
+		// Only this check's warnings: the fixture's job has no scope, which is
+		// a warning of its own.
+		var mine []syncProblem
+		for _, pr := range set.all() {
+			if strings.Contains(pr.message, "minIntervalSeconds") {
+				mine = append(mine, pr)
+			}
+		}
+		return mine
+	}
+
+	if got := run(60 * 86400); len(got) != 1 || got[0].severity != problemWarning ||
+		got[0].path != "jobs/load.yaml" || !strings.Contains(got[0].message, "after-extract") ||
+		!strings.Contains(got[0].message, "Audit & Compliance") {
+		t.Errorf("60 days against a 30-day window: problems = %+v, want one warning on jobs/load.yaml naming the reaction and the setting", got)
+	}
+	if got := run(30 * 86400); len(got) != 0 {
+		t.Errorf("30 days against a 30-day window: problems = %+v, want none", got)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
+	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -490,13 +491,22 @@ var reactionNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // reactionIntervalCeiling is the longest min_interval that can still be
 // anchored, in seconds: the runs retention window, which reaction_deliveries
-// shares.
-func (s *Server) reactionIntervalCeiling() int {
-	days := 90
-	if s.cfg != nil && s.cfg.RetentionRunsDays > 0 {
-		days = s.cfg.RetentionRunsDays
+// shares (db/retention.go prunes it by the runs window). ok is false when
+// runs are kept forever (a window of 0): then nothing is pruned and there is
+// no ceiling.
+//
+// 2.7.2 (B1): the window is the STORED one, Settings → Audit & Compliance,
+// which is what the prune reads on every sweep. It used to be
+// CRONOMICON_RETENTION_RUNS_DAYS, a first-start seed only: a window lowered
+// in the app let an interval through that the prune then disarmed, and a
+// window of 0 read as 90 days.
+func (s *Server) reactionIntervalCeiling(ctx context.Context) (seconds int, ok bool, err error) {
+	ac, err := settings.GetAuditCompliance(ctx, s.db)
+	if err != nil {
+		return 0, false, err
 	}
-	return days * 24 * 60 * 60
+	seconds, ok = reaction.IntervalCeiling(ac.RetentionDays.Runs)
+	return seconds, ok, nil
 }
 
 // reactionRef identifies one side of a reaction edge.
@@ -543,10 +553,16 @@ func (s *Server) validateReactions(r *http.Request, owner reactionRef, in []reac
 		// table is pruned with runs. An interval longer than the retention window
 		// silently disarms itself once the anchor row is swept, which is worse
 		// than an error naming the limit.
-		if max := s.reactionIntervalCeiling(); x.MinIntervalSeconds > max {
+		max, bounded, err := s.reactionIntervalCeiling(r.Context())
+		if err != nil {
+			// The window cannot be read: refuse rather than guess one.
+			return fmt.Errorf("read the runs retention window: %w", err)
+		}
+		if bounded && x.MinIntervalSeconds > max {
 			return badReaction(fmt.Sprintf(
-				"%s: minIntervalSeconds %d exceeds the %d-second run-retention window, so the "+
-					"brake would silently disarm once its anchor is pruned",
+				"%s: minIntervalSeconds %d exceeds the %d-second run-retention window "+
+					"(Settings → Audit & Compliance), so the brake would silently disarm "+
+					"once its anchor is pruned",
 				x.Name, x.MinIntervalSeconds, max))
 		}
 

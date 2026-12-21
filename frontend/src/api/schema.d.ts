@@ -10498,6 +10498,18 @@ export interface components {
              *       detail names the jobs (the first ten, and how many more). Subject:
              *       the agency's id. Filed under that agency. It clears when the
              *       agency has none.
+             *     - `reaction_interval_unanchored` — v2.7.2: an agency's reactions
+             *       whose minimum interval is longer than the runs retention window
+             *       (Settings → Audit & Compliance). The interval is measured from the
+             *       last delivery that fired, which is pruned with runs, so after that
+             *       it no longer holds. A reaction saved in the app is refused such an
+             *       interval; one in a file is stored as written (sync warns), and one
+             *       saved before the window was lowered is listed too. Not listed: a
+             *       disabled reaction, one of a definition in the recycle bin, and
+             *       anything while runs are kept forever (a window of 0). The detail
+             *       names each reaction with its definition and interval (the first
+             *       ten, and how many more). Subject: the agency's id. Filed under the
+             *       reacting definition's agency. It clears when the agency has none.
              *     - `handover_waiting` — v2.6.1: an agency's definitions built in the
              *       app that were marked to be handed over to its repository 14 days
              *       ago or more and whose files no sync has taken up. A reminder: a
