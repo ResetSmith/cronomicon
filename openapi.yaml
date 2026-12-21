@@ -11958,8 +11958,13 @@ components:
 
     JobStatus:
       type: string
-      description: Aggregate job state shown in the Jobs table.
-      enum: [running, success, danger, paused, idle, queued]
+      description: >-
+        Aggregate job state shown in the Jobs table: paused, else the newest
+        run that ran (running, queued, success, warning; a failed or killed
+        one is danger), else idle. v2.7.2: a job whose last run warned is
+        `warning`; before, it was `danger`, so `GET /jobs?status=danger` no
+        longer lists it and `?status=warning` does.
+      enum: [running, success, warning, danger, paused, idle, queued]
 
     RunStatus:
       type: string

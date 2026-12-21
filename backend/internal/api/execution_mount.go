@@ -485,10 +485,14 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Display status, mirroring deriveJobStatus (paused > latest-run state > idle).
+	// 2.7.2 (item 25): a last run that warned is 'warning', as the run itself
+	// reads (mapRunStatus), not 'danger'; only a failed or killed one is. No
+	// run is stored as 'danger' (it is a display value), so there is no arm
+	// for it. TestTheJobListAndDetailAgreeOnStatus holds the two equal.
 	derived := `SELECT *, CASE
 			WHEN enabled = 0 OR paused_count > 0 THEN 'paused'
-			WHEN last_run_status IN ('running', 'queued', 'success') THEN last_run_status
-			WHEN last_run_status IN ('failure', 'killed', 'danger', 'warning') THEN 'danger'
+			WHEN last_run_status IN ('running', 'queued', 'success', 'warning') THEN last_run_status
+			WHEN last_run_status IN ('failure', 'killed') THEN 'danger'
 			ELSE 'idle'
 		END AS status FROM (` + inner + `)`
 
@@ -6008,9 +6012,10 @@ func (s *Server) deriveJobStatus(r *http.Request, source, jobName, jobUID string
 			return "queued"
 		case "success":
 			return "success"
-		case "failure", "killed", "danger":
-			return "danger"
 		case "warning":
+			// 2.7.2 (item 25): Warn, as the run itself reads; it was Failed.
+			return "warning"
+		case "failure", "killed":
 			return "danger"
 		}
 	}

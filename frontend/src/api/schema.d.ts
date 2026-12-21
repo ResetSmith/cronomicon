@@ -7681,10 +7681,10 @@ export interface components {
         /** @enum {string} */
         RunType: "bash" | "ansible" | "terraform" | "powershell" | "perl" | "python";
         /**
-         * @description Aggregate job state shown in the Jobs table.
+         * @description Aggregate job state shown in the Jobs table: paused, else the newest run that ran (running, queued, success, warning; a failed or killed one is danger), else idle. v2.7.2: a job whose last run warned is `warning`; before, it was `danger`, so `GET /jobs?status=danger` no longer lists it and `?status=warning` does.
          * @enum {string}
          */
-        JobStatus: "running" | "success" | "danger" | "paused" | "idle" | "queued";
+        JobStatus: "running" | "success" | "warning" | "danger" | "paused" | "idle" | "queued";
         /**
          * @description success | warning | danger map to the prototype's history statuses; killed runs surface as danger with a reason; cancelled is a display-only status for a soft-cancelled workflow run (WB-S2).
          * @enum {string}
