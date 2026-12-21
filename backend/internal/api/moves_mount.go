@@ -11,13 +11,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -502,7 +502,7 @@ func (s *Server) putMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := auth.IdentityFrom(r.Context())
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	// Marking again is the same mark, and records nothing, unless a return's
 	// is judged on another state of the file than before: then it is judged
 	// anew, and that is recorded.

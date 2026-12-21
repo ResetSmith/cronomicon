@@ -34,6 +34,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/sortparam"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -2212,7 +2213,7 @@ func (s *Server) pauseJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	src := s.defSource(r, "jobs", jobID)
 	_, err := s.db.ExecContext(r.Context(), `
 		INSERT INTO paused_jobs (source, owner_kind, name, paused_by, paused_at, owner_uid)
@@ -2518,7 +2519,7 @@ type runStop struct {
 // else may: the guarded write, the kill queued for the runner, the run-end
 // activity and the change-log row. false when the run was already terminal.
 func (s *Server) stopRun(ctx context.Context, st runStop) (bool, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// Reconcile to terminal, with the operator's disposition as the status.
 	//
@@ -3228,7 +3229,7 @@ func (s *Server) patchWorkflow(eng *workflow.Engine) http.HandlerFunc {
 			return
 		}
 
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		wfSrc := s.defSource(r, "workflows", wfID)
 		if body.Disabled {
 			_, _ = s.db.ExecContext(r.Context(), `
@@ -3441,7 +3442,7 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 		_ = workflow.InsertChangeLog(r.Context(), s.db, s.workflowAgency(r.Context(), wr.UID), id.Email, "Workflows", "Triggered", wr.Name, "workflow run "+result.TraceID)
 
 		// Build and return a WorkflowRun response.
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		resp := map[string]any{
 			"traceId":      result.TraceID,
 			"workflowId":   wr.ID,

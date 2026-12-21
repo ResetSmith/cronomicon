@@ -16,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/calendar"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -473,7 +474,7 @@ func (s *Server) createCalendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO calendars(source, name, description, global, record_suppressed,
 		                      created_by, created_at, last_modified_by, last_modified_at, owner_agency)
@@ -556,7 +557,7 @@ func (s *Server) updateCalendar(w http.ResponseWriter, r *http.Request) {
 	if !s.calendarKindStill(w, r, tx, owner, name, was) {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := tx.ExecContext(r.Context(), `
 		UPDATE calendars SET description=?, global=?, record_suppressed=?,
 		                     last_modified_by=?, last_modified_at=?
@@ -643,7 +644,7 @@ func (s *Server) replaceCalendarDays(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := tx.ExecContext(r.Context(),
 		`UPDATE calendars SET last_modified_by=?, last_modified_at=? WHERE owner_agency=? AND name=?`,
 		id.Email, now, owner, name); err != nil {

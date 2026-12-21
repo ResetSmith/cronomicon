@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
@@ -19,6 +18,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -241,7 +241,7 @@ func (s *Server) writeComposedSchedule(w http.ResponseWriter, r *http.Request, i
 	}
 
 	envJSON := scheduleEnvJSON(in.Env)
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	hash := gitlab.ScheduleContentHash(cron, in.Env, deref(startAt), deref(endAt), interval, skipCals, onlyCals)
 
 	// On an edit, WHICH schedule: its uid, resolved once from the owner and
@@ -441,7 +441,7 @@ func (s *Server) deleteScheduleDef(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := tx.ExecContext(r.Context(),
 		`UPDATE schedules SET deleted_at=?, deleted_by=? WHERE uid=? AND deleted_at IS NULL`,
 		now, id.Email, schedUID)

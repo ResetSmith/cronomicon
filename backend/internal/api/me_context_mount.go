@@ -8,11 +8,11 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The agency switcher's choices and defaults (2.4.4 S4; plan-2.4.4 §3, SW-2,
@@ -238,7 +238,7 @@ func (s *Server) putMyPreferences(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.db.ExecContext(r.Context(), `
 		INSERT INTO user_preferences (email, default_agency, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(email) DO UPDATE SET default_agency = excluded.default_agency, updated_at = excluded.updated_at`,
-		prefKey(id), stored, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		prefKey(id), stored, timetext.Now()); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}

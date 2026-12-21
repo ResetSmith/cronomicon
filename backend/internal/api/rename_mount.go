@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
@@ -17,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/rename"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -111,7 +111,7 @@ func (s *Server) doRename(w http.ResponseWriter, r *http.Request, id auth.Identi
 	}
 	req.NewName = strings.TrimSpace(in.Name)
 	req.Actor = id.Email
-	req.At = time.Now().UTC().Format(time.RFC3339)
+	req.At = timetext.Now()
 	dryRun := r.URL.Query().Get("dryRun") == "1" || r.URL.Query().Get("dryRun") == "true"
 
 	tx, err := s.db.BeginTx(ctx, nil)

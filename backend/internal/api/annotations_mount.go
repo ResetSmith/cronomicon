@@ -7,10 +7,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -227,7 +227,7 @@ func (s *Server) writeAnnotation(w http.ResponseWriter, r *http.Request, kind, t
 		  notes      = excluded.notes,
 		  updated_by = excluded.updated_by,
 		  updated_at = excluded.updated_at`,
-		kind, uid, crit, in.Contact, in.Notes, actor, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		kind, uid, crit, in.Contact, in.Notes, actor, timetext.Now()); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}

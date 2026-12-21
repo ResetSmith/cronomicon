@@ -11,6 +11,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/calendar"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The installation-wide freeze (2.4.0, §0a, open point 2): an installation
@@ -105,7 +106,7 @@ func (s *Server) putFreeze(w http.ResponseWriter, r *http.Request) {
 	}
 	before, _ := calendar.ReadFreeze(r.Context(), s.db)
 	wasState := calendar.FreezeState(before, time.Now())
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	f := calendar.Freeze{On: in.On, Reason: in.Reason, SetBy: id.Email, SetAt: now}
 	if !from.IsZero() {
 		f.From = from.Format(time.RFC3339)

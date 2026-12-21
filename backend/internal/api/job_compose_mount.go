@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
@@ -23,6 +22,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -477,7 +477,7 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := tx.ExecContext(r.Context(),
 		`UPDATE jobs SET deleted_at=?, deleted_by=?
 		  WHERE (uid = ? OR (? = '' AND source='cronomicon' AND name = ?)) AND deleted_at IS NULL`,
@@ -928,7 +928,7 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 	if in.ContinueOnError {
 		continueOnErr = 1
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if composeDryRun(r.Context()) {
 		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
 		return

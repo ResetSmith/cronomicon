@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // mountAccess registers the Users & Roles surface (LB3): the roles CRUD (RB-8)
@@ -163,7 +163,7 @@ type roleInput struct {
 // writeRole upserts a role row and refreshes the process cache. Shared by create
 // and update so the column list exists once.
 func (s *Server) writeRole(ctx context.Context, name string, in roleInput, builtin bool, actor string, create bool) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	p := in.Permissions
 	b := 0
 	if builtin {

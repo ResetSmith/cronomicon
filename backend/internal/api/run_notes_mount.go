@@ -7,11 +7,11 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -175,7 +175,7 @@ func (s *Server) writeRunNote(w http.ResponseWriter, r *http.Request, col, trace
 	}
 	ctx := r.Context()
 	relation := auditlog.ActorRelation(ctx, agency)
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
