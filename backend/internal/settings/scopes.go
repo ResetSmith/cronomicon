@@ -10,13 +10,13 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Scope is the wire representation of a scope (both local and git-source).
@@ -447,7 +447,7 @@ func CreateScope(ctx context.Context, database *sql.DB, inp LocalScopeInput, act
 		}
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 
 	tx, err := database.BeginTx(ctx, nil)
@@ -575,7 +575,7 @@ func UpdateScopeIn(ctx context.Context, database *sql.DB, tx *sql.Tx, id string,
 		}
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	newName := existing.Scope
 
 	if updateInventoryCols {

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // AuditCompliance maps the openapi AuditComplianceSettings schema: the A4
@@ -215,7 +215,7 @@ func SeedAuditComplianceFromEnv(ctx context.Context, db *sql.DB, runsDays, chang
 	if err != nil {
 		return false, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
 		VALUES (?, ?, ?, ?)
@@ -258,7 +258,7 @@ func UpdateAuditCompliance(ctx context.Context, db *sql.DB, inp AuditCompliance,
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
 		VALUES (?, ?, ?, ?)

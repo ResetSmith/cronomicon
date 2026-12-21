@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Sentinel errors for webhook-secret rotation, so the handler can map them to
@@ -295,7 +296,7 @@ func GetGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Confi
 // (connecting a repository is a route of its own, Phase R6). Global's row is
 // written if it is somehow missing.
 func UpdateGitlabConfig(ctx context.Context, database *sql.DB, appCfg *config.Config, repoID string, inp GitlabConfig, actor string) (*GitlabConfig, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	var patEnc *string
 	if inp.Pat != "" && !isMaskedSecret(inp.Pat) {
@@ -524,7 +525,7 @@ func RotateWebhookSecret(ctx context.Context, database *sql.DB, appCfg *config.C
 		}
 	}
 
-	nowTime := time.Now().UTC().Format(time.RFC3339)
+	nowTime := timetext.Now()
 	// The three secret columns and nothing else. This was an upsert that, on an
 	// installation with no row yet (configured by environment alone), created
 	// the row with the webhook flags at their column default, then 0: the first

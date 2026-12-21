@@ -8,9 +8,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Keys by runner (2.5.7 RK1). An assignment (runner_keys, migration 1740) says
@@ -235,7 +235,7 @@ func SetKeyRunners(ctx context.Context, database *sql.DB, credentialID string, r
 
 	ch := &KeyRunnersChange{Added: []string{}, Removed: []string{}}
 	want := map[string]bool{}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	for _, id := range runnerIDs {
 		want[id] = true
 		if current[id] {

@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The local runner (LR-1, LR-38 to LR-46; v2.3.0).
@@ -217,7 +217,7 @@ func EnsureLocalRunner(ctx context.Context, database *sql.DB, seedEnabled bool, 
 	if err != nil {
 		return "", false, err
 	}
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	if id == "" {
 		if seedConcurrency <= 0 {
 			seedConcurrency = 4
@@ -342,7 +342,7 @@ func SetLocalRunner(ctx context.Context, database *sql.DB, forbid bool, enabled 
 	if id == "" {
 		return nil, ErrNoLocalRunner
 	}
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	owner, err := localRunnerOwner(ctx, tx)
 	if err != nil {
 		return nil, err
@@ -508,7 +508,7 @@ func SetLocalRunnerOwner(ctx context.Context, database *sql.DB, agencyID, actor 
 			return nil, false, fmt.Errorf("give the local runner to %s: its %s: %w", targetName, st.what, err)
 		}
 	}
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	if wasOn {
 		if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = 'false', last_modified_by = ?, last_modified_at = ? WHERE key = ?`,
 			actor, ts, localRunnerEnabledKey); err != nil {

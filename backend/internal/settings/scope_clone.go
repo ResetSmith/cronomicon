@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Cloning a scope to an agency (2.4.0 Phase R6; the owner's decision of
@@ -88,7 +88,7 @@ func CloneScope(ctx context.Context, database *sql.DB, srcID, name, targetAgency
 		return nil, counts, fmt.Errorf("clone scope: read the scope: %w", err)
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO scopes (id, name, source, description, created_by, created_at, last_modified_by, last_modified_at,

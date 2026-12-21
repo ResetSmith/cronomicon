@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // "Refuse runners without memory-backed storage" (2.5.7 RK-10, question 233):
@@ -78,7 +78,7 @@ func SetAgencyRunnerStorage(ctx context.Context, database *sql.DB, agencyID stri
 	res, err := database.ExecContext(ctx,
 		`UPDATE agencies SET refuse_disk_storage = ?, last_modified_by = ?, last_modified_at = ?
 		  WHERE id = ? AND refuse_disk_storage <> ?`,
-		refuse, actor, time.Now().UTC().Format(time.RFC3339), agencyID, refuse)
+		refuse, actor, timetext.Now(), agencyID, refuse)
 	if err != nil {
 		return RunnerStorage{}, fmt.Errorf("set the agency's storage switch: %w", err)
 	}
@@ -106,7 +106,7 @@ func SetInstallationRefusesDiskStorage(ctx context.Context, database *sql.DB, re
 		`INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, ?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value,
 		  last_modified_by = excluded.last_modified_by, last_modified_at = excluded.last_modified_at`,
-		execspec.RefuseDiskStorageKey, v, actor, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		execspec.RefuseDiskStorageKey, v, actor, timetext.Now()); err != nil {
 		return fmt.Errorf("upsert setting %q: %w", execspec.RefuseDiskStorageKey, err)
 	}
 	audit(ctx, database, agencyid.Global, actor, "Runners", "storage-refusal-set", "every agency", storageWords(refuse))

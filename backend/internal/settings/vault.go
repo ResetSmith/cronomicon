@@ -17,6 +17,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/secretstore"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 type VaultConfig struct {
@@ -128,7 +129,7 @@ func GetVaultConfig(ctx context.Context, database *sql.DB, appCfg *config.Config
 
 // UpdateVaultConfig updates the vault_config singleton.
 func UpdateVaultConfig(ctx context.Context, database *sql.DB, appCfg *config.Config, inp VaultConfig, actor string) (*VaultConfig, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// Validate before the SQL CHECK constraint can turn a bad enum into a 500.
 	if inp.AuthMethod != "" && inp.AuthMethod != "approle" && inp.AuthMethod != "token" {

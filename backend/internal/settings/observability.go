@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 type ObservabilityConfig struct {
@@ -85,7 +85,7 @@ func GetObservabilityConfig(ctx context.Context, database *sql.DB, appCfg *confi
 
 // UpdateObservabilityConfig updates the observability settings.
 func UpdateObservabilityConfig(ctx context.Context, database *sql.DB, appCfg *config.Config, inp ObservabilityConfig, actor string) (*ObservabilityConfig, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// The mask a read returned, sent back by the form: not a token. From here
 	// on it is what an omitted token is, "keep the stored one" (isMaskedSecret).

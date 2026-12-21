@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/hostkeys"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Scope↔runner bindings — the write side (the scope-bound-runners plan, SB band;
@@ -105,7 +105,6 @@ func boundScopeBusy(ctx context.Context, q interface {
 // is bound to nothing. Mapped 409: the caller's view is stale.
 var ErrNoBindings = errors.New("runner is not bound to any scope")
 
-func nowRFC3339() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // normalizeIDs trims, drops blanks and de-dupes, preserving first-seen order.
 func normalizeIDs(in []string) []string {
@@ -178,7 +177,7 @@ func SetScopeRunners(ctx context.Context, database *sql.DB, scopeID string, runn
 		return nil, fmt.Errorf("set scope runners: %w", err)
 	}
 	want := make(map[string]bool, len(ids))
-	now := nowRFC3339()
+	now := timetext.Now()
 	for _, id := range ids {
 		want[id] = true
 		if current[id] {
@@ -368,7 +367,7 @@ func ReplaceScopeRunner(ctx context.Context, database *sql.DB, fromRunnerID, toR
 	// OR IGNORE, then sweep: a scope already bound to BOTH runners would collide
 	// on the primary key, and for that scope the right outcome is simply that
 	// the old row goes.
-	now := nowRFC3339()
+	now := timetext.Now()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE OR IGNORE scope_runners
 		   SET runner_id = ?, runner_name = ?, bound_by = ?, bound_at = ?
@@ -504,7 +503,7 @@ func DismissRetiredPins(ctx context.Context, database *sql.DB, ids []int64, acto
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	now := nowRFC3339()
+	now := timetext.Now()
 	n := 0
 	for _, id := range ids {
 		res, err := database.ExecContext(ctx, `

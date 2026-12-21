@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The host key shown on a host record is the one the LOCAL RUNNER
@@ -212,7 +212,7 @@ func SetSshHostStatus(ctx context.Context, database *sql.DB, id, status, checked
 
 // CreateSshHost inserts a new SSH host.
 func CreateSshHost(ctx context.Context, database *sql.DB, inp SshHostInput, actor string) (*SshHost, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 	port := inp.Port
 	if port == 0 {
@@ -243,7 +243,7 @@ func UpdateSshHost(ctx context.Context, database *sql.DB, id string, inp SshHost
 	if existing, _ := GetSshHost(ctx, database, id); existing != nil && existing.Source == "git" {
 		return nil, fmt.Errorf("only cronomicon-source hosts are editable (this host is imported from inventory by sync)")
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	port := inp.Port
 	if port == 0 {
 		port = 22

@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The address alerts link to (2.5.2 OP2.1, replacing OP-7's
@@ -79,7 +79,7 @@ func SetAlertLinkAddress(ctx context.Context, database *sql.DB, address, actor s
 	if err != nil {
 		return AlertLinkAddress{}, err
 	}
-	a := AlertLinkAddress{Address: address, Source: "set", By: actor, At: time.Now().UTC().Format(time.RFC3339)}
+	a := AlertLinkAddress{Address: address, Source: "set", By: actor, At: timetext.Now()}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return AlertLinkAddress{}, err
@@ -111,7 +111,7 @@ func DetectAlertLinkAddress(ctx context.Context, database *sql.DB, address, acto
 	if address == "" {
 		return AlertLinkAddress{}, false, ErrInvalidAlertLinkAddress
 	}
-	a = AlertLinkAddress{Address: address, Source: "detected", By: actor, At: time.Now().UTC().Format(time.RFC3339)}
+	a = AlertLinkAddress{Address: address, Source: "detected", By: actor, At: timetext.Now()}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return AlertLinkAddress{}, false, err

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // A scope's choice of how its hosts are reached (2.5.8 SC-8): "key", the
@@ -162,7 +162,7 @@ func SetScopeSSHAuth(ctx context.Context, database *sql.DB, scopeID, auth, actor
 		return nil, ErrSetupRunBusy
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE scopes SET ssh_auth = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
-		auth, actor, time.Now().UTC().Format(time.RFC3339), scopeID); err != nil {
+		auth, actor, timetext.Now(), scopeID); err != nil {
 		return nil, fmt.Errorf("set the scope's SSH authentication: %w", err)
 	}
 	// A switch back to keys clears the scope's retired keys ("Answers" row
