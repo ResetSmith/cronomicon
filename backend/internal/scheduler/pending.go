@@ -12,6 +12,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Ad-hoc run scheduling (AR) — promotion of pending_runs into real runs.
@@ -762,7 +763,7 @@ func InsertReactionPendingRun(ctx context.Context, database *sql.DB, p pendingRe
 			  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?)
 			END))`,
 		id, p.Kind, p.Name, p.Source, scopeVal, p.RunAt,
-		time.Now().UTC().Format(time.RFC3339), paramsJSON,
+		timetext.Now(), paramsJSON,
 		p.OriginRef, p.Depth, envVal,
 		p.OwnerUID, p.Kind, p.Name, p.Source, p.Name, p.Source)
 	if err != nil {
@@ -806,7 +807,7 @@ func InsertPendingRun(ctx context.Context, database *sql.DB, kind, name, source,
 			  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?)
 			END))`,
 		id, kind, name, source, scopeVal, runAt, scheduledBy,
-		time.Now().UTC().Format(time.RFC3339), paramsJSON,
+		timetext.Now(), paramsJSON,
 		ownUID, kind, name, source, name, source)
 	if err != nil {
 		return "", err

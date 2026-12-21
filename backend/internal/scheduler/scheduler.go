@@ -37,6 +37,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 const (
@@ -1525,7 +1526,7 @@ func recordSkippedWorkflowFire(ctx context.Context, database *sql.DB, uid, sourc
 	// re-alerted for — every enumerated fire instead of one per episode.
 	now := rec.At
 	if now == "" {
-		now = time.Now().UTC().Format(time.RFC3339)
+		now = timetext.Now()
 	}
 	// workflow_id is left NULL: it is a nullable convenience join (migration 030)
 	// and a suppressed fire has no run to correlate. workflow_name + source is the
@@ -1648,7 +1649,7 @@ func EnqueueRowWithID(ctx context.Context, database *sql.DB, row RunRow) (string
 		// The row is committed and its agencies are not: no runner would ever
 		// claim it, and it counted toward the cap until retention (2.4.2,
 		// present defect 66). It is closed, failed, with the reason.
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		if _, uerr := database.ExecContext(ctx,
 			`UPDATE runs SET status = 'failure', queued_reason = ?, started_at = COALESCE(started_at, ?), completed_at = ?
 			  WHERE id = ? AND status = 'queued'`, ReasonRunAgenciesUnwritten, now, now, traceID); uerr != nil {

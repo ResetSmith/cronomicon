@@ -2,11 +2,11 @@ package scheduler
 
 import (
 	"context"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/calendar"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The freeze tick (2.5.9 FO-13, question 266 (a)): a run already queued when a
@@ -74,7 +74,7 @@ func (s *Scheduler) EndFrozenQueuedRuns(ctx context.Context) {
 				byCal = fs[0].Name
 			}
 		}
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		res, err := s.db.ExecContext(ctx, `
 			UPDATE runs SET status = 'skipped', completed_at = ?, queued_reason = ?, suppressed_by_calendar = ?
 			 WHERE id = ? AND status = 'queued'`, now, reason, byCal, r.id)
