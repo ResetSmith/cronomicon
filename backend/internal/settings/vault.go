@@ -32,7 +32,21 @@ type VaultConfig struct {
 	Status         string  `json:"status"` // ok | degraded | unconfigured
 	LastModifiedBy string  `json:"lastModifiedBy,omitempty"`
 	LastModifiedAt string  `json:"lastModifiedAt,omitempty"`
+	// Source says which connection is in force (2.7.2 B2): "environment" when
+	// CRONOMICON_VAULT_ADDR and an AppRole are both set (ResolveVaultRuntime's
+	// rule), else "stored". Every other field above is the STORED row's,
+	// whichever is in force, so a save of what was read changes nothing.
+	Source string `json:"source"`
+	// EnvironmentAddr is CRONOMICON_VAULT_ADDR when it is set: in force when
+	// Source is "environment", ignored (no AppRole beside it) when "stored".
+	EnvironmentAddr string `json:"environmentAddr,omitempty"`
 }
+
+// VaultSourceEnvironment and VaultSourceStored are VaultConfig.Source's values.
+const (
+	VaultSourceEnvironment = "environment"
+	VaultSourceStored      = "stored"
+)
 
 // GetVaultConfig reads the vault_config singleton.
 func GetVaultConfig(ctx context.Context, database *sql.DB, appCfg *config.Config) (*VaultConfig, error) {
@@ -78,37 +92,28 @@ func GetVaultConfig(ctx context.Context, database *sql.DB, appCfg *config.Config
 		}
 	}
 
-	// Apply environment overrides if set (E.3)
-	var finalAddr = cfg.Addr
-	if appCfg.VaultAddr != "" {
-		finalAddr = appCfg.VaultAddr
-		cfg.Addr = finalAddr
-	}
-
-	var finalRoleID = cfg.RoleId
-	var finalSecretID = ""
-	envRoleID, envSecretID, envOk := appCfg.VaultAppRole()
-	if envOk {
-		finalRoleID = envRoleID
-		finalSecretID = envSecretID
-		cfg.RoleId = finalRoleID
-		cfg.RoleIdSet = true
-		cfg.SecretIdSet = true
-		// Env creds are AppRole by construction, and ResolveVaultRuntime gives them
-		// precedence — so report the method actually in force, not the stored one.
-		cfg.AuthMethod = "approle"
+	// 2.7.2 (B2): the fields above are the stored row's and stay so. They used
+	// to be overlaid with the environment field by field, an address alone
+	// included, while ResolveVaultRuntime uses the environment only when the
+	// address AND an AppRole are both set: the card showed (and health-checked)
+	// a connection no run used, and saving what it showed wrote the
+	// environment's address into vault_config. Which connection is in force is
+	// Source; the status is the health of THAT connection.
+	cfg.EnvironmentAddr = appCfg.VaultAddr
+	var addrInForce, methodInForce, roleInForce, secretInForce string
+	if envRoleID, envSecretID, envOk := appCfg.VaultAppRole(); envOk {
+		cfg.Source = VaultSourceEnvironment
+		addrInForce, methodInForce, roleInForce, secretInForce = appCfg.VaultAddr, "approle", envRoleID, envSecretID
 	} else {
-		// Decrypt secret ID from DB if not overridden by env
+		cfg.Source = VaultSourceStored
+		addrInForce, methodInForce, roleInForce = cfg.Addr, cfg.AuthMethod, cfg.RoleId
 		if secretIdEnc.Valid && secretIdEnc.String != "" {
-			decrypted, err := secrets.DecryptSetting(appCfg, secrets.SettingsBinding(secrets.LabelVaultSecretID, ""), secretIdEnc.String)
-			if err == nil {
-				finalSecretID = decrypted
+			if decrypted, err := secrets.DecryptSetting(appCfg, secrets.SettingsBinding(secrets.LabelVaultSecretID, ""), secretIdEnc.String); err == nil {
+				secretInForce = decrypted
 			}
 		}
 	}
-
-	// Calculate Vault Status
-	cfg.Status = checkVaultStatus(finalAddr, cfg.AuthMethod, finalRoleID, finalSecretID, appCfg.VaultCAFile,
+	cfg.Status = checkVaultStatus(addrInForce, methodInForce, roleInForce, secretInForce, appCfg.VaultCAFile,
 		httpx.EgressPolicy{AllowPrivate: appCfg.OutboundAllowPrivate, AllowLoopback: appCfg.OutboundAllowLoopback})
 
 	return cfg, nil
@@ -238,6 +243,20 @@ func checkVaultStatus(addr, authMethod, roleID, secretID, caFile string, egress 
 		return "ok"
 	}
 	return "degraded"
+}
+
+// VaultEnvironmentAddrIgnored reports whether CRONOMICON_VAULT_ADDR is set
+// with no AppRole beside it (2.7.2 B2). The environment is in force only with
+// both (ResolveVaultRuntime), so the stored connection is used and the address
+// is ignored: start-up says so, and so does Settings → Installation secret
+// store. (config.VaultAppRole ignores an AppRole without the address, so the
+// address alone is the one partly set case.)
+func VaultEnvironmentAddrIgnored(appCfg *config.Config) bool {
+	if appCfg == nil || appCfg.VaultAddr == "" {
+		return false
+	}
+	_, _, envOk := appCfg.VaultAppRole()
+	return !envOk
 }
 
 // VaultRuntime is the effective Vault connection Cronomicon should use: the

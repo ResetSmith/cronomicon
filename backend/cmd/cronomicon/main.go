@@ -260,6 +260,13 @@ func run() error {
 		logger.Warn("environment settings that this version no longer reads are set: the built-in agency has no "+
 			"repository and enrols no agents; remove them", "settings", strings.Join(ignoredEnv, ", "))
 	}
+	// 2.7.2 (B2): the environment's Vault connection is in force only with the
+	// address AND an AppRole; the address alone is ignored.
+	if settings.VaultEnvironmentAddrIgnored(cfg) {
+		logger.Warn("CRONOMICON_VAULT_ADDR is set without an AppRole (CRONOMICON_VAULT_ROLE_ID and "+
+			"CRONOMICON_VAULT_SECRET_ID, or their _FILE forms) and is ignored: the connection stored under "+
+			"Settings → Installation secret store is used", "addr", cfg.VaultAddr)
+	}
 	if err := notices.RunChecks(context.Background(), pool); err != nil {
 		logger.Warn("notices: boot checks failed", "err", err)
 	}

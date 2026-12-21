@@ -12755,8 +12755,18 @@ export interface components {
             secretId?: string;
             readonly secretIdSet?: boolean;
             namespace?: string | null;
-            /** @enum {string} */
+            /**
+             * @description The health of the connection IN FORCE (see source), not necessarily of the stored one.
+             * @enum {string}
+             */
             readonly status?: "ok" | "degraded" | "unconfigured";
+            /**
+             * @description v2.7.2: which connection is in force. `environment` when CRONOMICON_VAULT_ADDR and an AppRole (CRONOMICON_VAULT_ROLE_ID and CRONOMICON_VAULT_SECRET_ID, or their _FILE forms) are both set; `stored` otherwise. Every other field is the STORED connection's, whichever is in force, so saving what was read changes nothing (before 2.7.2 the read overlaid the environment's values, and saving them stored the environment's address).
+             * @enum {string}
+             */
+            readonly source?: "environment" | "stored";
+            /** @description v2.7.2: CRONOMICON_VAULT_ADDR, when it is set. In force when source is `environment`; ignored (no AppRole beside it) when `stored`. */
+            readonly environmentAddr?: string;
         } & components["schemas"]["AuditFields"];
         NotificationConfig: {
             /** @enum {string} */
