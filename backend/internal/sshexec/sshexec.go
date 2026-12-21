@@ -34,6 +34,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -327,7 +328,7 @@ var ErrStoppedStatusUnwritten = errors.New("the local runner stopped claiming, a
 // The write is not tied to the caller's context: a request that ends while
 // the local runner is turned off must not leave its row saying online.
 func (s *Service) setLocalStatus(ctx context.Context, status string) error {
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	if _, err := s.db.ExecContext(context.WithoutCancel(ctx),
 		`UPDATE runners SET status = ?, last_seen_at = CASE WHEN ? = 'online' THEN ? ELSE last_seen_at END WHERE id = ?`,
 		status, status, ts, s.localID); err != nil {
@@ -1162,7 +1163,7 @@ func (s *Service) releaseLoad(ctx context.Context) {
 // Callers own the runs terminal-status UPDATE (it differs: finalize records
 // duration/exit, the reaper records queued_reason='executor_lost').
 func (s *Service) emitTerminal(ctx context.Context, traceID, jobName, scope, status string, exit *int) {
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	_ = auditlog.WriteActivity(ctx, s.db, auditlog.ActivityParams{
 		At:      ts,
 		Kind:    "run-end",
@@ -1348,7 +1349,7 @@ func (s *Service) watchKill(ctx context.Context, cancel context.CancelFunc, trac
 			if n > 0 {
 				_, _ = s.db.ExecContext(ctx, `
 					UPDATE action_queue SET consumed_at = ?
-					WHERE run_id = ? AND op = 'kill'`, time.Now().UTC().Format(time.RFC3339), traceID)
+					WHERE run_id = ? AND op = 'kill'`, timetext.Now(), traceID)
 				s.log.Info("ssh executor: kill signal received", "trace_id", traceID)
 				cancel()
 				return
