@@ -72,9 +72,6 @@ func EnvBranch(*config.Config, string) string { return "" }
 func EnvSettingsIgnored(appCfg *config.Config) []string {
 	var out []string
 	if appCfg != nil {
-		if appCfg.GitLabBaseURL != "" {
-			out = append(out, "CRONOMICON_GITLAB_BASE_URL")
-		}
 		if appCfg.RunnerBootstrapToken != "" {
 			out = append(out, "CRONOMICON_RUNNER_BOOTSTRAP_TOKEN")
 		}
@@ -85,8 +82,11 @@ func EnvSettingsIgnored(appCfg *config.Config) []string {
 			out = append(out, "CRONOMICON_GITLAB_WRITE_BRANCH")
 		}
 	}
-	if os.Getenv("CRONOMICON_GITLAB_TOKEN") != "" {
-		out = append(out, "CRONOMICON_GITLAB_TOKEN")
+	// Read here and nowhere else: no field of config.Config holds them.
+	for _, name := range []string{"CRONOMICON_GITLAB_BASE_URL", "CRONOMICON_GITLAB_TOKEN"} {
+		if os.Getenv(name) != "" {
+			out = append(out, name)
+		}
 	}
 	sort.Strings(out)
 	return out

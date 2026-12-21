@@ -107,7 +107,7 @@ func TestManifestIsOfTheRunsOwnJob(t *testing.T) {
 // agencies' repositories keep the "the one it was pinned to" half.
 func TestManifestNamesTheRepositoryTheRunWasPinnedTo(t *testing.T) {
 	svc := newTestService(t)
-	svc.cfg.GitLabBaseURL = "https://gitlab.example/infra/global-defs.git" // ignored since 2.5.3
+	t.Setenv("CRONOMICON_GITLAB_BASE_URL", "https://gitlab.example/infra/global-defs.git") // ignored since 2.5.3
 	as := authSvc(t, svc)
 	runnerID, tok := "runner-repo", "crn_run_repo"
 	insertRunner(t, svc, runnerID, "repo", "online", []string{"ansible"})
