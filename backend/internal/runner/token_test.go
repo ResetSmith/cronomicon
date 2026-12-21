@@ -560,3 +560,18 @@ func TestDeregisteringARenamedRunnerRevokesItsKey(t *testing.T) {
 		t.Errorf("a renamed runner kept %d live key(s) after deregistration", n)
 	}
 }
+
+// 2.7.2 (item 21) — a token's label is 120 CHARACTERS, as the message says
+// and the browser counts: 120 two-byte characters are taken (they were
+// refused, being counted in bytes), 121 are not.
+func TestMintLabelIsCountedInCharacters(t *testing.T) {
+	svc := newTestService(t)
+	_, _ = mintToken(t, svc, strings.Repeat("é", 120)) // fails the test unless 201
+	b, _ := json.Marshal(map[string]string{"agencyId": opsAgencyID, "label": strings.Repeat("é", 121)})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runners/registration-tokens", strings.NewReader(string(b)))
+	rec := httptest.NewRecorder()
+	svc.HandleMintRegistrationToken(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a label of 121 characters = %d, want 422", rec.Code)
+	}
+}

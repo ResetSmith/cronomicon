@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
@@ -74,7 +75,10 @@ func (s *Server) putFreeze(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "a freeze of the installation takes a reason: it is what every skipped fire records")
 		return
 	}
-	if len(in.Reason) > 500 {
+	// 2.7.2 (item 21): a limit is in CHARACTERS, as the field's maxLength in
+	// the browser is and as the message says; it was counted in bytes, so a
+	// non-ASCII text the field accepted could be refused.
+	if utf8.RuneCountInString(in.Reason) > 500 {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed", "the reason is longer than 500 characters")
 		return
 	}

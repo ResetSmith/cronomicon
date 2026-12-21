@@ -387,3 +387,31 @@ func TestAnnotationPerTwinOverTheAPI(t *testing.T) {
 		t.Errorf("twin B inherited twin A's annotation: %+v — the path resolved by name", db)
 	}
 }
+
+// 2.7.2 (item 21) — the caps are in CHARACTERS, as the browser's maxLength
+// is: a contact or notes of the limit in a multi-byte script are taken (they
+// were refused, being counted in bytes), and one character more is not.
+func TestAnnotationCapsCountCharacters(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, csrf := devLoginWithCSRF(t, ts)
+	workInAgency(t, pool, client)
+	seedRHScript(t, pool)
+	jobID := createRHJob(t, ts, client, csrf, "billing")
+	put := func(field string, n int) int {
+		t.Helper()
+		code, _ := rhDo(t, client, http.MethodPut, ts.URL+"/api/v1/job-annotation/"+itoa(jobID), csrf,
+			map[string]any{field: strings.Repeat("é", n)}) // two bytes each
+		return code
+	}
+	for _, tc := range []struct {
+		field string
+		limit int
+	}{{"contact", 256}, {"notes", 4096}} {
+		if got := put(tc.field, tc.limit); got != http.StatusOK {
+			t.Errorf("%s of %d two-byte characters = %d, want 200", tc.field, tc.limit, got)
+		}
+		if got := put(tc.field, tc.limit+1); got != http.StatusBadRequest {
+			t.Errorf("%s of %d characters = %d, want 400", tc.field, tc.limit+1, got)
+		}
+	}
+}

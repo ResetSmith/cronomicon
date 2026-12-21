@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
@@ -107,7 +108,10 @@ func (s *Service) HandleMintRegistrationToken(w http.ResponseWriter, r *http.Req
 			"request body must be valid JSON (optional: {\"label\": \"...\"})")
 		return
 	}
-	if len(req.Label) > 120 {
+	// 2.7.2 (item 21): a limit is in CHARACTERS, as the field's maxLength in
+	// the browser is and as the message says; it was counted in bytes, so a
+	// non-ASCII text the field accepted could be refused.
+	if utf8.RuneCountInString(req.Label) > 120 {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
 			"label must be 120 characters or fewer")
 		return
