@@ -33,6 +33,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 	gogit "github.com/go-git/go-git/v5"
@@ -1179,7 +1180,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 	defer tx.Rollback()
 
-	nowStr := time.Now().UTC().Format(time.RFC3339)
+	nowStr := timetext.Now()
 	var dbErr error
 
 	if uErr := s.upsertScripts(ctx, tx, resolved, nowStr, sha); uErr != nil {
@@ -4435,7 +4436,7 @@ func (s *Service) recordSyncEvent(ctx context.Context, triggeredBy string, res S
 		summary = fmt.Sprintf("Synced with warnings: %s", res.ErrorMessage)
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	_ = auditlog.WriteActivity(ctx, s.db, auditlog.ActivityParams{
 		At:         now,
 		Kind:       "gitsync",

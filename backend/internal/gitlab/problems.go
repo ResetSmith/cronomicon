@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/notices"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Sync problems are rows, per repository (2.4.0, GR-30).
@@ -327,7 +327,7 @@ func (s *Service) noteFetchFailure(ctx context.Context, fetchErr error) {
 	}
 	// The URL is the connection's, and may carry a credential.
 	msg := "the repository could not be fetched: " + s.scrub(s.scrubURL(fetchErr.Error()))
-	now := syncStamp()
+	now := timetext.Now()
 	ctx = context.WithoutCancel(ctx)
 	before, err := s.knownErrors(ctx, s.db)
 	if err != nil {
@@ -446,7 +446,6 @@ func (s *Service) problemsNotice(ctx context.Context, x execQuerier, found []syn
 }
 
 // syncStamp is the time a sync stamps its rows with.
-func syncStamp() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // duplicateNames reports every definition of a kind whose name another file
 // of the SAME repository has already taken. One definition of a name is used
