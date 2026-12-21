@@ -183,7 +183,6 @@ func generateToken(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(b), nil
 }
 
-
 // ErrBadTraceID rejects a trace ID that cannot safely become a filename.
 var ErrBadTraceID = errors.New("invalid trace id")
 

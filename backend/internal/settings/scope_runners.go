@@ -105,7 +105,6 @@ func boundScopeBusy(ctx context.Context, q interface {
 // is bound to nothing. Mapped 409: the caller's view is stale.
 var ErrNoBindings = errors.New("runner is not bound to any scope")
 
-
 // normalizeIDs trims, drops blanks and de-dupes, preserving first-seen order.
 func normalizeIDs(in []string) []string {
 	seen := make(map[string]bool, len(in))
