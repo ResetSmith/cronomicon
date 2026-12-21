@@ -10375,8 +10375,8 @@ export interface components {
              *       imported for the scope, or no scope of its lists the host.
              *     - `agency_no_repository` — an agency has no repository connected
              *       (v2.4.0): one created without it (v2.5.1, SG-40), one from before
-             *       v2.4.0, or Global's repository with no URL in its connection and
-             *       none in CRONOMICON_GITLAB_BASE_URL. A connected repository is
+             *       v2.4.0, or Global's repository with no URL in its connection
+             *       (CRONOMICON_GITLAB_BASE_URL is not read since v2.5.3). A connected repository is
              *       never disconnected. Nothing is refused; the agency has no
              *       files to sync. Its administrator
              *       (`configureApp` on it) connects it. Subject: the agency's id.

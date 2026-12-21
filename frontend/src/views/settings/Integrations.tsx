@@ -100,7 +100,8 @@ function VaultForm() {
   const [newSecretId, setNewSecretId] = useState("");
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { form, patch } = s;
-  // 2.5.1 SG3: an authenticated login with the STORED connection (save first).
+  // 2.5.1 SG3: an authenticated login with the connection IN FORCE (the
+  // stored one, save first; the environment's while it is in force, 2.7.2).
   async function test() {
     setTestMsg(null);
     const { data, error } = await api.POST("/settings/vault/test", { params: { header: csrfHeader } });
@@ -122,7 +123,7 @@ function VaultForm() {
       title="Vault"
       action={
         <div style={{ display: "flex", gap: 8 }}>
-          <Btn small onClick={test} disabled={!form} title="Logs in with the saved connection">Test</Btn>
+          <Btn small onClick={test} disabled={!form} title={fromEnv ? "Logs in with the connection in force: the environment's" : "Logs in with the saved connection"}>Test</Btn>
           <SaveBtn onClick={() => s.save({ ...form!, ...(newSecretId ? { secretId: newSecretId } : {}) })} saving={s.saving} saved={s.saved} disabled={!form} reason={envReason} />
         </div>
       }
