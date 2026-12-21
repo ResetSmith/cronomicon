@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/envref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // ownerMatch is the WHERE fragment every binding read and delete keys on: the
@@ -178,7 +178,7 @@ func ReplaceBindings(ctx context.Context, database *sql.DB, owner Owner, binding
 		`DELETE FROM reference_bindings WHERE `+ownerMatch, ownerArgs(owner)...); err != nil {
 		return fmt.Errorf("clear bindings: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	for _, b := range clean {
 		if _, err := tx.ExecContext(ctx,
 			// owner_uid is stamped for a job and for a script (the script's since
