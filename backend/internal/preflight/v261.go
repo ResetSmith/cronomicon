@@ -141,6 +141,10 @@ func Build261(ctx context.Context, pool *sql.DB) (Report261, error) {
 			binned = " AND deleted_at IS NULL"
 		}
 		var one int
+		// The owner rule is written out here, not agencyid.Owner (2.7.2 B6):
+		// preflight reads the PREVIOUS release's schema, and a section keeps
+		// the text it was checked against rather than follow a helper that
+		// may change for the current one.
 		//nolint:gosec // the table is one of three literals
 		err := pool.QueryRowContext(ctx, `SELECT 1 FROM `+table+`
 			 WHERE source = 'cronomicon' AND name = ?`+binned+`

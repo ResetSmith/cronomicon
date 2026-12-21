@@ -405,7 +405,7 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 				  WHEN 'job'      THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM jobs      WHERE name = ? AND source = ?
 				                          AND (source = 'git' OR `+inAppJobAgencySQL+` = ?))
 				  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?
-				                          AND (source = 'git' OR COALESCE(NULLIF(owner_agency, ''), 'global') = ?))
+				                          AND (source = 'git' OR `+agencyid.Owner("owner_agency")+` = ?))
 				END)`,
 			source, kind, name, in.Name,
 			onSource, in.OnKind, in.OnName, in.OnOutcome,

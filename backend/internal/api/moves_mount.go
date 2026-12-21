@@ -81,7 +81,7 @@ func moveAgencySQL(kind string) string {
 	case "workflow":
 		return `COALESCE((SELECT ` + agencyid.WorkflowSQL + ` FROM workflows w WHERE w.uid = d.uid), '` + agencyid.Global + `')`
 	default:
-		return `COALESCE(NULLIF(d.owner_agency, ''), '` + agencyid.Global + `')`
+		return agencyid.Owner("d.owner_agency")
 	}
 }
 

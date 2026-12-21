@@ -78,10 +78,14 @@ func RunScopeOwnerStampedSQL(agenciesJSONExpr, ownerExpr string) string {
 }
 
 // Owner is the no-owner rule of the agency switcher (2.4.4): a row with no
-// owner is Global's. The tables spell "no owner" three ways (NULL in jobs and
-// in a grant or service account that reaches every agency, the empty string in secrets,
-// variables and SSH keys, 'global' elsewhere), and the switcher, the overview
-// and the badges must read them alike.
+// owner is the built-in agency's (id Global). "No owner" is NULL in a column
+// that may hold it (jobs.owner_agency before its AFTER INSERT trigger fills
+// it; a grant or service account that reaches every agency) or 'global'; the
+// empty string is refused by trigger since 1220/1460 and read as no owner all
+// the same, for a row older than them. The switcher, the overview and the
+// badges must read them alike: every reader of an owner column goes through
+// this (2.7.2 B6 replaced the inline copies), except preflight and
+// db/name_guard.go, which read older schemas and keep their own text.
 func Owner(expr string) string {
 	return `COALESCE(NULLIF(` + expr + `, ''), '` + Global + `')`
 }
