@@ -445,8 +445,6 @@ func (s *Service) problemsNotice(ctx context.Context, x execQuerier, found []syn
 	})
 }
 
-// syncStamp is the time a sync stamps its rows with.
-
 // duplicateNames reports every definition of a kind whose name another file
 // of the SAME repository has already taken. One definition of a name is used
 // (the one read last) and the others are ignored: until 2.4.0 in silence, the

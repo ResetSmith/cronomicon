@@ -406,6 +406,9 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 	}
 	switch c.Kind {
 	case "job", "workflow":
+		// The owner rule is written out here and below, not agencyid's helpers
+		// (2.7.2 B6): preflight reads the PREVIOUS release's schema and keeps
+		// the text it was checked against.
 		rows, err := pool.QueryContext(ctx, `
 			SELECT w.name, w.source, w.steps,
 			       COALESCE(CASE WHEN w.source = 'git'

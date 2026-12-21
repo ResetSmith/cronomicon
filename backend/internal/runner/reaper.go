@@ -73,8 +73,8 @@ func (s *Service) reapOnce(ctx context.Context) {
 // long as it is turned off, which is not a reason to deregister it, and a
 // stalled in-process heartbeat must not fail runs that are still executing.
 //
-// "stale heartbeat" uses last_seen_at when present (an RFC3339 UTC string, see
-// timetext.Now() in service.go), falling back to registered_at for a runner that was
+// "stale heartbeat" uses last_seen_at when present (an RFC3339 UTC string,
+// written by timetext.Now()), falling back to registered_at for a runner that was
 // created long ago but never polled (NULL last_seen_at). Both are parsed with
 // time.Parse(time.RFC3339, ...).
 func (s *Service) sweepOffline(ctx context.Context) {
