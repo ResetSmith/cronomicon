@@ -11,6 +11,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/secretstore"
 	_ "github.com/ResetSmith/cronomicon/internal/secretstore/all"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The checks below find conditions the database can be in but the application
@@ -132,7 +133,7 @@ func checkAgencyRenamed(ctx context.Context, database *sql.DB) error {
 		 WHERE kind = ? AND resolved_at IS NULL
 		   AND NOT EXISTS (SELECT 1 FROM agencies a
 		                    WHERE a.id = notices.subject AND a.name LIKE '% (renamed)')`,
-		now(), KindAgencyRenamed)
+		timetext.Now(), KindAgencyRenamed)
 	return err
 }
 
