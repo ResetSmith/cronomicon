@@ -25,6 +25,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // HandleIngestLog handles chunked POST log ingest from a runner (T6).
@@ -626,7 +627,7 @@ func (s *Service) admitsLateSetupLog(ctx context.Context, traceID string) bool {
 func (s *Service) finalizeRun(ctx context.Context, traceID, jobName, scope, runnerID,
 	status string, exitCode *int, durationMs int64, reason string) {
 
-	ts := now()
+	ts := timetext.Now()
 	// A refusal of this run's final chunk is no longer waited on (C11's grace):
 	// until 2.5.0 C12 the entry outlived a run that ended any other way.
 	s.unredactableSince.Delete(traceID)
@@ -974,7 +975,7 @@ func (s *Service) checkDrainComplete(ctx context.Context, runnerID string) {
 // forceOfflineOnDrainTimeout marks a runner offline and marks its active runs
 // as danger with reason drain_timeout (A6.4).
 func (s *Service) forceOfflineOnDrainTimeout(ctx context.Context, runnerID string) {
-	ts := now()
+	ts := timetext.Now()
 	// Mark still-running runs as danger.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, job_name, COALESCE(scope,'') FROM runs

@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Connection tests (2.5.7 RK-8): an agent's login attempt to one host with one
@@ -64,7 +65,7 @@ const maxTestDetail = 500
 
 // inWindowSQL: the test was told to its agent within its own answer window
 // (runner_tests.answer_window_seconds: runnerproto.ConnectionTestTimeout for a
-// key test, more for a certificate test's batch, 2.5.8 SC-14). Binds now().
+// key test, more for a certificate test's batch, 2.5.8 SC-14). Binds timetext.Now().
 // Whole seconds, as the timestamps are: julianday's floating point judged the
 // window's last second out about one time in eight (the review of SC3f, M1).
 const inWindowSQL = `CAST(strftime('%s', delivered_at) AS INTEGER) >= CAST(strftime('%s', ?) AS INTEGER) - answer_window_seconds`
@@ -87,7 +88,7 @@ func (s *Service) expireTests(ctx context.Context, runnerID string) error {
 		 WHERE runner_id = ?
 		   AND ((status = 'queued' AND requested_at < ?)
 		     OR (status IN ('delivered', 'handed') AND NOT (`+inWindowSQL+`)))`,
-		now(), runnerID, queueCutoff(), now())
+		timetext.Now(), runnerID, queueCutoff(), timetext.Now())
 	return err
 }
 
@@ -316,7 +317,7 @@ func (s *Service) HandleRequestConnectionTest(w http.ResponseWriter, r *http.Req
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?
 		 WHERE NOT EXISTS (SELECT 1 FROM runner_tests WHERE runner_id = ? AND status IN ('queued', 'delivered', 'handed'))`,
 		testID, runnerID, name, owner, req.CredentialID, label, scope, req.Host, user, idn.RelationTo(keyOwner),
-		idn.Email, now(), runnerID)
+		idn.Email, timetext.Now(), runnerID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
@@ -383,7 +384,7 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 		SELECT auth, credential_id, credential_label, owner_agency, host, scope, login_user, requested_by, runner_name, actor_relation
 		  FROM runner_tests
 		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND `+inWindowSQL,
-		testID, runnerID, now()).
+		testID, runnerID, timetext.Now()).
 		Scan(&auth, &credIDn, &labelN, &owner, &hostN, &scope, &user, &requestedBy, &runnerName, &relation)
 	if errors.Is(err, sql.ErrNoRows) {
 		notAvailable()
@@ -403,7 +404,7 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	refuse := func(code, why string) {
 		if _, err := s.db.ExecContext(ctx,
 			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND status = 'delivered'`,
-			why, now(), testID); err != nil {
+			why, timetext.Now(), testID); err != nil {
 			httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 			return
 		}
@@ -464,7 +465,7 @@ func (s *Service) HandleConnectionTestMaterial(w http.ResponseWriter, r *http.Re
 	res, err := tx.ExecContext(ctx, `
 		UPDATE runner_tests SET status = 'handed', handed_at = ?
 		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND `+inWindowSQL,
-		now(), testID, runnerID, now())
+		timetext.Now(), testID, runnerID, timetext.Now())
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
@@ -554,7 +555,7 @@ func (s *Service) HandleConnectionTestResult(w http.ResponseWriter, r *http.Requ
 	out, err := s.db.ExecContext(r.Context(), `
 		UPDATE runner_tests SET status = ?, detail = ?, finished_at = ?
 		 WHERE id = ? AND runner_id = ? AND status = 'handed' AND auth = 'key' AND `+inWindowSQL,
-		res.Result, detailArg, now(), r.PathValue("testId"), runnerID, now())
+		res.Result, detailArg, timetext.Now(), r.PathValue("testId"), runnerID, timetext.Now())
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
 		return
@@ -572,7 +573,7 @@ func (s *Service) takeConnectionTests(ctx context.Context, runnerID string) []st
 	rows, err := s.db.QueryContext(ctx, `
 		UPDATE runner_tests SET status = 'delivered', delivered_at = ?
 		 WHERE runner_id = ? AND status = 'queued' AND requested_at >= ?
-		RETURNING id`, now(), runnerID, queueCutoff())
+		RETURNING id`, timetext.Now(), runnerID, queueCutoff())
 	if err != nil {
 		s.log.Error("deliver connection tests", "runner_id", runnerID, "error", err)
 		return nil

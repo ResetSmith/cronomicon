@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
@@ -20,6 +19,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 )
 
@@ -293,7 +293,7 @@ func matchDistributedWatch(sg sightingIn, allowed []runnerproto.WatchSpec) (runn
 // when the sighting was already known (another runner won the race, or the file
 // has not changed since it last fired).
 func (s *Service) recordAndFireSighting(ctx context.Context, runnerID string, sg sightingIn, spec runnerproto.WatchSpec) (bool, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	sightingID := db.NewID()
 	// Identity comes from the SPEC (server-side), never from the report. The
 	// de-dupe columns still record what was observed — a sighting is a fact

@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/metrics"
 	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // HandlePoll implements the long-poll work-assignment endpoint (A6.2).
@@ -71,7 +72,7 @@ func (s *Service) HandlePoll(w http.ResponseWriter, r *http.Request) {
 		UPDATE runners SET last_seen_at = ?,
 		       last_client_ip = COALESCE(?, last_client_ip),
 		       settings_acked_version = COALESCE(min(?, settings_version), settings_acked_version)
-		WHERE id = ?`, now(), nullStrOrNil(httpx.ClientIP(r, s.cfg.TrustedProxyNets())), ackArg, runnerID); err != nil {
+		WHERE id = ?`, timetext.Now(), nullStrOrNil(httpx.ClientIP(r, s.cfg.TrustedProxyNets())), ackArg, runnerID); err != nil {
 		s.log.Error("update runner last_seen_at", "runner_id", runnerID, "error", err)
 	}
 
@@ -463,7 +464,7 @@ func (s *Service) readmitRunner(ctx context.Context, runnerID string) bool {
 		`SELECT name FROM runners WHERE id = ?`, runnerID).Scan(&name)
 	_ = auditlog.WriteActivity(ctx, s.db, auditlog.ActivityParams{
 		AgencyID:   runnerAgency(ctx, s.db, runnerID),
-		At:         now(),
+		At:         timetext.Now(),
 		Kind:       "config",
 		Actor:      "runner:" + runnerID,
 		Target:     "runner:" + name,
@@ -501,7 +502,7 @@ func (s *Service) drainControl(ctx context.Context, runnerID string) []runnerpro
 		control = append(control, runnerproto.PollControl{Op: op, TraceID: &tid})
 		ids = append(ids, id)
 	}
-	consumed := now()
+	consumed := timetext.Now()
 	for _, id := range ids {
 		if _, err := s.db.ExecContext(ctx, `UPDATE action_queue SET consumed_at = ? WHERE id = ?`, consumed, id); err != nil {
 			s.log.Error("mark action_queue consumed", "id", id, "error", err)
@@ -662,7 +663,7 @@ func Claim(ctx context.Context, database *sql.DB, log *slog.Logger, req ClaimReq
 		return nil, err
 	}
 
-	ts := now()
+	ts := timetext.Now()
 
 	// Atomic claim: find the oldest queued, capability-matched, requirement-
 	// satisfied, agency-eligible, scope-bound, injection-gated run and

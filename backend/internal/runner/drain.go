@@ -7,6 +7,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // drainRequest is the optional JSON body for POST /runners/{id}/drain.
@@ -41,7 +42,7 @@ func (s *Service) HandleDrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ts := now()
+	ts := timetext.Now()
 	deadline := time.Now().UTC().
 		Add(time.Duration(req.TimeoutMinutes) * time.Minute).
 		Format(time.RFC3339)

@@ -18,6 +18,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // runnerRow is the internal DB representation of a runner.
@@ -554,7 +555,7 @@ func (s *Service) HandleRegisterRunner(w http.ResponseWriter, r *http.Request) {
 		toolchainsVal = string(req.Toolchains)
 	}
 	storage, features := reportColumns(req.Toolchains) // RK-9
-	ts := now()
+	ts := timetext.Now()
 	runnerID := db.NewID()
 
 	// Mint the per-runner long-lived API key (A6.1).
@@ -725,7 +726,7 @@ func (s *Service) HandleDeregisterRunner(w http.ResponseWriter, r *http.Request)
 	// cut off the other, and a runner renamed by a re-declare kept a live key
 	// after its row was gone. With agencies enrolling their own agents, the
 	// first of those is one agency disabling another's runner.
-	ts := now()
+	ts := timetext.Now()
 	if err := revokeRunnerKeys(r.Context(), tx, runnerID, ts); err != nil {
 		s.log.Error("revoke runner tokens", "runner_id", runnerID, "error", err)
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
@@ -857,7 +858,7 @@ func (s *Service) HandleTestRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	checkedAt := now()
+	checkedAt := timetext.Now()
 
 	isOnline := false
 	var lastSeenTime time.Time

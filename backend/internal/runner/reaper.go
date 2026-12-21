@@ -8,6 +8,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // reaperInterval is how often the stale-runner reaper sweeps. ~60s keeps the
@@ -73,7 +74,7 @@ func (s *Service) reapOnce(ctx context.Context) {
 // stalled in-process heartbeat must not fail runs that are still executing.
 //
 // "stale heartbeat" uses last_seen_at when present (an RFC3339 UTC string, see
-// now() in service.go), falling back to registered_at for a runner that was
+// timetext.Now() in service.go), falling back to registered_at for a runner that was
 // created long ago but never polled (NULL last_seen_at). Both are parsed with
 // time.Parse(time.RFC3339, ...).
 func (s *Service) sweepOffline(ctx context.Context) {
@@ -243,7 +244,7 @@ func (s *Service) announceLostRuns(ended []notify.RunEvent) {
 // the first error of a close's write (a run whose write failed is skipped, and
 // the others go on).
 func (s *Service) endLostRuns(ctx context.Context, ex auditlog.Execer, runnerName string, orphans [][4]string) ([]notify.RunEvent, error) {
-	ts := now()
+	ts := timetext.Now()
 	nowT := reaperNow()
 	var ended []notify.RunEvent
 	var firstErr error
@@ -362,7 +363,7 @@ func (s *Service) deregisterRunner(ctx context.Context, runnerID, name string) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	ts := now()
+	ts := timetext.Now()
 	// By runner id, never by name (see revokeRunnerKeys). Bailing leaves the
 	// runner in place for the next sweep.
 	if err := revokeRunnerKeys(ctx, tx, runnerID, ts); err != nil {
