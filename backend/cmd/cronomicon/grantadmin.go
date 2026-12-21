@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // `cronomicon grant-admin` — the break-glass recovery path for an ADMIN LOCKOUT
@@ -113,7 +113,7 @@ same database file.
 	// The write. An unrestricted admin grant, exactly what the Access Grants UI
 	// would create — so the recovered admin sees a normal row they can later
 	// delete, not an invisible backdoor.
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := pool.ExecContext(ctx, `
 		INSERT INTO access_grants (id, ad_group, role, agency_id, all_scopes, created_by, created_at)
 		SELECT ?, ?, 'admin', NULL, 1, 'grant-admin (break-glass CLI)', ?
