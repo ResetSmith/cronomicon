@@ -1,10 +1,13 @@
 // Package timetext is the one way Cronomicon writes a moment as stored text
 // (2.7.2 B4): RFC 3339, in UTC, to the second ("2026-12-21T14:22:05Z").
 //
-// Every TEXT time column holds this form, and the code compares and orders
-// them as strings, which is right only while every writer writes the same
-// form: a "2026-12-21 14:22:05" (SQLite's datetime('now')) sorts before
-// "2026-12-21T…" whatever the times. Before 2.7.2 the form was written by 138
+// Every TEXT time column is written in this form, and the code compares and
+// orders them as strings, which is right only while every writer writes the
+// same form: a "2026-12-21 14:22:05" (SQLite's datetime('now')) sorts before
+// "2026-12-21T…" whatever the times. Two kinds of row keep the other form from
+// before 2.7.2, and nothing reads their time: migration 810's
+// access_grants.created_at, and the 2.6.1 upgrade-report markers in settings
+// (an ON CONFLICT DO NOTHING insert never rewrites one). Before 2.7.2 the form was written by 138
 // inline copies and five private helpers; a source scan
 // (TestNoInlineNowAsText) now fails on a new copy outside this package.
 //
