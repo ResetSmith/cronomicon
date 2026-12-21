@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/envref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Service implements CRUD + envelope encryption for the secrets table (S14).
@@ -249,7 +249,7 @@ func (s *Service) Create(ctx context.Context, inp CreateInput, actor string) (*S
 	if s.envVarKeyExists(ctx, inp.Key, inp.Scope, inp.OwnerAgency) {
 		return nil, ErrKeyConflict
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 
 	var out *Secret
@@ -310,7 +310,7 @@ func (s *Service) Update(ctx context.Context, id string, inp UpdateInput, actor 
 	if s.envVarKeyExists(ctx, inp.Key, inp.Scope, owner) {
 		return nil, ErrKeyConflict
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	existing, err := s.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -415,7 +415,7 @@ func RedactionValues(ctx context.Context, database *sql.DB, cfg *config.Config) 
 func (s *Service) LockReveal(ctx context.Context, id, actor string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE secrets SET reveal_locked = 1, reveal_locked_by = ?, reveal_locked_at = ?
-		 WHERE id = ? AND reveal_locked = 0`, actor, time.Now().UTC().Format(time.RFC3339), id)
+		 WHERE id = ? AND reveal_locked = 0`, actor, timetext.Now(), id)
 	if err != nil {
 		return false, fmt.Errorf("lock reveal: %w", err)
 	}
