@@ -36,6 +36,19 @@ func ScopeIn(alias, nameExpr, agencyExpr string) string {
 	return `(` + alias + `.name = ` + nameExpr + ` AND ` + alias + `.owner_agency = ` + agencyExpr + `)`
 }
 
+// ScopeInOrGlobal is ScopeIn with one fallback: the scope named nameExpr in
+// the agency agencyExpr, else, when that agency holds none of the name, the
+// built-in agency's (which owns a scope several agencies shared before 2.3.0,
+// 1410). Never another agency's scope of the name. For a row that records a
+// scope by name and its agency apart (a job, an activity row) and wants the
+// scope's facts to show (2.7.2 B3: the badges joined by name alone and listed
+// every agency holding the name).
+func ScopeInOrGlobal(alias, nameExpr, agencyExpr string) string {
+	return `(` + alias + `.name = ` + nameExpr + ` AND (` + alias + `.owner_agency = ` + agencyExpr +
+		` OR (` + alias + `.owner_agency = '` + Global + `' AND NOT EXISTS (SELECT 1 FROM scopes own_sc WHERE own_sc.name = ` +
+		nameExpr + ` AND own_sc.owner_agency = ` + agencyExpr + `))))`
+}
+
 // RunScopeOwnerSQL is the agency a run's scope is looked for in, from the run's
 // agency snapshot (agenciesJSONExpr, a JSON list of agency names): its one
 // agency, Global's for a run of several (a run on a scope several share, which

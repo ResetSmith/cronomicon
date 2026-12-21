@@ -405,7 +405,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 			-- its owner's); until then it was derived from its scope's name, which
 			-- cannot say whose once names are per agency (I2). Also the id, and
 			-- the agency the last run's scope is in, for rowAuthority.
-			(SELECT GROUP_CONCAT(a.name, '\x1f') FROM agencies a
+			(SELECT GROUP_CONCAT(a.name, char(31)) FROM agencies a
 			  WHERE a.id = COALESCE(` + agencyid.JobSQL("j") + `, '` + agencyid.Global + `')) AS agencies,
 			COALESCE(` + agencyid.JobSQL("j") + `, '` + agencyid.Global + `') AS owner_agency,
 			` + agencyid.RunScopeOwnerSQL("lr.agencies_json") + ` AS last_run_owner,
@@ -5689,11 +5689,11 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 		target, scope, schedule_file, category, action, summary, details,
 		trace_id, commit_sha, repository, branch, duration_ms, killed_by, at,
 		job_uid, workflow_uid, runner_name,
-		(SELECT GROUP_CONCAT(a.name, '\x1f')
+		(SELECT GROUP_CONCAT(a.name, char(31))
 		   FROM scope_agencies sa
 		   JOIN agencies a ON a.id = sa.agency_id
 		   JOIN scopes   sc ON sc.id = sa.scope_id
-		  WHERE sc.name = activity.scope) AS agencies ` +
+		  WHERE ` + agencyid.ScopeInOrGlobal("sc", "activity.scope", activityOwnerSQL) + `) AS agencies ` +
 		base + " ORDER BY at DESC LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -6197,6 +6197,10 @@ func joinAgencyNames(names []string) string {
 // subqueries produce (R2F-3). Always a non-nil slice: an `agencies: null` on the
 // wire and an empty list mean the same thing to every consumer, and only one of
 // them survives a JSON round trip intact.
+// splitAgencies splits a GROUP_CONCAT of agency names. The SQL must join with
+// char(31), the unit separator: a '\x1f' inside a raw Go string is four
+// characters to SQLite, and every scope in two agencies came back as one name
+// with a literal "\x1f" in it (2.7.2, found with B3).
 func splitAgencies(raw sql.NullString) []string {
 	if !raw.Valid || raw.String == "" {
 		return []string{}

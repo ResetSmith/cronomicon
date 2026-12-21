@@ -400,11 +400,11 @@ func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	total := 0
 	jrows, err := s.db.QueryContext(r.Context(),
 		`SELECT name, COALESCE(uid,''), source,
-		        (SELECT GROUP_CONCAT(a.name, '\x1f')
+		        (SELECT GROUP_CONCAT(a.name, char(31))
 		           FROM scope_agencies sa
 		           JOIN agencies a ON a.id = sa.agency_id
 		           JOIN scopes   sc ON sc.id = sa.scope_id
-		          WHERE sc.name = jobs.scope) AS agencies,
+		          WHERE `+agencyid.ScopeInOrGlobal("sc", "jobs.scope", agencyid.JobOwnerSQL("jobs"))+`) AS agencies,
 		        `+agencyid.JobOwnerSQL("jobs")+`
 		   FROM jobs WHERE script_uid = ? ORDER BY name`, uid)
 	if err == nil {
