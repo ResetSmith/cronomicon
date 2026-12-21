@@ -8,9 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // HashToken returns the hex SHA-256 of a runner token. Only the hash is stored
@@ -51,7 +51,7 @@ func (s *Service) RequireRunner(next http.Handler) http.Handler {
 // runner_id (R1.4 token→runner binding). runnerID is empty for legacy/unbound
 // token rows (pre-migration-130), which still authenticate but own no run.
 func (s *Service) runnerTokenIdentity(ctx context.Context, token string) (runnerID string, valid bool, err error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	var rid sql.NullString
 	err = s.db.QueryRowContext(ctx, `
 		SELECT runner_id FROM runner_tokens

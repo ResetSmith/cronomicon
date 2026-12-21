@@ -10,6 +10,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Service-account authentication (ET-A, the prod-features plan §1).
@@ -97,7 +98,7 @@ func (s *Service) RequireServiceToken(next http.Handler) http.Handler {
 // agency's scopes come from the grant snapshot (LR-78), as a session's do.
 func (s *Service) serviceTokenIdentity(ctx context.Context, token string) (Identity, string, bool, error) {
 	db := s.db
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	var (
 		name, role string
 		agencyID   sql.NullString
@@ -148,6 +149,6 @@ func (s *Service) serviceTokenIdentity(ctx context.Context, token string) (Ident
 func TouchServiceAccount(ctx context.Context, db *sql.DB, name string) error {
 	_, err := db.ExecContext(ctx,
 		`UPDATE service_accounts SET last_used_at = ? WHERE name = ?`,
-		time.Now().UTC().Format(time.RFC3339), name)
+		timetext.Now(), name)
 	return err
 }
