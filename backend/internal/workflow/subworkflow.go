@@ -289,8 +289,8 @@ func (e *Engine) loadChildWorkflow(ctx context.Context, ref WorkflowRef, parentS
 		var off bool
 		if err := e.db.QueryRowContext(ctx, `
 			SELECT rowid, steps, source, repo_id, enabled = 0 OR deleted_at IS NOT NULL,
-			       COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE uid = ?`,
-			agencyid.Global, ref.UID).Scan(&rowid, &raw, &src, &repo, &off, &owner); err != nil || off {
+			       `+agencyid.Owner("owner_agency")+` FROM workflows WHERE uid = ?`,
+			ref.UID).Scan(&rowid, &raw, &src, &repo, &off, &owner); err != nil || off {
 			return "", nil, 0, "", false
 		}
 		parsed, perr := ParseSteps(raw)
@@ -425,8 +425,8 @@ func (e *Engine) childFound(ctx context.Context, name, src, raw string, rowid in
 		}
 	} else {
 		owner := agencyid.Global
-		_ = e.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE rowid = ?`,
-			agencyid.Global, rowid).Scan(&owner)
+		_ = e.db.QueryRowContext(ctx, `SELECT `+agencyid.Owner("owner_agency")+` FROM workflows WHERE rowid = ?`,
+			rowid).Scan(&owner)
 		childHome = AgencyHome(owner)
 	}
 	return src, parsed, rowid, childHome, true

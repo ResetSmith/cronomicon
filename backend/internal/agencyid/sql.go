@@ -78,14 +78,22 @@ func RunScopeOwnerStampedSQL(agenciesJSONExpr, ownerExpr string) string {
 }
 
 // Owner is the no-owner rule of the agency switcher (2.4.4): a row with no
-// owner is the built-in agency's (id Global). "No owner" is NULL in a column
-// that may hold it (jobs.owner_agency before its AFTER INSERT trigger fills
-// it; a grant or service account that reaches every agency) or 'global'; the
-// empty string is refused by trigger since 1220/1460 and read as no owner all
-// the same, for a row older than them. The switcher, the overview and the
-// badges must read them alike: every reader of an owner column goes through
-// this (2.7.2 B6 replaced the inline copies), except preflight and
-// db/name_guard.go, which read older schemas and keep their own text.
+// owner is the built-in agency's (id Global). "No owner" is NULL (a column or
+// expression that may hold it: jobs.owner_agency until its AFTER INSERT
+// trigger fills it, a definition that is gone, a grant or service account
+// that reaches every agency) or the empty string, which the owned tables
+// refuse or rewrite by trigger (1220 and its siblings for secrets, variables,
+// keys, runners and host records; 1460 for jobs, workflows, schedules,
+// calendars and scopes) and NULLIF keeps reading as no owner for every other
+// column and expression it is given. The switcher, the overview and the
+// badges must read them alike.
+//
+// 2.7.2 (B6): the readers that wrote this rule out by hand call it now. Kept
+// as text on purpose: preflight and db/name_guard.go, which read older
+// schemas. Two readers of runs.owner_agency (the claim's freeze rule,
+// execspec.FreezeRuleSQL, and the freeze tick) say COALESCE(…, 'global')
+// without NULLIF: the column is stamped by trigger and never empty, and they
+// sit in the claim's hot path, so they are left as they are.
 func Owner(expr string) string {
 	return `COALESCE(NULLIF(` + expr + `, ''), '` + Global + `')`
 }

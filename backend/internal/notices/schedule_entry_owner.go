@@ -46,7 +46,7 @@ func checkScheduleEntryNoOwner(ctx context.Context, database *sql.DB) error {
 		    SELECT 'job', j.source, j.name, COALESCE(`+agencyid.JobSQL("j")+`, ?1)
 		      FROM jobs j
 		  UNION ALL
-		    SELECT 'workflow', w.source, w.name, COALESCE(NULLIF(w.owner_agency, ''), ?1)
+		    SELECT 'workflow', w.source, w.name, `+agencyid.Owner("w.owner_agency")+`
 		      FROM workflows w
 		)
 		SELECT ds.owner_kind, ds.owner_source, ds.owner_name, ds.name,

@@ -1294,8 +1294,8 @@ func StepKey(s Step) string { return StepRefOf(s).Key() }
 func (e *Engine) Home(ctx context.Context, workflowID int64) string {
 	var source, repo, owner string
 	if err := e.db.QueryRowContext(ctx,
-		`SELECT source, COALESCE(repo_id, ?), COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE rowid = ?`,
-		repoid.Global, agencyid.Global, workflowID).Scan(&source, &repo, &owner); err != nil {
+		`SELECT source, COALESCE(repo_id, ?), `+agencyid.Owner("owner_agency")+` FROM workflows WHERE rowid = ?`,
+		repoid.Global, workflowID).Scan(&source, &repo, &owner); err != nil {
 		return ""
 	}
 	if source == "git" {
