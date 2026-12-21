@@ -115,7 +115,6 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-
 // Upsert records that a condition holds. First sight inserts the row. A later
 // sight refreshes the detail, the agency and last_seen_at and leaves first
 // sight and a dismissal alone — unless the notice had been RESOLVED, in which
