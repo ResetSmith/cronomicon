@@ -14,6 +14,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Sub-workflows: a workflow as a step of another workflow (SW,
@@ -487,7 +488,7 @@ func (e *Engine) recordRefusedChild(ctx context.Context, parentTraceID, nodeID, 
 	if !identified {
 		lookup = ""
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := e.db.ExecContext(ctx, `
 		INSERT INTO workflow_runs
 			(id, workflow_name, workflow_source, status, queued_reason, triggered_by, trigger_kind,

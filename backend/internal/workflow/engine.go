@@ -36,6 +36,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // ─── Step types (mirrors prototype's workflow steps) ─────────────────────────
@@ -242,7 +243,7 @@ type TriggerResult struct {
 //  5. Launches a monitor goroutine that advances the workflow as child runs complete.
 func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, error) {
 	wfTraceID := db.NewTraceID()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	wfSource := p.WorkflowSource
 	if wfSource == "" {
 		wfSource = "git"
@@ -937,7 +938,7 @@ func (e *Engine) runCancelled(ctx context.Context, wfTraceID string) bool {
 // Idempotent. Returns true when a running run was actually transitioned (so the
 // endpoint can 404/409 a finished or unknown run).
 func (e *Engine) Cancel(ctx context.Context, wfTraceID string) bool {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	// Only a still-running, not-yet-cancelled run transitions (status stays a
 	// CHECK-legal terminal; the serializers map cancelled=1 to display 'cancelled').
 	res, err := e.db.ExecContext(ctx,
@@ -1146,7 +1147,7 @@ func (e *Engine) finishWorkflow(
 	finalStatus string, // "success" | "danger"
 	actor string,
 ) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// Compute duration_ms.
 	var startedAt sql.NullString
@@ -2415,7 +2416,7 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	startedAt    string
 	triggeredBy  string
 }, reason string) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	var durationMs int64
 	if o.startedAt != "" {
 		if t, err := time.Parse(time.RFC3339, o.startedAt); err == nil {
