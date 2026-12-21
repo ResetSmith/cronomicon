@@ -707,6 +707,31 @@ func TestMinIntervalHasNoCeilingWhenRunsAreKeptForever(t *testing.T) {
 	}
 }
 
+// 2.7.2 (the review of phase 1) — the window is read only when an entry sets
+// an interval: a save of reactions with none does not depend on the setting
+// being readable, and one with an interval is refused (500) rather than
+// judged against a guess.
+func TestMinIntervalWindowIsReadOnlyWhenAnIntervalIsSet(t *testing.T) {
+	api, pool := newRxAPI(t)
+	seedRxJob(t, pool, "up")
+	seedRxJob(t, pool, "down")
+	if _, err := pool.ExecContext(context.Background(), `
+		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
+		VALUES ('auditCompliance', 'not json', 't', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	with := func(interval int) map[string]any {
+		return map[string]any{"reactions": []map[string]any{{"name": "r", "onKind": "job", "onName": "up",
+			"onSource": "cronomicon", "onOutcome": "success", "minIntervalSeconds": interval}}}
+	}
+	if code, body := api.doRaw(http.MethodPut, "/api/v1/reactions/job/down", with(0)); code != http.StatusOK {
+		t.Errorf("a reaction with no interval, the window unreadable = %d, want 200 (%s)", code, body)
+	}
+	if code, _ := api.doRaw(http.MethodPut, "/api/v1/reactions/job/down", with(3600)); code != http.StatusInternalServerError {
+		t.Errorf("a reaction with an interval, the window unreadable = %d, want 500", code)
+	}
+}
+
 // The API and YAML surfaces must agree on what a legal name is, or "move this
 // reaction into Git" becomes a debugging session.
 func TestReactionNameSlugMatchesTheYamlRule(t *testing.T) {

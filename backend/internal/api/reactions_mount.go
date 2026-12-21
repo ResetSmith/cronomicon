@@ -520,6 +520,20 @@ func (r reactionRef) String() string { return r.Kind + ":" + r.Source + "/" + r.
 // validateReactions applies every authoring-time rule (§2.8, §2.9).
 func (s *Server) validateReactions(r *http.Request, owner reactionRef, in []reactionInput) error {
 	id, _ := auth.IdentityFrom(r.Context())
+	// The runs window, read once and only when an entry sets an interval
+	// (as sync reads it): a save of reactions with none must not depend on the
+	// setting being readable.
+	ceiling, bounded := 0, false
+	for _, x := range in {
+		if x.MinIntervalSeconds > 0 {
+			var err error
+			if ceiling, bounded, err = s.reactionIntervalCeiling(r.Context()); err != nil {
+				// The window cannot be read: refuse rather than guess one.
+				return fmt.Errorf("read the runs retention window: %w", err)
+			}
+			break
+		}
+	}
 	seen := map[string]bool{}
 	for _, x := range in {
 		if strings.TrimSpace(x.Name) == "" {
@@ -553,17 +567,12 @@ func (s *Server) validateReactions(r *http.Request, owner reactionRef, in []reac
 		// table is pruned with runs. An interval longer than the retention window
 		// silently disarms itself once the anchor row is swept, which is worse
 		// than an error naming the limit.
-		max, bounded, err := s.reactionIntervalCeiling(r.Context())
-		if err != nil {
-			// The window cannot be read: refuse rather than guess one.
-			return fmt.Errorf("read the runs retention window: %w", err)
-		}
-		if bounded && x.MinIntervalSeconds > max {
+		if bounded && x.MinIntervalSeconds > ceiling {
 			return badReaction(fmt.Sprintf(
 				"%s: minIntervalSeconds %d exceeds the %d-second run-retention window "+
 					"(Settings → Audit & Compliance), so the brake would silently disarm "+
 					"once its anchor is pruned",
-				x.Name, x.MinIntervalSeconds, max))
+				x.Name, x.MinIntervalSeconds, ceiling))
 		}
 
 		onSource := x.OnSource
