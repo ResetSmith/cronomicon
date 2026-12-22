@@ -1,11 +1,14 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { fmtInAppZone, setAppZone, appZone, appZoneParts, appZoneLocalToISO, isoToAppZoneLocal, appZoneName } from "./datetime";
+import {
+  fmtInAppZone, setAppZone, appZone, appZoneParts, appZoneLocalToISO, isoToAppZoneLocal, appZoneName,
+  setClock, clock, resetTimeForTests, fmtStamp, fmtStampFull, fmtClock, fmtRelative, fmtDuration,
+} from "./datetime";
 
 // fmtInAppZone is the single formatter every absolute timestamp routes through
 // (timezone-update §5). These tests pin that the app zone is honored: a fixed UTC
 // instant renders at different wall-clock hours in different app zones.
 
-afterEach(() => setAppZone(undefined)); // reset the module holder between tests
+afterEach(() => resetTimeForTests()); // the zone and the clock, between tests
 
 describe("fmtInAppZone", () => {
   it("returns the em-dash placeholder for nullish input", () => {
@@ -101,3 +104,82 @@ describe("appZoneLocalToISO / isoToAppZoneLocal", () => {
     expect(appZoneLocalToISO("")).toBeNull();
   });
 });
+
+// 2.7.2 (UN-1, UN-3, UN-Q13) — the shared forms, in the app zone and the
+// person's clock.
+describe("the clock and the shared forms (2.7.2)", () => {
+  const iso = "2026-12-21T14:22:05Z";
+  const now = Date.parse("2026-12-30T00:00:00Z");
+
+  it("is 24-hour until a person chooses, and only '12h' is the other", () => {
+    expect(clock()).toBe("24h");
+    setClock("12h");
+    expect(clock()).toBe("12h");
+    setClock("anything");
+    expect(clock()).toBe("24h");
+    setClock(null);
+    expect(clock()).toBe("24h");
+  });
+
+  it("fmtStamp leaves this year out, and follows the clock", () => {
+    setAppZone("UTC");
+    expect(fmtStamp(iso, now)).toBe("Dec 21, 14:22");
+    setClock("12h");
+    expect(fmtStamp(iso, now)).toBe("Dec 21, 2:22 PM");
+    setClock("24h");
+    expect(fmtStamp("2025-03-04T02:05:00Z", now)).toBe("Mar 4, 2025, 02:05");
+  });
+
+  it("fmtStamp's year is the app zone's: 23:30 on Dec 31 in UTC is next year in Tokyo", () => {
+    setAppZone("Asia/Tokyo");
+    const newYear = Date.parse("2027-01-02T00:00:00Z");
+    expect(fmtStamp("2026-12-31T23:30:00Z", newYear)).toBe("Jan 1, 08:30");
+  });
+
+  it("the clock wins over an hour12 a caller still passes", () => {
+    setAppZone("UTC");
+    setClock("24h");
+    expect(fmtInAppZone(iso, { hour: "numeric", minute: "2-digit", hour12: true })).toBe("14:22");
+    setClock("12h");
+    expect(fmtInAppZone(iso, { hour: "numeric", minute: "2-digit", hour12: false })).toBe("2:22 PM");
+  });
+
+  it("fmtStampFull has the year and the seconds; fmtClock the time alone", () => {
+    setAppZone("UTC");
+    expect(fmtStampFull(iso)).toBe("Dec 21, 2026, 14:22:05");
+    expect(fmtClock(iso)).toBe("14:22");
+    expect(fmtClock(iso, true)).toBe("14:22:05");
+    setClock("12h");
+    expect(fmtClock(iso)).toBe("2:22 PM");
+    expect(fmtStamp(null)).toBe("—");
+    expect(fmtStampFull("")).toBe("—");
+  });
+
+  it("midnight is 00:xx on the 24-hour clock, never 24:xx", () => {
+    setAppZone("UTC");
+    expect(fmtClock("2026-12-21T00:07:00Z")).toBe("00:07");
+  });
+
+  it("fmtRelative rounds down, past and future", () => {
+    const at = (secs: number) => new Date(now - secs * 1000).toISOString();
+    expect(fmtRelative(at(5), now)).toBe("just now");
+    expect(fmtRelative(at(-5), now)).toBe("just now");
+    expect(fmtRelative(at(42), now)).toBe("42s ago");
+    expect(fmtRelative(at(119), now)).toBe("1m ago");
+    expect(fmtRelative(at(3599), now)).toBe("59m ago");
+    expect(fmtRelative(at(47 * 3600 + 3599), now)).toBe("47h ago");
+    expect(fmtRelative(at(48 * 3600), now)).toBe("2d ago");
+    expect(fmtRelative(at(-3 * 3600), now)).toBe("in 3h");
+    expect(fmtRelative(null, now)).toBe("—");
+    expect(fmtRelative("not-a-date", now)).toBe("not-a-date");
+  });
+
+  it("fmtDuration's precise form is Analytics'", () => {
+    expect(fmtDuration(850, { precise: true })).toBe("850ms");
+    expect(fmtDuration(4500, { precise: true })).toBe("4.5s");
+    expect(fmtDuration(0, { precise: true })).toBe("—");
+    expect(fmtDuration(188_000, { precise: true })).toBe("3m 08s");
+    expect(fmtDuration(850)).toBe("1s");
+  });
+});
+
