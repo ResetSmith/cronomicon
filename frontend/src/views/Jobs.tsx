@@ -63,6 +63,8 @@ const TABS = [
   { key: "all", label: "All" },
   { key: "running", label: jobStatusLabel("running") },
   { key: "success", label: jobStatusLabel("success") },
+  // 2.7.2 (item 25, UN-Q18): a job whose last run warned is Warn, not Failed.
+  { key: "warning", label: jobStatusLabel("warning") },
   { key: "danger", label: jobStatusLabel("danger") },
   { key: "paused", label: jobStatusLabel("paused") },
 ] as const;
@@ -145,7 +147,8 @@ export type JobRow = { job: Job; displayName: string };
 // able from a sort bug. The other columns read straight off the row and are
 // unaffected. useTableSort re-creates its column array each render by design, so
 // building this in-render costs nothing.
-const JOB_STATUS_RANK: Record<string, number> = { danger: 0, paused: 1, queued: 2, running: 3, success: 4 };
+// 2.7.2 (item 25): a warned job sorts after a failed one and before a paused one.
+const JOB_STATUS_RANK: Record<string, number> = { danger: 0, warning: 1, paused: 2, queued: 3, running: 4, success: 5 };
 const jobSortCols = (resolveCritical: (j: Job) => boolean): SortColumn<Job>[] => [
   { key: "name", get: (j) => j.name, type: "text" },
   { key: "type", get: (j) => j.type, type: "text" },
@@ -360,7 +363,7 @@ export function Jobs() {
   );
 
   const counts = useMemo(() => {
-    const m: Record<string, number> = { all: items.length, running: 0, success: 0, danger: 0, paused: 0 };
+    const m: Record<string, number> = { all: items.length, running: 0, success: 0, warning: 0, danger: 0, paused: 0 };
     for (const j of items) if (j.status && j.status in m) m[j.status]++;
     return m;
   }, [items]);
