@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -36,9 +37,9 @@ func TestWorkflowStep_WhoseJobIsAlreadyActiveSaysSo(t *testing.T) {
 	if status := triggerOneStep(t, pool, "importer"); status == "success" {
 		t.Error("the second workflow succeeded, though its step did not run")
 	}
-	var id, status, reason, wfRun string
-	if err := pool.QueryRow(`SELECT id, status, COALESCE(queued_reason, ''), COALESCE(workflow_run_id, '')
-		FROM runs WHERE job_name = 'importer' AND id <> ?`, active).Scan(&id, &status, &reason, &wfRun); err != nil {
+	var id, status, reason, wfRun, key string
+	if err := pool.QueryRow(`SELECT id, status, COALESCE(queued_reason, ''), COALESCE(workflow_run_id, ''), COALESCE(concurrency_key, '')
+		FROM runs WHERE job_name = 'importer' AND id <> ?`, active).Scan(&id, &status, &reason, &wfRun, &key); err != nil {
 		t.Fatalf("no child run for the refused step: %v", err)
 	}
 	if status != "skipped" {
@@ -51,11 +52,95 @@ func TestWorkflowStep_WhoseJobIsAlreadyActiveSaysSo(t *testing.T) {
 		t.Error("the refused step's run names no workflow run")
 	}
 
+	// Keyed, it would hide a cron fire's own skip (scheduler
+	// TestAStepsSkippedRowDoesNotHideAFiresOwn).
+	if key != "" {
+		t.Errorf("the refused step's run carries the concurrency key %q", key)
+	}
+	if got, want := haltReason(t, pool, wfRun), "importer did not start: a run for this job is already active"; got != want {
+		t.Errorf("the workflow's reason = %q, want %q", got, want)
+	}
+
+	// With retries and continue on error: a row for each attempt, and a
+	// workflow that did not stop has nothing to explain.
+	two, yes := 2, true
+	res, err := eng.Trigger(context.Background(), workflow.TriggerParams{
+		WorkflowName: "parent", WorkflowID: 1, TriggeredBy: "t@example.com",
+		Steps: []workflow.Step{{Type: "job", Name: "importer", Retries: &two, ContinueOnError: &yes}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := waitWorkflowTerminal(t, pool, res.TraceID); s != "success" {
+		t.Errorf("a workflow that continues on the error = %q, want success", s)
+	}
+	var attempts int
+	_ = pool.QueryRow(`SELECT COUNT(*) FROM runs WHERE workflow_run_id = ? AND status = 'skipped'`, res.TraceID).Scan(&attempts)
+	if attempts != 3 {
+		t.Errorf("attempts recorded = %d, want 3", attempts)
+	}
+	if got := haltReason(t, pool, res.TraceID); got != "" {
+		t.Errorf("a workflow that went on has the reason %q", got)
+	}
+
 	// The run that holds the job is untouched, and ends its own workflow.
 	if _, err := pool.Exec(`UPDATE runs SET status = 'success', completed_at = created_at WHERE id = ?`, active); err != nil {
 		t.Fatal(err)
 	}
 	if s, _ := waitWorkflowTerminal(t, pool, first.TraceID); s != "success" {
 		t.Errorf("the first workflow = %q, want success", s)
+	}
+}
+
+func haltReason(t *testing.T, pool *sql.DB, wfRun string) string {
+	t.Helper()
+	var reason string
+	if err := pool.QueryRow(`SELECT COALESCE(queued_reason, '') FROM workflow_runs WHERE id = ?`, wfRun).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	return reason
+}
+
+// The same words for the engine's other refusals, through a sub-workflow too;
+// none for a step that ran and failed, whose log says why.
+func TestAWorkflowSaysWhichStepNeverStarted(t *testing.T) {
+	pool := openPool(t)
+	seedJob(t, pool, "importer")
+	disableJob(t, pool, "importer")
+	eng := workflow.New(pool, discardLog())
+	run := func(steps ...workflow.Step) string {
+		t.Helper()
+		res, err := eng.Trigger(context.Background(), workflow.TriggerParams{WorkflowName: "parent", WorkflowID: 1, TriggeredBy: "t@example.com", Steps: steps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, _ := waitWorkflowTerminal(t, pool, res.TraceID); s != "failure" {
+			t.Fatalf("workflow = %q, want failure", s)
+		}
+		return res.TraceID
+	}
+	const want = "importer did not start: the referenced job is disabled"
+	if got := haltReason(t, pool, run(workflow.Step{Type: "job", Name: "importer"})); got != want {
+		t.Errorf("a step: %q, want %q", got, want)
+	}
+	if got := haltReason(t, pool, run(workflow.Step{Type: "parallel", Jobs: []workflow.Step{{Type: "job", Name: "importer"}}})); got != want {
+		t.Errorf("a parallel arm: %q, want %q", got, want)
+	}
+
+	seedJob(t, pool, "breaks")
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+				_, _ = pool.Exec(`UPDATE runs SET status = 'failure', runner_name = 'r', queued_reason = 'runner_lost' WHERE job_name = 'breaks' AND status = 'queued'`)
+			}
+		}
+	}()
+	if got := haltReason(t, pool, run(workflow.Step{Type: "job", Name: "breaks"})); got != "" {
+		t.Errorf("a step that ran and failed: the workflow says %q", got)
 	}
 }

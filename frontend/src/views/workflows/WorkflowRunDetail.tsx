@@ -18,6 +18,8 @@ const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ 
 
 interface RunDetailResp {
   status?: string;
+  /** 2.7.2: why it was suppressed, or which step never started and why. */
+  statusReason?: string | null;
   steps?: WfRunStep[];
   graph?: WfStep[];
   workflowUid?: string | null;
@@ -85,12 +87,21 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
       offerAck={isFailed(data?.status) || data?.status === "running"}
     />
   );
+  // 2.7.2: which step never started and why, or why the whole run was
+  // suppressed. Null when a step ran and failed: its own log says that.
+  const reason = data?.statusReason ? (
+    <div role="note" style={{ fontSize: c.fontSm, color: c.text, overflowWrap: "anywhere" }}>
+      <strong>{isFailed(data.status) ? "Why it failed: " : "Reason: "}</strong>
+      {reasonText(data.statusReason)}
+    </div>
+  ) : null;
   if (steps.length === 0) {
     // WB-O3: a still-starting run reads differently from one that recorded none.
     const running = data?.status === "running" || data?.status === "queued";
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {owner}
+        {reason}
         {notes}
         <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>
       </div>
@@ -101,6 +112,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
     // EP-4 Shape A — the workflow-run fetch plus every step's log viewer inside.
     <DetailPanel style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {owner}
+      {reason}
       {notes}
       {graph.length > 0 && (
         <div>
@@ -128,6 +140,11 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   );
 }
 
+/** A stored reason in words: a bare code ("runner_lost") loses its underscores, a sentence is as written. */
+function reasonText(reason: string): string {
+  return /^[a-z_]+$/.test(reason) ? reason.replace(/_/g, " ") : reason;
+}
+
 function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
   const [open, setOpen] = useState(false);
   const isSystem = step.stepType === "system";
@@ -135,7 +152,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
   const isSkipped = step.status === "skipped";
   const ctx = step.contextSnapshot ?? null;
   const hasCtx = !!ctx && Object.keys(ctx).length > 0;
-  // A skipped (untaken-arm) step never ran, so it has no log to drill into.
+  // A skipped step (an untaken arm, or a job already active) never ran, so it has no log to drill into.
   const canDrill = !isSystem && !!step.id && !isSkipped;
 
   return (
@@ -177,10 +194,10 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
               border: `1px solid ${step.status === "danger" ? `${c.danger}50` : c.border}`,
               background: step.status === "danger" ? `${c.danger}10` : c.panel,
               marginBottom: 4,
-              opacity: isSkipped ? 0.6 : 1,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {/* Dimmed here and not on the card: the reason below is to be read. */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", opacity: isSkipped ? 0.6 : 1 }}>
               {step.stepType && step.stepType !== "job" && (
                 <span
                   title={`${step.stepType} step`}
@@ -212,7 +229,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
                 )}
               </span>
             </div>
-            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, fontFamily: c.mono }}>{step.detail}</div>}
+            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>{reasonText(step.detail)}</div>}
             {step.startedAt && (
               <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
                 {fmtStamp(step.startedAt)} → {step.finishedAt ? fmtStamp(step.finishedAt) : "…"}

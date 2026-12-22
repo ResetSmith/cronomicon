@@ -9817,7 +9817,7 @@ export interface components {
             readonly triggeredBy?: string | null;
             /** @description Schedule entry that fired this workflow run; null for manual. */
             readonly scheduleName?: string | null;
-            /** @description Why a run is in its current state — carries the suppression message on a calendar-skipped fire. */
+            /** @description Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed. */
             readonly statusReason?: string | null;
             /** @description How the workflow run was started (v2.7.2 TriggerKind); null on none. */
             readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
@@ -9916,6 +9916,7 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string | null;
             durationMs?: number | null;
+            /** @description Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain. */
             detail?: string | null;
             readonly logFilePath?: string | null;
             contextSnapshot?: {

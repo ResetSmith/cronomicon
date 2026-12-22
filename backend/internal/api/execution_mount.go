@@ -2122,7 +2122,7 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 	// QP: the gate was held and the policy says wait. Park the fully-validated
 	// trigger — every check above has already run — and answer 202 with where it
 	// sits in line, so the caller can tell "later" from "no".
-	if queueOnConflict {
+	park := func() {
 		params.Policy = cronutil.PolicyQueue
 		queued, qerr := scheduler.TryQueue(r.Context(), s.db, params)
 		if qerr != nil {
@@ -2144,14 +2144,22 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			"queueDepth":     scheduler.QueueDepth(r.Context(), s.db, concKey),
 			"queuedBy":       id.Email,
 		})
+	}
+	if queueOnConflict {
+		park()
 		return
 	}
 
 	traceID, err := scheduler.EnqueueRunWithID(r.Context(), s.db, params)
 	if err != nil {
 		// PP-L8: partial unique index catches a concurrent Forbid-policy race that
-		// slipped past the explicit check above. Surface it as a 409 Conflict.
+		// slipped past the explicit check above. Answered as that check would
+		// have: parked under Queue, a 409 Conflict under Forbid.
 		if scheduler.IsForbidConflict(err) {
+			if concPolicy.String == cronutil.PolicyQueue {
+				park()
+				return
+			}
 			httpx.Fail(w, http.StatusConflict, "concurrency_conflict", "a run for this concurrency key is already active (Forbid policy)")
 			return
 		}
@@ -3882,12 +3890,12 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	var durationMs sql.NullInt64
 	var cancelled int
 	var wrAgency string
-	var wfUID sql.NullString
+	var wfUID, statusReason sql.NullString
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT workflow_id, workflow_name, status, triggered_by, started_at, completed_at, schedule_name, duration_ms, steps_snapshot, cancelled,
-		       `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, workflow_uid
+		       `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, workflow_uid, queued_reason
 		FROM workflow_runs WHERE id = ?
-	`, traceID).Scan(&wrid, &wfName, &status, &triggeredBy, &startedAt, &completedAt, &scheduleName, &durationMs, &stepsSnapshot, &cancelled, &wrAgency, &wfUID)
+	`, traceID).Scan(&wrid, &wfName, &status, &triggeredBy, &startedAt, &completedAt, &scheduleName, &durationMs, &stepsSnapshot, &cancelled, &wrAgency, &wfUID, &statusReason)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "workflow run not found")
 		return
@@ -3931,6 +3939,9 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		"completedAt":  nullStrVal(completedAt),
 		"durationMs":   nullInt64ToPtr(durationMs),
 		"cancelled":    cancelled == 1,
+		// 2.7.2: as the list has it: why a fire was suppressed, or which step
+		// never started and why (workflow.Engine.noteHalt).
+		"statusReason": nullStrVal(statusReason),
 		"jobTraceIds":  jobIDs,
 		"steps":        s.workflowRunSteps(r, children, containers),
 		"graph":        workflowRunGraph(stepsSnapshot.String, stats),
@@ -4195,6 +4206,8 @@ type wfChildRun struct {
 	startedAt, completedAt              sql.NullString
 	durationMs                          sql.NullInt64
 	envJSON, outputsJSON                sql.NullString
+	// reason is why it waits, was skipped or was refused (queued_reason).
+	reason string
 	// scopeOwner is the agency the run's scope is looked for in (I2), from
 	// its snapshot.
 	scopeOwner string
@@ -4216,6 +4229,7 @@ type nodeStat struct {
 func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfChildRun, error) {
 	rows, err := s.db.QueryContext(r.Context(), `
 		SELECT id, job_name, run_type, status, COALESCE(scope,''), started_at, completed_at, duration_ms, env_json, outputs_json,
+		       COALESCE(queued_reason, ''),
 		       `+agencyid.RunScopeOwnerSQL("agencies_json")+`
 		FROM runs WHERE workflow_run_id = ? ORDER BY created_at
 	`, wfTraceID)
@@ -4227,7 +4241,7 @@ func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfC
 	for rows.Next() {
 		var cr wfChildRun
 		if err := rows.Scan(&cr.id, &cr.jobName, &cr.runType, &cr.status, &cr.scope,
-			&cr.startedAt, &cr.completedAt, &cr.durationMs, &cr.envJSON, &cr.outputsJSON, &cr.scopeOwner); err != nil {
+			&cr.startedAt, &cr.completedAt, &cr.durationMs, &cr.envJSON, &cr.outputsJSON, &cr.reason, &cr.scopeOwner); err != nil {
 			return nil, err
 		}
 		out = append(out, cr)
@@ -4282,12 +4296,21 @@ func (s *Server) workflowRunSteps(r *http.Request, children []wfChildRun, contai
 			"startedAt":       nullStrVal(cr.startedAt),
 			"finishedAt":      nullStrVal(cr.completedAt),
 			"durationMs":      nullInt64ToPtr(cr.durationMs),
-			"detail":          nil,
+			"detail":          stepDetail(cr.reason),
 			"logFilePath":     nil,
 			"contextSnapshot": runContextSnapshot(cr, getRedactor),
 		})
 	}
 	return steps
+}
+
+// stepDetail is why a step waits, was skipped or was refused; nil for a step
+// that has nothing to explain.
+func stepDetail(reason string) any {
+	if reason == "" {
+		return nil
+	}
+	return workflow.StepReason(reason)
 }
 
 // runContextSnapshot builds a step's resolved context for the run timeline (WB-O1

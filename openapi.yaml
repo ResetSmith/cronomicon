@@ -14556,7 +14556,7 @@ components:
         scope: { type: string }
         triggeredBy: { type: [string, 'null'], readOnly: true }
         scheduleName: { type: [string, 'null'], readOnly: true, description: Schedule entry that fired this workflow run; null for manual. }
-        statusReason: { type: [string, 'null'], readOnly: true, description: Why a run is in its current state — carries the suppression message on a calendar-skipped fire. }
+        statusReason: { type: [string, 'null'], readOnly: true, description: "Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed." }
         triggerKind:
           readOnly: true
           description: How the workflow run was started (v2.7.2 TriggerKind); null on none.
@@ -14691,7 +14691,7 @@ components:
         startedAt: { type: [string, 'null'], format: date-time }
         finishedAt: { type: [string, 'null'], format: date-time }
         durationMs: { type: [integer, 'null'] }
-        detail: { type: [string, 'null'] }
+        detail: { type: [string, 'null'], description: "Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain." }
         logFilePath: { type: [string, 'null'], readOnly: true }
         contextSnapshot:
           type: [object, 'null']

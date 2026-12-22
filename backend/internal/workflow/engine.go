@@ -393,6 +393,7 @@ func (e *Engine) walkSteps(
 			// WB-R1: a still-failing step halts the walk unless it is a branch ref
 			// or its effective continue-on-error is set.
 			if status == "danger" && !branchRefs[step.Name] && !effectiveContinueOnError(step, jobDefs[StepKey(step)]) {
+				e.noteHalt(ctx, wfTraceID, step.Name, traceID)
 				return "danger"
 			}
 
@@ -406,6 +407,7 @@ func (e *Engine) walkSteps(
 			status, childID, outputs := e.runWorkflowStep(ctx, wfTraceID, wfName, step, actor, inputEnv)
 			results[step.Name] = &JobResult{Status: status, TraceID: childID, Outputs: outputs}
 			if status == "danger" && !branchRefs[step.Name] && !effectiveContinueOnError(step, jobDefs[StepKey(step)]) {
+				e.noteHalt(ctx, wfTraceID, step.Name, childID)
 				return "danger"
 			}
 
@@ -488,6 +490,7 @@ func (e *Engine) walkSteps(
 				}
 				results[o.name] = &JobResult{Status: o.status, TraceID: o.traceID, Outputs: e.loadOutputs(ctx, o.traceID)}
 				if o.status == "danger" && !branchRefs[o.name] && !o.continueOn {
+					e.noteHalt(ctx, wfTraceID, o.name, o.traceID)
 					fatal = true
 				}
 			}
@@ -1104,7 +1107,59 @@ func (e *Engine) markSkipped(
 	// FX-D1 — a reason, for the same argument as the cancel path: this row is
 	// surfaced as the job's most recent suppression, and one with no reason
 	// renders as a blank next to a timestamp.
-	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, "Skipped: an earlier step in the workflow failed")
+	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, reasonUntakenArm)
+}
+
+// reasonUntakenArm is the reason of a job in the arm of a branch that was not
+// taken. Until 2.7.2 it said "an earlier step in the workflow failed"
+// (ReasonUntakenArmBefore272), which is untrue where the Pass arm was taken.
+const (
+	reasonUntakenArm          = "Skipped: the workflow's branch took its other arm"
+	ReasonUntakenArmBefore272 = "Skipped: an earlier step in the workflow failed"
+)
+
+// StepReason is a child run's stored reason as a workflow run's page states it.
+func StepReason(stored string) string {
+	if stored == ReasonUntakenArmBefore272 {
+		return reasonUntakenArm
+	}
+	return stored
+}
+
+// noteHalt records on the workflow run why it stopped, when the step that
+// stopped it never ran (2.7.2): its job was already active, is disabled, binds
+// what nothing delivers. A step that ran and failed has its own log and exit
+// code to say it, and leaves the workflow's reason empty. The step's child is a
+// run, or a workflow run for a sub-workflow step. The first halt is kept.
+func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID string) {
+	ctx = context.WithoutCancel(ctx)
+	var reason sql.NullString
+	var ran bool // a sub-workflow that ran, and itself stopped at such a step
+	err := e.db.QueryRowContext(ctx, `
+		SELECT queued_reason, 0 FROM runs
+		 WHERE id = ?1 AND status IN ('skipped', 'failure') AND runner_id IS NULL AND runner_name IS NULL
+		UNION ALL
+		SELECT queued_reason, status = 'failure' FROM workflow_runs
+		 WHERE id = ?1 AND status IN ('skipped', 'failure')`, childID).Scan(&reason, &ran)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && reason.String == "") {
+		return
+	}
+	if err == nil {
+		why := strings.TrimPrefix(strings.TrimPrefix(reason.String, "Skipped: "), "Refused: ")
+		if !strings.Contains(why, " ") {
+			why = strings.ReplaceAll(why, "_", " ") // a bare code
+		}
+		if ran {
+			why = stepName + ": " + why
+		} else {
+			why = stepName + " did not start: " + why
+		}
+		_, err = e.db.ExecContext(ctx, `UPDATE workflow_runs SET queued_reason = ?
+			WHERE id = ? AND status = 'running' AND cancelled = 0 AND queued_reason IS NULL`, why, wfTraceID)
+	}
+	if err != nil {
+		e.log.Error("workflow: record why the run stopped", "trace", wfTraceID, "step", stepName, "err", err)
+	}
 }
 
 // reasonStepJobActive is the reason of a step whose job was already queued or
@@ -1139,6 +1194,13 @@ func (e *Engine) recordSkippedStep(
 		jobSrc = "git"
 	}
 	concKey := cronutil.ConcurrencyKey(jd.concurrencyKey, jd.agency, jd.uid, jobSrc, jobName)
+	if reason == reasonStepJobActive {
+		// No key, for standingRefusal's reason (scheduler.go): written while the
+		// key is held, this row would be the latest one for it, the next cron
+		// fire's own Forbid skip would be taken as recorded already, and that
+		// fire would be reported as a missed run (the review of phase 10).
+		concKey = ""
+	}
 	// TG-2: target_host is carried here purely so a skipped row DISPLAYS the pin the
 	// step would have run against — a skipped run never executes, so this has no
 	// blast-radius meaning.
