@@ -337,6 +337,7 @@ describe("triggerLabel / runnerLabel", () => {
     expect(triggerLabel({ triggerKind: "scheduled", scheduleName: "nightly" })).toBe("Schedule nightly");
     expect(triggerLabel({ triggerKind: "scheduled" })).toBe("Schedule");
     expect(triggerLabel({ triggerKind: "webhook", triggeredBy: "svc:ci" })).toBe("Token ci");
+    expect(triggerLabel({ triggerKind: "manual", triggeredBy: "ops@example.com", setupAction: "prepare" })).toBe("Setup run by ops@example.com");
   });
   it("reads a person with no kind as manual, and never invents a label for an unknown kind", () => {
     expect(triggerLabel({ triggeredBy: "ops@example.com" })).toBe("ops@example.com");

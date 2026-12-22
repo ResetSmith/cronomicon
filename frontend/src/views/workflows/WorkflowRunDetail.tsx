@@ -11,6 +11,7 @@ import { RunLog } from "../history/RunLog";
 import { Field, RunContact, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
 import { fmtStamp } from "../../utils/datetime";
+import { isFailed } from "../../components/runVocabulary";
 
 // WC-R1: the dagre canvas loads on demand (xyflow + dagre share the editor's chunk).
 const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ default: m.WorkflowCanvas })));
@@ -81,7 +82,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
       kind="workflow"
       traceId={traceId}
       agencyId={data?.ownerAgency}
-      offerAck={["failure", "danger", "running"].includes(data?.status ?? "")}
+      offerAck={isFailed(data?.status) || data?.status === "running"}
     />
   );
   if (steps.length === 0) {

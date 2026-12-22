@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // 2.7.2 (item 16, UN-Q4) — Schedule Pushes is offered only while there is a
@@ -58,6 +58,10 @@ describe("History's Schedule Pushes tab (2.7.2)", () => {
     show("/history?tab=schedule-pushes");
     expect(screen.getByRole("button", { name: "Schedule Pushes" })).toBeTruthy();
     expect(screen.getByText("pushes")).toBeTruthy();
+    // Clicking away does not take it away.
+    fireEvent.click(screen.getByRole("button", { name: "Git Sync" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByRole("button", { name: "Schedule Pushes" })).toBeTruthy();
     cleanup();
     PUSHES = null;
     show();

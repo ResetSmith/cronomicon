@@ -49,7 +49,10 @@ export function History() {
   // where a single shared page index leaked across tabs.
   const [seen, setSeen] = useState<number[]>([initial]);
   const hasPushes = useHasSchedulePushes();
-  const shown = (i: number) => i !== PUSHES || i === initial || hasPushes === true;
+  // Once opened on this visit (from the address, or a click) it stays offered:
+  // a tab may appear, never vanish (the review of phase 6: keyed on the live
+  // address it disappeared on clicking away).
+  const shown = (i: number) => i !== PUSHES || seen.includes(PUSHES) || hasPushes === true;
   const select = (i: number) => {
     setTab(i);
     if (!seen.includes(i)) setSeen([...seen, i]);

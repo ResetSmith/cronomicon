@@ -3704,7 +3704,7 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		"schedule":  "schedule_name",
 		"started":   "started_at",
 		"completed": "completed_at",
-		"user":      "triggered_by",
+		"user":      runTriggerWordsSQL(false),
 		"duration":  "duration_ms",
 		"status":    sortparam.RunStatusRank,
 	}, " ORDER BY created_at DESC", "created_at DESC, id DESC")
@@ -4642,7 +4642,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		"schedule":  "schedule_name",
 		"started":   "started_at",
 		"completed": "completed_at",
-		"user":      "triggered_by",
+		"user":      runTriggerWordsSQL(true),
 		"duration":  "duration_ms",
 		"status":    sortparam.RunStatusRank,
 	}, " ORDER BY created_at DESC", "created_at DESC, id DESC")
@@ -6083,6 +6083,27 @@ func workflowStatusFilter(display string) (string, []any) {
 	default:
 		return "cancelled = 0 AND status = ?", []any{display}
 	}
+}
+
+// runTriggerWordsSQL is the By column's sort key (2.7.2, the review of phase
+// 6): the words the column SHOWS (frontend runVocabulary.runTrigger), so a
+// sort by By orders what a person reads. Sorting on triggered_by scattered
+// "Workflow step" rows among people by a hidden actor and ordered "Schedule
+// …" rows by "scheduler". withSetup is for runs, which carry setup_action.
+func runTriggerWordsSQL(withSetup bool) string {
+	setup := ""
+	if withSetup {
+		setup = "WHEN setup_action IS NOT NULL THEN 'Setup run by ' || COALESCE(triggered_by, '') "
+	}
+	return `(CASE ` + setup + `
+		WHEN trigger_kind = 'manual' THEN COALESCE(triggered_by, 'Manual')
+		WHEN trigger_kind = 'scheduled' THEN 'Schedule ' || COALESCE(schedule_name, '')
+		WHEN trigger_kind = 'reaction' THEN 'Reaction'
+		WHEN trigger_kind = 'workflow' THEN 'Workflow step'
+		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'svc:%' THEN 'Token ' || substr(triggered_by, 5)
+		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'watcher:%' THEN 'File arrival'
+		WHEN trigger_kind = 'webhook' THEN 'Token or file'
+		ELSE COALESCE(triggered_by, '') END)`
 }
 
 func mapRunStatus(s string) string {
