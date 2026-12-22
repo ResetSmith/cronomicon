@@ -273,18 +273,21 @@ function RunChip({ title, label, tone = "info" }: { title: string; label: string
   );
 }
 
+// 2.7.2: the shortened trace ID with its copy icon needs 130 (at 110 the icon
+// lay on the Type icon) and "Not acknowledged" needs 150; Type is an icon.
+// The defaults add up to 1340, what a 1600px window gives the table.
 const COL_W: Record<string, number> = {
-  job: 220,
-  trace: 110,
-  type: 110,
-  runner: 150,
-  schedule: 150,
+  job: 210,
+  trace: 130,
+  type: 70,
+  runner: 130,
+  schedule: 120,
   started: 180,
   completed: 180,
   user: 140,
   duration: 100,
   status: 110,
-  notes: 130,
+  notes: 150,
 };
 
 // Sortable columns (TS-5/TS-23, the sorting-update plan). serverSide: the

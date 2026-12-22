@@ -69,7 +69,7 @@ export function ZoneDateTimeInput({
           onChange(v ? appZoneLocalToISO(v) : null);
         }}
         style={{
-          background: c.bg,
+          background: c.panelInput,
           color: c.text,
           border: `1px solid ${c.borderStrong}`,
           borderRadius: c.radiusChip,

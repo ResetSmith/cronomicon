@@ -55,17 +55,19 @@ const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];
 const wireFor = (label: string): StatusWire | undefined => STATUS_WIRE.find((s) => statusLabel(s) === label);
 
 // Default column widths (px) for table-layout:fixed before the user drags.
+// They add up to 1340, what a 1600px window gives the table (2.7.2: wider
+// stamps had pushed Result out of it).
 const COL_W: Record<string, number> = {
-  workflow: 200,
+  workflow: 170,
   trace: 120,
   started: 180,
   completed: 180,
   user: 140,
-  schedule: 150,
+  schedule: 120,
   jobs: 70,
   duration: 100,
   status: 110,
-  notes: 130,
+  notes: 150,
 };
 
 // Sortable columns (TS-23, the sorting-update plan). serverSide: the keys go to
