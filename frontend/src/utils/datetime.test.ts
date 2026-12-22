@@ -155,6 +155,23 @@ describe("the clock and the shared forms (2.7.2)", () => {
     expect(fmtStampFull("")).toBe("—");
   });
 
+  it("a caller's 2-digit hour is not padded on the 12-hour clock", () => {
+    setAppZone("UTC");
+    setClock("12h");
+    expect(fmtInAppZone(iso, { hour: "2-digit", minute: "2-digit" })).toBe("2:22 PM");
+    setClock("24h");
+    expect(fmtInAppZone("2026-12-21T02:05:00Z", { hour: "2-digit", minute: "2-digit" })).toBe("02:05");
+  });
+
+  it("the parsers stay 24-hour whatever the clock (they read the parts)", () => {
+    setAppZone("UTC");
+    setClock("12h");
+    expect(appZoneParts(new Date("2026-12-21T14:22:00Z")).hour).toBe(14);
+    expect(appZoneParts(new Date("2026-12-21T00:07:00Z")).hour).toBe(0);
+    expect(isoToAppZoneLocal("2026-12-21T14:22:00Z")).toBe("2026-12-21T14:22");
+    expect(appZoneLocalToISO("2026-12-21T14:22")).toBe("2026-12-21T14:22:00Z");
+  });
+
   it("midnight is 00:xx on the 24-hour clock, never 24:xx", () => {
     setAppZone("UTC");
     expect(fmtClock("2026-12-21T00:07:00Z")).toBe("00:07");

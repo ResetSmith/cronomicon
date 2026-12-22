@@ -62,6 +62,9 @@ export function fmtInAppZone(iso?: string | null, opts?: Intl.DateTimeFormatOpti
   if (Number.isNaN(d.getTime())) return String(iso);
   const o: Intl.DateTimeFormatOptions = { ...(opts ?? {}) };
   delete o.hour12;
+  // "2-digit" pads a 12-hour clock ("02:22 PM"), unlike every other time;
+  // "numeric" pads the 24-hour clock anyway ("02:22"), so it is used for both.
+  if (o.hour === "2-digit") o.hour = "numeric";
   return d.toLocaleString(undefined, { ...o, hourCycle: _clock === "12h" ? "h12" : "h23", timeZone: _appZone });
 }
 
