@@ -16,6 +16,7 @@ import { parentOf } from "../utils/tree";
 import { useAllScripts, scriptDisplayPath } from "../utils/scripts";
 import { type SortColumn } from "../utils/sort";
 import { fmtStamp, fmtStampFull } from "../utils/datetime";
+import { shortHash } from "../utils/ids";
 
 type Script = components["schemas"]["Script"];
 // CO-4 — the table row: the script plus the per-render-mode display name.
@@ -670,11 +671,6 @@ function sourceKind(s: Script): string {
   return s.sourceKind || "—";
 }
 
-function shortHash(h?: string | null): string {
-  if (!h) return "—";
-  const hex = h.replace(/^sha256:/, "");
-  return hex.length > 12 ? hex.slice(0, 12) : hex;
-}
 
 
 // Computed at call time (not a module-level const) so a theme toggle re-reads

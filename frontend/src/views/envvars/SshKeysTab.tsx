@@ -16,6 +16,7 @@ import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
 import { fmtStampFull } from "../../utils/datetime";
+import { shortFingerprint } from "../../utils/ids";
 
 type Credential = components["schemas"]["SshCredential"];
 type CredentialInput = components["schemas"]["SshCredentialInput"];
@@ -39,11 +40,6 @@ function copy(text: string, ok: () => void) {
   navigator.clipboard?.writeText(text).then(ok, () => {});
 }
 
-// shortFp trims the SHA256: prefix display so the column doesn't dominate.
-function shortFp(fp?: string | null): string {
-  if (!fp) return "—";
-  return fp.length > 30 ? fp.slice(0, 30) + "…" : fp;
-}
 
 /**
  * PubKeyDownload saves the public key as a file, in either of the two encodings
@@ -190,7 +186,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
       label: "Fingerprint",
       width: COL_W.fingerprint,
       tdStyle: { fontFamily: c.mono, fontSize: c.fontXs, color: c.textSec },
-      cell: (v) => <span title={v.fingerprint || ""}>{shortFp(v.fingerprint)}</span>,
+      cell: (v) => <span title={v.fingerprint || ""}>{shortFingerprint(v.fingerprint)}</span>,
     },
     {
       key: "source",

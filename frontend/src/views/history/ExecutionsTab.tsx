@@ -20,6 +20,7 @@ import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
 import { TRIGGER_WORDS, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { shortId } from "../../utils/ids";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -144,7 +145,7 @@ export function ReactionCauseLink({ runId, depth }: { runId: string; depth: numb
         style={{ fontFamily: c.mono, color: c.primary, textDecoration: "none" }}
         title="Open the JOB run whose completion caused this one"
       >
-        {runId.slice(0, 8)}
+        {shortId(runId)}
       </Link>
       <Link
         to={`/runs?tab=workflow-runs&trace=${q}`}
@@ -722,7 +723,7 @@ export function ExecutionsTab() {
             }}
           >
             <span style={{ color: c.textSec }}>{reactedTo ? "Triggered by run:" : "Run:"}</span>
-            <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{(reactedTo || traceFocus).slice(0, 8)}</strong>
+            <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{shortId(reactedTo || traceFocus)}</strong>
             <button
               onClick={() => {
                 const next = new URLSearchParams(searchParams);

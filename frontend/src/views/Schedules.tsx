@@ -22,6 +22,7 @@ import { DownloadFilesButton } from "../components/DownloadFiles";
 import { MovePanel } from "../components/MoveMark";
 import { fmtStamp, fmtStampFull } from "../utils/datetime";
 import { useAgencyNames } from "../components/useAgencyNames";
+import { shortHash } from "../utils/ids";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -666,11 +667,6 @@ function errMessage(error: unknown): string {
   return "";
 }
 
-function shortHash(h?: string | null): string {
-  if (!h) return "—";
-  const hex = h.replace(/^sha256:/, "");
-  return hex.length > 12 ? hex.slice(0, 12) : hex;
-}
 
 
 // A function, not a module-level const: the column head now reads c.* tokens, and

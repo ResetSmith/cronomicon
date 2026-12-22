@@ -183,7 +183,10 @@ describe("Score — coincident marks (VU-21)", () => {
     expect(text).not.toContain("Runner · ");
     expect(text).toContain("Server (SSH)");
     // The trace id is shortened on screen but the full value is what copies.
-    expect(text).toContain("0192abcd");
+    // 2.7.2 (F8): two runs of the same minute are told apart (their first
+    // block, "0192abcd", is the shared timestamp: shortId drops it).
+    expect(text).toContain("1111-7000…00001");
+    expect(text).toContain("2222-7000…00002");
     expect(text).not.toContain("000000000001");
     // SR-2 — every column has a head naming it.
     const heads = within(readout()).getAllByRole("columnheader").map((h) => h.textContent);

@@ -28,6 +28,7 @@ import {
 } from "./sshTargets/organize";
 import { fmtStamp } from "../../utils/datetime";
 import { agencyLabel } from "../../globalName";
+import { shortFingerprint } from "../../utils/ids";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -78,13 +79,6 @@ function hostToInput(f: HostForm, withOwner = false): SshHostInput {
 
 const smallInput = (extra?: React.CSSProperties): React.CSSProperties => ({ ...inputStyle(), fontSize: c.fontSm, padding: "5px 8px", ...extra });
 
-// shortFp trims a SHA256:… fingerprint to a compact tail for the table cell; the
-// full value stays in the title for out-of-band comparison.
-function shortFp(fp?: string): string {
-  if (!fp) return "";
-  const body = fp.replace(/^SHA256:/, "");
-  return body.length > 12 ? "…" + body.slice(-12) : body;
-}
 
 // HostKeyBadge shows the host key the LOCAL RUNNER trusts for a target's
 // address (FU-1; 2.3.0). The server connects only to a host with a
@@ -102,7 +96,7 @@ function HostKeyBadge({ pinned, fingerprint, keyType }: { pinned?: boolean; fing
         style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: c.fontXs, color: c.success, fontFamily: c.mono }}
       >
         <span aria-hidden>🔒</span>
-        {fingerprint ? shortFp(fingerprint) : "approved"}
+        {fingerprint ? shortFingerprint(fingerprint) : "approved"}
       </span>
     );
   }

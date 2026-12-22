@@ -16,6 +16,7 @@ import {
   type MarkGroup,
   type Window,
 } from "./score-model";
+import { shortId } from "../utils/ids";
 
 // ── The Score ────────────────────────────────────────────────────────────────
 // One timeline replacing four dashboard cards — the histogram, Upcoming, Recent
@@ -706,7 +707,7 @@ function Readout({
                       {past && <td style={{ ...quiet, fontFamily: c.mono }}>{m.durationMs != null ? fmtDuration(m.durationMs) : ""}</td>}
                       {past && (
                         <td style={{ ...quiet, fontFamily: c.mono }}>
-                          {m.traceId && <CopyText text={m.traceId} display={m.traceId.slice(0, 8)} title={`${m.traceId} — click to copy`} />}
+                          {m.traceId && <CopyText text={m.traceId} display={shortId(m.traceId)} title={`${m.traceId} — click to copy`} />}
                         </td>
                       )}
                       {past && runHref && (

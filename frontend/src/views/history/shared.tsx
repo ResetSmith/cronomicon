@@ -4,6 +4,7 @@ import { Badge, CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabe
 import { runnerLabel } from "../../components/score-model";
 import { CriticalChip } from "../../components/Annotation";
 import { isFailed } from "../../components/runVocabulary";
+import { shortId } from "../../utils/ids";
 
 // ── formatting ──────────────────────────────────────────────────────────────
 
@@ -46,22 +47,8 @@ export const mono = (): CSSProperties => ({
   fontVariantNumeric: "tabular-nums",
 });
 
-// shortTrace renders a UUIDv7 trace id as a compact, *visually distinct* token
-// (LB6). A UUIDv7 packs the 48-bit millisecond timestamp into its leading bytes,
-// so two runs minted in the same ~minute share an identical leading block — the
-// old `traceId.slice(0, 8)` showed only that shared timestamp prefix, making
-// distinct runs look like they share a trace id. Instead we drop the high
-// timestamp block (already conveyed by the adjacent time column) and show the
-// discriminating low-timestamp/sequence head plus the random tail, middle-ellipsis
-// style: `019ec1a6-3c4d-74f7-8bbc-86dfd09d5474` → `3c4d-74f7…d5474`. Callers keep
-// the full id in the cell's `title=` tooltip. Falls back to a raw middle-ellipsis
-// for any non-UUID id (e.g. legacy/manual ids).
-export function shortTrace(id?: string | null): string {
-  if (!id) return "—";
-  const p = id.split("-");
-  if (p.length === 5 && p[4].length >= 5) return `${p[1]}-${p[2]}…${p[4].slice(-5)}`;
-  return id.length > 14 ? `${id.slice(0, 6)}…${id.slice(-5)}` : id;
-}
+// shortTrace is utils/ids' shortId (2.7.2 F8), kept under its name here.
+export const shortTrace = shortId;
 
 // TraceId renders shortTrace on a single non-wrapping line with a click-to-copy
 // affordance (VC.9). The row it sits in is usually clickable, so copy stops

@@ -10,6 +10,7 @@ import { RepoSelect, repoLabel, useRepos } from "../../components/RepoPicker";
 import { globalAgencyName, GLOBAL_REPO } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { statusLabel } from "../../components/ui";
+import { shortHash } from "../../utils/ids";
 
 interface SchedulePush {
   id?: string;
@@ -171,7 +172,7 @@ export function SchedulePushesTab() {
       width: COL_W.commit,
       fixed: true,
       tdStyle: mono(),
-      cell: (r) => <span title={r.commitSha ?? undefined}>{r.commitSha ? r.commitSha.slice(0, 8) : "—"}</span>,
+      cell: (r) => <span title={r.commitSha ?? undefined}>{shortHash(r.commitSha, 8)}</span>,
     },
     {
       key: "status",
