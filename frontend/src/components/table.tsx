@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Btn, ResizableTh, SortableLabel, tdStyle as defaultTdStyle, thStyle as defaultThStyle } from "./ui";
 import { c } from "../theme";
 import { byCount } from "../utils/words";
+import { clearChoice, readJSONChoice, writeJSONChoice } from "../utils/storage";
 
 // ── The column model (CO-2, the columns plan) ──────────────────────
 //
@@ -98,28 +99,22 @@ type StoredCols = { order?: string[]; hidden?: string[] };
 
 const storageKey = (tableId: string) => `cols:${tableId}`;
 
-const readStored = (tableId: string): StoredCols => {
-  try {
-    const raw = localStorage.getItem(storageKey(tableId));
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as StoredCols;
-    // A hand-edited or half-written value must not take the table down.
-    return {
-      order: Array.isArray(parsed?.order) ? parsed.order.filter((k) => typeof k === "string") : undefined,
-      hidden: Array.isArray(parsed?.hidden) ? parsed.hidden.filter((k) => typeof k === "string") : undefined,
-    };
-  } catch {
-    return {};
-  }
-};
+// A hand-edited or half-written value must not take the table down.
+const readStored = (tableId: string): StoredCols =>
+  readJSONChoice<StoredCols>(
+    storageKey(tableId),
+    (v) => {
+      const parsed = v as StoredCols | null;
+      if (!parsed || typeof parsed !== "object") return undefined;
+      return {
+        order: Array.isArray(parsed.order) ? parsed.order.filter((k) => typeof k === "string") : undefined,
+        hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((k) => typeof k === "string") : undefined,
+      };
+    },
+    {},
+  );
 
-const writeStored = (tableId: string, v: StoredCols) => {
-  try {
-    localStorage.setItem(storageKey(tableId), JSON.stringify(v));
-  } catch {
-    /* private browsing — keep in-memory only, exactly as useColumnWidths does */
-  }
-};
+const writeStored = (tableId: string, v: StoredCols) => writeJSONChoice(storageKey(tableId), v);
 
 /**
  * CO-Q10 — the forward-compatibility merge. THE load-bearing rule of this band.
@@ -292,11 +287,7 @@ export function useTableColumns<T>(
 
   const reset = () => {
     setStored({});
-    try {
-      localStorage.removeItem(storageKey(tableId));
-    } catch {
-      /* ignore */
-    }
+    clearChoice(storageKey(tableId));
   };
 
   return {

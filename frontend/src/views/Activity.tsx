@@ -7,6 +7,7 @@ import { c } from "../theme";
 import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
 import { fmtInAppZone, appZoneName } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
+import { readChoice, writeChoice } from "../utils/storage";
 
 export interface Entry {
   id?: number;
@@ -188,22 +189,14 @@ interface ActorFacets {
 type Density = "comfortable" | "compact";
 const DENSITY_KEY = "am_activity_density";
 function readDensity(): Density {
-  try {
-    return localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
-  } catch {
-    return "comfortable";
-  }
+  return readChoice(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
 }
 
 export function Activity() {
   const [density, setDensityRaw] = useState<Density>(readDensity);
   const setDensity = (d: Density) => {
     setDensityRaw(d);
-    try {
-      localStorage.setItem(DENSITY_KEY, d);
-    } catch {
-      /* refused: this visit only */
-    }
+    writeChoice(DENSITY_KEY, d);
   };
   const compact = density === "compact";
   const navigate = useNavigate();

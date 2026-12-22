@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
 import { ErrorMsg, Loading } from "./shared";
+import { readChoice, writeChoice } from "../../utils/storage";
 
 // Shared redacted-log viewer for a single run (WB-O1). The run's trace id is the
 // log key for GET /runs/{traceId}/log — the same endpoint the executions drill-in
@@ -38,18 +39,10 @@ const LOG_HEIGHT = { column: 400, wide: 600 } as const;
 const TALL_KEY = "am_log_tall";
 const TALL_HEIGHT = "calc(100vh - 160px)";
 function readTall(): boolean {
-  try {
-    return localStorage.getItem(TALL_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readChoice(TALL_KEY) === "1";
 }
 function writeTall(v: boolean) {
-  try {
-    localStorage.setItem(TALL_KEY, v ? "1" : "0");
-  } catch {
-    /* private browsing — this visit only */
-  }
+  writeChoice(TALL_KEY, v ? "1" : "0");
 }
 
 export function RunLog({

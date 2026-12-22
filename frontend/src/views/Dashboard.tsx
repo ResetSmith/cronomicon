@@ -18,6 +18,7 @@ import { appZoneParts, fmtInAppZone } from "../utils/datetime";
 import { useAgencyOptional } from "../agency";
 import { AllAgenciesDashboard } from "./dashboard/AllAgencies";
 import { byCount } from "../utils/words";
+import { readChoice, writeChoice } from "../utils/storage";
 
 // ── Local row types (list endpoints are loosely typed in the generated client) ──
 
@@ -315,24 +316,12 @@ function AgencyDashboard() {
     () => attention.map((a) => `${a.uid || a.name}:${a.status}:${a.count}:${a.latestAt ?? 0}`).join("|"),
     [attention],
   );
-  const [dismissedSig, setDismissedSig] = useState<string | null>(() => {
-    // Private browsing and hardened profiles can throw on access, not just on
-    // write — the same tolerance useColumnWidths applies.
-    try {
-      return localStorage.getItem(VERDICT_DISMISS_KEY);
-    } catch {
-      return null;
-    }
-  });
+  // A refused read or write costs a re-dismiss after reload, never a crash.
+  const [dismissedSig, setDismissedSig] = useState<string | null>(() => readChoice(VERDICT_DISMISS_KEY));
   const verdictDismissed = attentionSig !== "" && dismissedSig === attentionSig;
   const dismissVerdict = () => {
     setDismissedSig(attentionSig);
-    try {
-      localStorage.setItem(VERDICT_DISMISS_KEY, attentionSig);
-    } catch {
-      // A failed write costs the operator a re-dismiss after reload, which is
-      // strictly better than a crash on a read-only storage.
-    }
+    writeChoice(VERDICT_DISMISS_KEY, attentionSig);
   };
 
   // The badge appears only when this tile list actually holds two jobs of one

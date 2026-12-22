@@ -30,6 +30,7 @@ import { fmtStamp } from "../../utils/datetime";
 import { agencyLabel } from "../../globalName";
 import { shortFingerprint } from "../../utils/ids";
 import { byCount } from "../../utils/words";
+import { readChoice, writeChoice } from "../../utils/storage";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -189,18 +190,10 @@ const HOST_COL_W: Record<string, number> = {
 type HostView = "list" | "scope";
 export const SSH_TARGETS_VIEW_KEY = "am_ssh_targets_view";
 function readHostView(): HostView {
-  try {
-    return localStorage.getItem(SSH_TARGETS_VIEW_KEY) === "list" ? "list" : "scope";
-  } catch {
-    return "scope";
-  }
+  return readChoice(SSH_TARGETS_VIEW_KEY) === "list" ? "list" : "scope";
 }
 function storeHostView(v: HostView) {
-  try {
-    localStorage.setItem(SSH_TARGETS_VIEW_KEY, v);
-  } catch {
-    /* the choice holds for this page */
-  }
+  writeChoice(SSH_TARGETS_VIEW_KEY, v);
 }
 
 // Status rank (the sorting-update plan §3.2): worst first when ascending, per

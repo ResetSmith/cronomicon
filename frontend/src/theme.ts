@@ -1,3 +1,4 @@
+import { readChoice, writeChoice } from "./utils/storage";
 // Design tokens. The palette, the type scale, the radii — everything visual the
 // app reads at render. Phase C (the visual-updates plan) replaced the
 // prototype's colours and faces; the token architecture is unchanged.
@@ -233,12 +234,8 @@ export function savedThemeMode(): ThemeMode {
   // then persists via applyTheme like any toggle.
   const q = new URLSearchParams(window.location.search).get("theme");
   if (q === "light" || q === "dark") return q;
-  try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    if (v === "light" || v === "dark") return v;
-  } catch {
-    /* private browsing */
-  }
+  const v = readChoice(STORAGE_KEY);
+  if (v === "light" || v === "dark") return v;
   return "dark";
 }
 
@@ -248,11 +245,7 @@ export const c: Palette = { ...palettes[savedThemeMode()] };
 
 export function applyTheme(mode: ThemeMode): void {
   Object.assign(c, palettes[mode]);
-  try {
-    localStorage.setItem(STORAGE_KEY, mode);
-  } catch {
-    /* private browsing */
-  }
+  writeChoice(STORAGE_KEY, mode);
   document.body.style.background = c.bg;
   // The bridge from the mutable token object to the one global stylesheet
   // (global-css.ts): :focus-visible is a pseudo-class, so it cannot be an inline
