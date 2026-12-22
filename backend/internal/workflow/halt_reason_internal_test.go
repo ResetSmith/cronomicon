@@ -27,13 +27,18 @@ func TestHaltReason(t *testing.T) {
 	run("stopped", "killed", "", "")
 	run("waiting", "queued", "", "")
 	run("running", "running", "", "r1")
+	run("person", "failure", "Waiting: no runner is online", "")
+	if _, err := e.db.Exec(`UPDATE runs SET killed_by = 'ops@example.com' WHERE id = 'person'`); err != nil {
+		t.Fatal(err)
+	}
 	run("skipped", "skipped", "Skipped: a run for this job is already active", "")
 	run("code", "failure", "scope_not_found", "")
 	child("refused", "skipped", "Refused: the referenced workflow does not exist or is disabled")
 	child("halted", "failure", "load did not start: it is disabled")
 	child("ran", "failure", "")
 	for id, want := range map[string]string{
-		"taken": "", "stopped": "", "running": "", "ran": "",
+		"taken": "", "stopped": "", "person": "", "ran": "",
+		"running": "s was still running when the workflow stopped waiting for it",
 		"waiting": "s did not start: " + haltNotTaken,
 		"skipped": "s did not start: a run for this job is already active",
 		"code":    "s did not start: scope not found",

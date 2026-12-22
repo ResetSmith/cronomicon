@@ -497,6 +497,13 @@ describe("Dashboard → Current status", () => {
     expect(text("report")).not.toContain("·");
   });
 
+  it("names the newest run's workflow, a warning's too (2.7.2)", async () => {
+    feeds.failed = [{ ...FAILED, workflowTraceId: "wf-1", workflowName: "nightly-load", startedAt: ago(60 * 60_000), completedAt: ago(59 * 60_000) }];
+    feeds.warned = [{ ...FAILED, traceId: "w-1", status: "warning", workflowTraceId: "wf-2", workflowName: "hourly", startedAt: ago(11 * 60_000), completedAt: ago(10 * 60_000) }];
+    await renderDashboard();
+    expect((await screen.findByTestId("attention-row")).textContent).toContain("· in hourly and 1 other");
+  });
+
   it("keeps warnings in the list, sorted below failures (CS-Q1)", async () => {
     feeds.failed = [FAILED];
     feeds.warned = [{ traceId: "w-1", jobName: "cert-renewal", status: "warning", startedAt: ago(11 * 60_000), completedAt: ago(10 * 60_000) }];

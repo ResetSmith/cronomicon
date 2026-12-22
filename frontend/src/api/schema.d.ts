@@ -9767,7 +9767,7 @@ export interface components {
              * @description FK to the owning workflow run, if any (S3 — real FK, not string convention).
              */
             readonly workflowTraceId?: string | null;
-            /** @description v2.7.2. The workflow whose step this run was, by the name the workflow ran under. Absent on a run that is no workflow's step. */
+            /** @description v2.7.2. The workflow whose step this run was, by the name the workflow ran under. Absent on a run that is no workflow's step, and on a step of another agency's workflow (possible before 2.4.2). */
             readonly workflowName?: string;
             /** @description Schedule entry that fired this run; null for manual/workflow-child runs. */
             readonly scheduleName?: string | null;

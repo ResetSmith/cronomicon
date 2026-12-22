@@ -877,7 +877,14 @@ func (e *Engine) runJob(
 	}
 	if err := execspec.SyncRunAgencies(ctx, e.db, traceID, stepAgenciesJSON); err != nil {
 		// Fail the step rather than enqueue a run the claim predicate would mis-route.
+		// The row is closed as scheduler.EnqueueRowWithID closes one: no runner
+		// would ever claim it, and it would hold its job's concurrency key.
 		e.log.Error("workflow: materialize child run agencies", "job", step.Name, "err", err)
+		if _, uerr := e.db.ExecContext(context.WithoutCancel(ctx),
+			`UPDATE runs SET status = 'failure', queued_reason = ?, completed_at = ? WHERE id = ? AND status = 'queued'`,
+			scheduler.ReasonRunAgenciesUnwritten, timetext.Now(), traceID); uerr != nil {
+			e.log.Error("workflow: close child run", "job", step.Name, "trace", traceID, "err", uerr)
+		}
 		return "danger", false
 	}
 	// RA-20(b) — same advisory hint the scheduler/trigger paths get from
@@ -1076,12 +1083,19 @@ func (e *Engine) parentEnvJSON(ctx context.Context, wfTraceID string) sql.NullSt
 // waitForRun polls the runs table until the run reaches a terminal status, or
 // until maxWait elapses (0 ⇒ no engine-side bound; the executor enforces the job
 // timeout). The bound is a backstop against a hung/non-emitting step (A12/§13.2).
+//
+// It is for the wait in the queue, and then again for the run (2.7.2): counted
+// once from the enqueue, a step a runner took late was given up on while it ran,
+// and the workflow failed with nothing to say why. A run still waiting at the
+// bound is closed, or a runner would take it after the workflow had said that it
+// did not start.
 func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Duration) string {
+	var bound *time.Timer
 	var deadline <-chan time.Time
 	if maxWait > 0 {
-		t := time.NewTimer(maxWait)
-		defer t.Stop()
-		deadline = t.C
+		bound = time.NewTimer(maxWait)
+		defer bound.Stop()
+		deadline = bound.C
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -1090,8 +1104,12 @@ func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Du
 		case <-ctx.Done():
 			return "danger"
 		case <-deadline:
-			e.log.Warn("workflow: step exceeded engine wait bound", "trace", traceID)
-			return "danger"
+			more := e.waitMore(ctx, traceID, maxWait)
+			if more <= 0 {
+				e.log.Warn("workflow: step exceeded engine wait bound", "trace", traceID)
+				return "danger"
+			}
+			bound.Reset(more)
 		case <-ticker.C:
 			var status string
 			err := e.db.QueryRowContext(ctx,
@@ -1115,6 +1133,35 @@ func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Du
 			// queued or running — keep waiting.
 		}
 	}
+}
+
+// waitMore is how much longer to wait for a run once the bound has passed, 0 to
+// give up. One that no runner has taken is closed, with no concurrency key, as a
+// step's skipped run has none.
+func (e *Engine) waitMore(ctx context.Context, traceID string, maxWait time.Duration) time.Duration {
+	res, err := e.db.ExecContext(ctx, `UPDATE runs SET status = 'skipped', queued_reason = ?, completed_at = ?, concurrency_key = NULL
+		WHERE id = ? AND status = 'queued'`, "Skipped: "+haltNotTaken, timetext.Now(), traceID)
+	if err != nil {
+		e.log.Error("workflow: close a step no runner took", "trace", traceID, "err", err)
+		return 0
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return 0
+	}
+	var status, startedAt string
+	if err := e.db.QueryRowContext(ctx, `SELECT status, COALESCE(started_at, '') FROM runs WHERE id = ?`,
+		traceID).Scan(&status, &startedAt); err != nil {
+		e.log.Error("workflow: read a step at its wait bound", "trace", traceID, "err", err)
+		return 0
+	}
+	if status != "running" {
+		return maxWait // it has just ended: the next look reads how
+	}
+	started, err := time.Parse(time.RFC3339, startedAt)
+	if err != nil {
+		return 0
+	}
+	return time.Until(started.Add(maxWait))
 }
 
 // markSkipped records a skipped child run row, keyed by the node's pre-minted
@@ -1172,28 +1219,34 @@ func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID stri
 const (
 	haltNotRecorded = "its run could not be recorded (the server's log says why)"
 	haltNotTaken    = "no runner took it before the workflow stopped waiting"
+	haltStillRuns   = " was still running when the workflow stopped waiting for it"
 )
 
-// haltReason is noteHalt's sentence, "" for a step that ran.
+// haltReason is noteHalt's sentence, "" for a step that ran to its end or that a
+// person stopped.
 func (e *Engine) haltReason(ctx context.Context, stepName, childID string) (string, error) {
 	var status string
 	var reason sql.NullString
-	var taken, isWorkflow bool
+	var taken, stopped, isWorkflow bool
 	err := e.db.QueryRowContext(ctx, `
-		SELECT status, queued_reason, runner_id IS NOT NULL OR runner_name IS NOT NULL, 0 FROM runs WHERE id = ?1
+		SELECT status, queued_reason, runner_id IS NOT NULL OR runner_name IS NOT NULL, COALESCE(killed_by, '') <> '', 0 FROM runs WHERE id = ?1
 		UNION ALL
-		SELECT status, queued_reason, 0, 1 FROM workflow_runs WHERE id = ?1`, childID).Scan(&status, &reason, &taken, &isWorkflow)
+		SELECT status, queued_reason, 0, 0, 1 FROM workflow_runs WHERE id = ?1`, childID).Scan(&status, &reason, &taken, &stopped, &isWorkflow)
 	why := strings.TrimPrefix(strings.TrimPrefix(reason.String, "Skipped: "), "Refused: ")
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		why = haltNotRecorded
 	case err != nil:
 		return "", err
+	case stopped:
+		// Its queued_reason may still hold the hint of why it waited.
+		return "", nil
+	case status == "running" && !isWorkflow:
+		return stepName + haltStillRuns, nil // past the wait's bound (waitForRun)
 	case taken:
 		return "", nil
 	case status == "queued" && !isWorkflow:
-		// The wait's bound passed (waitForRun): the run is still waiting.
-		why = haltNotTaken
+		why = haltNotTaken // and it could not be closed (waitMore)
 	case (status != "skipped" && status != "failure") || why == "":
 		return "", nil
 	}

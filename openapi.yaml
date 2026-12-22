@@ -14500,7 +14500,8 @@ components:
           readOnly: true
           description: >-
             v2.7.2. The workflow whose step this run was, by the name the
-            workflow ran under. Absent on a run that is no workflow's step.
+            workflow ran under. Absent on a run that is no workflow's step, and
+            on a step of another agency's workflow (possible before 2.4.2).
         scheduleName:
           type: [string, 'null']
           readOnly: true

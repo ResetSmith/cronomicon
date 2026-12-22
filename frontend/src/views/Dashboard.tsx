@@ -299,6 +299,9 @@ function AgencyDashboard() {
     // Failures fold first so a job that failed AND warned reads as failed.
     fold(failedRuns, "danger");
     fold(warnedRuns, "warning");
+    // Newest first, failures and warnings together, as inWorkflow reads them.
+    const at = (r: Run) => Date.parse(r.completedAt ?? r.startedAt ?? "") || 0;
+    for (const j of byJob.values()) j.runs.sort((a, b) => at(b) - at(a));
     return [...byJob.values()].sort((a, b) =>
       a.status === b.status ? (b.latestAt ?? 0) - (a.latestAt ?? 0) : a.status === "danger" ? -1 : 1,
     );

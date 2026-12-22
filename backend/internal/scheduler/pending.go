@@ -651,7 +651,8 @@ func (s *Scheduler) takePending(ctx context.Context, id string) (putBack func(),
 		return nil, false
 	}
 	return func() {
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO pending_runs (`+strings.Join(cols, ", ")+`) VALUES (?`+
+		// Whatever has happened to ctx: a stop now would lose the parked run.
+		if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO pending_runs (`+strings.Join(cols, ", ")+`) VALUES (?`+
 			strings.Repeat(", ?", len(cols)-1)+`)`, vals...); err != nil {
 			s.log.Error("pending: put a row back", "id", id, "err", err)
 		}
