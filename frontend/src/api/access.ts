@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { api } from "./client";
 import type { components } from "./schema";
 import { globalAgencyName } from "../globalName";
+import { agencyLabel } from "../globalName";
 
 export type MyAccess = components["schemas"]["MyAccess"];
 export type AgencyRef = { id: string; name: string };
@@ -46,7 +47,7 @@ export function agenciesFor(access: MyAccess | null, permission: string): Agency
   const seen = new Map<string, string>();
   for (const g of access?.grants ?? []) {
     if (g.allScopes || !g.agencyId || !g.permissions.includes(permission)) continue;
-    if (!seen.has(g.agencyId)) seen.set(g.agencyId, g.agencyName || g.agencyId);
+    if (!seen.has(g.agencyId)) seen.set(g.agencyId, agencyLabel(g.agencyId, g.agencyName));
   }
   return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }

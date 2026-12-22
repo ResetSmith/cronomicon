@@ -48,6 +48,7 @@ import {
 } from "./runner-provision";
 import { globalAgencyName } from "../globalName";
 import { useInCentral } from "../components/CentralRunsNothing";
+import { agencyLabel } from "../globalName";
 
 // Ported from the prototype's RunnersSection (cronomicon-settings.jsx).
 // GET /runners, GET|POST /runners/registration-tokens (single-use, Phase 7),
@@ -1364,7 +1365,7 @@ const TOK_SORT_COLS: SortColumn<RegTokenInfo>[] = [
   { key: "status", get: (tk) => tk.status, type: "rank", rank: TOK_STATUS_RANK },
   { key: "usedBy", get: (tk) => tk.usedByRunnerName ?? tk.usedByRunnerId, type: "text" },
   { key: "label", get: (tk) => tk.label, type: "text" },
-  { key: "owner", get: (tk) => tk.agencyName || tk.agencyId, type: "text" },
+  { key: "owner", get: (tk) => agencyLabel(tk.agencyId, tk.agencyName), type: "text" },
   { key: "createdAt", get: (tk) => tk.createdAt, type: "date" },
   { key: "expiresAt", get: (tk) => tk.expiresAt, type: "date" },
 ];

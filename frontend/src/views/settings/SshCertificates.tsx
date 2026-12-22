@@ -8,6 +8,7 @@ import { c } from "../../theme";
 import { ConfirmDialog, CopyButton, Disclosure, InlineLoading, Modal } from "../../components/ui";
 import { useSectionOpen } from "../../components/sectionChoices";
 import { Btn, Card, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
+import { agencyLabel } from "../../globalName";
 
 // Settings → SSH certificates (2.5.8 SC6a): the agency in use's issuers and
 // CAs, the maximum validity, rotation (a next CA, the switch, a return, a
@@ -93,7 +94,7 @@ export function SshCertificatesSection({ isGlobal }: { isGlobal: boolean }) {
   const access = useMyAccess();
   const mine = agenciesFor(access ?? null, "configureApp");
   const agency = ag?.agency ?? (mine.length === 1 ? mine[0].id : "");
-  const agencyName = ag?.agencyName ?? mine.find((a) => a.id === agency)?.name ?? agency;
+  const agencyName = ag?.agencyName ?? agencyLabel(agency, mine.find((a) => a.id === agency)?.name);
   const known = isGlobal || access != null;
   const why =
     !known || !agency || isGlobal || mine.some((a) => a.id === agency) ? "" : `Only ${agencyName}'s administrators can change its SSH certificates.`;

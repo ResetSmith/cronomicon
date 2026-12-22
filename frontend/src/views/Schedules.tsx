@@ -16,12 +16,12 @@ import { ReactionsTab } from "./scheduling/ReactionsTab";
 import { CalendarsTab } from "./scheduling/CalendarsTab";
 import { GlobalCalendarBanner } from "./scheduling/GlobalCalendarBanner";
 import { RefreshScope } from "../components/RefreshScope";
-import { globalAgencyName } from "../globalName";
 import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { MovePanel } from "../components/MoveMark";
 import { fmtStamp, fmtStampFull } from "../utils/datetime";
+import { useAgencyNames } from "../components/useAgencyNames";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -192,9 +192,8 @@ function CatalogTab() {
   const [composeAdmin, setComposeAdmin] = useState(false);
   const access = useMyAccess();
   const composesOn = new Set(agenciesFor(access ?? null, "compose").map((a) => a.id));
-  const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
-  const agencyName = (id?: string | null) =>
-    !id || id === GLOBAL_AGENCY ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
+  // 2.7.2 (F10): one rule for an agency's name; never an id.
+  const agencyName = useAgencyNames();
   const whyFor = (sched: Schedule): string => {
     const owner = sched.ownerAgency || GLOBAL_AGENCY;
     // 2.4.2 (question 55): the row says what the caller may do; what follows is

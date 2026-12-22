@@ -8,6 +8,7 @@ import { OVERVIEW, useAgencyOptional } from "../agency";
 import { useTime } from "../timezone-context";
 import type { Clock } from "../utils/datetime";
 import { permissionLabel } from "../api/permissions";
+import { agencyLabel } from "../globalName";
 
 // The user menu (LR-86, LR-87; v2.3.0) — the sidebar footer's identity block,
 // made into a menu on the HelpMenu pattern.
@@ -31,7 +32,7 @@ export function accessChip(access: MyAccess | null): string {
   if (global) return "Global admin";
   if (grants.length === 1) {
     const g = grants[0];
-    return `${g.role} · ${g.allScopes ? "every agency" : g.agencyName || g.agencyId || "—"}`;
+    return `${g.role} · ${g.allScopes ? "every agency" : agencyLabel(g.agencyId, g.agencyName)}`;
   }
   return `${grants.length} grants`;
 }
@@ -330,7 +331,7 @@ export function MyAccessDialog({ onClose }: { onClose: () => void }) {
                         "Every agency"
                       ) : (
                         <>
-                          {g.agencyName || g.agencyId}
+                          {agencyLabel(g.agencyId, g.agencyName)}
                           <div style={{ fontSize: c.fontXs, color: g.scopes.length === 0 ? c.warning : c.textSec, marginTop: 2 }}>
                             {g.scopes.length === 0
                               ? "This agency has no scopes yet, so the grant reaches nothing."

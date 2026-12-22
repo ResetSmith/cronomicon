@@ -182,6 +182,7 @@ export { Notice, Modal, ConfirmDialog } from "../../components/ui";
 // is exactly the fact an operator needs before editing one. Shared with the
 // reference chips so both surfaces say the same word.
 import { GLOBAL_SCOPE_LABEL } from "../../components/ReferenceBindings";
+import { agencyLabel } from "../../globalName";
 export { GLOBAL_SCOPE_LABEL };
 
 // scopeCell renders a row's scope for a table cell: the agency-wide word, or the name.
@@ -486,14 +487,14 @@ export function useEntityAgencies(kind: "secret" | "env-var" | "ssh-credential",
   return useMemo(() => {
     const nameOf: Record<string, string> = {};
     for (const a of rows<{ id?: string; name?: string }>(agencyData)) {
-      if (a.id) nameOf[a.id] = a.name ?? a.id;
+      if (a.id) nameOf[a.id] = agencyLabel(a.id, a.name);
     }
     const out: Record<string, string[]> = {};
     for (const m of rows<{ id?: string; agencyIds?: string[] }>(memberData)) {
       if (!m.id) continue;
       // A deleted agency cannot leave a dangling row (ON DELETE CASCADE), so the
-      // id fallback here is defence, not behavior.
-      out[m.id] = (m.agencyIds ?? []).map((aid) => nameOf[aid] ?? aid);
+      // fallback here is defence, not behavior; it never shows the id (2.7.2).
+      out[m.id] = (m.agencyIds ?? []).map((aid) => nameOf[aid] ?? agencyLabel(aid));
     }
     return out;
   }, [agencyData, memberData]);

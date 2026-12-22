@@ -16,6 +16,14 @@ vi.mock("../../api/client", async (importOriginal) => {
   return { ...actual, api: { GET, POST } as unknown as typeof actual.api };
 });
 
+// The panel names agencies through the agency context, as on every page
+// (2.7.2: without one, an id is never shown as a name).
+vi.mock("../../agency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../agency")>();
+  const names: Record<string, string> = { Payroll: "Payroll", global: "Global" };
+  return { ...actual, useAgencyOptional: () => ({ nameOf: (id: string) => names[id] ?? id }) };
+});
+
 import { RunNotesCell, RunNotesPanel, relationLabel } from "./RunNotes";
 
 function state() {

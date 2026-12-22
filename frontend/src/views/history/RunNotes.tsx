@@ -8,6 +8,7 @@ import { Btn, Pager, SectionLabel } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { isFailed } from "../../components/runVocabulary";
+import { agencyLabel } from "../../globalName";
 
 // The run's acknowledgement and notes (2.5.2 OP4; OP-8 to OP-19). What a shift
 // knew about a run, for the next one: an append-only thread shared by the
@@ -106,7 +107,7 @@ export function RunNotesPanel({
   offerAck: boolean;
 }) {
   const ag = useAgencyOptional();
-  const agencyName = agencyId ? (ag?.nameOf(agencyId) ?? agencyId) : "this agency";
+  const agencyName = agencyId ? (ag?.nameOf(agencyId) ?? agencyLabel(agencyId)) : "this agency";
   const central = ag?.nameOf("global") ?? globalAgencyName();
   const q = useGet<RunNotes>(
     () =>

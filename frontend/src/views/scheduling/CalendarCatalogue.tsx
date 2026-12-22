@@ -17,6 +17,7 @@ import { c } from "../../theme";
 import type { components } from "../../api/schema";
 import type { Calendar } from "./calendars";
 import { globalAgencyName } from "../../globalName";
+import { agencyLabel } from "../../globalName";
 
 type CatalogueCalendar = components["schemas"]["CatalogueCalendar"];
 type Origin = NonNullable<Calendar["fromCentral"]>;
@@ -308,7 +309,7 @@ export function CentralCopyDialog({ cal, kind, onClose, onDone }: { cal: Calenda
       else next.add(id);
       return next;
     });
-  const nameOf = (id: string) => agencies.find((a) => a.id === id)?.name ?? id;
+  const nameOf = (id: string) => agencyLabel(id, agencies.find((a) => a.id === id)?.name);
 
   const go = async () => {
     setBusy(true);

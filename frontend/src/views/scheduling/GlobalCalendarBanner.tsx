@@ -9,9 +9,7 @@
 // silently lifted is the same class of invisible failure, pointing the other way.
 import { c } from "../../theme";
 import { calendarDaysKey, calendarExpiry, dayInAppZone, useCalendarDays, useCalendars } from "./calendars";
-import { api } from "../../api/client";
-import { useGet, rows } from "../../hooks";
-import { globalAgencyName } from "../../globalName";
+import { useAgencyNames } from "../../components/useAgencyNames";
 
 export function GlobalCalendarBanner({ onGoToCalendars }: { onGoToCalendars?: () => void }) {
   const { calendars, expiryWarningDays } = useCalendars();
@@ -20,9 +18,8 @@ export function GlobalCalendarBanner({ onGoToCalendars }: { onGoToCalendars?: ()
   // calendar of a name, and by the name alone one's days were read for both.
   const { days } = useCalendarDays(globals.map((cal) => ({ name: cal.name ?? "", owner: cal.ownerAgency })));
   const today = dayInAppZone();
-  const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
-  const agencyName = (id?: string | null) =>
-    !id || id === "global" ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
+  // 2.7.2 (F10): one rule for an agency's name; never an id.
+  const agencyName = useAgencyNames();
 
   // Covering today: the fleet is quiet right now, and this is the only place
   // that says why.

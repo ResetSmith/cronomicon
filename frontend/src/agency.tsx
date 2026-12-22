@@ -7,6 +7,7 @@ import { Toast } from "./components/ui";
 import { c } from "./theme";
 import { setGlobalAgencyName } from "./globalName";
 import { useTime } from "./timezone-context";
+import { agencyLabel } from "./globalName";
 
 // The agency switcher (2.4.4; plan-2.4.4 §3, SW-1 to SW-19).
 //
@@ -171,7 +172,9 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
     (id: string) =>
       id === OVERVIEW
         ? "All agencies"
-        : me?.choices.find((ch) => ch.id === id)?.name ?? (id === GLOBAL_AGENCY_ID ? (me?.globalName ?? "Global") : id),
+        : id === GLOBAL_AGENCY_ID
+          ? (me?.choices.find((ch) => ch.id === id)?.name ?? me?.globalName ?? "Global")
+          : agencyLabel(id, me?.choices.find((ch) => ch.id === id)?.name), // 2.7.2 (F10): never the id
     [me],
   );
 

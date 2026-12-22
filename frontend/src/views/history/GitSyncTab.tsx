@@ -10,6 +10,7 @@ import { EmptyRow, ErrorMsg, Field, FilterSelect, Pager, SearchInput, StatusBadg
 import { Btn, DetailCell, DetailPanel, SkeletonRows, TableSurface } from "../../components/ui";
 import { fmtStamp } from "../../utils/datetime";
 import { statusLabel } from "../../components/ui";
+import { agencyLabel } from "../../globalName";
 
 interface GitSyncEvent {
   id?: number;
@@ -68,7 +69,7 @@ export function GitSyncTab() {
   const syncWhy = administers(current?.agencyId ?? "global")
     ? ""
     : current && current.agencyId !== "global"
-      ? `Only ${current.agencyName ?? current.agencyId}'s administrators (or a global administrator) can sync its repository.`
+      ? `Only ${agencyLabel(current.agencyId, current.agencyName)}'s administrators (or a global administrator) can sync its repository.`
       : `${globalAgencyName()} has no repository to sync: choose an agency's repository.`;
   const [search, setSearchRaw] = useState("");
   const [action, setActionRaw] = useState("All");

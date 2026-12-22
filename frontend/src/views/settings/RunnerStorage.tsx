@@ -5,6 +5,7 @@ import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { useAgencyOptional } from "../../agency";
 import { useGet } from "../../hooks";
 import { Card, SaveBtn, csrfHeader, errMsg } from "./ui";
+import { agencyLabel } from "../../globalName";
 
 // "Refuse runners without memory-backed storage" (2.5.7 RK-10, question 233):
 // an agency's switch (the Agency group), and the installation's override a
@@ -38,7 +39,7 @@ export function RunnerStorageSection({ isGlobal }: { isGlobal: boolean }) {
   const access = useMyAccess();
   const mine = agenciesFor(access ?? null, "configureApp");
   const agency = ag?.agency ?? (mine.length === 1 ? mine[0].id : "");
-  const agencyName = ag?.agencyName ?? mine.find((a) => a.id === agency)?.name ?? agency;
+  const agencyName = ag?.agencyName ?? agencyLabel(agency, mine.find((a) => a.id === agency)?.name);
   const known = isGlobal || access != null;
   const why =
     !known || !agency || isGlobal || mine.some((a) => a.id === agency) ? "" : `Only ${agencyName}'s administrators can change its runner storage rule.`;

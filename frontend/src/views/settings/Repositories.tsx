@@ -9,6 +9,8 @@ import { useInCentral } from "../../components/CentralRunsNothing";
 import { RepairDialog, type RepairBody } from "../../components/RepairDialog";
 import { useAgencyOptional } from "../../agency";
 import { fmtStamp } from "../../utils/datetime";
+import { agencyLabel } from "../../globalName";
+import { GLOBAL_AGENCY } from "../../api/access";
 
 type GitRepo = components["schemas"]["GitRepo"];
 type GitlabConfig = components["schemas"]["GitlabConfig"];
@@ -153,7 +155,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
   const [problems, setProblems] = useState<{ path: string; kind: string; severity: string; message: string; firstSeen?: string }[] | null>(null);
   const patch = (p: Partial<GitlabConfig>) => setForm((f) => ({ ...f, ...p }));
   const agencyId = repo.agencyId;
-  const label = repo.agencyId === "global" ? globalAgencyName() : (repo.agencyName ?? repo.agencyId);
+  const label = repo.agencyId === GLOBAL_AGENCY ? globalAgencyName() : agencyLabel(repo.agencyId, repo.agencyName);
 
   useEffect(() => {
     if (!repo.id) return;

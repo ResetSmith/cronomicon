@@ -19,7 +19,6 @@ import { useEffect, useState } from "react";
 import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { CreationAgencyPicker, useCreationAgencies } from "../../components/CreationAgencyPicker";
-import { useGet, rows } from "../../hooks";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
 import { Btn, SkeletonRows, TableSurface,
@@ -40,6 +39,7 @@ import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { useAgencyOptional } from "../../agency";
 import { AddFromCentralDialog, CentralCopyDialog, CopiesSummary, CopyActions, CopyState } from "./CalendarCatalogue";
+import { useAgencyNames } from "../../components/useAgencyNames";
 
 // ExpiryBadge (CAL-16) — the only warning surface this feature has, since there
 // is no server-side Doctor to hang an operator-facing check on.
@@ -108,9 +108,8 @@ export function CalendarsTab() {
   const freezesOn = new Set(agenciesFor(access ?? null, "manageFreezes").map((a) => a.id));
   const composesHere = (owner?: string | null) => composeAdmin || access == null || composesOn.has(owner || GLOBAL_AGENCY);
   const freezesHere = (owner?: string | null) => freezeGlobal || freezesOn.has(owner || GLOBAL_AGENCY);
-  const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
-  const agencyName = (id?: string | null) =>
-    !id || id === GLOBAL_AGENCY ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
+  // 2.7.2 (F10): one rule for an agency's name; never an id.
+  const agencyName = useAgencyNames();
   // 2.4.2 (question 55): a row says canEdit; this is for a server that does not.
   const mayWrite = (owner?: string | null) => composeAdmin || access == null || composesOn.has(owner || GLOBAL_AGENCY);
   // The calendar open in the editor: its name and owner, or "" for a new one.

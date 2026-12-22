@@ -7,6 +7,7 @@ import { c } from "../theme";
 import type { components } from "../api/schema";
 import { globalAgencyName } from "../globalName";
 import { fmtStampFull } from "../utils/datetime";
+import { agencyLabel } from "../globalName";
 
 // Notices — one inbox for standing conditions (LR-85, v2.3.0).
 //
@@ -199,7 +200,7 @@ export function Notices() {
   // Grouped by agency, Global first: its notices are about the installation.
   const groups = new Map<string, { name: string; items: Notice[] }>();
   for (const n of list) {
-    const g = groups.get(n.agencyId) ?? { name: n.agencyName || n.agencyId, items: [] };
+    const g = groups.get(n.agencyId) ?? { name: agencyLabel(n.agencyId, n.agencyName), items: [] };
     g.items.push(n);
     groups.set(n.agencyId, g);
   }

@@ -27,6 +27,7 @@ import {
   type StatusBucket,
 } from "./sshTargets/organize";
 import { fmtStamp } from "../../utils/datetime";
+import { agencyLabel } from "../../globalName";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -253,7 +254,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   // server decides, as it does on the Runners page.
   const known = canWrite || access != null;
   const ownerName = (id?: string | null, name?: string | null) =>
-    name || owners.find((a) => a.id === id)?.name || catalog.find((a) => a.id === id)?.name || (id === GLOBAL_AGENCY || !id ? globalAgencyName() : id);
+    agencyLabel(id, name || owners.find((a) => a.id === id)?.name || catalog.find((a) => a.id === id)?.name);
   // Why "+ Add" is disabled: the caller administers no agency to create one for.
   const addWhy =
     known && owners.length === 0
