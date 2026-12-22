@@ -497,22 +497,9 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 		})
 	}
 
-	// ── Schedule pushes (A2 audit) ─────────────────────────────────────────────
-	pushes := []struct {
-		actor, file, base, new, status string
-		age                            time.Duration
-	}{
-		{"alice@corp.example", "schedules/nightly-db-backup.yaml", "a1b2c3d", "f00ba12", "success", 3 * hour},
-		{"bob@corp.example", "schedules/cert-renewal.yaml", "f00ba12", "9c8d7e6", "success", 2 * day},
-		{"alice@corp.example", "schedules/ansible-patch-tuesday.yaml", "old1234", "", "rejected", 5 * day},
-		{"alice@corp.example", "schedules/log-rotate-web.yaml", "9c8d7e6", "", "failed", 6 * day},
-	}
-	for _, p := range pushes {
-		exec(`INSERT INTO schedule_pushes (at, actor, schedule_file, base_sha, new_sha, status, details, created_at)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			ago(p.age), p.actor, p.file, nullStr(p.base), nullStr(p.new), p.status,
-			nullStr(map[string]string{"rejected": "base SHA mismatch (concurrent edit)", "failed": "GitLab API 500"}[p.status]), ago(p.age))
-	}
+	// Schedule pushes are not seeded (2.7.2, item 16): Cronomicon has not
+	// written to a repository since 2.6.0, so a new installation has none and
+	// History offers no tab for them.
 
 	// ── Git sync history + state ───────────────────────────────────────────────
 	syncs := []struct {

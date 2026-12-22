@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api } from "../api/client";
 import { useSearchParams } from "react-router-dom";
 import { c } from "../theme";
 import { ExecutionsTab } from "./history/ExecutionsTab";
@@ -11,6 +12,31 @@ import { AnalyticsTab } from "./history/AnalyticsTab";
 const TABS = ["Executions", "Workflow Runs", "Analytics", "Change Log", "Schedule Pushes", "Git Sync"];
 const SLUGS = ["executions", "workflow-runs", "analytics", "change-log", "schedule-pushes", "git-sync"];
 const PANELS = [ExecutionsTab, WorkflowRunsTab, AnalyticsTab, ChangeLogTab, SchedulePushesTab, GitSyncTab];
+const PUSHES = SLUGS.indexOf("schedule-pushes");
+
+// 2.7.2 (item 16, UN-Q4): Cronomicon no longer writes to a repository (2.6.0),
+// so Schedule Pushes only lists pushes made before. Its tab is drawn when
+// there are some (a COUNT, narrowed to the agency in use as the tab's own list
+// is), or when the address names it; until the count is known it is not drawn
+// (a tab may appear, never vanish), and a failed count draws it.
+function useHasSchedulePushes(): boolean | null {
+  const [has, setHas] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .GET("/schedule-pushes", { params: { query: { page: 1, pageSize: 1 } } })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error || !data) setHas(true);
+        else setHas(((data as { totalItems?: number }).totalItems ?? 0) > 0);
+      })
+      .catch(() => !cancelled && setHas(true));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return has;
+}
 
 export function History() {
   // Tab index is driven by ?tab= so other views can deep-link a specific tab
@@ -22,6 +48,8 @@ export function History() {
   // each tab retains its own pagination/filter state — fixes prototype X3,
   // where a single shared page index leaked across tabs.
   const [seen, setSeen] = useState<number[]>([initial]);
+  const hasPushes = useHasSchedulePushes();
+  const shown = (i: number) => i !== PUSHES || i === initial || hasPushes === true;
   const select = (i: number) => {
     setTab(i);
     if (!seen.includes(i)) setSeen([...seen, i]);
@@ -34,7 +62,8 @@ export function History() {
   return (
     <div>
       <div style={{ display: "flex", gap: 4, borderBottom: `1px solid ${c.border}`, marginBottom: 16 }}>
-        {TABS.map((t, i) => (
+        {TABS.map((t, i) =>
+          !shown(i) ? null : (
           <button
             key={t}
             onClick={() => select(i)}
@@ -53,7 +82,8 @@ export function History() {
           >
             {t}
           </button>
-        ))}
+          ),
+        )}
       </div>
       {PANELS.map((Panel, i) =>
         seen.includes(i) ? (

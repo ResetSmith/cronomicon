@@ -3650,7 +3650,12 @@ paths:
         Records of Cronomicon→GitLab pushes. 1-year retention per A4. Since
         v2.4.0 (GR-26) a publish to an agency's repository is listed for that
         agency's people and for those whose grant reaches every agency;
-        publishes to Global's, for every session.
+        publishes to the built-in agency's repository only for those whose
+        grant reaches every agency (the reading rule, v2.5.0 C2; this text said
+        "for every session" until v2.7.2, which the code has not done since).
+        v2.7.2: History offers this tab only while there is a record to show
+        (it asks `pageSize=1` for the count), and a new installation's demo
+        data has none.
 
         **History since v2.6.0.** Cronomicon no longer pushes to a repository
         (`POST /schedules/publish` and assignment by commit are removed), so
