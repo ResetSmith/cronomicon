@@ -11688,7 +11688,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <li><strong>A workflow that Cronomicon stopped following</strong> (since 2.7.2) sends the same alert:
                         a restart cut it off (a workflow does not resume), or it ran past 24 hours. The same rules hear it,
                         when the server is back up. A job that the local runner was running at the time has its own alert too, so
-                        there are two: the job was cut off, and the workflow&rsquo;s remaining steps will not run. A
+                        there may be two: the job was cut off, and the workflow&rsquo;s remaining steps will not run. A
                         job on an agent has none; the workflow&rsquo;s alert speaks for it.</li>
                     <li><strong>The contact line falls back to the agency's</strong> (since 2.5.2): where the job or
                         workflow names no contact, the message says <code>Contact: &lt;text&gt; (agency)</code>, from

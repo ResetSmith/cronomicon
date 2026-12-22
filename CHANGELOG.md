@@ -54,8 +54,8 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **The same alert for a workflow that a restart of Cronomicon cut off**, or
   that ran past the 24 hours a workflow is followed for. It was marked failed,
   its jobs with it, and nobody was told. A job the local runner was running at
-  the time has its own alert as well, so that case sends two: the job was cut
-  off, and the workflow will not go on.
+  the time has its own alert as well, so that case may send two: the job was
+  cut off, and the workflow will not go on.
 
 ### Changed
 
