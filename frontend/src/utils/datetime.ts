@@ -235,6 +235,14 @@ export function appZoneLocalToISO(local: string): string | null {
   return new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// nextHourInAppZone is one hour from now, on the hour IN THE APP ZONE (a
+// zone half an hour off the browser's would otherwise land on :30): the
+// default of a run-later picker (2.7.2).
+export function nextHourInAppZone(now: number = Date.now()): string {
+  const local = isoToAppZoneLocal(new Date(now + 60 * 60 * 1000).toISOString());
+  return appZoneLocalToISO(local.slice(0, 14) + "00") ?? new Date(now + 60 * 60 * 1000).toISOString();
+}
+
 // isoToAppZoneLocal is the reverse, for prefilling a datetime-local input.
 export function isoToAppZoneLocal(iso: string): string {
   const t = Date.parse(iso);
