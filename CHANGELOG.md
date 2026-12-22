@@ -13,6 +13,103 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.7.2] - Unreleased
+
+One way to say each thing (UN): times, permissions, and how a run was started
+are shown the same way everywhere, and each person chooses a 24-hour or
+12-hour clock. Fixes to reactions, the installation Vault card and warned
+jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
+15. See UPGRADING.md.
+
+### Added
+
+- **Your clock.** The account menu has a Clock choice, 24-hour (what everyone
+  has until they choose) or 12-hour. It applies at once to the times the app
+  shows, the Score's axis and a cron expression's plain words included, and is
+  kept with the person's sign-in (migration 2020; `clock` on
+  `GET /me/context` and `PUT /me/preferences`). Text the server writes
+  (alerts, logs, the audit export) does not follow it.
+- **A Warn tab on Jobs**, with its count. See Fixed.
+- **A Next run for each entry** in a job's Schedules list.
+- **History's Trigger filter has Setup run.**
+- **A notice for a reaction whose interval cannot hold**
+  (`reaction_interval_unanchored`): its minimum interval is longer than runs
+  are kept. See Fixed.
+- The API spec declares `TriggerKind`, and `triggerKind` on a run (sent
+  before, never declared).
+
+### Changed
+
+- **One form for a time.** A moment is written *Dec 21, 14:22*, with the year
+  only when it is not this year, in the application's timezone; a run's
+  detail has the year and the seconds. A job panel's facts, tables and lists
+  that said "3h ago" show the date and time, and the other form on hover.
+  The Dashboard and a runner's last contact stay relative, and now tick.
+  The search results on the all-agencies Dashboard and the audit export's
+  time were drawn in the browser's timezone; they are in the application's.
+- **Every date-and-time field reads the application's timezone** and names
+  it: Run later for a job and a workflow, a schedule's active period, a
+  service account's expiry, the Activity range. They read the browser's; the
+  installation freeze already read the application's.
+- **One name for each permission**: Run jobs (was Trigger jobs), Stop and
+  pause (Kill jobs), Manage variables & secrets (Manage env vars), Configure
+  (Configure app, Configure application), Manage access (Manage roles, Manage
+  roles & access). The API's keys and what each allows are unchanged.
+- **One set of words for how a run was started**, in History's filter, the
+  By, User and Triggered By columns (which sort by the words they show), a
+  run's detail and the Score: a person, *Schedule nightly*, *Reaction*,
+  *Workflow step*, *Token ci*, *File arrival*, *Setup run by …*. The filter's
+  *Webhook* is *Token or file*.
+- **Schedule Pushes is offered in History only while it has records**, since
+  nothing has been added to it since 2.6.0.
+- **`PUT /me/preferences` keeps what is left out.** A field sent as `null` is
+  cleared; a body that names no known field is 422 (`{}` used to clear the
+  default agency); field names are matched exactly.
+- **An agency is never shown by its id.** One you may not see reads *an
+  agency you cannot see*.
+- The Schedule Builder, Workflow Editor, Job Composer and Calendars use the
+  same fields and buttons as the rest of the app, so a disabled button looks
+  disabled. History's and the workflow runs' columns fit a 1600-pixel window.
+
+### Fixed
+
+- **A job whose last run warned read Failed.** It is Warn, on the list, in its
+  panel and on the API (`status: "warning"`, was `danger`), so
+  `GET /jobs?status=danger` no longer lists it.
+- **A reaction's minimum interval was judged against the wrong window.** The
+  save compared it with `CRONOMICON_RETENTION_RUNS_DAYS`, and the clean-up that
+  deletes the record it is measured from uses the stored *Run History* window
+  (Settings → Audit & Compliance). Both use the stored one now; a file with a
+  longer interval syncs with a warning.
+- **The installation Vault card showed the environment's connection as if it
+  were stored**, and a save wrote the environment's address over the stored
+  one. It shows the stored connection, says which is in force (`source`,
+  `environmentAddr`, `environmentNamespace` on the API), and is read-only
+  while the environment's is. `CRONOMICON_VAULT_ADDR` without an AppRole is
+  ignored, as before, and the card and a start-up warning now say so.
+- **A workflow started by a service account was recorded as a person's**
+  (`triggerKind: manual`). It is `webhook`, as its job runs are, a deferred
+  start included; migration 2030 relabels past ones.
+- **A certificate scope's links to its setup run opened a blank page** (since
+  2.5.8). They open the run in History.
+- A scope's agency on Activity and on a script's panel could be another
+  agency's when two agencies hold a scope of that name, and a scope in two
+  agencies showed one joined name. An activity row that records no agency
+  shows one only when a single scope of the installation has that name.
+- Limits on a contact, notes, a freeze's reason and a registration token's
+  label are counted in characters; an accented letter counted as two or more.
+- The first page is drawn once the application's timezone is known (or after
+  three seconds without an answer), so times are not shown in the browser's
+  zone first.
+
+### Removed
+
+- The metric `cronomicon_schedule_publishes_total`, which nothing had
+  incremented since 2.6.0.
+- Code that nothing reached: the older unreachable Go functions and unused
+  frontend exports, and the last reader of `CRONOMICON_GITLAB_BASE_URL`
+  (ignored since 2.5.3).
+
 ## [2.7.1] - 2026-12-20
 
 Renaming a job or a workflow built in the app, and renaming a scope or an

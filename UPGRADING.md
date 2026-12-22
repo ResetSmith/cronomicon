@@ -9,7 +9,7 @@ This page collects what to know before you move an installation to a newer relea
 - **Run `preflight` with the new image first.** It reads the existing database without changing it and lists, for this installation, what the upgrade will stop, move or change. Lines marked `!!` need action before you upgrade. You can run it while the old server is still up:
 
   ```bash
-  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.7.1 \
+  docker run --rm -v cronomicon-data:/var/lib/cronomicon ghcr.io/resetsmith/cronomicon:2.7.2 \
     preflight -db /var/lib/cronomicon/cronomicon.db
   ```
 
@@ -35,6 +35,32 @@ To roll back, restore the volume from the archive and start the previous version
 After an upgrade, a global administrator should read the **Notices** page, which lists by agency anything that needs a person.
 
 ## Notes by release
+
+### To 2.7.2 from 2.7.1
+
+A change of image with two migrations (schema v2030), which apply themselves at the first start; no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. See the administrator manual's [From 2.7.1 to 2.7.2](documentation/administrator-manual.html#upgrade-2-7-2).
+
+2.7.2 makes the app say each thing one way. Nothing a job does changes. What people will notice first:
+
+- **The permissions are named differently on screen.** *Trigger jobs* is now **Run jobs**, *Kill jobs* is **Stop and pause**, *Configure app* (or *application*) is **Configure**, *Manage roles* (or *roles & access*) is **Manage access**, and *Manage env vars* is **Manage variables & secrets**. What each allows, the API keys and your roles are unchanged.
+- **Times.** Each person picks a 24-hour (the default) or 12-hour clock in the account menu. Most tables and panels show a date and time where they said "3 hours ago". Every date-and-time field (Run later, a schedule's active period, a token's expiry, the Activity range) is read in the **application's timezone**, which is named beside it, where most were read in the browser's. What was saved before is an instant and does not move.
+- **A job whose last run warned reads Warn**, under its own tab on Jobs, and no longer counts as Failed.
+- **How a run was started has one set of words**: *Schedule*, *Manual*, *Reaction*, *Workflow step*, *Token or file* (was *Webhook*) and *Setup run*.
+
+Check these after the upgrade:
+
+- **If the environment sets `CRONOMICON_VAULT_ADDR`**, open Settings → Installation secret store. The card now shows the stored connection and says which one is in force: the environment's is only when an AppRole (`CRONOMICON_VAULT_ROLE_ID` and `CRONOMICON_VAULT_SECRET_ID`) is set beside the address. With the address alone it is ignored, as before; the card and a start-up warning now say so. Before 2.7.2 the card showed the environment's address as if it were stored, and saving the card stored it, so the stored address may not be the one you expect.
+- **If reactions use a long minimum interval**, read Notices. The interval is measured from the reaction's last fire, which is deleted with the runs, so an interval longer than the *Run History* window (Settings → Audit & Compliance) does not hold. The save judged this against `CRONOMICON_RETENTION_RUNS_DAYS`, not the stored window that the clean-up uses. Now it uses the stored one, a sync warns, and the notice `reaction_interval_unanchored` lists what is left. An editor refuses to save such a reaction until its interval is shorter or runs are kept for longer.
+
+For scripts, dashboards and monitors:
+
+- `GET /api/v1/jobs` answers `status: "warning"` for a job whose last run warned (it was `danger`), so `?status=danger` no longer lists it.
+- A workflow run that a service account started, deferred ones included, is `triggerKind: "webhook"` (it was `manual`). Migration 2030 relabels past ones by their actor, `svc:…`, so the runs of a person whose sign-in begins with `svc:` would be relabelled too. Going back to 2.7.1 does not undo it.
+- `PUT /api/v1/me/preferences` keeps a field that is left out, matches field names exactly, and refuses a body that names none (422). A script that sent `{}` to clear the default agency sends `{"defaultAgencyId": null}`.
+- `GET /api/v1/settings/vault` returns the stored connection whichever is in force, and the new read-only `source`, `environmentAddr` and `environmentNamespace`.
+- The metric `cronomicon_schedule_publishes_total` is gone (it had not moved since 2.6.0). An alert rule with `absent()` on it would fire.
+
+Going back to 2.7.1 drops each person's clock choice.
 
 ### To 2.7.1 from 2.7.0
 
