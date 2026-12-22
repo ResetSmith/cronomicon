@@ -7,6 +7,7 @@ import { ConfirmDialog, InlineLoading, Modal } from "./ui";
 import { OVERVIEW, useAgencyOptional } from "../agency";
 import { useTime } from "../timezone-context";
 import type { Clock } from "../utils/datetime";
+import { permissionLabel } from "../api/permissions";
 
 // The user menu (LR-86, LR-87; v2.3.0) — the sidebar footer's identity block,
 // made into a menu on the HelpMenu pattern.
@@ -17,15 +18,6 @@ import type { Clock } from "../utils/datetime";
 // they resolve to, the role, the agency and the permissions it carries. Grants
 // are resolved per request since 2.3.0, so what it shows is what is in force.
 
-const PERMISSION_LABELS: Record<string, string> = {
-  triggerJobs: "Run jobs",
-  killJobs: "Stop and pause",
-  manageEnvVars: "Manage variables & secrets",
-  configureApp: "Configure",
-  manageRoles: "Manage access",
-  compose: "Create jobs & workflows",
-  manageFreezes: "Manage freezes",
-};
 
 /**
  * accessChip is the one-line answer to "who am I here": "Global admin" for a
@@ -348,7 +340,7 @@ export function MyAccessDialog({ onClose }: { onClose: () => void }) {
                       )}
                     </td>
                     <td style={td}>
-                      {g.permissions.length === 0 ? "View only" : g.permissions.map((p) => PERMISSION_LABELS[p] ?? p).join(", ")}
+                      {g.permissions.length === 0 ? "View only" : g.permissions.map((p) => permissionLabel(p)).join(", ")}
                     </td>
                     <td style={{ ...td, color: c.textSec }}>
                       {g.origin === "dev" ? "the developer login" : g.origin === "bootstrap" ? `${g.groups.join(", ")} (bootstrap administrator)` : g.groups.join(", ")}

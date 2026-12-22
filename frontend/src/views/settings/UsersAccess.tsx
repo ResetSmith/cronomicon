@@ -11,6 +11,7 @@ import { globalAgencyName } from "../../globalName";
 import { AlertBanner, ConfirmDialog, SearchBar, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
 import { Btn, Card, csrfHeader, errMsg, inputStyle, tdStyle, thStyle } from "./ui";
 import { fmtStamp } from "../../utils/datetime";
+import { PERMISSIONS, PERMISSION_ORDER } from "../../api/permissions";
 
 type RecentLogin = components["schemas"]["RecentLogin"];
 type Role = components["schemas"]["Role"];
@@ -31,36 +32,12 @@ const useRoles = (bump?: number) => {
   return { roles: rows<Role>(q.data), loading: q.loading, error: q.error };
 };
 
-// The seven permissions (eight until 2.6.0 removed Publish), in wire order, with the labels the editor renders. Kept
-// beside the type so adding one to the contract surfaces here as a missing entry
-// rather than silently disappearing from the UI.
-const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = [
-  { key: "triggerJobs", label: "Trigger jobs", hint: "Run jobs and workflows, within the scopes this role is granted." },
-  { key: "killJobs", label: "Kill jobs", hint: "Stop, pause and resume runs, within the scopes this role is granted." },
-  { key: "manageEnvVars", label: "Manage variables & secrets", hint: "Create, edit and reveal variables and secrets." },
-  { key: "configureApp", label: "Configure application", hint: "Settings, integrations, scopes, runners and SSH configuration." },
-  { key: "manageRoles", label: "Manage roles & access", hint: "This screen: roles and access grants." },
-  // AF-2. The hint states BOTH halves of the rule: it is agency-bound, and
-  // Global's definitions are a global administrator's. Since 2.4.x reusable
-  // schedules and calendars, and since 2.5.0 (SO-2) the recycle bin and a
-  // definition's revisions, are compose on their own agency, not admin-only.
-  {
-    key: "compose",
-    label: "Create jobs & workflows",
-    hint:
-      "Author jobs, workflows, reusable schedules and calendars within the agencies this role is granted, " +
-      "and restore their deleted definitions from the Recycle Bin.",
-  },
-  // 2.5.9 FO-2, FO-10. The permission that sets a freeze is the one that
-  // walks through it.
-  {
-    key: "manageFreezes",
-    label: "Manage freezes",
-    hint:
-      "Set, schedule and lift freezes (an agency's freeze calendars; on every agency, the installation freeze and the " +
-      "catalogue's), and start one run during a freeze, with a reason, recorded and announced.",
-  },
-];
+// The seven permissions (eight until 2.6.0 removed Publish), in wire order,
+// with their words and hints from the one table (api/permissions.ts, 2.7.2).
+const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = PERMISSION_ORDER.map((key) => ({
+  key,
+  ...PERMISSIONS[key],
+}));
 
 const EMPTY_PERMS: RolePermissions = {
   triggerJobs: false,
