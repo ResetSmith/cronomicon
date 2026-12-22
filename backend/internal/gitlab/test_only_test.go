@@ -1,15 +1,8 @@
 package gitlab
 
-import (
-	"os"
-
-	"github.com/ResetSmith/cronomicon/internal/repoid"
-)
+import "os"
 
 // Test-only since 2.4.2: nothing in the server calls these any more (the review of 2.4.x).
-
-// Global returns Global's repository's Service.
-func (r *Registry) Global() *Service { return r.Service(repoid.Global) }
 
 // ValidateRepo validates a whole job-definitions checkout rooted at dir. Unlike
 // ValidateFile (one file, no cross-file context) it parses scripts/ first, then

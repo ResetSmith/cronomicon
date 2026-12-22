@@ -428,13 +428,3 @@ func (s *Service) LockReveal(ctx context.Context, id, actor string) (bool, error
 	}
 	return exists > 0, nil
 }
-
-// RevealLocked reports whether a secret was made unrevealable.
-func (s *Service) RevealLocked(ctx context.Context, id string) (bool, error) {
-	var locked bool
-	err := s.db.QueryRowContext(ctx, `SELECT reveal_locked FROM secrets WHERE id = ?`, id).Scan(&locked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return locked, err
-}

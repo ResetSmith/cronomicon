@@ -92,9 +92,6 @@ func Build259(ctx context.Context, pool *sql.DB) (Report259, error) {
 	return rep, nil
 }
 
-// Quiet259 reports that no grant loses anything.
-func (r Report259) Quiet259() bool { return len(r.Losses) == 0 }
-
 // Write prints the section.
 func (r Report259) Write(w io.Writer) {
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }

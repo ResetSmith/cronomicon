@@ -130,8 +130,6 @@ func (m *yamlMap) putList(key string, v []string) {
 	}
 }
 
-func (m *yamlMap) empty() bool { return len(m.n.Content) == 0 }
-
 // renderDocument writes a definition's document and holds it to the file
 // validation.
 func renderDocument(kind, name string, spec *yamlMap) ([]byte, error) {

@@ -281,36 +281,6 @@ func loadSignerChecked(ctx context.Context, db *sql.DB, cfg *config.Config, sec 
 	return nil, errKeyNotUsable
 }
 
-// keyNameResolves reports whether a key NAME resolves to a row under a checked
-// guard: loadSignerChecked's routing, without loading any material. It exists
-// so "would this record's key load" can be asked of every record at once (the
-// notices check below) by the same rule a connect applies.
-func keyNameResolves(ctx context.Context, db *sql.DB, key string, guard keyGuard) (bool, error) {
-	lookup := func(kind runref.Kind, name string) (bool, error) {
-		_, found, err := runref.LookupEntityID(ctx, db, kind, name, guard.scope, guard.agencies)
-		if errors.Is(err, runref.ErrAmbiguousReference) {
-			return false, nil // refused at connect too
-		}
-		return found, err
-	}
-	if section, bare, ok := envref.Split(key); ok {
-		switch section {
-		case envref.SectionKey:
-			return lookup(runref.KindKey, bare)
-		case envref.SectionSecret:
-			return lookup(runref.KindSecret, bare)
-		case envref.SectionVariable:
-			return lookup(runref.KindVar, bare)
-		default:
-			return false, nil
-		}
-	}
-	if found, err := lookup(runref.KindSecret, key); err != nil || found {
-		return found, err
-	}
-	return lookup(runref.KindVar, key)
-}
-
 // signerFromSecret resolves a private key stored in the secrets table by row key.
 // found=false means no usable row (caller may fall through); a reveal or parse
 // failure is returned with found=true so a corrupt stored key never silently
