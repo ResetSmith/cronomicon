@@ -3097,7 +3097,8 @@
                         <code>running</code> <strong>child runs, on every runner</strong>. Thus the reaper can reap a
                         child run on a fully serviceable runner, if the parent workflow was lost. As with
                         <code>executor_lost</code>, the UI shows a plain Failed badge. The amber &ldquo;Lost&rdquo;
-                        badge is only for <code>runner_lost</code>.</p>
+                        badge is only for <code>runner_lost</code>. Since 2.7.2 the workflow&rsquo;s run says why in
+                        words, and it raises an alert (<a href="#alert-never-started">&sect;8.11</a>).</p>
                 </div>
 
                 <div class="callout note">
@@ -9771,8 +9772,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <li><strong>Date-and-time fields</strong> are read in the application's timezone, not the
                         browser's. What was saved before is an instant and does not move.</li>
                     <li><strong>Alert rules for all jobs</strong> now also hear of a workflow that failed because a step
-                        never started (<a href="#alert-never-started">what sends it</a>). It is a new message for the
-                        people those rules reach.</li>
+                        never started, or because a restart cut it off (<a href="#alert-never-started">what sends
+                            it</a>). It is a new message for the people those rules reach. The upgrade is a restart too:
+                        its first start sends one for each workflow it cut off.</li>
                 </ul>
                 <p><strong>For a script or a monitor:</strong></p>
                 <ul>
@@ -11683,6 +11685,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         cancelled or a workflow that went on past the step. A step that ran and failed has its job's own
                         alert, and the workflow adds none; where one step ran and failed beside another that never
                         started, both are sent.</li>
+                    <li><strong>A workflow that Cronomicon stopped following</strong> (since 2.7.2) sends the same alert:
+                        a restart cut it off (a workflow does not resume), or it ran past 24 hours. The same rules hear it,
+                        when the server is back up. A job that the local runner was running at the time has its own alert too, so
+                        there are two: the job was cut off, and the workflow&rsquo;s remaining steps will not run. A
+                        job on an agent has none; the workflow&rsquo;s alert speaks for it.</li>
                     <li><strong>The contact line falls back to the agency's</strong> (since 2.5.2): where the job or
                         workflow names no contact, the message says <code>Contact: &lt;text&gt; (agency)</code>, from
                         the <strong>Agency contact</strong> card at the top of Settings &rarr; Alerts (<a
@@ -13233,8 +13240,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dd>The long-lived (365-day) per-runner key, minted at registration and kept in the identity file.
                         The runner uses it for all later polls, manifests, and logs.</dd>
                     <dt>orchestrator_lost</dt>
-                    <dd>The reason set on a workflow run, and on its queued and running child runs on every runner,
-                        that the workflow orphan reaper reclaimed after a mid-workflow restart or the 24h stale limit.
+                    <dd>The reason set on the queued and running child runs, on every runner, of a workflow run that
+                        the workflow orphan reaper reclaimed after a mid-workflow restart or the 24h stale limit. The
+                        workflow's own run says it in words (since 2.7.2).
                         It shows a plain Failed badge, not the amber &ldquo;Lost&rdquo; badge.</dd>
                     <dt>runner_lost</dt>
                     <dd>The reason set on a run whose agent was reaped offline mid-run. The run becomes a failure, with
