@@ -17,6 +17,7 @@ import { RefreshScope } from "../components/RefreshScope";
 import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
   DocLink,
   When,
+  codeBlock,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
@@ -1524,19 +1525,6 @@ function vaultPasswordEntry(j: Job): { label: string; value: React.ReactNode; pr
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  whiteSpace: "pre-wrap",
-});
 
 // The job's executable source. When the job references a first-class Script
 // (B-Git), the body lives on the Script — link there instead of re-rendering it.

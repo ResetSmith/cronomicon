@@ -8,7 +8,7 @@ import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
+import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle, codeBlock } from "../components/ui";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
@@ -661,7 +661,7 @@ function CodeBlockWithCopy({ text }: { text: string }) {
   return (
     <div style={{ position: "relative" }}>
       <CopyButton text={text} overlay variant="btn" ariaLabel="Copy script to clipboard" />
-      <pre style={codeBlock()}>{text}</pre>
+      <pre style={codeBlock(320)}>{text}</pre>
     </div>
   );
 }
@@ -677,18 +677,3 @@ function sourceKind(s: Script): string {
 // Computed at call time (not a module-level const) so a theme toggle re-reads
 // the active palette — module-level token capture freezes the load-time theme.
 // See theme.ts: "never capture token values in module-level constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  overflowY: "auto",
-  whiteSpace: "pre-wrap",
-  maxHeight: 320,
-});

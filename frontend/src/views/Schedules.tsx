@@ -7,7 +7,7 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn 
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
+import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -590,7 +590,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
 
       {envKeys.length > 0 && (
         <Section title={`Values handed to its runs (${envKeys.length})`} collapseId="schedules.values">
-          <pre style={codeBlock()}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
+          <pre style={codeBlock(320)}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
         </Section>
       )}
 
@@ -672,17 +672,3 @@ const td: React.CSSProperties = { padding: "10px 16px", verticalAlign: "top" };
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  whiteSpace: "pre-wrap",
-  maxHeight: 320,
-});

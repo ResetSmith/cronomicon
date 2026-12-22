@@ -362,6 +362,26 @@ export function StatTile({ label, value, color, tint }: { label: string; value: 
   );
 }
 
+// ── codeBlock (2.7.2 F17) ────────────────────────────────────────────────────
+// A block of code or values: a job's script, a script's body, a schedule's
+// values. Three copies, one without a height limit. With a limit it scrolls
+// both ways (overflowY stated: a browser computes it from overflowX anyway,
+// but saying so is what the next reader needs). Read at render (c.* tokens).
+export const codeBlock = (maxHeight?: number): CSSProperties => ({
+  margin: 0,
+  padding: "12px 14px",
+  background: c.panel2,
+  border: `1px solid ${c.border}`,
+  borderRadius: c.radiusSurface,
+  fontFamily: c.mono,
+  fontSize: c.fontXs,
+  lineHeight: 1.7,
+  color: c.textSec,
+  overflowX: "auto",
+  whiteSpace: "pre-wrap",
+  ...(maxHeight ? { overflowY: "auto" as const, maxHeight } : {}),
+});
+
 // ── ToggleChip (2.7.2 F12) ───────────────────────────────────────────────────
 // A filter toggle: a chip, not a status (B-3/VU-17), that the keyboard can
 // reach and a screen reader can name (role, tabIndex, aria-pressed, Enter and
