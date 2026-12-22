@@ -362,6 +362,23 @@ export function StatTile({ label, value, color, tint }: { label: string; value: 
   );
 }
 
+// ── Para, Mono, SubLabel (2.7.2 F17) ─────────────────────────────────────────
+// A paragraph of explanation in a panel, in a tone; an id or a key in mono;
+// a sub-heading. Two or three screens each had a copy.
+export function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
+  const color =
+    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
+  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
+}
+
+export function Mono({ children }: { children: ReactNode }) {
+  return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
+}
+
+export function SubLabel({ children }: { children: ReactNode }) {
+  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
+}
+
 // ── codeBlock (2.7.2 F17) ────────────────────────────────────────────────────
 // A block of code or values: a job's script, a script's body, a schedule's
 // values. Three copies, one without a height limit. With a limit it scrolls

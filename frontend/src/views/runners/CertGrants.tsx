@@ -3,7 +3,7 @@ import { api, csrfHeader, errMsg } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle } from "../../components/ui";
+import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle, Para } from "../../components/ui";
 import { GLOBAL_AGENCY } from "../../api/access";
 import { byCount, count } from "../../utils/words";
 
@@ -16,11 +16,6 @@ type Grants = components["schemas"]["RunnerCertGrants"];
 type GrantIn = components["schemas"]["CertGrantInput"];
 type Scope = { id?: string; scope?: string; name?: string | null; agencies?: { id: string; name: string }[] };
 
-function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
-  const color =
-    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
-  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
-}
 
 // A sub-heading and, behind its ⓘ, what the thing is (2.7.0). The two
 // explanations were paragraphs above each control, on every expansion of

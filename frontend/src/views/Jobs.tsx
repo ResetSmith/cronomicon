@@ -49,6 +49,7 @@ import { ReactionPanels } from "./scheduling/ReactionPanels";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { VaultPasswordsValue } from "./jobs/VaultPasswords";
 import { byCount, count } from "../utils/words";
+import { isScheduled } from "../utils/jobs";
 
 type Job = components["schemas"]["Job"];
 type Scope = components["schemas"]["Scope"];
@@ -71,7 +72,6 @@ const TABS = [
   { key: "paused", label: jobStatusLabel("paused") },
 ] as const;
 
-const isScheduled = (j: Job) => !!j.schedule && j.schedule.toLowerCase() !== "manual";
 
 // Cap how many tags render inline in the table so every row is a uniform height
 // regardless of tag count (wrapping tags is what made rows grow). Overflow tags

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchCapabilities } from "../../api/client";
 import { c } from "../../theme";
-import { Input, type EnvKV } from "../../components/ui";
+import { Input, type EnvKV, SubLabel } from "../../components/ui";
 import { ReferencePreflightPanel, type RunReferencePreflight } from "../../components/ReferenceBindings";
 import type { components } from "../../api/schema";
 import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../components/receivesParts";
@@ -27,9 +27,6 @@ type AddKind = "value" | "secret" | "var" | "key";
 
 const NEEDS_MANAGE = "needs the Manage Env Vars permission";
 
-function SubLabel({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
-}
 
 export function RunReceives({
   inputs,

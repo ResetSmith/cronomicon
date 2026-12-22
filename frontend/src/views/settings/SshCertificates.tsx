@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { useAgencyOptional } from "../../agency";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { ConfirmDialog, CopyButton, Disclosure, InlineLoading, Modal } from "../../components/ui";
+import { ConfirmDialog, CopyButton, Disclosure, InlineLoading, Modal, Para, Mono } from "../../components/ui";
 import { useSectionOpen } from "../../components/sectionChoices";
 import { Btn, Card, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
 import { agencyLabel } from "../../globalName";
@@ -69,14 +69,7 @@ const ORDER_WORDS =
   "The order matters: an EL9 sshd in FIPS mode stops at the first line it cannot load and then refuses every certificate, " +
   "so ed25519 lines come last, and a host in FIPS mode should get no ed25519 line at all.";
 
-function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" }) {
-  const color = tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "muted" ? c.textMuted : c.textSec;
-  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
-}
 
-function Mono({ children }: { children: ReactNode }) {
-  return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
-}
 
 function Findings({ findings }: { findings: string[] }) {
   if (findings.length === 0) return null;

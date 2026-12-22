@@ -19,6 +19,7 @@ import { useAgencyOptional } from "../agency";
 import { AllAgenciesDashboard } from "./dashboard/AllAgencies";
 import { byCount } from "../utils/words";
 import { readChoice, writeChoice } from "../utils/storage";
+import { isScheduled } from "../utils/jobs";
 
 // ── Local row types (list endpoints are loosely typed in the generated client) ──
 
@@ -90,7 +91,6 @@ const VERDICT_DISMISS_KEY = "dash:verdictDismissed";
 // ── Small derive helpers ──
 
 // Run statuses use "danger"; statusTone reads both "danger" and "failure".
-const isScheduled = (j: Job) => !!j.schedule && j.schedule.toLowerCase() !== "manual";
 
 
 

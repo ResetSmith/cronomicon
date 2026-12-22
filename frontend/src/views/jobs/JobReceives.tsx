@@ -2,7 +2,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { CappedList, InlineLoading } from "../../components/ui";
+import { CappedList, InlineLoading, SubLabel } from "../../components/ui";
 import { JobKeyField, KEY_NEEDS_AGENT, ReferenceRow, refKey, useReferenceValidation } from "../../components/ReferenceBindings";
 import { KindTag, ScheduleValueRow, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import { isRunnerOnly } from "../../runtypes";
@@ -29,9 +29,6 @@ import { byCount } from "../../utils/words";
 type ReferenceBinding = components["schemas"]["ReferenceBinding"];
 type Job = components["schemas"]["Job"];
 
-function SubLabel({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
-}
 
 /** The required inputs of a SCHEDULED job that nothing answers when a schedule
  *  fires (no default, no non-empty fixed value, no schedule value): every

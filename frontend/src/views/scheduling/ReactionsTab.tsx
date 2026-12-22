@@ -22,7 +22,7 @@ import { c } from "../../theme";
 import { DocLink, FilterSelect, SearchBar, SkeletonRows, TableSurface } from "../../components/ui";
 import { DOC_LINKS } from "../../components/docLinks";
 import { OwnerBadge, banner, td, th } from "./ui";
-import { reactionOutcomeTone } from "./reactions";
+import { reactionOutcomeTone, secondsLabel } from "./reactions";
 import { byCount } from "../../utils/words";
 
 export type Reaction = {
@@ -101,12 +101,6 @@ const MissingBadge = () => (
 const OFF_BADGE_TITLE =
   "Switched off. It stays authored and keeps its place, but observes nothing until re-enabled — which is the point: pausing the whole definition would also take its schedules down.";
 
-function secs(n: number): string {
-  if (n <= 0) return "—";
-  if (n % 3600 === 0) return `${n / 3600}h`;
-  if (n % 60 === 0) return `${n / 60}m`;
-  return `${n}s`;
-}
 
 const KINDS = ["All", "Jobs", "Workflows"];
 
@@ -262,8 +256,8 @@ export function ReactionsTab() {
                     </div>
                   </td>
                   <td style={td}><OutcomeBadge outcome={r.onOutcome} /></td>
-                  <td style={{ ...td, color: c.textSec }}>{secs(r.delaySeconds)}</td>
-                  <td style={{ ...td, color: c.textSec }}>{secs(r.minIntervalSeconds)}</td>
+                  <td style={{ ...td, color: c.textSec }}>{secondsLabel(r.delaySeconds)}</td>
+                  <td style={{ ...td, color: c.textSec }}>{secondsLabel(r.minIntervalSeconds)}</td>
                   <td style={{ ...td, fontFamily: c.mono, color: c.textMuted, fontSize: c.fontXs }}>{r.name}</td>
                 </tr>
               ))}
@@ -300,7 +294,7 @@ export function ReactionsTab() {
                       <OwnerBadge kind={r.ownerKind} />
                       <span style={{ fontFamily: c.mono, color: c.text }}>{r.ownerName}</span>
                       {r.delaySeconds > 0 && (
-                        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>after {secs(r.delaySeconds)}</span>
+                        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>after {secondsLabel(r.delaySeconds)}</span>
                       )}
                       {!r.enabled && (
                         <span title={OFF_BADGE_TITLE} style={{ fontSize: c.fontXs, color: c.textMuted, fontWeight: 600 }}>off</span>

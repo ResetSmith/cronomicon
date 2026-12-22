@@ -4,7 +4,7 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../components/ui";
+import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle, Para, Mono } from "../../components/ui";
 import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
 import { FreezeNote } from "../freezes/FreezeNote";
 import type { FreezeInForceView } from "../freezes/freezeWords";
@@ -193,15 +193,7 @@ function Label({ children }: { children: ReactNode }) {
   return <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted, marginBottom: 6 }}>{children}</div>;
 }
 
-function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
-  const color =
-    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
-  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
-}
 
-function Mono({ children }: { children: ReactNode }) {
-  return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
-}
 
 export function ScopeCertificatesField({
   scope,
