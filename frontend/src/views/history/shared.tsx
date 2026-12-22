@@ -3,21 +3,10 @@ import { c } from "../../theme";
 import { CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel, statusTone } from "../../components/ui";
 import { runnerLabel } from "../../components/score-model";
 import { CriticalChip } from "../../components/Annotation";
-import { fmtInAppZone } from "../../utils/datetime";
 
 // ── formatting ──────────────────────────────────────────────────────────────
 
 /** ISO timestamp → "Jun 9, 2026, 14:22" in the application timezone (§5.2). */
-export function fmtTime(iso?: string | null): string {
-  return fmtInAppZone(iso, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
 
 /** durationMs → "3m 24s" / "12s". */
 // fmtDuration re-exported from the shared datetime utils (CC.19).

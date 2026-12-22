@@ -14,8 +14,8 @@ import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { useAllScripts, scriptDisplayPath } from "../utils/scripts";
-import { fmtInAppZone } from "../utils/datetime";
 import { type SortColumn } from "../utils/sort";
+import { fmtStamp, fmtStampFull } from "../utils/datetime";
 
 type Script = components["schemas"]["Script"];
 // CO-4 — the table row: the script plus the per-render-mode display name.
@@ -264,7 +264,7 @@ export function Scripts() {
       sortKey: "createdAt",
       width: SCRIPT_COL_W.createdAt,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ s }) => fmtWhen(s.createdAt),
+      cell: ({ s }) => fmtStamp(s.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -272,7 +272,7 @@ export function Scripts() {
       sortKey: "lastModifiedAt",
       width: SCRIPT_COL_W.lastModifiedAt,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ s }) => fmtWhen(s.lastModifiedAt),
+      cell: ({ s }) => fmtStamp(s.lastModifiedAt),
     },
     {
       key: "expand",
@@ -510,7 +510,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         <Field label="Run type" value={s.runType ?? "—"} mono />
         <Field label="Source file" value={s.sourcePath ?? "—"} mono />
         <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtWhen(s.syncedAt)} />
+        <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
       </div>
 
       <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="scripts.tags">
@@ -676,9 +676,6 @@ function shortHash(h?: string | null): string {
   return hex.length > 12 ? hex.slice(0, 12) : hex;
 }
 
-function fmtWhen(v?: string | null): string {
-  return fmtInAppZone(v);
-}
 
 // Computed at call time (not a module-level const) so a theme toggle re-reads
 // the active palette — module-level token capture freezes the load-time theme.

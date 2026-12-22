@@ -5,8 +5,8 @@ import { useAgencyOptional } from "../../agency";
 import { useClientPager, useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, Pager, SectionLabel } from "../../components/ui";
-import { fmtTime } from "./shared";
 import { globalAgencyName } from "../../globalName";
+import { fmtStamp } from "../../utils/datetime";
 
 // The run's acknowledgement and notes (2.5.2 OP4; OP-8 to OP-19). What a shift
 // knew about a run, for the next one: an append-only thread shared by the
@@ -154,7 +154,7 @@ export function RunNotesPanel({
       </svg>
       Acknowledged by {acked.by}
       {label(acked.relation) && <span style={{ color: c.textMuted, fontWeight: 400 }}> · {label(acked.relation)}</span>}
-      <span style={{ color: c.textMuted, fontWeight: 400 }}>, {fmtTime(acked.at)}</span>
+      <span style={{ color: c.textMuted, fontWeight: 400 }}>, {fmtStamp(acked.at)}</span>
     </span>
   ) : null;
 
@@ -195,7 +195,7 @@ export function RunNotesPanel({
             {pageItems.map((n) => (
               <li key={n.id} data-testid="run-note" style={{ display: "flex", gap: 14, padding: "8px 0", borderBottom: `1px solid ${c.borderLight}` }}>
                 <div style={{ width: 140, flexShrink: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                  <span style={{ fontSize: c.fontSm, fontFamily: c.mono, color: c.textSec, fontVariantNumeric: "tabular-nums" }}>{fmtTime(n.at)}</span>
+                  <span style={{ fontSize: c.fontSm, fontFamily: c.mono, color: c.textSec, fontVariantNumeric: "tabular-nums" }}>{fmtStamp(n.at)}</span>
                   {n.kind !== "note" && (
                     <span style={{ fontSize: c.fontXs, color: n.kind === "acknowledged" ? c.success : c.textMuted }}>
                       {n.kind === "acknowledged" ? "acknowledged" : "acknowledgement removed"}

@@ -8,30 +8,7 @@ import { useNameDisambiguator } from "../../utils/disambiguate";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
-import {
-  EmptyRow,
-  ErrorMsg,
-  Field,
-  FilterSelect,
-  Loading,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  RunnerCell,
-  LostBadge,
-  StoppedBadge,
-  isRunnerLost,
-  filterBar,
-  fmtDuration,
-  fmtTime,
-  mono,
-  RunContact,
-  definitionHref,
-  TraceId,
-  td,
-  th,
-  usePager,
-} from "./shared";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, definitionHref, TraceId, td, th, usePager } from "./shared";
 import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
@@ -41,7 +18,7 @@ import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtInAppZone, fmtStamp, fmtStampFull } from "../../utils/datetime";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -654,9 +631,9 @@ export function ExecutionsTab() {
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
       cell: (r) => r.scheduleName || <EmptyCell />,
     },
-    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.startedAt) },
+    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.startedAt) },
     // 2.6.2 — hidden until asked for: Started and Duration say the same.
-    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.completedAt) },
+    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.completedAt) },
     {
       key: "user",
       label: "User",
@@ -1014,9 +991,9 @@ export function RunDetail({ traceId }: { traceId: string }) {
           <Field label="Duration" isMono>
             {fmtDuration(d.durationMs)}
           </Field>
-          <Field label="Queued at">{fmtTime(d.queuedAt)}</Field>
-          <Field label="Started at">{fmtTime(d.startedAt)}</Field>
-          <Field label="Completed at">{fmtTime(d.completedAt)}</Field>
+          <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
+          <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
+          <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
           <Field label="Triggered By">{d.manual ? (d.triggeredBy ?? "—") : "Cronomicon (scheduled)"}</Field>
           {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
           {/* CAL — the structured provenance of the suppression, named so the
@@ -1027,7 +1004,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           {/* SL-3 — the log below may be served from the archive tier once the
               local file is reaped; naming the moment it was copied is what lets
               an operator trust a log that outlived its disk. */}
-          {d.logArchivedAt && <Field label="Log archived to S3">{fmtTime(d.logArchivedAt)}</Field>}
+          {d.logArchivedAt && <Field label="Log archived to S3">{fmtStampFull(d.logArchivedAt)}</Field>}
         </div>
       )}
       {/* 2.5.2 OP4 — what a shift knew about this run, between its fields and

@@ -1,5 +1,4 @@
 import { c } from "../../theme";
-import { fmtInAppZone } from "../../utils/datetime";
 
 // ── Local row interfaces (generated list types are loose) ──
 
@@ -91,10 +90,6 @@ export interface WfRunStep {
 
 // ── Formatting ──
 
-// Compact app-zone time (no year) for workflow run tables (§5.2).
-export function fmtTime(iso?: string | null): string {
-  return fmtInAppZone(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
 
 // fmtDuration re-exported from the shared datetime utils (CC.19).
 export { fmtDuration } from "../../utils/datetime";

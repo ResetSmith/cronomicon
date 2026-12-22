@@ -4,23 +4,11 @@ import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import {
-  EmptyRow,
-  ErrorMsg,
-  FilterSelect,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  filterBar,
-  fmtTime,
-  mono,
-  td,
-  th,
-  usePager,
-} from "./shared";
+import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { RepoSelect, repoLabel, useRepos } from "../../components/RepoPicker";
 import { globalAgencyName } from "../../globalName";
+import { fmtStamp } from "../../utils/datetime";
 
 interface SchedulePush {
   id?: string;
@@ -151,7 +139,7 @@ export function SchedulePushesTab() {
       fixed: true,
       pin: "first",
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (r) => fmtTime(r.timestamp),
+      cell: (r) => fmtStamp(r.timestamp),
     },
     {
       key: "repo",

@@ -15,13 +15,13 @@ import { UpcomingTab } from "./scheduling/UpcomingTab";
 import { ReactionsTab } from "./scheduling/ReactionsTab";
 import { CalendarsTab } from "./scheduling/CalendarsTab";
 import { GlobalCalendarBanner } from "./scheduling/GlobalCalendarBanner";
-import { fmtInAppZone } from "../utils/datetime";
 import { RefreshScope } from "../components/RefreshScope";
 import { globalAgencyName } from "../globalName";
 import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { MovePanel } from "../components/MoveMark";
+import { fmtStamp, fmtStampFull } from "../utils/datetime";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -316,7 +316,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.createdAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ sched: s }) => fmtWhen(s.createdAt),
+      cell: ({ sched: s }) => fmtStamp(s.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -325,7 +325,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.lastModifiedAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ sched: s }) => fmtWhen(s.lastModifiedAt),
+      cell: ({ sched: s }) => fmtStamp(s.lastModifiedAt),
     },
     {
       key: "expand",
@@ -584,7 +584,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         <Field label="Owner" value={ownerName} />
         <Field label="Source file" value={s.sourcePath ?? "—"} mono />
         <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtWhen(s.syncedAt)} />
+        <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
       </div>
 
       {envKeys.length > 0 && (
@@ -673,9 +673,6 @@ function shortHash(h?: string | null): string {
   return hex.length > 12 ? hex.slice(0, 12) : hex;
 }
 
-function fmtWhen(v?: string | null): string {
-  return fmtInAppZone(v);
-}
 
 // A function, not a module-level const: the column head now reads c.* tokens, and
 // capturing those at module load would freeze the load-time theme (see codeBlock).

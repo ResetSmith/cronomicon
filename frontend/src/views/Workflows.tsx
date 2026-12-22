@@ -13,7 +13,7 @@ import { useGet } from "../hooks";
 import { RefreshScope } from "../components/RefreshScope";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
-import { badgeStyle, fmtTime, type Workflow } from "./workflows/shared";
+import { badgeStyle, type Workflow } from "./workflows/shared";
 import { StepChain } from "./workflows/StepChain";
 import { normalizeGraph } from "./workflows/graphView";
 import { WorkflowRunsTable } from "./workflows/WorkflowRunsTable";
@@ -33,7 +33,7 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn 
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
 import { RenameDialog } from "../components/RenameDialog";
-import { fmtInAppZone } from "../utils/datetime";
+import { fmtInAppZone, fmtStamp } from "../utils/datetime";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { TodayForbiddenNote } from "./scheduling/TodayForbiddenNote";
 
@@ -560,7 +560,7 @@ export function Workflows() {
       width: COL_W.lastRun,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => fmtTime(w.lastRunAt),
+      cell: ({ wf: w }) => fmtStamp(w.lastRunAt),
     },
     {
       key: "nextRun",
@@ -569,7 +569,7 @@ export function Workflows() {
       width: COL_W.nextRun,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => (w.disabled ? <EmptyCell /> : fmtTime(w.nextRunAt)),
+      cell: ({ wf: w }) => (w.disabled ? <EmptyCell /> : fmtStamp(w.nextRunAt)),
     },
     {
       key: "critical",
@@ -608,7 +608,7 @@ export function Workflows() {
       width: COL_W.createdAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => fmtDateTime(w.createdAt),
+      cell: ({ wf: w }) => fmtStamp(w.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -617,7 +617,7 @@ export function Workflows() {
       width: COL_W.lastModifiedAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => fmtDateTime(w.lastModifiedAt),
+      cell: ({ wf: w }) => fmtStamp(w.lastModifiedAt),
     },
     {
       key: "actions",
@@ -1023,9 +1023,3 @@ const td: React.CSSProperties = { padding: "10px 16px", verticalAlign: "top" };
 // wider than the window.
 const pinnedScroll: React.CSSProperties = { overflowX: "auto" };
 
-// Absolute app-zone datetime for the Created On / Last Edited columns (V1.1-17);
-// `—` when null (git rows). Routes through the shared app-zone formatter (§5.2).
-// Distinct from the compact fmtTime used for run times.
-function fmtDateTime(v?: string | null): string {
-  return fmtInAppZone(v);
-}

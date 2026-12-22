@@ -6,22 +6,9 @@ import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import {
-  EmptyRow,
-  ErrorMsg,
-  Field,
-  FilterSelect,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  filterBar,
-  fmtTime,
-  mono,
-  td,
-  th,
-  usePager,
-} from "./shared";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, DetailCell, DetailPanel, SkeletonRows, TableSurface } from "../../components/ui";
+import { fmtStamp } from "../../utils/datetime";
 
 interface GitSyncEvent {
   id?: number;
@@ -184,7 +171,7 @@ export function GitSyncTab() {
       fixed: true,
       pin: "first",
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (g) => fmtTime(g.timestamp),
+      cell: (g) => fmtStamp(g.timestamp),
     },
     {
       key: "action",

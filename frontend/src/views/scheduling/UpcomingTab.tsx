@@ -6,8 +6,9 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { ReactionsNotProjectedNote } from "./ReactionsNotProjectedNote";
 import { Btn, HoverTr, Pager, SkeletonRows, TableSurface } from "../../components/ui";
-import { OwnerBadge, fmtWhen, th, td } from "./ui";
+import { OwnerBadge, th, td } from "./ui";
 import { useNameDisambiguator } from "../../utils/disambiguate";
+import { fmtStamp } from "../../utils/datetime";
 
 // One projected fire from GET /schedules/upcoming.
 interface ScheduleUpcoming {
@@ -125,7 +126,7 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
           {/* QP: a queued row's `at` is when it joined the line, not when it will
               fire — which nobody knows. Saying "waiting" is honest; rendering a
               past timestamp as a future run is not. */}
-          {f.queued ? "waiting for the gate" : f.at ? fmtWhen(f.at) : "—"}
+          {f.queued ? "waiting for the gate" : f.at ? fmtStamp(f.at) : "—"}
         </span>
       ),
       tdStyle: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
@@ -302,7 +303,7 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
                 {missed.map((m) => (
                   <div key={m.pendingId} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span style={{ fontFamily: c.mono }}>{ownerLabel(m)}</span>
-                    <span style={{ color: c.textMuted }}>was to run {m.at ? fmtWhen(m.at) : "—"}{m.scheduledBy ? ` · by ${m.scheduledBy}` : ""}{m.missReason ? ` · ${m.missReason}` : ""}</span>
+                    <span style={{ color: c.textMuted }}>was to run {m.at ? fmtStamp(m.at) : "—"}{m.scheduledBy ? ` · by ${m.scheduledBy}` : ""}{m.missReason ? ` · ${m.missReason}` : ""}</span>
                     {m.pendingId && (
                       <Btn small disabled={cancelling === m.pendingId} onClick={() => cancelPending(m.pendingId!)}>
                         Dismiss

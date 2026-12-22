@@ -9,7 +9,7 @@ import { c } from "../../theme";
 import { DetailCell, ExpandChevron, SkeletonRows } from "../../components/ui";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess, type AgencyRef } from "../../api/access";
 import { useAgencyOptional } from "../../agency";
-import { Btn, Card, StatusBadge, csrfHeader, errMsg, fmtDateTime, inputStyle } from "./ui";
+import { Btn, Card, StatusBadge, csrfHeader, errMsg, inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { MoveAgency } from "../envvars/MoveAgency";
@@ -26,6 +26,7 @@ import {
   type OriginFilter,
   type StatusBucket,
 } from "./sshTargets/organize";
+import { fmtStamp } from "../../utils/datetime";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -506,7 +507,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
       width: HOST_COL_W.lastChecked,
       fixed: true,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (h) => fmtDateTime(h.lastCheckedAt),
+      cell: (h) => fmtStamp(h.lastCheckedAt),
     },
     {
       key: "actions",

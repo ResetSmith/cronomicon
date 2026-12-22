@@ -7,7 +7,8 @@ import { c } from "../../theme";
 import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { describeSpec } from "./cron";
 import { useCalendars } from "./calendars";
-import { OwnerBadge, StateBadge, WindowNote, fmtWhen, th, td } from "./ui";
+import { OwnerBadge, StateBadge, WindowNote, th, td } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
 
 // One row of GET /schedules — the schedule inventory across jobs + workflows.
 interface ScheduleEntryStatus {
@@ -212,7 +213,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
       width: COL_W.next,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: (e) => fmtWhen(e.nextRunAt),
+      cell: (e) => fmtStamp(e.nextRunAt),
     },
     {
       key: "last",
@@ -221,7 +222,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
       width: COL_W.last,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: (e) => fmtWhen(e.lastRunAt),
+      cell: (e) => fmtStamp(e.lastRunAt),
     },
   ]);
 

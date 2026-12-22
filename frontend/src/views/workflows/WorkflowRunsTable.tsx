@@ -10,24 +10,10 @@ import { btnStyle } from "./shared";
 import { WorkflowRunDetail } from "./WorkflowRunDetail";
 import { RunNotesCell } from "../history/RunNotes";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
-import {
-  EmptyRow,
-  ErrorMsg,
-  FilterSelect,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  filterBar,
-  fmtDuration,
-  fmtTime,
-  mono,
-  shortTrace,
-  td,
-  th,
-  usePager,
-} from "../history/shared";
+import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, fmtDuration, mono, shortTrace, td, th, usePager } from "../history/shared";
 import { Btn, DetailCell, ExpandChevron, HoverTr, LIST_MAX_H, SkeletonRows, TableSurface, statusLabel } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
+import { fmtStamp } from "../../utils/datetime";
 
 interface WorkflowRun {
   traceId: string;
@@ -283,11 +269,11 @@ export function WorkflowRunsTable({
         </code>
       ),
     },
-    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w) => fmtTime(w.startedAt) },
+    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w) => fmtStamp(w.startedAt) },
     ...(compact && !wide
       ? []
       : [
-          { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w: WorkflowRun) => fmtTime(w.completedAt) },
+          { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w: WorkflowRun) => fmtStamp(w.completedAt) },
           {
             key: "user",
             label: "Triggered By",

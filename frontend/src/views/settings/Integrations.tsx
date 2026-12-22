@@ -3,9 +3,9 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { c } from "../../theme";
 import { GLOBAL_ADMIN_VIEW_ONLY, globalOnly } from "../../api/globalAdmin";
-import { Btn, Card, ReadOnlyFields, SaveBtn, SettingRow, Status, Toggle, csrfHeader, errMsg, fmtDateTime, inputStyle, useSettingForm } from "./ui";
+import { Btn, Card, ReadOnlyFields, SaveBtn, SettingRow, Status, Toggle, csrfHeader, errMsg, inputStyle, useSettingForm } from "./ui";
 import { AlertBanner, Rule } from "../../components/ui";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtInAppZone, fmtStamp } from "../../utils/datetime";
 
 type VaultConfig = components["schemas"]["VaultConfig"];
 type LogStorageConfig = components["schemas"]["LogStorageConfig"];
@@ -407,9 +407,9 @@ function LogArchiveStatusLine({
   message: string | null;
 }) {
   const last = archive?.lastSyncFinishedAt
-    ? `Last sync ${fmtDateTime(archive.lastSyncFinishedAt)}`
+    ? `Last sync ${fmtStamp(archive.lastSyncFinishedAt)}`
     : archive?.lastSyncStartedAt
-      ? `Sync started ${fmtDateTime(archive.lastSyncStartedAt)}`
+      ? `Sync started ${fmtStamp(archive.lastSyncStartedAt)}`
       : "Never synced";
   const pending = archive?.pending ?? 0;
   return (

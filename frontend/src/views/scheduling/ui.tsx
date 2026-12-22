@@ -2,14 +2,8 @@
 // / Builder). Token-bearing styles are functions so they re-read the mutable `c`
 // palette on each render (theme toggle); see theme.ts.
 import { c } from "../../theme";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtStamp } from "../../utils/datetime";
 
-// fmtWhen renders an absolute RFC3339 instant in the application timezone — the
-// same zone the scheduler fires in — so a schedule's next/last run reads as the
-// app-zone wall clock (timezone-update §5.2).
-export function fmtWhen(iso?: string | null): string {
-  return fmtInAppZone(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
 
 // WindowNote renders a schedule's activation window (AW-13) as a short
 // supporting line — "starts Aug 5, 17:00" / "ended Sep 1, 00:00" — beneath the
@@ -21,11 +15,11 @@ export function WindowNote({ startAt, endAt }: { startAt?: string | null; endAt?
   const parts: string[] = [];
   if (startAt) {
     const started = Date.parse(startAt) <= now;
-    parts.push(`${started ? "since" : "starts"} ${fmtWhen(startAt)}`);
+    parts.push(`${started ? "since" : "starts"} ${fmtStamp(startAt)}`);
   }
   if (endAt) {
     const ended = Date.parse(endAt) < now;
-    parts.push(`${ended ? "ended" : "until"} ${fmtWhen(endAt)}`);
+    parts.push(`${ended ? "ended" : "until"} ${fmtStamp(endAt)}`);
   }
   return <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{parts.join(" · ")}</span>;
 }

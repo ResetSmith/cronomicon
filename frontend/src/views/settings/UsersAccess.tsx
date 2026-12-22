@@ -9,7 +9,8 @@ import { DOC_LINKS } from "../../components/docLinks";
 import { useAgencyOptional } from "../../agency";
 import { globalAgencyName } from "../../globalName";
 import { AlertBanner, ConfirmDialog, SearchBar, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
-import { Btn, Card, csrfHeader, errMsg, fmtDateTime, inputStyle, tdStyle, thStyle } from "./ui";
+import { Btn, Card, csrfHeader, errMsg, inputStyle, tdStyle, thStyle } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
 
 type RecentLogin = components["schemas"]["RecentLogin"];
 type Role = components["schemas"]["Role"];
@@ -265,7 +266,7 @@ export function UsersAccessSection() {
       width: RECENT_LOGINS_COL_W.firstSeen,
       fixed: true,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: ({ u }) => fmtDateTime(u.firstSeenAt),
+      cell: ({ u }) => fmtStamp(u.firstSeenAt),
     },
     {
       key: "lastSeen",
@@ -274,7 +275,7 @@ export function UsersAccessSection() {
       width: RECENT_LOGINS_COL_W.lastSeen,
       fixed: true,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: ({ u }) => fmtDateTime(u.lastSeenAt),
+      cell: ({ u }) => fmtStamp(u.lastSeenAt),
     },
   ]);
 

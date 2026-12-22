@@ -4,18 +4,13 @@ import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { DetailPanel, SectionLabel, statusLabel, statusTone } from "../../components/ui";
-import {
-  badgeStyle,
-  fmtDuration,
-  fmtTime,
-  type WfRunStep,
-  type WfStep,
-} from "./shared";
+import { badgeStyle, fmtDuration, type WfRunStep, type WfStep } from "./shared";
 import { StepChain } from "./StepChain";
 import { normalizeGraph } from "./graphView";
 import { RunLog } from "../history/RunLog";
 import { Field, RunContact, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
+import { fmtStamp } from "../../utils/datetime";
 
 // WC-R1: the dagre canvas loads on demand (xyflow + dagre share the editor's chunk).
 const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ default: m.WorkflowCanvas })));
@@ -219,7 +214,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
             {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, fontFamily: c.mono }}>{step.detail}</div>}
             {step.startedAt && (
               <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
-                {fmtTime(step.startedAt)} → {step.finishedAt ? fmtTime(step.finishedAt) : "…"}
+                {fmtStamp(step.startedAt)} → {step.finishedAt ? fmtStamp(step.finishedAt) : "…"}
               </div>
             )}
             {open && (

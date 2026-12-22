@@ -3,7 +3,6 @@ import { c } from "../../theme";
 import { useGet } from "../../hooks";
 import { Btn as KitBtn, InfoBody, InfoToggle, InlineLoading } from "../../components/ui";
 import { errMsg as toErrMsg } from "../../api/client";
-import { fmtInAppZone } from "../../utils/datetime";
 
 // csrfHeader (a type-satisfying placeholder; the client middleware injects the
 // real double-submit token) and errMsg now live in api/client.ts — re-exported
@@ -244,10 +243,3 @@ export function Status({ loading, error, saveErr }: { loading: boolean; error: s
   );
 }
 
-// App-zone datetime for the settings views (timezone-update §5.2). A thin domain
-// wrapper over the shared fmtInAppZone core (utils/datetime) — the same core every
-// view's formatter routes through, including the like-named thin wrappers in
-// Jobs/Workflows, so all absolute timestamps render in the application timezone.
-export function fmtDateTime(iso?: string | null): string {
-  return fmtInAppZone(iso);
-}

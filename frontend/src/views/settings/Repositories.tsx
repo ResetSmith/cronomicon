@@ -3,11 +3,12 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { agenciesFor, useMyAccess } from "../../api/access";
 import { c } from "../../theme";
-import { Btn, Card, SettingRow, Toggle, csrfHeader, errMsg, fmtDateTime, inputStyle } from "./ui";
+import { Btn, Card, SettingRow, Toggle, csrfHeader, errMsg, inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { RepairDialog, type RepairBody } from "../../components/RepairDialog";
 import { useAgencyOptional } from "../../agency";
+import { fmtStamp } from "../../utils/datetime";
 
 type GitRepo = components["schemas"]["GitRepo"];
 type GitlabConfig = components["schemas"]["GitlabConfig"];
@@ -251,7 +252,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
               <code style={{ fontFamily: c.mono }}>{repo.repoUrl || "(no URL)"}</code> · branch <strong>{repo.writeBranch || "main"}</strong>
             </div>
             <div>
-              Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtDateTime(repo.lastSyncedAt)}` : ""}` : "never"} · supplies{" "}
+              Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtStamp(repo.lastSyncedAt)}` : ""}` : "never"} · supplies{" "}
               {repo.supplies.jobs} jobs, {repo.supplies.workflows} workflows, {repo.supplies.scripts} scripts, {repo.supplies.schedules} schedules,{" "}
               {repo.supplies.scopes} scopes
             </div>
@@ -270,7 +271,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
                   {problems.map((p, i) => (
                     <li key={i}>
                       <code style={{ fontFamily: c.mono }}>{p.path || "(the repository)"}</code> — {p.severity} ({p.kind}): {p.message}
-                      {p.firstSeen ? ` · since ${fmtDateTime(p.firstSeen)}` : ""}
+                      {p.firstSeen ? ` · since ${fmtStamp(p.firstSeen)}` : ""}
                     </li>
                   ))}
                 </ul>
@@ -472,7 +473,7 @@ function LeftoverRepoCard() {
           <code style={{ fontFamily: c.mono }}>{repo.repoUrl || "(no URL)"}</code> · branch <strong>{repo.writeBranch || "main"}</strong>
         </div>
         <div>
-          Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtDateTime(repo.lastSyncedAt)}` : ""}` : "never"} · supplied{" "}
+          Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtStamp(repo.lastSyncedAt)}` : ""}` : "never"} · supplied{" "}
           {s.jobs} jobs, {s.workflows} workflows, {s.scripts} scripts, {s.schedules} schedules, {s.scopes} scopes
         </div>
         <div role="note" style={{ color: c.warning, marginTop: 6 }}>

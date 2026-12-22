@@ -3,7 +3,8 @@ import { api, csrfHeader } from "../../api/client";
 import { c } from "../../theme";
 import { useAgencyOptional } from "../../agency";
 import { globalAgencyName } from "../../globalName";
-import { Btn, Card, SettingRow, StatusBadge, errMsg, fmtDateTime, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
+import { Btn, Card, SettingRow, StatusBadge, errMsg, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
 
 // Service Accounts (ET-A/ET-C, the prod-features plan §1).
 //
@@ -301,12 +302,12 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
                     </td>
                     <td style={tdStyle()}>
                       {a.lastUsedAt ? (
-                        fmtDateTime(a.lastUsedAt)
+                        fmtStamp(a.lastUsedAt)
                       ) : (
                         <span style={{ color: c.textMuted }}>never</span>
                       )}
                     </td>
-                    <td style={tdStyle()}>{a.expiresAt ? fmtDateTime(a.expiresAt) : "—"}</td>
+                    <td style={tdStyle()}>{a.expiresAt ? fmtStamp(a.expiresAt) : "—"}</td>
                     <td style={{ ...tdStyle(), textAlign: "right" }}>
                       {a.status !== "revoked" && <Btn onClick={() => revoke(a)}>Revoke</Btn>}
                     </td>
