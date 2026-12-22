@@ -6,8 +6,9 @@ import { useGet, rows } from "../hooks";
 import { useAgencyOptional, useEnsureAgency } from "../agency";
 import { c } from "../theme";
 import { guideForRunType } from "../components/docLinks";
-import { EnvRowsEditor, Btn, InfoBody, InfoToggle, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
+import { EnvRowsEditor, Btn, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
   DocLink,
+  LabelledField,
 } from "../components/ui";
 import { bkeyDelivery, putBindings } from "../components/ReferenceBindings";
 import { ScriptReceives, type PromptRow } from "./jobs/ScriptReceives";
@@ -1061,7 +1062,7 @@ export function JobComposer() {
         summary={`${scriptRef || "No script picked"}${name.trim() ? ` · ${name.trim()}` : ""}`}
         purpose={"The script this job runs, and what the job is called."}
       >
-      <Field label="Name">
+      <LabelledField label="Name">
         <Input
           style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
           value={name}
@@ -1074,9 +1075,9 @@ export function JobComposer() {
             To change the name, use Rename… on the job's panel on the Jobs page: the job keeps its runs and history.
           </div>
         )}
-      </Field>
+      </LabelledField>
 
-      <Field label="Script">
+      <LabelledField label="Script">
         {/* JC17 — searchable, folder-grouped Script picker (replaces the flat <select>). */}
         <ScriptPicker value={scriptRef} onChange={setScriptRef} onResolved={setSelectedScript} onMissing={setScriptMissing} style={input()} />
         {/* JC-P9 — cross-link to the (Git-only) Scripts catalog + surface lint warnings. */}
@@ -1106,11 +1107,11 @@ export function JobComposer() {
             ⚠ “{scriptRef}” isn’t in the Scripts catalog — saving will reference a missing script.
           </div>
         )}
-      </Field>
+      </LabelledField>
 
-      <Field label="Description (optional)">
+      <LabelledField label="Description (optional)">
         <Input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </Field>
+      </LabelledField>
 
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
@@ -1131,7 +1132,7 @@ export function JobComposer() {
         purpose={"The scope whose hosts it runs against, and which of them."}
       >
       <div style={{ display: "flex", gap: 12 }}>
-        <Field label="Scope" style={{ flex: 1 }}>
+        <LabelledField label="Scope" style={{ flex: 1 }}>
           {/* JC22/JC23 — searchable, creatable scope combobox (replaces the select/manual toggle).
               Every job names one of its agency's scopes (2.5.3, CA7). */}
           <ScopePicker value={scope} onChange={setScope} suggestions={scopeSuggestions} style={input()} />
@@ -1158,8 +1159,8 @@ export function JobComposer() {
               see this job. A global administrator sets its agency on the Scopes page.
             </div>
           )}
-        </Field>
-        <Field label="Target host (optional)" style={{ flex: 1 }}>
+        </LabelledField>
+        <LabelledField label="Target host (optional)" style={{ flex: 1 }}>
           {scopeHosts.length > 0 ? (
             <Select
               style={input()}
@@ -1196,7 +1197,7 @@ export function JobComposer() {
               placeholder="host-01"
             />
           )}
-        </Field>
+        </LabelledField>
       </div>
 
       {/* 2.7.0 — target groups: the scope's inventory groups, as the Run dialog
@@ -1205,7 +1206,7 @@ export function JobComposer() {
           groups (its hosts are in a runner's own inventory) takes the names
           as typed, as it takes a host. */}
       {(scopeGroups.length > 0 || targetGroups.length > 0 || (scope != null && scope !== "" && scopeHosts.length === 0)) && (
-        <Field label="Target groups (optional)">
+        <LabelledField label="Target groups (optional)">
           {scopeGroups.length > 0 ? (
             <div role="group" aria-label="Target groups" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {scopeGroups.map((g) => {
@@ -1259,14 +1260,14 @@ export function JobComposer() {
                 : `Every run of this job is limited to ${byCount(targetGroups.length, "this group", "these groups")}: Ansible is given the name${byCount(targetGroups.length, "", "s")} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
               : "Limit every run of this job to inventory groups of the scope, in place of one target host."}
           </div>
-        </Field>
+        </LabelledField>
       )}
 
       {/* LR-50 — where the job runs is not authored on the job. One line says
           the rule for the chosen script's run type, because an author used to
           answer it here and would otherwise look for the field. */}
       {runsOn && (
-        <Field label="Runs on">
+        <LabelledField label="Runs on">
           <div style={{ fontSize: c.fontXs, color: c.textSec, maxWidth: "70ch" }}>
             {runsOn.kind === "toolchain" ? (
               <>
@@ -1286,7 +1287,7 @@ export function JobComposer() {
             )}{" "}
             To keep a scope&rsquo;s jobs on particular runners, bind them on Scopes → Runners.
           </div>
-        </Field>
+        </LabelledField>
       )}
       </ComposeSection>
 
@@ -1321,15 +1322,15 @@ export function JobComposer() {
           its providers, so the server 422s it and the block stays hidden. */}
       {identityCapable && (
         <div style={{ display: "flex", gap: 12 }}>
-          <Field label="Connect as (optional)" style={{ flex: 1 }}>
+          <LabelledField label="Connect as (optional)" style={{ flex: 1 }}>
             <Input
               style={input()}
               value={sshUser}
               onChange={(e) => setSshUser(e.target.value)}
               placeholder={runType === "ansible" ? "Inventory default user" : "Per-host default user"}
             />
-          </Field>
-          <Field label="Log in with key (optional)" style={{ flex: 1 }}>
+          </LabelledField>
+          <LabelledField label="Log in with key (optional)" style={{ flex: 1 }}>
             <Select
               style={{ ...input(), cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
               value={sshCredential}
@@ -1347,7 +1348,7 @@ export function JobComposer() {
                 <option value={sshCredential}>{sshCredential} (missing)</option>
               )}
             </Select>
-          </Field>
+          </LabelledField>
         </div>
       )}
       {identityCapable && (sshUser.trim() || sshCredential) && (
@@ -1377,7 +1378,7 @@ export function JobComposer() {
           as the SSH key above (and the same departmental check server-side: you
           cannot bind another department's password). */}
       {runType === "ansible" && (
-        <Field label="Become password (optional)">
+        <LabelledField label="Become password (optional)">
           <Select
             style={{ ...input(), cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
             value={becomePasswordSecret}
@@ -1395,7 +1396,7 @@ export function JobComposer() {
               <option value={becomePasswordSecret}>{becomePasswordSecret} (missing)</option>
             )}
           </Select>
-        </Field>
+        </LabelledField>
       )}
       {runType === "ansible" && becomePasswordSecret && (
         <div style={{ fontSize: c.fontXs, color: c.textSec }}>
@@ -1410,7 +1411,7 @@ export function JobComposer() {
           2.5.7 removes the runner's file. Same rules as the become password:
           a NAME, ansible only, Manage Env Vars to set or change. */}
       {runType === "ansible" && (
-        <Field
+        <LabelledField
           label="Ansible Vault password (optional)"
           info={
             <>
@@ -1428,7 +1429,7 @@ export function JobComposer() {
             disabledReason="Naming an Ansible Vault password on a job requires the Manage Env Vars permission."
           />
           <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>{VAULT_PASSWORD_DELIVERED}</div>
-        </Field>
+        </LabelledField>
       )}
       </ComposeSection>
       )}
@@ -1597,7 +1598,7 @@ export function JobComposer() {
           an ACTION, and hiding a navigation affordance behind an explanation
           toggle is the FX-7 inversion (only irrelevance hides). */}
       {scope && (
-        <Field
+        <LabelledField
           label="Scope context"
           info={<>How environment reaches a run in scope <strong>{scope}</strong>.</>}
         >
@@ -1645,7 +1646,7 @@ export function JobComposer() {
               </div>
             </div>
           </div>
-        </Field>
+        </LabelledField>
       )}
       </ComposeSection>
 
@@ -1670,7 +1671,7 @@ export function JobComposer() {
           ONE ⓘ. Three info dots inside one section would be clutter replacing
           clutter; the sub-labels ("Reusable (shared)" / "Inline (this job
           only)") already name the distinction, and the ⓘ explains it once. */}
-      <Field
+      <LabelledField
         label="Schedule"
         info={
           <>
@@ -1734,11 +1735,11 @@ export function JobComposer() {
             ? "No schedules bound — the job will run manually only."
             : `Bound: ${scheduleRefs.length} reusable + ${nInlineValid} inline.`}
         </div>
-      </Field>
+      </LabelledField>
 
       {/* 2.5.3 CA-30 to CA-32 — the job's own Forbid and Allow calendars, from
           its agency's calendars: they gate every automatic start of the job. */}
-      <Field label="Calendars (optional)">
+      <LabelledField label="Calendars (optional)">
         <CalendarPicker
           level="definition"
           of="job"
@@ -1746,13 +1747,13 @@ export function JobComposer() {
           onChange={(b) => setPreserved((p) => ({ ...p, forbidCalendars: b.skipCalendars, allowCalendars: b.onlyCalendars }))}
           agency={jobAgency}
         />
-      </Field>
+      </LabelledField>
 
       {/* RX-15 — reactions sit with the other trigger surfaces: this is the
           fourth trigger kind, alongside the schedules above. Edit-mode only,
           because a reaction is attached to the definition BY NAME and there is
           nothing to attach to until the job exists. */}
-      <Field
+      <LabelledField
         label="Reactions (run this job when another one finishes)"
         info={
           <>
@@ -1779,12 +1780,12 @@ export function JobComposer() {
           </div>
         )}
         {reactionErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{reactionErr}</div>}
-      </Field>
+      </LabelledField>
 
       {/* ET-D — file-arrival triggers. One path per line keeps the common
           case simple; a per-path stability window is available in YAML,
           which the hint says so nobody assumes it is missing. */}
-      <Field label="Run when a file arrives (one absolute path or glob per line)">
+      <LabelledField label="Run when a file arrives (one absolute path or glob per line)">
         <textarea
           style={{ ...input(), minHeight: 62, fontFamily: c.mono, resize: "vertical" }}
           value={preserved.watch.map((w) => w.path).join("\n")}
@@ -1803,7 +1804,7 @@ export function JobComposer() {
             })
           }
         />
-      </Field>
+      </LabelledField>
       {preserved.watch.length > 0 && (
         <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: -6 }}>
           A runner watches these only if it was started with <code>-allow-watch</code> and the path is
@@ -1835,7 +1836,7 @@ export function JobComposer() {
         </summary>
         <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
           <div style={{ display: "flex", gap: 12 }}>
-            <Field label="Timeout (seconds)" style={{ flex: 1 }}>
+            <LabelledField label="Timeout (seconds)" style={{ flex: 1 }}>
               <Input
                 type="number"
                 min={0}
@@ -1844,8 +1845,8 @@ export function JobComposer() {
                 placeholder="0 = none"
                 onChange={(e) => setP({ timeoutSeconds: toNonNeg(e.target.value) })}
               />
-            </Field>
-            <Field label="Retries" style={{ flex: 1 }}>
+            </LabelledField>
+            <LabelledField label="Retries" style={{ flex: 1 }}>
               <Input
                 type="number"
                 min={0}
@@ -1854,8 +1855,8 @@ export function JobComposer() {
                 placeholder="0"
                 onChange={(e) => setP({ retries: toNonNeg(e.target.value) })}
               />
-            </Field>
-            <Field label="Backoff (seconds)" style={{ flex: 1 }}>
+            </LabelledField>
+            <LabelledField label="Backoff (seconds)" style={{ flex: 1 }}>
               <Input
                 type="number"
                 min={0}
@@ -1864,7 +1865,7 @@ export function JobComposer() {
                 placeholder="0"
                 onChange={(e) => setP({ backoffSeconds: toNonNeg(e.target.value) })}
               />
-            </Field>
+            </LabelledField>
           </div>
 
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
@@ -1876,7 +1877,7 @@ export function JobComposer() {
               person, the other kills the run, and putting them side by side is
               how an operator sets the wrong one. */}
           <div style={{ display: "flex", gap: 12 }}>
-            <Field label="Warn after (seconds)" style={{ flex: 1 }}>
+            <LabelledField label="Warn after (seconds)" style={{ flex: 1 }}>
               <input
                 style={input()}
                 type="number"
@@ -1885,15 +1886,15 @@ export function JobComposer() {
                 placeholder="0"
                 onChange={(e) => setP({ warnAfterSeconds: toNonNeg(e.target.value) })}
               />
-            </Field>
-            <Field label="Must finish by (HH:MM)" style={{ flex: 1 }}>
+            </LabelledField>
+            <LabelledField label="Must finish by (HH:MM)" style={{ flex: 1 }}>
               <input
                 style={input()}
                 value={preserved.mustFinishBy}
                 placeholder="06:00"
                 onChange={(e) => setP({ mustFinishBy: e.target.value })}
               />
-            </Field>
+            </LabelledField>
           </div>
           <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: -6 }}>
             Both only <strong>warn</strong> — neither stops a run. Timeout is what kills one. “Must finish
@@ -1902,7 +1903,7 @@ export function JobComposer() {
           </div>
 
           <div style={{ display: "flex", gap: 12 }}>
-            <Field label="Concurrency policy" style={{ flex: 1 }}>
+            <LabelledField label="Concurrency policy" style={{ flex: 1 }}>
               <Select
                 style={input()}
                 value={preserved.concurrencyPolicy}
@@ -1912,20 +1913,20 @@ export function JobComposer() {
                 <option value="Forbid">Forbid — skip if already running</option>
                 <option value="Queue">Queue — wait, then run when the gate clears</option>
               </Select>
-            </Field>
+            </LabelledField>
             {preserved.concurrencyPolicy !== "Allow" && (
-              <Field label="Concurrency key (optional)" style={{ flex: 1 }}>
+              <LabelledField label="Concurrency key (optional)" style={{ flex: 1 }}>
                 <Input
                   style={input()}
                   value={preserved.concurrencyKey}
                   onChange={(e) => setP({ concurrencyKey: e.target.value })}
                   placeholder="defaults to job name"
                 />
-              </Field>
+              </LabelledField>
             )}
           </div>
 
-          <Field label="Tags (comma-separated)">
+          <LabelledField label="Tags (comma-separated)">
             <Input
               style={input()}
               value={tagsInput}
@@ -1935,7 +1936,7 @@ export function JobComposer() {
                 setP({ tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) });
               }}
             />
-          </Field>
+          </LabelledField>
         </div>
       </details>
 
@@ -2250,22 +2251,6 @@ function KeyChip({ label, secret, isGlobal }: { label: string; secret?: boolean;
 // RU-10 named in the Run dialog — but these are SECTION intros, so the fix is
 // Section's ⓘ, not RU-10's focus-driven "engaged" helpers. A section intro has
 // no focus state to engage on; do not conflate the two mechanisms.
-function Field({ label, info, children, style }: { label: string; info?: React.ReactNode; children: React.ReactNode; style?: React.CSSProperties }) {
-  const [showInfo, setShowInfo] = useState(false);
-  return (
-    <div style={style}>
-      {/* The spread comes FIRST: fieldLabelStyle carries `display: "block"`, so
-          spreading it after the flex properties silently kills the gap and the
-          ⓘ ends up flush against the label. */}
-      <div style={{ ...fieldLabelStyle("0 0 4px"), display: "flex", alignItems: "center", gap: 6 }}>
-        <span>{label}</span>
-        {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
-      </div>
-      {info != null && showInfo && <InfoBody margin="0 0 8px">{info}</InfoBody>}
-      {children}
-    </div>
-  );
-}
 
 // JC20 — sub-block label inside the unified Schedule section; mirrors Field's label
 // (read c.* at render — theme-safe, no frozen const).

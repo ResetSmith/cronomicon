@@ -13,7 +13,7 @@ import { WorkflowCanvasEditor } from "./workflows/WorkflowCanvasEditor";
 import { toCanvasTree, toSteps, parseLayout, type DefStep, type CanvasNode, type LayoutMap } from "./workflows/canvasModel";
 import { withFreshIds } from "./workflows/canvasEdit";
 import { ambiguousNames, disambiguate, type NamedRef } from "../utils/disambiguate";
-import { Btn, InfoBody, InfoToggle } from "../components/ui";
+import { Btn, LabelledField } from "../components/ui";
 import { RepairDialog, isRepairRequired, type RepairBody } from "../components/RepairDialog";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { ReactionsEditor, reactionsError, saveReactionsFor, useLoadedReactions } from "./scheduling/ReactionsEditor";
@@ -656,7 +656,7 @@ export function WorkflowEditor() {
   // none. "New schedule" leaves the page, so the graph editor asks first.
   const whatFields = (touched: () => void = () => {}) => (
     <>
-      <Field label="Name">
+      <LabelledField label="Name">
         <input
           style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
           value={name}
@@ -672,8 +672,8 @@ export function WorkflowEditor() {
             To change the name, use Rename… on the workflow's panel on the Workflows page: the workflow keeps its runs and history.
           </div>
         )}
-      </Field>
-      <Field label="Description (optional)">
+      </LabelledField>
+      <LabelledField label="Description (optional)">
         <input
           style={input()}
           value={description}
@@ -683,7 +683,7 @@ export function WorkflowEditor() {
             touched();
           }}
         />
-      </Field>
+      </LabelledField>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
         <input
           type="checkbox"
@@ -699,7 +699,7 @@ export function WorkflowEditor() {
   );
   const whenFields = (touched: () => void, newSchedule: () => void) => (
     <>
-      <Field label="Schedules">
+      <LabelledField label="Schedules">
         {schedules.length === 0 ? (
           // VU-14 — a workflow cannot author a shared schedule, so the empty state
           // hands over the Schedule Builder rather than restating the consequence.
@@ -743,7 +743,7 @@ export function WorkflowEditor() {
             touched();
           }}
         />
-      </Field>
+      </LabelledField>
 
       <WorkflowCalendars
         value={wfCalendars}
@@ -759,7 +759,7 @@ export function WorkflowEditor() {
           is nothing to attach to until it exists. Since 2.7.0 the graph
           editor has it too (it had none: reactions changed in the form and
           saved from the graph editor could fail with nothing said). */}
-      <Field
+      <LabelledField
         label="Reactions (run this workflow when something else finishes)"
         info={
           <>
@@ -788,7 +788,7 @@ export function WorkflowEditor() {
             {reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list)}
           </div>
         )}
-      </Field>
+      </LabelledField>
     </>
   );
   // What a folded part still says (2.7.0): the warnings it holds.
@@ -1035,9 +1035,9 @@ export function WorkflowEditor() {
                 shows it. Drawn only while the part is open: it measures itself,
                 and holds no state. */}
             {open && steps.length > 0 && (
-              <Field label="Graph (read-only preview)">
+              <LabelledField label="Graph (read-only preview)">
                 <WorkflowCanvas steps={steps.map(emitStep) as unknown as DefStep[]} />
-              </Field>
+              </LabelledField>
             )}
           </>
         )}
@@ -1112,9 +1112,9 @@ export function WorkflowEditor() {
 // not apply inside it (the picker's copy says so).
 function WorkflowCalendars({ value, agency, onChange }: { value: CalendarBinding; agency?: string; onChange: (b: CalendarBinding) => void }) {
   return (
-    <Field label="Calendars (optional)">
+    <LabelledField label="Calendars (optional)">
       <CalendarPicker level="definition" of="workflow" value={value} onChange={onChange} agency={agency} />
-    </Field>
+    </LabelledField>
   );
 }
 
@@ -1222,7 +1222,7 @@ function JobAdvanced({ step, upstream, onPatch }: { step: EditorStep; upstream: 
   const removeInput = (i: number) => onPatch({ inputs: inputs.filter((_, j) => j !== i) });
   return (
     <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 12, borderTop: `1px solid ${c.border}`, paddingTop: 10 }}>
-      <Field label="Label (optional)"><input style={input()} value={step.label ?? ""} onChange={(e) => onPatch({ label: e.target.value })} /></Field>
+      <LabelledField label="Label (optional)"><input style={input()} value={step.label ?? ""} onChange={(e) => onPatch({ label: e.target.value })} /></LabelledField>
 
       <div>
         <div style={miniLabel()}>Values from earlier steps</div>
@@ -1384,19 +1384,6 @@ function parseLeaf(v: string, jobs: Job[]): JobLeaf {
 // surfaces keep their own Field copies for their own spacing, but the ⓘ is the
 // ONE shared component — a third hand-rolled disclosure is the regression the
 // component kit exists to prevent.
-function Field({ label, info, children }: { label: string; info?: React.ReactNode; children: React.ReactNode }) {
-  const [showInfo, setShowInfo] = useState(false);
-  return (
-    <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-        <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>{label}</span>
-        {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
-      </div>
-      {info != null && showInfo && <InfoBody margin="0 0 8px">{info}</InfoBody>}
-      {children}
-    </div>
-  );
-}
 
 // Functions, not module-level consts, so a theme toggle re-reads the active
 // palette. Capturing c.* tokens at module load freezes the load-time theme

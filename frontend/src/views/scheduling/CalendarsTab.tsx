@@ -23,6 +23,7 @@ import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
 import { Btn, SkeletonRows, TableSurface,
   DocLink,
+  LabelledField,
 } from "../../components/ui";
 import {
   calendarExpiry,
@@ -620,7 +621,7 @@ function CalendarEditor({
         </div>
       )}
 
-      <Field label="Name">
+      <LabelledField labelGap={6} label="Name">
         <input
           style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
           value={slug}
@@ -630,11 +631,11 @@ function CalendarEditor({
         />
         {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit. Owner: {ownerName}.</div>}
         <CreationAgencyPicker label="calendar" pick={ownerPick} />
-      </Field>
+      </LabelledField>
 
-      <Field label="Description (optional)">
+      <LabelledField labelGap={6} label="Description (optional)">
         <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} disabled={readOnly} placeholder="Observed US federal holidays" />
-      </Field>
+      </LabelledField>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: c.fontSm, color: c.text }}>
@@ -868,14 +869,6 @@ function DayEditor({
 // ── local styles (functions, never module consts: a module-level style object
 // freezes the load-time palette and breaks the theme toggle — see theme.ts) ──
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div style={sectionLabel()}>{label}</div>
-      {children}
-    </div>
-  );
-}
 
 const sectionLabel = (): React.CSSProperties => ({
   fontSize: c.fontXs,

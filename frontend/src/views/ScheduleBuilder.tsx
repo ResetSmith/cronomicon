@@ -19,7 +19,7 @@ import { WindowEditor } from "./scheduling/WindowEditor";
 import { useTime } from "../timezone-context";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
-import { EnvRowsEditor } from "../components/ui";
+import { EnvRowsEditor, LabelledField } from "../components/ui";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
 
@@ -234,7 +234,7 @@ export function ScheduleBuilder() {
         )}
       </div>
 
-      <Field label="Name">
+      <LabelledField label="Name">
         <input
           style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
           value={name}
@@ -244,9 +244,9 @@ export function ScheduleBuilder() {
         />
         {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit.</div>}
         <CreationAgencyPicker label="schedule" pick={ownerPick} />
-      </Field>
+      </LabelledField>
 
-      <Field label="How it runs">
+      <LabelledField label="How it runs">
         <ModePicker
           value={spec}
           onChange={(patch) => {
@@ -254,10 +254,10 @@ export function ScheduleBuilder() {
             if (patch.interval !== undefined) setInterval(patch.interval ?? null);
           }}
         />
-      </Field>
+      </LabelledField>
 
       {mode === "cron" && (
-        <Field label="Cron">
+        <LabelledField label="Cron">
           <div style={{ display: "flex", gap: 8 }}>
             <input style={{ ...input(), flex: 1, fontFamily: c.mono }} value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 2 * * *" />
             <select
@@ -283,13 +283,13 @@ export function ScheduleBuilder() {
           {preview.raw && preview.valid && preview.sixField && (
             <div style={{ marginTop: 6, fontSize: c.fontSm, color: c.textMuted }}>seconds shown at minute resolution</div>
           )}
-        </Field>
+        </LabelledField>
       )}
 
       {mode === "interval" && (
-        <Field label="Interval">
+        <LabelledField label="Interval">
           <IntervalField value={interval} onChange={setInterval} hasAnchor={!!window.startAt} />
-        </Field>
+        </LabelledField>
       )}
 
       {mode === "once" && (
@@ -314,25 +314,25 @@ export function ScheduleBuilder() {
         )}
       </div>
 
-      <Field label="Active period (optional)">
+      <LabelledField label="Active period (optional)">
         <WindowEditor value={window} onChange={setWindow} startIsFireInstant={mode === "once"} />
-      </Field>
+      </LabelledField>
 
-      <Field label="Working calendars (optional)">
+      <LabelledField label="Working calendars (optional)">
         <CalendarPicker value={calendarBinding} onChange={setCalendarBinding} spec={spec} agency={editAgency ?? (ownerPick.selected || undefined)} />
-      </Field>
+      </LabelledField>
 
-      <Field label="Values handed to each run (optional)">
+      <LabelledField label="Values handed to each run (optional)">
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 8 }}>
           Every run this schedule starts is given these. They replace the job&rsquo;s fixed value of the same name.
           Plaintext, and not masked in logs: a secret belongs in Env Vars.
         </div>
         <EnvRowsEditor rows={env} onChange={setEnv} addLabel="+ Add a value" />
-      </Field>
+      </LabelledField>
 
-      <Field label="Description (optional)">
+      <LabelledField label="Description (optional)">
         <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </Field>
+      </LabelledField>
 
       {err && <div style={{ color: c.danger, fontSize: c.fontSm }}>{err}</div>}
 
@@ -349,16 +349,6 @@ export function ScheduleBuilder() {
 }
 
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 4 }}>
-        {label}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 // Functions, not module-level consts, so a theme toggle re-reads the active
 // palette. Capturing c.* tokens at module load freezes the load-time theme

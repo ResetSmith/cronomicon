@@ -2668,6 +2668,39 @@ export const fieldLabelStyle = (margin: string = "12px 0 6px"): CSSProperties =>
   margin,
 });
 
+// LabelledField (2.7.2 F17) — the authoring forms' field: the small uppercase
+// label, an optional ⓘ with what the thing is (education behind the toggle,
+// consequences inline: EP-7), then the control. The Schedule Builder, the
+// Workflow Editor, the Job Composer and the Calendars editor each had a copy
+// that differed only in the gap under the label (4, or 6 in Calendars).
+export function LabelledField({
+  label,
+  info,
+  children,
+  style,
+  labelGap = 4,
+}: {
+  label: string;
+  info?: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+  labelGap?: number;
+}) {
+  const [showInfo, setShowInfo] = useState(false);
+  return (
+    <div style={style}>
+      {/* The spread comes FIRST: fieldLabelStyle carries display: block, which
+          spread after the flex properties would kill the gap. */}
+      <div style={{ ...fieldLabelStyle(`0 0 ${labelGap}px`), display: "flex", alignItems: "center", gap: 6 }}>
+        <span>{label}</span>
+        {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+      </div>
+      {info != null && showInfo && <InfoBody margin="0 0 8px">{info}</InfoBody>}
+      {children}
+    </div>
+  );
+}
+
 // RP-4 — label + control + helper line, the repeating unit of the Run dialog's
 // "Where it runs" fold and the Composer's spec form. `helper` renders in the
 // 11px secondary tone every field-explanation in both surfaces already uses;
