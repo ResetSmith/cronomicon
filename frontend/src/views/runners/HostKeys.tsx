@@ -21,6 +21,7 @@ import {
   thStyle,
 } from "../../components/ui";
 import { fmtStampFull } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 // Runner host keys — the UI (SB band).
 //
@@ -506,7 +507,7 @@ export function HostKeysDialog({
   const chosenChanged = chosen.filter((r) => r.status === "changed").length;
   const lateUnticked = list.filter((r) => late.has(r.key) && !selected.has(r.key) && bulkSelectable(r)).length;
   const hasErrors = list.some((r) => r.error);
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const plural = (n: number, word: string) => `${n} ${word}${byCount(n, "", "s")}`;
 
   const describe = (res: BatchResult): string => {
     const parts: string[] = [];
@@ -516,8 +517,8 @@ export function HostKeysDialog({
     const tail = !res.approved
       ? ""
       : local
-        ? ` ${res.approved === 1 ? "It is" : "They are"} in force now.`
-        : ` ${runner.name} receives ${res.approved === 1 ? "it" : "them"} on its next poll.`;
+        ? ` ${byCount(res.approved, "It is", "They are")} in force now.`
+        : ` ${runner.name} receives ${byCount(res.approved, "it", "them")} on its next poll.`;
     return (parts.join(", ") || "Nothing changed") + "." + tail;
   };
 
@@ -685,13 +686,13 @@ export function HostKeysDialog({
         {guest && !local && chosenChanged > 0 && (
           <div role="alert" style={{ color: c.danger, fontSize: c.fontSm }}>
             {plural(chosenChanged, "selected key")} would replace a key {runner.name} already trusts. That is for the runner's owner
-            to decide; untick {chosenChanged === 1 ? "it" : "them"} to trust the rest.
+            to decide; untick {byCount(chosenChanged, "it", "them")} to trust the rest.
           </div>
         )}
         {!guest && chosenChanged > 0 && (
           <div style={{ color: c.danger, fontSize: c.fontSm }}>
-            {plural(chosenChanged, "selected key")} {chosenChanged === 1 ? "differs" : "differ"} from a key already trusted. Accepting{" "}
-            {chosenChanged === 1 ? "it" : "them"} replaces the old key on {runner.name}. Only do this if you know why the host's key changed.
+            {plural(chosenChanged, "selected key")} {byCount(chosenChanged, "differs", "differ")} from a key already trusted. Accepting{" "}
+            {byCount(chosenChanged, "it", "them")} replaces the old key on {runner.name}. Only do this if you know why the host's key changed.
           </div>
         )}
         {reviewing === "paste" && hasErrors && (
@@ -701,9 +702,9 @@ export function HostKeysDialog({
         )}
         {lateUnticked > 0 && (
           <div style={{ color: c.textSec, fontSize: c.fontSm }}>
-            {plural(lateUnticked, "key")} arrived after this list opened and {lateUnticked === 1 ? "is" : "are"} not selected: nothing is
-            ticked for you once you may be reading. Read {lateUnticked === 1 ? "it" : "them"}, then tick{" "}
-            {lateUnticked === 1 ? "it" : "them"} or use the box at the top of the list.
+            {plural(lateUnticked, "key")} arrived after this list opened and {byCount(lateUnticked, "is", "are")} not selected: nothing is
+            ticked for you once you may be reading. Read {byCount(lateUnticked, "it", "them")}, then tick{" "}
+            {byCount(lateUnticked, "it", "them")} or use the box at the top of the list.
           </div>
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -857,7 +858,7 @@ export function HostKeysDialog({
           {reviewing === "scan" && queued && queued.skipped.length > 0 && (
             <AlertBanner type="warning">
               <div>
-                <strong>{plural(queued.skipped.length, "host")} not scanned.</strong> Provide {queued.skipped.length === 1 ? "its key" : "their keys"}{" "}
+                <strong>{plural(queued.skipped.length, "host")} not scanned.</strong> Provide {byCount(queued.skipped.length, "its key", "their keys")}{" "}
                 with <em>Paste keys</em>.
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                   {queued.skipped.map((s) => (
@@ -877,7 +878,7 @@ export function HostKeysDialog({
                 <>
                   {" "}
                   {plural(candidates.unverifiable, "key")} recorded before this version cannot be verified and{" "}
-                  {candidates.unverifiable === 1 ? "is" : "are"} left out; scan {candidates.unverifiable === 1 ? "that host" : "those hosts"} from{" "}
+                  {byCount(candidates.unverifiable, "is", "are")} left out; scan {byCount(candidates.unverifiable, "that host", "those hosts")} from{" "}
                   {runner.name} instead.
                 </>
               )}
@@ -953,7 +954,7 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
           <div style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${c.border}` }}>
             <span style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text }}>Host keys awaiting review</span>
             <span style={{ fontSize: c.fontXs, color: c.warning }}>
-              {total} {total === 1 ? "key" : "keys"}
+              {total} {byCount(total, "key", "keys")}
             </span>
           </div>
           <div style={{ padding: "6px 14px 10px" }}>
@@ -968,7 +969,7 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
                   <div style={{ flex: 1, fontSize: c.fontSm, color: c.text }}>
                     <strong>{g.runner.name}</strong>{" "}
                     <span style={{ color: c.textSec }}>
-                      {g.count} {g.count === 1 ? "key" : "keys"}
+                      {g.count} {byCount(g.count, "key", "keys")}
                     </span>
                   </div>
                   <Btn small primary onClick={() => setReviewing(g.runner)} ariaLabel={`Review host keys for ${g.runner.name}`}>
@@ -1102,8 +1103,8 @@ export function TrustedHostKeys({
       {note && <AlertBanner type="success" onDismiss={() => setNote(null)}>{note}</AlertBanner>}
       {missing.length > 0 && (
         <AlertBanner type="warning">
-          {missing.length} approved {missing.length === 1 ? "key is" : "keys are"} not in {runner.name}'s known_hosts file. Runs on{" "}
-          {missing.length === 1 ? "that host" : "those hosts"} will fail. Use <em>Send again</em> on each.
+          {missing.length} approved {byCount(missing.length, "key is", "keys are")} not in {runner.name}'s known_hosts file. Runs on{" "}
+          {byCount(missing.length, "that host", "those hosts")} will fail. Use <em>Send again</em> on each.
         </AlertBanner>
       )}
 
@@ -1387,7 +1388,7 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {gaps.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          Every bound runner trusts all {hosts.length} {hosts.length === 1 ? "host" : "hosts"} of this scope.
+          Every bound runner trusts all {hosts.length} {byCount(hosts.length, "host", "hosts")} of this scope.
         </div>
       ) : (
         gaps.map((r) => (
@@ -1395,9 +1396,9 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span>
                 <strong>
-                  {r.missing} of {hosts.length} {hosts.length === 1 ? "host" : "hosts"} not yet trusted by {r.name}.
+                  {r.missing} of {hosts.length} {byCount(hosts.length, "host", "hosts")} not yet trusted by {r.name}.
                 </strong>{" "}
-                Its runs on {r.missing === 1 ? "that host" : "those hosts"} fail at the first connection.
+                Its runs on {byCount(r.missing, "that host", "those hosts")} fail at the first connection.
               </span>
               {canConfig && r.registered && (
                 <Btn small onClick={() => setScanFrom({ id: r.runnerId, name: r.name })} ariaLabel={`Scan this scope from ${r.name}`}>

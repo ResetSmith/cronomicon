@@ -29,6 +29,7 @@ import { Wordmark } from "./Wordmark";
 import { InstallationFreezeBanner } from "./InstallationFreezeBanner";
 // EP-3 — one refresh glyph for the whole app; the copy that lived here is gone.
 import { IcRefresh } from "./ui";
+import { byCount } from "../utils/words";
 
 // Sidebar geometry. Collapsed is wide enough for a centred 16px icon inside its
 // 8px-padded hit target; expanded is the original width the nav labels were
@@ -405,7 +406,7 @@ export function NoticesButton({ btnStyle, pathname, agency = "" }: { btnStyle: C
     <Link
       to="/notices"
       aria-label={n > 0 ? `Notices, ${n} open` : "Notices"}
-      title={n > 0 ? `${n} notice${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} attention` : "Nothing needs attention"}
+      title={n > 0 ? `${n} notice${byCount(n, "", "s")} need${byCount(n, "s", "")} attention` : "Nothing needs attention"}
       style={{ ...btnStyle, textDecoration: "none", color: n > 0 ? c.text : btnStyle.color }}
     >
       <IcBell />

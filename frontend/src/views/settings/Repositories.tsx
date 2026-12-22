@@ -11,6 +11,7 @@ import { useAgencyOptional } from "../../agency";
 import { fmtStamp } from "../../utils/datetime";
 import { agencyLabel } from "../../globalName";
 import { GLOBAL_AGENCY } from "../../api/access";
+import { byCount } from "../../utils/words";
 
 type GitRepo = components["schemas"]["GitRepo"];
 type GitlabConfig = components["schemas"]["GitlabConfig"];
@@ -267,7 +268,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
             {problems && problems.length > 0 && (
               <details>
                 <summary style={{ cursor: "pointer", color: errors > 0 ? c.danger : c.warning }}>
-                  {problems.length} problem{problems.length === 1 ? "" : "s"} at its last sync ({errors} error{errors === 1 ? "" : "s"})
+                  {problems.length} problem{byCount(problems.length, "", "s")} at its last sync ({errors} error{byCount(errors, "", "s")})
                 </summary>
                 <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
                   {problems.map((p, i) => (
@@ -585,7 +586,7 @@ function AllowedHostsCard() {
       />
       {enforced && outside.length > 0 && (
         <div role="note" style={{ fontSize: c.fontSm, color: c.warning, marginTop: 8, maxWidth: 640 }}>
-          Saving this stops {outside.length === 1 ? "this repository" : "these repositories"} from syncing until {outside.length === 1 ? "its host is" : "their hosts are"} listed:{" "}
+          Saving this stops {byCount(outside.length, "this repository", "these repositories")} from syncing until {byCount(outside.length, "its host is", "their hosts are")} listed:{" "}
           {outside.map((o) => `${o.agencyName}'s (${o.host})`).join(", ")}.
         </div>
       )}

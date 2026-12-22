@@ -40,6 +40,7 @@ import { useInCentral } from "../../components/CentralRunsNothing";
 import { useAgencyOptional } from "../../agency";
 import { AddFromCentralDialog, CentralCopyDialog, CopiesSummary, CopyActions, CopyState } from "./CalendarCatalogue";
 import { useAgencyNames } from "../../components/useAgencyNames";
+import { byCount } from "../../utils/words";
 
 // ExpiryBadge (CAL-16) — the only warning surface this feature has, since there
 // is no server-side Doctor to hang an operator-facing check on.
@@ -330,8 +331,8 @@ export function CalendarsTab() {
               const defs = usedBy.filter((b) => b.level === "definition").length;
               const entries = usedBy.length - defs;
               const bound = [
-                entries > 0 ? `${entries} ${entries === 1 ? "entry" : "entries"}` : "",
-                defs > 0 ? `${defs} ${defs === 1 ? "job or workflow" : "jobs or workflows"}` : "",
+                entries > 0 ? `${entries} ${byCount(entries, "entry", "entries")}` : "",
+                defs > 0 ? `${defs} ${byCount(defs, "job or workflow", "jobs or workflows")}` : "",
               ].filter(Boolean);
               const open = () =>
                 setEditing({
@@ -532,7 +533,7 @@ function CalendarEditor({
     const nm = slug.trim();
     if (!NAME_RE.test(nm)) return setErr("Name must be a slug (a-z, 0-9, _-, ≤64 chars).");
     if (global && boundAsOnly.length > 0) {
-      return setErr(`"${nm}" is named as an Allow calendar ${boundAsOnly.length} time${boundAsOnly.length === 1 ? "" : "s"} — a freeze calendar may only ever forbid.`);
+      return setErr(`"${nm}" is named as an Allow calendar ${boundAsOnly.length} time${byCount(boundAsOnly.length, "", "s")} — a freeze calendar may only ever forbid.`);
     }
     if (!isEdit && ownerPick.blockedReason) return setErr(`${ownerPick.blockedReason}.`);
     setBusy(true);
@@ -654,7 +655,7 @@ function CalendarEditor({
               {kindLocked && !readOnly && <span style={{ color: c.textSec }}> {kindWhy}</span>}
               {boundAsOnly.length > 0 && (
                 <span style={{ color: c.warning }}>
-                  {" "}Unavailable — it is named as an Allow calendar {boundAsOnly.length} time{boundAsOnly.length === 1 ? "" : "s"}.
+                  {" "}Unavailable — it is named as an Allow calendar {boundAsOnly.length} time{byCount(boundAsOnly.length, "", "s")}.
                 </span>
               )}
             </div>
@@ -677,7 +678,7 @@ function CalendarEditor({
 
       {usedBy.length > 0 && (
         <div>
-          <div style={sectionLabel()}>Bound {usedBy.length} {usedBy.length === 1 ? "time" : "times"}</div>
+          <div style={sectionLabel()}>Bound {usedBy.length} {byCount(usedBy.length, "time", "times")}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {usedBy.map((b, i) => (
               <span
@@ -708,7 +709,7 @@ function CalendarEditor({
             {pendingForce ? (
               <>
                 <button onClick={() => del(true)} disabled={busy} style={dangerBtn()}>
-                  Delete anyway ({usedBy.length} binding{usedBy.length === 1 ? "" : "s"})
+                  Delete anyway ({usedBy.length} binding{byCount(usedBy.length, "", "s")})
                 </button>
                 <button onClick={() => { setPendingForce(false); setErr(null); }} disabled={busy} style={btnGhost()}>Cancel</button>
               </>
@@ -754,7 +755,7 @@ function DayEditor({
   const applyParsed = (parsed: { days: CalendarDay[]; errors: string[] }, source: string) => {
     if (parsed.days.length > 0) onMerge(parsed.days);
     const msgs: string[] = [];
-    msgs.push(`${source}: added ${parsed.days.length} date${parsed.days.length === 1 ? "" : "s"}.`);
+    msgs.push(`${source}: added ${parsed.days.length} date${byCount(parsed.days.length, "", "s")}.`);
     msgs.push(...parsed.errors.slice(0, 5));
     if (parsed.errors.length > 5) msgs.push(`…and ${parsed.errors.length - 5} more problems.`);
     setNotes(msgs);

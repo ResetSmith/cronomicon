@@ -7,6 +7,7 @@ import { JobKeyField, KEY_NEEDS_AGENT, ReferenceRow, refKey, useReferenceValidat
 import { KindTag, ScheduleValueRow, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import { isRunnerOnly } from "../../runtypes";
 import type { components } from "../../api/schema";
+import { byCount } from "../../utils/words";
 
 // The job's expanded panel: "What the script receives" (2.7.0), read-only, as
 // the composer's part of that name and the Run dialog's section list it. It
@@ -119,7 +120,7 @@ export function JobReceives({
   const keysNeedAgent = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript) && !isRunnerOnly(job.type);
   const mark = [
     unresolved ? `${unresolved} will not resolve` : "",
-    unanswered ? `${unanswered} input${unanswered === 1 ? "" : "s"} no schedule can answer` : "",
+    unanswered ? `${unanswered} input${byCount(unanswered, "", "s")} no schedule can answer` : "",
     keysNeedAgent ? "key files need an agent" : "",
   ]
     .filter(Boolean)

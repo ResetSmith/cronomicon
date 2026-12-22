@@ -3,6 +3,7 @@ import { c } from "../theme";
 import { buildTree, childrenOf, crumbsFor, immediateCount, parentOf, type TreeFolder, type TreeLeaf } from "../utils/tree";
 import { clampPage, sliceForPage } from "../utils/pager";
 import { HoverTr, Pager, usePager } from "./ui";
+import { byCount } from "../utils/words";
 
 // FolderBrowser renders a flat catalog as a navigable folder tree (one level at a
 // time, Finder/Explorer style — scripts-browsing.md FB4, breadcrumb-only per
@@ -150,7 +151,7 @@ export function FolderBrowser<T>({
                 </span>
               </td>
               <td style={{ ...cellStyle, textAlign: "right", color: c.textSec }} colSpan={Math.max(1, colCount - 1)}>
-                {immediateCount(entry)} item{immediateCount(entry) === 1 ? "" : "s"} <span aria-hidden>›</span>
+                {immediateCount(entry)} item{byCount(immediateCount(entry), "", "s")} <span aria-hidden>›</span>
               </td>
             </HoverTr>
           ) : (

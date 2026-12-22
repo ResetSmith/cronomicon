@@ -9,6 +9,7 @@ import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { isFailed } from "../../components/runVocabulary";
 import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 
 // The run's acknowledgement and notes (2.5.2 OP4; OP-8 to OP-19). What a shift
 // knew about a run, for the next one: an append-only thread shared by the
@@ -61,7 +62,7 @@ export const needsAck = (status?: string | null) => isFailed(status);
  */
 export function RunNotesCell({ notes, status }: { notes?: { acknowledged: boolean; count: number } | null; status?: string | null }) {
   const count = notes?.count ?? 0;
-  const noun = `${count} note${count === 1 ? "" : "s"}`;
+  const noun = `${count} note${byCount(count, "", "s")}`;
   if (notes?.acknowledged) {
     return (
       <span data-testid="run-notes-cell" title={count ? `Acknowledged · ${noun}` : "Acknowledged"} style={{ display: "inline-flex", alignItems: "center", gap: 6, color: c.success }}>

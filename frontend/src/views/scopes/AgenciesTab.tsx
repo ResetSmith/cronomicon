@@ -13,6 +13,7 @@ import { RefreshScope } from "../../components/RefreshScope";
 import { REPAIR_HINT, RepairDialog, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
 import { Btn, Chevron, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle, thStyle } from "../envvars/ui";
 import { fmtStampFull } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 interface AgencyRow {
   id?: string;
@@ -703,7 +704,7 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
           {queued > 0 ? (
             <>
               <strong>
-                {queued} run{queued === 1 ? " is" : "s are"} waiting right now.
+                {queued} run{byCount(queued, " is", "s are")} waiting right now.
               </strong>
             </>
           ) : (
@@ -717,9 +718,9 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
       )}
       {online > 0 && (
         <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          <strong style={{ color: c.text }}>{online}</strong> online runner{online === 1 ? "" : "s"} serve this
+          <strong style={{ color: c.text }}>{online}</strong> online runner{byCount(online, "", "s")} serve this
           agency
-          {queued > 0 ? `, with ${queued} run${queued === 1 ? "" : "s"} queued.` : "; nothing is waiting."}
+          {queued > 0 ? `, with ${queued} run${byCount(queued, "", "s")} queued.` : "; nothing is waiting."}
         </div>
       )}
 
@@ -947,7 +948,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
           <span style={{ color: c.textSec }}>no grant names this agency</span>
         ) : (
           <span>
-            {grants.length} {grants.length === 1 ? "grant" : "grants"}:{" "}
+            {grants.length} {byCount(grants.length, "grant", "grants")}:{" "}
             {grants.map((g, i) => (
               <span key={i}>
                 {i > 0 && ", "}
@@ -967,7 +968,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
           notYours
         ) : (
           <span>
-            {rules} alert {rules === 1 ? "rule" : "rules"}, {targets} push {targets === 1 ? "target" : "targets"}
+            {rules} alert {byCount(rules, "rule", "rules")}, {targets} push {byCount(targets, "target", "targets")}
           </span>
         ),
         "alerts",
@@ -1264,7 +1265,7 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
       {draft === null ? (
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span style={{ fontSize: c.fontSm, color: c.text }}>
-            {value == null ? "None of its own: the installation's cap alone." : `${value} ${value === 1 ? "run" : "runs"} at a time`}
+            {value == null ? "None of its own: the installation's cap alone." : `${value} ${byCount(value, "run", "runs")} at a time`}
           </span>
           <Btn small onClick={() => setDraft(value == null ? "" : String(value))} disabled={!!why} title={why || undefined}>
             Edit cap

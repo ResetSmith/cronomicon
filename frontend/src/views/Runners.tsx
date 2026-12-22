@@ -49,6 +49,7 @@ import {
 import { globalAgencyName } from "../globalName";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { agencyLabel } from "../globalName";
+import { byCount } from "../utils/words";
 
 // Ported from the prototype's RunnersSection (cronomicon-settings.jsx).
 // GET /runners, GET|POST /runners/registration-tokens (single-use, Phase 7),
@@ -217,7 +218,7 @@ function toolchainSummary(tc: Runner["toolchains"]): string {
   const parts: string[] = [];
   if (tc.ansibleCore) parts.push(`ansible-core ${tc.ansibleCore}`);
   const n = tc.collections ? Object.keys(tc.collections).length : 0;
-  if (n > 0) parts.push(`${n} collection${n === 1 ? "" : "s"}`);
+  if (n > 0) parts.push(`${n} collection${byCount(n, "", "s")}`);
   if (tc.checkout) parts.push("checkout");
   if (tc.legacyVaultFile) parts.push("vault password file ignored (a job names its password)");
   if (tc.checkout) parts.push(tc.sandboxed ? "sandboxed" : "unsandboxed");
@@ -310,25 +311,25 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
           the sentence above. */}
       {(sugg.scopes ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          {(sugg.scopes ?? []).length === 1 ? "Scope " : "Scopes "}
-          <strong>{(sugg.scopes ?? []).join(", ")}</strong> {(sugg.scopes ?? []).length === 1 ? "is" : "are"} still bound to it,
-          so {(sugg.scopes ?? []).length === 1 ? "its" : "their"} runs are waiting. Restoring re-points{" "}
-          {(sugg.scopes ?? []).length === 1 ? "it" : "them"} at this runner.
+          {byCount((sugg.scopes ?? []).length, "Scope ", "Scopes ")}
+          <strong>{(sugg.scopes ?? []).join(", ")}</strong> {byCount((sugg.scopes ?? []).length, "is", "are")} still bound to it,
+          so {byCount((sugg.scopes ?? []).length, "its", "their")} runs are waiting. Restoring re-points{" "}
+          {byCount((sugg.scopes ?? []).length, "it", "them")} at this runner.
         </p>
       )}
       {(sugg.keys ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          {(sugg.keys ?? []).length === 1 ? "SSH key " : "SSH keys "}
-          <strong>{(sugg.keys ?? []).join(", ")}</strong> {(sugg.keys ?? []).length === 1 ? "is" : "are"} still assigned to it,
-          so this runner is not handed {(sugg.keys ?? []).length === 1 ? "it" : "them"}. Restoring moves{" "}
-          {(sugg.keys ?? []).length === 1 ? "the assignment" : "the assignments"} here.
+          {byCount((sugg.keys ?? []).length, "SSH key ", "SSH keys ")}
+          <strong>{(sugg.keys ?? []).join(", ")}</strong> {byCount((sugg.keys ?? []).length, "is", "are")} still assigned to it,
+          so this runner is not handed {byCount((sugg.keys ?? []).length, "it", "them")}. Restoring moves{" "}
+          {byCount((sugg.keys ?? []).length, "the assignment", "the assignments")} here.
         </p>
       )}
       {(sugg.grants ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          SSH certificate {(sugg.grants ?? []).length === 1 ? "grant" : "grants"} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
-          {(sugg.grants ?? []).length === 1 ? "is" : "are"} still the previous runner's. Restoring moves{" "}
-          {(sugg.grants ?? []).length === 1 ? "it" : "them"} here.
+          SSH certificate {byCount((sugg.grants ?? []).length, "grant", "grants")} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
+          {byCount((sugg.grants ?? []).length, "is", "are")} still the previous runner's. Restoring moves{" "}
+          {byCount((sugg.grants ?? []).length, "it", "them")} here.
         </p>
       )}
       {sugg.carriesLocalKeys && (
@@ -487,7 +488,7 @@ function ScopesServed({
         )}
       </div>
       <div style={{ marginTop: 6, fontSize: c.fontXs, color: c.textSec }}>
-        If this runner goes offline or is removed, {scopes.length === 1 ? "this scope's" : "these scopes'"} runs wait —
+        If this runner goes offline or is removed, {byCount(scopes.length, "this scope's", "these scopes'")} runs wait —
         they do not move to another runner by themselves.
       </div>
       {replacing && (
@@ -1100,7 +1101,7 @@ function RunnerDetail({
                 <Field label="Keys kept on runner" value={ms.localKeys === false ? "not used" : "allowed"} />
                 <Field
                   label="Checkout policy"
-                  value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${ms.checkoutRepos.length === 1 ? "" : "s"})` : "allowed") : "denied"}
+                  value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${byCount(ms.checkoutRepos.length, "", "s")})` : "allowed") : "denied"}
                 />
               </div>
             )}
@@ -1739,7 +1740,7 @@ export function Runners() {
     ? ""
     : regTokens.length === 0
       ? "No tokens yet"
-      : `${regTokens.length} token${regTokens.length === 1 ? "" : "s"}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
+      : `${regTokens.length} token${byCount(regTokens.length, "", "s")}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
 
   const [drainTarget, setDrainTarget] = useState<Runner | null>(null);
   const [resyncTarget, setResyncTarget] = useState<Runner | null>(null);
@@ -2642,7 +2643,7 @@ export function Runners() {
           title={`Drain ${drainTarget.name}`}
           message={
             (drainTarget.load ?? 0) > 0
-              ? `${drainTarget.name} will finish ${drainTarget.load} active job${(drainTarget.load ?? 0) !== 1 ? "s" : ""} then stop accepting new jobs. When the active count reaches 0 it goes offline.`
+              ? `${drainTarget.name} will finish ${drainTarget.load} active job${byCount((drainTarget.load ?? 0), "", "s")} then stop accepting new jobs. When the active count reaches 0 it goes offline.`
               : `${drainTarget.name} will stop accepting new jobs immediately and go offline.`
           }
           confirmLabel="Drain Runner"
@@ -2669,7 +2670,7 @@ export function Runners() {
           message={
             deregTarget.status === "offline"
               ? `${deregTarget.name} will be permanently removed from the runner registry and its API key revoked.`
-              : `${deregTarget.name} is currently ${deregTarget.status} with ${deregTarget.load ?? 0} active job${(deregTarget.load ?? 0) !== 1 ? "s" : ""}. Force-deregistering revokes its API key immediately and cannot be undone.`
+              : `${deregTarget.name} is currently ${deregTarget.status} with ${deregTarget.load ?? 0} active job${byCount((deregTarget.load ?? 0), "", "s")}. Force-deregistering revokes its API key immediately and cannot be undone.`
           }
           confirmLabel="Deregister"
           danger

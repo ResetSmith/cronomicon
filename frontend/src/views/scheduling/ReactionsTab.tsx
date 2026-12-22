@@ -23,6 +23,7 @@ import { DocLink, FilterSelect, SearchBar, SkeletonRows, TableSurface } from "..
 import { DOC_LINKS } from "../../components/docLinks";
 import { OwnerBadge, banner, td, th } from "./ui";
 import { reactionOutcomeTone } from "./reactions";
+import { byCount } from "../../utils/words";
 
 export type Reaction = {
   ownerKind: string;
@@ -177,8 +178,8 @@ export function ReactionsTab() {
               ? "1 reaction watches a definition that no longer exists"
               : `${danglingCount} reactions watch definitions that no longer exist`}
           </strong>{" "}
-          and can never fire. {danglingCount === 1 ? "It was" : "They were"} kept rather than deleted — repoint or
-          remove {danglingCount === 1 ? "it" : "them"}.
+          and can never fire. {byCount(danglingCount, "It was", "They were")} kept rather than deleted — repoint or
+          remove {byCount(danglingCount, "it", "them")}.
         </div>
       )}
 
@@ -285,7 +286,7 @@ export function ReactionsTab() {
                   <span style={{ fontFamily: c.mono, fontWeight: 600, color: first.missing ? c.textMuted : c.text }}>{first.onName}</span>
                   {first.missing && <MissingBadge />}
                   <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-                    finishes → {list.length} reaction{list.length === 1 ? "" : "s"}
+                    finishes → {list.length} reaction{byCount(list.length, "", "s")}
                   </span>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

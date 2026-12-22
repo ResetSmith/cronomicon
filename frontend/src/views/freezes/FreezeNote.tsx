@@ -12,6 +12,7 @@ import { useState } from "react";
 import { c } from "../../theme";
 import { Btn, Modal } from "../../components/ui";
 import { freezeWords, whoMayOverride, type FreezeInForceView } from "./freezeWords";
+import { byCount } from "../../utils/words";
 
 export const MAX_FREEZE_REASON = 500;
 
@@ -62,7 +63,7 @@ export function FreezeNote({
       }}
     >
       <div style={{ fontWeight: 600 }}>
-        {freezes.length === 1 ? "A freeze is in force" : "Freezes are in force"}: {freezes.map((f) => freezeWords(f)).join("; ")}.
+        {byCount(freezes.length, "A freeze is in force", "Freezes are in force")}: {freezes.map((f) => freezeWords(f)).join("; ")}.
       </div>
       {overrideReason !== null ? (
         <div style={{ marginTop: 4 }}>

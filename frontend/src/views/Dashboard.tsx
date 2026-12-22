@@ -17,6 +17,7 @@ import { excludeSuppressed } from "./scheduling/calendars";
 import { appZoneParts, fmtInAppZone } from "../utils/datetime";
 import { useAgencyOptional } from "../agency";
 import { AllAgenciesDashboard } from "./dashboard/AllAgencies";
+import { byCount } from "../utils/words";
 
 // ── Local row types (list endpoints are loosely typed in the generated client) ──
 
@@ -785,7 +786,7 @@ function Verdict({
           }}
         >
           <span style={{ fontWeight: 600, color: c.danger }}>
-            {attentionCount} job{attentionCount === 1 ? "" : "s"} need{attentionCount === 1 ? "s" : ""} attention.
+            {attentionCount} job{byCount(attentionCount, "", "s")} need{byCount(attentionCount, "s", "")} attention.
           </span>
           <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>
         </button>
@@ -814,7 +815,7 @@ function Verdict({
   return (
     <div style={shell} aria-label="Status">
       <span style={{ fontWeight: 600, color: c.text }}>
-        All {jobCount} job{jobCount === 1 ? "" : "s"} healthy.
+        All {jobCount} job{byCount(jobCount, "", "s")} healthy.
       </span>
       <span style={{ fontSize: c.fontSm, color: c.textSec }}>Nothing has failed or warned in the last 24 hours.</span>
       {runningCount > 0 ? (

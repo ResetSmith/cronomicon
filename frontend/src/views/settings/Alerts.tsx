@@ -10,6 +10,7 @@ import { Btn, Card, Chip, csrfHeader, errMsg, inputStyle, lblStyle, tdStyle, thS
 import { AgencyContactCard } from "./AgencyContact";
 import { ConfirmDialog, SkeletonRows, SortableLabel, statusLabel } from "../../components/ui";
 import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 
 type AlertRule = components["schemas"]["AlertRule"];
 type AlertRuleInput = components["schemas"]["AlertRuleInput"];
@@ -346,7 +347,7 @@ function PushTargetsCard(props: {
                 ) : (
                   <>
                     {" "}
-                    is named by {n === 1 ? "one rule" : `${n} rules`}: {n === 1 ? "it stops" : "they stop"} pushing to it.
+                    is named by {n === 1 ? "one rule" : `${n} rules`}: {byCount(n, "it stops", "they stop")} pushing to it.
                   </>
                 )}{" "}
                 Deleting is permanent.

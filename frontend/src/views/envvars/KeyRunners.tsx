@@ -7,6 +7,7 @@ import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
 import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 // Keys by runner (2.5.7 RK6, the SSH Keys tab's half): which runners a key
 // reaches, assigning them, revoking the key, and testing a login with it.
@@ -388,7 +389,7 @@ export function AssignKeyRunnersDialog({
             <strong>This restricts {cred.label} for good.</strong> From now on it is handed only to the runners you ticked
             {losing.length > 0 ? (
               <>
-                ; <strong>{losing.join(", ")}</strong> {losing.length === 1 ? "loses" : "lose"} it
+                ; <strong>{losing.join(", ")}</strong> {byCount(losing.length, "loses", "lose")} it
               </>
             ) : null}
             . A restricted key is never made unrestricted again.

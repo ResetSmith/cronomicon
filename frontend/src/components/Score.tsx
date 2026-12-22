@@ -17,6 +17,7 @@ import {
   type Window,
 } from "./score-model";
 import { shortId } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 // ── The Score ────────────────────────────────────────────────────────────────
 // One timeline replacing four dashboard cards — the histogram, Upcoming, Recent
@@ -418,7 +419,7 @@ function Header({
             onClick={onToggleExpand}
           >
             <span aria-hidden style={{ marginRight: 5, color: c.textMuted }}>{expanded ? "▼" : "▶"}</span>
-            {expanded ? "Collapse" : `Full score (${jobCount} job${jobCount === 1 ? "" : "s"})`}
+            {expanded ? "Collapse" : `Full score (${jobCount} job${byCount(jobCount, "", "s")})`}
           </Btn>
         )}
       </div>
@@ -844,8 +845,8 @@ export function FullScore({
           }}
         >
           {showQuiet
-            ? `Hide ${quietCount} quiet job${quietCount === 1 ? "" : "s"}`
-            : `+${quietCount} quiet job${quietCount === 1 ? "" : "s"} — no runs or scheduled runs in this window`}
+            ? `Hide ${quietCount} quiet job${byCount(quietCount, "", "s")}`
+            : `+${quietCount} quiet job${byCount(quietCount, "", "s")} — no runs or scheduled runs in this window`}
         </button>
       )}
     </div>

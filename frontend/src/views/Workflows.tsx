@@ -37,6 +37,7 @@ import { fmtInAppZone, fmtStamp, nextHourInAppZone } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { TodayForbiddenNote } from "./scheduling/TodayForbiddenNote";
+import { byCount } from "../utils/words";
 
 // F-3: the tabs no longer carry their own predicates. Each one is just its
 // canonical label, matched by `matchesStatus` — the same fold the row's own
@@ -531,7 +532,7 @@ export function Workflows() {
       tdStyle: { color: c.textSec },
       cell: ({ wf: w }) => {
         const n = (w.steps ?? []).length;
-        return `${n} step${n !== 1 ? "s" : ""}`;
+        return `${n} step${byCount(n, "", "s")}`;
       },
     },
     {

@@ -8,6 +8,7 @@ import type { components } from "../api/schema";
 import { globalAgencyName, GLOBAL_AGENCY } from "../globalName";
 import { fmtStampFull } from "../utils/datetime";
 import { agencyLabel } from "../globalName";
+import { byCount } from "../utils/words";
 
 // Notices — one inbox for standing conditions (LR-85, v2.3.0).
 //
@@ -188,9 +189,7 @@ export function Notices() {
       disabled={busy != null}
       ariaLabel={ariaLabel}
       title={
-        ns.length === 1
-          ? "Hide this notice and record that you did. It does not fix the condition, and it comes back if the condition does."
-          : "Hide these notices and record that you did. It does not fix the conditions, and each comes back if its condition does."
+        byCount(ns.length, "Hide this notice and record that you did. It does not fix the condition, and it comes back if the condition does.", "Hide these notices and record that you did. It does not fix the conditions, and each comes back if its condition does.")
       }
     >
       {busy === ns[0].id ? "Dismissing…" : label}

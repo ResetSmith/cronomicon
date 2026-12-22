@@ -28,6 +28,7 @@ import { MoveEditorNote } from "../components/MoveMark";
 import { buildJobSummary, jobRunsOn } from "./jobs/jobSummary";
 import { ComposeSection } from "../components/ComposeSection";
 import { SummaryGroups } from "./jobs/SummaryRail";
+import { byCount } from "../utils/words";
 
 type Script = components["schemas"]["Script"];
 type Schedule = components["schemas"]["Schedule"];
@@ -673,7 +674,7 @@ export function JobComposer() {
   // 2.7.0: what a folded part still says (the review of 2.7.0): the warnings
   // each part draws, counted, so folding one never hides them.
   const whereMark = [
-    strayGroups.length ? `${strayGroups.length} group${strayGroups.length === 1 ? "" : "s"} not in the scope` : "",
+    strayGroups.length ? `${strayGroups.length} group${byCount(strayGroups.length, "", "s")} not in the scope` : "",
     scope != null && scope !== "" && chosenScope && (chosenScope.agencies ?? []).length === 0 ? "the scope is in no agency" : "",
   ].filter(Boolean);
   const unschedulableInputs = !hasSchedule
@@ -951,9 +952,9 @@ export function JobComposer() {
 
   const receivesMark = [
     unresolvedRefs ? `${unresolvedRefs} will not resolve` : "",
-    blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${blankEnvRows.length === 1 ? "" : "s"}` : "",
-    unschedulableInputs.length ? `${unschedulableInputs.length} input${unschedulableInputs.length === 1 ? "" : "s"} no schedule can answer` : "",
-    driftVars.length ? `${driftVars.length} variable${driftVars.length === 1 ? "" : "s"} nothing declares` : "",
+    blankEnvRows.length ? `${blankEnvRows.length} empty fixed value${byCount(blankEnvRows.length, "", "s")}` : "",
+    unschedulableInputs.length ? `${unschedulableInputs.length} input${byCount(unschedulableInputs.length, "", "s")} no schedule can answer` : "",
+    driftVars.length ? `${driftVars.length} variable${byCount(driftVars.length, "", "s")} nothing declares` : "",
   ].filter(Boolean);
   const whenMark = [
     reactionsError({ kind: "job", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "",
@@ -1094,7 +1095,7 @@ export function JobComposer() {
           })()}
           {selectedScript?.warnings && selectedScript.warnings.length > 0 && (
             <span style={{ color: c.warning, marginLeft: 6 }}>
-              ⚠ {selectedScript.warnings.length} lint warning{selectedScript.warnings.length === 1 ? "" : "s"}
+              ⚠ {selectedScript.warnings.length} lint warning{byCount(selectedScript.warnings.length, "", "s")}
             </span>
           )}
         </div>
@@ -1254,8 +1255,8 @@ export function JobComposer() {
                   // use it there. A shell run is refused by an agent on its own
                   // inventory (target_local_inventory) and by Cronomicon's
                   // inventory when the group is not in it.
-                  `This scope lists no groups, so only an Ansible job can be limited by a typed name. A ${runType} run naming ${targetGroups.length === 1 ? "this group" : "these groups"} is refused: on a runner's own inventory, give the job a scope of its own there instead.`
-                : `Every run of this job is limited to ${targetGroups.length === 1 ? "this group" : "these groups"}: Ansible is given the name${targetGroups.length === 1 ? "" : "s"} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
+                  `This scope lists no groups, so only an Ansible job can be limited by a typed name. A ${runType} run naming ${byCount(targetGroups.length, "this group", "these groups")} is refused: on a runner's own inventory, give the job a scope of its own there instead.`
+                : `Every run of this job is limited to ${byCount(targetGroups.length, "this group", "these groups")}: Ansible is given the name${byCount(targetGroups.length, "", "s")} as --limit, a shell job runs on the member hosts as they are when the run starts. Hosts or groups picked in the Run dialog replace them for that run.`
               : "Limit every run of this job to inventory groups of the scope, in place of one target host."}
           </div>
         </Field>
@@ -1303,7 +1304,7 @@ export function JobComposer() {
                 ? "The inventory's user and key"
                 : "Each host's own user and key",
             runType === "ansible" && becomePasswordSecret.trim() ? "become password" : "",
-            runType === "ansible" && vaultPasswords.length ? `${vaultPasswords.length} Vault password${vaultPasswords.length === 1 ? "" : "s"}` : "",
+            runType === "ansible" && vaultPasswords.length ? `${vaultPasswords.length} Vault password${byCount(vaultPasswords.length, "", "s")}` : "",
           ]
             .filter(Boolean)
             .join(" · ")
@@ -1441,7 +1442,7 @@ export function JobComposer() {
         summary={(() => {
           const parts = [
             refBindings.length ? `${refBindings.length} stored` : "",
-            sshKeys.length ? `${sshKeys.length} key file${sshKeys.length === 1 ? "" : "s"}` : "",
+            sshKeys.length ? `${sshKeys.length} key file${byCount(sshKeys.length, "", "s")}` : "",
             jobEnvRows.filter((r) => r.key.trim()).length ? `${jobEnvRows.filter((r) => r.key.trim()).length} fixed` : "",
             namedPrompts ? `${namedPrompts} asked at run time` : "",
             scheduleValueRows.length ? `${scheduleValueRows.length} from schedules` : "",
@@ -1503,9 +1504,9 @@ export function JobComposer() {
         {blankEnvRows.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
             <div style={{ marginBottom: 6 }}>
-              ⚠ {blankEnvRows.length === 1 ? "This fixed value is" : "These fixed values are"} empty, so every run gets an
-              empty string and nobody is asked for {blankEnvRows.length === 1 ? "it" : "them"}. Did you mean{" "}
-              {blankEnvRows.length === 1 ? "it" : "them"} to be <strong>asked at run time</strong>?
+              ⚠ {byCount(blankEnvRows.length, "This fixed value is", "These fixed values are")} empty, so every run gets an
+              empty string and nobody is asked for {byCount(blankEnvRows.length, "it", "them")}. Did you mean{" "}
+              {byCount(blankEnvRows.length, "it", "them")} to be <strong>asked at run time</strong>?
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {blankEnvRows.map((k) => (
@@ -1520,8 +1521,8 @@ export function JobComposer() {
             path. Flag credential-shaped names at authoring time, where it's cheap to fix. */}
         {credentialishPrompts.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 8 }}>
-            ⚠ <code>{credentialishPrompts.join(", ")}</code> look{credentialishPrompts.length === 1 ? "s" : ""} like{" "}
-            {credentialishPrompts.length === 1 ? "a credential" : "credentials"}. Run-input answers are stored, sent,
+            ⚠ <code>{credentialishPrompts.join(", ")}</code> look{byCount(credentialishPrompts.length, "s", "")} like{" "}
+            {byCount(credentialishPrompts.length, "a credential", "credentials")}. Run-input answers are stored, sent,
             and shown in run logs in plaintext. Keep credentials in the Secret Store and reference them as{" "}
             <code>CRONOMICON_SECRET_&lt;name&gt;</code> instead.
           </div>
@@ -1530,7 +1531,7 @@ export function JobComposer() {
           <div style={{ marginBottom: 8 }}>
             <Btn small onClick={seedPromptsFromScript}>
               + Import {selectedScript.variables?.length} detected variable
-              {(selectedScript.variables?.length ?? 0) === 1 ? "" : "s"} from script
+              {byCount((selectedScript.variables?.length ?? 0), "", "s")} from script
             </Btn>
           </div>
         )}
@@ -1539,13 +1540,13 @@ export function JobComposer() {
         {unschedulableInputs.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
             ⚠ This job is <strong>scheduled</strong>, but <code>{unschedulableInputs.join(", ")}</code>{" "}
-            {unschedulableInputs.length === 1 ? "is required and has" : "are required and have"} no default and nothing
-            supplies {unschedulableInputs.length === 1 ? "it" : "them"}. No one is present to answer when a schedule
+            {byCount(unschedulableInputs.length, "is required and has", "are required and have")} no default and nothing
+            supplies {byCount(unschedulableInputs.length, "it", "them")}. No one is present to answer when a schedule
             fires, so every scheduled run will record{" "}
-            {unschedulableInputs.length === 1 ? "it" : "them"} as unfilled
+            {byCount(unschedulableInputs.length, "it", "them")} as unfilled
             {preserved.promptEnforcement === "block" ? " — and with enforcement set to Block, be refused outright" : ""}.
-            Give {unschedulableInputs.length === 1 ? "it a" : "them"} default, or supply{" "}
-            {unschedulableInputs.length === 1 ? "it" : "them"} from the job env or the schedule's env.
+            Give {byCount(unschedulableInputs.length, "it a", "them")} default, or supply{" "}
+            {byCount(unschedulableInputs.length, "it", "them")} from the job env or the schedule's env.
           </div>
         )}
 
@@ -1582,10 +1583,10 @@ export function JobComposer() {
         )}
         {driftVars.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginTop: 8 }}>
-            ⚠ The script references {driftVars.length} variable{driftVars.length === 1 ? "" : "s"} that nothing
-            declares: <code>{driftVars.join(", ")}</code>. Add {driftVars.length === 1 ? "it" : "them"} as{" "}
+            ⚠ The script references {driftVars.length} variable{byCount(driftVars.length, "", "s")} that nothing
+            declares: <code>{driftVars.join(", ")}</code>. Add {byCount(driftVars.length, "it", "them")} as{" "}
             <strong>Asked at run time</strong> or as a <strong>Fixed value</strong>, or ignore this if something else supplies{" "}
-            {driftVars.length === 1 ? "it" : "them"}.
+            {byCount(driftVars.length, "it", "them")}.
           </div>
         )}
 
@@ -1656,7 +1657,7 @@ export function JobComposer() {
         mark={whenMark}
         summary={
           scheduleCount
-            ? `${scheduleCount} schedule${scheduleCount === 1 ? "" : "s"}`
+            ? `${scheduleCount} schedule${byCount(scheduleCount, "", "s")}`
             : "No schedules: it runs when someone runs it, or when a file arrives or a reaction starts it, if set here"
         }
         purpose={"Schedules, the calendars that hold it back, and what else starts it. With none it runs only when someone runs it."}
@@ -1955,14 +1956,14 @@ export function JobComposer() {
           {scope ? (
             <>
               <strong>{scope}</strong>
-              {` (${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}${targetHost ? `, → ${targetHost}` : ""}; ${scopeVars.length} var${scopeVars.length === 1 ? "" : "s"} / ${scopeSecrets.length} secret key${scopeSecrets.length === 1 ? "" : "s"})`}
+              {` (${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")}${targetHost ? `, → ${targetHost}` : ""}; ${scopeVars.length} var${byCount(scopeVars.length, "", "s")} / ${scopeSecrets.length} secret key${byCount(scopeSecrets.length, "", "s")})`}
             </>
           ) : (
             "no scope"
           )}
           {" × "}
           <strong>{!runType ? "a runner" : runnerOnly || sshKeys.length > 0 ? "an agent" : "any runner"}</strong>
-          {sshKeys.length > 0 ? ` (+${sshKeys.length} SSH key${sshKeys.length === 1 ? "" : "s"})` : ""}
+          {sshKeys.length > 0 ? ` (+${sshKeys.length} SSH key${byCount(sshKeys.length, "", "s")})` : ""}
         </div>
       </div>}
 

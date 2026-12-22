@@ -7,6 +7,7 @@ import { InlineLoading, Toast } from "../../components/ui";
 import { useTime } from "../../timezone-context";
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, ReadOnlyFields, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
+import { byCount } from "../../utils/words";
 
 type GeneralSettings = components["schemas"]["GeneralSettings"];
 
@@ -76,7 +77,7 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
         setToast(
           cancelled === 0
             ? "SSH certificates are off: no setup run was waiting for them."
-            : `SSH certificates are off: ${cancelled} setup run${cancelled === 1 ? "" : "s"} waiting to log in with a certificate ${cancelled === 1 ? "was" : "were"} cancelled.`,
+            : `SSH certificates are off: ${cancelled} setup run${byCount(cancelled, "", "s")} waiting to log in with a certificate ${byCount(cancelled, "was", "were")} cancelled.`,
         );
         setTimeout(() => setToast(null), 6000);
       }

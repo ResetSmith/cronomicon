@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { c } from "../theme";
 import { fmtDuration } from "../utils/datetime";
+import { byCount } from "../utils/words";
 
 // Run analytics (SL-E): stat tiles + most-common-failure list over a picked
 // window. The per-day charts this panel once drew (OutcomeBars / DurationLine)
@@ -89,7 +90,7 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
         <span style={{ fontSize: c.fontXs, color: c.textSec }}>
           {loading
             ? "Loading…"
-            : `${data?.total ?? 0} run${(data?.total ?? 0) === 1 ? "" : "s"} in the last ${
+            : `${data?.total ?? 0} run${byCount((data?.total ?? 0), "", "s")} in the last ${
                 data?.windowDays ?? days
               } days${(data?.skipped ?? 0) > 0 ? ` · ${data?.skipped} suppressed` : ""}`}
         </span>

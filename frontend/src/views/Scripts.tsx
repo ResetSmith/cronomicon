@@ -17,6 +17,7 @@ import { useAllScripts, scriptDisplayPath } from "../utils/scripts";
 import { type SortColumn } from "../utils/sort";
 import { fmtStamp, fmtStampFull } from "../utils/datetime";
 import { shortHash } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 type Script = components["schemas"]["Script"];
 // CO-4 — the table row: the script plus the per-render-mode display name.
@@ -257,7 +258,7 @@ export function Scripts() {
       sortKey: "usedBy",
       width: SCRIPT_COL_W.usedBy,
       tdStyle: { color: c.textSec },
-      cell: ({ s }) => `${s.usedByCount ?? 0} job${(s.usedByCount ?? 0) !== 1 ? "s" : ""}`,
+      cell: ({ s }) => `${s.usedByCount ?? 0} job${byCount((s.usedByCount ?? 0), "", "s")}`,
     },
     {
       key: "createdAt",
@@ -567,7 +568,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         </div>
       </Section>
 
-      <Section title={`Used by ${usedBy.length} job${usedBy.length !== 1 ? "s" : ""}`} collapseId="scripts.usedBy">
+      <Section title={`Used by ${usedBy.length} job${byCount(usedBy.length, "", "s")}`} collapseId="scripts.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job references this script yet — it is an orphan.

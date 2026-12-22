@@ -18,6 +18,7 @@ import type { components } from "../../api/schema";
 import type { Calendar } from "./calendars";
 import { globalAgencyName } from "../../globalName";
 import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 
 type CatalogueCalendar = components["schemas"]["CatalogueCalendar"];
 type Origin = NonNullable<Calendar["fromCentral"]>;
@@ -39,7 +40,7 @@ export function pendingSummary(o: Origin): string {
   const p = o.pending;
   if (!p) return "";
   const parts: string[] = [];
-  if (p.daysAdded?.length) parts.push(`${p.daysAdded.length} day${p.daysAdded.length === 1 ? "" : "s"} added`);
+  if (p.daysAdded?.length) parts.push(`${p.daysAdded.length} day${byCount(p.daysAdded.length, "", "s")} added`);
   if (p.daysRemoved?.length) parts.push(`${p.daysRemoved.length} removed`);
   if (p.daysRelabelled?.length) parts.push(`${p.daysRelabelled.length} relabelled`);
   if (p.descriptionChanged) parts.push("description changed");
@@ -280,7 +281,7 @@ export function CopiesSummary({ cal }: { cal: Calendar }) {
   const behind = copies.filter((k) => k.state === "update_available").length;
   return (
     <span title={copies.map((k) => `${k.agencyName}: ${k.name} (${(k.state ?? "").replace(/_/g, " ")}${k.updateMode === "auto" ? ", automatic" : ""})`).join("\n")}>
-      {copies.length} {copies.length === 1 ? "agency" : "agencies"}
+      {copies.length} {byCount(copies.length, "agency", "agencies")}
       {behind > 0 && <span style={{ color: c.warning }}> · {behind} behind</span>}
     </span>
   );

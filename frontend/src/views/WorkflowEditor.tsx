@@ -23,6 +23,7 @@ import { useAgencyOptional } from "../agency";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
 import { ComposeSection } from "../components/ComposeSection";
+import { byCount } from "../utils/words";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -731,7 +732,7 @@ export function WorkflowEditor() {
         )}
         {preservedInline.length > 0 && (
           <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 8 }}>
-            {preservedInline.length} inline schedule{preservedInline.length === 1 ? "" : "s"} preserved on save (authored via the API).
+            {preservedInline.length} inline schedule{byCount(preservedInline.length, "", "s")} preserved on save (authored via the API).
           </div>
         )}
         <InlineCalendarBindings
@@ -793,7 +794,7 @@ export function WorkflowEditor() {
   // What a folded part still says (2.7.0): the warnings it holds.
   const stepErrors = validateErrors.filter((e) => !!e.step).length;
   const otherErrors = validateErrors.length - stepErrors;
-  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const plural = (n: number, one: string) => `${n} ${one}${byCount(n, "", "s")}`;
   const whatMark = otherErrors ? [plural(otherErrors, "validation error")] : [];
   const stepsMark = stepErrors ? [plural(stepErrors, "validation error")] : [];
   const whenMark = [

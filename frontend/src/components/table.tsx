@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Btn, ResizableTh, SortableLabel, tdStyle as defaultTdStyle, thStyle as defaultThStyle } from "./ui";
 import { c } from "../theme";
+import { byCount } from "../utils/words";
 
 // ── The column model (CO-2, the columns plan) ──────────────────────
 //
@@ -573,7 +574,7 @@ export function ColumnsMenu<T>({ cols, cw, label = "Columns" }: { cols: TableCol
           // A preference silently in force on a shared workstation is
           // indistinguishable from missing data, so the count is on the trigger
           // rather than inside the popover nobody has opened.
-          title={hiddenCount ? `${hiddenCount} column${hiddenCount === 1 ? "" : "s"} hidden` : "Choose and arrange columns"}
+          title={hiddenCount ? `${hiddenCount} column${byCount(hiddenCount, "", "s")} hidden` : "Choose and arrange columns"}
         >
           {hiddenCount ? `${label} · ${hiddenCount} hidden` : label}
         </Btn>

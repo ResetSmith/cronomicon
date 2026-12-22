@@ -29,6 +29,7 @@ import {
 import { fmtStamp } from "../../utils/datetime";
 import { agencyLabel } from "../../globalName";
 import { shortFingerprint } from "../../utils/ids";
+import { byCount } from "../../utils/words";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -867,7 +868,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
                               <span style={{ fontSize: c.fontSm, fontWeight: 600 }}>{g.title}</span>
                             </button>
                             <span style={{ fontSize: c.fontXs, color: c.textSec }}>
-                              {g.hosts.length} host{g.hosts.length === 1 ? "" : "s"}
+                              {g.hosts.length} host{byCount(g.hosts.length, "", "s")}
                             </span>
                             {g.errors > 0 && (
                               <span style={{ fontSize: c.fontXs, color: c.danger, fontWeight: 600 }}>

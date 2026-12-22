@@ -8,6 +8,7 @@ import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../comp
 import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
 import { FreezeNote } from "../freezes/FreezeNote";
 import type { FreezeInForceView } from "../freezes/freezeWords";
+import { byCount } from "../../utils/words";
 
 // A scope's SSH certificates (2.5.8 SC6b; SC-8, SC-19 to SC-21): how its
 // hosts are reached, its readiness table with the setup runs' readings and
@@ -1000,7 +1001,7 @@ function SwitchDialog({
           ` Retire revoked ${retiredKeys
             .filter((k) => k.revoked)
             .map((k) => k.credentialLabel || k.fingerprint)
-            .join(", ")} (nothing else used ${retiredKeys.filter((k) => k.revoked).length === 1 ? "it" : "them"}): a revoked key reaches no runner, so assign or replace it before the scope's key runs work.`}
+            .join(", ")} (nothing else used ${byCount(retiredKeys.filter((k) => k.revoked).length, "it", "them")}): a revoked key reaches no runner, so assign or replace it before the scope's key runs work.`}
       </>
     );
 

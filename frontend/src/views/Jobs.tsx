@@ -47,6 +47,7 @@ import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactio
 import { ReactionPanels } from "./scheduling/ReactionPanels";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { VaultPasswordsValue } from "./jobs/VaultPasswords";
+import { byCount } from "../utils/words";
 
 type Job = components["schemas"]["Job"];
 type Scope = components["schemas"]["Scope"];
@@ -636,8 +637,8 @@ export function Jobs() {
         j.host ? (
           j.host
         ) : (j.targetGroups ?? []).length > 0 ? (
-          <span title={`Inventory group${(j.targetGroups ?? []).length === 1 ? "" : "s"} of ${j.scope ?? "the scope"}: every run is limited to ${(j.targetGroups ?? []).length === 1 ? "it" : "them"}`}>
-            <span style={{ color: c.textSec }}>{(j.targetGroups ?? []).length === 1 ? "group " : "groups "}</span>
+          <span title={`Inventory group${byCount((j.targetGroups ?? []).length, "", "s")} of ${j.scope ?? "the scope"}: every run is limited to ${byCount((j.targetGroups ?? []).length, "it", "them")}`}>
+            <span style={{ color: c.textSec }}>{byCount((j.targetGroups ?? []).length, "group ", "groups ")}</span>
             {(j.targetGroups ?? []).join(", ")}
           </span>
         ) : (
@@ -874,7 +875,7 @@ export function Jobs() {
     if (cleared === 0) {
       setActionError(`Clear failed for ${job.name}: no active runs to kill`);
     } else {
-      fireToast(`Cleared ${cleared} active run${cleared === 1 ? "" : "s"}: ${job.name}`);
+      fireToast(`Cleared ${cleared} active run${byCount(cleared, "", "s")}: ${job.name}`);
     }
     setBump((n) => n + 1);
   }
@@ -1442,7 +1443,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                       >
                         <span style={{ fontFamily: c.mono, fontWeight: 600, color: c.text }}>{s.name}</span>
                         <span style={{ fontFamily: c.mono, color: c.textSec }}>{s.cron}</span>
-                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{envCount === 1 ? "" : "s"} for its runs</span>}
+                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{byCount(envCount, "", "s")} for its runs</span>}
                         <span style={{ color: c.textSec, marginLeft: "auto", minWidth: 150, textAlign: "right", whiteSpace: "nowrap" }}>
                           {j.status === "paused" ? <span title="The job is paused">—</span> : <When iso={s.nextRunAt} />}
                         </span>
@@ -1639,14 +1640,14 @@ function JobPrompts({ job }: { job: Job }) {
     // its "Asked at run time" label; the counts are this line.
     <div>
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>
-        {`${prompts.length} input${prompts.length === 1 ? "" : "s"}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""}`} · supplied when you run the job (▶ Run fills them in or confirms their defaults)
+        {`${prompts.length} input${byCount(prompts.length, "", "s")}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""}`} · supplied when you run the job (▶ Run fills them in or confirms their defaults)
       </div>
       {unschedulable.length > 0 && (
         <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 8 }}>
           ⚠ This job is scheduled, but <code>{unschedulable.join(", ")}</code>{" "}
-          {unschedulable.length === 1 ? "is required and has" : "are required and have"} no default and nothing supplies{" "}
-          {unschedulable.length === 1 ? "it" : "them"}. No one is present to answer when a schedule fires, so every
-          scheduled run records {unschedulable.length === 1 ? "it" : "them"} as unfilled.
+          {byCount(unschedulable.length, "is required and has", "are required and have")} no default and nothing supplies{" "}
+          {byCount(unschedulable.length, "it", "them")}. No one is present to answer when a schedule fires, so every
+          scheduled run records {byCount(unschedulable.length, "it", "them")} as unfilled.
         </div>
       )}
       {/* B-1/VU-5 — same de-boxing as the Schedules list above: one hairline
@@ -2045,9 +2046,9 @@ export function RunDialog({
     jobTargetApplies && (jobGroups.length > 0 ? canPickGroups && jobGroupsOutside.length > 0 : canPickHosts && !scopeHosts.includes(jobTarget));
   const jobTargetOutsideWhy =
     jobGroups.length > 0
-      ? `This job targets the group${jobGroupsOutside.length === 1 ? "" : "s"} ${jobGroupsOutside.join(", ")}, and ${effScope}'s inventory has no group of that name: the run is refused. Tick to choose hosts or groups for this run, or change the job's target groups.`
+      ? `This job targets the group${byCount(jobGroupsOutside.length, "", "s")} ${jobGroupsOutside.join(", ")}, and ${effScope}'s inventory has no group of that name: the run is refused. Tick to choose hosts or groups for this run, or change the job's target groups.`
       : `This job names ${jobTarget} as its target, and ${effScope} lists no host of that name: the run is refused. Tick to choose hosts for this run, or change the job's target.`;
-  const jobTargetNoun = jobGroups.length > 1 ? "the groups this job names" : jobGroups.length === 1 ? "the group this job names" : "the target this job names";
+  const jobTargetNoun = jobGroups.length > 1 ? "the groups this job names" : byCount(jobGroups.length, "the group this job names", "the target this job names");
   const replacesJobTarget =
     jobTarget !== "" && job.type !== "terraform" ? ` — replaces the job's own target, ${jobTarget}, for this run` : "";
   const chipsActive = limitHosts || limitGroups;
@@ -2292,13 +2293,13 @@ export function RunDialog({
   const targetsSummary = [
     effScope || "no scope",
     canPickGroups && limitGroups && pickedGroups.length > 0
-      ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"}`
+      ? `${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")}`
       : canPickHosts && limitHosts && pickedHosts.length > 0
-        ? `${pickedHosts.length} host${pickedHosts.length === 1 ? "" : "s"}`
+        ? `${pickedHosts.length} host${byCount(pickedHosts.length, "", "s")}`
         : jobTargetApplies
           ? `${jobTarget} (the job's target)`
           : scopeHosts.length > 0
-            ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
+            ? `all ${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")}`
             : "",
     // The collapsed line names who takes the run — the bound runners when the
     // scope names them: the facts which decide where a run goes stay visible
@@ -2334,7 +2335,7 @@ export function RunDialog({
       ansVerbosity > 0 ? `-${"v".repeat(ansVerbosity)}` : "",
       ansBecome || ansBecomeUser.trim() ? `become${ansBecomeUser.trim() ? ` ${ansBecomeUser.trim()}` : ""}` : "",
       Object.keys(ansExtraVarMap).length > 0
-        ? `${Object.keys(ansExtraVarMap).length} extra-var${Object.keys(ansExtraVarMap).length === 1 ? "" : "s"}`
+        ? `${Object.keys(ansExtraVarMap).length} extra-var${byCount(Object.keys(ansExtraVarMap).length, "", "s")}`
         : "",
     ]
       .filter(Boolean)
@@ -2347,11 +2348,11 @@ export function RunDialog({
   const varsSummary =
     [
       inputStates.length > 0 ? `${inputStates.length - outstandingCount} of ${inputStates.length} ready` : "",
-      namedOverrides > 0 ? `${namedOverrides} override${namedOverrides === 1 ? "" : "s"}` : "",
+      namedOverrides > 0 ? `${namedOverrides} override${byCount(namedOverrides, "", "s")}` : "",
       // RD5 — references moved in here from "Where it runs": they are things the
       // run RECEIVES, and an unresolved one still has to show while collapsed.
-      addedRefs.length > 0 ? `${addedRefs.length} reference${addedRefs.length === 1 ? "" : "s"} added` : "",
-      unresolvedRefs > 0 ? `${unresolvedRefs} reference${unresolvedRefs === 1 ? "" : "s"} unresolved` : "",
+      addedRefs.length > 0 ? `${addedRefs.length} reference${byCount(addedRefs.length, "", "s")} added` : "",
+      unresolvedRefs > 0 ? `${unresolvedRefs} reference${byCount(unresolvedRefs, "", "s")} unresolved` : "",
     ]
       .filter(Boolean)
       .join(" · ") || "none declared";
@@ -2444,13 +2445,13 @@ export function RunDialog({
     rawLimitActive && job.type === "ansible"
       ? `--limit ${ansibleLimit.trim()} in ${effScope || "no scope"}`
       : canPickHosts && limitHosts && pickedHosts.length > 0
-        ? `${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} in ${effScope}`
+        ? `${pickedHosts.length} selected host${byCount(pickedHosts.length, "", "s")} in ${effScope}`
         : canPickGroups && limitGroups && pickedGroups.length > 0
-          ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} in ${effScope}`
+          ? `${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")} in ${effScope}`
           : jobTargetApplies
             ? `${jobTarget}${effScope ? ` in ${effScope}` : ""} (the job's own target)`
             : scopeHosts.length > 0
-              ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}`
+              ? `all ${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")} in ${effScope}`
               : effScope
                 ? `its targets in ${effScope}`
                 : "its targets";
@@ -2592,7 +2593,7 @@ export function RunDialog({
   const escapeLine = unfilledCount > 0 && !blocking && (
     <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: c.fontSm, fontWeight: 600, color: c.warning, marginBottom: 10 }}>
       <input type="checkbox" checked={runAnyway} onChange={(e) => setRunAnyway(e.target.checked)} />
-      Run without {unfilledCount === 1 ? "it" : "them"}
+      Run without {byCount(unfilledCount, "it", "them")}
     </label>
   );
 
@@ -2609,12 +2610,12 @@ export function RunDialog({
               ? "Choose a scope to run against"
               : unfilledCount > 0 && inputsBlock
               ? blocking
-                ? `${unfilledCount} answer${unfilledCount === 1 ? "" : "s"} still needed`
-                : `Run without ${unfilledCount} answer${unfilledCount === 1 ? "" : "s"}`
+                ? `${unfilledCount} answer${byCount(unfilledCount, "", "s")} still needed`
+                : `Run without ${unfilledCount} answer${byCount(unfilledCount, "", "s")}`
               : reviewGate
                 ? "Review where it runs"
                 : unfilledCount > 0
-                  ? `Run without ${unfilledCount} answer${unfilledCount === 1 ? "" : "s"}`
+                  ? `Run without ${unfilledCount} answer${byCount(unfilledCount, "", "s")}`
                   : "Run now"}
       </Btn>
     </div>
@@ -2973,17 +2974,17 @@ export function RunDialog({
                         ? `Runs on the hosts of ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
                         : `Runs on ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
                 : job.type === "ansible"
-                  ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}); the playbook's hosts pattern applies.`
-                  : `Runs on all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}.`
+                  ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")}); the playbook's hosts pattern applies.`
+                  : `Runs on all ${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")} in ${effScope}.`
               : subsetInvalid
                 ? jobTarget !== "" && job.type !== "terraform"
                   ? `Select at least one host, or untick to run on ${jobTarget}, the job's own target.`
                   : "Select at least one host, or untick to run on the whole scope."
                 : job.type === "ansible"
-                  ? `Ansible: passes the ${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} as --limit.`
+                  ? `Ansible: passes the ${pickedHosts.length} selected host${byCount(pickedHosts.length, "", "s")} as --limit.`
                   : job.type === "terraform"
                     ? "Recorded on the run for audit — terraform does not consume host targeting."
-                    : `Connects to the ${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} only (honored by the local runner and by agents that use the Cronomicon inventory).`
+                    : `Connects to the ${pickedHosts.length} selected host${byCount(pickedHosts.length, "", "s")} only (honored by the local runner and by agents that use the Cronomicon inventory).`
           }
         >
           <label
@@ -3027,10 +3028,10 @@ export function RunDialog({
                   ? `Select at least one group, or untick to run on ${jobTarget}, the job's own target.`
                   : "Select at least one group, or untick to run on the whole scope."
                 : job.type === "ansible"
-                  ? `Ansible: passes ${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} as --limit.`
+                  ? `Ansible: passes ${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")} as --limit.`
                   : job.type === "terraform"
                     ? "Recorded on the run for audit — terraform does not consume group targeting."
-                    : `Expands ${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} to ${pickedGroups.length === 1 ? "its" : "their"} member hosts.`
+                    : `Expands ${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")} to ${byCount(pickedGroups.length, "its", "their")} member hosts.`
           }
         >
           <label
@@ -3077,7 +3078,7 @@ export function RunDialog({
             </>
           ) : scopeBound ? (
             <>
-              Scope <strong>{scope}</strong> is bound to {boundRunners.length === 1 ? "this runner" : "these runners"}, so
+              Scope <strong>{scope}</strong> is bound to {byCount(boundRunners.length, "this runner", "these runners")}, so
               no other runner takes the run.
               {/* The binding narrows; it does not make a runner able. A scope
                   bound only to the local runner cannot run what needs an agent,

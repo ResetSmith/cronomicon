@@ -9,6 +9,7 @@ import { describeSpec } from "./cron";
 import { useCalendars } from "./calendars";
 import { OwnerBadge, StateBadge, WindowNote, th, td } from "./ui";
 import { fmtStamp } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 // One row of GET /schedules — the schedule inventory across jobs + workflows.
 interface ScheduleEntryStatus {
@@ -190,7 +191,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
       width: COL_W.env,
       cell: (e) => {
         const n = e.env ? Object.keys(e.env).length : 0;
-        return <span style={{ color: n ? c.text : c.textMuted }}>{n ? `${n} var${n === 1 ? "" : "s"}` : "—"}</span>;
+        return <span style={{ color: n ? c.text : c.textMuted }}>{n ? `${n} var${byCount(n, "", "s")}` : "—"}</span>;
       },
     },
     {
@@ -267,7 +268,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
           ))}
         </div>
         <span style={{ color: c.textSec, fontSize: c.fontXs, marginLeft: "auto" }}>
-          {items.length} {items.length === 1 ? "entry" : "entries"}
+          {items.length} {byCount(items.length, "entry", "entries")}
         </span>
         <ColumnsMenu cols={cols} cw={cw} />
       </div>

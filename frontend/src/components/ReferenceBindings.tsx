@@ -7,6 +7,7 @@ import { Btn, InlineLoading } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
 import { refKindTag } from "./receivesParts";
+import { byCount } from "../utils/words";
 
 // Who can deliver a bound SSH key (LR-47). A key is delivered as a FILE on the
 // machine that runs the job. An agent does that. The local runner — the server
@@ -1380,7 +1381,7 @@ export function ReferencePreflightPanel({
             : error
               ? `Could not check references: ${error}`
               : unresolved > 0
-                ? `${unresolved} reference${unresolved === 1 ? "" : "s"} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
+                ? `${unresolved} reference${byCount(unresolved, "", "s")} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
                 : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
         </div>
         {keyCaveat && (
@@ -1479,7 +1480,7 @@ export function ReferencePreflightPanel({
             : error
               ? `Could not check references: ${error}`
               : unresolved > 0
-                ? `${unresolved} reference${unresolved === 1 ? "" : "s"} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
+                ? `${unresolved} reference${byCount(unresolved, "", "s")} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
                 : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
         </div>
       )}

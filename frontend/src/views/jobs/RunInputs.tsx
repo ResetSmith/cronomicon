@@ -24,6 +24,7 @@ import { useEffect, useMemo, useState } from "react";
 import { c } from "../../theme";
 import { Btn, Input, Select } from "../../components/ui";
 import type { components } from "../../api/schema";
+import { byCount } from "../../utils/words";
 
 type JobPrompt = components["schemas"]["JobPrompt"];
 
@@ -403,7 +404,7 @@ export function RunInputsPanel({
             {unfilled.map((s) => s.p.label || s.p.name).join(", ")}
             {blocking ? (
               <>
-                {" "}— this job can't run without {unfilled.length === 1 ? "it" : "them"}, here or through the API. There
+                {" "}— this job can't run without {byCount(unfilled.length, "it", "them")}, here or through the API. There
                 is no override.
               </>
             ) : (

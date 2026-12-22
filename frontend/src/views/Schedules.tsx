@@ -23,6 +23,7 @@ import { MovePanel } from "../components/MoveMark";
 import { fmtStamp, fmtStampFull } from "../utils/datetime";
 import { useAgencyNames } from "../components/useAgencyNames";
 import { shortHash } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -300,7 +301,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.usedBy,
       fixed: true,
       tdStyle: { color: c.textSec },
-      cell: ({ sched: s }) => `${s.usedByCount ?? 0} ref${(s.usedByCount ?? 0) !== 1 ? "s" : ""}`,
+      cell: ({ sched: s }) => `${s.usedByCount ?? 0} ref${byCount((s.usedByCount ?? 0), "", "s")}`,
     },
     {
       key: "tags",
@@ -562,7 +563,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
               {pendingForce ? (
                 <>
                   <Btn small danger disabled={deleting} onClick={() => del(true)}>
-                    Force delete ({usedBy.length} ref{usedBy.length !== 1 ? "s" : ""})
+                    Force delete ({usedBy.length} ref{byCount(usedBy.length, "", "s")})
                   </Btn>
                   <Btn small disabled={deleting} onClick={() => { setPendingForce(false); setDelErr(null); }}>
                     Cancel
@@ -593,7 +594,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         </Section>
       )}
 
-      <Section title={`Used by ${usedBy.length} definition${usedBy.length !== 1 ? "s" : ""}`} collapseId="schedules.usedBy">
+      <Section title={`Used by ${usedBy.length} definition${byCount(usedBy.length, "", "s")}`} collapseId="schedules.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job or workflow references this schedule yet — it is an orphan.

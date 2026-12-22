@@ -5,6 +5,7 @@ import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle } from "../../components/ui";
 import { GLOBAL_AGENCY } from "../../api/access";
+import { byCount } from "../../utils/words";
 
 // A runner's SSH certificate grants and source addresses (2.5.8 SC6c; SC-9,
 // SC-15, SC-25): which logins it may be certified for on which scopes of its
@@ -65,7 +66,7 @@ export function RunnerCertGrantsSection({
       title="SSH certificates"
       collapseId="runners.certificates"
       keepMounted
-      mark={gone > 0 ? `⚠ ${gone} grant${gone === 1 ? "" : "s"} for a scope that is gone` : undefined}
+      mark={gone > 0 ? `⚠ ${gone} grant${byCount(gone, "", "s")} for a scope that is gone` : undefined}
     >
       <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} onGone={setGone} />
     </Section>

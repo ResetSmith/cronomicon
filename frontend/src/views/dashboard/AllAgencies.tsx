@@ -17,6 +17,7 @@ import { c } from "../../theme";
 import { CreateFirstAgencyCard } from "./FirstAgency";
 import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
 import { GLOBAL_AGENCY } from "../../globalName";
+import { byCount } from "../../utils/words";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5, OP-21 to OP-26; the
 // Operations overview of 2.4.4 F3 until then). One page across every agency,
@@ -94,7 +95,7 @@ function AttentionAck({
   const notesLink =
     count > 0 ? (
       <Link to={attentionHref(item)} style={{ color: c.primary, textDecoration: "none", fontSize: c.fontXs }}>
-        {count} note{count === 1 ? "" : "s"}
+        {count} note{byCount(count, "", "s")}
       </Link>
     ) : null;
 
@@ -366,7 +367,7 @@ function AllAgenciesStrip({
         style={{ flex: 1, display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", background: "transparent", border: "none", padding: 0, textAlign: "left", font: "inherit", fontSize: c.fontBody, cursor: "pointer" }}
       >
         <span style={{ fontWeight: 600, color: c.danger }}>
-          {total} item{total === 1 ? "" : "s"} need{total === 1 ? "s" : ""} attention, {unacked} not yet acknowledged.
+          {total} item{byCount(total, "", "s")} need{byCount(total, "s", "")} attention, {unacked} not yet acknowledged.
         </span>
         {parts.length > 0 && <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>}
       </button>

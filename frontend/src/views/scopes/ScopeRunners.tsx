@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { isRunnerOnly } from "../../runtypes";
 import { AlertBanner, Btn, InlineLoading, Modal } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
+import { byCount } from "../../utils/words";
 
 // Scope↔runner bindings — the UI (SB band).
 //
@@ -270,9 +271,9 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "warning",
       node: (
         <>
-          <strong>{plural(preview.jobsNeedingAgent.length, "job")}</strong> {preview.jobsNeedingAgent.length === 1 ? "binds" : "bind"} an
+          <strong>{plural(preview.jobsNeedingAgent.length, "job")}</strong> {byCount(preview.jobsNeedingAgent.length, "binds", "bind")} an
           SSH key, and no agent will serve this scope. Only an agent can deliver a key file, so{" "}
-          {preview.jobsNeedingAgent.length === 1 ? "its" : "their"} runs will be refused: <JobNames jobs={preview.jobsNeedingAgent} />
+          {byCount(preview.jobsNeedingAgent.length, "its", "their")} runs will be refused: <JobNames jobs={preview.jobsNeedingAgent} />
         </>
       ),
     });
@@ -302,7 +303,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
         node: (
           <>
             <strong>{r.name}</strong> may not receive secrets, and {plural(preview.jobsNeedingInjection, "job")} on this
-            scope {preview.jobsNeedingInjection === 1 ? "binds" : "bind"} one — enable secret injection on the runner.
+            scope {byCount(preview.jobsNeedingInjection, "binds", "bind")} one — enable secret injection on the runner.
           </>
         ),
       });
@@ -315,7 +316,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
         node: (
           <>
             <strong>{r.name}</strong> does not yet trust {r.hostsWithoutKey} of this scope's {plural(preview.scopeHosts, "host")}. Its runs
-            on {r.hostsWithoutKey === 1 ? "that host" : "those hosts"} fail at the first connection until you scan the scope from
+            on {byCount(r.hostsWithoutKey, "that host", "those hosts")} fail at the first connection until you scan the scope from
             that runner and approve the keys.
           </>
         ),
@@ -618,14 +619,14 @@ export function BindingNotices({ dep }: { dep: number; onChanged?: () => void })
     <AlertBanner type="warning">
       <span>
         <strong>{plural(notices.length, "job")}</strong> used to be confined to particular runners by a runner tag and{" "}
-        {notices.length === 1 ? "is" : "are"} not any more
+        {byCount(notices.length, "is", "are")} not any more
         {scopes.length > 0 ? (
           <>
             {" "}
-            (scope{scopes.length === 1 ? "" : "s"} <span style={{ fontFamily: c.mono }}>{scopes.join(", ")}</span>)
+            (scope{byCount(scopes.length, "", "s")} <span style={{ fontFamily: c.mono }}>{scopes.join(", ")}</span>)
           </>
         ) : null}
-        . Bind the scope's runners below to confine {notices.length === 1 ? "it" : "them"} again.{" "}
+        . Bind the scope's runners below to confine {byCount(notices.length, "it", "them")} again.{" "}
         <Link to="/notices" style={{ color: c.primary, fontWeight: 600 }}>
           Review in Notices
         </Link>

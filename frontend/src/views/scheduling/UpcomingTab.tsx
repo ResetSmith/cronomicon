@@ -9,6 +9,7 @@ import { Btn, HoverTr, Pager, SkeletonRows, TableSurface } from "../../component
 import { OwnerBadge, th, td } from "./ui";
 import { useNameDisambiguator } from "../../utils/disambiguate";
 import { fmtStamp } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 // One projected fire from GET /schedules/upcoming.
 interface ScheduleUpcoming {
@@ -222,7 +223,7 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
           </button>
         ))}
         <span style={{ color: c.textSec, fontSize: c.fontXs, marginLeft: "auto" }}>
-          {items.length} projected {items.length === 1 ? "run" : "runs"}
+          {items.length} projected {byCount(items.length, "run", "runs")}
           {suppressedCount > 0 && ` · ${suppressedCount} suppressed`}
         </span>
         <ColumnsMenu cols={cols} cw={cw} />
@@ -298,7 +299,7 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
           </TableSurface>
           {missed.length > 0 && (
             <div style={{ marginTop: 12, padding: "10px 14px", border: `1px solid ${c.warning}40`, background: `${c.warning}10`, borderRadius: c.radiusSurface, fontSize: c.fontSm, color: c.textSec }}>
-              <strong style={{ color: c.warning }}>{missed.length} missed {missed.every((m) => m.adHoc) ? "ad-hoc " : ""}{missed.length === 1 ? "run" : "runs"}</strong> — scheduled instants that passed while the run could not fire (server downtime past the 24-hour catch-up, a gate that never cleared, or the target was removed). Each stays listed until dismissed:
+              <strong style={{ color: c.warning }}>{missed.length} missed {missed.every((m) => m.adHoc) ? "ad-hoc " : ""}{byCount(missed.length, "run", "runs")}</strong> — scheduled instants that passed while the run could not fire (server downtime past the 24-hour catch-up, a gate that never cleared, or the target was removed). Each stays listed until dismissed:
               <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
                 {missed.map((m) => (
                   <div key={m.pendingId} style={{ display: "flex", alignItems: "center", gap: 8 }}>

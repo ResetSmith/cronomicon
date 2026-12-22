@@ -4,6 +4,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { Names, Part, list } from "./RenameDialog";
 import { Btn, Input, Modal } from "./ui";
+import { byCount } from "../utils/words";
 
 // 2.7.1 SR — renaming a scope built in the app or an SSH key. As the job's
 // dialog, it asks the server what the rename would do (?dryRun=1, the rename
@@ -196,7 +197,7 @@ function Ack({
         {hidden > 0 && (
           <li style={{ color: c.textSec }}>
             {n(hidden, "file", "files")} in the repository of an agency you cannot see; ask its administrators to
-            change {hidden === 1 ? "it" : "them"}.
+            change {byCount(hidden, "it", "them")}.
           </li>
         )}
       </ul>
@@ -248,7 +249,7 @@ function ScopeView({ r, ack, onAck }: { r: ScopeReport; ack: boolean; onAck: (v:
             )}
             {r.alreadyRows.length > 0 && (
               <li>
-                {r.alreadyRows.map((x) => `${x.key} (${rowWord(x)})`).join(", ")} {r.alreadyRows.length === 1 ? "is" : "are"} set on
+                {r.alreadyRows.map((x) => `${x.key} (${rowWord(x)})`).join(", ")} {byCount(r.alreadyRows.length, "is", "are")} set on
                 it and will reach this scope&rsquo;s runs.
               </li>
             )}

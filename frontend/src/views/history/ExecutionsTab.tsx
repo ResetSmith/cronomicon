@@ -21,6 +21,7 @@ import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords"
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
 import { TRIGGER_WORDS, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
 import { shortId } from "../../utils/ids";
+import { byCount } from "../../utils/words";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -598,7 +599,7 @@ export function ExecutionsTab() {
           {unfilledInputs(r).length > 0 && (
             <RunChip
               tone="warning"
-              title={`Ran with ${unfilledInputs(r).length} required input${unfilledInputs(r).length === 1 ? "" : "s"} unfilled: ${unfilledInputs(r).join(", ")}`}
+              title={`Ran with ${unfilledInputs(r).length} required input${byCount(unfilledInputs(r).length, "", "s")} unfilled: ${unfilledInputs(r).join(", ")}`}
               label={`⚠ ${unfilledInputs(r).length} unfilled`}
             />
           )}
@@ -1092,14 +1093,14 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
         <Section
           title="What the script received"
           collapseId="history.received"
-          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${unfilled.length === 1 ? "" : "s"} unfilled` : undefined}
+          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${byCount(unfilled.length, "", "s")} unfilled` : undefined}
         >
           {/* T2.2 — the run-input audit leads: "this ran without a value someone
               said was required" is the first thing an auditor needs. */}
           {unfilled.length > 0 && (
             <div style={{ marginBottom: 8 }}>
               <div style={{ fontSize: c.fontSm, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}40`, borderRadius: c.radiusSurface, padding: "8px 10px" }}>
-                ⚠ Ran with {unfilled.length} required input{unfilled.length === 1 ? "" : "s"} unfilled: {mono(unfilled.join(", "))}
+                ⚠ Ran with {unfilled.length} required input{byCount(unfilled.length, "", "s")} unfilled: {mono(unfilled.join(", "))}
                 <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>
                   {o.promptAcknowledged
                     ? "The operator was shown this in the Run dialog and chose to run without it."

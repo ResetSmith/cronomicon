@@ -183,6 +183,7 @@ export { Notice, Modal, ConfirmDialog } from "../../components/ui";
 // reference chips so both surfaces say the same word.
 import { GLOBAL_SCOPE_LABEL } from "../../components/ReferenceBindings";
 import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 export { GLOBAL_SCOPE_LABEL };
 
 // scopeCell renders a row's scope for a table cell: the agency-wide word, or the name.
@@ -285,8 +286,8 @@ export function useReferenceUsage(dep: unknown) {
 export function UsageCell({ jobs, scripts }: { jobs: number; scripts: number }) {
   const total = jobs + scripts;
   const parts = [
-    jobs > 0 ? `${jobs} job${jobs === 1 ? "" : "s"}` : "",
-    scripts > 0 ? `${scripts} script${scripts === 1 ? "" : "s"}` : "",
+    jobs > 0 ? `${jobs} job${byCount(jobs, "", "s")}` : "",
+    scripts > 0 ? `${scripts} script${byCount(scripts, "", "s")}` : "",
   ].filter(Boolean);
   return (
     <span

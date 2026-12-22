@@ -7,6 +7,7 @@ import { AlertBanner, ConfirmDialog, InlineLoading, Modal } from "../../componen
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 type BackupSettings = components["schemas"]["BackupSettings"];
 
@@ -230,9 +231,9 @@ export function BackupsSection({ canWrite }: { canWrite: boolean }) {
       )}
       {pending?.kind === "remove" && (
         <ConfirmDialog
-          title={keys.length === 1 ? "Turn off encrypted backups" : "Remove a backup key"}
+          title={byCount(keys.length, "Turn off encrypted backups", "Remove a backup key")}
           busy={saving}
-          confirmLabel={keys.length === 1 ? "Remove the last key" : "Remove key"}
+          confirmLabel={byCount(keys.length, "Remove the last key", "Remove key")}
           message={
             <>
               {keys.length === 1 ? (

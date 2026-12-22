@@ -9,6 +9,7 @@ import { useTime } from "../timezone-context";
 import type { Clock } from "../utils/datetime";
 import { permissionLabel } from "../api/permissions";
 import { agencyLabelOr } from "../globalName";
+import { byCount } from "../utils/words";
 
 // The user menu (LR-86, LR-87; v2.3.0) — the sidebar footer's identity block,
 // made into a menu on the HelpMenu pattern.
@@ -335,7 +336,7 @@ export function MyAccessDialog({ onClose }: { onClose: () => void }) {
                           <div style={{ fontSize: c.fontXs, color: g.scopes.length === 0 ? c.warning : c.textSec, marginTop: 2 }}>
                             {g.scopes.length === 0
                               ? "This agency has no scopes yet, so the grant reaches nothing."
-                              : `${g.scopes.length} scope${g.scopes.length === 1 ? "" : "s"}: ${g.scopes.join(", ")}`}
+                              : `${g.scopes.length} scope${byCount(g.scopes.length, "", "s")}: ${g.scopes.join(", ")}`}
                           </div>
                         </>
                       )}
