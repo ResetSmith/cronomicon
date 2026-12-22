@@ -39,7 +39,8 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   before, never declared).
 - **A failed job says which workflow it is part of.** Its alert has a
   `Workflow:` line (the subject is unchanged); the Dashboard's Recent errors
-  and Needs attention say "load-customers · in nightly-load"; History's row
+  and, where the workflow itself is not listed as failed, Needs attention say
+  "load-customers · in nightly-load"; History's row
   has the same words on its chip and *Workflow step of nightly-load* under
   User, and the run's detail links to the workflow's run. On the API,
   `workflowName` on a run and on an attention item, absent for a job that ran
@@ -121,8 +122,8 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   did not start: a run for this job is already active", and likewise for a job
   that is disabled or in the recycle bin and for a sub-workflow that cannot
   run (`statusReason`, now on the run's detail too), for one that no runner took
-  before the workflow stopped waiting, and for one whose run could not be
-  recorded. Each step that did not run states its own reason (`detail`). A
+  before the workflow stopped waiting, for one still running then, and for one
+  whose run could not be recorded. Each step that did not run states its own reason (`detail`). A
   step in the arm a branch did not take no longer says that an earlier step
   failed.
 - **Two people running one Forbid or Queue job in the same moment**: the second
@@ -131,6 +132,14 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and the *skipped* run they were meant to be; under Queue they wait in line. A
   file arrival is answered the same way, and a run already waiting that lost
   the race when its turn came was deleted; it now goes on waiting.
+- **A workflow gave up on a step that a runner took late.** Where a job has a
+  timeout, the workflow waits that long and a minute more. The time was counted
+  from when the step was queued, so a step that waited for a busy runner could
+  be given up on while it ran: the workflow failed, and the job went on. It is
+  now for the wait, and again for the run.
+- **A step that no runner took in that time stayed queued** after its workflow
+  had failed, so a runner could still run it, and it blocked its own retry. It
+  is closed (*skipped*, with the reason).
 - **A workflow run ended by a restart says so** ("Why it failed"), where it
   read Failed with no reason; so does one ended at 24 hours.
 - **A workflow started in Cronomicon's first moments could be marked failed

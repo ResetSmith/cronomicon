@@ -2806,7 +2806,9 @@
                         own Forbid fires are skipped and its Queue fires wait. Since 2.7.2 the step's run is listed as
                         <em>skipped</em> with the reason, and the workflow's run says which step did not start and
                         why, where it used to read Failed with no run to open. That failure also sends an alert of
-                        its own to the rules for all jobs, since no job run failed to send one.
+                        its own to the rules for all jobs, since no job run failed to send one. A step whose job
+                        has a timeout waits for a runner that long and a minute more; if none takes it, it is
+                        <em>skipped</em> and the workflow fails.
                     </li>
                 </ul>
             </section>
@@ -7756,8 +7758,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     </p>
                     <p><strong>A job that ran as part of a workflow</strong> says which one (since 2.7.2): a chip beside
                         its name in the list (<em>in nightly-load</em>), and in its detail a link that opens the
-                        workflow's run on the Workflow Runs tab. The Dashboard's Recent errors and Needs attention use the
-                        same words, and so does the job's alert, on its <code>Workflow:</code> line.
+                        workflow's run on the Workflow Runs tab. The Dashboard's Recent errors use the same words, and so
+                        does Needs attention for a step whose workflow is not listed there itself. The job's alert names
+                        the workflow on its <code>Workflow:</code> line.
                     </p>
                     <p>A reaction-fired run's detail reads <strong>“Triggered by run:”</strong> and links to the run
                         that caused it — with an <em>(as workflow run)</em> alternative, since the stored link records
