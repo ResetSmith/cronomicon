@@ -5,7 +5,7 @@ import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import { c } from "../theme";
 import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, ToggleChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
-import { fmtInAppZone, appZoneName } from "../utils/datetime";
+import { fmtInAppZone, fmtStamp, appZoneName } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { readChoice, writeChoice } from "../utils/storage";
 
@@ -111,23 +111,17 @@ function instantSpan(members: Entry[]): { earliest?: string; latest?: string } {
 
 // Every absolute time in this view goes through the app-zone helpers, so a
 // collapsed range means the same wall clock as the single rows around it.
-// 2.7.2: the hours follow the person's clock (fmtInAppZone applies it).
-const AT_FMT: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-};
+// 2.7.2: a moment is fmtStamp's, as everywhere: the year only when it is not
+// this one, the hours by the person's clock.
 const DAY_FMT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
 const TIME_FMT: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
 
-/** "Jul 27, 2026, 14:02 – 14:37" within one app-zone day, both dates across a boundary. */
+/** "Jul 27, 14:02 – 14:37" within one app-zone day, both dates across a boundary. */
 export function fmtSpan(earliest?: string, latest?: string): string {
-  if (!earliest || !latest) return fmtInAppZone(latest ?? earliest, AT_FMT);
-  if (earliest === latest) return fmtInAppZone(latest, AT_FMT);
+  if (!earliest || !latest) return fmtStamp(latest ?? earliest);
+  if (earliest === latest) return fmtStamp(latest);
   const sameDay = fmtInAppZone(earliest, DAY_FMT) === fmtInAppZone(latest, DAY_FMT);
-  return `${fmtInAppZone(earliest, AT_FMT)} – ${fmtInAppZone(latest, sameDay ? TIME_FMT : AT_FMT)}`;
+  return `${fmtStamp(earliest)} – ${sameDay ? fmtInAppZone(latest, TIME_FMT) : fmtStamp(latest)}`;
 }
 
 // ── Retention windows (AS-1) ─────────────────────────────────────────────────
@@ -252,11 +246,11 @@ export function Activity() {
   const rangeLabel = !isCustom
     ? window_?.label ?? "selected range"
     : from && to
-      ? `range ${fmtInAppZone(from, AT_FMT)} – ${fmtInAppZone(to, AT_FMT)}`
+      ? `range ${fmtStamp(from)} – ${fmtStamp(to)}`
       : from
-        ? `range since ${fmtInAppZone(from, AT_FMT)}`
+        ? `range since ${fmtStamp(from)}`
         : to
-          ? `range before ${fmtInAppZone(to, AT_FMT)}`
+          ? `range before ${fmtStamp(to)}`
           : "full retained history";
 
   // AS-1 — every filter is a server param. The endpoint has carried q/kind/
@@ -534,7 +528,7 @@ export function Activity() {
                     </button>
                   )}
                   <span style={{ color: c.textMuted, fontSize: c.fontXs, fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
-                    {count > 1 ? fmtSpan(g.earliestAt, g.latestAt) : fmtInAppZone(e.at, AT_FMT)}
+                    {count > 1 ? fmtSpan(g.earliestAt, g.latestAt) : fmtStamp(e.at)}
                   </span>
                 </span>
               </div>
@@ -562,7 +556,7 @@ export function Activity() {
                 <div style={{ marginTop: 8, paddingTop: 6, borderTop: `1px solid ${c.borderLight}`, display: "flex", flexDirection: "column", gap: 2 }}>
                   {g.members.map((m, j) => (
                     <span key={m.id ?? j} style={{ color: c.textMuted, fontSize: c.fontXs, fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
-                      {fmtInAppZone(m.at, AT_FMT)}
+                      {fmtStamp(m.at)}
                     </span>
                   ))}
                 </div>

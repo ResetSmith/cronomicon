@@ -96,28 +96,34 @@ describe("groupConsecutive", () => {
 });
 
 describe("fmtSpan", () => {
-  it("drops the repeated date within one day: 'Jul 27, 2026, 14:02 – 14:37'", () => {
+  it("drops the repeated date within one day: 'Jul 27, 2024, 14:02 – 14:37'", () => {
     setAppZone("UTC");
-    expect(fmtSpan("2026-07-27T14:02:00Z", "2026-07-27T14:37:00Z")).toBe("Jul 27, 2026, 14:02 – 14:37");
+    expect(fmtSpan("2024-07-27T14:02:00Z", "2024-07-27T14:37:00Z")).toBe("Jul 27, 2024, 14:02 – 14:37");
+  });
+
+  it("leaves the year out when it is this one, as every other moment does", () => {
+    setAppZone("UTC");
+    const y = new Date().getUTCFullYear();
+    expect(fmtSpan(`${y}-07-27T14:02:00Z`, `${y}-07-27T14:37:00Z`)).toBe("Jul 27, 14:02 – 14:37");
   });
 
   it("keeps both dates across a day boundary", () => {
     setAppZone("UTC");
-    expect(fmtSpan("2026-07-27T23:50:00Z", "2026-07-28T00:10:00Z")).toBe("Jul 27, 2026, 23:50 – Jul 28, 2026, 00:10");
+    expect(fmtSpan("2024-07-27T23:50:00Z", "2024-07-28T00:10:00Z")).toBe("Jul 27, 2024, 23:50 – Jul 28, 2024, 00:10");
   });
 
   it("renders in the APP zone, not the browser zone — the same instants land on different days", () => {
     setAppZone("UTC");
-    const utc = fmtSpan("2026-07-27T23:50:00Z", "2026-07-28T00:10:00Z");
+    const utc = fmtSpan("2024-07-27T23:50:00Z", "2024-07-28T00:10:00Z");
     setAppZone("America/New_York");
-    const ny = fmtSpan("2026-07-27T23:50:00Z", "2026-07-28T00:10:00Z");
+    const ny = fmtSpan("2024-07-27T23:50:00Z", "2024-07-28T00:10:00Z");
     expect(ny).not.toBe(utc);
-    expect(ny).toBe("Jul 27, 2026, 19:50 – 20:10");
+    expect(ny).toBe("Jul 27, 2024, 19:50 – 20:10");
   });
 
   it("degrades to a single instant when the span has only one usable timestamp", () => {
     setAppZone("UTC");
-    expect(fmtSpan(undefined, "2026-07-27T14:02:00Z")).toBe("Jul 27, 2026, 14:02");
-    expect(fmtSpan("2026-07-27T14:02:00Z", "2026-07-27T14:02:00Z")).toBe("Jul 27, 2026, 14:02");
+    expect(fmtSpan(undefined, "2024-07-27T14:02:00Z")).toBe("Jul 27, 2024, 14:02");
+    expect(fmtSpan("2024-07-27T14:02:00Z", "2024-07-27T14:02:00Z")).toBe("Jul 27, 2024, 14:02");
   });
 });
