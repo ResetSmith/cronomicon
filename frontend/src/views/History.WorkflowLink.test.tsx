@@ -77,4 +77,11 @@ describe("History: a run that was a workflow's step", () => {
     await waitFor(() => expect(screen.queryByTestId("reacted-to-chip")).toBeNull());
     await waitFor(() => expect(last("/workflow-runs").trace).toBeUndefined());
   });
+
+  it("says that a run a link names is not there, not that no workflow ever ran", async () => {
+    GET.mockImplementation(async () => page([]));
+    show(`/runs?tab=workflow-runs&trace=${STEP.workflowTraceId}`);
+    expect(await screen.findByText(/The run this link names is not in this agency's history/)).toBeTruthy();
+    expect(screen.queryByText("No workflow runs yet")).toBeNull();
+  });
 });

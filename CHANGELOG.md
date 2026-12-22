@@ -132,6 +132,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and the *skipped* run they were meant to be; under Queue they wait in line. A
   file arrival is answered the same way, and a run already waiting that lost
   the race when its turn came was deleted; it now goes on waiting.
+- **The runs of a workflow deleted for good left its agency's Workflow Runs**,
+  since the list asked the workflow, which was gone, whose they were. It asks
+  the run, as History's other lists do.
 - **A workflow gave up on a step that a runner took late.** Where a job has a
   timeout, the workflow waits that long and a minute more. The time was counted
   from when the step was queued, so a step that waited for a busy runner could

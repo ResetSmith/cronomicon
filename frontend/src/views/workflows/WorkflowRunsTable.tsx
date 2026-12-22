@@ -230,7 +230,7 @@ export function WorkflowRunsTable({
   // its own clear control in the header (and belongs to the caller). In compact
   // the pinned workflow is the table's SCOPE, not a filter — an empty page there
   // means "this workflow has never run", and there is nothing to clear.
-  const filtersActive = !!search || status !== "All" || !!calendarFilter || (!compact && !!filterWorkflow);
+  const filtersActive = !!search || status !== "All" || !!calendarFilter || (!compact && !!filterWorkflow) || !!traceFocus || !!reactedTo;
   // CO-6: was `compact ? 5 : 9` — two hand-typed counts that had to track the
   // conditional header. Derived from the live visible set now.
   const clearFilters = () => {
@@ -412,8 +412,12 @@ export function WorkflowRunsTable({
                   <EmptyRow
                     colSpan={cols.visible.length}
                     title="No matching workflow runs"
-                    hint="No run on this page matches the current search or result."
-                    action={<Btn small onClick={clearFilters}>Clear filters</Btn>}
+                    hint={
+                      items.length === 0 && traceFocus
+                        ? "The run this link names is not in this agency's history. It may have been cleaned up."
+                        : "No run on this page matches the current search or result."
+                    }
+                    action={items.length === 0 && (traceFocus || reactedTo) ? undefined : <Btn small onClick={clearFilters}>Clear filters</Btn>}
                   />
                 ))}
               {rowsShown.map((w) => {

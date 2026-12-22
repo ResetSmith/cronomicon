@@ -3701,8 +3701,10 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		base += frag
 		args = append(args, fargs...)
 	}
-	// 2.4.4: the agency the request works in, on top of what may be read.
-	if frag, fargs := agencyctx.Narrow(r, agencyid.Owner(agencyid.WorkflowRunSQL("workflow_runs"))); frag != "" {
+	// 2.4.4: the agency the request works in, on top of what may be read. By the
+	// run's own agency, as the line above (2.7.2): read from the workflow, the
+	// runs of one deleted for good were listed in no agency but the built-in one.
+	if frag, fargs := agencyctx.Narrow(r, agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")); frag != "" {
 		base += frag
 		args = append(args, fargs...)
 	}

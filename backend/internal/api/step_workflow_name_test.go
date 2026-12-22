@@ -85,3 +85,36 @@ func TestRunsSortedByWhoStartedThemReadTheWorkflowsName(t *testing.T) {
 		t.Errorf("order = %+v", out.Items)
 	}
 }
+
+// The link from a step's run opens its workflow's run in the agency in use,
+// and does once the workflow is deleted for good: the list asked the workflow
+// whose the run was, and answered nothing.
+func TestADeletedWorkflowsRunsStayInItsAgency(t *testing.T) {
+	h, pool := gateServer(t)
+	seedSwitcher(t, pool)
+	exec := mustExec(t, pool)
+	var id, agency, other string
+	if err := pool.QueryRow(`SELECT r.id, r.agency_id FROM workflow_runs r WHERE r.workflow_name = 's0-fin-flow' LIMIT 1`).Scan(&id, &agency); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(`SELECT agency_id FROM workflow_runs WHERE workflow_name = 's0-tax-flow' LIMIT 1`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	listed := func(in string) bool {
+		t.Helper()
+		rec := gateReqWithHeader(t, h, http.MethodGet, "/api/v1/workflow-runs?trace="+id, gRoot, "", "X-Cronomicon-Agency", in)
+		var out struct {
+			TotalItems int `json:"totalItems"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return out.TotalItems == 1
+	}
+	for _, when := range []string{"with its workflow", "once the workflow is gone"} {
+		if !listed(agency) || listed(other) || listed("global") {
+			t.Errorf("%s: listed in its agency %v, in another %v, in the built-in one %v; want its own only", when, listed(agency), listed(other), listed("global"))
+		}
+		exec(`DELETE FROM workflows WHERE name = 's0-fin-flow'`)
+	}
+}
