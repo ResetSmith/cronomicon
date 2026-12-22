@@ -27,7 +27,6 @@ import (
 const (
 	sevInfo    = "info"
 	sevWarning = "warning"
-	sevDanger  = "danger"
 )
 
 // oversizedBytes is the advisory upper bound on a script body (1 MiB). It mirrors
