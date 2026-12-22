@@ -25,11 +25,29 @@ function section(anchor: string): string {
   const end = rest.search(/\n( {2}\/| {4}[A-Za-z]+:\n)/);
   return end < 0 ? rest : rest.slice(0, end);
 }
+// The field's OWN maxLength: on its line (flow style), or in the lines below it
+// that are indented deeper than it, stopping at the next key at its level. A
+// neighbouring field's limit is never read (the review of phase 7: equal
+// sibling limits could have passed a removed one silently).
 function maxLengthOf(anchor: string, field: string): number {
-  const s = section(anchor);
-  const m = new RegExp(`\\b${field}:\\s*(?:\\{[^}]*?maxLength:\\s*(\\d+)|\\n(?:\\s+[a-zA-Z]+:.*\\n)*?\\s+maxLength:\\s*(\\d+))`).exec(s);
-  if (!m) throw new Error(`no maxLength for ${field} under ${anchor}`);
-  return Number(m[1] ?? m[2]);
+  const lines = section(anchor).split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const m = new RegExp(`^(\\s*)${field}:(.*)$`).exec(lines[i]);
+    if (!m) continue;
+    const indent = m[1].length;
+    const inline = /maxLength:\s*(\d+)/.exec(m[2]);
+    if (inline) return Number(inline[1]);
+    if (m[2].trim().startsWith("{")) throw new Error(`${field} under ${anchor} states no maxLength`);
+    for (let j = i + 1; j < lines.length; j++) {
+      const own = /^(\s*)\S/.exec(lines[j]);
+      if (!own) continue;
+      if (own[1].length <= indent) break;
+      const ml = /^\s*maxLength:\s*(\d+)/.exec(lines[j]);
+      if (ml) return Number(ml[1]);
+    }
+    throw new Error(`${field} under ${anchor} states no maxLength`);
+  }
+  throw new Error(`no ${field} under ${anchor}`);
 }
 
 describe("the screens' limits are the server's (2.7.2)", () => {

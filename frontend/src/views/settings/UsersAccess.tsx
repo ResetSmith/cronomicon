@@ -366,7 +366,9 @@ function AccessGrantsCard() {
     [where],
   );
   const listed = !where || where === "*" || listQ.loading || listQ.error ? null : (listQ.data?.groups ?? []);
-  const whereName = agencyLabel(where, grantable.find((a) => a.id === where)?.name);
+  // The agency in use is named by the context, whatever the card's own
+  // /agencies read has done (the review of phase 7).
+  const whereName = fixedWhere && ag && where === ag.agency ? ag.agencyName : agencyLabel(where, grantable.find((a) => a.id === where)?.name);
 
   // RF-18 — find/filter/sort. Search matches the group AND the where, because
   // "who can touch Tax?" and "what does SG-Ops hold?" are the two questions this

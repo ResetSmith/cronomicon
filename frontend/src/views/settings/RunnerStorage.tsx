@@ -39,7 +39,7 @@ export function RunnerStorageSection({ isGlobal }: { isGlobal: boolean }) {
   const access = useMyAccess();
   const mine = agenciesFor(access ?? null, "configureApp");
   const agency = ag?.agency ?? (mine.length === 1 ? mine[0].id : "");
-  const agencyName = ag?.agencyName ?? agencyLabel(agency, mine.find((a) => a.id === agency)?.name);
+  const agencyName = ag?.agencyName ?? (agency ? agencyLabel(agency, mine.find((a) => a.id === agency)?.name) : "");
   const known = isGlobal || access != null;
   const why =
     !known || !agency || isGlobal || mine.some((a) => a.id === agency) ? "" : `Only ${agencyName}'s administrators can change its runner storage rule.`;

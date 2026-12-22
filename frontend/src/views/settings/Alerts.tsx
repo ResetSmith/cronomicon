@@ -42,7 +42,7 @@ export function AlertsSection({ isGlobal }: { isGlobal: boolean }) {
   // cannot be told, and then the server decides.
   const agency = ag?.agency ?? (isGlobal ? GLOBAL_AGENCY : mine.length === 1 ? mine[0].id : "");
   const agencyName =
-    ag?.agencyName ?? agencyLabel(agency, mine.find((a) => a.id === agency)?.name);
+    ag?.agencyName ?? (agency ? agencyLabel(agency, mine.find((a) => a.id === agency)?.name) : "");
   // While /me/access loads, or if it cannot be read, nothing here claims the
   // agency is somebody else's: the controls stay live and the server decides.
   const known = isGlobal || access != null;

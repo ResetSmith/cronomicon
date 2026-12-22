@@ -24,7 +24,7 @@ export function AgencyVaultSection({ isGlobal }: { isGlobal: boolean }) {
   const access = useMyAccess();
   const mine = agenciesFor(access ?? null, "configureApp");
   const agency = ag?.agency ?? (isGlobal ? GLOBAL_AGENCY : mine.length === 1 ? mine[0].id : "");
-  const agencyName = ag?.agencyName ?? agencyLabel(agency, mine.find((a) => a.id === agency)?.name);
+  const agencyName = ag?.agencyName ?? (agency ? agencyLabel(agency, mine.find((a) => a.id === agency)?.name) : "");
   const canWrite = isGlobal || access == null || mine.some((a) => a.id === agency);
 
   if (agency === GLOBAL_AGENCY) {
