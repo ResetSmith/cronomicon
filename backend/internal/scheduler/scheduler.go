@@ -838,73 +838,72 @@ func (s *Scheduler) fire(source, jobName, jobUID, runType, scope, policy, concKe
 			return
 		}
 		if conflict {
-			if policy == cronutil.PolicyQueue {
-				queued, qerr := TryQueue(ctx, s.db, params)
-				if qerr != nil {
-					s.log.Error("scheduler: queue fire", "job", jobName, "err", qerr)
-					return
-				}
-				if queued {
-					s.log.Info("scheduler: queued fire behind an active run",
-						"job", jobName, "concurrency_key", concKey, "depth", QueueDepth(ctx, s.db, concKey))
-					return
-				}
-				// Cap reached — fall back to Forbid's behaviour and SAY so. An
-				// unbounded queue behind a wedged job is the runaway this cap
-				// exists to prevent (the reaction-brake instinct), but a refusal
-				// that leaves no trace is the invisible failure this file keeps
-				// having to fix.
-				// dedupeEpisodeReason, not dedupeEpisode, and the key is dropped
-				// for the same reason the pause and cap paths drop it: keyed
-				// de-dupe cannot tell a queue-full refusal from a Forbid skip, so
-				// whichever landed first would swallow the other — and two jobs
-				// sharing a custom concurrency key would refuse in silence. The
-				// reason text is load-bearing here (see QueueFullReason).
-				capParams := params
-				capParams.ConcurrencyKey = ""
-				if err := s.recordSuppression(ctx, capParams, skipRecord{
-					Reason: QueueFullReason,
-					Mode:   dedupeEpisodeReason,
-				}); err != nil {
-					s.log.Error("scheduler: record queue-full skip", "job", jobName, "err", err)
-				}
-				s.log.Warn("scheduler: skip fire — concurrency queue is full",
-					"job", jobName, "concurrency_key", concKey, "cap", QueueCap)
-				return
-			}
-			// V1.1-12: surface the suppressed fire in History as a terminal
-			// 'skipped' run (best-effort; de-duped per blocking episode).
-			if err := s.recordSuppression(ctx, params, skipRecord{
-				Reason: "Skipped: a run for this job is already active (Forbid policy)",
-				Mode:   dedupeEpisode,
-			}); err != nil {
-				s.log.Error("scheduler: record skipped fire", "job", jobName, "err", err)
-			}
-			s.log.Info("scheduler: skip fire — Forbid concurrency conflict",
-				"job", jobName, "concurrency_key", concKey)
+			s.holdOrSkip(ctx, params, jobName, concKey, policy)
 			return
 		}
 	}
 
 	if err := EnqueueRun(ctx, s.db, params); err != nil {
 		// PP-L8: the partial unique index on runs.concurrency_key catches any
-		// check-then-insert race that slipped past the explicit Forbid check above
-		// (two concurrent fires both reading no active run, then racing to insert).
-		// Treat the constraint violation exactly like a Forbid conflict: record a
-		// skipped run and log, rather than surfacing it as an unexpected error.
+		// check-then-insert race that slipped past the explicit check above (two
+		// producers both reading no active run, then racing to insert). It is the
+		// same conflict and is answered the same way: parked under Queue, a
+		// skipped run under Forbid.
 		if IsForbidConflict(err) {
-			if rerr := s.recordSuppression(ctx, params, skipRecord{
-				Reason: "Skipped: concurrent fire race resolved by DB constraint (Forbid policy)",
-				Mode:   dedupeEpisode,
-			}); rerr != nil {
-				s.log.Error("scheduler: record race-resolved skip", "job", jobName, "err", rerr)
-			}
-			s.log.Info("scheduler: skip fire — Forbid race resolved by constraint",
-				"job", jobName, "concurrency_key", concKey)
+			s.holdOrSkip(ctx, params, jobName, concKey, policy)
 			return
 		}
 		s.log.Error("scheduler: enqueue run", "job", jobName, "err", err)
 	}
+}
+
+// holdOrSkip answers a fire whose job is already active: parked behind the
+// active run under Queue, else recorded as a skipped run.
+func (s *Scheduler) holdOrSkip(ctx context.Context, params EnqueueParams, jobName, concKey, policy string) {
+	if policy == cronutil.PolicyQueue {
+		queued, qerr := TryQueue(ctx, s.db, params)
+		if qerr != nil {
+			s.log.Error("scheduler: queue fire", "job", jobName, "err", qerr)
+			return
+		}
+		if queued {
+			s.log.Info("scheduler: queued fire behind an active run",
+				"job", jobName, "concurrency_key", concKey, "depth", QueueDepth(ctx, s.db, concKey))
+			return
+		}
+		// Cap reached — fall back to Forbid's behaviour and SAY so. An
+		// unbounded queue behind a wedged job is the runaway this cap
+		// exists to prevent (the reaction-brake instinct), but a refusal
+		// that leaves no trace is the invisible failure this file keeps
+		// having to fix.
+		// dedupeEpisodeReason, not dedupeEpisode, and the key is dropped
+		// for the same reason the pause and cap paths drop it: keyed
+		// de-dupe cannot tell a queue-full refusal from a Forbid skip, so
+		// whichever landed first would swallow the other — and two jobs
+		// sharing a custom concurrency key would refuse in silence. The
+		// reason text is load-bearing here (see QueueFullReason).
+		capParams := params
+		capParams.ConcurrencyKey = ""
+		if err := s.recordSuppression(ctx, capParams, skipRecord{
+			Reason: QueueFullReason,
+			Mode:   dedupeEpisodeReason,
+		}); err != nil {
+			s.log.Error("scheduler: record queue-full skip", "job", jobName, "err", err)
+		}
+		s.log.Warn("scheduler: skip fire — concurrency queue is full",
+			"job", jobName, "concurrency_key", concKey, "cap", QueueCap)
+		return
+	}
+	// V1.1-12: surface the suppressed fire in History as a terminal
+	// 'skipped' run (best-effort; de-duped per blocking episode).
+	if err := s.recordSuppression(ctx, params, skipRecord{
+		Reason: "Skipped: a run for this job is already active (Forbid policy)",
+		Mode:   dedupeEpisode,
+	}); err != nil {
+		s.log.Error("scheduler: record skipped fire", "job", jobName, "err", err)
+	}
+	s.log.Info("scheduler: skip fire — Forbid concurrency conflict",
+		"job", jobName, "concurrency_key", concKey)
 }
 
 // standingRefusal is the skip record for a fire refused because of how the JOB

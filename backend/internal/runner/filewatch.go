@@ -449,18 +449,15 @@ func (s *Service) recordAndFireSighting(ctx context.Context, runnerID string, sg
 		params.ConcurrencyKey = key
 		params.Policy = concPolicy.String
 		if conflict, cerr := scheduler.CheckForbid(ctx, s.db, key); cerr == nil && conflict {
-			if concPolicy.String == "Queue" {
-				if queued, qerr := scheduler.TryQueue(ctx, s.db, params); qerr == nil && queued {
-					s.markSightingRun(ctx, sightingID, "", "queued behind an active run")
-					return true, nil
-				}
-			}
-			s.refuseSighting(ctx, sightingID, "a run for this job is already active (concurrency policy)")
-			return false, nil
+			return s.sightingMeetsActiveRun(ctx, sightingID, params), nil
 		}
 	}
 
 	traceID, err := scheduler.EnqueueRunWithID(ctx, s.db, params)
+	if scheduler.IsForbidConflict(err) {
+		// A run that started between the check and here: the same conflict.
+		return s.sightingMeetsActiveRun(ctx, sightingID, params), nil
+	}
 	if err != nil {
 		s.refuseSighting(ctx, sightingID, "could not enqueue: "+err.Error())
 		return false, nil
@@ -469,6 +466,19 @@ func (s *Service) recordAndFireSighting(ctx context.Context, runnerID string, sg
 	s.log.Info("file watch: arrival started a run",
 		"job", spec.JobName, "path", sg.Path, "trace", traceID, "runner", runnerID)
 	return true, nil
+}
+
+// sightingMeetsActiveRun answers an arrival whose job is already active: parked
+// behind the active run under Queue (true), else refused with the reason.
+func (s *Service) sightingMeetsActiveRun(ctx context.Context, sightingID string, params scheduler.EnqueueParams) bool {
+	if params.Policy == cronutil.PolicyQueue {
+		if queued, err := scheduler.TryQueue(ctx, s.db, params); err == nil && queued {
+			s.markSightingRun(ctx, sightingID, "", "queued behind an active run")
+			return true
+		}
+	}
+	s.refuseSighting(ctx, sightingID, "a run for this job is already active (concurrency policy)")
+	return false
 }
 
 // refuseSighting records WHY an arrival produced no run.

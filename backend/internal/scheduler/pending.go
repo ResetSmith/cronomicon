@@ -466,10 +466,20 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 			parked.Freezes = g.Overrode
 			params.FreezeOverride = parked.JSON()
 		}
-		if !s.deletePending(ctx, p.id) {
+		putBack, ok := s.takePending(ctx, p.id)
+		if !ok {
 			return // raced with a cancel
 		}
 		traceID, err := EnqueueRunWithID(ctx, s.db, params)
+		if IsForbidConflict(err) {
+			// 2.7.2: another producer took the job between the check above and
+			// here. The row waits on, as it does when the check sees it; it used
+			// to be gone, with a line in the log.
+			putBack()
+			s.log.Info("pending: deferred by a run that started first; will retry",
+				"job", p.name, "key", params.ConcurrencyKey, "policy", params.Policy)
+			return
+		}
 		if err != nil {
 			s.log.Error("pending: enqueue failed", "job", p.name, "err", err)
 			return
@@ -608,6 +618,44 @@ func (s *Scheduler) deletePending(ctx context.Context, id string) bool {
 	}
 	n, _ := res.RowsAffected()
 	return n == 1
+}
+
+// takePending is deletePending for a caller that may have to give the row back:
+// putBack writes it again exactly as it was, whatever columns the table has.
+func (s *Scheduler) takePending(ctx context.Context, id string) (putBack func(), ok bool) {
+	rows, err := s.db.QueryContext(ctx, `DELETE FROM pending_runs WHERE id = ? AND status = 'pending' RETURNING *`, id)
+	if err != nil {
+		s.log.Error("pending: take row", "id", id, "err", err)
+		return nil, false
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		s.log.Error("pending: take row", "id", id, "err", err)
+		return nil, false
+	}
+	vals := make([]any, len(cols))
+	into := make([]any, len(cols))
+	for i := range vals {
+		into[i] = &vals[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(into...); err != nil {
+			s.log.Error("pending: take row", "id", id, "err", err)
+			return nil, false
+		}
+		ok = true
+	}
+	if err := rows.Err(); err != nil {
+		s.log.Error("pending: take row", "id", id, "err", err)
+		return nil, false
+	}
+	return func() {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO pending_runs (`+strings.Join(cols, ", ")+`) VALUES (?`+
+			strings.Repeat(", ?", len(cols)-1)+`)`, vals...); err != nil {
+			s.log.Error("pending: put a row back", "id", id, "err", err)
+		}
+	}, ok
 }
 
 func (s *Scheduler) markPendingMissed(ctx context.Context, p pendingRow, reason string) {
