@@ -836,6 +836,17 @@ func (e *Engine) runJob(
 		QueuedReason: stepQueuedReason,
 		NoDefinition: refusal != "",
 	}); err != nil {
+		if scheduler.IsForbidConflict(err) {
+			// 2.7.2: the job is active already (another workflow's step, a cron
+			// fire), so this step cannot start. It used to leave no child run at
+			// all, and the workflow read Failed with no jobs and no reason. The row
+			// is `skipped`, as a suppressed cron fire's is: the job did not fail.
+			// Not "refused": the next attempt may find the job free.
+			e.log.Info("workflow: step not started, its job is already active", "job", step.Name, "concurrency_key", concKey)
+			step.NodeID = traceID // each attempt's own
+			e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, reasonStepJobActive)
+			return "danger", false
+		}
 		e.log.Error("workflow: insert child run", "job", step.Name, "err", err)
 		return "danger", false
 	}
@@ -1090,6 +1101,25 @@ func (e *Engine) markSkipped(
 	actor string,
 	jobDefs map[string]jobDef,
 ) {
+	// FX-D1 — a reason, for the same argument as the cancel path: this row is
+	// surfaced as the job's most recent suppression, and one with no reason
+	// renders as a blank next to a timestamp.
+	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, "Skipped: an earlier step in the workflow failed")
+}
+
+// reasonStepJobActive is the reason of a step whose job was already queued or
+// running when the walk reached it.
+const reasonStepJobActive = "Skipped: a run for this job is already active"
+
+// recordSkippedStep writes the terminal row of a step that did not run.
+func (e *Engine) recordSkippedStep(
+	ctx context.Context,
+	wfTraceID string,
+	step Step,
+	actor string,
+	jobDefs map[string]jobDef,
+	reason string,
+) {
 	jobName := step.Name
 	traceID := step.NodeID
 	if traceID == "" {
@@ -1127,13 +1157,10 @@ func (e *Engine) markSkipped(
 			ConcurrencyKey: concKey,
 			WorkflowRunID:  wfTraceID,
 		},
-		TraceID:  traceID,
-		Status:   "skipped",
-		Terminal: true,
-		// FX-D1 — a reason, for the same argument as the cancel path: this row
-		// is surfaced as the job's most recent suppression, and one with no
-		// reason renders as a blank next to a timestamp.
-		QueuedReason: "Skipped: an earlier step in the workflow failed",
+		TraceID:      traceID,
+		Status:       "skipped",
+		Terminal:     true,
+		QueuedReason: reason,
 	}); err != nil {
 		e.log.Error("workflow: insert skipped run", "job", jobName, "err", err)
 	}

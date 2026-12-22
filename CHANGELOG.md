@@ -94,6 +94,14 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **A workflow started by a service account was recorded as a person's**
   (`triggerKind: manual`). It is `webhook`, as its job runs are, a deferred
   start included; migration 2030 relabels past ones.
+- **A workflow whose step met its job already running failed without a word**:
+  no run under it and no reason. The step still fails (and is still retried
+  where it has retries); its run is now listed as *skipped*, "a run for this
+  job is already active".
+- **Two people running one Forbid job in the same moment**: the second was
+  answered 500, and a scheduled fire that lost such a race left only an error
+  in the log. They are the 409 `concurrency_conflict` and the *skipped* run
+  they were meant to be.
 - **A certificate scope's links to its setup run opened a blank page** (since
   2.5.8). They open the run in History.
 - A scope's agency on Activity and on a script's panel could be another

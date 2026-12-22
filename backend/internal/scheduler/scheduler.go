@@ -1667,8 +1667,11 @@ const ReasonRunAgenciesUnwritten = "Refused: the agencies this run runs for coul
 // IsForbidConflict reports whether err is a UNIQUE constraint violation on the
 // runs.concurrency_key partial index (uq_runs_active_concurrency), indicating a
 // concurrent Forbid-policy race was caught at the DB level (PP-L8).
+//
+// SQLite names the COLUMN of such an index, not the index (2.7.2: this looked
+// for the index's name, so it was never true).
 func IsForbidConflict(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "uq_runs_active_concurrency")
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: runs.concurrency_key")
 }
 
 // CheckForbid returns true (conflict) if the job's Forbid policy would block

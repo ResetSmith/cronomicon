@@ -94,3 +94,25 @@ func TestScheduleJoinSurvivesNullOwnerUID(t *testing.T) {
 			"the join's name fallback arm is missing and this work silently stopped running")
 	}
 }
+
+// 2.7.2: IsForbidConflict is held to the error the database really gives. It
+// looked for the index's NAME, which SQLite does not say for an index on a
+// column ("UNIQUE constraint failed: runs.concurrency_key"), so the race it is
+// there for was never recognised: a cron fire was logged as an error and two
+// people pressing Run at once were answered 500.
+func TestIsForbidConflictKnowsTheDatabasesError(t *testing.T) {
+	pool := mustPool(t)
+	ctx := context.Background()
+	p := EnqueueParams{JobName: "importer", JobSource: "git", RunType: "bash", TriggerKind: "manual", TriggeredBy: "t@example.com", ConcurrencyKey: "k-1"}
+	first, err := EnqueueRunWithID(ctx, pool, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnqueueRunWithID(ctx, pool, p); !IsForbidConflict(err) {
+		t.Errorf("a second active run of one key: err = %v, not recognised as a Forbid conflict", err)
+	}
+	// Another unique failure on runs is not one.
+	if _, err := InsertRun(ctx, pool, RunRow{EnqueueParams: EnqueueParams{JobName: "other", JobSource: "git", RunType: "bash", TriggerKind: "manual"}, TraceID: first}); err == nil || IsForbidConflict(err) {
+		t.Errorf("a repeated run id: err = %v, want an error that is not a Forbid conflict", err)
+	}
+}

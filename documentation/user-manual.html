@@ -2798,6 +2798,10 @@
                         <strong>Forbid</strong>, or <strong>Skip</strong>. A Forbid-suppressed fire is recorded once per
                         blocking episode as a terminal <span class="pill mut"><span class="dot"></span>skipped</span>
                         run, so it doesn't silently vanish.
+                        <strong>A workflow's step is stricter</strong>: whatever the policy, it does not start while
+                        another workflow's step, or a run under Forbid or Queue, is active for the same job. The step does not
+                        wait: it counts as failed (its retries still apply), and since 2.7.2 its run is listed as
+                        <em>skipped</em> with the reason, where the workflow used to read Failed with no run to open.
                     </li>
                 </ul>
             </section>
@@ -7740,8 +7744,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         <strong>By</strong>, <strong>User</strong> and <strong>Triggered By</strong> column (one set
                         since 2.7.2): a person's sign-in for a run someone started, <em>Schedule nightly</em>,
                         <em>Reaction</em>, <em>Workflow step</em>, <em>Token ci</em> for a service account,
-                        <em>File arrival</em>, or <em>Setup run by …</em>. A workflow a service account starts is
-                        counted under <em>Token or file</em> since 2.7.2; it used to read as a person's.
+                        <em>File arrival</em>, or <em>Setup run by …</em>. A workflow a service account starts
+                        reads <em>Token ci</em> too since 2.7.2; it used to be recorded as a person's start.
                     </p>
                     <p>A reaction-fired run's detail reads <strong>“Triggered by run:”</strong> and links to the run
                         that caused it — with an <em>(as workflow run)</em> alternative, since the stored link records
