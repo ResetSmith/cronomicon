@@ -114,6 +114,16 @@ func WorkflowRunSQL(alias string) string {
 		` (SELECT ` + WorkflowSQL + ` FROM workflows w WHERE w.source = COALESCE(` + alias + `.workflow_source, 'git') AND w.name = ` + alias + `.workflow_name ORDER BY w.rowid LIMIT 1))`
 }
 
+// StepWorkflowNameSQL is the name of the workflow whose step the row `alias` of
+// `runs` was (2.7.2), as the workflow was called when it ran; NULL for a run on
+// its own. A run from before 2.4.2 may be the step of ANOTHER agency's
+// workflow, and that one is not named: whoever reads the run reads its agency,
+// not the other.
+func StepWorkflowNameSQL(alias string) string {
+	return `(SELECT wr.workflow_name FROM workflow_runs wr WHERE wr.id = ` + alias + `.workflow_run_id` +
+		` AND ` + Owner("wr.agency_id") + ` = ` + Owner(alias+".owner_agency") + `)`
+}
+
 // ScriptOwnerSQL is the owner of the row `alias` of `scripts`: its
 // repository's agency, by the no-owner rule.
 func ScriptOwnerSQL(alias string) string {

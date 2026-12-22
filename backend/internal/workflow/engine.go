@@ -33,6 +33,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/envmerge"
 	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
@@ -154,11 +155,22 @@ type Engine struct {
 	mu         sync.Mutex
 	cancels    map[string]context.CancelFunc
 	shutdownWG *sync.WaitGroup
+
+	// notifier takes the one alert the engine raises: a workflow that failed
+	// because a step never started (alertNeverStarted). Nil raises none.
+	notifier notify.Notifier
 }
 
 // New creates an Engine.
 func New(database *sql.DB, log *slog.Logger) *Engine {
 	return &Engine{db: database, log: log, cancels: map[string]context.CancelFunc{}}
+}
+
+// WithNotifier gives the engine where to raise its alert. Every engine that
+// walks a run needs it: the API's, and the one each firer makes (firers.go).
+func (e *Engine) WithNotifier(n notify.Notifier) *Engine {
+	e.notifier = n
+	return e
 }
 
 // TriggerParams holds the inputs for starting a workflow run.
@@ -1128,38 +1140,85 @@ func StepReason(stored string) string {
 
 // noteHalt records on the workflow run why it stopped, when the step that
 // stopped it never ran (2.7.2): its job was already active, is disabled, binds
-// what nothing delivers. A step that ran and failed has its own log and exit
-// code to say it, and leaves the workflow's reason empty. The step's child is a
-// run, or a workflow run for a sub-workflow step. The first halt is kept.
+// what nothing delivers, or no runner took it in time. A step that ran and
+// failed has its own log and exit code to say it, and its own alert, and leaves
+// the workflow's reason empty. The step's child is a run, or a workflow run for
+// a sub-workflow step. The first halt is kept.
 func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID string) {
 	ctx = context.WithoutCancel(ctx)
-	var reason sql.NullString
-	var ran bool // a sub-workflow that ran, and itself stopped at such a step
-	err := e.db.QueryRowContext(ctx, `
-		SELECT queued_reason, 0 FROM runs
-		 WHERE id = ?1 AND status IN ('skipped', 'failure') AND runner_id IS NULL AND runner_name IS NULL
-		UNION ALL
-		SELECT queued_reason, status = 'failure' FROM workflow_runs
-		 WHERE id = ?1 AND status IN ('skipped', 'failure')`, childID).Scan(&reason, &ran)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && reason.String == "") {
+	why, err := e.haltReason(ctx, stepName, childID)
+	if err == nil && why == "" {
 		return
 	}
 	if err == nil {
-		why := strings.TrimPrefix(strings.TrimPrefix(reason.String, "Skipped: "), "Refused: ")
-		if !strings.Contains(why, " ") {
-			why = strings.ReplaceAll(why, "_", " ") // a bare code
-		}
-		if ran {
-			why = stepName + ": " + why
-		} else {
-			why = stepName + " did not start: " + why
-		}
 		_, err = e.db.ExecContext(ctx, `UPDATE workflow_runs SET queued_reason = ?
 			WHERE id = ? AND status = 'running' AND cancelled = 0 AND queued_reason IS NULL`, why, wfTraceID)
 	}
 	if err != nil {
 		e.log.Error("workflow: record why the run stopped", "trace", wfTraceID, "step", stepName, "err", err)
 	}
+}
+
+const (
+	haltNotRecorded = "its run could not be recorded (the server's log says why)"
+	haltNotTaken    = "no runner took it before the workflow stopped waiting"
+)
+
+// haltReason is noteHalt's sentence, "" for a step that ran.
+func (e *Engine) haltReason(ctx context.Context, stepName, childID string) (string, error) {
+	var status string
+	var reason sql.NullString
+	var taken, isWorkflow bool
+	err := e.db.QueryRowContext(ctx, `
+		SELECT status, queued_reason, runner_id IS NOT NULL OR runner_name IS NOT NULL, 0 FROM runs WHERE id = ?1
+		UNION ALL
+		SELECT status, queued_reason, 0, 1 FROM workflow_runs WHERE id = ?1`, childID).Scan(&status, &reason, &taken, &isWorkflow)
+	why := strings.TrimPrefix(strings.TrimPrefix(reason.String, "Skipped: "), "Refused: ")
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		why = haltNotRecorded
+	case err != nil:
+		return "", err
+	case taken:
+		return "", nil
+	case status == "queued" && !isWorkflow:
+		// The wait's bound passed (waitForRun): the run is still waiting.
+		why = haltNotTaken
+	case (status != "skipped" && status != "failure") || why == "":
+		return "", nil
+	}
+	if !strings.Contains(why, " ") {
+		why = strings.ReplaceAll(why, "_", " ") // a bare code
+	}
+	if isWorkflow && status == "failure" { // it ran, and itself stopped at such a step
+		return stepName + ": " + why, nil
+	}
+	return stepName + " did not start: " + why, nil
+}
+
+// alertNeverStarted raises the one alert a workflow has (2.7.2): it failed
+// because a step never started, so no job run failed and nothing else tells
+// anyone. A step that ran and failed has its job's own alert. A sub-workflow
+// raises none: the run that started it carries its reason up (noteHalt) and
+// raises it once, or went on past it. A cancelled run is a person's doing.
+func (e *Engine) alertNeverStarted(ctx context.Context, wfTraceID, wfName string) {
+	if e.notifier == nil {
+		return
+	}
+	var reason string
+	err := e.db.QueryRowContext(ctx, `SELECT queued_reason FROM workflow_runs
+		WHERE id = ? AND status = 'failure' AND cancelled = 0
+		  AND parent_workflow_run_id IS NULL AND COALESCE(queued_reason, '') <> ''`, wfTraceID).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		e.log.Error("workflow: read why the run stopped, for its alert", "trace", wfTraceID, "err", err)
+		return
+	}
+	e.notifier.RunEnded(notify.RunEvent{
+		TraceID: wfTraceID, JobName: wfName, OwnerKind: "workflow", Status: "failure", Reason: reason,
+	})
 }
 
 // reasonStepJobActive is the reason of a step whose job was already queued or
@@ -1283,6 +1342,9 @@ func (e *Engine) finishWorkflow(
 		DurationMs:   durationMs,
 	}); err != nil {
 		e.log.Error("workflow: emit workflow-end", "err", err)
+	}
+	if finalStatus == "danger" {
+		e.alertNeverStarted(ctx, wfTraceID, wfName)
 	}
 }
 

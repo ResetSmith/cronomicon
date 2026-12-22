@@ -14495,6 +14495,12 @@ components:
           format: uuid
           readOnly: true
           description: FK to the owning workflow run, if any (S3 — real FK, not string convention).
+        workflowName:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.2. The workflow whose step this run was, by the name the
+            workflow ran under. Absent on a run that is no workflow's step.
         scheduleName:
           type: [string, 'null']
           readOnly: true
@@ -18492,6 +18498,14 @@ components:
             v0.52.23 — nothing implemented the window.
 
 
+            v2.7.2: a WORKFLOW's failure is an outcome too when it failed
+            because a step never started (its job was already active, is
+            disabled, no runner took it in time): no job run failed then, so a
+            `failure` or `any` rule whose target is `all` hears of the workflow
+            once, with the reason. Where a step ran and failed, its job's own
+            alert is the only one.
+
+
             `sla-breach` and `missed-run` (SL) are NOT run outcomes: one fires
             mid-run when a job passes its `warnAfterSeconds` or `mustFinishBy`
             deadline, the other when a schedule expected a fire and none
@@ -19293,6 +19307,11 @@ components:
               name: { type: string }
               id: { type: string, description: The job's or workflow's uid, or the run's job's. }
               traceId: { type: string, description: The run (or workflow run) to open. }
+              workflowName:
+                type: string
+                description: >-
+                  2.7.2 — on a job's item, the workflow whose step the run was; absent when the
+                  job ran on its own.
               contact:
                 type: string
                 description: >-

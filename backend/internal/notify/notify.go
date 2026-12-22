@@ -228,10 +228,13 @@ func alertDispatchEvent(ev AlertEvent) dispatchEvent {
 
 // msgContext is what a message says that only the dispatcher can know (2.5.2
 // OP-5, OP-6): whose the event is, by the agency's current name, and the link
-// to its run. Empty fields add no line.
+// to its run; and the workflow a job's run was a step of (2.7.2), so that a
+// failed job's message says it belongs to something larger. Empty fields add no
+// line.
 type msgContext struct {
-	agencyName string
-	link       string
+	agencyName   string
+	link         string
+	workflowName string
 }
 
 // dispatchEvent is what the dispatcher actually works on: a subject, a body, and
@@ -346,7 +349,8 @@ func (d *Dispatcher) dispatch(ctx context.Context, ev dispatchEvent) error {
 	//
 	// Below the rules check on purpose: an event nobody subscribed to returns
 	// above, so an un-alerted job never pays for these lookups.
-	subject, body := ev.render(msgContext{agencyName: d.agencyName(ctx, ev.agency), link: d.runLink(ctx, ev)})
+	subject, body := ev.render(msgContext{agencyName: d.agencyName(ctx, ev.agency), link: d.runLink(ctx, ev),
+		workflowName: d.workflowOfRun(ctx, ev)})
 	body += d.annotationLines(ctx, ev)
 
 	if wantEmail {
@@ -778,6 +782,9 @@ func renderMessage(ev RunEvent, mc msgContext) (subject, body string) {
 	subject = fmt.Sprintf("[Cronomicon] %s %s", ev.JobName, verb)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: %s\n", label, ev.JobName)
+	if mc.workflowName != "" {
+		fmt.Fprintf(&b, "Workflow: %s\n", mc.workflowName)
+	}
 	if mc.agencyName != "" {
 		fmt.Fprintf(&b, "Agency: %s\n", mc.agencyName)
 	}
@@ -896,6 +903,9 @@ func renderAlert(ev AlertEvent, mc msgContext) (subject, body string) {
 	if ev.JobName != "" { // a secret's or a backup key's alert names no job
 		fmt.Fprintf(&b, "Job:    %s\n", ev.JobName)
 	}
+	if mc.workflowName != "" {
+		fmt.Fprintf(&b, "Workflow: %s\n", mc.workflowName)
+	}
 	if mc.agencyName != "" {
 		fmt.Fprintf(&b, "Agency: %s\n", mc.agencyName)
 	}
@@ -926,6 +936,21 @@ func (d *Dispatcher) agencyName(ctx context.Context, id string) string {
 		return ""
 	}
 	return name
+}
+
+// workflowOfRun is the workflow whose step the event's run was (2.7.2), by the
+// name it ran under; "" for a run on its own, for a workflow's own event, and
+// when it cannot be read.
+func (d *Dispatcher) workflowOfRun(ctx context.Context, ev dispatchEvent) string {
+	if ev.traceID == "" || strings.EqualFold(ev.ownerKind, "workflow") {
+		return ""
+	}
+	var name sql.NullString
+	err := d.db.QueryRowContext(ctx, `SELECT `+agencyid.StepWorkflowNameSQL("r")+` FROM runs r WHERE r.id = ?`, ev.traceID).Scan(&name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		d.log.Warn("workflow name lookup failed; sending without it", "trace_id", ev.traceID, "error", err)
+	}
+	return name.String
 }
 
 // runLink is where a person opens the event's run (2.5.2 OP-6): History in the
@@ -1034,14 +1059,21 @@ func (d *Dispatcher) resolveAnnotationOwner(ctx context.Context, ev dispatchEven
 	if !strings.EqualFold(ev.ownerKind, "workflow") {
 		return "job", ev.jobUID
 	}
-	// Workflow events carry no uid at all: resolveEventJobUID returns "" for
-	// them (correctly — a workflow must not borrow a same-named job's identity),
-	// and dispatchEvent has no workflow uid field. Without this arm an annotated
+	// Workflow events carry no JOB uid: resolveEventJobUID returns "" for them
+	// (correctly — a workflow must not borrow a same-named job's identity).
+	// Without this arm an annotated
 	// critical WORKFLOW would fail with a body byte-identical to an un-annotated
 	// one, while its row in the catalog wears a Critical chip — the twin
 	// asymmetry that keeps recurring in this area.
 	//
-	// Same uniqueness gate as the job arm, for the same reason.
+	// 2.7.2: a workflow that failed has a run, and the run its workflow's uid.
+	if ev.traceID != "" {
+		var uid sql.NullString
+		if err := d.db.QueryRowContext(ctx, `SELECT workflow_uid FROM workflow_runs WHERE id = ?`, ev.traceID).Scan(&uid); err == nil && uid.String != "" {
+			return "workflow", uid.String
+		}
+	}
+	// Otherwise by name, with the job arm's uniqueness gate, for its reason.
 	if ev.jobName == "" {
 		return "workflow", ""
 	}

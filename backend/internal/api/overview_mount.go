@@ -59,6 +59,8 @@ type attentionItem struct {
 	Name       string  `json:"name"`
 	ID         *string `json:"id,omitempty"`
 	TraceID    *string `json:"traceId,omitempty"`
+	// WorkflowName is the workflow whose step a job's run was (2.7.2).
+	WorkflowName string `json:"workflowName,omitempty"`
 	// Who to call (2.5.2 OP-1): the job's or workflow's annotation, read by
 	// annotateAttention. Absent on a sync item and on an unannotated one.
 	Contact  string `json:"contact,omitempty"`
@@ -453,7 +455,7 @@ func (s *Server) annotateFromDefinitions(ctx context.Context, items []attentionI
 // once, under the workflow (dropCoveredSteps).
 func (s *Server) overviewAttention(ctx context.Context, now time.Time, since string, names map[string]string) ([]attentionItem, error) {
 	var out []attentionItem
-	add := func(kind, owner, name string, idv, trace sql.NullString, at string) {
+	add := func(kind, owner, name string, idv, trace sql.NullString, at, workflow string) {
 		if owner == "" {
 			owner = agencyid.Global
 		}
@@ -461,7 +463,7 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 			return
 		}
 		out = append(out, attentionItem{Kind: kind, AgencyID: owner, AgencyName: names[owner], Name: name,
-			ID: nullStrPtr(idv), TraceID: nullStrPtr(trace), At: at})
+			ID: nullStrPtr(idv), TraceID: nullStrPtr(trace), WorkflowName: workflow, At: at})
 	}
 	scan := func(kind, q string, args ...any) error {
 		rows, err := s.db.QueryContext(ctx, q, args...)
@@ -471,11 +473,11 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 		defer rows.Close()
 		for rows.Next() {
 			var owner, name, at string
-			var idv, trace sql.NullString
-			if err := rows.Scan(&owner, &name, &idv, &trace, &at); err != nil {
+			var idv, trace, workflow sql.NullString
+			if err := rows.Scan(&owner, &name, &idv, &trace, &at, &workflow); err != nil {
 				return err
 			}
-			add(kind, owner, name, idv, trace, at)
+			add(kind, owner, name, idv, trace, at, workflow.String)
 		}
 		return rows.Err()
 	}
@@ -484,7 +486,7 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 	stepOf := map[string]string{} // job_failed run id → its workflow run
 	scanFailedJobs := func() error {
 		rows, err := s.db.QueryContext(ctx, `SELECT `+agencyid.JobOwnerSQL("j")+`, j.name, j.uid, r.id, r.created_at,
-		       COALESCE(r.workflow_run_id, '')
+		       COALESCE(r.workflow_run_id, ''), `+agencyid.StepWorkflowNameSQL("r")+`
 		  FROM jobs j
 		  JOIN runs r ON r.id = (SELECT r2.id FROM runs r2 WHERE r2.job_uid = j.uid AND r2.kind = 'job'
 		                           AND r2.status NOT IN ('queued', 'running', 'skipped')
@@ -496,11 +498,11 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 		defer rows.Close()
 		for rows.Next() {
 			var owner, name, at, workflowRun string
-			var idv, trace sql.NullString
-			if err := rows.Scan(&owner, &name, &idv, &trace, &at, &workflowRun); err != nil {
+			var idv, trace, workflow sql.NullString
+			if err := rows.Scan(&owner, &name, &idv, &trace, &at, &workflowRun, &workflow); err != nil {
 				return err
 			}
-			add("job_failed", owner, name, idv, trace, at)
+			add("job_failed", owner, name, idv, trace, at, workflow.String)
 			if workflowRun != "" && trace.Valid {
 				stepOf[trace.String] = workflowRun
 			}
@@ -510,7 +512,7 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 	if err := scanFailedJobs(); err != nil {
 		return nil, err
 	}
-	if err := scan("workflow_failed", `SELECT `+agencyid.WorkflowOwnerSQL+`, w.name, w.uid, wr.id, wr.created_at
+	if err := scan("workflow_failed", `SELECT `+agencyid.WorkflowOwnerSQL+`, w.name, w.uid, wr.id, wr.created_at, NULL
 		  FROM workflows w
 		  JOIN workflow_runs wr ON wr.id = (SELECT wr2.id FROM workflow_runs wr2 WHERE wr2.workflow_uid = w.uid
 		                                      AND wr2.status NOT IN ('queued', 'running', 'skipped')
@@ -518,13 +520,14 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 		 WHERE w.deleted_at IS NULL AND wr.status IN ('failure', 'killed')`); err != nil {
 		return nil, err
 	}
-	if err := scan("run_lost", `SELECT `+runOwnerSQL+`, job_name, job_uid, id, created_at
+	if err := scan("run_lost", `SELECT `+runOwnerSQL+`, job_name, job_uid, id, created_at, `+agencyid.StepWorkflowNameSQL("runs")+`
 		  FROM runs WHERE created_at >= ? AND kind = 'job' AND status = 'failure' AND queued_reason = 'runner_lost'`, since); err != nil {
 		return nil, err
 	}
 	// Running past the job's timeout: compared here, as the timestamps are RFC
 	// 3339 text and the timeout is the job's.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+agencyid.Owner("r.owner_agency")+`, r.job_name, r.job_uid, r.id, r.started_at, j.timeout_seconds
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agencyid.Owner("r.owner_agency")+`, r.job_name, r.job_uid, r.id, r.started_at, j.timeout_seconds,
+		       `+agencyid.StepWorkflowNameSQL("r")+`
 		  FROM runs r JOIN jobs j ON j.uid = r.job_uid
 		 WHERE r.status = 'running' AND r.started_at IS NOT NULL AND j.timeout_seconds > 0`)
 	if err != nil {
@@ -533,14 +536,14 @@ func (s *Server) overviewAttention(ctx context.Context, now time.Time, since str
 	defer rows.Close()
 	for rows.Next() {
 		var owner, name, started string
-		var idv, trace sql.NullString
+		var idv, trace, workflow sql.NullString
 		var timeout int
-		if err := rows.Scan(&owner, &name, &idv, &trace, &started, &timeout); err != nil {
+		if err := rows.Scan(&owner, &name, &idv, &trace, &started, &timeout, &workflow); err != nil {
 			return nil, err
 		}
 		t, perr := time.Parse(time.RFC3339, started)
 		if perr == nil && now.Sub(t) > time.Duration(timeout)*time.Second {
-			add("run_overdue", owner, name, idv, trace, started)
+			add("run_overdue", owner, name, idv, trace, started, workflow.String)
 		}
 	}
 	if err := rows.Err(); err != nil {

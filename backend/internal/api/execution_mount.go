@@ -71,6 +71,9 @@ import (
 // trigger runs it cannot then soft-cancel.
 func (s *Server) mountExecution(mux *http.ServeMux) *workflow.Engine {
 	eng := workflow.New(s.db, s.log).WithShutdownWG(s.shutdownWG)
+	if s.cfg != nil { // notify.New reads it
+		eng.WithNotifier(notify.New(s.db, s.cfg, s.log))
+	}
 	eng.Start(s.runCtx)
 
 	requireSession := s.auth.RequireSession
@@ -4684,8 +4687,8 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups ` +
-		base + orderBy + " LIMIT ? OFFSET ?"
+		runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups, ` +
+		agencyid.StepWorkflowNameSQL("runs") + " " + base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
 	rows, err := s.db.QueryContext(r.Context(), query, args...)
@@ -4862,7 +4865,8 @@ func (s *Server) fetchRunRaw(r *http.Request, traceID string) (runRaw, bool) {
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups
+		       runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups,
+		       `+agencyid.StepWorkflowNameSQL("runs")+`
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
@@ -4928,6 +4932,8 @@ type runRaw struct {
 	setupAction sql.NullString
 	// freezeOverride is the record of a start through a freeze (2.5.9 FO-6).
 	freezeOverride sql.NullString
+	// workflowName is the workflow whose step the run was (2.7.2).
+	workflowName sql.NullString
 }
 
 // runOwnerOf is whose a run is, by the no-owner rule: Global's for a row
@@ -4948,7 +4954,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride, &rr.targetGroups); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride, &rr.targetGroups, &rr.workflowName); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -5255,6 +5261,11 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 		if now := caches.jobNamesByUID[rr.jobUID.String]; now != "" && now != rr.jobName {
 			out["jobNameNow"] = now
 		}
+	}
+	// 2.7.2: a step says which workflow it belongs to, by the name the
+	// workflow ran under. Absent on a run on its own (the goldens again).
+	if rr.workflowName.String != "" {
+		out["workflowName"] = rr.workflowName.String
 	}
 	return out
 }
@@ -6112,17 +6123,19 @@ func workflowStatusFilter(display string) (string, []any) {
 // 6): the words the column SHOWS (frontend runVocabulary.runTrigger), so a
 // sort by By orders what a person reads. Sorting on triggered_by scattered
 // "Workflow step" rows among people by a hidden actor and ordered "Schedule
-// …" rows by "scheduler". withSetup is for runs, which carry setup_action.
-func runTriggerWordsSQL(withSetup bool) string {
-	setup := ""
-	if withSetup {
+// …" rows by "scheduler". ofRuns is for runs, which carry setup_action and
+// name the workflow of a step.
+func runTriggerWordsSQL(ofRuns bool) string {
+	setup, step := "", "'Workflow step'"
+	if ofRuns {
+		step = "'Workflow step' || COALESCE(' of ' || " + agencyid.StepWorkflowNameSQL("runs") + ", '')"
 		setup = "WHEN setup_action IS NOT NULL THEN 'Setup run by ' || COALESCE(triggered_by, '') "
 	}
 	return `(CASE ` + setup + `
 		WHEN trigger_kind = 'manual' THEN COALESCE(triggered_by, 'Manual')
 		WHEN trigger_kind = 'scheduled' THEN 'Schedule ' || COALESCE(schedule_name, '')
 		WHEN trigger_kind = 'reaction' THEN 'Reaction'
-		WHEN trigger_kind = 'workflow' THEN 'Workflow step'
+		WHEN trigger_kind = 'workflow' THEN ` + step + `
 		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'svc:%' THEN 'Token ' || substr(triggered_by, 5)
 		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'watcher:%' THEN 'File arrival'
 		WHEN trigger_kind = 'webhook' THEN 'Token or file'

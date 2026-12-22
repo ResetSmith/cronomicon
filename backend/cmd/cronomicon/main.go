@@ -530,11 +530,14 @@ func run() error {
 	// breaches and missed fires reach the same transports, rules and
 	// per-transport delivery stamps as a terminal-run notification.
 	sched.SetNotifier(notifier)
-	sched.SetWorkflowFirer(workflow.ScheduledFirer(pool, logger))
+	// A walk outlives the call that starts it and is not in bg, so its alerts
+	// go through a notifier that is not either (an Add during bg's Wait).
+	walkNotifier := notify.New(pool, cfg, logger)
+	sched.SetWorkflowFirer(workflow.ScheduledFirer(pool, logger, walkNotifier))
 	// AR — deferred ad-hoc WORKFLOW runs promoted by the pending loop fire
 	// through the same engine seam as the cron firer, but keep the scheduling
 	// operator as triggered_by so the run's audit trail names a person.
-	sched.SetPendingWorkflowFirer(workflow.PendingFirer(pool, logger))
+	sched.SetPendingWorkflowFirer(workflow.PendingFirer(pool, logger, walkNotifier))
 	bg.Go(func() {
 		if err := sched.Start(ctx0); err != nil {
 			logger.Error("scheduler stopped with error", "error", err)
