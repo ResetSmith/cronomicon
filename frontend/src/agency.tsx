@@ -134,7 +134,7 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
   // the address is changed first, and the effect below takes the agency from
   // it, without the "Switched to" notice a link's switch gets.
   const quietSwitch = useRef<string | null>(null);
-  const { setClock } = useTime();
+  const { setClock, zoneReady } = useTime();
 
   const load = useCallback(async () => {
     const { data, error } = await api.GET("/me/context");
@@ -299,7 +299,10 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
   }
   // No list is rendered, so none is fetched, before the agency is known (F1):
   // a fetch without the header would show every agency's rows for a moment.
-  if (!value) {
+  // 2.7.2 (item 20): nor before the application timezone is known (or waited
+  // for), so no view is first drawn in the browser's zone. Its request runs
+  // beside /me/context (ZoneLoader), not before it.
+  if (!value || !zoneReady) {
     return <div style={{ height: "100vh", display: "grid", placeItems: "center", background: c.bg, color: c.textSec }}>Loading…</div>;
   }
   // Set during render, before any child's effect fetches, so a list never

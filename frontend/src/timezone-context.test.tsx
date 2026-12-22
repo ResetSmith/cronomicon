@@ -20,12 +20,13 @@ vi.mock("./api/client", async (importOriginal) => {
   };
 });
 
-import { TimeProvider, ZoneLoader, useTime } from "./timezone-context";
+import { TimeProvider, ZONE_WAIT_MS, ZoneGate, ZoneLoader, useTime } from "./timezone-context";
 import { fmtClock, resetTimeForTests } from "./utils/datetime";
 
 afterEach(() => {
   cleanup();
   resetTimeForTests();
+  vi.useRealTimers();
 });
 
 const iso = "2026-12-21T14:22:00Z";
@@ -40,16 +41,28 @@ function Top({ children }: { children: React.ReactNode }) {
 }
 
 describe("the zone and the clock (2.7.2)", () => {
-  it("draws nothing until the zone is known, then draws in it", async () => {
+  it("asks for the zone beside what is below it, and draws nothing until it is known", async () => {
+    // The agency's own request starts as the zone's does: ZoneLoader renders
+    // its children at once (the gate is below it, as the agency gate is).
+    let sibling = false;
+    function AgencyLike() {
+      sibling = true;
+      return (
+        <ZoneGate>
+          <Plain />
+        </ZoneGate>
+      );
+    }
     render(
       <TimeProvider>
         <Top>
           <ZoneLoader>
-            <Plain />
+            <AgencyLike />
           </ZoneLoader>
         </Top>
       </TimeProvider>,
     );
+    expect(sibling).toBe(true);
     // The tests run in UTC; nothing may show 14:22 (the browser's zone) first.
     expect(screen.queryByTestId("t")).toBeNull();
     await act(async () => resolveGeneral({ data: { appTimezone: "Asia/Tokyo" } }));
@@ -60,12 +73,40 @@ describe("the zone and the clock (2.7.2)", () => {
     render(
       <TimeProvider>
         <ZoneLoader>
-          <Plain />
+          <ZoneGate>
+            <Plain />
+          </ZoneGate>
         </ZoneLoader>
       </TimeProvider>,
     );
     await act(async () => resolveGeneral({ error: { message: "nope" } }));
     expect(screen.getByTestId("t").textContent).toBe("14:22");
+  });
+
+  it("opens in the browser's zone after the wait, and a late answer still redraws", async () => {
+    vi.useFakeTimers();
+    function AppLike() {
+      useTime();
+      return (
+        <ZoneLoader>
+          <ZoneGate>
+            <Plain />
+          </ZoneGate>
+        </ZoneLoader>
+      );
+    }
+    render(
+      <TimeProvider>
+        <AppLike />
+      </TimeProvider>,
+    );
+    expect(screen.queryByTestId("t")).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(ZONE_WAIT_MS);
+    });
+    expect(screen.getByTestId("t").textContent).toBe("14:22");
+    await act(async () => resolveGeneral({ data: { appTimezone: "Asia/Tokyo" } }));
+    expect(screen.getByTestId("t").textContent).toBe("23:22");
   });
 
   it("a change of the clock redraws a view that does not read the context", async () => {
