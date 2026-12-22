@@ -6,7 +6,7 @@ import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { Btn, Card, SettingRow, StatusBadge, errMsg, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
 import { fmtStamp } from "../../utils/datetime";
 import { ZoneDateTimeInput } from "../../components/ZoneDateTimeInput";
-import { agencyLabel } from "../../globalName";
+import { agencyLabelOr } from "../../globalName";
 
 // Service Accounts (ET-A/ET-C, the prod-features plan §1).
 //
@@ -294,7 +294,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
                       )}
                     </td>
                     <td style={tdStyle()}>{a.role}</td>
-                    <td style={tdStyle()}>{a.allScopes ? "All scopes (*)" : agencyLabel(a.agencyId, a.agencyName)}</td>
+                    <td style={tdStyle()}>{a.allScopes ? "All scopes (*)" : agencyLabelOr(a.agencyId, a.agencyName, "—")}</td>
                     <td style={tdStyle()}>
                       <StatusBadge status={a.status} />
                     </td>

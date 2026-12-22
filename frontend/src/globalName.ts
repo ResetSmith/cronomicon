@@ -51,3 +51,10 @@ export function agencyLabel(id: string | null | undefined, name?: string | null)
   return UNKNOWN_AGENCY;
 }
 
+/** agencyLabelOr is agencyLabel for a row that may name NO agency (a grant or
+ *  service account): no id is `none` ("—" or empty), as before 2.7.2, not the
+ *  built-in agency. */
+export function agencyLabelOr(id: string | null | undefined, name: string | null | undefined, none: string): string {
+  return id ? agencyLabel(id, name) : none;
+}
+

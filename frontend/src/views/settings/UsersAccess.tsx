@@ -12,7 +12,7 @@ import { AlertBanner, ConfirmDialog, SearchBar, SkeletonRows, SortableLabel, Doc
 import { Btn, Card, csrfHeader, errMsg, inputStyle, tdStyle, thStyle } from "./ui";
 import { fmtStamp } from "../../utils/datetime";
 import { PERMISSIONS, PERMISSION_ORDER } from "../../api/permissions";
-import { agencyLabel } from "../../globalName";
+import { agencyLabel, agencyLabelOr } from "../../globalName";
 
 type RecentLogin = components["schemas"]["RecentLogin"];
 type Role = components["schemas"]["Role"];
@@ -100,7 +100,7 @@ const LOGIN_SORT_COLS: SortColumn<RecentLogin>[] = [
 const GRANT_SORT_COLS: SortColumn<AccessGrant>[] = [
   { key: "adGroup", get: (g) => g.adGroup, type: "text" },
   { key: "role", get: (g) => g.role, type: "text" },
-  { key: "where", get: (g) => (g.allScopes ? "All scopes" : agencyLabel(g.agencyId, g.agencyName)), type: "text" },
+  { key: "where", get: (g) => (g.allScopes ? "All scopes" : agencyLabelOr(g.agencyId, g.agencyName, "")), type: "text" },
 ];
 
 // The Honest View (A3.2) — users appear only after their first successful OIDC
@@ -376,7 +376,7 @@ function AccessGrantsCard() {
   const [agencyFilter, setAgencyFilter] = useState("");
   const visible = grants.filter((g) => {
     const q = search.trim().toLowerCase();
-    const whereText = g.allScopes ? "all scopes" : agencyLabel(g.agencyId, g.agencyName).toLowerCase();
+    const whereText = g.allScopes ? "all scopes" : agencyLabelOr(g.agencyId, g.agencyName, "").toLowerCase();
     if (q && !(g.adGroup ?? "").toLowerCase().includes(q) && !whereText.includes(q)) return false;
     if (roleFilter && g.role !== roleFilter) return false;
     // "*" filters to the unrestricted grants — the ones worth auditing first,
@@ -567,7 +567,7 @@ function AccessGrantsCard() {
               <td style={tdStyle()}>{g.role}</td>
               <td style={tdStyle()}>
                 <span style={{ fontSize: c.fontXs, padding: "2px 8px", borderRadius: c.radiusChip, border: `1px solid ${c.border}`, color: g.allScopes ? c.warning : c.textSec }}>
-                  {g.allScopes ? "All scopes" : agencyLabel(g.agencyId, g.agencyName)}
+                  {g.allScopes ? "All scopes" : agencyLabelOr(g.agencyId, g.agencyName, "")}
                 </span>
               </td>
               <td style={{ ...tdStyle(), textAlign: "right" }}>
@@ -587,7 +587,7 @@ function AccessGrantsCard() {
             <>
               Members of <strong style={{ fontFamily: c.mono }}>{deleting.adGroup}</strong> lose{" "}
               <strong>{deleting.role}</strong> on{" "}
-              <strong>{deleting.allScopes ? "all scopes" : agencyLabel(deleting.agencyId, deleting.agencyName)}</strong>.
+              <strong>{deleting.allScopes ? "all scopes" : agencyLabelOr(deleting.agencyId, deleting.agencyName, "")}</strong>.
               Anyone whose access came only from this grant keeps none at all.
               <div style={{ marginTop: 10 }}>
                 This also <strong>signs out every other operator</strong>.

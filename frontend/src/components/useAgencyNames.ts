@@ -17,5 +17,11 @@ export function useAgencyNames(): (id: string | null | undefined) => string {
   }, []);
   const q = useGet<unknown>(() => api.GET("/agencies"), [bump]);
   const list = rows<{ id: string; name?: string | null }>(q.data);
-  return (id) => agencyLabel(id, id ? list.find((a) => a.id === id)?.name : null);
+  // While the list is loading an agency is not yet known to be unseeable:
+  // "…", not "an agency you cannot see" (the advisor's note on phase 7).
+  return (id) => {
+    const name = id ? list.find((a) => a.id === id)?.name : null;
+    if (!name && id && id !== "global" && q.data == null) return "…";
+    return agencyLabel(id, name);
+  };
 }
