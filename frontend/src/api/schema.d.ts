@@ -8884,7 +8884,7 @@ export interface components {
             missing?: boolean;
         };
         ReactionInput: {
-            /** @description Slug form: lowercase letters, digits, hyphen or underscore. */
+            /** @description Slug form: lowercase letters, digits, hyphen or underscore, starting with a letter or digit, at most 64 (the pattern stated from v2.7.2, enforced before). */
             name: string;
             /** @enum {string} */
             onKind: "job" | "workflow";
@@ -21064,6 +21064,7 @@ export interface operations {
             content: {
                 "application/json": {
                     on: boolean;
+                    /** @description Required to turn it on. Counted in characters (v2.7.2; stated in the spec from v2.7.2, enforced before). */
                     reason?: string;
                     /** Format: date-time */
                     from?: string;

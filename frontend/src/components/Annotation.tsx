@@ -27,8 +27,8 @@ export type Annotation = {
 
 // AN-Q3 — mirrors of the server-side caps. The server is the enforcement (it
 // answers 400 `invalid_annotation`); these only stop the typing earlier.
-const MAX_NOTES = 4096;
-const MAX_CONTACT = 256;
+export const MAX_NOTES = 4096;
+export const MAX_CONTACT = 256;
 
 /** annotationOf extracts the annotation fields from a job or workflow row. */
 // NotesBody renders the note itself: five lines, scrolling past that.

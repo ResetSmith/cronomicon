@@ -28,6 +28,7 @@ import { Btn } from "../../components/ui";
 import type { components } from "../../api/schema";
 import { input, label } from "./ui";
 import { ManagedInGit } from "../../components/ManagedInGit";
+type ReactionOutcome = import("../../api/schema").components["schemas"]["ReactionOutcome"];
 
 export type ReactionDraft = components["schemas"]["ReactionInput"];
 type ServerReaction = components["schemas"]["Reaction"];
@@ -37,7 +38,7 @@ type ServerReaction = components["schemas"]["Reaction"];
 // accepted.
 export const REACTION_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-export const OUTCOMES = ["success", "failure", "stopped", "any"] as const;
+export const OUTCOMES = ["success", "failure", "stopped", "any"] as const satisfies readonly ReactionOutcome[];
 
 // A function, not a shared const: each row gets its own object, so editing one
 // can never mutate another through an accidentally shared reference.

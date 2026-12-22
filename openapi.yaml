@@ -7334,7 +7334,7 @@ paths:
               required: [on]
               properties:
                 on: { type: boolean }
-                reason: { type: string }
+                reason: { type: string, maxLength: 500, description: 'Required to turn it on. Counted in characters (v2.7.2; stated in the spec from v2.7.2, enforced before).' }
                 from: { type: string, format: date-time }
                 until: { type: string, format: date-time }
       responses:
@@ -13540,8 +13540,11 @@ components:
       properties:
         name:
           type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
           description: >-
-            Slug form: lowercase letters, digits, hyphen or underscore.
+            Slug form: lowercase letters, digits, hyphen or underscore, starting
+            with a letter or digit, at most 64 (the pattern stated from v2.7.2,
+            enforced before).
         onKind: { type: string, enum: [job, workflow] }
         onName: { type: string }
         onSource:

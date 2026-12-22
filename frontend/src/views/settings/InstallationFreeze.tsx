@@ -24,6 +24,8 @@ import { ZoneDateTimeInput } from "../../components/ZoneDateTimeInput";
 // labels say which (through ZoneDateTimeInput since 2.7.2, the one date-and-
 // time input). The confirmation names the window in words. Lifting ends a
 // running window early, or cancels one not begun.
+/** The reason's limit, in characters (the server's and the spec's, 2.7.2). */
+export const INSTALLATION_FREEZE_REASON_MAX = 500;
 /** Why the card is read-only (FX-7: a precondition disables with the reason). */
 const NEEDS_MANAGE_FREEZES = "Setting, scheduling and lifting the installation freeze takes Manage freezes on a grant that reaches every agency";
 
@@ -130,7 +132,7 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Year-end change freeze"
                 disabled={busy}
-                maxLength={500}
+                maxLength={INSTALLATION_FREEZE_REASON_MAX}
                 style={{ ...inputStyle(), flex: 1 }}
               />
               <Btn

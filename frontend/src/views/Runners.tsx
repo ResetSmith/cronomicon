@@ -170,6 +170,8 @@ type RunTypeName = (typeof RUN_TYPES)[number];
 // degraded. The floor is the server's own hold on a poll (below).
 export const POLL_INTERVAL_MIN_SECONDS = 30;
 export const POLL_INTERVAL_MAX_SECONDS = 90;
+/** A registration token's label limit, in characters (the server's and the spec's). */
+export const TOKEN_LABEL_MAX = 120;
 // How long the server holds a poll waiting for work (runner.pollTimeout). The
 // interval is how often a poll STARTS, so an idle agent with a free slot is
 // connected for this much of every interval: at this value, all the time. A
@@ -2233,7 +2235,7 @@ export function Runners() {
                 value={mintLabel}
                 onChange={(e) => setMintLabel(e.target.value)}
                 placeholder="Label (optional — e.g. the intended runner name)"
-                maxLength={120}
+                maxLength={TOKEN_LABEL_MAX}
                 style={{
                   flex: 1,
                   padding: "7px 10px",
@@ -2564,7 +2566,7 @@ export function Runners() {
                   value={mintLabel}
                   onChange={(e) => setMintLabel(e.target.value)}
                   placeholder="Label (optional — e.g. the intended runner name)"
-                  maxLength={120}
+                  maxLength={TOKEN_LABEL_MAX}
                   style={{ flex: 1, padding: "7px 10px", background: c.panel2, border: `1px solid ${c.borderStrong}`, borderRadius: c.radiusChip, fontSize: c.fontSm, color: c.text }}
                 />
                 {tokenOwnerSelect}

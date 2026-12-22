@@ -13,7 +13,8 @@ import { Card, SaveBtn, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
 // administrator).
 //
 // `why` is the reason the caller may not change it ("" when they may).
-const MAX = 256;
+export const AGENCY_CONTACT_MAX = 256;
+const MAX = AGENCY_CONTACT_MAX;
 
 export function AgencyContactCard({ agency, agencyName, why }: { agency: string; agencyName: string; why: string }) {
   const [bump, setBump] = useState(0);

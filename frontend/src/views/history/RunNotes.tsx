@@ -31,6 +31,8 @@ const PAGE_SIZE = 10;
 
 /** The thread's box: five one-line notes (about 53px each) and the top of a sixth, so it reads as scrollable. */
 const LIST_MAX_HEIGHT = 280;
+/** A note's limit, in characters (the server's and the spec's). */
+export const RUN_NOTE_MAX = 1000;
 
 /**
  * The author's label (OP-14), from how they stood to the run's agency when
@@ -227,7 +229,7 @@ export function RunNotesPanel({
         id={`run-note-${traceId}`}
         rows={2}
         value={draft}
-        maxLength={1000}
+        maxLength={RUN_NOTE_MAX}
         placeholder="What changed, who you spoke to, what the next shift should do"
         onChange={(e) => setDraft(e.target.value)}
         style={{

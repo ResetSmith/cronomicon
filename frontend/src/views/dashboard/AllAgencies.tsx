@@ -12,7 +12,7 @@ import { useAgency } from "../../agency";
 import { Btn, InlineLoading, StatTile } from "../../components/ui";
 import { CriticalChip } from "../../components/Annotation";
 import { RunContact } from "../history/shared";
-import { relationLabel } from "../history/RunNotes";
+import { RUN_NOTE_MAX, relationLabel } from "../history/RunNotes";
 import { c } from "../../theme";
 import { CreateFirstAgencyCard } from "./FirstAgency";
 import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
@@ -152,7 +152,7 @@ function AttentionAck({
         id={`ack-${traceId}`}
         rows={2}
         value={draft}
-        maxLength={1000}
+        maxLength={RUN_NOTE_MAX}
         onChange={(e) => setDraft(e.target.value)}
         style={{ resize: "vertical", background: c.panel, color: c.text, border: `1px solid ${c.borderStrong}`, borderRadius: c.radiusChip, padding: "6px 8px", fontFamily: c.sans, fontSize: c.fontSm }}
       />
