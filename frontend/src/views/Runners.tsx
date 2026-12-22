@@ -8,7 +8,7 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../compone
 import { RefreshScope } from "../components/RefreshScope";
 import { repoLabel, useRepoConnections } from "../components/RepoPicker";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, type RepairBody } from "../components/RepairDialog";
-import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
+import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager, When } from "../components/ui";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { useSectionOpen } from "../components/sectionChoices";
 import { TraceId } from "./history/shared";
@@ -21,7 +21,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
 import { type SortColumn } from "../utils/sort";
-import { fmtInAppZone, fmtDuration } from "../utils/datetime";
+import { fmtInAppZone, fmtDuration, fmtStampFull } from "../utils/datetime";
 import { scrollIntoViewRespectingMotion } from "../utils/motion";
 import {
   RUNNER_INSTALL_SCRIPT_PATH,
@@ -235,7 +235,7 @@ type Run = components["schemas"]["Run"];
 // Chip shape, not the round status pill (VU-17): three of its four uses carry a
 // measurement (heartbeat, load, sandbox mode), and the runner's actual status
 // pill is the one in the table row.
-function HealthPill({ label, value, tone }: { label: string; value: string; tone: string }) {
+function HealthPill({ label, value, tone }: { label: string; value: React.ReactNode; tone: string }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontWeight: 600, background: `${tone}1f`, color: tone }}>
       <span style={{ color: c.textMuted, fontFamily: c.sansCond, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.7, fontSize: c.fontXs }}>{label}</span>
@@ -989,7 +989,8 @@ function RunnerDetail({
           bar on the right — one consistent home for every action. */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <HealthPill label="Status" value={runner.status === "draining" ? `Draining (${load} active)` : (runner.status ?? "unknown")} tone={sc} />
-        <HealthPill label="Heartbeat" value={timeAgo(runner.lastHeartbeatAt)} tone={runner.status === "offline" ? c.danger : c.textSec} />
+        {/* Liveness stays relative and ticks (2.7.2 UN-Q12), the stamp in its title. */}
+        <HealthPill label="Heartbeat" value={<When iso={runner.lastHeartbeatAt} relative empty="never" />} tone={runner.status === "offline" ? c.danger : c.textSec} />
         <HealthPill label="Load" value={`${load}/${max}`} tone={max > 0 && load >= max ? c.danger : c.textSec} />
         <HealthPill
           label="Sandbox"
@@ -1031,7 +1032,7 @@ function RunnerDetail({
           {/* Registration provenance */}
           <Section title="Registration" collapseId="runners.registration">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              <Field label="Registered at" value={runner.registeredAt ? fmtDate(runner.registeredAt) : "—"} mono />
+              <Field label="Registered at" value={fmtStampFull(runner.registeredAt)} mono />
               <Field label="Protocol version" value={runner.protocolVersion != null ? `v${runner.protocolVersion}` : "—"} mono />
               <Field
                 label="Created by token"
@@ -1222,7 +1223,7 @@ function RunnerDetail({
                       <TraceId id={r.traceId} color={c.accent} />
                       {r.status && <Badge status={r.status} label={statusLabel(r.status)} />}
                       <span style={{ color: c.textSec }}>{r.jobName ?? "—"}</span>
-                      <span style={{ color: c.textMuted, marginLeft: "auto" }}>started {timeAgo(r.startedAt)}</span>
+                      <span style={{ color: c.textMuted, marginLeft: "auto" }}>started <When iso={r.startedAt} relative /></span>
                     </div>
                   </Fragment>
                 ))}
@@ -1417,26 +1418,6 @@ const statusColor = (status?: string): string => {
 // rather than merely unavailable — and irrelevance is the one case that hides.
 const isReachable = (status?: string): boolean => status === "online" || status === "degraded";
 
-function timeAgo(iso?: string | null): string {
-  if (!iso) return "never";
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms)) return iso;
-  const s = Math.floor(ms / 1000);
-  if (s < 10) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
-
-// Absolute app-zone datetime for registration-token expiry/issue stamps (§5.2).
-// Distinct from the relative timeAgo above, which stays zone-agnostic.
-function fmtDate(iso?: string): string {
-  return fmtInAppZone(iso);
-}
-
 // RU1 — the upgrade command targets THIS server (the host already trusts it for
 // registration and polling, and it is what publishes /agents/). A function, not a
 // module const, so it is not evaluated at import time in a non-browser context.
@@ -1621,12 +1602,7 @@ export function Runners() {
       fixed: true,
       tdStyle: { fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
       cell: (r) => (
-        <span
-          title={r.lastHeartbeatAt ? timeAgo(r.lastHeartbeatAt) : "never"}
-          style={{ color: r.status === "offline" ? c.danger : c.textSec }}
-        >
-          {r.lastHeartbeatAt ? fmtDate(r.lastHeartbeatAt) : "never"}
-        </span>
+        <When iso={r.lastHeartbeatAt} empty="never" style={{ color: r.status === "offline" ? c.danger : c.textSec }} />
       ),
     },
     {
@@ -2316,7 +2292,7 @@ export function Runners() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
                   <div style={fieldLabel()}>Expires</div>
-                  <span>{fmtDate(minted.expiresAt)}</span>
+                  <When iso={minted.expiresAt} />
                   {minted.label && (
                     <span style={{ fontSize: c.fontXs }}>
                       Label: <strong>{minted.label}</strong>
@@ -2495,8 +2471,8 @@ export function Runners() {
                               </span>
                             )}
                           </td>
-                          <td style={tdStyle}>{fmtDate(tk.createdAt)}</td>
-                          <td style={tdStyle}>{fmtDate(tk.expiresAt)}</td>
+                          <td style={tdStyle}><When iso={tk.createdAt} /></td>
+                          <td style={tdStyle}><When iso={tk.expiresAt} /></td>
                           <td style={{ ...tdStyle, textAlign: "right" }}>
                             {tk.status === "pending" && (
                               <Btn

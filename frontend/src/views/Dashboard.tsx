@@ -7,7 +7,7 @@ import { c } from "../theme";
 import { NameYourAgencyCard } from "./dashboard/FirstAgency";
 import { CentralHoldsBanner } from "../components/CentralRunsNothing";
 import { DOC_LINKS } from "../components/docLinks";
-import { SkeletonRows, StatTile, statusLabel, statusTone, DocLink } from "../components/ui";
+import { SkeletonRows, StatTile, statusLabel, statusTone, DocLink, When } from "../components/ui";
 import { Score } from "../components/Score";
 import { type Mark } from "../components/score-model";
 import { buildScoreMarks, scoreTruncatedAt } from "../components/score-feed";
@@ -91,18 +91,6 @@ const VERDICT_DISMISS_KEY = "dash:verdictDismissed";
 const isScheduled = (j: Job) => !!j.schedule && j.schedule.toLowerCase() !== "manual";
 
 
-function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const deltaMin = Math.round((Date.now() - t) / 60000);
-  const abs = Math.abs(deltaMin);
-  const suffix = deltaMin >= 0 ? "ago" : "from now";
-  if (abs < 1) return "just now";
-  if (abs < 60) return `${abs}m ${suffix}`;
-  if (abs < 48 * 60) return `${Math.round(abs / 60)}h ${suffix}`;
-  return `${Math.round(abs / 1440)}d ${suffix}`;
-}
 
 // ── View ──
 
@@ -550,7 +538,8 @@ function AgencyDashboard() {
                             reason: a workflow's projection is not a job's. */}
                         {u.ownerKind === "workflow" && <span style={{ fontSize: c.fontXs, color: c.info }}>workflow</span>}
                         <span style={{ fontFamily: c.mono, fontSize: c.fontSm, color: c.textSec }}>{stampInZone(Date.parse(u.at!))}</span>
-                        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{fmtWhen(u.at)}</span>
+                        {/* The Dashboard stays relative (2.7.2, the owner); the stamp is beside it. */}
+                        <When iso={u.at} relative style={{ fontSize: c.fontXs, color: c.textMuted }} />
                       </div>
                     ))}
                   </div>
@@ -594,7 +583,7 @@ function AgencyDashboard() {
                     name={attentionLabel(item)}
                     status={item.status}
                     count={item.count}
-                    when={item.latestAt != null ? fmtWhen(new Date(item.latestAt).toISOString()) : "—"}
+                    when={item.latestAt != null ? new Date(item.latestAt).toISOString() : null}
                     last={i === attention.length - 1 && !attentionTruncated}
                     // CS-3 — the job's OWN run record, not every run that shares
                     // its outcome. History filters `job` server-side, so the
@@ -646,7 +635,7 @@ function AttentionRow({
   name: string;
   status: string;
   count: number;
-  when: string;
+  when: string | null;
   /** Suppresses the divider so the panel's own border closes the list. */
   last: boolean;
   onClick: () => void;
@@ -679,7 +668,7 @@ function AttentionRow({
         {statusLabel(status)}
         {count > 1 ? ` ×${count}` : ""}
       </span>
-      <span style={{ marginLeft: "auto", color: c.textMuted, fontSize: c.fontXs }}>{when}</span>
+      <When iso={when} relative style={{ marginLeft: "auto", color: c.textMuted, fontSize: c.fontXs }} />
     </div>
   );
 }
