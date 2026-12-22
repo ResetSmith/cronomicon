@@ -3,6 +3,7 @@ import { api, csrfHeader, errMsg } from "../api/client";
 import type { components } from "../api/schema";
 import { c } from "../theme";
 import { Btn, Input, Modal } from "./ui";
+import { count } from "../utils/words";
 
 // 2.7.1 NM — renaming a job or a workflow built in the app.
 //
@@ -162,15 +163,14 @@ function ReportView({
   onAck: (v: boolean) => void;
 }) {
   const updated: string[] = [];
-  const n = (k: number, one: string, many: string) => (k === 1 ? `1 ${one}` : `${k} ${many}`);
   const wfCount = report.workflows.length + report.otherWorkflows;
-  if (wfCount > 0) updated.push(n(wfCount, "workflow that runs it", "workflows that run it"));
-  if (report.scheduleEntries > 0) updated.push(n(report.scheduleEntries, "schedule entry", "schedule entries"));
-  if (report.reactions > 0) updated.push(n(report.reactions, "reaction of its own", "reactions of its own"));
-  if (report.watching > 0) updated.push(n(report.watching, "reaction that watches it", "reactions that watch it"));
-  if (report.alertRules > 0) updated.push(n(report.alertRules, "alert rule", "alert rules"));
-  if (report.parkedRuns > 0) updated.push(n(report.parkedRuns, "waiting run", "waiting runs"));
-  if (report.bindings > 0) updated.push(n(report.bindings, "stored reference", "stored references"));
+  if (wfCount > 0) updated.push(count(wfCount, "workflow that runs it", "workflows that run it"));
+  if (report.scheduleEntries > 0) updated.push(count(report.scheduleEntries, "schedule entry", "schedule entries"));
+  if (report.reactions > 0) updated.push(count(report.reactions, "reaction of its own", "reactions of its own"));
+  if (report.watching > 0) updated.push(count(report.watching, "reaction that watches it", "reactions that watch it"));
+  if (report.alertRules > 0) updated.push(count(report.alertRules, "alert rule", "alert rules"));
+  if (report.parkedRuns > 0) updated.push(count(report.parkedRuns, "waiting run", "waiting runs"));
+  if (report.bindings > 0) updated.push(count(report.bindings, "stored reference", "stored references"));
   // A file that both runs it and watches it is listed once.
   const outside = [...report.gitSteps, ...report.gitReactions].filter(
     (f, i, all) => all.findIndex((g) => (g.path || g.name) === (f.path || f.name) && g.agencyId === f.agencyId) === i,
@@ -190,7 +190,7 @@ function ReportView({
         {report.workflows.length > 0 && <Names refs={report.workflows} />}
         {report.otherWorkflows > 0 && (
           <div style={{ color: c.textSec, marginTop: 4 }}>
-            {n(report.otherWorkflows, "workflow", "workflows")} of other agencies run it too; their steps are updated.
+            {count(report.otherWorkflows, "workflow", "workflows")} of other agencies run it too; their steps are updated.
           </div>
         )}
       </Part>
@@ -224,12 +224,12 @@ function ReportView({
           <ul style={list}>
             {report.nameOnlySteps.length > 0 && (
               <li>
-                {n(report.nameOnlySteps.length, "workflow has a step", "workflows have a step")} that names{" "}
+                {count(report.nameOnlySteps.length, "workflow has a step", "workflows have a step")} that names{" "}
                 {report.newName} and will run this {word}: <Names refs={report.nameOnlySteps} inline />
               </li>
             )}
             {report.unpinnedWatchers > 0 && (
-              <li>{n(report.unpinnedWatchers, "reaction watches", "reactions watch")} that name and will fire on this {word}.</li>
+              <li>{count(report.unpinnedWatchers, "reaction watches", "reactions watch")} that name and will fire on this {word}.</li>
             )}
             {report.takesFormerNameOf.length > 0 && (
               <li>

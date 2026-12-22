@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 import { isRunnerOnly } from "../../runtypes";
 import { AlertBanner, Btn, InlineLoading, Modal } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 // Scope↔runner bindings — the UI (SB band).
 //
@@ -224,7 +224,6 @@ export function ScopeRunnersField({
   );
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function JobNames({ jobs }: { jobs: { name: string }[] }) {
   const shown = jobs.slice(0, 6).map((j) => j.name);
@@ -249,7 +248,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "warning",
       node: (
         <>
-          <strong>{plural(preview.runnersLosing.length, "runner")}</strong> will stop taking this scope's runs:{" "}
+          <strong>{count(preview.runnersLosing.length, "runner")}</strong> will stop taking this scope's runs:{" "}
           {who(preview.runnersLosing)}. Runs they would have taken wait for the runners that remain.
         </>
       ),
@@ -260,7 +259,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "info",
       node: (
         <>
-          <strong>{plural(preview.runnersGaining.length, "runner")}</strong> will start taking this scope's runs:{" "}
+          <strong>{count(preview.runnersGaining.length, "runner")}</strong> will start taking this scope's runs:{" "}
           {who(preview.runnersGaining)} — each with its own keys and its own trusted host keys.
         </>
       ),
@@ -271,7 +270,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "warning",
       node: (
         <>
-          <strong>{plural(preview.jobsNeedingAgent.length, "job")}</strong> {byCount(preview.jobsNeedingAgent.length, "binds", "bind")} an
+          <strong>{count(preview.jobsNeedingAgent.length, "job")}</strong> {byCount(preview.jobsNeedingAgent.length, "binds", "bind")} an
           SSH key, and no agent will serve this scope. Only an agent can deliver a key file, so{" "}
           {byCount(preview.jobsNeedingAgent.length, "its", "their")} runs will be refused: <JobNames jobs={preview.jobsNeedingAgent} />
         </>
@@ -302,7 +301,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
         tone: "warning",
         node: (
           <>
-            <strong>{r.name}</strong> may not receive secrets, and {plural(preview.jobsNeedingInjection, "job")} on this
+            <strong>{r.name}</strong> may not receive secrets, and {count(preview.jobsNeedingInjection, "job")} on this
             scope {byCount(preview.jobsNeedingInjection, "binds", "bind")} one — enable secret injection on the runner.
           </>
         ),
@@ -315,7 +314,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
         tone: "warning",
         node: (
           <>
-            <strong>{r.name}</strong> does not yet trust {r.hostsWithoutKey} of this scope's {plural(preview.scopeHosts, "host")}. Its runs
+            <strong>{r.name}</strong> does not yet trust {r.hostsWithoutKey} of this scope's {count(preview.scopeHosts, "host")}. Its runs
             on {byCount(r.hostsWithoutKey, "that host", "those hosts")} fail at the first connection until you scan the scope from
             that runner and approve the keys.
           </>
@@ -464,7 +463,7 @@ export function ScopeRunnersDialog({
             disabled={busy || !dirty || !previewReady}
             title={!dirty ? "Nothing changed" : !previewReady ? "Waiting for the preview of this selection" : undefined}
           >
-            {busy ? "Saving…" : selected.length === 0 ? "Remove binding" : `Bind ${plural(selected.length, "runner")}`}
+            {busy ? "Saving…" : selected.length === 0 ? "Remove binding" : `Bind ${count(selected.length, "runner")}`}
           </Btn>
         </div>
       }
@@ -618,7 +617,7 @@ export function BindingNotices({ dep }: { dep: number; onChanged?: () => void })
   return (
     <AlertBanner type="warning">
       <span>
-        <strong>{plural(notices.length, "job")}</strong> used to be confined to particular runners by a runner tag and{" "}
+        <strong>{count(notices.length, "job")}</strong> used to be confined to particular runners by a runner tag and{" "}
         {byCount(notices.length, "is", "are")} not any more
         {scopes.length > 0 ? (
           <>

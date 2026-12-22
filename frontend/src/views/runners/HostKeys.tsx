@@ -21,7 +21,7 @@ import {
   thStyle,
 } from "../../components/ui";
 import { fmtStampFull } from "../../utils/datetime";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 // Runner host keys — the UI (SB band).
 //
@@ -507,12 +507,11 @@ export function HostKeysDialog({
   const chosenChanged = chosen.filter((r) => r.status === "changed").length;
   const lateUnticked = list.filter((r) => late.has(r.key) && !selected.has(r.key) && bulkSelectable(r)).length;
   const hasErrors = list.some((r) => r.error);
-  const plural = (n: number, word: string) => `${n} ${word}${byCount(n, "", "s")}`;
 
   const describe = (res: BatchResult): string => {
     const parts: string[] = [];
-    if (res.approved) parts.push(`${plural(res.approved, "key")} trusted`);
-    if (res.rejected) parts.push(`${plural(res.rejected, "key")} rejected`);
+    if (res.approved) parts.push(`${count(res.approved, "key")} trusted`);
+    if (res.rejected) parts.push(`${count(res.rejected, "key")} rejected`);
     if (res.unchanged) parts.push(`${res.unchanged} already trusted`);
     const tail = !res.approved
       ? ""
@@ -685,13 +684,13 @@ export function HostKeysDialog({
         )}
         {guest && !local && chosenChanged > 0 && (
           <div role="alert" style={{ color: c.danger, fontSize: c.fontSm }}>
-            {plural(chosenChanged, "selected key")} would replace a key {runner.name} already trusts. That is for the runner's owner
+            {count(chosenChanged, "selected key")} would replace a key {runner.name} already trusts. That is for the runner's owner
             to decide; untick {byCount(chosenChanged, "it", "them")} to trust the rest.
           </div>
         )}
         {!guest && chosenChanged > 0 && (
           <div style={{ color: c.danger, fontSize: c.fontSm }}>
-            {plural(chosenChanged, "selected key")} {byCount(chosenChanged, "differs", "differ")} from a key already trusted. Accepting{" "}
+            {count(chosenChanged, "selected key")} {byCount(chosenChanged, "differs", "differ")} from a key already trusted. Accepting{" "}
             {byCount(chosenChanged, "it", "them")} replaces the old key on {runner.name}. Only do this if you know why the host's key changed.
           </div>
         )}
@@ -702,7 +701,7 @@ export function HostKeysDialog({
         )}
         {lateUnticked > 0 && (
           <div style={{ color: c.textSec, fontSize: c.fontSm }}>
-            {plural(lateUnticked, "key")} arrived after this list opened and {byCount(lateUnticked, "is", "are")} not selected: nothing is
+            {count(lateUnticked, "key")} arrived after this list opened and {byCount(lateUnticked, "is", "are")} not selected: nothing is
             ticked for you once you may be reading. Read {byCount(lateUnticked, "it", "them")}, then tick{" "}
             {byCount(lateUnticked, "it", "them")} or use the box at the top of the list.
           </div>
@@ -720,7 +719,7 @@ export function HostKeysDialog({
             <Btn primary onClick={onClose}>Done</Btn>
           ) : (
             <Btn primary onClick={accept} disabled={busy || chosen.length === 0 || (reviewing === "paste" && hasErrors) || (guest && chosenChanged > 0) || (guest && local)}>
-              {busy ? "Working…" : `Trust ${plural(chosen.length, "key")} on ${runner.name}`}
+              {busy ? "Working…" : `Trust ${count(chosen.length, "key")} on ${runner.name}`}
             </Btn>
           )}
         </div>
@@ -847,7 +846,7 @@ export function HostKeysDialog({
             <div style={prose()}>
               {queued.hosts.length > 0 ? (
                 <>
-                  Asked {runner.name} to scan {plural(queued.hosts.length, "host")}. Keys appear here as it reports them, usually within a
+                  Asked {runner.name} to scan {count(queued.hosts.length, "host")}. Keys appear here as it reports them, usually within a
                   few seconds. A host it cannot reach never appears.
                 </>
               ) : (
@@ -858,7 +857,7 @@ export function HostKeysDialog({
           {reviewing === "scan" && queued && queued.skipped.length > 0 && (
             <AlertBanner type="warning">
               <div>
-                <strong>{plural(queued.skipped.length, "host")} not scanned.</strong> Provide {byCount(queued.skipped.length, "its key", "their keys")}{" "}
+                <strong>{count(queued.skipped.length, "host")} not scanned.</strong> Provide {byCount(queued.skipped.length, "its key", "their keys")}{" "}
                 with <em>Paste keys</em>.
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                   {queued.skipped.map((s) => (
@@ -877,7 +876,7 @@ export function HostKeysDialog({
               {candidates.unverifiable > 0 && (
                 <>
                   {" "}
-                  {plural(candidates.unverifiable, "key")} recorded before this version cannot be verified and{" "}
+                  {count(candidates.unverifiable, "key")} recorded before this version cannot be verified and{" "}
                   {byCount(candidates.unverifiable, "is", "are")} left out; scan {byCount(candidates.unverifiable, "that host", "those hosts")} from{" "}
                   {runner.name} instead.
                 </>

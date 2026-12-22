@@ -23,7 +23,7 @@ import { useAgencyOptional } from "../agency";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
 import { ComposeSection } from "../components/ComposeSection";
-import { byCount } from "../utils/words";
+import { byCount, count } from "../utils/words";
 
 type Job = components["schemas"]["Job"];
 type Schedule = components["schemas"]["Schedule"];
@@ -794,9 +794,8 @@ export function WorkflowEditor() {
   // What a folded part still says (2.7.0): the warnings it holds.
   const stepErrors = validateErrors.filter((e) => !!e.step).length;
   const otherErrors = validateErrors.length - stepErrors;
-  const plural = (n: number, one: string) => `${n} ${one}${byCount(n, "", "s")}`;
-  const whatMark = otherErrors ? [plural(otherErrors, "validation error")] : [];
-  const stepsMark = stepErrors ? [plural(stepErrors, "validation error")] : [];
+  const whatMark = otherErrors ? [count(otherErrors, "validation error")] : [];
+  const stepsMark = stepErrors ? [count(stepErrors, "validation error")] : [];
   const whenMark = [
     reactionsError({ kind: "workflow", name, source: "cronomicon" }, reactions.list) ? "a reaction to fix" : "",
     reactionErr ? "reactions not saved" : "",
@@ -804,12 +803,12 @@ export function WorkflowEditor() {
   const whatSummary = `${name.trim() || "No name yet"}${enabled ? "" : " · disabled"}`;
   const whenSummary =
     [
-      scheduleRefs.length ? plural(scheduleRefs.length, "schedule") : "",
+      scheduleRefs.length ? count(scheduleRefs.length, "schedule") : "",
       preservedInline.length ? `${preservedInline.length} inline` : "",
       wfCalendars.skipCalendars.length + wfCalendars.onlyCalendars.length
-        ? plural(wfCalendars.skipCalendars.length + wfCalendars.onlyCalendars.length, "calendar")
+        ? count(wfCalendars.skipCalendars.length + wfCalendars.onlyCalendars.length, "calendar")
         : "",
-      reactions.list.length ? plural(reactions.list.length, "reaction") : "",
+      reactions.list.length ? count(reactions.list.length, "reaction") : "",
     ]
       .filter(Boolean)
       .join(" · ") || "No schedules or reactions: it runs when someone runs it";
@@ -991,7 +990,7 @@ export function WorkflowEditor() {
         remembered={isEdit}
         openAll={openAll}
         mark={stepsMark}
-        summary={steps.length ? `${plural(steps.length, "step")}, run in order` : "No steps yet"}
+        summary={steps.length ? `${count(steps.length, "step")}, run in order` : "No steps yet"}
         purpose={"The steps it runs, in order: each a job, a parallel group of jobs, or a branch."}
       >
         {(open: boolean) => (

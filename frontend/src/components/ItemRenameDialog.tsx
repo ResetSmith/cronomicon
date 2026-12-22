@@ -4,7 +4,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { Names, Part, list } from "./RenameDialog";
 import { Btn, Input, Modal } from "./ui";
-import { byCount } from "../utils/words";
+import { byCount, count } from "../utils/words";
 
 // 2.7.1 SR — renaming a scope built in the app or an SSH key. As the job's
 // dialog, it asks the server what the rename would do (?dryRun=1, the rename
@@ -154,7 +154,6 @@ export function ItemRenameDialog({
   );
 }
 
-const n = (k: number, one: string, many: string) => (k === 1 ? `1 ${one}` : `${k} ${many}`);
 const rowWord = (r: Row) => (r.kind === "secret" ? "secret" : "variable");
 
 function Moved({ items }: { items: string[] }) {
@@ -196,7 +195,7 @@ function Ack({
         ))}
         {hidden > 0 && (
           <li style={{ color: c.textSec }}>
-            {n(hidden, "file", "files")} in the repository of an agency you cannot see; ask its administrators to
+            {count(hidden, "file", "files")} in the repository of an agency you cannot see; ask its administrators to
             change {byCount(hidden, "it", "them")}.
           </li>
         )}
@@ -210,14 +209,14 @@ function Ack({
 
 function ScopeView({ r, ack, onAck }: { r: ScopeReport; ack: boolean; onAck: (v: boolean) => void }) {
   const moved: string[] = [];
-  if (r.jobs.length > 0) moved.push(n(r.jobs.length, "job", "jobs"));
+  if (r.jobs.length > 0) moved.push(count(r.jobs.length, "job", "jobs"));
   const secrets = r.rows.filter((x) => x.kind === "secret").length;
   const vars = r.rows.length - secrets;
-  if (vars > 0) moved.push(n(vars, "variable", "variables"));
-  if (secrets > 0) moved.push(n(secrets, "secret", "secrets"));
-  if (r.waitingRuns > 0) moved.push(n(r.waitingRuns, "waiting run", "waiting runs"));
-  if (r.deferredRuns > 0) moved.push(n(r.deferredRuns, "deferred run", "deferred runs"));
-  if (r.revisions > 0) moved.push(n(r.revisions, "saved version of its jobs", "saved versions of its jobs"));
+  if (vars > 0) moved.push(count(vars, "variable", "variables"));
+  if (secrets > 0) moved.push(count(secrets, "secret", "secrets"));
+  if (r.waitingRuns > 0) moved.push(count(r.waitingRuns, "waiting run", "waiting runs"));
+  if (r.deferredRuns > 0) moved.push(count(r.deferredRuns, "deferred run", "deferred runs"));
+  if (r.revisions > 0) moved.push(count(r.revisions, "saved version of its jobs", "saved versions of its jobs"));
   const already = r.alreadyJobs.length + r.alreadyRows.length + r.alreadyRuns;
   return (
     <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 14, fontSize: c.fontSm }}>
@@ -244,7 +243,7 @@ function ScopeView({ r, ack, onAck }: { r: ScopeReport; ack: boolean; onAck: (v:
           <ul style={list}>
             {r.alreadyJobs.length > 0 && (
               <li>
-                {n(r.alreadyJobs.length, "job names", "jobs name")} it and will run on this scope: <Names refs={r.alreadyJobs} inline />
+                {count(r.alreadyJobs.length, "job names", "jobs name")} it and will run on this scope: <Names refs={r.alreadyJobs} inline />
               </li>
             )}
             {r.alreadyRows.length > 0 && (
@@ -253,7 +252,7 @@ function ScopeView({ r, ack, onAck }: { r: ScopeReport; ack: boolean; onAck: (v:
                 it and will reach this scope&rsquo;s runs.
               </li>
             )}
-            {r.alreadyRuns > 0 && <li>{n(r.alreadyRuns, "waiting run names", "waiting runs name")} it.</li>}
+            {r.alreadyRuns > 0 && <li>{count(r.alreadyRuns, "waiting run names", "waiting runs name")} it.</li>}
           </ul>
         </Part>
       )}
@@ -263,12 +262,12 @@ function ScopeView({ r, ack, onAck }: { r: ScopeReport; ack: boolean; onAck: (v:
 
 function KeyView({ r, ack, onAck }: { r: KeyReport; ack: boolean; onAck: (v: boolean) => void }) {
   const moved: string[] = [];
-  if (r.bindings.length > 0) moved.push(n(r.bindings.length, "key file of a job or script", "key files of jobs and scripts"));
-  if (r.loginJobs.length > 0) moved.push(n(r.loginJobs.length, "job that logs in with it", "jobs that log in with it"));
-  if (r.waitingRuns > 0) moved.push(n(r.waitingRuns, "waiting run", "waiting runs"));
-  if (r.deferredRuns > 0) moved.push(n(r.deferredRuns, "deferred run", "deferred runs"));
-  if (r.hostRecords.length > 0) moved.push(n(r.hostRecords.length, "host record", "host records"));
-  if (r.revisions > 0) moved.push(n(r.revisions, "saved version of a job", "saved versions of jobs"));
+  if (r.bindings.length > 0) moved.push(count(r.bindings.length, "key file of a job or script", "key files of jobs and scripts"));
+  if (r.loginJobs.length > 0) moved.push(count(r.loginJobs.length, "job that logs in with it", "jobs that log in with it"));
+  if (r.waitingRuns > 0) moved.push(count(r.waitingRuns, "waiting run", "waiting runs"));
+  if (r.deferredRuns > 0) moved.push(count(r.deferredRuns, "deferred run", "deferred runs"));
+  if (r.hostRecords.length > 0) moved.push(count(r.hostRecords.length, "host record", "host records"));
+  if (r.revisions > 0) moved.push(count(r.revisions, "saved version of a job", "saved versions of jobs"));
   const kept = r.bindings.filter((b: Binding) => b.as === r.oldName).length;
   const already = r.alreadyBindings.length + r.alreadyJobs.length + r.alreadyRuns;
   return (
@@ -277,13 +276,13 @@ function KeyView({ r, ack, onAck }: { r: KeyReport; ack: boolean; onAck: (v: boo
         <Moved items={moved} />
         {r.others > 0 && (
           <div style={{ color: c.textSec, marginTop: 4 }}>
-            And {n(r.others, "more", "more")} in agencies you cannot see, not shown.
+            And {count(r.others, "more", "more")} in agencies you cannot see, not shown.
           </div>
         )}
       </Part>
       {kept > 0 && (
         <Part title="Scripts keep reading the old name">
-          {n(kept, "key file is", "key files are")} given the variable name <code>CRONOMICON_KEY_{r.oldName}</code>, so
+          {count(kept, "key file is", "key files are")} given the variable name <code>CRONOMICON_KEY_{r.oldName}</code>, so
           the scripts that read it need no change. Rename the variable on the job when you change the script.
         </Part>
       )}
@@ -297,7 +296,7 @@ function KeyView({ r, ack, onAck }: { r: KeyReport; ack: boolean; onAck: (v: boo
       )}
       {r.othersUnchanged > 0 && (
         <div style={{ color: c.textSec }}>
-          {n(r.othersUnchanged, "inventory or reference", "inventories or references")} in agencies you cannot see name
+          {count(r.othersUnchanged, "inventory or reference", "inventories or references")} in agencies you cannot see name
           the old or the new label; they are not changed.
         </div>
       )}
@@ -306,16 +305,16 @@ function KeyView({ r, ack, onAck }: { r: KeyReport; ack: boolean; onAck: (v: boo
           <ul style={list}>
             {r.alreadyBindings.length > 0 && (
               <li>
-                {n(r.alreadyBindings.length, "key file names", "key files name")} it and will receive this key:{" "}
+                {count(r.alreadyBindings.length, "key file names", "key files name")} it and will receive this key:{" "}
                 {r.alreadyBindings.map((b) => b.ownerName).join(", ")}
               </li>
             )}
             {r.alreadyJobs.length > 0 && (
               <li>
-                {n(r.alreadyJobs.length, "job logs", "jobs log")} in with it and will use this key: <Names refs={r.alreadyJobs} inline />
+                {count(r.alreadyJobs.length, "job logs", "jobs log")} in with it and will use this key: <Names refs={r.alreadyJobs} inline />
               </li>
             )}
-            {r.alreadyRuns > 0 && <li>{n(r.alreadyRuns, "waiting run names", "waiting runs name")} it.</li>}
+            {r.alreadyRuns > 0 && <li>{count(r.alreadyRuns, "waiting run names", "waiting runs name")} it.</li>}
           </ul>
         </Part>
       )}

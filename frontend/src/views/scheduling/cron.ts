@@ -2,7 +2,7 @@
 // (no cron lib; the prototype's 5-field subset is all we need).
 
 import { appZoneParts, clock, fmtInAppZone } from "../../utils/datetime";
-import { byCount } from "../../utils/words";
+import { count as countWords } from "../../utils/words";
 
 export interface CronPreset {
   label: string;
@@ -354,7 +354,7 @@ export function validateInterval(raw?: string | null): string | null {
 export function intervalToHuman(raw?: string | null): string {
   const ms = parseIntervalMs(raw);
   if (ms === null) return "";
-  const plural = (n: number, word: string) => `every ${n} ${word}${byCount(n, "", "s")}`;
+  const plural = (n: number, word: string) => `every ${countWords(n, word)}`;
   if (ms % 86_400_000 === 0) return plural(ms / 86_400_000, "day");
   if (ms % 3_600_000 === 0) return plural(ms / 3_600_000, "hour");
   if (ms % 60_000 === 0) return plural(ms / 60_000, "minute");
