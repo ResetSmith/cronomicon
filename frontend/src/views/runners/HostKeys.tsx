@@ -4,7 +4,6 @@ import { agenciesFor, useMyAccess } from "../../api/access";
 import { useGet, rows } from "../../hooks";
 import type { components } from "../../api/schema";
 import { c } from "../../theme";
-import { fmtInAppZone } from "../../utils/datetime";
 import {
   AlertBanner,
   Btn,
@@ -21,6 +20,7 @@ import {
   tdStyle,
   thStyle,
 } from "../../components/ui";
+import { fmtStampFull } from "../../utils/datetime";
 
 // Runner host keys — the UI (SB band).
 //
@@ -1004,7 +1004,7 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
 
 // ── What one runner trusts ───────────────────────────────────────────────────
 
-const when = (iso?: string | null) => (iso ? fmtInAppZone(iso) : "");
+const when = (iso?: string | null) => (iso ? fmtStampFull(iso) : "");
 
 function FileState({ k, local }: { k: LedgerRow; local?: boolean }) {
   if (local) return <Chip tone="success" title="The local runner verifies against this record directly: an approved key is in force at once">In force</Chip>;

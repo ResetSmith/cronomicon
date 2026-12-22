@@ -5,7 +5,8 @@ import type { components } from "../../api/schema";
 import { useGet, rows } from "../../hooks";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
-import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, fmtDate, inputStyle, labelStyle } from "./ui";
+import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle } from "./ui";
+import { fmtStampFull } from "../../utils/datetime";
 
 // Keys by runner (2.5.7 RK6, the SSH Keys tab's half): which runners a key
 // reaches, assigning them, revoking the key, and testing a login with it.
@@ -113,7 +114,7 @@ export function pickerRunners(runners: Runner[]): PickerRunner[] {
       return {
         runner: r,
         label: shared ? `${name} (…${r.id!.slice(-6)})` : name,
-        state: r.status === "online" ? "online" : `${status} · last seen ${r.lastHeartbeatAt ? fmtDate(r.lastHeartbeatAt) : "never"}`,
+        state: r.status === "online" ? "online" : `${status} · last seen ${r.lastHeartbeatAt ? fmtStampFull(r.lastHeartbeatAt) : "never"}`,
       };
     });
 }
@@ -622,8 +623,8 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
                     {r.runnerName}
                     {r.gone && <span style={{ color: c.textSec }}> (gone)</span>}
                   </td>
-                  <td>{r.lastTraceId ? <Link to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}>{fmtDate(r.lastUsedAt)}</Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
-                  <td>{r.lastTestStatus ? `${testWords(r.lastTestStatus)} · ${fmtDate(r.lastTestAt)}` : <span style={{ color: c.textMuted }}>—</span>}</td>
+                  <td>{r.lastTraceId ? <Link to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}>{fmtStampFull(r.lastUsedAt)}</Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
+                  <td>{r.lastTestStatus ? `${testWords(r.lastTestStatus)} · ${fmtStampFull(r.lastTestAt)}` : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td style={{ textAlign: "right" }}>
                     {canAssign && !r.gone && !isLocal(r.runnerId) && (
                       <Btn small onClick={() => setTesting(r)} ariaLabel={`Test a connection from ${r.runnerName} with ${cred.label}`}>

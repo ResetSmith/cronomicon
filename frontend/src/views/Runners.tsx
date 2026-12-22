@@ -21,7 +21,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
 import { type SortColumn } from "../utils/sort";
-import { fmtInAppZone, fmtDuration, fmtStampFull } from "../utils/datetime";
+import { fmtDuration, fmtStampFull } from "../utils/datetime";
 import { scrollIntoViewRespectingMotion } from "../utils/motion";
 import {
   RUNNER_INSTALL_SCRIPT_PATH,
@@ -291,7 +291,7 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
     onSaved();
   };
 
-  const when = sugg.deregisteredAt ? fmtInAppZone(sugg.deregisteredAt) : "";
+  const when = sugg.deregisteredAt ? fmtStampFull(sugg.deregisteredAt) : "";
   return (
     <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: 12, marginBottom: 10 }}>
       <div style={{ fontFamily: c.sansCond, textTransform: "uppercase", fontSize: c.fontXs, letterSpacing: 0.5, color: c.textSec, marginBottom: 6 }}>
@@ -1602,7 +1602,8 @@ export function Runners() {
       fixed: true,
       tdStyle: { fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
       cell: (r) => (
-        <When iso={r.lastHeartbeatAt} empty="never" style={{ color: r.status === "offline" ? c.danger : c.textSec }} />
+        // Liveness: relative and ticking (UN-Q12), the full stamp in the title.
+        <When iso={r.lastHeartbeatAt} relative empty="never" style={{ color: r.status === "offline" ? c.danger : c.textSec }} />
       ),
     },
     {
@@ -2292,7 +2293,7 @@ export function Runners() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
                   <div style={fieldLabel()}>Expires</div>
-                  <When iso={minted.expiresAt} />
+                  <When iso={minted.expiresAt} full />
                   {minted.label && (
                     <span style={{ fontSize: c.fontXs }}>
                       Label: <strong>{minted.label}</strong>

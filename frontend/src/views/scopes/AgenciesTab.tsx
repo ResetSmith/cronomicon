@@ -11,21 +11,8 @@ import { DOC_LINKS } from "../../components/docLinks";
 import { DetailCell, DetailPanel, ExpandChevron, InlineLoading, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
 import { REPAIR_HINT, RepairDialog, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  Modal,
-  Notice,
-  SearchBar,
-  csrfHeader,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  tdStyle,
-  thStyle,
-} from "../envvars/ui";
+import { Btn, Chevron, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle, thStyle } from "../envvars/ui";
+import { fmtStampFull } from "../../utils/datetime";
 
 interface AgencyRow {
   id?: string;
@@ -268,7 +255,7 @@ export function AgenciesTab({
                           <span style={{ color: c.warning, fontSize: c.fontXs, marginLeft: 6 }}>runs will queue</span>
                         )}
                       </td>
-                      <td style={{ ...tdStyle(), borderBottom: "none", color: c.textSec, fontSize: c.fontSm }}>{fmtDate(a.lastModifiedAt)}</td>
+                      <td style={{ ...tdStyle(), borderBottom: "none", color: c.textSec, fontSize: c.fontSm }}>{fmtStampFull(a.lastModifiedAt)}</td>
                     </tr>
                     {isExp && a.id != null && (
                       <tr style={{ background: c.primaryBg, borderBottom: `1px solid ${c.border}` }}>
@@ -927,7 +914,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
             <code style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{repo.url}</code>
             {repo.branch && <span style={{ color: c.textSec }}> · {repo.branch}</span>}
             <span style={{ color: repo.lastStatus && repo.lastStatus !== "success" ? c.warning : c.textSec }}>
-              {" "}· {repo.lastSyncedAt ? `last sync ${repo.lastStatus ?? ""} ${fmtDate(repo.lastSyncedAt)}` : "not synced yet"}
+              {" "}· {repo.lastSyncedAt ? `last sync ${repo.lastStatus ?? ""} ${fmtStampFull(repo.lastSyncedAt)}` : "not synced yet"}
             </span>
           </>
         ) : (

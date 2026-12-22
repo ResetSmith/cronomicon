@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { c } from "../theme";
-import { appZoneName, fmtInAppZone } from "../utils/datetime";
+import { appZoneName, fmtInAppZone, fmtStampFull } from "../utils/datetime";
 
 // 2.5.0 C11, defect 84 (question 105): the freeze of the whole installation
 // (`freeze.installation`, §0a open point 2) stops every agency's scheduled
@@ -116,7 +116,7 @@ export function InstallationFreezeBanner() {
         <span style={{ color: c.textMuted }}>
           {" "}
           — set{freeze.setBy ? ` by ${freeze.setBy}` : ""}
-          {freeze.setAt ? ` at ${fmtInAppZone(freeze.setAt)}` : ""}
+          {freeze.setAt ? ` at ${fmtStampFull(freeze.setAt)}` : ""}
         </span>
       )}
       . Schedules, reactions and file arrivals are skipped; Run and tokens are refused; deferred runs wait for it to

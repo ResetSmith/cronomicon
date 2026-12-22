@@ -4,7 +4,7 @@ import type { components } from "../../api/schema";
 import { useGet, rows } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, Section } from "../../components/ui";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtStampFull } from "../../utils/datetime";
 
 // A runner's SSH keys (2.5.7 RK6, the Runners view's half; RK-19's runner
 // page): where it writes delivered keys and secret files, the keys assigned to
@@ -132,7 +132,7 @@ export function RunnerKeysSection({
             <dt style={rowLabel()}>Storage</dt>
             <dd style={{ margin: 0 }}>
               <span style={{ color: storage.warn ? c.warning : c.textSec }}>{storage.text}</span>
-              {runner.registeredAt && <div style={{ color: c.textMuted, fontSize: c.fontXs, marginTop: 2 }}>Last reported {fmtInAppZone(runner.registeredAt)}.</div>}
+              {runner.registeredAt && <div style={{ color: c.textMuted, fontSize: c.fontXs, marginTop: 2 }}>Last reported {fmtStampFull(runner.registeredAt)}.</div>}
             </dd>
           </>
         )}

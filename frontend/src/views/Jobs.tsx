@@ -1214,8 +1214,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       runFact: true,
     },
     { label: "Last changed", value: <When iso={j.lastChangedAt} />, present: j.lastChangedAt != null },
-    { label: "Created", value: <When iso={j.createdAt} />, mono: true, present: j.createdAt != null },
-    { label: "Last edited", value: <When iso={j.lastModifiedAt} />, mono: true, present: j.lastModifiedAt != null },
+    { label: "Created", value: <When iso={j.createdAt} full />, mono: true, present: j.createdAt != null },
+    { label: "Last edited", value: <When iso={j.lastModifiedAt} full />, mono: true, present: j.lastModifiedAt != null },
     // CAL-12 — "does this job run on holidays?" answered in one place. Computed
     // from the entries the detail already carries rather than fetching the whole
     // schedules inventory to look one definition up.

@@ -40,7 +40,7 @@ const SORT_COLS: SortColumn<SchedulePush>[] = [
 // CO-6 — introduced at adoption, like the Git Sync twin: this tab predates
 // useColumnWidths and rendered at intrinsic widths.
 const COL_W: Record<string, number> = {
-  timestamp: 150,
+  timestamp: 180,
   repo: 130,
   user: 170,
   file: 200,

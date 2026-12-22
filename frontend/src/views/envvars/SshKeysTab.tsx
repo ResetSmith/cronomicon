@@ -11,31 +11,11 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { pubKeyFilename, toOpenSSH, toRFC4716 } from "../../utils/sshpubkey";
 import { CopyButton, CopyText, DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  DetailGrid,
-  DetailLabel,
-  DetailRow,
-  Modal,
-  NamespaceHelp,
-  Notice,
-  ReferenceField,
-  SearchBar,
-  UsageCell,
-  csrfHeader,
-  detailBoxStyle,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  useReferenceUsage,
-  valueBoxStyle,
-} from "./ui";
+import { Btn, Chevron, ConfirmDialog, DetailGrid, DetailLabel, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueBoxStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
+import { fmtStampFull } from "../../utils/datetime";
 
 type Credential = components["schemas"]["SshCredential"];
 type CredentialInput = components["schemas"]["SshCredentialInput"];
@@ -468,7 +448,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 <DetailRow label="Description" value={v.description || "—"} />
                                 <DetailRow label="Used By" value={`${uses} host record(s)`} />
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
-                                <DetailRow label="Last Rotated" value={fmtDate(v.lastModifiedAt)} />
+                                <DetailRow label="Last Rotated" value={fmtStampFull(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
                               </div>
                             </div>

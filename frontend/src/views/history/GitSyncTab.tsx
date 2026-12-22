@@ -27,7 +27,7 @@ interface GitSyncEvent {
 // at intrinsic widths; the shared header needs a default per column, and having
 // one is also what lets these columns be resized at all.
 const COL_W: Record<string, number> = {
-  timestamp: 150,
+  timestamp: 180,
   action: 110,
   files: 180,
   status: 110,

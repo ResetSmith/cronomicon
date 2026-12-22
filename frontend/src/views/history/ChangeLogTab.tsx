@@ -12,7 +12,7 @@ import { fmtStamp } from "../../utils/datetime";
 // Default column widths (px) so table-layout:fixed has a sensible starting point
 // before the user drags (V1.1-7). Stored overrides come from useColumnWidths.
 const COL_W: Record<string, number> = {
-  timestamp: 150,
+  timestamp: 180,
   user: 180,
   category: 120,
   action: 120,

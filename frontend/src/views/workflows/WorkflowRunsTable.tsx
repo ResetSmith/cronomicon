@@ -55,8 +55,8 @@ const wireFor = (label: string): StatusWire | undefined => STATUS_WIRE.find((s) 
 const COL_W: Record<string, number> = {
   workflow: 200,
   trace: 120,
-  started: 150,
-  completed: 150,
+  started: 180,
+  completed: 180,
   user: 140,
   schedule: 150,
   jobs: 70,

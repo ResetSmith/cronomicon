@@ -7,7 +7,8 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState } from "../../components/ui";
-import { detailBoxStyle, fmtDate } from "./ui";
+import { detailBoxStyle } from "./ui";
+import { fmtStampFull } from "../../utils/datetime";
 
 type RowUsage = components["schemas"]["RowUsage"];
 
@@ -189,7 +190,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
               {u.recent.map((r) => (
                 <li key={`${r.traceId}:${r.via}`}>
-                  <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtDate(r.at)}</span>{" "}
+                  <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtStampFull(r.at)}</span>{" "}
                   {r.via === "test" ? (
                     // 2.5.7 RK-8: a connection test, not a run — History knows no such trace.
                     <span>
@@ -221,7 +222,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
                 const mark = ch.actorRelation ? RELATION[ch.actorRelation] : undefined;
                 return (
                   <li key={`${ch.at}:${i}`}>
-                    <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtDate(ch.at)}</span> {ch.action} by{" "}
+                    <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtStampFull(ch.at)}</span> {ch.action} by{" "}
                     {ch.actor}
                     {mark && (
                       <span

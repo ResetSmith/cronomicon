@@ -10,7 +10,9 @@ import { join, relative } from "node:path";
 //   - toLocaleString / toLocaleTimeString / toLocaleDateString on a date: the
 //     browser's zone and clock (a number's grouping is allow-listed by line);
 //   - hour12 / hourCycle: the clock is the person's, applied in one place;
-//   - a relative suffix built in code ("${n}m ago", "… from now").
+//   - a relative suffix built in code ("${n}m ago", n + "m ago", "… from now");
+//   - fmtInAppZone with no options (the locale's numeric form);
+//   - Intl.DateTimeFormat with hours (no zone, no clock).
 // Production files only; read as bytes, since three files carry NULs and a
 // line-oriented tool can skip them.
 
@@ -32,7 +34,14 @@ function files(dir: string): string[] {
 const RULES: { name: string; re: RegExp }[] = [
   { name: "toLocale*String on a date", re: /\.toLocale(Time|Date)?String\(/ },
   { name: "hour12 / hourCycle", re: /\b(hour12|hourCycle)\b/ },
-  { name: "a relative suffix built in code", re: /\$\{[^}]+\}\s*[a-z]*\s*ago\b|\bfrom now`/ },
+  { name: "a relative suffix built in code", re: /\$\{[^}]+\}\s*[a-z]*\s*ago\b|\bfrom now`|\+\s*["'`]\s*[a-z]*\s*ago\b/ },
+  // A moment with no options is the locale's numeric form ("12/21/2026,
+  // 14:22:09"): use fmtStampFull (the review of phase 4 found 16, and an
+  // eighth wrapper).
+  { name: "fmtInAppZone with no options", re: /\bfmtInAppZone\((?:[^,()]|\([^()]*\))+\)/ },
+  // Hours drawn by Intl directly skip the app zone and the clock. (Reading
+  // the browser's zone name, or a date-only key, is fine.)
+  { name: "Intl.DateTimeFormat with hours", re: /Intl\.DateTimeFormat\([^)]*\bhour\b/ },
 ];
 
 export function violations(text: string, rel: string): string[] {
@@ -55,6 +64,10 @@ describe("one way to draw a moment (2.7.2)", () => {
       "return `${m}m ago`;",
       "return `${n} days ago`;",
       "return `${n}h from now`;",
+      'return n + "m ago";',
+      "x = fmtInAppZone(at);",
+      "x = fmtInAppZone(new Date(t).toISOString());",
+      'new Intl.DateTimeFormat(undefined, { hour: "2-digit" })',
     ];
     for (const line of bad) expect(violations(line, "x.ts"), line).toHaveLength(1);
     const fine = [
@@ -63,6 +76,8 @@ describe("one way to draw a moment (2.7.2)", () => {
       "// fmtInAppZone drops hour12",
       "Showing the newest {shown.toLocaleString()} of {total.toLocaleString()} runs",
       'title="Runs from now on are signed by the next CA"',
+      'x = fmtInAppZone(at, { month: "short" });',
+      "const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;",
     ];
     for (const line of fine) expect(violations(line, "x.ts"), line).toHaveLength(0);
   });

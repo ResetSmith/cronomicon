@@ -3,10 +3,10 @@ import { Link } from "react-router-dom";
 import { api, csrfHeader, errMsg } from "../api/client";
 import { useGet } from "../hooks";
 import { AlertBanner, Btn, Disclosure, InlineLoading, Pager } from "../components/ui";
-import { fmtInAppZone } from "../utils/datetime";
 import { c } from "../theme";
 import type { components } from "../api/schema";
 import { globalAgencyName } from "../globalName";
+import { fmtStampFull } from "../utils/datetime";
 
 // Notices — one inbox for standing conditions (LR-85, v2.3.0).
 //
@@ -246,7 +246,7 @@ export function Notices() {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text }}>{title}</div>
                     <div style={detailStyle()}>{first.detail}</div>
-                    <div style={seenStyle()}>First seen {first.firstSeenAt ? fmtInAppZone(first.firstSeenAt) : "—"}</div>
+                    <div style={seenStyle()}>First seen {first.firstSeenAt ? fmtStampFull(first.firstSeenAt) : "—"}</div>
                   </div>
                   <div style={actions}>
                     {remedy}
@@ -303,7 +303,7 @@ export function Notices() {
                       <div key={n.id} style={{ display: "flex", gap: 14, alignItems: "flex-start", padding: "8px 10px", borderTop: i === 0 ? "none" : `1px solid ${c.borderLight}` }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ ...detailStyle(), marginTop: 0 }}>{n.detail}</div>
-                          <div style={seenStyle()}>First seen {n.firstSeenAt ? fmtInAppZone(n.firstSeenAt) : "—"}</div>
+                          <div style={seenStyle()}>First seen {n.firstSeenAt ? fmtStampFull(n.firstSeenAt) : "—"}</div>
                         </div>
                         {dismissBtn([n], `Dismiss: ${title}, ${g.name}, ${bi + 1} of ${b.length}`, "Dismiss")}
                       </div>

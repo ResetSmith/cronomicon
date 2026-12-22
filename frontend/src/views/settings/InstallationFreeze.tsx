@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../../api/client";
 import { c } from "../../theme";
-import { appZoneLocalToISO, appZoneName, fmtInAppZone } from "../../utils/datetime";
+import { appZoneLocalToISO, appZoneName, fmtStampFull } from "../../utils/datetime";
 import { FREEZE_CHANGED_EVENT, freezeState, freezeWhen, freezeWindowWords, useInstallationFreeze } from "../../components/InstallationFreezeBanner";
 import { AlertBanner, Modal } from "../../components/ui";
 import { Btn, Card, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
@@ -66,7 +66,7 @@ export function InstallationFreezeCard({ canWrite }: { canWrite: boolean }) {
     window.dispatchEvent(new Event(FREEZE_CHANGED_EVENT));
   }
 
-  const setBy = `${freeze?.setBy ? ` — set by ${freeze.setBy}` : ""}${freeze?.setAt ? ` at ${fmtInAppZone(freeze.setAt)}` : ""}`;
+  const setBy = `${freeze?.setBy ? ` — set by ${freeze.setBy}` : ""}${freeze?.setAt ? ` at ${fmtStampFull(freeze.setAt)}` : ""}`;
   const timeInput = (label: string, value: string, onChange: (v: string) => void) => (
     <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textSec }}>
       {label} ({zone})

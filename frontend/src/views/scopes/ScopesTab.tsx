@@ -12,23 +12,12 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../comp
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DetailCell, DetailPanel, Disclosure, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  ConfirmDialog,
-  Modal,
-  Notice,
-  SearchBar,
-  csrfHeader,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  tdStyle,
-  } from "../envvars/ui";
+import { Btn, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle } from "../envvars/ui";
 import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
 import { ScopeCertificatesField } from "./ScopeCertificates";
 import { ScopeKeyCoverage } from "../runners/HostKeys";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { fmtStampFull } from "../../utils/datetime";
 
 
 export interface ScopeRow {
@@ -391,7 +380,7 @@ export function ScopesTab({
       width: COL_W.updated,
       fixed: true,
       tdStyle: { textAlign: "right", color: c.textSec, fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
-      cell: (row) => fmtDate(row.lastChangedAt),
+      cell: (row) => fmtStampFull(row.lastChangedAt),
     },
   ]);
 

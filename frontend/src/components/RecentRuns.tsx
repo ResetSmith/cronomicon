@@ -16,12 +16,13 @@ type Run = components["schemas"]["Run"];
 const RECENT_RUNS_MAX_H = 340;
 
 // 2.7.0 — a list with a Job column (a runner's) in a narrow column: Trace,
-// Result, Started and Duration are fixed at 410px and By at 104, so under
-// about 600px the Job column, which takes what is left, had nothing left and
+// Result, Started and Duration are fixed at 462px and By at 104, so under
+// about 650px the Job column, which takes what is left, had nothing left and
 // vanished. By gives way first: below this width it is not drawn, and who
 // started the run is the Job cell's tooltip. Unknown width (no measurement
-// yet, or no ResizeObserver) keeps By, as before.
-const BY_MIN_W = 600;
+// yet, or no ResizeObserver) keeps By, as before. (2.7.2: Started is a date
+// and time now, up to "Dec 31, 2026, 12:22 PM", so 170px, not 118.)
+const BY_MIN_W = 652;
 export function showsBy(showJob: boolean, width: number | null): boolean {
   return !showJob || width == null || width >= BY_MIN_W;
 }
@@ -241,7 +242,7 @@ export function RecentRuns({
               <colgroup>
                 <col style={{ width: 138 }} />
                 <col />
-                <col style={{ width: 118 }} />
+                <col style={{ width: 170 }} />
                 <col style={{ width: 74 }} />
                 <col style={{ width: 80 }} />
                 {withBy && <col style={{ width: 104 }} />}

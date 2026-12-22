@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
-import { fmtInAppZone } from "../../utils/datetime";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { useGet, rows } from "../../hooks";
 
@@ -25,11 +24,6 @@ export function rowFlagWhy(flag: boolean | undefined, owner: string | null | und
 // useInlineTags moved to the shared hooks module (CC.18) — the Env Vars tabs now
 // import it from ../../hooks alongside the catalog views.
 
-// Routes through the app-zone formatter (timezone-update §5.2) so envvar
-// timestamps render in the application timezone, not the browser's.
-export function fmtDate(s?: string | null): string {
-  return fmtInAppZone(s);
-}
 
 // inputStyle/thStyle/tdStyle are the canonical shared field + table-cell styles
 // (CC.16), re-exported here (they were exact duplicates). labelStyle stays local

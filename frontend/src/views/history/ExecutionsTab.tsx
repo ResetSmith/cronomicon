@@ -18,7 +18,7 @@ import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
-import { fmtInAppZone, fmtStamp, fmtStampFull } from "../../utils/datetime";
+import { fmtStamp, fmtStampFull } from "../../utils/datetime";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -282,8 +282,8 @@ const COL_W: Record<string, number> = {
   type: 110,
   runner: 150,
   schedule: 150,
-  started: 150,
-  completed: 150,
+  started: 180,
+  completed: 180,
   user: 140,
   duration: 100,
   status: 110,
@@ -907,7 +907,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           {d.freezeOverride && (
             <Field label="Started during a freeze">
               Started during {freezesWords(d.freezeOverride.freezes)} by <strong>{d.freezeOverride.by}</strong>
-              {d.freezeOverride.at && <> at {fmtInAppZone(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
+              {d.freezeOverride.at && <> at {fmtStampFull(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
             </Field>
           )}
           {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
@@ -927,8 +927,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
             <Field label="SSH certificates">
               {(d.sshCertificates ?? []).map((cert) => (
                 <div key={cert.serial + cert.at} style={{ fontSize: c.fontSm, marginBottom: 4 }}>
-                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtInAppZone(cert.at)} for{" "}
-                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtInAppZone(cert.validBefore)}
+                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtStampFull(cert.at)} for{" "}
+                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtStampFull(cert.validBefore)}
                   {cert.sourceAddresses.length > 0 && <> from {cert.sourceAddresses.join(", ")}</>}; serial{" "}
                   <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.serial}</span>, key id{" "}
                   <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.keyId}</span>, CA{" "}
@@ -936,7 +936,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
                   {cert.revokedAt && (
                     <span style={{ color: c.warning }}>
                       {" "}
-                      — revoked {fmtInAppZone(cert.revokedAt)}
+                      — revoked {fmtStampFull(cert.revokedAt)}
                       {cert.revokedBy ? ` (${cert.revokedBy})` : ""}
                     </span>
                   )}
