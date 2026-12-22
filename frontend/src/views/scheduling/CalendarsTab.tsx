@@ -21,7 +21,7 @@ import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { CreationAgencyPicker, useCreationAgencies } from "../../components/CreationAgencyPicker";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
-import { Btn, SkeletonRows, TableSurface,
+import { Btn, Input, SkeletonRows, TableSurface, inputStyle,
   DocLink,
   LabelledField,
 } from "../../components/ui";
@@ -622,8 +622,8 @@ function CalendarEditor({
       )}
 
       <LabelledField labelGap={6} label="Name">
-        <input
-          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+        <Input
+          style={{ opacity: isEdit ? 0.6 : 1 }}
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           placeholder="company-holidays"
@@ -634,7 +634,7 @@ function CalendarEditor({
       </LabelledField>
 
       <LabelledField labelGap={6} label="Description (optional)">
-        <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} disabled={readOnly} placeholder="Observed US federal holidays" />
+        <Input value={description} onChange={(e) => setDescription(e.target.value)} disabled={readOnly} placeholder="Observed US federal holidays" />
       </LabelledField>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -698,24 +698,24 @@ function CalendarEditor({
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         {!readOnly && (
-          <button onClick={save} disabled={busy} style={btn()}>
+          <Btn primary onClick={save} disabled={busy}>
             {busy ? "Saving…" : isEdit ? "Save calendar" : "Create calendar"}
-          </button>
+          </Btn>
         )}
-        <button onClick={onClose} disabled={busy} style={btnGhost()}>
+        <Btn onClick={onClose} disabled={busy}>
           {readOnly ? "← Back to calendars" : "Cancel"}
-        </button>
+        </Btn>
         {isEdit && (canDelete ?? !readOnly) && (
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8, alignItems: "center" }}>
             {pendingForce ? (
               <>
-                <button onClick={() => del(true)} disabled={busy} style={dangerBtn()}>
+                <Btn danger onClick={() => del(true)} disabled={busy}>
                   Delete anyway ({usedBy.length} binding{byCount(usedBy.length, "", "s")})
-                </button>
-                <button onClick={() => { setPendingForce(false); setErr(null); }} disabled={busy} style={btnGhost()}>Cancel</button>
+                </Btn>
+                <Btn onClick={() => { setPendingForce(false); setErr(null); }} disabled={busy}>Cancel</Btn>
               </>
             ) : (
-              <button onClick={() => del(false)} disabled={busy} style={dangerBtn()}>Delete calendar</button>
+              <Btn danger onClick={() => del(false)} disabled={busy}>Delete calendar</Btn>
             )}
           </span>
         )}
@@ -804,7 +804,7 @@ function DayEditor({
             onChange={(e) => setPaste(e.target.value)}
             rows={6}
             placeholder={"2026-01-01,New Year's Day\n2026-07-03,Independence Day (observed)\n2026-12-25,Christmas Day"}
-            style={{ ...input(), fontFamily: c.mono, resize: "vertical" }}
+            style={{ ...inputStyle(), fontFamily: c.mono, resize: "vertical" }}
           />
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
             <Btn
@@ -842,19 +842,19 @@ function DayEditor({
             const past = d.day < today;
             return (
               <div key={`${d.day}:${i}`} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <input
+                <Input
                   type="date"
                   value={d.day}
                   disabled={readOnly}
                   onChange={(e) => onSetDay(i, { day: e.target.value })}
-                  style={{ ...input(), width: 170, fontFamily: c.mono, opacity: past ? 0.6 : 1 }}
+                  style={{ width: 170, fontFamily: c.mono, opacity: past ? 0.6 : 1 }}
                 />
-                <input
+                <Input
                   value={d.label ?? ""}
                   disabled={readOnly}
                   placeholder="label (shown as the suppression reason)"
                   onChange={(e) => onSetDay(i, { label: e.target.value })}
-                  style={{ ...input(), flex: 1 }}
+                  style={{ flex: 1 }}
                 />
                 {!readOnly && <Btn small onClick={() => onRemoveDay(i)} title="Remove this day">✕</Btn>}
               </div>
@@ -888,44 +888,4 @@ const chipLabel = (): React.CSSProperties => ({
   background: "transparent",
   color: c.text,
   fontFamily: "inherit",
-});
-const input = (): React.CSSProperties => ({
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "8px 10px",
-  background: c.panel2,
-  border: `1px solid ${c.borderStrong}`,
-  borderRadius: c.radiusChip,
-  color: c.text,
-  fontSize: c.fontSm,
-  fontFamily: c.sans,
-});
-const btn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.primary,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
-});
-const btnGhost = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: "transparent",
-  color: c.text,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  cursor: "pointer",
-});
-const dangerBtn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.danger,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
 });

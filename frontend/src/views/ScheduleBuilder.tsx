@@ -19,7 +19,7 @@ import { WindowEditor } from "./scheduling/WindowEditor";
 import { useTime } from "../timezone-context";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
-import { EnvRowsEditor, LabelledField } from "../components/ui";
+import { Btn, EnvRowsEditor, Input, LabelledField, Select } from "../components/ui";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
 
@@ -235,8 +235,8 @@ export function ScheduleBuilder() {
       </div>
 
       <LabelledField label="Name">
-        <input
-          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+        <Input
+          style={{ opacity: isEdit ? 0.6 : 1 }}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="nightly-window"
@@ -259,9 +259,9 @@ export function ScheduleBuilder() {
       {mode === "cron" && (
         <LabelledField label="Cron">
           <div style={{ display: "flex", gap: 8 }}>
-            <input style={{ ...input(), flex: 1, fontFamily: c.mono }} value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 2 * * *" />
-            <select
-              style={{ ...input(), width: 180 }}
+            <Input style={{ flex: 1, fontFamily: c.mono }} value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 2 * * *" />
+            <Select
+              style={{ width: 180 }}
               value=""
               onChange={(e) => {
                 if (e.target.value) setCron(e.target.value);
@@ -273,7 +273,7 @@ export function ScheduleBuilder() {
                   {p.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           {preview.raw && !preview.valid && (
             <div style={{ marginTop: 6, fontSize: c.fontSm, color: c.textMuted }}>
@@ -331,18 +331,18 @@ export function ScheduleBuilder() {
       </LabelledField>
 
       <LabelledField label="Description (optional)">
-        <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
+        <Input value={description} onChange={(e) => setDescription(e.target.value)} />
       </LabelledField>
 
       {err && <div style={{ color: c.danger, fontSize: c.fontSm }}>{err}</div>}
 
       <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={submit} disabled={busy} style={btn()}>
+        <Btn primary onClick={submit} disabled={busy}>
           {busy ? "Saving…" : isEdit ? "Save schedule" : "Create schedule"}
-        </button>
-        <button onClick={() => navigate("/schedules")} disabled={busy} style={btnGhost()}>
+        </Btn>
+        <Btn onClick={() => navigate("/schedules")} disabled={busy}>
           Cancel
-        </button>
+        </Btn>
       </div>
     </div>
   );
@@ -354,32 +354,3 @@ export function ScheduleBuilder() {
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const input = (): React.CSSProperties => ({
-  width: "100%",
-  padding: "8px 10px",
-  background: c.panel2,
-  border: `1px solid ${c.borderStrong}`,
-  borderRadius: c.radiusChip,
-  color: c.text,
-  fontSize: c.fontSm,
-  fontFamily: c.sans,
-});
-const btn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.primary,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
-});
-const btnGhost = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: "transparent",
-  color: c.text,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  cursor: "pointer",
-});

@@ -1064,7 +1064,7 @@ export function JobComposer() {
       >
       <LabelledField label="Name">
         <Input
-          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+          style={{ opacity: isEdit ? 0.6 : 1 }}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="nightly-backup"
@@ -1079,7 +1079,7 @@ export function JobComposer() {
 
       <LabelledField label="Script">
         {/* JC17 — searchable, folder-grouped Script picker (replaces the flat <select>). */}
-        <ScriptPicker value={scriptRef} onChange={setScriptRef} onResolved={setSelectedScript} onMissing={setScriptMissing} style={input()} />
+        <ScriptPicker value={scriptRef} onChange={setScriptRef} onResolved={setSelectedScript} onMissing={setScriptMissing} style={inputStyle()} />
         {/* JC-P9 — cross-link to the (Git-only) Scripts catalog + surface lint warnings. */}
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
           Scripts live in Git (read-only here).{" "}
@@ -1110,7 +1110,7 @@ export function JobComposer() {
       </LabelledField>
 
       <LabelledField label="Description (optional)">
-        <Input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
+        <Input value={description} onChange={(e) => setDescription(e.target.value)} />
       </LabelledField>
 
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
@@ -1135,7 +1135,7 @@ export function JobComposer() {
         <LabelledField label="Scope" style={{ flex: 1 }}>
           {/* JC22/JC23 — searchable, creatable scope combobox (replaces the select/manual toggle).
               Every job names one of its agency's scopes (2.5.3, CA7). */}
-          <ScopePicker value={scope} onChange={setScope} suggestions={scopeSuggestions} style={input()} />
+          <ScopePicker value={scope} onChange={setScope} suggestions={scopeSuggestions} style={inputStyle()} />
           {scope == null && (
             <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
               Decides where this job runs: {scopeShapes}.
@@ -1163,7 +1163,6 @@ export function JobComposer() {
         <LabelledField label="Target host (optional)" style={{ flex: 1 }}>
           {scopeHosts.length > 0 ? (
             <Select
-              style={input()}
               value={targetHost}
               onChange={(e) => {
                 setTargetHost(e.target.value);
@@ -1185,7 +1184,6 @@ export function JobComposer() {
             </Select>
           ) : (
             <Input
-              style={input()}
               value={targetHost}
               onChange={(e) => {
                 setTargetHost(e.target.value);
@@ -1233,7 +1231,6 @@ export function JobComposer() {
             </div>
           ) : (
             <Input
-              style={input()}
               aria-label="Target groups"
               value={targetGroupsText}
               onChange={(e) => {
@@ -1324,7 +1321,6 @@ export function JobComposer() {
         <div style={{ display: "flex", gap: 12 }}>
           <LabelledField label="Connect as (optional)" style={{ flex: 1 }}>
             <Input
-              style={input()}
               value={sshUser}
               onChange={(e) => setSshUser(e.target.value)}
               placeholder={runType === "ansible" ? "Inventory default user" : "Per-host default user"}
@@ -1332,7 +1328,7 @@ export function JobComposer() {
           </LabelledField>
           <LabelledField label="Log in with key (optional)" style={{ flex: 1 }}>
             <Select
-              style={{ ...input(), cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
+              style={{ cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
               value={sshCredential}
               onChange={(e) => setSshCredential(e.target.value)}
               disabled={!canManageEnv}
@@ -1380,7 +1376,7 @@ export function JobComposer() {
       {runType === "ansible" && (
         <LabelledField label="Become password (optional)">
           <Select
-            style={{ ...input(), cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
+            style={{ cursor: canManageEnv ? "pointer" : "not-allowed", opacity: canManageEnv ? 1 : 0.6 }}
             value={becomePasswordSecret}
             onChange={(e) => setBecomePasswordSecret(e.target.value)}
             disabled={!canManageEnv}
@@ -1787,7 +1783,7 @@ export function JobComposer() {
           which the hint says so nobody assumes it is missing. */}
       <LabelledField label="Run when a file arrives (one absolute path or glob per line)">
         <textarea
-          style={{ ...input(), minHeight: 62, fontFamily: c.mono, resize: "vertical" }}
+          style={{ ...inputStyle(), minHeight: 62, fontFamily: c.mono, resize: "vertical" }}
           value={preserved.watch.map((w) => w.path).join("\n")}
           placeholder={"/srv/incoming/*.csv\n/var/spool/cronomicon/*.xml"}
           onChange={(e) =>
@@ -1840,7 +1836,6 @@ export function JobComposer() {
               <Input
                 type="number"
                 min={0}
-                style={input()}
                 value={preserved.timeoutSeconds || ""}
                 placeholder="0 = none"
                 onChange={(e) => setP({ timeoutSeconds: toNonNeg(e.target.value) })}
@@ -1850,7 +1845,6 @@ export function JobComposer() {
               <Input
                 type="number"
                 min={0}
-                style={input()}
                 value={preserved.retries || ""}
                 placeholder="0"
                 onChange={(e) => setP({ retries: toNonNeg(e.target.value) })}
@@ -1860,7 +1854,6 @@ export function JobComposer() {
               <Input
                 type="number"
                 min={0}
-                style={input()}
                 value={preserved.backoffSeconds || ""}
                 placeholder="0"
                 onChange={(e) => setP({ backoffSeconds: toNonNeg(e.target.value) })}
@@ -1878,8 +1871,7 @@ export function JobComposer() {
               how an operator sets the wrong one. */}
           <div style={{ display: "flex", gap: 12 }}>
             <LabelledField label="Warn after (seconds)" style={{ flex: 1 }}>
-              <input
-                style={input()}
+              <Input
                 type="number"
                 min={0}
                 value={preserved.warnAfterSeconds || ""}
@@ -1888,8 +1880,7 @@ export function JobComposer() {
               />
             </LabelledField>
             <LabelledField label="Must finish by (HH:MM)" style={{ flex: 1 }}>
-              <input
-                style={input()}
+              <Input
                 value={preserved.mustFinishBy}
                 placeholder="06:00"
                 onChange={(e) => setP({ mustFinishBy: e.target.value })}
@@ -1905,7 +1896,6 @@ export function JobComposer() {
           <div style={{ display: "flex", gap: 12 }}>
             <LabelledField label="Concurrency policy" style={{ flex: 1 }}>
               <Select
-                style={input()}
                 value={preserved.concurrencyPolicy}
                 onChange={(e) => setP({ concurrencyPolicy: e.target.value as ConcurrencyPolicy })}
               >
@@ -1917,7 +1907,6 @@ export function JobComposer() {
             {preserved.concurrencyPolicy !== "Allow" && (
               <LabelledField label="Concurrency key (optional)" style={{ flex: 1 }}>
                 <Input
-                  style={input()}
                   value={preserved.concurrencyKey}
                   onChange={(e) => setP({ concurrencyKey: e.target.value })}
                   placeholder="defaults to job name"
@@ -1928,7 +1917,6 @@ export function JobComposer() {
 
           <LabelledField label="Tags (comma-separated)">
             <Input
-              style={input()}
               value={tagsInput}
               placeholder="backup, db, prod"
               onChange={(e) => {
@@ -1973,13 +1961,13 @@ export function JobComposer() {
       {okMsg && <div style={{ color: c.primary, fontSize: c.fontSm }}>{okMsg}</div>}
 
       <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={submit} disabled={busy} style={btn()}>
+        <Btn primary onClick={submit} disabled={busy}>
           {isEdit ? (busy ? "Saving…" : "Save") : busy ? "Creating…" : "Create job"}
-        </button>
+        </Btn>
         {isEdit && (
-          <button onClick={() => navigate("/jobs")} disabled={busy} style={btnGhost()}>
+          <Btn onClick={() => navigate("/jobs")} disabled={busy}>
             Cancel
-          </button>
+          </Btn>
         )}
       </div>
 
@@ -1992,21 +1980,20 @@ export function JobComposer() {
               <span style={{ fontSize: c.fontSm, color: delBlock ? c.danger : c.textSec }}>
                 {delBlock ? deleteBlockedNote(delBlock) : "Delete this job and its schedule bindings?"}
               </span>
-              <button onClick={() => del(!!delBlock)} disabled={deleting} style={dangerBtn()}>
+              <Btn danger onClick={() => del(!!delBlock)} disabled={deleting}>
                 {deleting ? "Deleting…" : delBlock ? "Delete anyway" : "Confirm delete"}
-              </button>
-              <button
+              </Btn>
+              <Btn
                 onClick={() => { setPendingDelete(false); setDelErr(null); setDelBlock(null); }}
                 disabled={deleting}
-                style={btnGhost()}
               >
                 Cancel
-              </button>
+              </Btn>
             </>
           ) : (
-            <button onClick={() => setPendingDelete(true)} disabled={busy} style={dangerBtn()}>
+            <Btn danger onClick={() => setPendingDelete(true)} disabled={busy}>
               Delete job
-            </button>
+            </Btn>
           )}
           {delErr && <span style={{ fontSize: c.fontSm, color: c.danger }}>{delErr}</span>}
         </div>
@@ -2069,7 +2056,7 @@ function InlineScheduleRow({
     <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: 12, background: c.panel2, display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <Input
-          style={{ ...input(), fontFamily: c.mono, flex: 1, borderColor: nameError ? c.danger : c.border }}
+          style={{ fontFamily: c.mono, flex: 1, borderColor: nameError ? c.danger : c.borderStrong }}
           value={entry.name}
           placeholder="schedule name"
           onChange={(e) => onChange({ name: e.target.value })}
@@ -2110,7 +2097,7 @@ function InlineScheduleRow({
           </div>
 
           <Input
-            style={{ ...input(), fontFamily: c.mono, borderColor: cronTrim && !preview.valid ? c.danger : c.border }}
+            style={{ fontFamily: c.mono, borderColor: cronTrim && !preview.valid ? c.danger : c.borderStrong }}
             value={entry.cron}
             placeholder="0 7 * * *"
             onChange={(e) => onChange({ cron: e.target.value })}
@@ -2261,43 +2248,6 @@ const subLabel = (): React.CSSProperties => fieldLabelStyle("0 0 4px");
 // these each render rebuilds them against the active palette (matches components/ui).
 // RP-4 — the control style is the shared inputStyle(); only the font stays pinned to
 // the sans stack (inputStyle inherits, which is right for the dialog's modal context).
-const input = (): React.CSSProperties => ({
-  ...inputStyle(),
-  fontFamily: c.sans,
-});
-
-const btn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.primary,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
-});
-
-const btnGhost = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: "transparent",
-  color: c.text,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  cursor: "pointer",
-});
-
-const dangerBtn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.danger,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
-});
-
 // JC-P9 — inline text-link button (cross-links to sibling primitive views).
 const linkBtn = (): React.CSSProperties => ({
   background: "none",

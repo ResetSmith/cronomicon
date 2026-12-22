@@ -13,7 +13,7 @@ import { WorkflowCanvasEditor } from "./workflows/WorkflowCanvasEditor";
 import { toCanvasTree, toSteps, parseLayout, type DefStep, type CanvasNode, type LayoutMap } from "./workflows/canvasModel";
 import { withFreshIds } from "./workflows/canvasEdit";
 import { ambiguousNames, disambiguate, type NamedRef } from "../utils/disambiguate";
-import { Btn, LabelledField } from "../components/ui";
+import { Btn, Input, LabelledField, Select } from "../components/ui";
 import { RepairDialog, isRepairRequired, type RepairBody } from "../components/RepairDialog";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { ReactionsEditor, reactionsError, saveReactionsFor, useLoadedReactions } from "./scheduling/ReactionsEditor";
@@ -657,8 +657,8 @@ export function WorkflowEditor() {
   const whatFields = (touched: () => void = () => {}) => (
     <>
       <LabelledField label="Name">
-        <input
-          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+        <Input
+          style={{ opacity: isEdit ? 0.6 : 1 }}
           value={name}
           onChange={(e) => {
             setName(e.target.value);
@@ -674,8 +674,7 @@ export function WorkflowEditor() {
         )}
       </LabelledField>
       <LabelledField label="Description (optional)">
-        <input
-          style={input()}
+        <Input
           value={description}
           placeholder="(optional)"
           onChange={(e) => {
@@ -923,19 +922,19 @@ export function WorkflowEditor() {
         {okMsg && <div style={{ color: c.success }}>{okMsg}</div>}
         {delErr && <div style={{ color: c.danger, fontSize: c.fontSm }}>{delErr}</div>}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button onClick={submitCanvas} disabled={busy} style={btn()}>{busy ? (isEdit ? "Saving…" : "Creating…") : isEdit ? "Save" : "Create workflow"}</button>
-          <button onClick={toSimpleEditor} disabled={busy || !simpleOk} title={simpleOk ? "Switch to the linear (Simple) editor" : "This graph nests parallel/branch steps — not representable in the linear editor"} style={btnGhost()}>Simple editor</button>
-          <button onClick={() => leave()} disabled={busy} style={btnGhost()}>← Back to workflows</button>
+          <Btn primary onClick={submitCanvas} disabled={busy}>{busy ? (isEdit ? "Saving…" : "Creating…") : isEdit ? "Save" : "Create workflow"}</Btn>
+          <Btn onClick={toSimpleEditor} disabled={busy || !simpleOk} title={simpleOk ? "Switch to the linear (Simple) editor" : "This graph nests parallel/branch steps — not representable in the linear editor"}>Simple editor</Btn>
+          <Btn onClick={() => leave()} disabled={busy}>← Back to workflows</Btn>
           {isEdit && (
             <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8, alignItems: "center" }}>
               {pendingDelete ? (
                 <>
                   <span style={{ fontSize: c.fontSm, color: c.danger }}>{delBlock ? deleteBlockedNote(delBlock) : "Delete this workflow?"}</span>
-                  <button onClick={() => del(!!delBlock)} disabled={deleting} style={dangerBtn()}>{deleting ? "Deleting…" : delBlock ? "Delete anyway" : "Confirm delete"}</button>
-                  <button onClick={() => { setPendingDelete(false); setDelErr(null); setDelBlock(null); }} disabled={deleting} style={btnGhost()}>Cancel</button>
+                  <Btn danger onClick={() => del(!!delBlock)} disabled={deleting}>{deleting ? "Deleting…" : delBlock ? "Delete anyway" : "Confirm delete"}</Btn>
+                  <Btn onClick={() => { setPendingDelete(false); setDelErr(null); setDelBlock(null); }} disabled={deleting}>Cancel</Btn>
                 </>
               ) : (
-                <button onClick={() => setPendingDelete(true)} disabled={busy} style={dangerBtn()}>Delete workflow</button>
+                <Btn danger onClick={() => setPendingDelete(true)} disabled={busy}>Delete workflow</Btn>
               )}
             </span>
           )}
@@ -1025,10 +1024,10 @@ export function WorkflowEditor() {
           </div>
         )}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button style={btn()} onClick={() => addStep("job")}>+ Job</button>
-          <button style={btnGhost()} onClick={() => addStep("parallel")}>+ Parallel group</button>
-          <button style={btnGhost()} onClick={() => addStep("branch")}>+ Branch</button>
-          <button style={btnGhost()} onClick={toGraphEditor} title="Compose visually on the graph canvas — supports nested branches/parallels">Graph editor (Advanced) →</button>
+          <Btn primary onClick={() => addStep("job")}>+ Job</Btn>
+          <Btn onClick={() => addStep("parallel")}>+ Parallel group</Btn>
+          <Btn onClick={() => addStep("branch")}>+ Branch</Btn>
+          <Btn onClick={toGraphEditor} title="Compose visually on the graph canvas — supports nested branches/parallels">Graph editor (Advanced) →</Btn>
         </div>
             </div>
             {/* ONE preview (2.7.0): the read-only graph, as the Workflows page
@@ -1075,11 +1074,11 @@ export function WorkflowEditor() {
       {okMsg && <div style={{ color: c.primary, fontSize: c.fontSm }}>{okMsg}</div>}
 
       <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={submit} disabled={busy || validating} style={btn()}>
+        <Btn primary onClick={submit} disabled={busy || validating}>
           {isEdit ? (busy ? "Saving…" : "Save") : busy ? "Creating…" : "Create workflow"}
-        </button>
-        <button onClick={validate} disabled={busy || validating} style={btnGhost()}>{validating ? "Validating…" : "Validate"}</button>
-        {isEdit && <button onClick={() => navigate("/workflows")} disabled={busy || validating} style={btnGhost()}>Cancel</button>}
+        </Btn>
+        <Btn onClick={validate} disabled={busy || validating}>{validating ? "Validating…" : "Validate"}</Btn>
+        {isEdit && <Btn onClick={() => navigate("/workflows")} disabled={busy || validating}>Cancel</Btn>}
       </div>
 
       {isEdit && (
@@ -1089,11 +1088,11 @@ export function WorkflowEditor() {
               <span style={{ fontSize: c.fontSm, color: delBlock ? c.danger : c.textSec }}>
                 {delBlock ? deleteBlockedNote(delBlock) : "Delete this workflow and its schedule bindings?"}
               </span>
-              <button onClick={() => del(!!delBlock)} disabled={deleting} style={dangerBtn()}>{deleting ? "Deleting…" : delBlock ? "Delete anyway" : "Confirm delete"}</button>
-              <button onClick={() => { setPendingDelete(false); setDelErr(null); setDelBlock(null); }} disabled={deleting} style={btnGhost()}>Cancel</button>
+              <Btn danger onClick={() => del(!!delBlock)} disabled={deleting}>{deleting ? "Deleting…" : delBlock ? "Delete anyway" : "Confirm delete"}</Btn>
+              <Btn onClick={() => { setPendingDelete(false); setDelErr(null); setDelBlock(null); }} disabled={deleting}>Cancel</Btn>
             </>
           ) : (
-            <button onClick={() => setPendingDelete(true)} disabled={busy || validating} style={dangerBtn()}>Delete workflow</button>
+            <Btn danger onClick={() => setPendingDelete(true)} disabled={busy || validating}>Delete workflow</Btn>
           )}
           {delErr && <span style={{ fontSize: c.fontSm, color: c.danger }}>{delErr}</span>}
         </div>
@@ -1180,11 +1179,11 @@ function StepCard({
     <div style={{ borderLeft: `3px solid ${kindColor}`, borderRadius: c.radiusSurface, background: c.panel2, padding: "10px 12px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
         <span style={{ fontSize: c.fontXs, fontWeight: 700, color: c.textSec, background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "1px 5px" }}>{index + 1}</span>
-        <select style={{ ...input(), width: 150 }} value={step.kind} onChange={(e) => onPatch(kindReset(e.target.value as StepKind))}>
+        <Select style={{ width: 150 }} value={step.kind} onChange={(e) => onPatch(kindReset(e.target.value as StepKind))}>
           <option value="job">Job</option>
           <option value="parallel">Parallel group</option>
           <option value="branch">Branch</option>
-        </select>
+        </Select>
         <span style={{ flex: 1 }} />
         {step.kind === "job" && <button style={miniBtn()} onClick={() => setAdvanced((a) => !a)}>{advanced ? "Advanced ▲" : "Advanced ▼"}</button>}
         <button style={miniBtn()} onClick={() => onMove(-1)} disabled={index === 0}>↑</button>
@@ -1222,7 +1221,7 @@ function JobAdvanced({ step, upstream, onPatch }: { step: EditorStep; upstream: 
   const removeInput = (i: number) => onPatch({ inputs: inputs.filter((_, j) => j !== i) });
   return (
     <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 12, borderTop: `1px solid ${c.border}`, paddingTop: 10 }}>
-      <LabelledField label="Label (optional)"><input style={input()} value={step.label ?? ""} onChange={(e) => onPatch({ label: e.target.value })} /></LabelledField>
+      <LabelledField label="Label (optional)"><Input value={step.label ?? ""} onChange={(e) => onPatch({ label: e.target.value })} /></LabelledField>
 
       <div>
         <div style={miniLabel()}>Values from earlier steps</div>
@@ -1232,13 +1231,13 @@ function JobAdvanced({ step, upstream, onPatch }: { step: EditorStep; upstream: 
           <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
             {inputs.map((r, i) => (
               <div key={i} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input style={{ ...input(), flex: 1, fontFamily: c.mono }} placeholder="ENV_KEY" value={r.envKey} onChange={(e) => setInput(i, { envKey: e.target.value })} />
+                <Input style={{ flex: 1, fontFamily: c.mono }} placeholder="ENV_KEY" value={r.envKey} onChange={(e) => setInput(i, { envKey: e.target.value })} />
                 <span style={{ color: c.textMuted, fontSize: c.fontSm }}>←</span>
-                <select style={{ ...input(), flex: 1 }} value={r.fromStep} onChange={(e) => setInput(i, { fromStep: e.target.value })}>
+                <Select style={{ flex: 1 }} value={r.fromStep} onChange={(e) => setInput(i, { fromStep: e.target.value })}>
                   <option value="">— from step —</option>
                   {upstream.map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-                <input style={{ ...input(), flex: 1, fontFamily: c.mono }} placeholder="output key" value={r.fromOutput} onChange={(e) => setInput(i, { fromOutput: e.target.value })} />
+                </Select>
+                <Input style={{ flex: 1, fontFamily: c.mono }} placeholder="output key" value={r.fromOutput} onChange={(e) => setInput(i, { fromOutput: e.target.value })} />
                 <button style={miniBtn()} onClick={() => removeInput(i)}>✕</button>
               </div>
             ))}
@@ -1251,14 +1250,14 @@ function JobAdvanced({ step, upstream, onPatch }: { step: EditorStep; upstream: 
       <div>
         <div style={miniLabel()}>Retry (overrides the job default)</div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <label style={smallField()}>Retries<input type="number" min={0} style={{ ...input(), width: 80 }} placeholder="default" value={step.retries ?? ""} onChange={(e) => onPatch({ retries: e.target.value })} /></label>
-          <label style={smallField()}>Backoff (s)<input type="number" min={0} style={{ ...input(), width: 90 }} placeholder="default" value={step.backoffSeconds ?? ""} onChange={(e) => onPatch({ backoffSeconds: e.target.value })} /></label>
+          <label style={smallField()}>Retries<Input type="number" min={0} style={{ width: 80 }} placeholder="default" value={step.retries ?? ""} onChange={(e) => onPatch({ retries: e.target.value })} /></label>
+          <label style={smallField()}>Backoff (s)<Input type="number" min={0} style={{ width: 90 }} placeholder="default" value={step.backoffSeconds ?? ""} onChange={(e) => onPatch({ backoffSeconds: e.target.value })} /></label>
           <label style={smallField()}>Continue on error
-            <select style={{ ...input(), width: 110 }} value={step.continueOnError == null ? "" : step.continueOnError ? "yes" : "no"} onChange={(e) => onPatch({ continueOnError: e.target.value === "" ? null : e.target.value === "yes" })}>
+            <Select style={{ width: 110 }} value={step.continueOnError == null ? "" : step.continueOnError ? "yes" : "no"} onChange={(e) => onPatch({ continueOnError: e.target.value === "" ? null : e.target.value === "yes" })}>
               <option value="">default</option>
               <option value="yes">yes</option>
               <option value="no">no</option>
-            </select>
+            </Select>
           </label>
         </div>
       </div>
@@ -1275,23 +1274,23 @@ function BranchEditor({ step, jobs, upstream, onPatch }: { step: EditorStep; job
       <div>
         <div style={miniLabel()}>Condition</div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <select style={{ ...input(), width: 160 }} value={cond.jobRef} onChange={(e) => setCond({ jobRef: e.target.value })}>
+          <Select style={{ width: 160 }} value={cond.jobRef} onChange={(e) => setCond({ jobRef: e.target.value })}>
             <option value="">— job to check —</option>
             {upstream.map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-          <select style={{ ...input(), width: 150 }} value={cond.type} onChange={(e) => setCond({ type: e.target.value })}>
+          </Select>
+          <Select style={{ width: 150 }} value={cond.type} onChange={(e) => setCond({ type: e.target.value })}>
             <option value="job_status">succeeded</option>
             <option value="output_match">output matches</option>
-          </select>
+          </Select>
           {cond.type === "output_match" && (
             <>
-              <input style={{ ...input(), width: 120, fontFamily: c.mono }} placeholder="output key" value={cond.field} onChange={(e) => setCond({ field: e.target.value })} />
-              <select style={{ ...input(), width: 90 }} value={cond.operator} onChange={(e) => setCond({ operator: e.target.value })}>
+              <Input style={{ width: 120, fontFamily: c.mono }} placeholder="output key" value={cond.field} onChange={(e) => setCond({ field: e.target.value })} />
+              <Select style={{ width: 90 }} value={cond.operator} onChange={(e) => setCond({ operator: e.target.value })}>
                 <option value="==">==</option>
                 <option value="!=">!=</option>
                 <option value="contains">contains</option>
-              </select>
-              <input style={{ ...input(), width: 120, fontFamily: c.mono }} placeholder="value" value={cond.value} onChange={(e) => setCond({ value: e.target.value })} />
+              </Select>
+              <Input style={{ width: 120, fontFamily: c.mono }} placeholder="value" value={cond.value} onChange={(e) => setCond({ value: e.target.value })} />
             </>
           )}
         </div>
@@ -1336,7 +1335,7 @@ function JobSelect({ jobs, value, onChange }: { jobs: Job[]; value: string; onCh
   // somewhere you cannot see". Render what it says instead.
   const unlisted = value.startsWith(NAME_VALUE) ? value.slice(NAME_VALUE.length) : "";
   return (
-    <select style={{ ...input(), flex: 1 }} value={value} onChange={(e) => onChange(e.target.value)}>
+    <Select style={{ flex: 1 }} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">— pick a job —</option>
       {unlisted && <option value={value}>{unlisted.split(" ")[0]} (by name — not in your job list)</option>}
       {jobs.map((j) => (
@@ -1344,7 +1343,7 @@ function JobSelect({ jobs, value, onChange }: { jobs: Job[]; value: string; onCh
           {disambiguate(j as NamedRef, dupes)} [{j.source}] ({j.type})
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -1391,8 +1390,4 @@ function parseLeaf(v: string, jobs: Job[]): JobLeaf {
 // constants."
 const miniLabel = (): React.CSSProperties => ({ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 5 });
 const smallField = (): React.CSSProperties => ({ display: "flex", flexDirection: "column", gap: 3, fontSize: c.fontXs, color: c.textSec });
-const input = (): React.CSSProperties => ({ width: "100%", padding: "8px 10px", background: c.panel2, border: `1px solid ${c.borderStrong}`, borderRadius: c.radiusChip, color: c.text, fontSize: c.fontSm, fontFamily: c.sans });
-const btn = (): React.CSSProperties => ({ padding: "9px 18px", background: c.primary, color: c.onSolid, border: "none", borderRadius: c.radiusChip, fontSize: c.fontSm, fontWeight: 600, cursor: "pointer" });
-const btnGhost = (): React.CSSProperties => ({ padding: "9px 18px", background: "transparent", color: c.text, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, fontSize: c.fontSm, cursor: "pointer" });
-const dangerBtn = (): React.CSSProperties => ({ padding: "9px 18px", background: c.danger, color: c.onSolid, border: "none", borderRadius: c.radiusChip, fontSize: c.fontSm, fontWeight: 600, cursor: "pointer" });
 const miniBtn = (): React.CSSProperties => ({ padding: "2px 8px", background: c.panel2, color: c.textSec, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, fontSize: c.fontSm, cursor: "pointer", whiteSpace: "nowrap" });
