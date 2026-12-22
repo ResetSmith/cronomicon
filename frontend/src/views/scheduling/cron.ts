@@ -120,19 +120,6 @@ export interface ActivationWindow {
   endAt?: string | null;
 }
 
-export type WindowState = "pending" | "active" | "expired" | null;
-
-// Classifies a window the same way the backend does, so a badge rendered here
-// matches the windowState the server reports.
-export function windowState(win: ActivationWindow | undefined, now = Date.now()): WindowState {
-  const start = win?.startAt ? Date.parse(win.startAt) : NaN;
-  const end = win?.endAt ? Date.parse(win.endAt) : NaN;
-  if (Number.isNaN(start) && Number.isNaN(end)) return null;
-  if (!Number.isNaN(start) && now < start) return "pending";
-  if (!Number.isNaN(end) && now > end) return "expired";
-  return "active";
-}
-
 // Validates a window pair for the editors: both bounds optional, but a window
 // that closes before it opens can never fire and is rejected (mirrors the
 // backend's 422).

@@ -92,13 +92,6 @@ export function StateBadge({
   );
 }
 
-export const panel = (): React.CSSProperties => ({
-  background: c.panel,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  padding: 16,
-});
-export const h2 = (): React.CSSProperties => ({ fontSize: c.fontHead, fontWeight: 600, color: c.text, marginTop: 0, marginBottom: 12 });
 export const label = (): React.CSSProperties => ({
   display: "block",
   fontSize: c.fontXs,
@@ -121,40 +114,6 @@ export const input = (): React.CSSProperties => ({
   fontFamily: "inherit",
   outline: "none",
   marginBottom: 14,
-});
-// The one style here that is a plain object rather than a function, so it cannot
-// read `c` — a module-level const would freeze the load-time palette, so this is
-// a function like its siblings below. It was the last radius literal in the app
-// (VU-6) precisely because it was the last plain object.
-export const btn = (): React.CSSProperties => ({
-  padding: "7px 14px",
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  border: "none",
-  borderRadius: c.radiusChip,
-  cursor: "pointer",
-  fontFamily: "inherit",
-});
-export const chipBtn = (): React.CSSProperties => ({
-  padding: "4px 10px",
-  fontSize: c.fontXs,
-  fontWeight: 500,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  cursor: "pointer",
-  fontFamily: "inherit",
-});
-export const pre = (): React.CSSProperties => ({
-  margin: 0,
-  padding: 12,
-  background: c.bg,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontSize: c.fontSm,
-  fontFamily: c.mono,
-  color: c.textSec,
-  lineHeight: 1.6,
-  overflow: "auto",
 });
 export const banner = (color: string): React.CSSProperties => ({
   padding: "10px 14px",

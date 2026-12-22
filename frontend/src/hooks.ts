@@ -205,7 +205,7 @@ export function useSidebarCollapsed(): [boolean, () => void] {
 // Pure response-shape helpers live in utils/paging (no React/DOM/theme imports so
 // they're unit-testable in node); re-exported here so existing
 // `import { rows, paged } from "../hooks"` call sites are unchanged.
-export { rows, paged, type Paged } from "./utils/paging";
+export { rows, paged } from "./utils/paging";
 
 // useClientPager is the client-side analogue of the server `paged()` path: it
 // pages an already-resident, already-filtered array in the browser (no extra

@@ -71,14 +71,6 @@ export function TraceId({ id, color }: { id?: string | null; color?: string }) {
 
 // ── small components ─────────────────────────────────────────────────────────
 
-export function Card({ children }: { children: ReactNode }) {
-  return (
-    <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
-      {children}
-    </div>
-  );
-}
-
 // History result/status badge — renders the canonical six-state vocabulary
 // (V1.1-4): Success · Failed · Warn · Skipped · Running · Paused. Colour + label
 // come from the single shared source (components/ui) so every status surface
@@ -307,7 +299,6 @@ export function RunContact({ contact, critical, agencyContact }: { contact: stri
 // namespace for a pager. Re-exported here unchanged so the History/Workflows tabs'
 // existing `from "./shared"` imports keep compiling with no edits.
 export { usePager, Pager } from "../../components/ui";
-export type { PagerState } from "../../components/ui";
 
 export const filterBar: CSSProperties = {
   display: "flex",

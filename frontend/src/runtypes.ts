@@ -8,7 +8,6 @@
 // runtypes.test.ts so a backend addition fails the build loudly instead of
 // silently missing from a picker.
 export const RUN_TYPES = ["bash", "perl", "powershell", "python", "ansible", "terraform"] as const;
-export type RunType = (typeof RUN_TYPES)[number];
 
 // Run types only an agent can run: they need the local ansible/terraform
 // toolchain, which the local runner (the server, over SSH) does not have

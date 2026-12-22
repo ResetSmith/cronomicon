@@ -55,19 +55,6 @@ export interface Workflow {
   steps?: WfStep[];
 }
 
-export interface WfRun {
-  traceId: string;
-  workflowId?: number;
-  workflowName?: string;
-  status?: string;
-  scope?: string;
-  triggeredBy?: string | null;
-  startedAt?: string | null;
-  completedAt?: string | null;
-  durationMs?: number | null;
-  jobTraceIds?: string[];
-}
-
 export interface WfRunStep {
   id?: string;
   stepIndex?: number;

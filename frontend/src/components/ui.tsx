@@ -17,13 +17,11 @@ import shellIconDark from "../assets/shell-tips-dark.webp";
 import { globalAgencyName } from "../globalName";
 import { useSectionOpen } from "./sectionChoices";
 // 2.7.2: the one way a moment is drawn (its own module, as sectionChoices is).
-export { When, useNow } from "./When";
+export { When } from "./When";
 
 // ── Status → color/tint ──────────────────────────────────────────────────────
 // Maps semantic run/job statuses onto the palette. `bg` uses the prototype's
 // tinted background tokens so badges/banners match exactly.
-export type Status = "success" | "warning" | "danger" | "running" | "info" | "paused" | "idle";
-
 export function statusTone(status?: string | null): { color: string; bg: string } {
   switch (status) {
     case "success":

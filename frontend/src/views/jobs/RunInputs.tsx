@@ -416,8 +416,3 @@ export function RunInputsPanel({
     </div>
   );
 }
-
-// ── Disclosure ───────────────────────────────────────────────────────────────
-// RP-4 — promoted to components/ui.tsx so the Composer shares it; re-exported
-// here so the fold's birthplace keeps working as an import site.
-export { Disclosure } from "../../components/ui";

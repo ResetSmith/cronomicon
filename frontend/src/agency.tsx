@@ -62,7 +62,8 @@ type AgencyCtx = {
   onOverview: boolean;
   choices: AgencyChoice[];
   canOverview: boolean;
-  /** The built-in agency's name now (2.5.2 GR); read it with useGlobalName. */
+  /** The built-in agency's name now (2.5.2 GR). Outside this context read
+   * globalAgencyName(); never write the literal, which a rename makes wrong. */
   globalName: string;
   /** The person's own default, as stored (null when none). */
   storedDefault: string | null;
@@ -91,17 +92,6 @@ export function useAgency(): AgencyCtx {
  * provider (a test, the login screen): null there. */
 export function useAgencyOptional(): AgencyCtx | null {
   return useContext(Ctx);
-}
-
-/**
- * useGlobalName — the built-in agency's name now (2.5.2 GR): "Central" on a new
- * installation, "Global" on an older one until a global administrator renames
- * it. Read it here, never write the literal: an owner name compared with
- * "Global" stops matching the day the agency is renamed. "Global" outside the
- * provider (a test) or from a server that does not say.
- */
-export function useGlobalName(): string {
-  return useContext(Ctx)?.globalName ?? "Global";
 }
 
 /**
