@@ -12,12 +12,15 @@ import { join, relative } from "node:path";
 //   - hour12 / hourCycle: the clock is the person's, applied in one place;
 //   - a relative suffix built in code ("${n}m ago", n + "m ago", "… from now");
 //   - fmtInAppZone with no options (the locale's numeric form);
-//   - Intl.DateTimeFormat with hours (no zone, no clock).
+//   - Intl.DateTimeFormat with hours (no zone, no clock);
+//   - a datetime-local input outside ZoneDateTimeInput (the browser's clock).
 // Production files only; read as bytes, since three files carry NULs and a
 // line-oriented tool can skip them.
 
 const ROOT = join(__dirname);
 const SKIP_FILES = new Set(["utils/datetime.ts", "api/schema.d.ts"]);
+// The one date-and-time input: every other picker goes through it (2.7.2 F7).
+const PICKER_FILE = "components/ZoneDateTimeInput.tsx";
 // A number's thousands grouping, not a date.
 const ALLOWED_LINES = ["{shown.toLocaleString()} of {total.toLocaleString()}"];
 
@@ -42,6 +45,9 @@ const RULES: { name: string; re: RegExp }[] = [
   // Hours drawn by Intl directly skip the app zone and the clock. (Reading
   // the browser's zone name, or a date-only key, is fine.)
   { name: "Intl.DateTimeFormat with hours", re: /Intl\.DateTimeFormat\([^)]*\bhour\b/ },
+  // A date-and-time picker reads the browser's wall clock unless it is
+  // ZoneDateTimeInput, which reads the app zone and names it.
+  { name: "a datetime-local input outside ZoneDateTimeInput", re: /type=\{?["']datetime-local["']/ },
 ];
 
 export function violations(text: string, rel: string): string[] {
@@ -68,6 +74,7 @@ describe("one way to draw a moment (2.7.2)", () => {
       "x = fmtInAppZone(at);",
       "x = fmtInAppZone(new Date(t).toISOString());",
       'new Intl.DateTimeFormat(undefined, { hour: "2-digit" })',
+      '<input type="datetime-local" value={v} />',
     ];
     for (const line of bad) expect(violations(line, "x.ts"), line).toHaveLength(1);
     const fine = [
@@ -87,7 +94,8 @@ describe("one way to draw a moment (2.7.2)", () => {
     for (const p of files(ROOT)) {
       const rel = relative(ROOT, p).split("\\").join("/");
       if (SKIP_FILES.has(rel)) continue;
-      found.push(...violations(readFileSync(p).toString("utf8"), rel));
+      const v = violations(readFileSync(p).toString("utf8"), rel);
+      found.push(...(rel === PICKER_FILE ? v.filter((x) => !x.includes("datetime-local input")) : v));
     }
     expect(found, `draw a moment through utils/datetime.ts or <When>:\n${found.join("\n")}`).toEqual([]);
   });

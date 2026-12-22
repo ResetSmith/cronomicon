@@ -33,7 +33,8 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn 
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
 import { RenameDialog } from "../components/RenameDialog";
-import { fmtInAppZone, fmtStamp } from "../utils/datetime";
+import { fmtInAppZone, fmtStamp, nextHourInAppZone } from "../utils/datetime";
+import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { TodayForbiddenNote } from "./scheduling/TodayForbiddenNote";
 
@@ -399,14 +400,15 @@ export function Workflows() {
   // AR — "Run later": park the trigger as a pending run at a chosen instant.
   // Visible on Schedules → Upcoming (badged ad-hoc, cancellable) until it fires.
   const [laterFor, setLaterFor] = useState<Workflow | null>(null);
-  const [laterAt, setLaterAt] = useState("");
+  // 2.7.2 (F7): an instant, typed in the app zone (ZoneDateTimeInput).
+  const [laterAt, setLaterAt] = useState<string | null>(null);
   const scheduleLater = async () => {
     if (!laterFor) return;
-    const d = new Date(laterAt);
-    if (!laterAt.trim() || Number.isNaN(d.getTime())) {
+    if (!laterAt) {
       setActionError("Pick a valid date and time.");
       return;
     }
+    const d = new Date(laterAt);
     setBusyId(laterFor.id);
     setActionError(null);
     const { error: err } = await api.POST("/workflows/{workflowId}/trigger", {
@@ -418,9 +420,9 @@ export function Workflows() {
       setActionError(`Schedule failed for ${laterFor.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
       return;
     }
-    fireToast(`Run scheduled: ${laterFor.name} · ${fmtInAppZone(d.toISOString(), { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`);
+    fireToast(`Run scheduled: ${laterFor.name} · ${fmtInAppZone(d.toISOString(), { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`);
     setLaterFor(null);
-    setLaterAt("");
+    setLaterAt(null);
     setRefresh((n) => n + 1);
   };
 
@@ -639,10 +641,7 @@ export function Workflows() {
               disabled={busyId === w.id}
               title="Schedule a one-time run of this workflow"
               onClick={() => {
-                const d = new Date(Date.now() + 60 * 60 * 1000);
-                d.setMinutes(0, 0, 0);
-                const pad = (n: number) => String(n).padStart(2, "0");
-                setLaterAt(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`);
+                setLaterAt(nextHourInAppZone());
                 setLaterFor(w);
               }}
             >
@@ -935,14 +934,9 @@ export function Workflows() {
           <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 12, lineHeight: 1.5 }}>
             Schedules a <strong>one-time run</strong> of this workflow. It appears under{" "}
             <strong>Schedules → Upcoming</strong> (badged <em>ad-hoc</em>) until it fires, where it can be
-            cancelled. Entered in your timezone.
+            cancelled.
           </div>
-          <input
-            type="datetime-local"
-            value={laterAt}
-            onChange={(e) => setLaterAt(e.target.value)}
-            style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "6px 8px", fontSize: c.fontSm, width: 220 }}
-          />
+          <ZoneDateTimeInput value={laterAt} onChange={setLaterAt} ariaLabel="Run at" />
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
             <Btn small onClick={() => setLaterFor(null)}>Cancel</Btn>
             <Btn small primary disabled={busyId === laterFor.id} onClick={scheduleLater}>

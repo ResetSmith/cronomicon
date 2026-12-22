@@ -33,7 +33,8 @@ import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
 import { buildRunSummary, type SummaryAccent } from "./jobs/runSummary";
 import { SummaryGroups } from "./jobs/SummaryRail";
-import { fmtDuration, fmtInAppZone } from "../utils/datetime";
+import { fmtDuration, fmtInAppZone, nextHourInAppZone } from "../utils/datetime";
+import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { RunCalendarNote } from "./scheduling/RunCalendarNote";
 import { FreezeNote } from "./freezes/FreezeNote";
 import { freezesWords, type FreezeInForceView } from "./freezes/freezeWords";
@@ -3306,7 +3307,7 @@ export function RunDialog({
               Now — enqueue immediately
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text, cursor: "pointer" }}>
-              <input type="radio" checked={runAt !== null} onChange={() => setRunAt(defaultRunAtISO())} />
+              <input type="radio" checked={runAt !== null} onChange={() => setRunAt(nextHourInAppZone())} />
               At a specific time
             </label>
             {/* CAL-14/CAL-15 — the same note answers both: whether the chosen
@@ -3320,17 +3321,16 @@ export function RunDialog({
             />
             {runAt !== null && (
               <div style={{ marginLeft: 24, display: "flex", flexDirection: "column", gap: 4 }}>
-                <input
-                  type="datetime-local"
-                  value={isoToLocalInput(runAt)}
-                  onChange={(e) => {
-                    const iso = localInputToISO(e.target.value);
+                {/* 2.7.2 (F7): typed in the app zone, which the field names. */}
+                <ZoneDateTimeInput
+                  value={runAt}
+                  ariaLabel="Run at"
+                  onChange={(iso) => {
                     if (iso) setRunAt(iso);
                   }}
-                  style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "6px 8px", fontSize: c.fontSm, width: 220 }}
                 />
                 <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-                  Entered in your timezone · fires {fmtInAppZone(runAt, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} (app zone).
+                  Fires {fmtInAppZone(runAt, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.
                   Settings are frozen now; the run appears under Schedules → Upcoming until it fires, where it can be cancelled.
                 </span>
               </div>
@@ -3511,26 +3511,6 @@ export function RunDialog({
   );
 }
 
-// AR helpers — datetime-local speaks the browser's wall clock; the API speaks
-// absolute ISO instants.
-function defaultRunAtISO(): string {
-  // Default the picker one hour out, on the hour — a sane, obviously-editable start.
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  d.setMinutes(0, 0, 0);
-  return d.toISOString();
-}
-function isoToLocalInput(iso: string): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
-  const d = new Date(t);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-function localInputToISO(v: string): string | null {
-  if (!v.trim()) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
 
 // RX-4 — the Stop dialog. The operator picks what the stop MEANT; the run's
 // status becomes that, and killedBy records them either way. The default is

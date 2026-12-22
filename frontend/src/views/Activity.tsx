@@ -5,7 +5,8 @@ import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import { c, outcomeColor } from "../theme";
 import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, inputStyle, statusLabel, usePager } from "../components/ui";
-import { fmtInAppZone } from "../utils/datetime";
+import { fmtInAppZone, appZoneName } from "../utils/datetime";
+import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 
 export interface Entry {
   id?: number;
@@ -143,24 +144,6 @@ export const WINDOWS = [
 type WindowKey = (typeof WINDOWS)[number]["key"];
 type RangeKey = WindowKey | "custom";
 
-// datetime-local speaks the BROWSER's wall clock while the API speaks absolute
-// instants — the same seam the AR run-scheduler picker documents, and these
-// convert the same way rather than inventing a second convention. Note the app
-// can be configured to DISPLAY a different zone; where it is, the picker's
-// clock and the feed's timestamps differ, so the control names the zone it is
-// taking input in instead of leaving the operator to discover the offset.
-export function localInputToISO(v: string): string | null {
-  if (!v.trim()) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-function browserZoneLabel(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
-  } catch {
-    return "local time";
-  }
-}
 
 // The seven wire kinds (ActivityKind). Start/end pairs stay separate here on
 // purpose: "which runs FAILED" is a run-end question and the outcome badge only
@@ -232,8 +215,11 @@ export function Activity() {
   const [mineOnly, setMineOnlyRaw] = useState(false);
   const [actorSel, setActorSelRaw] = useState<ActorSel | null>(null);
   const [windowKey, setWindowKeyRaw] = useState<RangeKey>("72h");
-  const [customFrom, setCustomFromRaw] = useState("");
-  const [customTo, setCustomToRaw] = useState("");
+  // 2.7.2 (F7): instants, typed in the app zone (ZoneDateTimeInput). Before,
+  // the range read the browser's wall clock while every row is drawn in the
+  // app zone.
+  const [customFrom, setCustomFromRaw] = useState<string | null>(null);
+  const [customTo, setCustomToRaw] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const pager = usePager();
   // A burst of keystrokes is one query, not one per character.
@@ -249,8 +235,8 @@ export function Activity() {
   const setMineOnly = (v: boolean) => { setMineOnlyRaw(v); if (v) setActorSelRaw(null); pager.setPage(0); };
   const setActorSel = (sel: ActorSel | null) => { setActorSelRaw(sel); if (sel) setMineOnlyRaw(false); pager.setPage(0); };
   const setWindowKey = (k: RangeKey) => { setWindowKeyRaw(k); pager.setPage(0); };
-  const setCustomFrom = (v: string) => { setCustomFromRaw(v); pager.setPage(0); };
-  const setCustomTo = (v: string) => { setCustomToRaw(v); pager.setPage(0); };
+  const setCustomFrom = (v: string | null) => { setCustomFromRaw(v); pager.setPage(0); };
+  const setCustomTo = (v: string | null) => { setCustomToRaw(v); pager.setPage(0); };
 
   const isCustom = windowKey === "custom";
   const window_ = WINDOWS.find((w) => w.key === windowKey);
@@ -260,13 +246,13 @@ export function Activity() {
   // feed that has not changed. A custom range moves only when its inputs do.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const from = useMemo(
-    () => (isCustom ? localInputToISO(customFrom) : new Date(Date.now() - (window_?.hours ?? 72) * 3600 * 1000).toISOString()),
+    () => (isCustom ? customFrom : new Date(Date.now() - (window_?.hours ?? 72) * 3600 * 1000).toISOString()),
     [windowKey, customFrom],
   );
   // `to` is only ever sent by a custom range. The relative windows are all
   // "…until now", and sending an explicit now() would freeze the feed's upper
   // edge at page-load time — events arriving after it would silently never show.
-  const to = isCustom ? localInputToISO(customTo) : null;
+  const to = isCustom ? customTo : null;
 
   // What the empty-state copy calls the range it searched. A half-open custom
   // range is described honestly rather than pretending it has both ends.
@@ -440,16 +426,14 @@ export function Activity() {
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: -6, marginBottom: 16 }}>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontXs, color: c.textSec }}>
             From
-            <input type="datetime-local" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)}
-              aria-label="Range start" style={{ ...inputStyle(), width: 210 }} />
+            <ZoneDateTimeInput value={customFrom} onChange={setCustomFrom} ariaLabel="Range start" showZone={false} />
           </label>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontXs, color: c.textSec }}>
             To
-            <input type="datetime-local" value={customTo} onChange={(e) => setCustomTo(e.target.value)}
-              aria-label="Range end" style={{ ...inputStyle(), width: 210 }} />
+            <ZoneDateTimeInput value={customTo} onChange={setCustomTo} ariaLabel="Range end" showZone={false} />
           </label>
           <span style={{ color: c.textMuted, fontSize: c.fontXs }}>
-            Times are {browserZoneLabel()}. Leave either end blank for an open range.
+            Times are {appZoneName()}, as the feed shows them. Leave either end blank for an open range.
           </span>
         </div>
       )}
