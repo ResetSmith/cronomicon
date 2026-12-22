@@ -2857,20 +2857,3 @@ export function Field({
     </div>
   );
 }
-
-// ── The column model (CO-2) ──────────────────────────────────────────────────
-// Re-exported so an adopting view keeps ONE import for its table vocabulary,
-// the same way it already gets ResizableTh / SortableLabel / thStyle from here.
-// The implementation lives in ./table to keep this file from growing a second
-// subject; importing either path is equivalent.
-export {
-  TableHead,
-  renderCells,
-  minWidthOf,
-  useTableColumns,
-  mergeOrder,
-  type TableColumn,
-  type TableColumnsApi,
-  type TableSortApi,
-  type ColumnWidthsApi,
-} from "./table";

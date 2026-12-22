@@ -39,7 +39,7 @@ function subscribe(listener: () => void): () => void {
 const noSubscribe = () => () => {};
 
 // useNow is the current time, re-read every 30 s while `enabled`.
-export function useNow(enabled = true): number {
+function useNow(enabled = true): number {
   useSyncExternalStore(enabled ? subscribe : noSubscribe, () => (enabled ? tick : 0));
   return Date.now();
 }
