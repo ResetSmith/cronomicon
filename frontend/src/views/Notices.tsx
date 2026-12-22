@@ -5,7 +5,7 @@ import { useGet } from "../hooks";
 import { AlertBanner, Btn, Disclosure, InlineLoading, Pager } from "../components/ui";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { globalAgencyName } from "../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../globalName";
 import { fmtStampFull } from "../utils/datetime";
 import { agencyLabel } from "../globalName";
 
@@ -204,7 +204,7 @@ export function Notices() {
     g.items.push(n);
     groups.set(n.agencyId, g);
   }
-  const ordered = [...groups].sort(([a, ga], [b, gb]) => (a === "global" ? -1 : b === "global" ? 1 : ga.name.localeCompare(gb.name)));
+  const ordered = [...groups].sort(([a, ga], [b, gb]) => (a === GLOBAL_AGENCY ? -1 : b === GLOBAL_AGENCY ? 1 : ga.name.localeCompare(gb.name)));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 980 }}>

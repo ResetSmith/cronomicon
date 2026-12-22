@@ -5,7 +5,7 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { globalOnly } from "../../api/globalAdmin";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { Btn, Card, Chip, ReadOnlyFields, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
 import { InlineLoading, Rule } from "../../components/ui";
 import { appAddress } from "../../alertLink";
@@ -446,7 +446,7 @@ function RunNotificationsCard({ canWrite }: { canWrite: boolean }) {
 // whose card this is, reads every agency's, and Global's are kept.
 function GlobalTargets() {
   const q = useGet<AlertTarget[]>(() => api.GET("/alert-targets", { headers: allReadable }), []);
-  const list = (Array.isArray(q.data) ? q.data : []).filter((t) => t.ownerAgency === "global");
+  const list = (Array.isArray(q.data) ? q.data : []).filter((t) => t.ownerAgency === GLOBAL_AGENCY);
   const central = globalAgencyName();
   return (
     <>

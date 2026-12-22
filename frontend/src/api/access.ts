@@ -14,14 +14,13 @@
 import { useEffect, useState } from "react";
 import { api } from "./client";
 import type { components } from "./schema";
-import { globalAgencyName } from "../globalName";
-import { agencyLabel } from "../globalName";
+import { GLOBAL_AGENCY, agencyLabel, globalAgencyName } from "../globalName";
 
 export type MyAccess = components["schemas"]["MyAccess"];
 export type AgencyRef = { id: string; name: string };
 
-/** The id of the built-in Global agency (migration 1220). */
-export const GLOBAL_AGENCY = "global";
+/** The id of the built-in Global agency (migration 1220); defined in globalName.ts. */
+export { GLOBAL_AGENCY };
 
 export async function fetchMyAccess(): Promise<MyAccess | null> {
   try {

@@ -8,6 +8,8 @@ import { c } from "../../theme";
 import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, filterBar, td, th, uniq, usePager } from "./shared";
 import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { fmtStamp } from "../../utils/datetime";
+import { useAgencyOptional } from "../../agency";
+import { GLOBAL_AGENCY, agencyLabel } from "../../globalName";
 
 // Default column widths (px) so table-layout:fixed has a sensible starting point
 // before the user drags (V1.1-7). Stored overrides come from useColumnWidths.
@@ -232,9 +234,12 @@ export function ChangeLogTab() {
 // in. The relation was judged when the row was written; rows from before
 // 2.5.1 carry none and show no mark.
 function ActorCell({ entry }: { entry: ChangeLogEntry }) {
+  // 2.7.2 (F10): the agencies by name, never by id.
+  const ag = useAgencyOptional();
+  const named = (id?: string | null) => (id ? (ag?.nameOf(id) ?? agencyLabel(id)) : agencyLabel(GLOBAL_AGENCY));
   const who = (entry.user ?? "—").split("@")[0];
   const mark = entry.actorRelation === "global_admin" ? "Global administrator" : entry.actorRelation === "outside" ? "Outside the agency" : null;
-  const title = [entry.user, mark ? `${mark} (${entry.agency ?? "global"})` : null, entry.actingAgency ? `acting in ${entry.actingAgency}` : null]
+  const title = [entry.user, mark ? `${mark} (${named(entry.agency)})` : null, entry.actingAgency ? `acting in ${named(entry.actingAgency)}` : null]
     .filter(Boolean)
     .join(" — ");
   return (

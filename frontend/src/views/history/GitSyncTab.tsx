@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { api, csrfHeader } from "../../api/client";
 import { RepoSelect, useRepoAdmin, useRepos } from "../../components/RepoPicker";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY, GLOBAL_REPO } from "../../globalName";
 import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
@@ -63,12 +63,12 @@ export function GitSyncTab() {
   // reason for a caller the server would refuse.
   const { repos } = useRepos();
   const [repoRaw, setRepoRaw] = useState("");
-  const repo = repoRaw || repos[0]?.id || "global";
+  const repo = repoRaw || repos[0]?.id || GLOBAL_REPO;
   const current = repos.find((r) => r.id === repo);
   const administers = useRepoAdmin();
-  const syncWhy = administers(current?.agencyId ?? "global")
+  const syncWhy = administers(current?.agencyId ?? GLOBAL_AGENCY)
     ? ""
-    : current && current.agencyId !== "global"
+    : current && current.agencyId !== GLOBAL_AGENCY
       ? `Only ${agencyLabel(current.agencyId, current.agencyName)}'s administrators (or a global administrator) can sync its repository.`
       : `${globalAgencyName()} has no repository to sync: choose an agency's repository.`;
   const [search, setSearchRaw] = useState("");

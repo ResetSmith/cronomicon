@@ -7,7 +7,7 @@ import { c } from "../../theme";
 import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { RepoSelect, repoLabel, useRepos } from "../../components/RepoPicker";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_REPO } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { statusLabel } from "../../components/ui";
 
@@ -151,7 +151,7 @@ export function SchedulePushesTab() {
       width: COL_W.repo,
       tdStyle: { color: c.textSec, fontSize: c.fontSm },
       cell: (r) => {
-        const row = repos.find((x) => x.id === (r.repoId || "global"));
+        const row = repos.find((x) => x.id === (r.repoId || GLOBAL_REPO));
         return row ? repoLabel(row) : r.repoId || globalAgencyName();
       },
     },

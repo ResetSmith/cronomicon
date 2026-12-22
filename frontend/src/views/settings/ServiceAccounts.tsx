@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, csrfHeader } from "../../api/client";
 import { c } from "../../theme";
 import { useAgencyOptional } from "../../agency";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { Btn, Card, SettingRow, StatusBadge, errMsg, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
 import { fmtStamp } from "../../utils/datetime";
 import { ZoneDateTimeInput } from "../../components/ZoneDateTimeInput";
@@ -70,7 +70,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
   // server now refuses it. In Global, "" is every agency's, for a global
   // administrator; elsewhere the agency in use.
   const ag = useAgencyOptional();
-  const fixedWhere: string | null = ag ? (ag.agency === "global" ? "" : ag.agency) : null;
+  const fixedWhere: string | null = ag ? (ag.agency === GLOBAL_AGENCY ? "" : ag.agency) : null;
   const where = fixedWhere ?? wherePick;
   const needsAgency = !canGrantEverywhere && where === "";
   // 2.7.2 (F7): an instant, typed in the app zone (ZoneDateTimeInput).
@@ -90,7 +90,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
     load();
     // LR-9 — Global is not separately grantable: a grant that reaches Global's
     // rows is one on every agency. So it is not offered as an agency here.
-    api.GET("/agencies").then(({ data }) => setAgencies(((data as Agency[]) ?? []).filter((a) => a.id !== "global")));
+    api.GET("/agencies").then(({ data }) => setAgencies(((data as Agency[]) ?? []).filter((a) => a.id !== GLOBAL_AGENCY)));
     api.GET("/roles").then(({ data }) => setRoles((data as Role[]) ?? []));
   }, [load]);
 

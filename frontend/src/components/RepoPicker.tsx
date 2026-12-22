@@ -3,6 +3,7 @@ import { api, fetchCapabilities } from "../api/client";
 import { agenciesFor, useMyAccess } from "../api/access";
 import { useGet } from "../hooks";
 import { c } from "../theme";
+import { GLOBAL_AGENCY, agencyLabel } from "../globalName";
 
 /**
  * The repositories of definitions (2.4.0 I3: every agency has one, Global's
@@ -25,10 +26,10 @@ export interface RepoRow {
 }
 
 /** The label a repository goes by on the screens: its agency's name. */
-export const repoLabel = (r: RepoRow) => (r.agencyName || r.agencyId) + (r.agencyId === "global" ? "" : "'s");
+export const repoLabel = (r: RepoRow) => agencyLabel(r.agencyId, r.agencyName) + (r.agencyId === GLOBAL_AGENCY ? "" : "'s");
 
 const byGlobalThenName = (a: RepoRow, b: RepoRow) =>
-  a.agencyId === "global" ? -1 : b.agencyId === "global" ? 1 : (a.agencyName ?? "").localeCompare(b.agencyName ?? "");
+  a.agencyId === GLOBAL_AGENCY ? -1 : b.agencyId === GLOBAL_AGENCY ? 1 : (a.agencyName ?? "").localeCompare(b.agencyName ?? "");
 
 export function useRepos(): { repos: RepoRow[]; loading: boolean } {
   const q = useGet<{ items?: RepoRow[] }>(() => api.GET("/git-repo-names") as never, []);
@@ -63,7 +64,7 @@ export function useRepoAdmin(): (agencyId: string | undefined) => boolean {
   return (agencyId) => {
     const flagged = repos.find((r) => r.agencyId === agencyId)?.canSync;
     if (flagged !== undefined) return flagged;
-    return global || (!!agencyId && agencyId !== "global" && mine.has(agencyId));
+    return global || (!!agencyId && agencyId !== GLOBAL_AGENCY && mine.has(agencyId));
   };
 }
 

@@ -5,7 +5,7 @@ import { useAgencyOptional } from "../../agency";
 import { useClientPager, useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, Pager, SectionLabel } from "../../components/ui";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { isFailed } from "../../components/runVocabulary";
 import { agencyLabel } from "../../globalName";
@@ -108,7 +108,7 @@ export function RunNotesPanel({
 }) {
   const ag = useAgencyOptional();
   const agencyName = agencyId ? (ag?.nameOf(agencyId) ?? agencyLabel(agencyId)) : "this agency";
-  const central = ag?.nameOf("global") ?? globalAgencyName();
+  const central = ag?.nameOf(GLOBAL_AGENCY) ?? globalAgencyName();
   const q = useGet<RunNotes>(
     () =>
       kind === "workflow"

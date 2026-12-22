@@ -8,6 +8,7 @@ import { c } from "./theme";
 import { setGlobalAgencyName } from "./globalName";
 import { useTime } from "./timezone-context";
 import { agencyLabel } from "./globalName";
+import { GLOBAL_AGENCY } from "./globalName";
 
 // The agency switcher (2.4.4; plan-2.4.4 §3, SW-1 to SW-19).
 //
@@ -25,8 +26,6 @@ import { agencyLabel } from "./globalName";
 
 export const OVERVIEW = "overview";
 export const AGENCY_PARAM = "agency";
-/** The built-in agency's id: fixed, whatever it is called (2.5.2 GR). */
-const GLOBAL_AGENCY_ID = "global";
 
 /**
  * VIEW_PARAMS are the query parameters that say how a page is shown, and are
@@ -172,7 +171,7 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
     (id: string) =>
       id === OVERVIEW
         ? "All agencies"
-        : id === GLOBAL_AGENCY_ID
+        : id === GLOBAL_AGENCY
           ? (me?.choices.find((ch) => ch.id === id)?.name ?? me?.globalName ?? "Global")
           : agencyLabel(id, me?.choices.find((ch) => ch.id === id)?.name), // 2.7.2 (F10): never the id
     [me],

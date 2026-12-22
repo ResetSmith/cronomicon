@@ -7,7 +7,7 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
 import { useAgencyOptional } from "../../agency";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { AlertBanner, ConfirmDialog, SearchBar, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
 import { Btn, Card, csrfHeader, errMsg, inputStyle, tdStyle, thStyle } from "./ui";
 import { fmtStamp } from "../../utils/datetime";
@@ -326,7 +326,7 @@ function AccessGrantsCard() {
   // LR-9 — Global is not separately grantable: a grant that reaches Global's
   // rows is one on every agency. So it is not offered as an agency to grant on
   // or to filter by.
-  const grantable = agencies.filter((a) => a.id !== "global");
+  const grantable = agencies.filter((a) => a.id !== GLOBAL_AGENCY);
 
   const [adGroup, setAdGroup] = useState("");
   const [role, setRole] = useState("");
@@ -356,7 +356,7 @@ function AccessGrantsCard() {
   // server now refuses it (agency_context_mismatch). So "where" is the agency
   // in use; in Global it is "every agency", for a global administrator.
   const ag = useAgencyOptional();
-  const fixedWhere: string | null = ag ? (ag.agency === "global" ? (canGrantEverywhere ? "*" : "") : ag.agency) : null;
+  const fixedWhere: string | null = ag ? (ag.agency === GLOBAL_AGENCY ? (canGrantEverywhere ? "*" : "") : ag.agency) : null;
   const where = fixedWhere ?? wherePick;
   const listQ = useGet<{ groups?: string[] }>(
     () =>
@@ -544,7 +544,7 @@ function AccessGrantsCard() {
           {!grantsQ.loading && grants.length === 0 && (
             <tr>
               <td style={tdStyle()} colSpan={4}>
-                {ag && ag.agency !== "global" && !ag.onOverview ? (
+                {ag && ag.agency !== GLOBAL_AGENCY && !ag.onOverview ? (
                   // 2.5.6 ON-2: the list is the agency in use's (2.4.4), so the
                   // sentence is about it, and global administrators reach it
                   // through their grant on every agency.

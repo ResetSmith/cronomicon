@@ -16,6 +16,7 @@ import { relationLabel } from "../history/RunNotes";
 import { c } from "../../theme";
 import { CreateFirstAgencyCard } from "./FirstAgency";
 import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
+import { GLOBAL_AGENCY } from "../../globalName";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5, OP-21 to OP-26; the
 // Operations overview of 2.4.4 F3 until then). One page across every agency,
@@ -283,8 +284,8 @@ function OverviewScore() {
       buildScoreMarks(runs, upcoming, runnerNames, {
         run: (r) => r.jobName ?? "—",
         upcoming: (u) => u.ownerName ?? "—",
-        runAgency: (r) => ag.nameOf(r.ownerAgency || "global"),
-        upcomingAgency: (u) => u.ownerAgencies?.[0] ?? ag.nameOf("global"),
+        runAgency: (r) => ag.nameOf(r.ownerAgency || GLOBAL_AGENCY),
+        upcomingAgency: (u) => u.ownerAgencies?.[0] ?? ag.nameOf(GLOBAL_AGENCY),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [runsQ.data, upcomingQ.data, runnerNames],
@@ -488,7 +489,7 @@ export function AllAgenciesDashboard() {
             setAckFor(null);
             q.refetch();
           }}
-          central={ag.nameOf("global")}
+          central={ag.nameOf(GLOBAL_AGENCY)}
           th={th}
           td={td}
           link={link}

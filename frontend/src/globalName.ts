@@ -32,6 +32,13 @@ export function administrationLabel(name: string): string {
   return /administration/i.test(name) ? name : `${name} · administration`;
 }
 
+/** The built-in agency's id, fixed whatever it is called (2.5.2 GR, migration
+ *  1220). The one spelling (2.7.2 F11; api/access.ts re-exports it). */
+export const GLOBAL_AGENCY = "global";
+
+/** The built-in agency's REPOSITORY id: the same word, another thing. */
+export const GLOBAL_REPO = "global";
+
 // 2.7.2 (F10, UN-Q5) — how an agency is named on screen, one rule: the built-in
 // agency by its current name, an agency by its name, and one whose name the
 // caller cannot know as UNKNOWN_AGENCY, never its id (a 019… id read as a
@@ -40,7 +47,7 @@ export const UNKNOWN_AGENCY = "an agency you cannot see";
 
 export function agencyLabel(id: string | null | undefined, name?: string | null): string {
   if (name && name.trim()) return name;
-  if (!id || id === "global") return globalAgencyName();
+  if (!id || id === GLOBAL_AGENCY) return globalAgencyName();
   return UNKNOWN_AGENCY;
 }
 

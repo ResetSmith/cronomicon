@@ -76,7 +76,7 @@ export function RepositoriesSection({ isGlobal }: { isGlobal: boolean }) {
   const here = useAgencyOptional();
   const inAgency = here && !here.onOverview ? here.agency : null;
   const mine = (isGlobal ? agencies : agenciesFor(access ?? null, "configureApp")).filter(
-    (a) => a.id !== "global" && (!inAgency || a.id === inAgency),
+    (a) => a.id !== GLOBAL_AGENCY && (!inAgency || a.id === inAgency),
   );
   // An agency with a row (Global's has one even unconfigured) is edited on
   // that row's card; only one with none gets a Connect card (from R8's review).
@@ -284,7 +284,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
       </div>
       {open && (
         <div style={{ fontSize: c.fontSm, marginTop: 10 }}>
-          <SettingRow label="Repository URL" hint={repo.agencyId === "global" ? undefined : hostsHint(hosts)}>
+          <SettingRow label="Repository URL" hint={repo.agencyId === GLOBAL_AGENCY ? undefined : hostsHint(hosts)}>
             <input
               aria-label="Repository URL"
               value={form.repoUrl ?? ""}
@@ -406,7 +406,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
             </div>
           )}
           {msg && <div role={msg.ok ? "status" : "alert"} style={{ marginTop: 8, color: msg.ok ? c.success : c.danger }}>{msg.text}</div>}
-          {repo.agencyId !== "global" && !unconnected && (
+          {repo.agencyId !== GLOBAL_AGENCY && !unconnected && (
             // A repository is not disconnected (IN-2): it goes with its agency,
             // when the agency is empty (IN-13). One place deletes, and names
             // what keeps it (2.4.2, question 54).
@@ -436,7 +436,7 @@ function LeftoverRepoCard() {
   const [err, setErr] = useState<string | undefined>(undefined);
   const [removed, setRemoved] = useState(false);
   useEffect(() => {
-    api.GET("/agencies/{agencyId}/git-repo", { params: { path: { agencyId: "global" } } }).then(({ data }) => {
+    api.GET("/agencies/{agencyId}/git-repo", { params: { path: { agencyId: GLOBAL_AGENCY } } }).then(({ data }) => {
       const r = data as (GitRepo & { leftover?: boolean }) | undefined;
       setRepo(r?.leftover ? r : null);
     });
@@ -445,7 +445,7 @@ function LeftoverRepoCard() {
     setBusy(true);
     setErr(undefined);
     const { error } = await api.DELETE("/agencies/{agencyId}/git-repo", {
-      params: { path: { agencyId: "global" }, header: csrfHeader },
+      params: { path: { agencyId: GLOBAL_AGENCY }, header: csrfHeader },
       body: rep as never,
     });
     setBusy(false);
