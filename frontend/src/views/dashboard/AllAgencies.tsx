@@ -7,7 +7,7 @@ import { Score } from "../../components/Score";
 import { buildScoreMarks, scoreTruncatedAt, type ScoreRun, type ScoreUpcoming } from "../../components/score-feed";
 import { ScoreCutNote, fetchScoreRuns } from "../../components/score-runs";
 import { excludeSuppressed } from "../scheduling/calendars";
-import { appZoneParts, fmtInAppZone } from "../../utils/datetime";
+import { appZoneParts, fmtInAppZone, fmtStamp } from "../../utils/datetime";
 import { useAgency } from "../../agency";
 import { Btn, InlineLoading, StatTile } from "../../components/ui";
 import { CriticalChip } from "../../components/Annotation";
@@ -207,10 +207,9 @@ export function hitHref(h: Hit): string {
   return h.kind === "job" ? `/runs?jobUid=${encodeURIComponent(h.id)}&${a}` : `/workflows?${a}`;
 }
 
+// 2.7.2 (F18): the app zone and the person's clock; it was the browser's.
 function when(at?: string | null): string {
-  if (!at) return "—";
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? at : d.toLocaleString();
+  return fmtStamp(at);
 }
 
 function Chip({ n, colour, title }: { n: number; colour: string; title: string }) {
@@ -291,7 +290,8 @@ function OverviewScore() {
     [runsQ.data, upcomingQ.data, runnerNames],
   );
   const now = Math.floor(Date.now() / 60_000) * 60_000;
-  const zone = (opts: Intl.DateTimeFormatOptions) => (at: number) => fmtInAppZone(new Date(at).toISOString(), { ...opts, hour12: false });
+  // 2.7.2 (UN-Q8): the person's clock, as the agency Dashboard's Score.
+  const zone = (opts: Intl.DateTimeFormatOptions) => (at: number) => fmtInAppZone(new Date(at).toISOString(), opts);
   return (
     <div data-testid="overview-score" style={{ marginBottom: 20 }}>
       <ScoreCutNote shown={runs.length} total={runsPage.totalItems} where=", one agency at a time" />
@@ -299,9 +299,9 @@ function OverviewScore() {
         marks={marks}
         now={now}
         hourInZone={(at) => appZoneParts(new Date(at)).hour}
-        labelInZone={zone({ hour: "2-digit", minute: "2-digit" })}
-        timeInZone={zone({ hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-        stampInZone={zone({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+        labelInZone={zone({ hour: "numeric", minute: "2-digit" })}
+        timeInZone={zone({ hour: "numeric", minute: "2-digit", second: "2-digit" })}
+        stampInZone={zone({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
         runHref={(t) => `/runs?trace=${encodeURIComponent(t)}`}
         onOpenRun={(t) => navigate(`/runs?trace=${encodeURIComponent(t)}`)}
         truncatedAt={scoreTruncatedAt(upcomingAll)}

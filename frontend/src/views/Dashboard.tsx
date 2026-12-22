@@ -242,12 +242,13 @@ function AgencyDashboard() {
   // scheduler fires in, and the zone /schedules/upcoming projects in. Browser-
   // local would visibly desync the marks from the gridlines.
   const hourInZone = (at: number) => appZoneParts(new Date(at)).hour;
-  const labelInZone = (at: number) => fmtInAppZone(new Date(at).toISOString(), { hour: "2-digit", minute: "2-digit", hour12: false });
+  // 2.7.2 (UN-Q8): the Score's axis and readout follow the person's clock.
+  const labelInZone = (at: number) => fmtInAppZone(new Date(at).toISOString(), { hour: "numeric", minute: "2-digit" });
   // SR-1 — seconds matter in a readout row: a cluster's members are up to one
   // notehead apart, and "did these run together or in sequence" is the question.
-  const timeInZone = (at: number) => fmtInAppZone(new Date(at).toISOString(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  const timeInZone = (at: number) => fmtInAppZone(new Date(at).toISOString(), { hour: "numeric", minute: "2-digit", second: "2-digit" });
   const stampInZone = (at: number) =>
-    fmtInAppZone(new Date(at).toISOString(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    fmtInAppZone(new Date(at).toISOString(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
   // Running + failed come from their own server-filtered feeds, so the counts are
   // exact (totalItems) and ssh-test-free (kind=job) rather than truncated to one

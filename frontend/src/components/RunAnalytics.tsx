@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { c } from "../theme";
+import { fmtDuration } from "../utils/datetime";
 
 // Run analytics (SL-E): stat tiles + most-common-failure list over a picked
 // window. The per-day charts this panel once drew (OutcomeBars / DurationLine)
@@ -34,17 +35,6 @@ const WINDOWS = [
   { label: "30d", days: 30 },
   { label: "90d", days: 90 },
 ];
-
-function fmtMs(ms?: number | null): string {
-  if (ms == null || ms <= 0) return "—";
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rem = Math.round(s % 60);
-  if (m < 60) return `${m}m ${rem}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
 
 function Stat({ label, value, tone, hint }: { label: string; value: string; tone?: string; hint?: string }) {
   return (
@@ -140,8 +130,8 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
           />
         ) : null}
         <Stat label="Failures" value={String(data?.failure ?? 0)} tone={(data?.failure ?? 0) > 0 ? c.danger : undefined} />
-        <Stat label="Median" value={fmtMs(data?.p50Ms)} hint="Median duration across the window." />
-        <Stat label="p95" value={fmtMs(data?.p95Ms)} hint="95th-percentile duration — the slow tail." />
+        <Stat label="Median" value={fmtDuration(data?.p50Ms, { precise: true })} hint="Median duration across the window." />
+        <Stat label="p95" value={fmtDuration(data?.p95Ms, { precise: true })} hint="95th-percentile duration — the slow tail." />
         <Stat
           label="Late"
           value={String(data?.slaBreaches ?? 0)}

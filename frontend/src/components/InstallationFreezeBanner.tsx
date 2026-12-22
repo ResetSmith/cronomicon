@@ -23,7 +23,7 @@ export type InstallationFreeze = {
 
 /** A freeze's moment in words, in the app zone ("Fri, 24 Oct, 18:00"). */
 export function freezeWhen(iso?: string): string {
-  return fmtInAppZone(iso, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return fmtInAppZone(iso, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
 
 /** The window in words, with the zone named (FZ-4, FZ-5). */

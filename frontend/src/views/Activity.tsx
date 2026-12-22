@@ -109,16 +109,16 @@ function instantSpan(members: Entry[]): { earliest?: string; latest?: string } {
 
 // Every absolute time in this view goes through the app-zone helpers, so a
 // collapsed range means the same wall clock as the single rows around it.
+// 2.7.2: the hours follow the person's clock (fmtInAppZone applies it).
 const AT_FMT: Intl.DateTimeFormatOptions = {
   month: "short",
   day: "numeric",
   year: "numeric",
-  hour: "2-digit",
+  hour: "numeric",
   minute: "2-digit",
-  hour12: false,
 };
 const DAY_FMT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
-const TIME_FMT: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hour12: false };
+const TIME_FMT: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
 
 /** "Jul 27, 2026, 14:02 – 14:37" within one app-zone day, both dates across a boundary. */
 export function fmtSpan(earliest?: string, latest?: string): string {
