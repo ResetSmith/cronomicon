@@ -977,7 +977,7 @@ func (s *Server) pushCatalogueCalendar(w http.ResponseWriter, r *http.Request) {
 		return ks
 	}()...) {
 		if perm := calendarKindPerm(kind); !id.GlobalAdmin(perm) {
-			why := " writes ordinary calendars, which takes compose on every agency"
+			why := " writes ordinary calendars, which takes Create jobs & workflows on every agency"
 			if kind {
 				why = " sets, changes or lifts a freeze, which takes Manage freezes on every agency"
 			}

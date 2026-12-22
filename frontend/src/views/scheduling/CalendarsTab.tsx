@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { CreationAgencyPicker, useCreationAgencies } from "../../components/CreationAgencyPicker";
+import { PERMISSIONS } from "../../api/permissions";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
 import { Btn, Input, SkeletonRows, TableSurface, inputStyle,
@@ -210,7 +211,7 @@ export function CalendarsTab() {
           mayTake={(freeze) =>
             freeze
               ? freezesHere(agencyInUse) || "Copying a freeze calendar takes Manage freezes on this agency."
-              : composesHere(agencyInUse) || "Copying a calendar takes compose on this agency."
+              : composesHere(agencyInUse) || `Copying a calendar takes ${PERMISSIONS.compose.label} on this agency.`
           }
           onClose={() => setAddingFromCentral(false)}
           onAdded={() => {
@@ -500,8 +501,8 @@ function CalendarEditor({
     ? ""
     : mayFreeze
       ? isEdit
-        ? "Lifting a freeze calendar into an ordinary one takes compose on its agency as well as Manage freezes."
-        : "You may create freeze calendars here (Manage freezes), not ordinary ones (compose)."
+        ? `Lifting a freeze calendar into an ordinary one takes ${PERMISSIONS.compose.label} on its agency as well as Manage freezes.`
+        : `You may create freeze calendars here (Manage freezes), not ordinary ones (${PERMISSIONS.compose.label}).`
       : isEdit
         ? "Making a calendar a freeze takes Manage freezes on its agency as well as compose."
         : "Making a freeze calendar takes Manage freezes on its agency.";
@@ -616,7 +617,7 @@ function CalendarEditor({
       )}
       {readOnly && !origin && (
         <div role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>
-          Read-only. This calendar is {ownerName === globalAgencyName() ? `${ownerName}'s — only a global composer (Compose on every agency)` : `${ownerName}'s — only that agency's composers`} can
+          Read-only. This calendar is {ownerName === globalAgencyName() ? `${ownerName}'s — only someone with ${PERMISSIONS.compose.label} on every agency` : `${ownerName}'s — only someone with ${PERMISSIONS.compose.label} on it`} can
           change it.
         </div>
       )}

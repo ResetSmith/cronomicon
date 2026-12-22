@@ -7,6 +7,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useGet, rows } from "../hooks";
 import { useEnsureAgency } from "../agency";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { WorkflowCanvas } from "./workflows/WorkflowCanvas";
 import { WorkflowCanvasEditor } from "./workflows/WorkflowCanvasEditor";
@@ -839,7 +840,7 @@ export function WorkflowEditor() {
   if (canCompose === false) {
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
-        Building a workflow in the app requires the <strong>Compose</strong> permission on its agency.
+        Building a workflow in the app requires the <strong>{PERMISSIONS.compose.label}</strong> permission on its agency.
         A workflow that is a file of a repository is managed in Git: it is changed there.
       </div>
     );

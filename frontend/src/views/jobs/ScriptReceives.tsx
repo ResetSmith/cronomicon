@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
+import { PERMISSIONS } from "../../api/permissions";
 import { c } from "../../theme";
 import { Btn, Input, type EnvKV } from "../../components/ui";
 import { ComposeKeyPicker, ComposeReferencePicker, ReferenceRow } from "../../components/ReferenceBindings";
@@ -38,7 +39,7 @@ export interface PromptRow {
 
 type AddKind = "secret" | "var" | "key" | "fixed" | "prompt" | "passthrough";
 
-const NEEDS_MANAGE = "needs the Manage Env Vars permission";
+const NEEDS_MANAGE = `needs the ${PERMISSIONS.manageEnvVars.label} permission`;
 
 export function ScriptReceives({
   refBindings,

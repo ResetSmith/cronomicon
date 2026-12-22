@@ -3240,7 +3240,7 @@ export function RunDialog({
               value={sshCredential}
               onChange={(e) => setSshCredential(e.target.value)}
               disabled={!canPickKey}
-              title={canPickKey ? undefined : "Choosing the key a run logs in with requires the Manage Env Vars permission."}
+              title={canPickKey ? undefined : "Choosing the key a run logs in with requires the Manage variables & secrets permission."}
               style={{ ...inputStyle(), flex: 1, cursor: canPickKey ? "pointer" : "not-allowed", opacity: canPickKey ? 1 : 0.6 }}
             >
               <option value="">

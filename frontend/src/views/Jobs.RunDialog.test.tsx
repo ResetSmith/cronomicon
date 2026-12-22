@@ -1544,7 +1544,7 @@ describe("RunDialog — per-run reference additions", () => {
     for (const kind of [/^Stored secret/, /^Stored variable/, /^SSH key file/]) {
       const opt = add.getByRole("option", { name: kind }) as HTMLOptionElement;
       expect(opt.disabled).toBe(true);
-      expect(opt.textContent).toMatch(/needs the Manage Env Vars permission/);
+      expect(opt.textContent).toMatch(/needs the Manage variables & secrets permission/);
     }
     // A value for this run needs no such permission.
     expect((add.getByRole("option", { name: "Value for this run" }) as HTMLOptionElement).disabled).toBe(false);

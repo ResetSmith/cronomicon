@@ -145,7 +145,7 @@ func (s *Server) requireCalendarOwner(w http.ResponseWriter, r *http.Request, ow
 		return true
 	}
 	s.denyEntityAgency(w, r, id, calendarWritePerms, auth.AllScopes,
-		"a calendar belongs to one agency, and writing it takes compose (an ordinary calendar) or Manage freezes (a freeze calendar) on that agency")
+		"a calendar belongs to one agency, and writing it takes Create jobs & workflows (an ordinary calendar) or Manage freezes (a freeze calendar) on that agency")
 	return false
 }
 
@@ -177,7 +177,7 @@ func (s *Server) requireCalendarWrite(w http.ResponseWriter, r *http.Request, ow
 		if id.CanAgency(perm, owner) {
 			continue
 		}
-		why := "this is an ordinary calendar, and writing one takes compose on its agency"
+		why := "this is an ordinary calendar, and writing one takes Create jobs & workflows on its agency"
 		if kind {
 			why = "this is a freeze calendar (or would become one), and setting, changing or lifting a freeze takes Manage freezes on its agency"
 		}

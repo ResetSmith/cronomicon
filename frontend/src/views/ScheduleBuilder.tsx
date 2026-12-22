@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, fetchCapabilities, errMsg } from "../api/client";
 import { useEnsureAgency } from "../agency";
 import { CreationAgencyPicker, useCreationAgencies } from "../components/CreationAgencyPicker";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import type { components } from "../api/schema";
 import {
@@ -192,7 +193,7 @@ export function ScheduleBuilder() {
   if (canCompose === false) {
     return (
       <div role="note" style={{ color: c.textSec, maxWidth: 560 }}>
-        Building a schedule in the app requires the <strong>Compose</strong> permission on the agency the schedule belongs to.
+        Building a schedule in the app requires the <strong>{PERMISSIONS.compose.label}</strong> permission on the agency the schedule belongs to.
         A schedule that is a file of a repository is managed in Git: it is changed there.
       </div>
     );

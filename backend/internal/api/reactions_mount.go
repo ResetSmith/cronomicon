@@ -871,7 +871,7 @@ func (s *Server) requireReactionOwnerCompose(w http.ResponseWriter, r *http.Requ
 		return true
 	}
 	s.denyEntityAgency(w, r, id, auth.PermCompose, agency,
-		"a reaction belongs to its definition's agency, and writing it takes compose on that agency")
+		"a reaction belongs to its definition's agency, and writing it takes Create jobs & workflows on that agency")
 	return false
 }
 

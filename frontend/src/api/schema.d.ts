@@ -3066,7 +3066,7 @@ export interface paths {
          *
          *     How it connects follows where the scope stands (question 254): on a
          *     `key` scope, and for `prepare_new`, `login` with `sshCredential` (a
-         *     key the scope's agency may use; Manage Env Vars on its agency; 422
+         *     key the scope's agency may use; Manage variables & secrets on its agency; 422
          *     `key_not_assigned` for a key restricted to no runner); on a
          *     `certificate` scope, `login` alone, which a runner's grant must cover
          *     (422 `login_not_granted`). A run that logs in with a certificate
@@ -3099,7 +3099,7 @@ export interface paths {
          *     (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
          *     left. The run is of the hosts judged here (always recorded), never of
          *     a host a sync adds while it waits. A secret named for `becomeSecret`
-         *     needs Manage Env Vars on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
+         *     needs Manage variables & secrets on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
          *     CSRF required.
          */
         post: operations["startScopeSetupRun"];
@@ -8793,7 +8793,7 @@ export interface components {
          *
          *     A schedule built in the app belongs to one agency (v2.4.0), named by
          *     `ownerAgency` on create (Global's when absent). Creating, editing or
-         *     deleting one takes compose on that agency (403 otherwise); until v2.4.0
+         *     deleting one takes `compose` on that agency (403 otherwise); until v2.4.0
          *     every one was Global's and only an administrator holding compose and
          *     configureApp on every agency wrote them. A job or workflow binds its own
          *     agency's schedules only. The name is unique within the agency (409 when
@@ -8954,7 +8954,7 @@ export interface components {
          * @description A named set of wall-clock dates. Bound to schedule entries in two
          *     polarities; see ScheduleInput.skipCalendars / onlyCalendars.
          *
-         *     A calendar belongs to one agency (v2.4.0). Writing it takes compose on
+         *     A calendar belongs to one agency (v2.4.0). Writing it takes `compose` on
          *     that agency (403 otherwise), and since v2.5.9 (FO-11) a freeze
          *     calendar (`global`) takes manageFreezes there instead: every write
          *     needs the permission of the calendar's kind before AND after the

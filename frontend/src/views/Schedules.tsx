@@ -4,6 +4,7 @@ import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../api/access";
 import { useGet, rows, useClientPager, useInlineTags, useTableSort, useColumnWidths } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
@@ -204,8 +205,8 @@ function CatalogTab() {
     if (flagged === true || (flagged === undefined && (composeAdmin || access == null || composesOn.has(owner)))) return "";
     if (sched.source !== "cronomicon") return "";
     return owner === GLOBAL_AGENCY
-      ? `This schedule is ${agencyName(GLOBAL_AGENCY)}'s — only a global composer (Compose on every agency) can change it.`
-      : `This schedule belongs to ${agencyName(owner)} — only that agency's composers can change it.`;
+      ? `This schedule is ${agencyName(GLOBAL_AGENCY)}'s — only someone with ${PERMISSIONS.compose.label} on every agency can change it.`
+      : `This schedule belongs to ${agencyName(owner)} — only someone with ${PERMISSIONS.compose.label} on it can change it.`;
   };
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
@@ -638,7 +639,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             canCompose && authorWhy ? (
               <span role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>{authorWhy}</span>
             ) : canCompose ? null : (
-              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
+              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the {PERMISSIONS.compose.label} permission on its agency.</span>
             )
           ) : (
             <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />

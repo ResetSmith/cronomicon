@@ -1380,10 +1380,10 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		if !id.CanAnywhere(auth.PermManageEnvVars) {
 			if s.auth != nil {
 				s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-					auditDetails(r, "per-run reference additions need the Manage Env Vars permission"))
+					auditDetails(r, "per-run reference additions need the Manage variables & secrets permission"))
 			}
 			httpx.Fail(w, http.StatusForbidden, "forbidden",
-				"adding references to a run requires the Manage Env Vars permission")
+				"adding references to a run requires the Manage variables & secrets permission")
 			return
 		}
 		// Same bound as a stored binding set (L9): more is a mistake or a probe.
@@ -1485,10 +1485,10 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			if !id.CanAnywhere(auth.PermManageEnvVars) {
 				if s.auth != nil {
 					s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-						auditDetails(r, "selecting an SSH credential for a run needs the Manage Env Vars permission"))
+						auditDetails(r, "selecting an SSH credential for a run needs the Manage variables & secrets permission"))
 				}
 				httpx.Fail(w, http.StatusForbidden, "forbidden",
-					"selecting an SSH credential for a run requires the Manage Env Vars permission")
+					"selecting an SSH credential for a run requires the Manage variables & secrets permission")
 				return
 			}
 			// LR-73: the key of that label AS THIS RUN WILL SEE IT — its agency's
@@ -3963,7 +3963,7 @@ type runStepScope struct{ scope, owner string }
 // with a 403 that named the scope (present defect 91). A step whose job is gone
 // adds nothing, and a job with no scope adds nothing, as before. A read that
 // fails is an error: the callers refuse, as a scope that went unread would
-// otherwise pass the read and Kill Jobs checks (2.5.0 C12's code review).
+// otherwise pass the read and Stop and pause checks (2.5.0 C12's code review).
 func (s *Server) workflowRunStepScopes(ctx context.Context, snapshot sql.NullString, runAgency string) ([]runStepScope, error) {
 	if !snapshot.Valid || snapshot.String == "" {
 		return nil, nil
@@ -4064,10 +4064,10 @@ func (s *Server) cancelWorkflowRun(eng *workflow.Engine) http.HandlerFunc {
 		if !id.CanAnywhere(auth.PermKillJobs) {
 			if s.auth != nil {
 				s.auth.AuditDenied(r, id.Email, "insufficient_permission", auth.PermKillJobs,
-					auditDetails(r, "cancelling a workflow run requires the Kill Jobs permission"))
+					auditDetails(r, "cancelling a workflow run requires the Stop and pause permission"))
 			}
 			httpx.Fail(w, http.StatusForbidden, "forbidden",
-				"cancelling a workflow run requires the Kill Jobs permission")
+				"cancelling a workflow run requires the Stop and pause permission")
 			return
 		}
 		for _, cr := range children {

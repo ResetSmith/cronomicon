@@ -342,7 +342,7 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 	// LR-73), and assigned to a runner when it is restricted (RK).
 	if keyed {
 		if !id.CanAnywhere(auth.PermManageEnvVars) {
-			httpx.Fail(w, http.StatusForbidden, "forbidden", "selecting an SSH key for a run requires the Manage Env Vars permission")
+			httpx.Fail(w, http.StatusForbidden, "forbidden", "selecting an SSH key for a run requires the Manage variables & secrets permission")
 			return
 		}
 		credID, found, lerr := runref.LookupEntityID(ctx, s.db, runref.KindKey, in.SSHCredential, name, runAgencies)
@@ -382,7 +382,7 @@ func (s *Server) handleStartSetupRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !id.CanAnywhere(auth.PermManageEnvVars) {
-			httpx.Fail(w, http.StatusForbidden, "forbidden", "naming a secret for a run requires the Manage Env Vars permission")
+			httpx.Fail(w, http.StatusForbidden, "forbidden", "naming a secret for a run requires the Manage variables & secrets permission")
 			return
 		}
 		secretID, found, lerr := runref.LookupEntityID(ctx, s.db, runref.KindSecret, in.BecomeSecret, name, runAgencies)

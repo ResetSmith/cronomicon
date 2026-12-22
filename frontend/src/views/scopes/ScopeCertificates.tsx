@@ -697,13 +697,13 @@ function SetupRunDialog({
   // A key's owner is its agency's NAME (RA-15), not its id (the review of SC6, finding 2).
   const ownerName = scope.agencies?.[0]?.name ?? "";
   const agencyKeys = (Array.isArray(keys.data) ? keys.data : []).filter((k) => !ownerName || !k.ownerAgency || k.ownerAgency === ownerName);
-  // A key, or a become secret, is the person's to name with Manage Env Vars
+  // A key, or a become secret, is the person's to name with Manage variables & secrets
   // (the route's 403 otherwise).
   const [canKeys, setCanKeys] = useState<boolean | null>(null);
   useEffect(() => {
     fetchCapabilities().then((caps) => setCanKeys(!!caps.manageEnvVars));
   }, []);
-  const keysWhy = canKeys === false ? "Naming a key or a become secret for a run needs the Manage Env Vars permission" : "";
+  const keysWhy = canKeys === false ? "Naming a key or a become secret for a run needs the Manage variables & secrets permission" : "";
   const retirable = agencyKeys.filter((k) => !!k.publicKey && k.fingerprint !== breakGlass?.fingerprint);
   const [login, setLogin] = useState("");
   const [logins, setLogins] = useState("");

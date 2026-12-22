@@ -817,7 +817,7 @@ function SecretInjectionEditor({ runner, canConfig, onSaved }: { runner: Runner;
     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <div
         onClick={toggle}
-        title={canConfig ? undefined : notOwnerWhy(runner) || "Requires the Configure App permission"}
+        title={canConfig ? undefined : notOwnerWhy(runner) || "Requires the Configure permission"}
         style={{
           width: 36,
           height: 20,

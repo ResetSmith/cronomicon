@@ -4,6 +4,7 @@ import { api, errMsg } from "../api/client";
 import { fetchCapabilities } from "../api/client";
 import { useGet, rows } from "../hooks";
 import { useAgencyOptional, useEnsureAgency } from "../agency";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { guideForRunType } from "../components/docLinks";
 import { EnvRowsEditor, Btn, Input, Select, SourceBadge, fieldLabelStyle, inputStyle, type EnvKV,
@@ -941,7 +942,7 @@ export function JobComposer() {
   if (canCompose === false) {
     return (
       <div style={{ color: c.textSec, maxWidth: 560 }}>
-        Building a job in the app requires the <strong>Compose</strong> permission on its agency. A job that is a
+        Building a job in the app requires the <strong>{PERMISSIONS.compose.label}</strong> permission on its agency. A job that is a
         file of a repository is managed in Git: it is changed there.
       </div>
     );
@@ -1332,7 +1333,7 @@ export function JobComposer() {
               value={sshCredential}
               onChange={(e) => setSshCredential(e.target.value)}
               disabled={!canManageEnv}
-              title={canManageEnv ? undefined : "Binding an SSH key to a job requires the Manage Env Vars permission."}
+              title={canManageEnv ? undefined : "Binding an SSH key to a job requires the Manage variables & secrets permission."}
             >
               <option value="">{runType === "ansible" ? "— inventory default key —" : "— per-host default key —"}</option>
               {credentialLabels.map((label) => (
@@ -1370,7 +1371,7 @@ export function JobComposer() {
           A NAME, never a value — the password stays in the Secrets catalogue with
           every control that implies, and the agent receives it as a 0600 file it
           wipes at run end, never as an environment variable. Setting it is a GRANT
-          over stored secret material, so it carries the same Manage Env Vars rule
+          over stored secret material, so it carries the same Manage variables & secrets rule
           as the SSH key above (and the same departmental check server-side: you
           cannot bind another department's password). */}
       {runType === "ansible" && (
@@ -1380,7 +1381,7 @@ export function JobComposer() {
             value={becomePasswordSecret}
             onChange={(e) => setBecomePasswordSecret(e.target.value)}
             disabled={!canManageEnv}
-            title={canManageEnv ? undefined : "Binding a become password to a job requires the Manage Env Vars permission."}
+            title={canManageEnv ? undefined : "Binding a become password to a job requires the Manage variables & secrets permission."}
           >
             <option value="">&mdash; none (passwordless sudo) &mdash;</option>
             {secretKeys.map((k) => (
@@ -1405,7 +1406,7 @@ export function JobComposer() {
       {/* 2.5.6 VP-1, VP-2 — the Ansible Vault password(s), named a release
           before anything delivers them so every job can name its own before
           2.5.7 removes the runner's file. Same rules as the become password:
-          a NAME, ansible only, Manage Env Vars to set or change. */}
+          a NAME, ansible only, Manage variables & secrets to set or change. */}
       {runType === "ansible" && (
         <LabelledField
           label="Ansible Vault password (optional)"
@@ -1422,7 +1423,7 @@ export function JobComposer() {
             onChange={setVaultPasswords}
             secretKeys={secretKeys}
             enabled={canManageEnv}
-            disabledReason="Naming an Ansible Vault password on a job requires the Manage Env Vars permission."
+            disabledReason="Naming an Ansible Vault password on a job requires the Manage variables & secrets permission."
           />
           <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>{VAULT_PASSWORD_DELIVERED}</div>
         </LabelledField>
