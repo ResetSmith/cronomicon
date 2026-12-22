@@ -6,6 +6,7 @@ import { useGet, rows } from "../../hooks";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
 import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle } from "./ui";
+import { When } from "../../components/When";
 import { fmtStampFull } from "../../utils/datetime";
 import { byCount } from "../../utils/words";
 import { runnerStatusWord } from "../runners/status";
@@ -625,7 +626,7 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
                     {r.runnerName}
                     {r.gone && <span style={{ color: c.textSec }}> (gone)</span>}
                   </td>
-                  <td>{r.lastTraceId ? <Link to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}>{fmtStampFull(r.lastUsedAt)}</Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
+                  <td>{r.lastTraceId ? <Link to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}><When iso={r.lastUsedAt} /></Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td>{r.lastTestStatus ? `${testWords(r.lastTestStatus)} · ${fmtStampFull(r.lastTestAt)}` : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td style={{ textAlign: "right" }}>
                     {canAssign && !r.gone && !isLocal(r.runnerId) && (

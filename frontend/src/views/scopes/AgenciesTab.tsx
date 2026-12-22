@@ -12,6 +12,7 @@ import { DetailCell, DetailPanel, ExpandChevron, InlineLoading, SkeletonRows, So
 import { RefreshScope } from "../../components/RefreshScope";
 import { REPAIR_HINT, RepairDialog, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
 import { Btn, Chevron, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle, thStyle } from "../envvars/ui";
+import { When } from "../../components/When";
 import { fmtStampFull } from "../../utils/datetime";
 import { byCount } from "../../utils/words";
 
@@ -256,7 +257,7 @@ export function AgenciesTab({
                           <span style={{ color: c.warning, fontSize: c.fontXs, marginLeft: 6 }}>runs will queue</span>
                         )}
                       </td>
-                      <td style={{ ...tdStyle(), borderBottom: "none", color: c.textSec, fontSize: c.fontSm }}>{fmtStampFull(a.lastModifiedAt)}</td>
+                      <td style={{ ...tdStyle(), borderBottom: "none", color: c.textSec, fontSize: c.fontSm }}><When iso={a.lastModifiedAt} /></td>
                     </tr>
                     {isExp && a.id != null && (
                       <tr style={{ background: c.primaryBg, borderBottom: `1px solid ${c.border}` }}>

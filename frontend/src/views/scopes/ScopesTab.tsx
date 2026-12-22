@@ -17,7 +17,7 @@ import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField
 import { ScopeCertificatesField } from "./ScopeCertificates";
 import { ScopeKeyCoverage } from "../runners/HostKeys";
 import { useInCentral } from "../../components/CentralRunsNothing";
-import { fmtStampFull } from "../../utils/datetime";
+import { When } from "../../components/When";
 import { byCount } from "../../utils/words";
 
 
@@ -381,7 +381,7 @@ export function ScopesTab({
       width: COL_W.updated,
       fixed: true,
       tdStyle: { textAlign: "right", color: c.textSec, fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
-      cell: (row) => fmtStampFull(row.lastChangedAt),
+      cell: (row) => <When iso={row.lastChangedAt} />,
     },
   ]);
 
