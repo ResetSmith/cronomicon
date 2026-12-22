@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "TZ=UTC vitest run",
+    "test": "vitest run",
     "gen": "openapi-typescript ../backend/openapi.yaml -o src/api/schema.d.ts"
   },
   "dependencies": {
