@@ -198,6 +198,10 @@ func TestAWorkflowEndedAt24HoursStartsNothingMore(t *testing.T) {
 	if n := count(`workflow_runs WHERE status = 'running'`); n != 0 {
 		t.Errorf("%d workflow runs still running", n)
 	}
+	// The walks have ended by now, and left what their rows say alone.
+	if n := count(`workflow_runs WHERE parent_workflow_run_id IS NULL AND status = 'failure' AND cancelled = 0 AND queued_reason = '` + orphanedByAge + `'`); n != 2 {
+		t.Errorf("workflow runs that say why = %d, want both", n)
+	}
 	if got := sent.take(); len(got) != 2 || got[0].Reason != orphanedByAge || got[1].Reason != orphanedByAge || got[0].TraceID == got[1].TraceID {
 		t.Errorf("alerts = %+v, want one for each workflow started and none for the sub-workflow", got)
 	}

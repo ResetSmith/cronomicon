@@ -83,5 +83,9 @@ describe("History: a run that was a workflow's step", () => {
     show(`/runs?tab=workflow-runs&trace=${STEP.workflowTraceId}`);
     expect(await screen.findByText(/The run this link names is not in this agency's history/)).toBeTruthy();
     expect(screen.queryByText("No workflow runs yet")).toBeNull();
+    // A filter may be what hides it: then the filter is offered back.
+    fireEvent.change(screen.getByLabelText(/^Result/), { target: { value: "Success" } });
+    expect(await screen.findByRole("button", { name: "Clear filters" })).toBeTruthy();
+    expect(screen.queryByText(/The run this link names/)).toBeNull();
   });
 });
