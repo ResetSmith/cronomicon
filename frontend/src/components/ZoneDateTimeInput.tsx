@@ -14,7 +14,11 @@ import { appZoneLocalToISO, appZoneName, isoToAppZoneLocal } from "../utils/date
 //
 // The value in and out is an absolute instant (ISO, UTC) or null for none.
 // The typed text is kept while it is being typed (a half-entered value is not
-// wiped), and re-read from the value when the value or the zone changes.
+// wiped), re-read from the value when the value or the zone changes, and
+// again when the field loses focus (the review of phase 5): a parent that
+// keeps its instant when the field is cleared shows that instant again, and a
+// wall time inside a daylight-saving gap shows the time it became. The year
+// is capped at four digits (max), which the converter needs.
 //
 // What the field cannot follow: the browser draws the picker itself, in its
 // own locale, so a 12-hour picker may sit beside a 24-hour clock. The digits
@@ -53,7 +57,12 @@ export function ZoneDateTimeInput({
         type="datetime-local"
         aria-label={ariaLabel}
         value={text}
+        max="9999-12-31T23:59"
         disabled={disabled}
+        onBlur={() => {
+          const want = value ? isoToAppZoneLocal(value) : "";
+          if (text !== want) setText(want);
+        }}
         onChange={(e) => {
           const v = e.target.value;
           setText(v);

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
   fmtInAppZone, setAppZone, appZone, appZoneParts, appZoneLocalToISO, isoToAppZoneLocal, appZoneName,
-  setClock, clock, resetTimeForTests, fmtStamp, fmtStampFull, fmtClock, fmtRelative, fmtDuration,
+  setClock, clock, resetTimeForTests, fmtStamp, fmtStampFull, fmtClock, fmtRelative, fmtDuration, nextHourInAppZone,
 } from "./datetime";
 
 // fmtInAppZone is the single formatter every absolute timestamp routes through
@@ -197,6 +197,33 @@ describe("the clock and the shared forms (2.7.2)", () => {
     expect(fmtDuration(0, { precise: true })).toBe("—");
     expect(fmtDuration(188_000, { precise: true })).toBe("3m 08s");
     expect(fmtDuration(850)).toBe("1s");
+  });
+});
+
+// 2.7.2 (phase 5 and its review): a run-later picker's default, and a year
+// typed digit by digit.
+describe("nextHourInAppZone and the year (2.7.2)", () => {
+  it("is an hour out, on the hour in the app zone", () => {
+    setAppZone("UTC");
+    expect(nextHourInAppZone(Date.parse("2026-12-21T14:22:10Z"))).toBe("2026-12-21T15:00:00Z");
+    // A zone half an hour off UTC: on ITS hour, not on UTC's.
+    setAppZone("Asia/Kolkata");
+    // 14:22Z is 19:52 in Kolkata; an hour out is 20:52, on the hour 20:00 = 14:30Z.
+    expect(nextHourInAppZone(Date.parse("2026-12-21T14:22:10Z"))).toBe("2026-12-21T14:30:00Z");
+  });
+
+  it("is never in the past, through a fall-back's repeated hour", () => {
+    setAppZone("America/New_York");
+    const now = Date.parse("2026-11-01T05:10:00Z"); // 01:10 EDT; an hour on is 01:10 EST
+    const got = Date.parse(nextHourInAppZone(now));
+    expect(got).toBeGreaterThan(now);
+    expect(nextHourInAppZone(now)).toBe("2026-11-01T06:00:00Z"); // 01:00 EST
+  });
+
+  it("reads a year below 100 as that year, not as 19xx", () => {
+    setAppZone("UTC");
+    expect(appZoneLocalToISO("0026-03-04T05:06")).toBe("0026-03-04T05:06:00Z");
+    expect(appZoneLocalToISO("2026-03-04T05:06")).toBe("2026-03-04T05:06:00Z");
   });
 });
 

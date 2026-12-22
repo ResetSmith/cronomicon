@@ -47,7 +47,7 @@ const RULES: { name: string; re: RegExp }[] = [
   { name: "Intl.DateTimeFormat with hours", re: /Intl\.DateTimeFormat\([^)]*\bhour\b/ },
   // A date-and-time picker reads the browser's wall clock unless it is
   // ZoneDateTimeInput, which reads the app zone and names it.
-  { name: "a datetime-local input outside ZoneDateTimeInput", re: /type=\{?["']datetime-local["']/ },
+  { name: "a datetime-local input outside ZoneDateTimeInput", re: /type\s*[:=]\s*\{?\s*["']datetime-local["']/ },
 ];
 
 export function violations(text: string, rel: string): string[] {
@@ -75,6 +75,7 @@ describe("one way to draw a moment (2.7.2)", () => {
       "x = fmtInAppZone(new Date(t).toISOString());",
       'new Intl.DateTimeFormat(undefined, { hour: "2-digit" })',
       '<input type="datetime-local" value={v} />',
+      'createElement("input", { type: "datetime-local" })',
     ];
     for (const line of bad) expect(violations(line, "x.ts"), line).toHaveLength(1);
     const fine = [

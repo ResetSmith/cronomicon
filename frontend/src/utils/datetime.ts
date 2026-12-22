@@ -216,7 +216,10 @@ function zoneOffsetMs(at: number): number {
     second: "2-digit",
   }).formatToParts(new Date(at));
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-  const asUTC = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+  // setUTCFullYear, not Date.UTC's year: Date.UTC reads 0 to 99 as 1900 to 1999.
+  const asDate = new Date(Date.UTC(2000, get("month") - 1, get("day"), get("hour"), get("minute"), get("second")));
+  asDate.setUTCFullYear(get("year"));
+  const asUTC = asDate.getTime();
   return asUTC - Math.floor(at / 1000) * 1000;
 }
 
@@ -229,7 +232,11 @@ export function appZoneLocalToISO(local: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local.trim());
   if (!m) return null;
   const [y, mo, d, h, mi] = m.slice(1).map(Number);
-  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  // setUTCFullYear, not Date.UTC's year: Date.UTC reads 0 to 99 as 1900 to
+  // 1999, which a year being typed digit by digit passes through.
+  const base = new Date(Date.UTC(2000, mo - 1, d, h, mi));
+  base.setUTCFullYear(y);
+  const wall = base.getTime();
   let t = wall;
   for (let i = 0; i < 3; i++) t = wall - zoneOffsetMs(t);
   return new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -238,9 +245,17 @@ export function appZoneLocalToISO(local: string): string | null {
 // nextHourInAppZone is one hour from now, on the hour IN THE APP ZONE (a
 // zone half an hour off the browser's would otherwise land on :30): the
 // default of a run-later picker (2.7.2).
+//
+// The instant is floored, not its wall-clock text: during a fall-back's
+// repeated hour the text "01:00" names the FIRST 01:00, which may be in the
+// past (the review of phase 5). It is never at or before now.
 export function nextHourInAppZone(now: number = Date.now()): string {
-  const local = isoToAppZoneLocal(new Date(now + 60 * 60 * 1000).toISOString());
-  return appZoneLocalToISO(local.slice(0, 14) + "00") ?? new Date(now + 60 * 60 * 1000).toISOString();
+  const HOUR = 60 * 60 * 1000;
+  const t = now + HOUR;
+  const wall = t + zoneOffsetMs(t);
+  let at = t - (((wall % HOUR) + HOUR) % HOUR);
+  if (at <= now) at += HOUR;
+  return new Date(Math.floor(at / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 // isoToAppZoneLocal is the reverse, for prefilling a datetime-local input.
