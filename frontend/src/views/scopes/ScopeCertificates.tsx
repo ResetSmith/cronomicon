@@ -355,7 +355,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             {activeRun.triggeredBy ? `, started by ${activeRun.triggeredBy}` : ""}. It holds the scope's one setup run: no other setup run,
             and no switch between keys and certificates, starts until it ends.
             {activeRun.status === "queued" && activeRun.queuedReason ? ` Waiting: ${activeRun.queuedReason}` : ""}{" "}
-            <Link to={`/history?trace=${encodeURIComponent(activeRun.traceId)}`}>Open the run in History</Link>
+            <Link to={`/runs?trace=${encodeURIComponent(activeRun.traceId)}`}>Open the run in History</Link>
           </Para>
           <div>
             <Btn small dangerQuiet onClick={() => setStopping(activeRun)}>
@@ -769,7 +769,7 @@ function SetupRunDialog({
       <Para tone="success">
         {words} queued for {count((data?.hosts ?? []).length, "host")}
         {skipped.length > 0 && `; skipped ${skipped.map((s) => `${s.host} (${s.reason})`).join(", ")}`}.{" "}
-        {data?.traceId && <Link to={`/history?trace=${encodeURIComponent(data.traceId)}`}>Open the run in History</Link>}
+        {data?.traceId && <Link to={`/runs?trace=${encodeURIComponent(data.traceId)}`}>Open the run in History</Link>}
       </Para>,
     );
   }
