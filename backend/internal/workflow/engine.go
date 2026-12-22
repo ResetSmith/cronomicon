@@ -256,10 +256,15 @@ type TriggerResult struct {
 func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, error) {
 	wfTraceID := db.NewTraceID()
 	// Before the row exists, so the startup sweep never sees it without its walk.
-	liveWalks.Store(wfTraceID, struct{}{})
+	// The walk runs on a context of its own (not the request's), cancellable so
+	// that the cancel endpoint (WB-S2) can stop in-flight waits and further
+	// dispatch, and the 24-hour reaper with it (reconcileWorkflowOrphan).
+	bgCtx, cancel := context.WithCancel(context.Background())
+	liveWalks.Store(wfTraceID, cancel)
 	walking := false
 	defer func() {
 		if !walking {
+			cancel()
 			liveWalks.Delete(wfTraceID)
 		}
 	}()
@@ -337,14 +342,11 @@ func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, 
 		return nil, fmt.Errorf("look up job defs: %w", err)
 	}
 
-	// Start the walk in a goroutine — the trigger returns immediately. The walk
-	// runs on a cancellable context (not context.Background()) so the cancel
-	// endpoint (WB-S2) can stop in-flight waits and further dispatch; the cancel
+	// Start the walk in a goroutine — the trigger returns immediately. The cancel
 	// func is registered for the run's lifetime and cleaned up when it ends.
 	walking = true
 	go func() {
 		defer liveWalks.Delete(wfTraceID)
-		bgCtx, cancel := context.WithCancel(context.Background())
 		e.registerCancel(wfTraceID, cancel)
 		defer e.unregisterCancel(wfTraceID)
 		defer cancel()
@@ -1139,8 +1141,10 @@ func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Du
 // give up. One that no runner has taken is closed, with no concurrency key, as a
 // step's skipped run has none.
 func (e *Engine) waitMore(ctx context.Context, traceID string, maxWait time.Duration) time.Duration {
-	res, err := e.db.ExecContext(ctx, `UPDATE runs SET status = 'skipped', queued_reason = ?, completed_at = ?, concurrency_key = NULL
-		WHERE id = ? AND status = 'queued'`, "Skipped: "+haltNotTaken, timetext.Now(), traceID)
+	res, err := e.db.ExecContext(ctx, `UPDATE runs SET status = 'skipped', completed_at = ?2, concurrency_key = NULL,
+		       -- With the hint of why it waited, where it was given one.
+		       queued_reason = ?1 || CASE WHEN COALESCE(queued_reason, '') = '' THEN '' ELSE ' (' || queued_reason || ')' END
+		WHERE id = ?3 AND status = 'queued'`, "Skipped: "+haltNotTaken, timetext.Now(), traceID)
 	if err != nil {
 		e.log.Error("workflow: close a step no runner took", "trace", traceID, "err", err)
 		return 0
@@ -2557,7 +2561,7 @@ func (e *Engine) Start(ctx context.Context) {
 }
 
 // liveWalks holds the workflow runs this process is walking, whichever engine
-// started them. The scheduler starts before the API's engine, and promotes the
+// started them, each with its walk's cancel func. The scheduler starts before the API's engine, and promotes the
 // deferred starts that came due while the server was down at once, so a run that
 // is 'running' at the startup sweep may be this process's own (2.7.2): it was
 // marked failed under its walk.
@@ -2568,6 +2572,7 @@ var liveWalks sync.Map
 const (
 	orphanedByRestart = "Cronomicon restarted while the workflow was running, and a workflow does not resume"
 	orphanedByAge     = "it had been running for more than 24 hours, the longest a workflow is followed"
+	orphanedWithIts   = "the workflow that started it had been running for more than 24 hours, the longest one is followed"
 )
 
 // sweepOrphansOnStartup reconciles every workflow run still 'running' at process
@@ -2670,7 +2675,10 @@ func (e *Engine) reapOrphansOnce(ctx context.Context, staleAfter time.Duration) 
 // reconcileWorkflowOrphan transitions a workflow run and its child runs to
 // failure: reason is the code its child runs carry, why the words on the
 // workflow's own page. It raises the workflow's one alert (2.7.2, the owner):
-// the child runs it ends raise none, and a run ended here told nobody.
+// the child runs it ends raise none, and a run ended here told nobody. The
+// 24-hour reaper may end a run whose walk is alive, here: it is stopped, and
+// the sub-workflows under it are ended with it, or they would go on starting
+// jobs for a workflow that had said it was over.
 func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	id           string
 	workflowName string
@@ -2704,6 +2712,9 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 		return // already reconciled or finished
 	}
 
+	if walk, live := liveWalks.Load(o.id); live {
+		walk.(context.CancelFunc)()
+	}
 	e.log.Warn("workflow: reconciled orphaned workflow run", "id", o.id, "name", o.workflowName)
 
 	// Emit workflow-end activity.
@@ -2729,6 +2740,20 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	`, reason, now, o.id)
 	if err != nil {
 		e.log.Error("workflow: reconcile child runs failed", "workflow_run_id", o.id, "error", err)
+	}
+	if why == orphanedByAge {
+		why = orphanedWithIts
+	}
+	for _, id := range e.childWorkflowRuns(ctx, o.id) {
+		child := o
+		child.id = id
+		err := e.db.QueryRowContext(ctx, `SELECT workflow_name, COALESCE(workflow_id, 0), COALESCE(started_at, ''), triggered_by
+			FROM workflow_runs WHERE id = ? AND status = 'running'`, id).Scan(&child.workflowName, &child.workflowID, &child.startedAt, &child.triggeredBy)
+		if err == nil {
+			e.reconcileWorkflowOrphan(ctx, child, reason, why)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			e.log.Error("workflow: read a sub-workflow of an orphan", "id", id, "error", err)
+		}
 	}
 	e.alertStopped(ctx, o.id, o.workflowName)
 }

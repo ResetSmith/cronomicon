@@ -590,8 +590,8 @@ function RuleFormFields(props: {
         {form.trigger === "failure" && (
           <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
             {form.targetMode === "job"
-              ? "A workflow that fails because this job never started, or because of a restart, alerts the All Jobs rules, not this one."
-              : "Also sent when a workflow fails because one of its steps never started, or because Cronomicon restarted."}
+              ? "A workflow that fails because this job never started, or that was cut off (by a restart, say), alerts the All Jobs rules, not this one."
+              : "Also sent when a workflow fails because one of its steps never started, or was cut off (by a restart, say)."}
           </div>
         )}
       </div>

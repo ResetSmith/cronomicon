@@ -53,7 +53,7 @@ func TestAWorkflowCutOffByARestartSaysSoOnce(t *testing.T) {
 	// Started by the scheduler of this very process, before the sweep.
 	wf("live", "", "", 0, now)
 	job("live-job", "live", "queued", "")
-	liveWalks.Store("live", struct{}{})
+	liveWalks.Store("live", context.CancelFunc(func() {}))
 	t.Cleanup(func() { liveWalks.Delete("live") })
 
 	e.sweepOrphansOnStartup(ctx)
@@ -144,5 +144,64 @@ func TestTheStartupSweepLeavesThisProcesssOwnWorkflows(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("still held as live after its walk ended")
 		}
+	}
+}
+
+// Past 24 hours the walk may be alive in this process. It is stopped with its
+// run, whatever the step would have allowed: it went on past the step it read
+// as failed, or tried it again, and a sub-workflow's walk went on by itself.
+func TestAWorkflowEndedAt24HoursStartsNothingMore(t *testing.T) {
+	e := identityPool(t)
+	ctx := context.Background()
+	for _, j := range []string{"a", "b", "c", "d"} {
+		if _, err := e.db.Exec(`INSERT INTO jobs (name, run_type, concurrency_policy, synced_at) VALUES (?, 'bash', 'Allow', '2026-01-01T00:00:00Z')`, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.db.Exec(`INSERT INTO workflows (uid, name, source, steps, enabled, synced_at) VALUES
+		('u-child', 'child', 'git', '[{"type":"job","name":"c","continueOnError":true},{"type":"job","name":"d"}]', 1, 't')`); err != nil {
+		t.Fatal(err)
+	}
+	yes, once := true, 1
+	var sent alerts
+	e.WithNotifier(&sent)
+	for _, steps := range [][]Step{
+		{{Type: "job", Name: "a", Retries: &once, ContinueOnError: &yes}, {Type: "job", Name: "b"}},
+		{{Type: "workflow", Name: "sub", Workflow: "child"}},
+	} {
+		if _, err := e.Trigger(ctx, TriggerParams{WorkflowName: "long", WorkflowID: 1, TriggeredBy: "t", Steps: steps}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(where string) (n int) {
+		t.Helper()
+		if err := e.db.QueryRow(`SELECT COUNT(*) FROM ` + where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for end := time.Now().Add(5 * time.Second); count(`runs WHERE status = 'queued'`) < 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			var why string
+			_ = e.db.QueryRow(`SELECT GROUP_CONCAT(workflow_name || ':' || status || ':' || COALESCE(queued_reason, ''), '; ') FROM workflow_runs`).Scan(&why)
+			t.Fatalf("%d steps queued, want a and the sub-workflow's c (%s)", count(`runs WHERE status = 'queued'`), why)
+		}
+	}
+	if _, err := e.db.Exec(`UPDATE workflow_runs SET started_at = '2026-01-01T00:00:00Z' WHERE parent_workflow_run_id IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	e.reapOrphansOnce(ctx, 24*time.Hour)
+	time.Sleep(3 * time.Second) // a walk looks every two
+	if n := count(`runs`); n != 2 || count(`runs WHERE status = 'failure'`) != 2 {
+		t.Errorf("runs = %d, failed %d; want the two there were, ended", n, count(`runs WHERE status = 'failure'`))
+	}
+	if n := count(`workflow_runs WHERE status = 'running'`); n != 0 {
+		t.Errorf("%d workflow runs still running", n)
+	}
+	if got := sent.take(); len(got) != 2 || got[0].Reason != orphanedByAge || got[1].Reason != orphanedByAge || got[0].TraceID == got[1].TraceID {
+		t.Errorf("alerts = %+v, want one for each workflow started and none for the sub-workflow", got)
+	}
+	if n := count(`workflow_runs WHERE parent_workflow_run_id IS NOT NULL AND queued_reason = '` + orphanedWithIts + `'`); n != 1 {
+		t.Errorf("sub-workflow runs that say why = %d, want 1", n)
 	}
 }

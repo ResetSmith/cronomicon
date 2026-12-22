@@ -48,13 +48,26 @@ func TestTheWaitBound(t *testing.T) {
 		t.Errorf("past its own bound: %v more, want none", more)
 	}
 
-	// Taken late, and it ends well: so does the step.
-	add("ends", "running", 0)
+	// The hint of why it waited is kept.
+	add("hinted", "queued", -1)
+	if _, err := e.db.Exec(`UPDATE runs SET queued_reason = 'no runner is online' WHERE id = 'hinted'`); err != nil {
+		t.Fatal(err)
+	}
+	e.waitMore(ctx, "hinted", time.Minute)
+	if why, _ := e.haltReason(ctx, "s", "hinted"); why != "s did not start: "+haltNotTaken+" (no runner is online)" {
+		t.Errorf("with a hint: %q", why)
+	}
+
+	// Taken just before the bound, still running at it, and it ends well after
+	// it: so does the step.
+	add("ends", "queued", -1)
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(2 * time.Second)
+		_, _ = e.db.Exec(`UPDATE runs SET status = 'running', started_at = ? WHERE id = 'ends'`, time.Now().UTC().Format(time.RFC3339))
+		time.Sleep(2500 * time.Millisecond)
 		_, _ = e.db.Exec(`UPDATE runs SET status = 'success' WHERE id = 'ends'`)
 	}()
-	if got := e.waitForRun(ctx, "ends", 3*time.Second); got != "success" {
+	if got := e.waitForRun(ctx, "ends", 4*time.Second); got != "success" {
 		t.Errorf("taken late, then a success: %q", got)
 	}
 }
