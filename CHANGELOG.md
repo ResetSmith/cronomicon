@@ -52,9 +52,10 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   Jobs; a rule that names one job does not hear of it. A step that ran and
   failed has its job's own alert and adds none; a workflow in which one step
   ran and failed beside another that never started has both.
-- **The same alert for a workflow that a restart of Cronomicon cut off**, or
-  that ran past the 24 hours a workflow is followed for. It was marked failed,
-  its jobs with it, and nobody was told. A job the local runner was running at
+- **The same alert for a workflow that a restart of Cronomicon cut off**, that
+  ran past the 24 hours a workflow is followed for, or that gave up on a step
+  still running a minute past its job's timeout. It was marked failed,
+  the first two with their jobs, and nobody was told. A job the local runner was running at
   the time has its own alert as well, so that case may send two: the job was
   cut off, and the workflow will not go on.
 
@@ -132,6 +133,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and the *skipped* run they were meant to be; under Queue they wait in line. A
   file arrival is answered the same way, and a run already waiting that lost
   the race when its turn came was deleted; it now goes on waiting.
+- **A workflow ended at 24 hours could go on starting jobs**: a retry, the
+  steps after one it may fail, a sub-workflow. It starts nothing more, and its
+  sub-workflows end with it.
 - **The runs of a workflow deleted for good left its agency's Workflow Runs**,
   since the list asked the workflow, which was gone, whose they were. It asks
   the run, as History's other lists do.
@@ -142,7 +146,7 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   now for the wait, and again for the run.
 - **A step that no runner took in that time stayed queued** after its workflow
   had failed, so a runner could still run it, and it blocked its own retry. It
-  is closed (*skipped*, with the reason).
+  is closed (*skipped*, with the reason and, where it is known, why it waited).
 - **A workflow run ended by a restart says so** ("Why it failed"), where it
   read Failed with no reason; so does one ended at 24 hours.
 - **A workflow started in Cronomicon's first moments could be marked failed
