@@ -3153,21 +3153,22 @@
 <figure class="shot tr-hotspot">
     <span class="tr-shotbox">
         <img class="dark" src="manual/dashboard-dark.png" loading="lazy" width="1600" height="900"
-            alt="The Cronomicon Dashboard with the verdict strip in its attention state — 3 jobs need attention — above the four stat tiles, the Score timeline with its playhead, and Current status listing the next fires and the recent errors">
+            alt="The Cronomicon Dashboard with the verdict strip in its attention state — 3 jobs need attention — above the four stat tiles, the Score timeline with its playhead and the run read out beneath it, and the top of Current status">
         <img class="light" src="manual/dashboard-light.png" loading="lazy" width="1600" height="900"
-            alt="The Cronomicon Dashboard with the verdict strip in its attention state — 3 jobs need attention — above the four stat tiles, the Score timeline with its playhead, and Current status listing the next fires and the recent errors">
+            alt="The Cronomicon Dashboard with the verdict strip in its attention state — 3 jobs need attention — above the four stat tiles, the Score timeline with its playhead and the run read out beneath it, and the top of Current status">
         <a class="tr-pin" href="#dash-1" style="left: 44%; top: 15.5%;" aria-label="Point 1: the verdict strip">1</a>
         <a class="tr-pin" href="#dash-2" style="left: 16%; top: 23.5%;" aria-label="Point 2: stat tiles">2</a>
         <a class="tr-pin" href="#dash-3" style="left: 55%; top: 45%;" aria-label="Point 3: the Score timeline">3</a>
-        <a class="tr-pin" href="#dash-4" style="left: 20%; top: 75%;" aria-label="Point 4: Up next">4</a>
+        <a class="tr-pin" href="#dash-4" style="left: 23%; top: 95.5%;" aria-label="Point 4: Current status">4</a>
     </span>
-    <figcaption>The Dashboard, on a good day. The numbers match the list below.</figcaption>
+    <figcaption>The Dashboard, with two failures and a warning in the last day. The numbers match the list
+        below; Current status goes on beneath the picture.</figcaption>
 </figure>
 
 <ol class="tr-legend">
     <li id="dash-1"><strong>The verdict strip.</strong> The first thing on the page and usually the only
-        thing you need. Either everything is fine — as here — or it names how many jobs need you and links
-        straight to them. You can dismiss it, and the dismissal is tied to what you actually saw, so a new
+        thing you need. Either everything is fine, or it names how many jobs need you — three
+        here — and links straight to them. You can dismiss it, and the dismissal is tied to what you actually saw, so a new
         failure brings it back. Closest thing to your Action Required list, minus the twenty-one messages
         nobody cleared.</li>
     <li id="dash-2"><strong>Stat tiles.</strong> Failed in the last 24 hours, running now, active schedules,
@@ -3181,11 +3182,10 @@
     <li id="dash-4"><strong>Current status.</strong> <em>Up next</em> names the next three scheduled fires,
         soonest first — and it accounts for working calendars, so a fire that will be vetoed is not listed
         as though it were going to happen.</li>
-    <li id="dash-5"><strong>Recent errors — not visible above, and that is the point.</strong> It appears
-        beneath Up next only when something has actually failed, listing each failure with a link into
-        History filtered to that job. This Dashboard has nothing to report, so the section is absent rather
-        than sitting there empty. That is the pattern across the app: a section with nothing to say gets
-        out of the way.</li>
+    <li id="dash-5"><strong>Recent errors — below the picture's edge.</strong> It appears beneath Up next only
+        when something has actually failed or warned, listing each with a link into History filtered to that
+        job. On a day with nothing to report the section is absent rather than sitting there empty. That is
+        the pattern across the app: a section with nothing to say gets out of the way.</li>
 </ol>
 
 <h3>The rest of the app</h3>
@@ -3207,7 +3207,8 @@
 <details class="tr-reveal">
     <summary>Use the status tabs and the Tag filter before you use search</summary>
     <div class="tr-body">
-        <p>Every catalog has tabs across the top — All, Running, Success, Failed, Paused — with counts. A
+        <p>Every catalog has tabs across the top — All, Running, Success, Warn, Failed, Paused on
+            Jobs — with counts. A
             tab showing zero is dimmed but still clickable. Tags are yours to apply and filter by, and are
             usually a faster route to "my team's jobs" than typing.</p>
     </div>
@@ -3405,7 +3406,7 @@
         <p>A freeze is different: a freeze calendar of the agency, or the installation freeze, refuses your
             Run too. For a run now the dialog names it in a note above When it runs: <em>A freeze is in force: the
             freeze calendar change-freeze of Finance (Q4 release)</em>. If you hold Manage freezes together with
-            Trigger jobs on one grant that reaches the run, the note offers <strong>Run during the
+            <em>Run jobs</em> on one grant that reaches the run, the note offers <strong>Run during the
             freeze…</strong>: it asks why the run must start during the freeze, then records your name and
             reason on the run, in the change log and in Activity, and sends the alert <em>A run is started during
             a freeze</em>. Only that one run passes. Otherwise the note says who may, and the run cannot start
@@ -3801,40 +3802,42 @@
 
 <figure class="shot tr-hotspot">
     <span class="tr-shotbox">
-        <img class="dark" src="manual/training-history-dark.png" loading="lazy" width="1390" height="250"
-            alt="The History page: six tabs across the top, a search box, filters for type, result, trigger and stopped, a Columns button, and the executions table with job name, trace ID, type, a column headed Executor in this earlier picture and Runner today, schedule, timings, user, duration and result">
-        <img class="light" src="manual/training-history-light.png" loading="lazy" width="1390" height="250"
-            alt="The History page: six tabs across the top, a search box, filters for type, result, trigger and stopped, a Columns button, and the executions table with job name, trace ID, type, a column headed Executor in this earlier picture and Runner today, schedule, timings, user, duration and result">
-        <a class="tr-pin" href="#hist-1" style="left: 8%; top: 12%;" aria-label="Point 1: the tabs">1</a>
-        <a class="tr-pin" href="#hist-2" style="left: 22%; top: 31%;" aria-label="Point 2: search">2</a>
-        <a class="tr-pin" href="#hist-3" style="left: 69%; top: 31%;" aria-label="Point 3: filters">3</a>
-        <a class="tr-pin" href="#hist-4" style="left: 32%; top: 52%;" aria-label="Point 4: the trace ID column">4</a>
+        <img class="dark" src="manual/training-history-dark.png" loading="lazy" width="1377" height="241"
+            alt="The History page: five tabs across the top, a search box, filters for type, result, trigger and stopped, a Columns button, and the executions table with job name, trace ID, type, runner, schedule, started, user, duration, notes and result">
+        <img class="light" src="manual/training-history-light.png" loading="lazy" width="1377" height="241"
+            alt="The History page: five tabs across the top, a search box, filters for type, result, trigger and stopped, a Columns button, and the executions table with job name, trace ID, type, runner, schedule, started, user, duration, notes and result">
+        <a class="tr-pin" href="#hist-1" style="left: 7.5%; top: 9%;" aria-label="Point 1: the tabs">1</a>
+        <a class="tr-pin" href="#hist-2" style="left: 30%; top: 30%;" aria-label="Point 2: search">2</a>
+        <a class="tr-pin" href="#hist-3" style="left: 69%; top: 30%;" aria-label="Point 3: filters">3</a>
+        <a class="tr-pin" href="#hist-4" style="left: 22.8%; top: 51%;" aria-label="Point 4: the trace ID column">4</a>
+        <a class="tr-pin" href="#hist-5" style="left: 37%; top: 51%;" aria-label="Point 5: the Runner column">5</a>
     </span>
-    <figcaption>History, filtered to successful runs. The column headed Executor in this picture is the
-        Runner column today; point 5 below says what it holds.</figcaption>
+    <figcaption>History, filtered to successful runs.</figcaption>
 </figure>
 
 <ol class="tr-legend">
-    <li id="hist-1"><strong>Six tabs, not one page.</strong> <em>Executions</em> is individual job runs and
+    <li id="hist-1"><strong>Five tabs, not one page.</strong> <em>Executions</em> is individual job runs and
         is where you will live. <em>Workflow Runs</em> is the same for workflows, so a five-step workflow
         reads as one row rather than five unrelated ones. <em>Analytics</em> is run statistics over time.
         <em>Change Log</em> is who changed what — a different question from what ran, and worth knowing
-        exists before you need it. <em>Git Sync</em> covers definitions arriving from Git. <em>Schedule
-        Pushes</em> lists the pushes made before 2.6.0: Cronomicon no longer writes to a repository.</li>
+        exists before you need it. <em>Git Sync</em> covers definitions arriving from Git. A sixth,
+        <em>Schedule Pushes</em>, is there only on an installation that made some before 2.6.0: Cronomicon no
+        longer writes to a repository.</li>
     <li id="hist-2"><strong>Search takes a job name or a trace ID.</strong> If someone hands you a trace ID
         from an alert or a ticket, paste it here and you are looking at exactly that run.</li>
     <li id="hist-3"><strong>Four filters.</strong> Type (bash, ansible, python…), Result, <em>Trigger</em> —
         which of M6's six ways started the run — and <em>Stopped</em>, for runs someone intervened in.
-        Filtering by Trigger is the fastest way to answer "did a person do this, or did the schedule?"</li>
+        Its words are <em>Schedule</em>, <em>Manual</em>, <em>Reaction</em>, <em>Workflow step</em>,
+        <em>Token or file</em> (M6's fifth and sixth together) and <em>Setup run</em>. Filtering by Trigger is
+        the fastest way to answer "did a person do this, or did the schedule?"</li>
     <li id="hist-4"><strong>Every run has a trace ID</strong>, shown truncated with a copy button. It is the
         one identifier that ties the run's row, its log, its audit records and its activity entry together.
         When you escalate, send the trace ID — it saves the next person every question they were about to
         ask.</li>
-    <li id="hist-5"><strong>The Runner column — not pinned above, because the picture still heads it
-            Executor.</strong> It names the runner that took each run: an agent by its name, or the local
+    <li id="hist-5"><strong>The Runner column.</strong> It names the runner that took each run: an agent by its name, or the local
         runner when the server ran the job itself. The name is the run's own copy, so it still reads
-        correctly after that runner has been renamed or removed. A run that no runner has taken yet shows
-        a dash. An old run that the server carried out before runners worked this way reads
+        correctly after that runner has been renamed or removed. A run with no runner recorded, such
+        as one that no runner has taken yet, shows a dash (the example data in the picture has none). An old run that the server carried out before runners worked this way reads
         <em>Server (SSH)</em>.</li>
 </ol>
 
@@ -3843,12 +3846,11 @@
 <p>Click any row and it expands in place into the full record.</p>
 
 <figure class="shot">
-    <img class="dark" src="manual/training-run-detail-dark.png" loading="lazy" width="1385" height="178"
-        alt="A run's expanded detail: trace ID, result, set-off links, a field labelled Executor in this earlier picture and Runner today, exit code, duration, queued, started and completed times, triggered by, schedule and scope">
-    <img class="light" src="manual/training-run-detail-light.png" loading="lazy" width="1385" height="178"
-        alt="A run's expanded detail: trace ID, result, set-off links, a field labelled Executor in this earlier picture and Runner today, exit code, duration, queued, started and completed times, triggered by, schedule and scope">
-    <figcaption>One run, in full. The field labelled Executor in this picture is now Runner. The log
-        follows beneath these fields.</figcaption>
+    <img class="dark" src="manual/training-run-detail-dark.png" loading="lazy" width="1345" height="206"
+        alt="A run's expanded detail: trace ID, result, contact, Open job, set-off links, runner, exit code, duration, queued, started and completed times, triggered by, schedule and scope">
+    <img class="light" src="manual/training-run-detail-light.png" loading="lazy" width="1345" height="206"
+        alt="A run's expanded detail: trace ID, result, contact, Open job, set-off links, runner, exit code, duration, queued, started and completed times, triggered by, schedule and scope">
+    <figcaption>One run, in full. The log follows beneath these fields.</figcaption>
 </figure>
 
 <p>Most of it is self-explanatory. Five fields repay a closer look:</p>
@@ -3856,8 +3858,9 @@
 <details class="tr-reveal">
     <summary><strong>Triggered by</strong> — who or what caused this</summary>
     <div class="tr-body">
-        <p>Reads as an actor and a mechanism: <em>Cronomicon (scheduled)</em>, or a person's address for a
-            manual run, or a service account for an API trigger. This is the first thing to check when a
+        <p>Names the cause in words: <em>Schedule verify-4h</em>, a person's address for a run someone
+            started, <em>Reaction</em>, <em>Workflow step</em>, <em>Token ci</em> for a service account's API
+            trigger, or <em>File arrival</em>. This is the first thing to check when a
             run happened that you did not expect.</p>
         <p>A run someone started during a freeze says so twice: a <em>During a freeze</em> chip on its row,
             and a <strong>Started during a freeze</strong> field here, naming the freezes, who, when and
