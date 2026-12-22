@@ -9493,7 +9493,14 @@ export interface components {
             /** @description Definitions of its agency that had the new name before a rename; a trigger still calling one of them by it will reach this one. */
             takesFormerNameOf: components["schemas"]["RenameRef"][];
         };
+        /**
+         * @description v2.7.2 — how a run or a workflow run was started, as stored: `manual` (a person; a setup run is `manual` with a `setupAction`), `scheduled`, `reaction`, `workflow` (a workflow's step, or a sub-workflow's run) and `webhook` (a service account's token, `triggeredBy` `svc:<name>`, or a file arrival, `watcher:<runner>`). Since v2.7.2 a service account's workflow start is `webhook` too (it was `manual`; migration 2030 relabels past ones).
+         * @enum {string}
+         */
+        TriggerKind: "manual" | "scheduled" | "workflow" | "webhook" | "reaction";
         Run: {
+            /** @description How the run was started (v2.7.2; sent since before, now declared). */
+            readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /** @description Whose the run is (v2.4.4, migration 1480); Global's is `global`. A link to another agency's run switches to its agency, and the Operations overview's Score names it. */
             readonly ownerAgency?: string;
             /**
@@ -9807,8 +9814,8 @@ export interface components {
             readonly scheduleName?: string | null;
             /** @description Why a run is in its current state — carries the suppression message on a calendar-skipped fire. */
             readonly statusReason?: string | null;
-            /** @description manual | scheduled | webhook | reaction. */
-            readonly triggerKind?: string | null;
+            /** @description How the workflow run was started (v2.7.2 TriggerKind); null on none. */
+            readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /**
              * @description RX — the run whose completion CAUSED this one, for a reaction-fired
              *     run; null for every other run, which is every run that existed before
@@ -15943,8 +15950,8 @@ export interface operations {
                  *     a copy edit to the message.
                  */
                 calendar?: string;
-                /** @description RX — filter by how the workflow run was caused. */
-                triggerKind?: "manual" | "scheduled" | "webhook" | "reaction";
+                /** @description RX — filter by how the workflow run was caused (v2.7.2 TriggerKind; `workflow` is a sub-workflow's run). */
+                triggerKind?: components["schemas"]["TriggerKind"];
                 /**
                  * @description RX — the reverse because-of link: workflow runs CAUSED BY this run id.
                  *     The jobs side is the same parameter on /runs; ask both, since a
@@ -16810,9 +16817,9 @@ export interface operations {
                  * @description RX — filter by how the run was caused. `reaction` is History's answer
                  *     to "show me everything a cascade produced". v2.5.8 (SC-19): `setup`
                  *     is a scope's setup runs (Prepare hosts, Retire the static key, …),
-                 *     and `manual` leaves them out.
+                 *     and `manual` leaves them out. v2.7.2: a TriggerKind, or `setup`.
                  */
-                triggerKind?: "manual" | "scheduled" | "workflow" | "webhook" | "reaction" | "setup";
+                triggerKind?: components["schemas"]["TriggerKind"] | "setup";
                 /**
                  * @description RX — the reverse because-of link: return only runs CAUSED BY this run
                  *     id. Ask /workflow-runs the same question, since a reaction can fire

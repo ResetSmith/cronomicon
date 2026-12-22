@@ -9,6 +9,8 @@
 // of the grouping function, and a property is worth testing directly rather than
 // through a rendered SVG.
 
+import { runTrigger } from "./runVocabulary";
+
 /** A run that happened, or a fire that is projected to happen. */
 export interface Mark {
   /** Epoch ms. For a run, when it started; for a projection, when it will fire. */
@@ -44,14 +46,12 @@ export interface Mark {
  * because `triggeredBy` is a person only for manual runs, and falls back to
  * the raw kind rather than inventing a label for one it has never seen.
  */
+//
+// 2.7.2 (F2): the shared words (runVocabulary.runTrigger), as History and the
+// By columns say them; "" when the mark carries no trigger at all.
 export function triggerLabel(m: Pick<Mark, "triggerKind" | "triggeredBy" | "scheduleName">): string {
-  const kind = (m.triggerKind ?? "").toLowerCase();
-  if (kind === "manual" || (!kind && m.triggeredBy)) return m.triggeredBy ? `by ${m.triggeredBy}` : "manual";
-  if (kind === "scheduled" || kind === "cron") return m.scheduleName ? `schedule ${m.scheduleName}` : "scheduled";
-  if (kind === "reaction") return "reaction";
-  if (kind === "webhook") return "token or file";
-  if (kind === "workflow") return "workflow step";
-  return kind || "";
+  if (!m.triggerKind && !m.triggeredBy) return "";
+  return runTrigger({ kind: m.triggerKind, by: m.triggeredBy, schedule: m.scheduleName });
 }
 
 /** What an old SSH-executor run shows where a newer one names its runner. */

@@ -19,6 +19,7 @@ import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
+import { TRIGGER_WORDS, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -226,14 +227,8 @@ const STOPPED_WIRE: Record<string, string> = Object.fromEntries(
 // ?triggerKind=nonsense reads as unfiltered rather than silently returning
 // nothing while the control claims "All".
 const TRIGGER_ALL = "All";
-const TRIGGER_LABELS: Record<string, string> = {
-  "": TRIGGER_ALL,
-  reaction: "Reaction",
-  scheduled: "Schedule",
-  manual: "Manual",
-  workflow: "Workflow step",
-  webhook: "Webhook",
-};
+// 2.7.2 (F2): the shared words (runVocabulary), Setup run among them.
+const TRIGGER_LABELS: Record<string, string> = { "": TRIGGER_ALL, ...TRIGGER_WORDS };
 const TRIGGER_WIRE: Record<string, string> = Object.fromEntries(
   Object.entries(TRIGGER_LABELS).map(([wire, label]) => [label, wire]),
 );
@@ -413,7 +408,7 @@ export function ExecutionsTab() {
             // RX-22 — killedBy IS NOT NULL / IS NULL, server-side so the pager
             // and totals describe the filtered set.
             ...(stoppedFilter ? { stopped: stoppedFilter === "true" } : {}),
-            ...(triggerFilter ? { triggerKind: triggerFilter as "manual" | "scheduled" | "workflow" | "webhook" | "reaction" } : {}),
+            ...(triggerFilter ? { triggerKind: triggerFilter as TriggerFilter } : {}),
             // RX-17, the reverse link — "what did this run trigger?". Set only
             // by following a because-of link, never by a control: it is a
             // pivot, not a filter an operator composes.
@@ -640,7 +635,9 @@ export function ExecutionsTab() {
       sortKey: "user",
       width: COL_W.user,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
-      cell: (r) => (r.manual ? (r.triggeredBy ?? <EmptyCell />) : "Cronomicon"),
+      // 2.7.2 (F2): how the run was started, in the shared words (it said
+      // "Cronomicon" for every run a person did not start).
+      cell: (r) => runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction }),
     },
     {
       key: "duration",
@@ -994,7 +991,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
           <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
           <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
-          <Field label="Triggered By">{d.manual ? (d.triggeredBy ?? "—") : "Cronomicon (scheduled)"}</Field>
+          <Field label="Triggered By">{runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })}</Field>
           {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
           {/* CAL — the structured provenance of the suppression, named so the
               audit answer is legible on the row itself and not only in the filter. */}

@@ -5,6 +5,7 @@ import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, s
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
+import { runTrigger } from "./runVocabulary";
 
 // Shared run-history UI extracted from Jobs.tsx (v0.47.21) so the Runners view
 // can reuse it for per-runner job history. Both callers fetch GET /runs with
@@ -272,7 +273,7 @@ export function RecentRuns({
                     >
                       <td style={runTd}><TraceId id={r.traceId} color={c.accent} /></td>
                       {showJob && (
-                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · by ${r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}`}>
+                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · ${runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction })}`}>
                           {r.jobName ?? "—"}
                           {r.jobNameNow && <span style={{ color: c.textSec }}> (now {r.jobNameNow})</span>}
                         </td>
@@ -295,8 +296,8 @@ export function RecentRuns({
                         </td>
                       )}
                       {withBy && (
-                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
-                          {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
+                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob ? runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction }) : undefined}>
+                          {runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction })}
                         </td>
                       )}
                     </HoverTr>

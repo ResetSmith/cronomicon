@@ -14,8 +14,11 @@ import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filt
 import { Btn, DetailCell, ExpandChevron, HoverTr, LIST_MAX_H, SkeletonRows, TableSurface, statusLabel } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
 import { fmtStamp } from "../../utils/datetime";
+import { runTrigger } from "../../components/runVocabulary";
 
 interface WorkflowRun {
+  /** 2.7.2: how it was started (TriggerKind). */
+  triggerKind?: string | null;
   traceId: string;
   workflowId?: number;
   workflowName?: string;
@@ -280,7 +283,8 @@ export function WorkflowRunsTable({
             sortKey: "user",
             width: COL_W.user,
             tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
-            cell: (w: WorkflowRun) => w.triggeredBy ?? "Cronomicon",
+            // 2.7.2 (F2): the shared words; "Cronomicon" read as nobody.
+            cell: (w: WorkflowRun) => runTrigger({ kind: w.triggerKind, by: w.triggeredBy, schedule: w.scheduleName }),
           },
           {
             key: "schedule",

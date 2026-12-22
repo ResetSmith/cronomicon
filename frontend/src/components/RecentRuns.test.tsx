@@ -20,8 +20,8 @@ type Run = components["schemas"]["Run"];
 afterEach(cleanup);
 
 const RUNS = [
-  { traceId: "019f0000-1111-2222-3333-aaaaaaaaaaaa", status: "success", startedAt: "2026-07-14T10:00:00Z", durationMs: 4200, exitCode: 0, manual: true, triggeredBy: "alice@ex.com", jobName: "deploy-web" },
-  { traceId: "019f0000-1111-2222-3333-bbbbbbbbbbbb", status: "danger", startedAt: "2026-07-14T09:00:00Z", durationMs: 2100, exitCode: 1, manual: false, jobName: "db-migrate" },
+  { traceId: "019f0000-1111-2222-3333-aaaaaaaaaaaa", status: "success", startedAt: "2026-07-14T10:00:00Z", durationMs: 4200, exitCode: 0, manual: true, triggerKind: "manual", triggeredBy: "alice@ex.com", jobName: "deploy-web" },
+  { traceId: "019f0000-1111-2222-3333-bbbbbbbbbbbb", status: "danger", startedAt: "2026-07-14T09:00:00Z", durationMs: 2100, exitCode: 1, manual: false, triggerKind: "scheduled", scheduleName: "nightly", jobName: "db-migrate" },
 ] as unknown as Run[];
 
 describe("RecentRuns", () => {
@@ -48,9 +48,9 @@ describe("RecentRuns", () => {
     // Result badges go through statusLabel: success→Success, danger→Failed.
     expect(screen.getByText("Success")).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
-    // "By" column: manual → triggeredBy; scheduler-triggered → "Cronomicon".
+    // "By" column (2.7.2, the shared words): a person, or how it was started.
     expect(screen.getByText("alice@ex.com")).toBeTruthy();
-    expect(screen.getByText("Cronomicon")).toBeTruthy();
+    expect(screen.getByText("Schedule nightly")).toBeTruthy();
     // One data row per run (header row lives in <thead>).
     const bodyRows = document.querySelectorAll("tbody > tr");
     expect(bodyRows.length).toBe(RUNS.length);

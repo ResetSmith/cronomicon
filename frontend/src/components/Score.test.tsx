@@ -177,8 +177,8 @@ describe("Score — coincident marks (VU-21)", () => {
     const text = readout().textContent ?? "";
     expect(text).toContain("t:13:05:00");
     expect(text).toContain("t:13:05:05");
-    expect(text).toContain("by ops@example.com");
-    expect(text).toContain("schedule nightly");
+    expect(text).toContain("ops@example.com");
+    expect(text).toContain("Schedule nightly");
     expect(text).toContain("nv-dmz-01");
     expect(text).not.toContain("Runner · ");
     expect(text).toContain("Server (SSH)");
