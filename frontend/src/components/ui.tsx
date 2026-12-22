@@ -16,6 +16,8 @@ import shellIconLight from "../assets/shell-tips-light.webp";
 import shellIconDark from "../assets/shell-tips-dark.webp";
 import { globalAgencyName } from "../globalName";
 import { useSectionOpen } from "./sectionChoices";
+// 2.7.2: the one way a moment is drawn (its own module, as sectionChoices is).
+export { When, useNow } from "./When";
 
 // ── Status → color/tint ──────────────────────────────────────────────────────
 // Maps semantic run/job statuses onto the palette. `bg` uses the prototype's
