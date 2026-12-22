@@ -37,6 +37,20 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   are kept. See Fixed.
 - The API spec declares `TriggerKind`, and `triggerKind` on a run (sent
   before, never declared).
+- **A failed job says which workflow it is part of.** Its alert has a
+  `Workflow:` line (the subject is unchanged); the Dashboard's Recent errors
+  and Needs attention say "load-customers · in nightly-load"; History's row
+  has the same words on its chip and *Workflow step of nightly-load* under
+  User, and the run's detail links to the workflow's run. On the API,
+  `workflowName` on a run and on an attention item, absent for a job that ran
+  on its own.
+- **An alert for a workflow that failed because a step never started**: "[Cronomicon]
+  nightly-load FAILED", with the reason. No job run failed, so nothing told
+  anyone. It is sent once, for the workflow that was started and not for its
+  sub-workflows, to the *Job fails* rules (and `any`) whose target is All
+  Jobs; a rule that names one job does not hear of it. A step that ran and
+  failed has its job's own alert and adds none; a workflow in which one step
+  ran and failed beside another that never started has both.
 
 ### Changed
 
@@ -101,7 +115,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **A workflow run says why it stopped at a step that never started**: "load
   did not start: a run for this job is already active", and likewise for a job
   that is disabled or in the recycle bin and for a sub-workflow that cannot
-  run (`statusReason`, now on the run's detail too). Each step that did not run states its own reason (`detail`). A
+  run (`statusReason`, now on the run's detail too), for one that no runner took
+  before the workflow stopped waiting, and for one whose run could not be
+  recorded. Each step that did not run states its own reason (`detail`). A
   step in the arm a branch did not take no longer says that an earlier step
   failed.
 - **Two people running one Forbid or Queue job in the same moment**: the second
@@ -110,6 +126,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and the *skipped* run they were meant to be; under Queue they wait in line. A
   file arrival is answered the same way, and a run already waiting that lost
   the race when its turn came was deleted; it now goes on waiting.
+- **A link from one History tab to another changed the address and nothing
+  else** (a reaction's *as workflow run*). It opens the tab, and the workflow
+  run it names is opened, with the chip that says one run is shown.
 - **A certificate scope's links to its setup run opened a blank page** (since
   2.5.8). They open the run in History.
 - A scope's agency on Activity and on a script's panel could be another

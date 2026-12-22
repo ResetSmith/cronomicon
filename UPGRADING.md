@@ -48,6 +48,8 @@ A change of image with two migrations (schema v2030), which apply themselves at 
 - **Times.** Each person picks a 24-hour (the default) or 12-hour clock in the account menu. Most tables and panels show a date and time where they said "3 hours ago". Every date-and-time field (Run later, a schedule's active period, a service account's expiry, the Activity range) is read in the **application's timezone**, which is named beside it, where most were read in the browser's. What was saved before is an instant and does not move.
 - **A job whose last run warned reads Warn**, under its own tab on Jobs, and no longer counts as Failed.
 - **How a run was started has one set of words**: *Schedule*, *Manual*, *Reaction*, *Workflow step*, *Token or file* (was *Webhook*) and *Setup run*.
+- **A failed job says which workflow it is part of**, on the Dashboard, in History and in its alert, whose body has a new `Workflow:` line. Subjects are unchanged, so mail filters keep working.
+- **One new alert.** A workflow that fails because a step never started (its job was already active, is disabled, no runner took it in time) used to tell nobody. Alert rules for *Job fails* (or `any`) whose target is **All Jobs** now get one message for the workflow, with the reason: `[Cronomicon] nightly-load FAILED`. A rule that names one job does not. Nobody is told twice of one failure: a step that ran and failed has its job's alert, as before.
 
 Check these after the upgrade:
 

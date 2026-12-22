@@ -2805,7 +2805,8 @@
                         long enough for the other run to end. In the same way, while a step runs a job, the job's
                         own Forbid fires are skipped and its Queue fires wait. Since 2.7.2 the step's run is listed as
                         <em>skipped</em> with the reason, and the workflow's run says which step did not start and
-                        why, where it used to read Failed with no run to open.
+                        why, where it used to read Failed with no run to open. That failure also sends an alert of
+                        its own to the rules for all jobs, since no job run failed to send one.
                     </li>
                 </ul>
             </section>
@@ -3777,7 +3778,9 @@
                                     rows. Failures sort before warnings, and the header totals them (<em>“3 failed · 1
                                         with warnings — last 24 hours”</em>). It appears <strong>only when there is
                                         something to report</strong>; on a clean day the section simply ends after Up
-                                    next, because the strip at the top has already said so.</td>
+                                    next, because the strip at the top has already said so. A job that failed as part
+                                    of a workflow names it (<em>load-customers &middot; in nightly-load</em>), since
+                                    2.7.2.</td>
                                 <td>Each row → <code>/runs?job={name}</code></td>
                             </tr>
                         </tbody>
@@ -7747,9 +7750,14 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <p>The same words name a run's cause in its <strong>Triggered by</strong> field and in every
                         <strong>By</strong>, <strong>User</strong> and <strong>Triggered By</strong> column (one set
                         since 2.7.2): a person's sign-in for a run someone started, <em>Schedule nightly</em>,
-                        <em>Reaction</em>, <em>Workflow step</em>, <em>Token ci</em> for a service account,
+                        <em>Reaction</em>, <em>Workflow step of nightly-load</em>, <em>Token ci</em> for a service account,
                         <em>File arrival</em>, or <em>Setup run by …</em>. A workflow a service account starts
                         reads <em>Token ci</em> too since 2.7.2; it used to be recorded as a person's start.
+                    </p>
+                    <p><strong>A job that ran as part of a workflow</strong> says which one (since 2.7.2): a chip beside
+                        its name in the list (<em>in nightly-load</em>), and in its detail a link that opens the
+                        workflow's run on the Workflow Runs tab. The Dashboard's Recent errors and Needs attention use the
+                        same words, and so does the job's alert, on its <code>Workflow:</code> line.
                     </p>
                     <p>A reaction-fired run's detail reads <strong>“Triggered by run:”</strong> and links to the run
                         that caused it — with an <em>(as workflow run)</em> alternative, since the stored link records
