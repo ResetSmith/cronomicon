@@ -25,12 +25,6 @@ var (
 	ErrProjectionDegraded = errors.New("inventory projection is unavailable; fix the inventory before importing hosts")
 )
 
-// InventoryInput is the PUT /scopes/{id}/inventory body.
-type InventoryInput struct {
-	Raw    string
-	Format string
-}
-
 // InventoryImportResult is the import-hosts outcome.
 type InventoryImportResult struct {
 	Created  int      `json:"created"`

@@ -755,11 +755,6 @@ func insertScopeHosts(ctx context.Context, ex dbExecer, scopeID string, hosts []
 	return nil
 }
 
-// dbQuerier is a minimal interface satisfied by *sql.DB and *sql.Tx.
-type dbQuerier interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}
-
 // ownerOrGlobalAgency is an agency id, Global's for none.
 //
 // (ScopeNameClaimed and its 409 `scope_name_in_use`, present defect 51 and the
