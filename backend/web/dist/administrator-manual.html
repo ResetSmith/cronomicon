@@ -11686,8 +11686,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         alert, and the workflow adds none; where one step ran and failed beside another that never
                         started, both are sent.</li>
                     <li><strong>A workflow that Cronomicon stopped following</strong> (since 2.7.2) sends the same alert:
-                        a restart cut it off (a workflow does not resume), or it ran past 24 hours. The same rules hear it,
-                        when the server is back up. A job that the local runner was running at the time has its own alert too, so
+                        a restart cut it off (a workflow does not resume; it is sent when the server is back up), it
+                        ran past 24 hours, or a step was still running a minute after its job&rsquo;s timeout. The same
+                        rules hear it. Past 24 hours the workflow starts nothing more, its sub-workflows included. A job that the local runner was running at the time has its own alert too, so
                         there may be two: the job was cut off, and the workflow&rsquo;s remaining steps will not run. A
                         job on an agent has none; the workflow&rsquo;s alert speaks for it.</li>
                     <li><strong>The contact line falls back to the agency's</strong> (since 2.5.2): where the job or

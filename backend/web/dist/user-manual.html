@@ -2808,7 +2808,8 @@
                         why, where it used to read Failed with no run to open. That failure also sends an alert of
                         its own to the rules for all jobs, since no job run failed to send one. A step whose job
                         has a timeout waits for a runner that long and a minute more; if none takes it, it is
-                        <em>skipped</em> and the workflow fails.
+                        <em>skipped</em>, which counts as a failed attempt. A step whose job has no timeout waits for
+                        as long as it takes.
                     </li>
                 </ul>
             </section>
