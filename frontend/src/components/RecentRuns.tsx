@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, statusLabel, type PagerState } from "./ui";
+import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, statusLabel, type PagerState } from "./ui";
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
@@ -26,20 +26,6 @@ export function showsBy(showJob: boolean, width: number | null): boolean {
   return !showJob || width == null || width >= BY_MIN_W;
 }
 
-// Relative "3m ago" / "just now" formatter — a copy of the Jobs.tsx local helper
-// (kept private here so the component stays self-contained).
-function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const dMin = Math.round((Date.now() - t) / 60000);
-  const abs = Math.abs(dMin);
-  const suf = dMin >= 0 ? "ago" : "from now";
-  if (abs < 1) return "just now";
-  if (abs < 60) return `${abs}m ${suf}`;
-  if (abs < 48 * 60) return `${Math.round(abs / 60)}h ${suf}`;
-  return `${Math.round(abs / 1440)}d ${suf}`;
-}
 
 // A function, not a module-level const, so a theme toggle re-reads the active
 // palette (theme.ts: never capture token values in module-level constants).
@@ -298,7 +284,8 @@ export function RecentRuns({
                           </span>
                         )}
                       </td>
-                      <td style={{ ...runTd, color: c.textSec }}>{fmtWhen(r.startedAt)}</td>
+                      {/* 2.7.2 (item 2): the date and time, the relative words in the title. */}
+                      <td style={{ ...runTd, color: c.textSec }}><When iso={r.startedAt} /></td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
                       {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
                       {withRunner && (

@@ -16,6 +16,7 @@ import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
 import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
   DocLink,
+  When,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
@@ -706,7 +707,7 @@ export function Jobs() {
       sortKey: "lastRun",
       width: JOB_COL_W.lastRun,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ job: j }) => (j.lastRunAt ? fmtDateTime(j.lastRunAt) : <EmptyCell />),
+      cell: ({ job: j }) => (j.lastRunAt ? <When iso={j.lastRunAt} /> : <EmptyCell />),
     },
   ];
 
@@ -1190,24 +1191,31 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // executor to name beside it any more (2.3.0, LR-50) — a run is taken by
     // whichever runner may serve its scope. Always present, because "any runner
     // that serves the scope" is a real and useful answer, not a missing value.
-    { label: "Next run", value: j.status === "paused" ? "—" : fmtWhen(j.nextRunAt), present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
+    // 2.7.2 (item 4, UN-1): times are dates and times, the relative words in the title.
+    { label: "Next run", value: j.status === "paused" ? "—" : <When iso={j.nextRunAt} />, present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
     // AR — a parked ad-hoc run someone scheduled from the Run dialog; distinct
     // from Next run (the standing-schedule projection). Cancel lives on
     // Schedules → Upcoming.
-    { label: "Scheduled ad-hoc run", value: fmtWhen(j.pendingRunAt), present: j.pendingRunAt != null, runFact: true },
+    { label: "Scheduled ad-hoc run", value: <When iso={j.pendingRunAt} />, present: j.pendingRunAt != null, runFact: true },
     { label: "Last duration", value: j.lastDurationMs != null ? fmtDuration(j.lastDurationMs) : "—", mono: true, present: j.lastDurationMs != null, runFact: true },
     // FX-D1 — the newest SUPPRESSED fire, apart from the last run so neither
     // impersonates the other. The reason is the value: "when" without "why"
     // would just be an alarming timestamp.
     {
       label: "Last fire suppressed",
-      value: j.lastSkippedAt ? `${fmtWhen(j.lastSkippedAt)} — ${j.lastSkipReason ?? "no reason recorded"}` : "—",
+      value: j.lastSkippedAt ? (
+        <>
+          <When iso={j.lastSkippedAt} /> — {j.lastSkipReason ?? "no reason recorded"}
+        </>
+      ) : (
+        "—"
+      ),
       present: j.lastSkippedAt != null,
       runFact: true,
     },
-    { label: "Last changed", value: fmtWhen(j.lastChangedAt), present: j.lastChangedAt != null },
-    { label: "Created", value: fmtDateTime(j.createdAt), mono: true, present: j.createdAt != null },
-    { label: "Last edited", value: fmtDateTime(j.lastModifiedAt), mono: true, present: j.lastModifiedAt != null },
+    { label: "Last changed", value: <When iso={j.lastChangedAt} />, present: j.lastChangedAt != null },
+    { label: "Created", value: <When iso={j.createdAt} />, mono: true, present: j.createdAt != null },
+    { label: "Last edited", value: <When iso={j.lastModifiedAt} />, mono: true, present: j.lastModifiedAt != null },
     // CAL-12 — "does this job run on holidays?" answered in one place. Computed
     // from the entries the detail already carries rather than fetching the whole
     // schedules inventory to look one definition up.
@@ -1408,6 +1416,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                   without the middle frame. 2.7.0: past about ten rows it scrolls. */}
               <CappedList>
               <div style={{ display: "flex", flexDirection: "column" }}>
+                {/* 2.7.2 (item 3): each schedule's next run is a column with a
+                    head, a date and time, not "next 24h from now". */}
+                <div style={{ display: "flex", padding: "0 2px 4px", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>
+                  <span style={{ flex: 1 }}>Schedule</span>
+                  <span style={{ minWidth: 150, textAlign: "right" }}>Next run</span>
+                </div>
                 {j.schedules.map((s, i) => {
                   const envCount = s.env ? Object.keys(s.env).length : 0;
                   return (
@@ -1425,8 +1439,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                         <span style={{ fontFamily: c.mono, fontWeight: 600, color: c.text }}>{s.name}</span>
                         <span style={{ fontFamily: c.mono, color: c.textSec }}>{s.cron}</span>
                         {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{envCount === 1 ? "" : "s"} for its runs</span>}
-                        <span style={{ color: c.textSec, marginLeft: "auto" }}>
-                          next {j.status === "paused" ? "—" : fmtWhen(s.nextRunAt)}
+                        <span style={{ color: c.textSec, marginLeft: "auto", minWidth: 150, textAlign: "right", whiteSpace: "nowrap" }}>
+                          {j.status === "paused" ? <span title="The job is paused">—</span> : <When iso={s.nextRunAt} />}
                         </span>
                       </div>
                     </Fragment>
@@ -3618,7 +3632,7 @@ function FileArrivalsSection({ jobId }: { jobId: number }) {
           {items.map((sg) => (
             <div key={sg.id} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", fontSize: c.fontXs }}>
               <span style={{ fontFamily: c.mono, color: c.text, wordBreak: "break-all" }}>{sg.path}</span>
-              <span style={{ color: c.textMuted, whiteSpace: "nowrap" }}>{fmtWhen(sg.seenAt)}</span>
+              <span style={{ color: c.textMuted, whiteSpace: "nowrap" }}><When iso={sg.seenAt} /></span>
               {sg.runId ? (
                 <span style={{ color: c.success }}>ran</span>
               ) : sg.refusedReason ? (
@@ -3640,24 +3654,3 @@ function FileArrivalsSection({ jobId }: { jobId: number }) {
   );
 }
 
-function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const dMin = Math.round((Date.now() - t) / 60000);
-  const abs = Math.abs(dMin);
-  const suf = dMin >= 0 ? "ago" : "from now";
-  if (abs < 1) return "just now";
-  if (abs < 60) return `${abs}m ${suf}`;
-  if (abs < 48 * 60) return `${Math.round(abs / 60)}h ${suf}`;
-  return `${Math.round(abs / 1440)}d ${suf}`;
-}
-
-
-// Absolute app-zone datetime for the Created / Last edited fields in the expanded
-// row detail (V1.1-17; the columns were dropped in VC.10). `—` when null (git
-// rows). Routes through the shared app-zone formatter (§5.2). Distinct from the
-// relative fmtWhen above.
-function fmtDateTime(v?: string | null): string {
-  return fmtInAppZone(v);
-}
