@@ -1,6 +1,6 @@
 // Package metrics exposes Prometheus instrumentation (C.2): Go runtime + process
 // collectors, HTTP request count/latency, and domain counters for runs, log
-// ingest, schedule publishes and webhook syncs.
+// ingest and webhook syncs.
 //
 // A package-level default registry (`std`) lets subsystems record via one-line
 // helpers (e.g. metrics.RunFinished("failure")) without threading a struct
@@ -46,7 +46,6 @@ type Registry struct {
 	runsFinished    *prometheus.CounterVec
 	logIngestBytes  prometheus.Counter
 	logIngestChunks prometheus.Counter
-	schedulePublish prometheus.Counter
 	webhookSyncs    *prometheus.CounterVec
 
 	backupLastSuccess    prometheus.Gauge
@@ -97,10 +96,6 @@ func New() *Registry {
 			Name: "cronomicon_log_ingest_chunks_total",
 			Help: "Total run-log chunks ingested.",
 		}),
-		schedulePublish: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "cronomicon_schedule_publishes_total",
-			Help: "Successful schedule publishes to GitLab.",
-		}),
 		webhookSyncs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "cronomicon_webhook_syncs_total",
 			Help: "GitLab webhook-triggered syncs, by outcome.",
@@ -144,7 +139,7 @@ func New() *Registry {
 	}
 	reg.MustRegister(
 		m.httpRequests, m.httpDuration, m.runsStarted, m.runsFinished,
-		m.logIngestBytes, m.logIngestChunks, m.schedulePublish, m.webhookSyncs,
+		m.logIngestBytes, m.logIngestChunks, m.webhookSyncs,
 		m.backupLastSuccess, m.backupFailures, m.sshOrphansReconciled, m.slaBreaches,
 		m.logArchiveLastSuccess, m.logArchiveFailures, m.logArchivePending,
 		m.redactionDictSize, m.redactionDictRebuilds,
@@ -205,9 +200,6 @@ func AddLogIngest(bytes int, chunks int) {
 	std.logIngestBytes.Add(float64(bytes))
 	std.logIngestChunks.Add(float64(chunks))
 }
-
-// SchedulePublish records a successful schedule publish.
-func SchedulePublish() { std.schedulePublish.Inc() }
 
 // WebhookSync records a webhook-triggered sync outcome ("ok" | "error").
 func WebhookSync(outcome string) { std.webhookSyncs.WithLabelValues(outcome).Inc() }
