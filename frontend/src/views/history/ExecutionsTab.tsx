@@ -19,7 +19,7 @@ import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
-import { TRIGGER_WORDS, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { TRIGGER_WORDS, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -1012,7 +1012,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           kind="run"
           traceId={d.traceId}
           agencyId={d.ownerAgency}
-          offerAck={["danger", "failure", "killed", "running"].includes(d.status ?? "")}
+          offerAck={isFailed(d.status) || d.status === "running"}
         />
       )}
       {/* 2.7.0 — what the run was handed, where and as whom, under the Run

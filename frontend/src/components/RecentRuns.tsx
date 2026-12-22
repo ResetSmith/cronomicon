@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, statusLabel, type PagerState } from "./ui";
+import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, statusLabel, statusTone, type PagerState } from "./ui";
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
@@ -37,10 +37,10 @@ export function showsBy(showJob: boolean, width: number | null): boolean {
 const runTh = (sticky: boolean): React.CSSProperties => ({ textAlign: "left", padding: "7px 12px", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, whiteSpace: "nowrap", ...(sticky ? { position: "sticky" as const, top: 0, zIndex: 1 } : null), background: c.panel2 });
 const runTdBase: React.CSSProperties = { padding: "7px 12px", whiteSpace: "nowrap" };
 
+// 2.7.2 (F5): the badge's tone (statusTone), so a successful run's dot is the
+// green of its badge, not the primary blue.
 function runDotColor(status?: Run["status"]): string {
-  if (status === "danger") return c.danger;
-  if (status === "warning") return c.warning;
-  return c.primary;
+  return statusTone(status).color;
 }
 
 // Sparkline of recent run durations (oldest→newest, left→right). Dots are tinted

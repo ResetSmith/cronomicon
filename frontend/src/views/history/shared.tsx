@@ -1,12 +1,11 @@
 import { type CSSProperties, type ReactNode } from "react";
 import { c } from "../../theme";
-import { CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel, statusTone } from "../../components/ui";
+import { Badge, CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel } from "../../components/ui";
 import { runnerLabel } from "../../components/score-model";
 import { CriticalChip } from "../../components/Annotation";
+import { isFailed } from "../../components/runVocabulary";
 
 // ── formatting ──────────────────────────────────────────────────────────────
-
-/** ISO timestamp → "Jun 9, 2026, 14:22" in the application timezone (§5.2). */
 
 /** durationMs → "3m 24s" / "12s". */
 // fmtDuration re-exported from the shared datetime utils (CC.19).
@@ -97,35 +96,12 @@ export function Card({ children }: { children: ReactNode }) {
 // (V1.1-4): Success · Failed · Warn · Skipped · Running · Paused. Colour + label
 // come from the single shared source (components/ui) so every status surface
 // reads the same. `queued` shows as Running; `running` keeps the pulsing dot.
+// 2.7.2 (F3): History's badge IS the kit's Badge (a border for the quiet
+// states, the 7px dot, the glow while running), so a Skipped run looks the
+// same on Jobs, Recent runs and History. It drew its own: a tinted fill, a
+// 6px dot, no glow.
 export function StatusBadge({ status }: { status?: string | null }) {
-  const { color, bg } = statusTone(status);
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        padding: "3px 10px",
-        borderRadius: c.radiusPill,
-        fontSize: c.fontXs,
-        fontWeight: 600,
-        color,
-        background: bg === "transparent" ? `${color}1a` : bg,
-        whiteSpace: "nowrap",
-      }}
-    >
-      <span
-        style={{
-          width: 6,
-          height: 6,
-          borderRadius: "50%",
-          background: color,
-          animation: status === "running" ? "pulse 2s infinite" : undefined,
-        }}
-      />
-      {status ? statusLabel(status) : "—"}
-    </span>
-  );
+  return <Badge status={status} label={status ? statusLabel(status) : "—"} />;
 }
 
 // Runner cell — which runner took a run (LR-50). It stands where the Executor
@@ -189,7 +165,7 @@ export function LostBadge() {
 
 /** True when a run is a runner-loss failure (D6). */
 export function isRunnerLost(status?: string | null, statusReason?: string | null): boolean {
-  return (status === "failure" || status === "danger" || status === "killed") && statusReason === "runner_lost";
+  return isFailed(status) && statusReason === "runner_lost";
 }
 
 // "Stopped" indicator (RX-23) — a human ended this run, whatever status it now

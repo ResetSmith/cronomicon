@@ -99,6 +99,23 @@ function offendersIn(src: string): string[] {
   return found;
 }
 
+// 2.7.2 (F4) — the gap stated above, closed where it actually bit: a filter's
+// OPTIONS list that starts with "All" and lists raw lowercase status words
+// (History's Git Sync and Schedule Pushes filters offered "failure" and
+// "failed" beside "Failed" badges). Such a list is shown to a person, so its
+// words must come from statusLabel (map the wire list through it).
+const WIRE_STATUS = ["success", "warning", "failure", "failed", "danger", "killed", "skipped", "cancelled", "running", "queued", "paused", "idle"];
+function lowercaseOptionsIn(src: string): string[] {
+  const body = stripComments(src);
+  const found: string[] = [];
+  for (const m of body.matchAll(/\[\s*["'`]All["'`]\s*,([^\]]*)\]/g)) {
+    // A spread (`...list.map(statusLabel)`) is built from the wire, not typed.
+    if (m[1].includes("...")) continue;
+    for (const w of m[1].matchAll(/["'`]([a-z]+)["'`]/g)) if (WIRE_STATUS.includes(w[1])) found.push(w[1]);
+  }
+  return found;
+}
+
 describe("status vocabulary (G-4)", () => {
   it("derives its word list from the canonical functions, not a copy", () => {
     // Strength check: if statusLabel is ever refactored into something this can
@@ -120,6 +137,18 @@ describe("status vocabulary (G-4)", () => {
     expect(offendersIn('hint="No runs recorded yet — every job run lands here."')).toEqual([]);
     expect(offendersIn('const STATUS_WIRE = ["running", "success", "danger"]')).toEqual([]);
     expect(offendersIn('<Btn>Cancel run</Btn>; label="Active"')).toEqual([]);
+  });
+
+  it("a filter's options are labels, not wire words (2.7.2 F4)", () => {
+    expect(lowercaseOptionsIn('const STATUSES = ["All", "success", "failed"];')).toEqual(["success", "failed"]);
+    expect(lowercaseOptionsIn('const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];')).toEqual([]);
+    expect(lowercaseOptionsIn('const ACTIONS = ["All", "Pulled", "Pushed"];')).toEqual([]);
+    expect(lowercaseOptionsIn('const RESULTS = ["All", ...["success", "danger"].map((s) => statusLabel(s))];')).toEqual([]);
+    const offenders: string[] = [];
+    for (const file of sourceFiles(SRC)) {
+      for (const word of lowercaseOptionsIn(readFileSync(file, "latin1"))) offenders.push(`${file.slice(SRC.length)}: ${word}`);
+    }
+    expect(offenders, `map the wire list through statusLabel:\n  ${offenders.join("\n  ")}`).toEqual([]);
   });
 
   it("no view produces a status word from a string literal", () => {

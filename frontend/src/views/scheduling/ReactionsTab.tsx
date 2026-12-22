@@ -22,6 +22,7 @@ import { c } from "../../theme";
 import { DocLink, FilterSelect, SearchBar, SkeletonRows, TableSurface } from "../../components/ui";
 import { DOC_LINKS } from "../../components/docLinks";
 import { OwnerBadge, banner, td, th } from "./ui";
+import { reactionOutcomeTone } from "./reactions";
 
 export type Reaction = {
   ownerKind: string;
@@ -48,11 +49,7 @@ export type Reaction = {
 // colouring it as a failure would re-assert exactly the conflation the outcome
 // exists to avoid.
 function OutcomeBadge({ outcome }: { outcome: string }) {
-  const tone =
-    outcome === "success" ? c.success
-      : outcome === "failure" ? c.danger
-        : outcome === "stopped" ? c.textSec
-          : c.info; // any
+  const tone = reactionOutcomeTone(outcome);
   const title =
     outcome === "success" ? "Fires when the upstream succeeds. A run that exited with warnings counts as a success — it ran and it finished."
       : outcome === "failure" ? "Fires when the upstream fails, including system failures like a lost executor."

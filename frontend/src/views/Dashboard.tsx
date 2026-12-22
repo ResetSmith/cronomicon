@@ -87,7 +87,7 @@ const VERDICT_DISMISS_KEY = "dash:verdictDismissed";
 
 // ── Small derive helpers ──
 
-// Run statuses use "danger" where outcomeColor expects "failure".
+// Run statuses use "danger"; statusTone reads both "danger" and "failure".
 const isScheduled = (j: Job) => !!j.schedule && j.schedule.toLowerCase() !== "manual";
 
 

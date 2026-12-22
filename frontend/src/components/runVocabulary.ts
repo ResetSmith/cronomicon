@@ -52,3 +52,23 @@ export function runTrigger(r: {
   }
   return kind || "—";
 }
+
+/**
+ * isFailed reports whether a run's or a workflow run's `status`, as the API
+ * sends it, is a failure. The API maps every stored failure and kill to
+ * "danger" (mapRunStatus), so that is the one value. 2.7.2 (F5): three checks
+ * also accepted "failure" and "killed" there, which the API never sends.
+ */
+export function isFailed(status?: string | null): boolean {
+  return status === "danger";
+}
+
+/**
+ * isRawFailed is the check for a status the API does NOT map: Activity's
+ * `outcome` on a run-end row, /overview's runs24h keys, Analytics' counts.
+ * Kept apart and named, so a mapped status is never tested against raw words.
+ */
+export function isRawFailed(status?: string | null): boolean {
+  return status === "failure" || status === "killed";
+}
+

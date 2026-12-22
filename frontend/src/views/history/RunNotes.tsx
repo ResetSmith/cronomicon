@@ -7,6 +7,7 @@ import { c } from "../../theme";
 import { Btn, Pager, SectionLabel } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
+import { isFailed } from "../../components/runVocabulary";
 
 // The run's acknowledgement and notes (2.5.2 OP4; OP-8 to OP-19). What a shift
 // knew about a run, for the next one: an append-only thread shared by the
@@ -48,7 +49,8 @@ export function relationLabel(relation: string, agencyName: string, centralName:
 }
 
 /** A failed, stopped or lost run: the runs a "Not acknowledged" marker is for. */
-export const needsAck = (status?: string | null) => status === "danger" || status === "failure" || status === "killed";
+// Fed by mapped statuses only (runs and workflow runs), hence isFailed.
+export const needsAck = (status?: string | null) => isFailed(status);
 
 /**
  * RunNotesCell — History's Notes column (OP-18, mockup board 3): a tick and the

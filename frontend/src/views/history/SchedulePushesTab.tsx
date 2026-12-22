@@ -9,6 +9,7 @@ import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { RepoSelect, repoLabel, useRepos } from "../../components/RepoPicker";
 import { globalAgencyName } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
+import { statusLabel } from "../../components/ui";
 
 interface SchedulePush {
   id?: string;
@@ -23,7 +24,10 @@ interface SchedulePush {
   repoId?: string; // 2.4.0 — the repository published to; `global` for Global's
 }
 
-const STATUSES = ["All", "success", "failed"];
+// 2.7.2 (F4): the badge's words, mapped back to the wire value for the query.
+const STATUS_WIRE = ["success", "failed"] as const;
+const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];
+const wireFor = (label: string) => STATUS_WIRE.find((s) => statusLabel(s) === label);
 
 // Sortable columns (TS-23, the sorting-update plan). serverSide: the keys go
 // to GET /schedule-pushes as ?sort=&order= and the DATABASE orders the whole
@@ -81,7 +85,7 @@ export function SchedulePushesTab() {
             page: pager.page + 1,
             pageSize: pager.pageSize,
             ...(repo ? { repo } : {}),
-            ...(status !== "All" ? { status: status as "success" | "failed" } : {}),
+            ...(status !== "All" && wireFor(status) ? { status: wireFor(status) } : {}),
             ...(sort.sortKey
               ? {
                   sort: sort.sortKey as "timestamp" | "user" | "file" | "status",

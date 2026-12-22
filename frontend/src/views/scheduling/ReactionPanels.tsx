@@ -11,17 +11,13 @@ import { Fragment } from "react";
 import { c } from "../../theme";
 import { CappedList, Rule, Section } from "../../components/ui";
 import { OwnerBadge } from "./ui";
-import { reactedOnBy, reactsTo, secondsLabel, type Reaction } from "./reactions";
+import { reactedOnBy, reactionOutcomeTone, reactsTo, secondsLabel, type Reaction } from "./reactions";
 
 const NO_CLOCK_NOTE =
   "A reaction has no clock — it fires when the named definition finishes, so it never appears in Upcoming or in this definition's next-run time. A newly added one starts from now: it fires on the next matching completion, never retroactively on one that already happened.";
 
 function OutcomeText({ outcome }: { outcome?: string }) {
-  const tone =
-    outcome === "success" ? c.success
-      : outcome === "failure" ? c.danger
-        : outcome === "stopped" ? c.textSec
-          : c.info;
+  const tone = reactionOutcomeTone(outcome);
   return <span style={{ color: tone, fontWeight: 600 }}>{outcome}</span>;
 }
 

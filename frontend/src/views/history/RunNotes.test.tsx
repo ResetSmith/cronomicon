@@ -53,8 +53,9 @@ describe("History's Notes column (2.5.2 OP-18)", () => {
     expect(cell({ acknowledged: false, count: 1 }, "danger")).toBe("1 note");
   });
   it("Not acknowledged on a failed, stopped or lost run nobody has taken up", () => {
+    // A stopped or lost run reaches the cell as "danger" too: the API maps
+    // every failure and kill to it (mapRunStatus), and sends nothing raw.
     expect(cell(undefined, "danger")).toBe("Not acknowledged");
-    expect(cell(undefined, "killed")).toBe("Not acknowledged");
   });
   it("nothing on a run that needs nothing", () => {
     expect(cell(undefined, "success")).toBe("");

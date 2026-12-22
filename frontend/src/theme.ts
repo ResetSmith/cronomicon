@@ -262,15 +262,3 @@ export function applyTheme(mode: ThemeMode): void {
   document.documentElement.style.setProperty("--am-sans", c.sans);
 }
 
-export const outcomeColor = (outcome?: string | null): string => {
-  switch (outcome) {
-    case "success":
-      return c.success;
-    case "failure":
-      return c.danger;
-    case "warning":
-      return c.warning;
-    default:
-      return c.info;
-  }
-};

@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
-import { c, outcomeColor } from "../theme";
-import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, inputStyle, statusLabel, usePager } from "../components/ui";
+import { c } from "../theme";
+import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
 import { fmtInAppZone, appZoneName } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 
@@ -482,7 +482,9 @@ export function Activity() {
               style={{
                 background: c.panel,
                 border: `1px solid ${c.border}`,
-                borderLeft: `3px solid ${outcomeColor(e.outcome)}`,
+                // 2.7.2 (F5): the run vocabulary's tones (statusTone); a row with
+                // no outcome (a config change) keeps the info colour.
+                borderLeft: `3px solid ${e.outcome ? statusTone(e.outcome).color : c.info}`,
                 borderRadius: c.radiusSurface,
                 padding: compact ? "4px 12px" : "10px 14px",
               }}

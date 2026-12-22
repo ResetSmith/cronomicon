@@ -9,6 +9,7 @@ import { c } from "../../theme";
 import { EmptyRow, ErrorMsg, Field, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, DetailCell, DetailPanel, SkeletonRows, TableSurface } from "../../components/ui";
 import { fmtStamp } from "../../utils/datetime";
+import { statusLabel } from "../../components/ui";
 
 interface GitSyncEvent {
   id?: number;
@@ -35,7 +36,10 @@ const COL_W: Record<string, number> = {
 };
 
 const ACTIONS = ["All", "Pulled", "Pushed"];
-const STATUSES = ["All", "success", "warning", "failure"];
+// 2.7.2 (F4): the badge's words, not the wire's ("failure" beside a "Failed"
+// badge); the filter matches through statusLabel.
+const STATUS_WIRE = ["success", "warning", "failure"] as const;
+const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];
 
 // Sortable columns (TS-23, the sorting-update plan). serverSide: the keys go
 // to GET /git/history as ?sort=&order= and the DATABASE orders the whole log
@@ -144,7 +148,7 @@ export function GitSyncTab() {
         (g.author ?? "").toLowerCase().includes(q) ||
         (g.action ?? "").toLowerCase().includes(q)) &&
       (action === "All" || g.action === action) &&
-      (status === "All" || g.status === status),
+      (status === "All" || statusLabel(g.status) === status),
   );
 
   const pageRows = filtered;
