@@ -16,6 +16,7 @@ import {
   type ScheduleSpec,
 } from "./scheduling/cron";
 import { WindowEditor } from "./scheduling/WindowEditor";
+import { useTime } from "../timezone-context";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
 import { EnvRowsEditor } from "../components/ui";
@@ -130,8 +131,11 @@ export function ScheduleBuilder() {
   const mode = modeOf(spec);
   // The preview is clamped to the activation window (AW-12) so a deferred
   // schedule previews its real first fire rather than one it will not perform.
-  const preview = useMemo(() => cronPreview(cron, 3, window), [cron, window]);
-  const nexts = useMemo(() => nextSpecTimes(spec), [spec]);
+  // 2.7.2: both draw times, so they are made again when the zone or the
+  // person's clock changes, not only when the expression does.
+  const { zone, clock } = useTime();
+  const preview = useMemo(() => cronPreview(cron, 3, window), [cron, window, zone, clock]);
+  const nexts = useMemo(() => nextSpecTimes(spec), [spec, zone, clock]);
 
   async function submit() {
     setErr(null);
