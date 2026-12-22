@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import { c } from "./theme";
 import { appZone, clock, setAppZone, setClock, type Clock } from "./utils/datetime";
 
 // The application timezone and the person's clock (2.7.2): what every time on
@@ -97,15 +96,5 @@ export function ZoneLoader({ children }: { children: ReactNode }) {
       clearTimeout(wait);
     };
   }, [setZone, markZoneReady]);
-  return <>{children}</>;
-}
-
-// ZoneGate holds its children on "Loading…" until the zone is ready. The
-// agency gate does the same in the app; this is for a tree without it.
-export function ZoneGate({ children }: { children: ReactNode }) {
-  const { zoneReady } = useTime();
-  if (!zoneReady) {
-    return <div style={{ height: "100vh", display: "grid", placeItems: "center", background: c.bg, color: c.textSec }}>Loading…</div>;
-  }
   return <>{children}</>;
 }

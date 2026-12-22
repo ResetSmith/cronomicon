@@ -135,6 +135,7 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
   // it, without the "Switched to" notice a link's switch gets.
   const quietSwitch = useRef<string | null>(null);
   const { setClock, zoneReady } = useTime();
+  const clockSet = useRef(false);
 
   const load = useCallback(async () => {
     const { data, error } = await api.GET("/me/context");
@@ -143,8 +144,14 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
       return null;
     }
     // 2.7.2 (UN-3): the person's clock, before the gate below opens, so no
-    // view is first drawn on the wrong clock.
-    setClock((data as MeContext).clock ?? "24h");
+    // view is first drawn on the wrong clock. On the FIRST load only: after
+    // it the user menu is the one writer, and a later reload (a refresh event,
+    // a default saved) that read /me/context before the menu's save landed
+    // would put the old clock back.
+    if (!clockSet.current) {
+      clockSet.current = true;
+      setClock((data as MeContext).clock ?? "24h");
+    }
     setMe(data as MeContext);
     return data as MeContext;
   }, [setClock]);

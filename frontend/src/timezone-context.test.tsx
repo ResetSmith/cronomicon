@@ -20,7 +20,14 @@ vi.mock("./api/client", async (importOriginal) => {
   };
 });
 
-import { TimeProvider, ZONE_WAIT_MS, ZoneGate, ZoneLoader, useTime } from "./timezone-context";
+import { TimeProvider, ZONE_WAIT_MS, ZoneLoader, useTime } from "./timezone-context";
+
+// The agency gate's rule (agency.tsx) without the agency: hold until the zone
+// is ready. agency.time.test.tsx exercises the real gate.
+function ZoneGate({ children }: { children: React.ReactNode }) {
+  const { zoneReady } = useTime();
+  return zoneReady ? <>{children}</> : <div>Loading…</div>;
+}
 import { fmtClock, resetTimeForTests } from "./utils/datetime";
 
 afterEach(() => {
