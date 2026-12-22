@@ -54,7 +54,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **One name for each permission**: Run jobs (was Trigger jobs), Stop and
   pause (Kill jobs), Manage variables & secrets (Manage env vars), Configure
   (Configure app, Configure application), Manage access (Manage roles, Manage
-  roles & access). The API's keys and what each allows are unchanged.
+  roles & access). A message that asked for the *Compose* permission names it
+  Create jobs & workflows, as the role editor does. The API's keys and what
+  each allows are unchanged.
 - **One set of words for how a run was started**, in History's filter, the
   By, User and Triggered By columns (which sort by the words they show), a
   run's detail and the Score: a person, *Schedule nightly*, *Reaction*,
@@ -85,7 +87,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   were stored**, and a save wrote the environment's address over the stored
   one. It shows the stored connection, says which is in force (`source`,
   `environmentAddr`, `environmentNamespace` on the API), and is read-only
-  while the environment's is. `CRONOMICON_VAULT_ADDR` without an AppRole is
+  while the environment's is (its Namespace alone while
+  `CRONOMICON_VAULT_NAMESPACE` is set, which applies to either connection).
+  Test logs in with the connection in force. `CRONOMICON_VAULT_ADDR` without an AppRole is
   ignored, as before, and the card and a start-up warning now say so.
 - **A workflow started by a service account was recorded as a person's**
   (`triggerKind: manual`). It is `webhook`, as its job runs are, a deferred
@@ -98,6 +102,12 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   shows one only when a single scope of the installation has that name.
 - Limits on a contact, notes, a freeze's reason and a registration token's
   label are counted in characters; an accented letter counted as two or more.
+- The Score's readout and two of History's links showed the first
+  characters of a run's id, which runs of one minute share. They show the
+  part that differs, as History's list does.
+- The Settings filter chips are buttons a keyboard reaches, and say whether
+  they are on.
+- The filters of Git Sync and Schedule Pushes show the words their badges do.
 - The first page is drawn once the application's timezone is known (or after
   three seconds without an answer), so times are not shown in the browser's
   zone first.
@@ -107,8 +117,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - The metric `cronomicon_schedule_publishes_total`, which nothing had
   incremented since 2.6.0.
 - Code that nothing reached: the older unreachable Go functions and unused
-  frontend exports, and the last reader of `CRONOMICON_GITLAB_BASE_URL`
-  (ignored since 2.5.3).
+  frontend exports, and the config field that held
+  `CRONOMICON_GITLAB_BASE_URL` (ignored since 2.5.3; start-up still says so
+  when it is set).
 
 ## [2.7.1] - 2026-12-20
 

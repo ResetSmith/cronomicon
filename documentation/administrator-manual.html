@@ -3968,8 +3968,7 @@
                     the name, the reaction does not fire. Save it again to attach it to the correct one.
                     <strong>A reaction watches its own agency's definitions only</strong> (since 2.4.0). One that
                     watches another agency's definition does not fire, each refused delivery says why, and a notice
-                    lists it (<code>reaction_other_agency</code>, &sect;8.10). A definition's reactions are written
-                    by the Compose permission on its agency (since 2.4.2).</p>
+                    lists it (<code>reaction_other_agency</code>, &sect;8.10). A definition's reactions are written by the Create jobs &amp; workflows permission on its agency (since 2.4.2).</p>
                 <p><strong>Outcomes are normalised before matching.</strong> Jobs have five terminal states and
                     workflows are binary, so both are projected onto <code>success</code> / <code>failure</code> /
                     <code>stopped</code>. A job <code>warning</code> normalises to <strong>success</strong> &mdash; it
@@ -4856,7 +4855,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                         ordinary write path</strong> &mdash; re-validated, re-audited, and RBAC-checked, never a raw
                     row overwrite. Rows show a <strong>History</strong> button; the endpoints
                     (<code>GET /definitions/{kind}/{name}/revisions</code>, <code>POST
-                        &hellip;/revisions/{no}/restore</code>) need the Compose permission on the definition's
+                        &hellip;/revisions/{no}/restore</code>) need the Create jobs &amp; workflows permission on the definition's
                     agency (since 2.5.0; until then they were a global administrator's). Not everything is in a
                     snapshot, deliberately: reactions and schedule <em>bindings</em> are runtime state, calendars and
                     scopes are not versioned, and operator tags are excluded from restore (they were never part of the
@@ -4869,7 +4868,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                     be restored again.</p>
                 <p><strong>An in-app delete is a soft delete.</strong> It stamps <code>deleted_at</code> /
                     <code>deleted_by</code> and the definition moves to <strong>Settings &rarr; Recycle Bin</strong>.
-                    Since 2.5.0 the recycle bin is per agency: anyone who holds the Compose permission lists,
+                    Since 2.5.0 the recycle bin is per agency: anyone who holds the Create jobs &amp; workflows permission lists,
                     restores and purges (<em>Delete forever</em>) the deleted definitions of the agencies that
                     they compose in, and the server keeps the list to those. A name resolves among the definitions
                     that the caller composes on, and a purge goes by uid. A binned
@@ -8401,7 +8400,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         agency's, and only a runner that serves <strong>that agency</strong> can claim it. Before
                         2.5.3 it was the built-in agency's. This is the one execution path intentionally left
                         as-is when the other paths tightened. It is safe only while authoring stays gated: a
-                        schedule is written by the Compose permission on its own agency, and a job with no scope
+                        schedule is written by the Create jobs &amp; workflows permission on its own agency, and a job with no scope
                         is authored only by a grant that reaches every agency. That fact is written at both ends
                         of the code and pinned by tests. Thus a wider authoring gate fails with a clear message,
                         and it cannot quietly become a route around the trigger rules.</p>

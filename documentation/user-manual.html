@@ -3478,7 +3478,8 @@
                         loading="lazy" width="1600" height="900">
                     <figcaption>The Dashboard with two failures in the window: the verdict strip in its attention
                         state (with its ✕) and the stat tiles (§5.1), the Score timeline with its gold playhead and
-                        the failed marks in red (§5.2), and, below it, Current status with the next fires and Recent errors (§5.3).</figcaption>
+                        the failed marks in red (§5.2), and the top of Current status
+                        (§5.3), which goes on below the picture.</figcaption>
                 </figure>
 
                 <h3>5.1 Stat tiles</h3>
@@ -4740,7 +4741,7 @@
                         </p>
                         <p>Entered in the <strong>application's timezone</strong>, which is named beside the field (since
                             2.7.2; before, it was read in your browser's). A scheduled
-                            run counts as a deviation, so the confirmation window restates it (<em>"Scheduled — runs Aug 5, 17:00"</em>). Until it fires it appears under <strong>Schedules →
+                            run counts as a deviation, so the confirmation window restates it (<em>When it runs: runs Wed, Aug 5, 17:00 (app zone) — default: now</em>). Until it fires it appears under <strong>Schedules →
                                 Upcoming</strong> badged <span class="tag">ad-hoc</span> — with a
                             <strong>Cancel</strong> button — and as a <em>Scheduled ad-hoc run</em> line on the job's
                             expanded row. Workflows get the same via <strong>⏱ Run later</strong> beside the Run button.
@@ -5070,7 +5071,7 @@
                     <strong>managed in Git</strong> is not edited here: opened on one, the page shows the
                     <em>managed in Git</em> notice in place of the editor, with the file and whose repository it is
                     in, ending <em>Only a workflow built in the app is edited here.</em> Without Compose the page
-                    says <em>“Building a workflow in the app requires the Compose permission on its agency. A
+                    says <em>“Building a workflow in the app requires the Create jobs &amp; workflows permission on its agency. A
                         workflow that is a file of a repository is managed in Git: it is changed there.”</em> The
                     editor has two modes that convert into each other losslessly. Since 2.7.0 both are in the Job
                     Composer's parts: <strong>What runs</strong> (name, description, <em>Enabled</em>),
@@ -5213,11 +5214,11 @@
                 <h2><span class="secnum">9</span> View Reference: Schedules</h2>
                 <div class="view-hd"><span class="route">/schedules</span> <span class="gate any">Browsing:
                         everyone</span> <span class="gate admin">+ New / Edit / Delete: Admin (Compose)</span></div>
-                <p class="lead-p">The single complete scheduling surface, with four tabs deep-linked via
+                <p class="lead-p">The single complete scheduling surface, with five tabs deep-linked via
                     <code>?tab=</code>. The
                     <strong>default landing tab is Upcoming</strong> — a bare <code>/schedules</code> (and the
                     <code>/schedule</code> redirect) opens on Upcoming so you see what fires next first; Catalog,
-                    Inventory and Calendars are a tab (or <code>?tab=</code>) away. The Catalog tab also supports <a
+                    Inventory, Calendars and Reactions are a tab (or <code>?tab=</code>) away. The Catalog tab also supports <a
                         href="#scripts">folder browsing</a>.
                 </p>
 
@@ -5233,7 +5234,7 @@
                             reading beneath it. Supports a <strong>Tag filter</strong> dropdown. <strong>+ New
                                 schedule</strong> opens the <a href="#compose">Schedule Builder</a>. An expanded row
                             built in the app has Edit/Delete for whoever holds Compose on its agency (anyone else
-                            reads <em>Built in the app — changing it requires the Compose permission on its
+                            reads <em>Built in the app — changing it requires the Create jobs &amp; workflows permission on its
                                 agency.</em>). An expanded row managed in Git shows the <em>managed in Git</em>
                             notice with its file (<a href="#managed-in-git">§2.2</a>) and no Edit or Delete.
                             Every expanded row has <strong>Download files</strong> (<a href="#download-files">§10.3</a>)
@@ -5654,7 +5655,8 @@
                         Activity range, the installation freeze) is read in the application time zone.
                     </p>
                     <p>A time is written one way everywhere: <em>Dec 21, 14:22</em>, with the year only when it is
-                        not this year, and with the seconds in a run's detail. Whether it reads <code>14:22</code>
+                        not this year; a run's detail adds the seconds, and a time you pick for a run or a schedule's
+                        next fire may add the weekday. Whether it reads <code>14:22</code>
                         or <code>2:22&nbsp;PM</code> is <a href="#your-clock">your clock</a>. <em>Relative</em>
                         times (<em>“5m ago”</em>, <em>“in 3h”</em>) are kept where the question is <em>how recent</em>:
                         the Dashboard, when a runner was last seen, and the runs it has in flight. Most times show the other form when you hover them.
@@ -5868,16 +5870,16 @@
                     considerably richer than a plain form. Saving a new job goes live immediately, badged <span
                         class="pill crn">CRONOMICON</span>. The route is admin-only and <strong>enforced
                         server-side</strong> (<code>POST/PUT/DELETE /jobs</code> sit behind <em>session → CSRF →
-                        admin</em>); a non-admin gets the notice <em>“Building a job in the app requires the Compose
-                        permission on its agency. A job that is a file of a repository is managed in Git: it is
+                        admin</em>); a non-admin gets the notice <em>“Building a job in the app requires the Create jobs &amp; workflows permission on its agency. A
+                        job that is a file of a repository is managed in Git: it is
                         changed there.”</em></p>
 
                 <figure class="shot">
                     <img class="dark" src="manual/compose-dark.png"
-                        alt="The Job Composer on a new job, name filled in: the parts What runs (name, script, description, Enabled), Where it runs (scope and target host), What the script receives with its one Add list, and When it runs below, with the This job summary beside the form"
+                        alt="The Job Composer on a new job, name filled in: the parts What runs (name, script, description, Enabled), Where it runs (scope and target host), What the script receives with its one Add list, and When it runs below, with the summary of the new job beside the form"
                         loading="lazy" width="1600" height="900">
                     <img class="light" src="manual/compose-light.png"
-                        alt="The Job Composer on a new job, name filled in: the parts What runs (name, script, description, Enabled), Where it runs (scope and target host), What the script receives with its one Add list, and When it runs below, with the This job summary beside the form"
+                        alt="The Job Composer on a new job, name filled in: the parts What runs (name, script, description, Enabled), Where it runs (scope and target host), What the script receives with its one Add list, and When it runs below, with the summary of the new job beside the form"
                         loading="lazy" width="1600" height="900">
                     <figcaption>The Composer on a new job, in its parts: <strong>What runs</strong>, <strong>Where it runs</strong>,
                         <strong>How it logs in</strong> (shown once a script picks a run type), <strong>What the
@@ -6369,7 +6371,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         schedule</em>.
                 </p>
                 <p>Without Compose on the schedule's agency the builder shows a notice in place of the form:
-                    <em>“Building a schedule in the app requires the Compose permission on the agency the schedule
+                    <em>“Building a schedule in the app requires the Create jobs &amp; workflows permission on the agency the schedule
                         belongs to. A schedule that is a file of a repository is managed in Git: it is changed
                         there.”</em> Opened on a schedule <strong>managed in Git</strong>, it shows the <em>managed in
                         Git</em> notice, with the file and whose repository it is in, ending <em>Only a schedule built
