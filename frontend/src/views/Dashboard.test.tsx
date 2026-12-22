@@ -487,6 +487,16 @@ describe("Dashboard → Current status", () => {
     expect(screen.getByText("Failed ×3")).toBeTruthy();
   });
 
+  it("says which workflow a failed job is part of (2.7.2)", async () => {
+    const step = { ...FAILED, workflowTraceId: "wf-1", workflowName: "nightly-load" };
+    feeds.failed = [step, { ...step, traceId: "t-2" }, { ...FAILED, traceId: "t-3", jobName: "report" }];
+    await renderDashboard();
+    const rows = await screen.findAllByTestId("attention-row");
+    const text = (name: string) => rows.find((r) => r.textContent!.startsWith(name))!.textContent;
+    expect(text("k8s-node-drain")).toContain("· in nightly-load");
+    expect(text("report")).not.toContain("·");
+  });
+
   it("keeps warnings in the list, sorted below failures (CS-Q1)", async () => {
     feeds.failed = [FAILED];
     feeds.warned = [{ traceId: "w-1", jobName: "cert-renewal", status: "warning", startedAt: ago(11 * 60_000), completedAt: ago(10 * 60_000) }];

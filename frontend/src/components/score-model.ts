@@ -33,6 +33,8 @@ export interface Mark {
   triggeredBy?: string | null;
   /** The schedule entry that fired it, for a scheduled run. */
   scheduleName?: string | null;
+  /** The workflow whose step it was. */
+  workflowName?: string | null;
   /** A setup run's action: it is stored as manual, and reads "Setup run by …". */
   setupAction?: string | null;
   /** History only since 2.3.0: "ssh" marks a run the in-app SSH executor ran before it. */
@@ -51,9 +53,9 @@ export interface Mark {
 //
 // 2.7.2 (F2): the shared words (runVocabulary.runTrigger), as History and the
 // By columns say them; "" when the mark carries no trigger at all.
-export function triggerLabel(m: Pick<Mark, "triggerKind" | "triggeredBy" | "scheduleName" | "setupAction">): string {
+export function triggerLabel(m: Pick<Mark, "triggerKind" | "triggeredBy" | "scheduleName" | "setupAction" | "workflowName">): string {
   if (!m.triggerKind && !m.triggeredBy) return "";
-  return runTrigger({ kind: m.triggerKind, by: m.triggeredBy, schedule: m.scheduleName, setup: m.setupAction });
+  return runTrigger({ kind: m.triggerKind, by: m.triggeredBy, schedule: m.scheduleName, setup: m.setupAction, workflow: m.workflowName });
 }
 
 /** What an old SSH-executor run shows where a newer one names its runner. */

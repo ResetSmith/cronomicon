@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runTrigger, TRIGGER_WORDS } from "./runVocabulary";
+import { inWorkflow, runTrigger, TRIGGER_WORDS } from "./runVocabulary";
 
 describe("runTrigger (2.7.2)", () => {
   it("names how each kind of run was started", () => {
@@ -9,6 +9,7 @@ describe("runTrigger (2.7.2)", () => {
     expect(runTrigger({ kind: "scheduled" })).toBe("Schedule");
     expect(runTrigger({ kind: "reaction", by: "reactor" })).toBe("Reaction");
     expect(runTrigger({ kind: "workflow", by: "ops@example.com" })).toBe("Workflow step");
+    expect(runTrigger({ kind: "workflow", by: "ops@example.com", workflow: "nightly-load" })).toBe("Workflow step of nightly-load");
     expect(runTrigger({ kind: "webhook", by: "svc:ci" })).toBe("Token ci");
     expect(runTrigger({ kind: "webhook", by: "watcher:r1" })).toBe("File arrival");
     expect(runTrigger({ kind: "webhook" })).toBe("Token or file");
@@ -19,5 +20,18 @@ describe("runTrigger (2.7.2)", () => {
 
   it("the filter's words are the six, setup included", () => {
     expect(Object.values(TRIGGER_WORDS)).toEqual(["Schedule", "Manual", "Reaction", "Workflow step", "Token or file", "Setup run"]);
+  });
+});
+
+describe("inWorkflow (2.7.2)", () => {
+  const step = (workflowName?: string) => ({ workflowName, workflowTraceId: "w" });
+  it("says which workflow a job's runs belong to, and when only some do", () => {
+    expect(inWorkflow([{}])).toBe("");
+    expect(inWorkflow([step("nightly-load")])).toBe("in nightly-load");
+    expect(inWorkflow([step("nightly-load"), step("nightly-load")])).toBe("in nightly-load");
+    expect(inWorkflow([step("nightly-load"), {}])).toBe("some in nightly-load");
+    expect(inWorkflow([step("nightly-load"), step("weekly"), step("weekly")])).toBe("in nightly-load and 1 other");
+    // Another agency's workflow (before 2.4.2) is not named, and is still one.
+    expect(inWorkflow([step()])).toBe("in a workflow");
   });
 });

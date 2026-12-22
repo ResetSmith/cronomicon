@@ -273,7 +273,7 @@ export function RecentRuns({
                     >
                       <td style={runTd}><TraceId id={r.traceId} color={c.accent} /></td>
                       {showJob && (
-                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · ${runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction })}`}>
+                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · ${runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName })}`}>
                           {r.jobName ?? "—"}
                           {r.jobNameNow && <span style={{ color: c.textSec }}> (now {r.jobNameNow})</span>}
                         </td>
@@ -296,8 +296,8 @@ export function RecentRuns({
                         </td>
                       )}
                       {withBy && (
-                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob ? runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction }) : undefined}>
-                          {runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction })}
+                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob ? runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName }) : undefined}>
+                          {runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName })}
                         </td>
                       )}
                     </HoverTr>

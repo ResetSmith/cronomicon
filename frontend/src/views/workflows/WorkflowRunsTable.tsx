@@ -136,11 +136,19 @@ export function WorkflowRunsTable({
   // the workflow skip rows CAL-32 writes. Server-side against the structured
   // suppressed_by_calendar column, never the reason text.
   const [calendarFilter, setCalendarFilterRaw] = useState("");
-  const [expanded, setExpanded] = useState<string | null>(null);
+  // A link to one run opens it: a workflow's row alone does not say why it
+  // failed (2.7.2; an alert links here).
+  const [expanded, setExpanded] = useState<string | null>(traceFocus ?? null);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const pager = usePager();
   const cw = useColumnWidths(storageKey);
+  const [focused, setFocused] = useState(`${traceFocus ?? ""}|${reactedTo ?? ""}`);
+  if (focused !== `${traceFocus ?? ""}|${reactedTo ?? ""}`) { // followed another link while mounted
+    setFocused(`${traceFocus ?? ""}|${reactedTo ?? ""}`);
+    if (traceFocus) setExpanded(traceFocus);
+    pager.setPage(0);
+  }
 
   // TS-23: serverSide — the hook owns only the header state (carets/aria/
   // persistence); the DATABASE does the ordering via ?sort=&order= below, so
@@ -192,7 +200,7 @@ export function WorkflowRunsTable({
           },
         },
       }),
-    [pager.page, pager.pageSize, status, calendarFilter, filterWorkflow?.name, filterWorkflow?.source, filterWorkflow?.uid, refresh, localRefresh, sort.sortKey, sort.sortDir],
+    [pager.page, pager.pageSize, status, calendarFilter, filterWorkflow?.name, filterWorkflow?.source, filterWorkflow?.uid, reactedTo, traceFocus, refresh, localRefresh, sort.sortKey, sort.sortDir],
     (d) => paged<WorkflowRun>(d).items.some((w) => w.status === "running" || w.status === "queued"),
   );
   const pg = paged<WorkflowRun>(data);

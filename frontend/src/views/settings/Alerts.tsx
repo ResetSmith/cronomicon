@@ -586,6 +586,14 @@ function RuleFormFields(props: {
             <option value={form.trigger}>{triggerLabel(form.trigger)}</option>
           )}
         </select>
+        {/* 2.7.2 — no job run failed then, so a rule about one job stays quiet. */}
+        {form.trigger === "failure" && (
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
+            {form.targetMode === "job"
+              ? "A workflow that fails because this job never started alerts the All Jobs rules, not this one."
+              : "Also sent when a workflow fails because one of its steps never started."}
+          </div>
+        )}
       </div>
 
       <div>

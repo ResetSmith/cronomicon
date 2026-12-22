@@ -42,23 +42,24 @@ export function History() {
   // Tab index is driven by ?tab= so other views can deep-link a specific tab
   // (e.g. a notice → Git sync); defaults to Executions.
   const [params, setParams] = useSearchParams();
-  const initial = Math.max(0, SLUGS.indexOf(params.get("tab") ?? "executions"));
-  const [tab, setTab] = useState(initial);
+  // Read from the address every time (2.7.2): kept in state it was read once,
+  // so a link from one tab to another changed the address and nothing else.
+  const tab = Math.max(0, SLUGS.indexOf(params.get("tab") ?? "executions"));
   // Tabs are mounted lazily on first visit, then kept alive (display:none) so
   // each tab retains its own pagination/filter state — fixes prototype X3,
   // where a single shared page index leaked across tabs.
-  const [seen, setSeen] = useState<number[]>([initial]);
+  const [seen, setSeen] = useState<number[]>([tab]);
+  if (!seen.includes(tab)) setSeen([...seen, tab]);
   const hasPushes = useHasSchedulePushes();
   // Once opened on this visit (from the address, or a click) it stays offered:
   // a tab may appear, never vanish (the review of phase 6: keyed on the live
   // address it disappeared on clicking away).
   const shown = (i: number) => i !== PUSHES || seen.includes(PUSHES) || hasPushes === true;
   const select = (i: number) => {
-    setTab(i);
-    if (!seen.includes(i)) setSeen([...seen, i]);
     const next = new URLSearchParams(params);
     if (i === 0) next.delete("tab");
     else next.set("tab", SLUGS[i]);
+    if (i !== tab) next.delete("trace"); // one tab's run is not another's
     setParams(next, { replace: true });
   };
 

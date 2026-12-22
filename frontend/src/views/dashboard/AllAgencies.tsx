@@ -17,6 +17,7 @@ import { c } from "../../theme";
 import { CreateFirstAgencyCard } from "./FirstAgency";
 import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
 import { GLOBAL_AGENCY } from "../../globalName";
+import { inWorkflow } from "../../components/runVocabulary";
 import { byCount } from "../../utils/words";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5, OP-21 to OP-26; the
@@ -50,6 +51,8 @@ type AttentionItem = {
   name: string;
   id?: string;
   traceId?: string;
+  /** The workflow whose step a job's run was (2.7.2). */
+  workflowName?: string;
   // Who to call (2.5.2 OP-1): the job's or workflow's annotation.
   contact?: string;
   critical?: boolean;
@@ -659,6 +662,7 @@ function NeedsAttention({
                   <Link to={attentionHref(it)} style={link} title={`Open in ${it.agencyName}`}>
                     {it.name}
                   </Link>
+                  {it.workflowName && <span style={{ color: c.textSec }}> · {inWorkflow([it])}</span>}
                   {it.critical && (
                     <span style={{ marginLeft: 8, display: "inline-flex", verticalAlign: "middle" }}>
                       <CriticalChip />

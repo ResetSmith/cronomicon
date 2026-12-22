@@ -1,4 +1,5 @@
 import { type CSSProperties, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { c } from "../../theme";
 import { Badge, CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel } from "../../components/ui";
 import { runnerLabel } from "../../components/score-model";
@@ -307,3 +308,46 @@ export const filterBar: CSSProperties = {
   alignItems: "center",
   flexWrap: "wrap",
 };
+
+/**
+ * RunPivotChip — the list is of one run, or of what one run set off, because a
+ * link was followed: said, and taken away here (RX-17; on both run tabs since
+ * 2.7.2). A filter nobody chose on the page must be visible and reversible.
+ */
+export function RunPivotChip({ reactedTo, trace, onClear }: { reactedTo?: string; trace?: string; onClear?: () => void }) {
+  const [params, setParams] = useSearchParams();
+  return (
+    <span
+      data-testid="reacted-to-chip"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "5px 8px 5px 10px",
+        borderRadius: c.radiusChip,
+        border: `1px solid ${c.border}`,
+        background: c.accentBg,
+        color: c.text,
+        fontSize: c.fontSm,
+        whiteSpace: "nowrap",
+      }}
+    >
+      <span style={{ color: c.textSec }}>{reactedTo ? "Triggered by run:" : "Run:"}</span>
+      <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{shortId(reactedTo || trace || "")}</strong>
+      <button
+        onClick={() => {
+          const next = new URLSearchParams(params);
+          next.delete("reactedTo");
+          next.delete("trace");
+          setParams(next, { replace: true });
+          onClear?.();
+        }}
+        aria-label="Clear the run pivot"
+        title="Show runs from every cause"
+        style={{ background: "none", border: "none", color: c.textSec, cursor: "pointer", fontSize: c.fontSm, padding: 0, lineHeight: 1 }}
+      >
+        ✕
+      </button>
+    </span>
+  );
+}

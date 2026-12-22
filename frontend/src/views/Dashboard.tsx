@@ -17,6 +17,7 @@ import { excludeSuppressed } from "./scheduling/calendars";
 import { appZoneParts, fmtInAppZone } from "../utils/datetime";
 import { useAgencyOptional } from "../agency";
 import { AllAgenciesDashboard } from "./dashboard/AllAgencies";
+import { inWorkflow } from "../components/runVocabulary";
 import { byCount } from "../utils/words";
 import { readChoice, writeChoice } from "../utils/storage";
 import { isScheduled } from "../utils/jobs";
@@ -50,6 +51,9 @@ interface Run {
   // SR-1 — the Score readout's per-run detail.
   triggerKind?: string | null;
   scheduleName?: string | null;
+  // 2.7.2 — the workflow whose step it was.
+  workflowName?: string | null;
+  workflowTraceId?: string | null;
   executor?: string | null;
   runnerId?: string | null;
   runnerName?: string | null;
@@ -271,7 +275,7 @@ function AgencyDashboard() {
   // one row with a count, not seven identical rows — worst outcome wins, latest
   // occurrence shown. Failures sort before warnings, then by recency.
   const attention = useMemo(() => {
-    const byJob = new Map<string, { name: string; uid?: string | null; agencies?: string[]; status: string; count: number; latestAt: number | null }>();
+    const byJob = new Map<string, { name: string; uid?: string | null; agencies?: string[]; status: string; count: number; latestAt: number | null; runs: Run[] }>();
     const fold = (list: Run[], status: string) => {
       for (const r of list) {
         const name = r.jobName ?? "—";
@@ -283,9 +287,10 @@ function AgencyDashboard() {
         const at = Date.parse(r.completedAt ?? r.startedAt ?? "");
         const cur = byJob.get(key);
         if (!cur) {
-          byJob.set(key, { name, uid: r.jobUid, agencies: r.agencies, status, count: 1, latestAt: Number.isNaN(at) ? null : at });
+          byJob.set(key, { name, uid: r.jobUid, agencies: r.agencies, status, count: 1, latestAt: Number.isNaN(at) ? null : at, runs: [r] });
         } else {
           cur.count += 1;
+          cur.runs.push(r);
           if (!Number.isNaN(at) && (cur.latestAt == null || at > cur.latestAt)) cur.latestAt = at;
           if (status === "danger") cur.status = "danger";
         }
@@ -572,6 +577,7 @@ function AgencyDashboard() {
                   <AttentionRow
                     key={item.uid || item.name}
                     name={attentionLabel(item)}
+                    part={inWorkflow(item.runs)}
                     status={item.status}
                     count={item.count}
                     when={item.latestAt != null ? new Date(item.latestAt).toISOString() : null}
@@ -617,6 +623,7 @@ function AgencyDashboard() {
 // list of every failure in the system does not answer.
 function AttentionRow({
   name,
+  part,
   status,
   count,
   when,
@@ -624,6 +631,8 @@ function AttentionRow({
   onClick,
 }: {
   name: string;
+  /** "in nightly-load": its failures were a workflow's steps ("" when none was). */
+  part: string;
   status: string;
   count: number;
   when: string | null;
@@ -655,6 +664,7 @@ function AttentionRow({
     >
       <i aria-hidden style={{ width: 9, height: 9, borderRadius: "50%", background: tone.color, flexShrink: 0 }} />
       <span style={{ color: c.text, fontWeight: 600, fontSize: c.fontSm }}>{name}</span>
+      {part && <span style={{ color: c.textSec, fontSize: c.fontSm, marginLeft: -6 }}>· {part}</span>}
       <span style={{ color: tone.color, fontSize: c.fontXs }}>
         {statusLabel(status)}
         {count > 1 ? ` ×${count}` : ""}

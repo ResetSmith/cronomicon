@@ -9767,6 +9767,8 @@ export interface components {
              * @description FK to the owning workflow run, if any (S3 — real FK, not string convention).
              */
             readonly workflowTraceId?: string | null;
+            /** @description v2.7.2. The workflow whose step this run was, by the name the workflow ran under. Absent on a run that is no workflow's step. */
+            readonly workflowName?: string;
             /** @description Schedule entry that fired this run; null for manual/workflow-child runs. */
             readonly scheduleName?: string | null;
             /** @description Name of the Script this run executed, snapshotted at enqueue (B-Git §3.3); null for legacy inline jobs. */
@@ -13036,6 +13038,8 @@ export interface components {
             /**
              * @description Matched case-insensitively against the run's terminal status; `any` matches every run. `n-failures-window` was removed in v0.52.23 — nothing implemented the window.
              *
+             *     v2.7.2: a WORKFLOW's failure is an outcome too when it failed because a step never started (its job was already active, is disabled, no runner took it in time): no job run failed then, so a `failure` or `any` rule whose target is `all` hears of the workflow once, with the reason. Where a step ran and failed, its job's own alert is the only one.
+             *
              *     `sla-breach` and `missed-run` (SL) are NOT run outcomes: one fires mid-run when a job passes its `warnAfterSeconds` or `mustFinishBy` deadline, the other when a schedule expected a fire and none appeared. `any` deliberately does NOT cover them — an operator with an "any run" rule asked about run outcomes, and silently widening it would have turned every such rule into a pager the day SL shipped.
              *
              *     `secret-revealed`, `secret-changed` and `backup-key-changed` (v2.5.1) are not about runs either: a stored secret was revealed; a secret or SSH key was created, rotated, updated, moved or deleted; the installation's backup keys changed. They are matched by a rule whose target is `all` only. An agency's rule hears of its own agency's secrets, Global's of every agency's, and `backup-key-changed` is Global's alone. The message names the actor and says when they are outside the agency.
@@ -13534,6 +13538,8 @@ export interface components {
                 id?: string;
                 /** @description The run (or workflow run) to open. */
                 traceId?: string;
+                /** @description 2.7.2 — on a job's item, the workflow whose step the run was; absent when the job ran on its own. */
+                workflowName?: string;
                 /** @description 2.5.2 (OP-1) — the job's or workflow's annotation contact; absent when it has none, and on a sync item. */
                 contact?: string;
                 /** @description 2.5.2 (OP-1) — the annotation's critical flag; absent when false. */

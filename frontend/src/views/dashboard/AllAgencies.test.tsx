@@ -140,7 +140,7 @@ describe("the Operations overview (2.4.4 F3)", () => {
     OVERVIEW = {
       ...(OVERVIEW as Record<string, unknown>),
       attention: [
-        { kind: "job_failed", agencyId: "ag-a", agencyName: "agency-alpha", name: "payroll-export", id: "u-1", traceId: "t-1", at: "2026-10-16T11:00:00Z",
+        { kind: "job_failed", agencyId: "ag-a", agencyName: "agency-alpha", name: "payroll-export", id: "u-1", traceId: "t-1", workflowName: "month-end", at: "2026-10-16T11:00:00Z",
           previousAck: { by: "m.chen@example.gov", runAt: "2026-10-15T02:03:00Z" } },
         { kind: "run_lost", agencyId: "ag-a", agencyName: "agency-alpha", name: "e2e-alpha-slow", id: "u-2", traceId: "t-2", at: "2026-10-16T10:50:00Z",
           acknowledged: { by: "j.ortiz@example.gov", relation: "outside", at: "2026-10-16T10:55:00Z" }, latestNote: "Agent rebooting.", noteCount: 2 },
@@ -150,6 +150,8 @@ describe("the Operations overview (2.4.4 F3)", () => {
     renderAt("/?agency=overview");
     await screen.findByTestId("overview");
     const [fresh, inHand] = screen.getAllByTestId("attention-item");
+    expect(fresh.textContent).toContain("payroll-export · in month-end"); // 2.7.2
+    expect(inHand.textContent).not.toContain("· in");
     expect(fresh.textContent).toContain("Its previous failure");
     expect(fresh.textContent).toContain("was acknowledged by m.chen@example.gov");
     expect(fresh.style.opacity).toBe("");

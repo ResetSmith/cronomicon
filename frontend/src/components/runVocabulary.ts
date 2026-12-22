@@ -1,3 +1,5 @@
+import { count } from "../utils/words";
+
 // 2.7.2 (F2, UN-Q2) — the words for how a run was started. One set, read by
 // History's filter, a run's detail, the By columns and the Score's readout.
 // Before, the same run read "Webhook" in the filter, "token or file" on the
@@ -29,7 +31,8 @@ const WATCHER = "watcher:";
 /**
  * runTrigger is how ONE run was started, in words: the kind and, where there
  * is one, who or what. "ops@example.com" (a person), "Schedule nightly",
- * "Reaction", "Workflow step", "Token ci", "File arrival", "Setup run by …".
+ * "Reaction", "Workflow step of nightly-load", "Token ci", "File arrival",
+ * "Setup run by …".
  * A kind it does not know is shown as it came, never guessed at.
  */
 export function runTrigger(r: {
@@ -37,6 +40,8 @@ export function runTrigger(r: {
   by?: string | null;
   schedule?: string | null;
   setup?: string | null;
+  /** The workflow whose step the run was (Run.workflowName). */
+  workflow?: string | null;
 }): string {
   const kind = (r.kind ?? "").toLowerCase();
   const by = r.by ?? "";
@@ -44,13 +49,30 @@ export function runTrigger(r: {
   if (kind === "manual" || (!kind && by)) return by || "Manual";
   if (kind === "scheduled" || kind === "cron") return r.schedule ? `Schedule ${r.schedule}` : "Schedule";
   if (kind === "reaction") return "Reaction";
-  if (kind === "workflow") return "Workflow step";
+  if (kind === "workflow") return r.workflow ? `Workflow step of ${r.workflow}` : "Workflow step";
   if (kind === "webhook") {
     if (by.startsWith(SVC)) return `Token ${by.slice(SVC.length)}`;
     if (by.startsWith(WATCHER)) return "File arrival";
     return TRIGGER_WORDS.webhook;
   }
   return kind || "—";
+}
+
+/**
+ * inWorkflow says that a run, or one job's runs taken together, belong to
+ * something larger (the owner, 2026-12-22): "in nightly-load", beside the
+ * job's name wherever a failed job is listed. "" for runs on their own; "some
+ * in …" where only some of them were a workflow's step. The runs come newest
+ * first, and the newest one's workflow is the one named.
+ */
+export function inWorkflow(runs: { workflowName?: string | null; workflowTraceId?: string | null }[]): string {
+  // A step whose workflow the API does not name (another agency's, before
+  // 2.4.2) is still a step.
+  const of = runs.map((r) => r.workflowName || (r.workflowTraceId ? "a workflow" : ""));
+  const names = [...new Set(of.filter(Boolean))];
+  if (names.length === 0) return "";
+  const more = names.length > 1 ? ` and ${count(names.length - 1, "other")}` : "";
+  return `${of.every(Boolean) ? "in" : "some in"} ${names[0]}${more}`;
 }
 
 /**

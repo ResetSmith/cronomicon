@@ -8,7 +8,7 @@ import { useNameDisambiguator } from "../../utils/disambiguate";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
-import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, definitionHref, TraceId, td, th, usePager } from "./shared";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, td, th, usePager } from "./shared";
 import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
@@ -19,7 +19,7 @@ import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
-import { TRIGGER_WORDS, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { TRIGGER_WORDS, inWorkflow, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
 import { shortId } from "../../utils/ids";
 import { byCount } from "../../utils/words";
 
@@ -90,6 +90,8 @@ interface Run {
   /** The name of the runner that took the run — the run's own copy, kept after the runner is gone. */
   runnerName?: string | null;
   workflowTraceId?: string | null;
+  /** 2.7.2 — the workflow whose step it was, by the name it ran under. */
+  workflowName?: string | null;
   queuedAt?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
@@ -128,6 +130,17 @@ interface Run {
     ansibleBecomeUser?: string;
     ansibleExtraVars?: Record<string, string>;
   } | null;
+}
+
+/** 2.7.2 — the workflow run a step's run belongs to, opened on its own tab in its agency. */
+export function WorkflowRunLink({ run }: { run: Pick<Run, "workflowTraceId" | "workflowName" | "ownerAgency"> }) {
+  const q = new URLSearchParams({ tab: "workflow-runs", trace: run.workflowTraceId ?? "" });
+  if (run.ownerAgency) q.set("agency", run.ownerAgency);
+  return (
+    <Link to={`/runs?${q.toString()}`} style={{ color: c.primary, textDecoration: "none" }} title="Open the workflow's run">
+      {run.workflowName || "a workflow"}
+    </Link>
+  );
 }
 
 // RX-17 — the forward because-of link. A reaction-fired run names its cause, and
@@ -353,7 +366,8 @@ export function ExecutionsTab() {
   // and mirroring it through state would let the two disagree after a Back.
   const reactedTo = searchParams.get("reactedTo") ?? "";
   // RX-17 — the forward pivot's landing spot: one run, by trace id.
-  const traceFocus = searchParams.get("trace") ?? "";
+  // Not a workflow run's: this tab stays mounted while Workflow Runs is shown.
+  const traceFocus = (searchParams.get("tab") ?? "executions") === "executions" ? (searchParams.get("trace") ?? "") : "";
   // 2.4.4 (SW-8) — the list is the agency in use's; a link to another agency's
   // run (an alert, a notice, a colleague) switches to its agency. Reading the
   // one run is not narrowed, and says whose it is.
@@ -581,7 +595,7 @@ export function ExecutionsTab() {
           {r.jobNameNow && (
             <RunChip title={`Ran as ${r.jobName ?? "—"}; the job is called ${r.jobNameNow} now`} label={`now ${r.jobNameNow}`} />
           )}
-          {r.workflowTraceId && <RunChip title={`Part of workflow run ${r.workflowTraceId}`} label="workflow" />}
+          {r.workflowTraceId && <RunChip title={`${r.workflowName ? `A step of the workflow ${r.workflowName}` : "A step of a workflow"} (run ${r.workflowTraceId})`} label={inWorkflow([r])} />}
           {/* 2.5.9 FO-6: started through a freeze, by a person, with a reason. */}
           {r.freezeOverride && (
             <RunChip
@@ -642,7 +656,10 @@ export function ExecutionsTab() {
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
       // 2.7.2 (F2): how the run was started, in the shared words (it said
       // "Cronomicon" for every run a person did not start).
-      cell: (r) => runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction }),
+      cell: (r) => {
+        const by = runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName });
+        return <span title={by}>{by}</span>;
+      },
     },
     {
       key: "duration",
@@ -711,38 +728,7 @@ export function ExecutionsTab() {
             the operator did not choose on this page must be visible and
             reversible, or the short table has no stated reason. */}
         {(reactedTo || traceFocus) && (
-          <span
-            data-testid="reacted-to-chip"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "5px 8px 5px 10px",
-              borderRadius: c.radiusChip,
-              border: `1px solid ${c.border}`,
-              background: c.accentBg,
-              color: c.text,
-              fontSize: c.fontSm,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span style={{ color: c.textSec }}>{reactedTo ? "Triggered by run:" : "Run:"}</span>
-            <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{shortId(reactedTo || traceFocus)}</strong>
-            <button
-              onClick={() => {
-                const next = new URLSearchParams(searchParams);
-                next.delete("reactedTo");
-                next.delete("trace");
-                setSearchParams(next, { replace: true });
-                pager.setPage(0);
-              }}
-              aria-label="Clear the run pivot"
-              title="Show runs from every cause"
-              style={{ background: "none", border: "none", color: c.textSec, cursor: "pointer", fontSize: c.fontSm, padding: 0, lineHeight: 1 }}
-            >
-              ✕
-            </button>
-          </span>
+          <RunPivotChip reactedTo={reactedTo} trace={traceFocus} onClear={() => pager.setPage(0)} />
         )}
         {/* CS-2 — a server-side filter the operator did not set from this page
             must be visible and reversible here. Without the chip, arriving from
@@ -996,7 +982,15 @@ export function RunDetail({ traceId }: { traceId: string }) {
           <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
           <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
           <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
-          <Field label="Triggered By">{runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })}</Field>
+          <Field label="Triggered By">
+            {d.workflowTraceId ? (
+              <>
+                Workflow step of <WorkflowRunLink run={d} />
+              </>
+            ) : (
+              runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })
+            )}
+          </Field>
           {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
           {/* CAL — the structured provenance of the suppression, named so the
               audit answer is legible on the row itself and not only in the filter. */}
