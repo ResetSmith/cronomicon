@@ -6,6 +6,7 @@ import { useToast } from "./hooks";
 import { Toast } from "./components/ui";
 import { c } from "./theme";
 import { setGlobalAgencyName } from "./globalName";
+import { useTime } from "./timezone-context";
 
 // The agency switcher (2.4.4; plan-2.4.4 §3, SW-1 to SW-19).
 //
@@ -50,6 +51,8 @@ type MeContext = {
   canOverview: boolean;
   /** 2.5.2 GR — the built-in agency's name now (id "global"); absent from an older server. */
   globalName?: string;
+  /** 2.7.2 — the person's clock; "24h" until they choose. */
+  clock?: "24h" | "12h";
 };
 
 type AgencyCtx = {
@@ -131,6 +134,7 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
   // the address is changed first, and the effect below takes the agency from
   // it, without the "Switched to" notice a link's switch gets.
   const quietSwitch = useRef<string | null>(null);
+  const { setClock } = useTime();
 
   const load = useCallback(async () => {
     const { data, error } = await api.GET("/me/context");
@@ -138,9 +142,12 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
       setFailed(errMsg(error));
       return null;
     }
+    // 2.7.2 (UN-3): the person's clock, before the gate below opens, so no
+    // view is first drawn on the wrong clock.
+    setClock((data as MeContext).clock ?? "24h");
     setMe(data as MeContext);
     return data as MeContext;
-  }, []);
+  }, [setClock]);
 
   useEffect(() => {
     void load();

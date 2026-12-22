@@ -4,7 +4,7 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { InlineLoading, Toast } from "../../components/ui";
-import { setAppZone } from "../../utils/datetime";
+import { useTime } from "../../timezone-context";
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, ReadOnlyFields, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
 
@@ -53,9 +53,12 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
   // both on initial load and after a save (the save bumps the fetch). Without this,
   // changing the zone would re-time schedules on the backend but leave every
   // timestamp rendering in the OLD zone until a full reload (timezone-update §2.4).
+  // 2.7.2: through the time context, so every view redraws in the new zone,
+  // not only the ones that happen to render next.
+  const { setZone } = useTime();
   useEffect(() => {
-    if (data?.appTimezone) setAppZone(data.appTimezone);
-  }, [data?.appTimezone]);
+    if (data?.appTimezone) setZone(data.appTimezone);
+  }, [data?.appTimezone, setZone]);
 
   const patch = (p: Partial<GeneralSettings>) => setForm((f) => (f ? { ...f, ...p } : f));
 
