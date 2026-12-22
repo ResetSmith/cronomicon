@@ -86,7 +86,7 @@ interface RunnerLite {
 
 const mono = (): CSSProperties => ({ fontFamily: c.mono, fontVariantNumeric: "tabular-nums" });
 
-function Chip({ tone, children, title }: { tone: "danger" | "warning" | "success" | "info" | "muted"; children: ReactNode; title?: string }) {
+function ToneBadge({ tone, children, title }: { tone: "danger" | "warning" | "success" | "info" | "muted"; children: ReactNode; title?: string }) {
   const map = {
     danger: { color: c.danger, bg: c.dangerBg },
     warning: { color: c.warning, bg: c.warningBg },
@@ -200,7 +200,7 @@ function StatusCell({ r }: { r: ReviewRow }) {
   if (r.error) {
     return (
       <div>
-        <Chip tone="danger">Cannot accept</Chip>
+        <ToneBadge tone="danger">Cannot accept</ToneBadge>
         <div style={{ marginTop: 3, fontSize: c.fontXs, color: c.danger }}>{r.error}</div>
       </div>
     );
@@ -209,7 +209,7 @@ function StatusCell({ r }: { r: ReviewRow }) {
     const whose = r.previousSource === "server" ? "the key approved for the server (the local runner) for this host" : "the key this runner trusts now";
     return (
       <div>
-        <Chip tone="danger">Changed</Chip>
+        <ToneBadge tone="danger">Changed</ToneBadge>
         <div style={{ marginTop: 3, fontSize: c.fontXs, color: c.textSec }}>
           Differs from {whose}:
           <div style={{ ...mono(), wordBreak: "break-all" }}>{r.previousFingerprint}</div>
@@ -218,9 +218,9 @@ function StatusCell({ r }: { r: ReviewRow }) {
       </div>
     );
   }
-  if (r.status === "match") return <Chip tone="success" title="The same key that is approved for the server itself (the local runner) for this host">Matches server</Chip>;
-  if (r.status === "trusted") return <Chip tone="muted" title="This runner already trusts exactly this key">Already trusted</Chip>;
-  return <Chip tone="info" title="Nothing is known about this host's key yet">New</Chip>;
+  if (r.status === "match") return <ToneBadge tone="success" title="The same key that is approved for the server itself (the local runner) for this host">Matches server</ToneBadge>;
+  if (r.status === "trusted") return <ToneBadge tone="muted" title="This runner already trusts exactly this key">Already trusted</ToneBadge>;
+  return <ToneBadge tone="info" title="Nothing is known about this host's key yet">New</ToneBadge>;
 }
 
 export function KeyReviewTable({
@@ -1007,17 +1007,17 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
 const when = (iso?: string | null) => (iso ? fmtStampFull(iso) : "");
 
 function FileState({ k, local }: { k: LedgerRow; local?: boolean }) {
-  if (local) return <Chip tone="success" title="The local runner verifies against this record directly: an approved key is in force at once">In force</Chip>;
-  if (!k.deliveredAt) return <Chip tone="info" title="The runner receives it on its next poll">Not yet sent</Chip>;
-  if (k.presentInFile === true) return <Chip tone="success">In the file</Chip>;
+  if (local) return <ToneBadge tone="success" title="The local runner verifies against this record directly: an approved key is in force at once">In force</ToneBadge>;
+  if (!k.deliveredAt) return <ToneBadge tone="info" title="The runner receives it on its next poll">Not yet sent</ToneBadge>;
+  if (k.presentInFile === true) return <ToneBadge tone="success">In the file</ToneBadge>;
   if (k.presentInFile === false) {
     return (
-      <Chip tone="warning" title="The runner's last report of its known_hosts file does not include this key">
+      <ToneBadge tone="warning" title="The runner's last report of its known_hosts file does not include this key">
         Not in the file
-      </Chip>
+      </ToneBadge>
     );
   }
-  return <Chip tone="muted" title="The runner has not reported its known_hosts file since this key was sent">Sent</Chip>;
+  return <ToneBadge tone="muted" title="The runner has not reported its known_hosts file since this key was sent">Sent</ToneBadge>;
 }
 
 /**
@@ -1206,11 +1206,11 @@ export function TrustedHostKeys({
                       <tr key={k.id}>
                         <td style={dense({ whiteSpace: "nowrap" })}>
                           {k.decision === "approved" ? (
-                            <Chip tone="muted" title={`No longer in force since ${when(k.supersededAt)}`}>Replaced</Chip>
+                            <ToneBadge tone="muted" title={`No longer in force since ${when(k.supersededAt)}`}>Replaced</ToneBadge>
                           ) : k.decision === "rejected" ? (
-                            <Chip tone="danger">Rejected</Chip>
+                            <ToneBadge tone="danger">Rejected</ToneBadge>
                           ) : (
-                            <Chip tone="warning">Removed</Chip>
+                            <ToneBadge tone="warning">Removed</ToneBadge>
                           )}
                         </td>
                         <td style={dense({ minWidth: 130 })}>
@@ -1290,17 +1290,17 @@ export function TrustedHostKeys({
                     </td>
                     <td style={dense({ whiteSpace: "nowrap" })}>
                       {e.marker === "revoked" ? (
-                        <Chip tone="danger" title="A @revoked line: the runner refuses this key">Revoked</Chip>
+                        <ToneBadge tone="danger" title="A @revoked line: the runner refuses this key">Revoked</ToneBadge>
                       ) : e.marker === "cert-authority" ? (
-                        <Chip tone="warning" title="A @cert-authority line: the runner trusts any host certificate this authority signed">
+                        <ToneBadge tone="warning" title="A @cert-authority line: the runner trusts any host certificate this authority signed">
                           Certificate authority
-                        </Chip>
+                        </ToneBadge>
                       ) : e.approvedHere ? (
-                        <Chip tone="success">Approved here</Chip>
+                        <ToneBadge tone="success">Approved here</ToneBadge>
                       ) : (
-                        <Chip tone="warning" title="Not approved in Cronomicon: it reached the file some other way">
+                        <ToneBadge tone="warning" title="Not approved in Cronomicon: it reached the file some other way">
                           Not approved here
-                        </Chip>
+                        </ToneBadge>
                       )}
                     </td>
                   </tr>
@@ -1444,17 +1444,17 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
                   {runners.map((r) => (
                     <td key={r.runnerId} style={td({ whiteSpace: "nowrap" })}>
                       {r.states[i] === "approved" ? (
-                        <Chip tone="success">Trusted</Chip>
+                        <ToneBadge tone="success">Trusted</ToneBadge>
                       ) : r.states[i] === "queued" ? (
-                        <Chip tone="info" title="Approved here; the runner receives the key on its next poll">
+                        <ToneBadge tone="info" title="Approved here; the runner receives the key on its next poll">
                           Approved, not yet sent
-                        </Chip>
+                        </ToneBadge>
                       ) : r.states[i] === "in-file" ? (
-                        <Chip tone="info" title="In the runner's own known_hosts file; not approved in Cronomicon">
+                        <ToneBadge tone="info" title="In the runner's own known_hosts file; not approved in Cronomicon">
                           In its file
-                        </Chip>
+                        </ToneBadge>
                       ) : (
-                        <Chip tone="warning">Not trusted</Chip>
+                        <ToneBadge tone="warning">Not trusted</ToneBadge>
                       )}
                     </td>
                   ))}
@@ -1553,7 +1553,7 @@ function HostKeyBatchModal({ batchId, onClose }: { batchId: string; onClose: () 
                 {list.map((k) => (
                   <tr key={k.id}>
                     <td style={dense({ whiteSpace: "nowrap" })}>
-                      <Chip tone={k.decision === "approved" ? "success" : k.decision === "rejected" ? "danger" : "warning"}>{k.decision}</Chip>
+                      <ToneBadge tone={k.decision === "approved" ? "success" : k.decision === "rejected" ? "danger" : "warning"}>{k.decision}</ToneBadge>
                       {k.decision === "approved" && k.supersededAt && <div style={under()}>since replaced</div>}
                     </td>
                     <td style={dense({ minWidth: 130 })}>

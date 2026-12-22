@@ -214,7 +214,7 @@ function when(at?: string | null): string {
   return fmtStamp(at);
 }
 
-function Chip({ n, colour, title }: { n: number; colour: string; title: string }) {
+function CountPill({ n, colour, title }: { n: number; colour: string; title: string }) {
   if (!n) return null;
   return (
     <span
@@ -561,11 +561,11 @@ export function AllAgenciesDashboard() {
                     {a.pausedWorkflows > 0 && <span style={{ color: c.textMuted }}> ({a.pausedWorkflows} paused)</span>}
                   </td>
                   <td style={td}>
-                    <Chip n={r.success ?? 0} colour={c.success} title="succeeded" />
-                    <Chip n={failed} colour={c.danger} title="failed or stopped" />
-                    <Chip n={r.lost ?? 0} colour={c.danger} title="lost: the agent went away" />
-                    <Chip n={r.warning ?? 0} colour={c.warning} title="warning" />
-                    <Chip n={(r.running ?? 0) + (r.queued ?? 0)} colour={c.info} title="running or queued" />
+                    <CountPill n={r.success ?? 0} colour={c.success} title="succeeded" />
+                    <CountPill n={failed} colour={c.danger} title="failed or stopped" />
+                    <CountPill n={r.lost ?? 0} colour={c.danger} title="lost: the agent went away" />
+                    <CountPill n={r.warning ?? 0} colour={c.warning} title="warning" />
+                    <CountPill n={(r.running ?? 0) + (r.queued ?? 0)} colour={c.info} title="running or queued" />
                     {!Object.values(r).some(Boolean) && <span style={{ color: c.textMuted }}>none</span>}
                   </td>
                   <td style={td}>{when(a.nextRunAt)}</td>
@@ -579,7 +579,7 @@ export function AllAgenciesDashboard() {
                       <span style={{ color: c.textMuted }}>none</span>
                     )}
                   </td>
-                  <td style={td}>{a.openNotices > 0 ? <Chip n={a.openNotices} colour={c.warning} title="open notices" /> : <span style={{ color: c.textMuted }}>0</span>}</td>
+                  <td style={td}>{a.openNotices > 0 ? <CountPill n={a.openNotices} colour={c.warning} title="open notices" /> : <span style={{ color: c.textMuted }}>0</span>}</td>
                 </tr>
               );
             })}

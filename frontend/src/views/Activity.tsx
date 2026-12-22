@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import { c } from "../theme";
-import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
+import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, ToggleChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
 import { fmtInAppZone, appZoneName } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { readChoice, writeChoice } from "../utils/storage";
@@ -393,8 +393,8 @@ export function Activity() {
             )}
           </Select>
         </label>
-        <Chip label="All" on={!mineOnly && !actorSel} onClick={() => { setMineOnlyRaw(false); setActorSel(null); }} />
-        <Chip label="My triggers" on={mineOnly} onClick={() => setMineOnly(true)} />
+        <ToggleChip label="All" on={!mineOnly && !actorSel} onClick={() => { setMineOnlyRaw(false); setActorSel(null); }} />
+        <ToggleChip label="My triggers" on={mineOnly} onClick={() => setMineOnly(true)} />
         <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontXs, color: c.textSec }}>
           Range
           <Select value={windowKey} onChange={(e) => setWindowKey(e.target.value as RangeKey)} aria-label="Time range">
@@ -405,8 +405,8 @@ export function Activity() {
           </Select>
         </label>
         <span role="group" aria-label="Row density" style={{ display: "inline-flex", marginLeft: "auto", gap: 4 }}>
-          <Chip label="Comfortable" on={!compact} onClick={() => setDensity("comfortable")} />
-          <Chip label="Compact" on={compact} onClick={() => setDensity("compact")} />
+          <ToggleChip label="Comfortable" on={!compact} onClick={() => setDensity("comfortable")} />
+          <ToggleChip label="Compact" on={compact} onClick={() => setDensity("compact")} />
         </span>
       </div>
       {/* Revealed by the Range select rather than living permanently in the
@@ -579,38 +579,5 @@ export function Activity() {
         </div>
       )}
     </div>
-  );
-}
-
-function Chip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
-  return (
-    <span
-      onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      // A toggle the keyboard can reach and a screen reader can name — this
-      // was a bare clickable span.
-      role="button"
-      tabIndex={0}
-      aria-pressed={on}
-      style={{
-        padding: "7px 14px",
-        // A filter toggle, not a status — chip shape (B-3/VU-17).
-        borderRadius: c.radiusChip,
-        cursor: "pointer",
-        userSelect: "none",
-        fontSize: c.fontSm,
-        fontWeight: 600,
-        border: `1px solid ${on ? c.primary : c.border}`,
-        background: on ? c.primaryBg : "transparent",
-        color: on ? c.primary : c.textSec,
-      }}
-    >
-      {label}
-    </span>
   );
 }

@@ -362,6 +362,46 @@ export function StatTile({ label, value, color, tint }: { label: string; value: 
   );
 }
 
+// ── ToggleChip (2.7.2 F12) ───────────────────────────────────────────────────
+// A filter toggle: a chip, not a status (B-3/VU-17), that the keyboard can
+// reach and a screen reader can name (role, tabIndex, aria-pressed, Enter and
+// Space). Activity and the settings screens each had one, and the settings
+// one was a bare clickable span. `dot` is the settings look: smaller, with a
+// dot.
+export function ToggleChip({ label, on, onClick, dot }: { label: string; on: boolean; onClick: () => void; dot?: boolean }) {
+  return (
+    <span
+      onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-pressed={on}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 7,
+        padding: dot ? "6px 12px" : "7px 14px",
+        borderRadius: c.radiusChip,
+        cursor: "pointer",
+        userSelect: "none",
+        fontSize: dot ? c.fontXs : c.fontSm,
+        fontWeight: dot ? 500 : 600,
+        border: `1px solid ${on ? c.primary : c.border}`,
+        background: on ? (dot ? `${c.primary}26` : c.primaryBg) : "transparent",
+        color: on ? c.primary : c.textSec,
+      }}
+    >
+      {dot && <span style={{ width: 7, height: 7, borderRadius: "50%", background: on ? c.primary : c.textSec }} />}
+      {label}
+    </span>
+  );
+}
+
 // ── Badge (pill + status dot; pulses while running) ─────────────────────────
 export function Badge({ status, label, children }: { status?: string | null; label?: ReactNode; children?: ReactNode }) {
   const { color, bg } = statusTone(status);
