@@ -7,7 +7,7 @@ import { AlertBanner, ConfirmDialog, InlineLoading, Modal } from "../../componen
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 type BackupSettings = components["schemas"]["BackupSettings"];
 
@@ -94,7 +94,7 @@ export function BackupsSection({ canWrite }: { canWrite: boolean }) {
               <span>
                 <code style={{ fontFamily: c.mono }}>{last.file}</code>
                 {last.at ? <> at {fmtStampFull(last.at)}</> : null} —{" "}
-                {last.recipients.length > 0 ? `encrypted to ${last.recipients.length === 1 ? "1 key" : `${last.recipients.length} keys`} (${last.recipients.join(", ")})` : "not encrypted"}
+                {last.recipients.length > 0 ? `encrypted to ${count(last.recipients.length, "key")} (${last.recipients.join(", ")})` : "not encrypted"}
               </span>
             ) : s.lastSuccessAt ? (
               <span>{fmtStampFull(s.lastSuccessAt)}</span>

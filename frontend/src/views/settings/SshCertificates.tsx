@@ -9,6 +9,7 @@ import { ConfirmDialog, CopyButton, Disclosure, InlineLoading, Modal } from "../
 import { useSectionOpen } from "../../components/sectionChoices";
 import { Btn, Card, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
 import { agencyLabel } from "../../globalName";
+import { count } from "../../utils/words";
 
 // Settings → SSH certificates (2.5.8 SC6a): the agency in use's issuers and
 // CAs, the maximum validity, rotation (a next CA, the switch, a return, a
@@ -44,10 +45,10 @@ function errFindings(error: unknown): string[] {
 export function fmtValidity(seconds: number): string {
   if (seconds % 3600 === 0) {
     const h = seconds / 3600;
-    return h === 1 ? "1 hour" : `${h} hours`;
+    return count(h, "hour");
   }
   const m = Math.round(seconds / 60);
-  return m === 1 ? "1 minute" : `${m} minutes`;
+  return count(m, "minute");
 }
 
 const ALGORITHM_WORDS: Record<string, string> = {

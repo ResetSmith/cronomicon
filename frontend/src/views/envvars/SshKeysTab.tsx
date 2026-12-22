@@ -17,6 +17,7 @@ import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
 import { fmtStampFull } from "../../utils/datetime";
 import { shortFingerprint } from "../../utils/ids";
+import { count } from "../../utils/words";
 
 type Credential = components["schemas"]["SshCredential"];
 type CredentialInput = components["schemas"]["SshCredentialInput"];
@@ -442,7 +443,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                   }
                                 />
                                 <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Used By" value={`${uses} host record(s)`} />
+                                <DetailRow label="Used By" value={count(uses, "host record")} />
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
                                 <DetailRow label="Last Rotated" value={fmtStampFull(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
@@ -517,7 +518,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
           message={
             usedBy(deleting.id) > 0 ? (
               <>
-                <strong>{deleting.label}</strong> is referenced by <strong>{usedBy(deleting.id)}</strong> host record(s). Deleting it will detach
+                <strong>{deleting.label}</strong> is referenced by <strong>{count(usedBy(deleting.id), "host record")}</strong>. Deleting it will detach
                 it from them (they fall back to no key until reassigned). This cannot be undone.
               </>
             ) : (

@@ -24,7 +24,7 @@ import { useEffect, useMemo, useState } from "react";
 import { c } from "../../theme";
 import { Btn, Input, Select } from "../../components/ui";
 import type { components } from "../../api/schema";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 type JobPrompt = components["schemas"]["JobPrompt"];
 
@@ -398,7 +398,7 @@ export function RunInputsPanel({
           }}
         >
           <div style={{ fontWeight: 600, color: c.warning, marginBottom: 4 }}>
-            {unfilled.length === 1 ? "1 answer is still missing" : `${unfilled.length} answers are still missing`}
+            {count(unfilled.length, "answer")} {byCount(unfilled.length, "is", "are")} still missing
           </div>
           <div>
             {unfilled.map((s) => s.p.label || s.p.name).join(", ")}

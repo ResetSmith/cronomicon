@@ -8,7 +8,7 @@ import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../comp
 import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
 import { FreezeNote } from "../freezes/FreezeNote";
 import type { FreezeInForceView } from "../freezes/freezeWords";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 // A scope's SSH certificates (2.5.8 SC6b; SC-8, SC-19 to SC-21): how its
 // hosts are reached, its readiness table with the setup runs' readings and
@@ -383,7 +383,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             </Para>
           ) : (
             <Para tone="muted">
-              The agency has retired CAs, and {unrecorded} host(s) of this scope have no record of which CA lines they hold (set up
+              The agency has retired CAs, and {count(unrecorded, "host")} of this scope {byCount(unrecorded, "has", "have")} no record of which CA lines they hold (set up
               before 2.5.8, or by your own tools): they may still trust one.
             </Para>
           )}
@@ -775,7 +775,7 @@ function SetupRunDialog({
     const skipped = data?.skipped ?? [];
     onStarted(
       <Para tone="success">
-        {words} queued for {(data?.hosts ?? []).length} host(s)
+        {words} queued for {count((data?.hosts ?? []).length, "host")}
         {skipped.length > 0 && `; skipped ${skipped.map((s) => `${s.host} (${s.reason})`).join(", ")}`}.{" "}
         {data?.traceId && <Link to={`/history?trace=${encodeURIComponent(data.traceId)}`}>Open the run in History</Link>}
       </Para>,

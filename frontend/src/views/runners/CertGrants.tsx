@@ -5,7 +5,7 @@ import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle } from "../../components/ui";
 import { GLOBAL_AGENCY } from "../../api/access";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 // A runner's SSH certificate grants and source addresses (2.5.8 SC6c; SC-9,
 // SC-15, SC-25): which logins it may be certified for on which scopes of its
@@ -137,7 +137,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
       setErr(errMsg(error));
       return;
     }
-    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${data?.revoked} unexpired certificate(s) the removed grants covered were revoked.`);
+    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${count(data?.revoked ?? 0, "unexpired certificate")} the removed grants covered ${byCount(data?.revoked ?? 0, "was", "were")} revoked.`);
     else setNote("Saved.");
     setBump((b) => b + 1);
   }
@@ -218,7 +218,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
             {busy ? "Saving…" : "Save grants"}
           </Btn>
         </div>
-        {removing > 0 && <Para tone="warning">Saving removes {removing} grant(s), and revokes the unexpired certificates they covered.</Para>}
+        {removing > 0 && <Para tone="warning">Saving removes {count(removing, "grant")}, and revokes the unexpired certificates they covered.</Para>}
       </div>
 
       <div>

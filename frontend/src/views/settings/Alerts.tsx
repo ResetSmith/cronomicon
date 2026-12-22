@@ -10,7 +10,7 @@ import { Btn, Card, Chip, csrfHeader, errMsg, inputStyle, lblStyle, tdStyle, thS
 import { AgencyContactCard } from "./AgencyContact";
 import { ConfirmDialog, SkeletonRows, SortableLabel, statusLabel } from "../../components/ui";
 import { agencyLabel } from "../../globalName";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 type AlertRule = components["schemas"]["AlertRule"];
 type AlertRuleInput = components["schemas"]["AlertRuleInput"];
@@ -720,7 +720,7 @@ function PushToCell({ r, targets }: { r: AlertRule; targets: AlertTarget[] | nul
       </span>
     );
   }
-  if (targets == null) return <>{ids.length === 1 ? "1 target" : `${ids.length} targets`}</>;
+  if (targets == null) return <>{count(ids.length, "target")}</>;
   return <>{ids.map((id) => targets.find((t) => t.id === id)).map((t, i) => t?.label || t?.service || ids[i]).join(", ")}</>;
 }
 

@@ -47,7 +47,7 @@ import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactio
 import { ReactionPanels } from "./scheduling/ReactionPanels";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { VaultPasswordsValue } from "./jobs/VaultPasswords";
-import { byCount } from "../utils/words";
+import { byCount, count } from "../utils/words";
 
 type Job = components["schemas"]["Job"];
 type Scope = components["schemas"]["Scope"];
@@ -2576,7 +2576,7 @@ export function RunDialog({
         <>
           <span style={{ color: c.textMuted }}>·</span>
           <span style={{ color: c.warning, fontWeight: 600 }}>
-            {unfilledCount === 1 ? "1 answer missing" : `${unfilledCount} answers missing`}
+            {count(unfilledCount, "answer")} missing
           </span>
         </>
       )}

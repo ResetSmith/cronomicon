@@ -9,6 +9,7 @@ import { c } from "../../theme";
 import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState } from "../../components/ui";
 import { detailBoxStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
+import { count } from "../../utils/words";
 
 type RowUsage = components["schemas"]["RowUsage"];
 
@@ -172,7 +173,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
           {u.references.length > USAGE_PAGE && <Pager pager={refsPager} page={refs.page} total={u.references.length} noun="references" sizes={[USAGE_PAGE]} />}
           {u.others > 0 && (
             <div style={muted}>
-              {u.others === 1 ? "1 host record" : `${u.others} host records`} of other agencies, not named here.
+              {count(u.others, "host record")} of other agencies, not named here.
             </div>
           )}
         </div>
