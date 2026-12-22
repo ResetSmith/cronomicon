@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
@@ -523,7 +523,7 @@ export function Jobs() {
     setBusyId(null);
     if (err) {
       const e = err as { code?: string; message?: string; freezes?: FreezeInForceView[]; overridable?: boolean };
-      setActionError(`${verb} failed for ${job.name}: ${e?.message ?? "request failed"}`);
+      setActionError(`${verb} failed for ${job.name}: ${errMsg(e)}`);
       // 2.5.9 FO-4: a freeze's refusal carries the freezes in force and
       // whether the caller may walk through them (top level, beside code).
       return { ok: false, code: e?.code, message: e?.message, freezes: e?.freezes, overridable: e?.overridable };

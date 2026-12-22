@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, errMsg } from "../../api/client";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
 import { ErrorMsg, Loading } from "./shared";
@@ -85,7 +85,7 @@ export function RunLog({
       if (res.error) {
         // A failed TICK keeps the buffer: a transient blip must not blank a log
         // someone is reading. A failed FIRST load is the real error.
-        if (initial) setError(String((res.error as { message?: string })?.message ?? "request failed"));
+        if (initial) setError(errMsg(res.error));
         return;
       }
       const chunk = (res.data as unknown as string) ?? "";
@@ -107,7 +107,7 @@ export function RunLog({
       else if (initial) setText("");
       setError(null);
     } catch (e) {
-      if (initial) setError(String((e as { message?: string })?.message ?? "request failed"));
+      if (initial) setError(errMsg(e));
     }
   };
 

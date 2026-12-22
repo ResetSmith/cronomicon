@@ -20,7 +20,7 @@
 //     (Both hosts open only a definition built in the app, so this arm is the
 //     backstop, not a screen a person reaches today.)
 import { useEffect, useState } from "react";
-import { api, csrfHeader } from "../../api/client";
+import { api, csrfHeader, errMsg } from "../../api/client";
 import { rows, useGet } from "../../hooks";
 import { useNameDisambiguator } from "../../utils/disambiguate";
 import { c } from "../../theme";
@@ -400,8 +400,7 @@ export async function saveReactionsFor(
     body: { reactions: list.map(reactionToWire) },
   } as never);
   if (!error) return null;
-  const e = error as { message?: string };
-  return e?.message ?? "request failed";
+  return errMsg(error);
 }
 
 // useLoadedReactions loads an existing definition's reactions once, and reports

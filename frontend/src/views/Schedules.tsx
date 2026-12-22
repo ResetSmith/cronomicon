@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type ComponentType } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../api/access";
 import { useGet, rows, useClientPager, useInlineTags, useTableSort, useColumnWidths } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
@@ -519,12 +519,12 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
     setDeleting(false);
     if (response.status === 409 && !force) {
       // Block-by-default: surface the in-use message and offer a force-detach.
-      setDelErr(errMessage(error) || "This schedule is referenced by other definitions.");
+      setDelErr(errMsg(error, "") || "This schedule is referenced by other definitions.");
       setPendingForce(true);
       return;
     }
     if (error || !response.ok) {
-      setDelErr(errMessage(error) || `Delete failed (${response.status}).`);
+      setDelErr(errMsg(error, "") || `Delete failed (${response.status}).`);
       setPendingForce(false);
       return;
     }
@@ -661,12 +661,6 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
   );
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message?: unknown }).message ?? "");
-  }
-  return "";
-}
 
 
 

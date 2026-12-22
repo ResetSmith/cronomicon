@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../components/RepoPicker";
 import { useGet, rows, useClientPager, useColumnWidths, useInlineTags, useTableSort } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
@@ -149,7 +149,7 @@ export function Scripts() {
     const { error: err } = await api.POST("/git/sync", { params: { header: csrfHeader, query: { repo: pullRepo.id } } });
     setPulling(false);
     if (err) {
-      setNotice({ kind: "error", text: (err as { message?: string })?.message ?? "git pull failed" });
+      setNotice({ kind: "error", text: errMsg(err, "git pull failed") });
     } else {
       setNotice({ kind: "info", text: `Pull of ${repoLabel(pullRepo)} repository started — list will refresh.` });
       setBump((b) => b + 1);

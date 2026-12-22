@@ -1,6 +1,6 @@
 import { Fragment, Suspense, lazy, useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
@@ -388,7 +388,7 @@ export function Workflows() {
     });
     setBusyId(null);
     if (err) {
-      setActionError(`Trigger failed for ${wf.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
+      setActionError(`Trigger failed for ${wf.name}: ${errMsg(err)}`);
       return;
     }
     // FX-E2 — the "ops notified" variant is gone with notifyOnTrigger itself:
@@ -418,7 +418,7 @@ export function Workflows() {
     });
     setBusyId(null);
     if (err) {
-      setActionError(`Schedule failed for ${laterFor.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
+      setActionError(`Schedule failed for ${laterFor.name}: ${errMsg(err)}`);
       return;
     }
     fireToast(`Run scheduled: ${laterFor.name} · ${fmtInAppZone(d.toISOString(), { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`);
@@ -436,7 +436,7 @@ export function Workflows() {
     });
     setBusyId(null);
     if (err) {
-      setActionError(`Update failed for ${wf.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
+      setActionError(`Update failed for ${wf.name}: ${errMsg(err)}`);
       return;
     }
     fireToast(wf.disabled ? `Workflow resumed: ${wf.name}` : `Workflow paused: ${wf.name}`);

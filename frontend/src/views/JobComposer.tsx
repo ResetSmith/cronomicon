@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
+import { api, errMsg } from "../api/client";
 import { fetchCapabilities } from "../api/client";
 import { useGet, rows } from "../hooks";
 import { useAgencyOptional, useEnsureAgency } from "../agency";
@@ -730,7 +730,7 @@ export function JobComposer() {
         return; // stay in the confirm row, now offering the forced delete
       }
       setDelErr(
-        errMessage(error) ||
+        errMsg(error, "") ||
           (response.status === 409
             ? "Only a job built in the app is deleted here: one managed in Git is deleted from its repository."
             : `Delete failed (${response.status}).`),
@@ -847,7 +847,7 @@ export function JobComposer() {
       : await api.POST("/jobs", { body: body as never });
     if (error || !response.ok) {
       setBusy(false);
-      setErr(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
+      setErr(errMsg(error, "") || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
       return;
     }
     // EV-6 parity — persist the SSH-key bindings once the job row exists (create
@@ -2040,12 +2040,6 @@ export function JobComposer() {
   );
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message?: unknown }).message ?? "");
-  }
-  return "";
-}
 
 // JC-P3 — one inline-schedule card: name + cron (presets + validated input + live
 // preview via the shared cronPreview, which tolerates 5- and 6-field crons) + the

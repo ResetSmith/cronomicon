@@ -4,7 +4,7 @@
 import "@xyflow/react/dist/style.css";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useGet, rows } from "../hooks";
 import { useEnsureAgency } from "../agency";
 import { c } from "../theme";
@@ -492,7 +492,7 @@ export function WorkflowEditor() {
     });
     setRepairBusy(false);
     if (error || !response.ok) {
-      setRepairErr(errMessage(error) || `Save failed (${response.status}).`);
+      setRepairErr(errMsg(error, "") || `Save failed (${response.status}).`);
       return;
     }
     const { done } = repairFor;
@@ -526,7 +526,7 @@ export function WorkflowEditor() {
         });
         return;
       }
-      fail(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
+      fail(errMsg(error, "") || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
       return;
     }
     await persistReactions();
@@ -557,7 +557,7 @@ export function WorkflowEditor() {
         setDelErr(null);
         return; // stay in the confirm row, now offering the forced delete
       }
-      setDelErr(errMessage(error) || (response.status === 409 ? "Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository." : `Delete failed (${response.status}).`));
+      setDelErr(errMsg(error, "") || (response.status === 409 ? "Only a workflow built in the app is deleted here: one managed in Git is deleted from its repository." : `Delete failed (${response.status}).`));
       setPendingDelete(false);
       setDelBlock(null);
       return;
@@ -632,7 +632,7 @@ export function WorkflowEditor() {
         });
         return;
       }
-      fail(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
+      fail(errMsg(error, "") || `${isEdit ? "Save" : "Create"} failed (${response.status}).`);
       return;
     }
     await persistReactions();
@@ -1378,10 +1378,6 @@ function parseLeaf(v: string, jobs: Job[]): JobLeaf {
   return { name: j.name ?? "", jobSource: j.source, jobUid: j.uid };
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) return String((error as { message?: unknown }).message ?? "");
-  return "";
-}
 
 // EP-7 — `info` mirrors the Job Composer's Field exactly (same ⓘ atom, same
 // rule: education behind the toggle, consequences inline). The two authoring

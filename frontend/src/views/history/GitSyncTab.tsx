@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { api, csrfHeader } from "../../api/client";
+import { api, csrfHeader, errMsg } from "../../api/client";
 import { RepoSelect, useRepoAdmin, useRepos } from "../../components/RepoPicker";
 import { globalAgencyName, GLOBAL_AGENCY, GLOBAL_REPO } from "../../globalName";
 import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
@@ -159,7 +159,7 @@ export function GitSyncTab() {
     setSyncErr(null);
     const { error: err } = await api.POST("/git/sync", { params: { header: csrfHeader, query: { repo } } });
     setSyncing(false);
-    if (err) setSyncErr((err as { message?: string })?.message ?? "sync failed");
+    if (err) setSyncErr(errMsg(err, "sync failed"));
     else setBump((b) => b + 1);
   }
 

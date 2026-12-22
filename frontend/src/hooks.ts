@@ -90,7 +90,7 @@ export function useGet<T>(
             // On a failed refresh the last good data stays (the ?? falls back to
             // it); an initial failure clears to null exactly as before.
             data: (data as T) ?? (mode === "refresh" ? s.data : null),
-            error: error ? String((error as { message?: string })?.message ?? "request failed") : null,
+            error: error ? errMsg(error) : null,
             loading: false,
             refreshing: false,
           }));
@@ -104,7 +104,7 @@ export function useGet<T>(
           if (cancelled || mode === "poll") return;
           setState((s) => ({
             data: mode === "refresh" ? s.data : null,
-            error: String((e as { message?: string })?.message ?? "request failed"),
+            error: errMsg(e),
             loading: false,
             refreshing: false,
           }));

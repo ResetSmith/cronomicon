@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, fetchCapabilities } from "../api/client";
+import { api, fetchCapabilities, errMsg } from "../api/client";
 import { useEnsureAgency } from "../agency";
 import { CreationAgencyPicker, useCreationAgencies } from "../components/CreationAgencyPicker";
 import { c } from "../theme";
@@ -177,7 +177,7 @@ export function ScheduleBuilder() {
     }
     setBusy(false);
     if (error || !resp.ok) {
-      setErr(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${resp.status}).`);
+      setErr(errMsg(error, "") || `${isEdit ? "Save" : "Create"} failed (${resp.status}).`);
       return;
     }
     navigate("/schedules");
@@ -348,12 +348,6 @@ export function ScheduleBuilder() {
   );
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message?: unknown }).message ?? "");
-  }
-  return "";
-}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
