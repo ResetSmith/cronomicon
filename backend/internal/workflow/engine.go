@@ -157,7 +157,7 @@ type Engine struct {
 	shutdownWG *sync.WaitGroup
 
 	// notifier takes the one alert the engine raises: a workflow that failed
-	// because a step never started (alertNeverStarted). Nil raises none.
+	// with no step's own alert to say so (alertStopped). Nil raises none.
 	notifier notify.Notifier
 }
 
@@ -255,6 +255,14 @@ type TriggerResult struct {
 //  5. Launches a monitor goroutine that advances the workflow as child runs complete.
 func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, error) {
 	wfTraceID := db.NewTraceID()
+	// Before the row exists, so the startup sweep never sees it without its walk.
+	liveWalks.Store(wfTraceID, struct{}{})
+	walking := false
+	defer func() {
+		if !walking {
+			liveWalks.Delete(wfTraceID)
+		}
+	}()
 	now := timetext.Now()
 	wfSource := p.WorkflowSource
 	if wfSource == "" {
@@ -333,7 +341,9 @@ func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, 
 	// runs on a cancellable context (not context.Background()) so the cancel
 	// endpoint (WB-S2) can stop in-flight waits and further dispatch; the cancel
 	// func is registered for the run's lifetime and cleaned up when it ends.
+	walking = true
 	go func() {
+		defer liveWalks.Delete(wfTraceID)
 		bgCtx, cancel := context.WithCancel(context.Background())
 		e.registerCancel(wfTraceID, cancel)
 		defer e.unregisterCancel(wfTraceID)
@@ -1196,12 +1206,18 @@ func (e *Engine) haltReason(ctx context.Context, stepName, childID string) (stri
 	return stepName + " did not start: " + why, nil
 }
 
-// alertNeverStarted raises the one alert a workflow has (2.7.2): it failed
-// because a step never started, so no job run failed and nothing else tells
-// anyone. A step that ran and failed has its job's own alert. A sub-workflow
+// alertStopped raises the one alert a workflow has (2.7.2): it failed
+// because a step never started (noteHalt), so no job run failed, or because
+// Cronomicon stopped following it (reconcileWorkflowOrphan), which ends its
+// job runs without a word; nothing else tells anyone. A step that ran and
+// failed has its job's own alert.
+//
+// A restart may send two: a job the local runner was running has its own alert
+// (killed at the stop, or executor_lost at the start), which says nothing of
+// the steps that will not follow. A sub-workflow
 // raises none: the run that started it carries its reason up (noteHalt) and
 // raises it once, or went on past it. A cancelled run is a person's doing.
-func (e *Engine) alertNeverStarted(ctx context.Context, wfTraceID, wfName string) {
+func (e *Engine) alertStopped(ctx context.Context, wfTraceID, wfName string) {
 	if e.notifier == nil {
 		return
 	}
@@ -1344,7 +1360,7 @@ func (e *Engine) finishWorkflow(
 		e.log.Error("workflow: emit workflow-end", "err", err)
 	}
 	if finalStatus == "danger" {
-		e.alertNeverStarted(ctx, wfTraceID, wfName)
+		e.alertStopped(ctx, wfTraceID, wfName)
 	}
 }
 
@@ -2487,7 +2503,22 @@ func (e *Engine) Start(ctx context.Context) {
 	}()
 }
 
-// sweepOrphansOnStartup reconciles EVERY workflow run still 'running' at process start.
+// liveWalks holds the workflow runs this process is walking, whichever engine
+// started them. The scheduler starts before the API's engine, and promotes the
+// deferred starts that came due while the server was down at once, so a run that
+// is 'running' at the startup sweep may be this process's own (2.7.2): it was
+// marked failed under its walk.
+var liveWalks sync.Map
+
+// Why the orphan reaper ended a workflow run, as its page and its alert say it.
+// The child runs it ends with it keep the code orchestrator_lost.
+const (
+	orphanedByRestart = "Cronomicon restarted while the workflow was running, and a workflow does not resume"
+	orphanedByAge     = "it had been running for more than 24 hours, the longest a workflow is followed"
+)
+
+// sweepOrphansOnStartup reconciles every workflow run still 'running' at process
+// start that this process is not walking itself.
 func (e *Engine) sweepOrphansOnStartup(ctx context.Context) {
 	// Query all workflow runs still 'running'
 	rows, err := e.db.QueryContext(ctx, `
@@ -2514,12 +2545,15 @@ func (e *Engine) sweepOrphansOnStartup(ctx context.Context) {
 			e.log.Error("workflow: scan running workflow row failed", "error", err)
 			continue
 		}
+		if _, live := liveWalks.Load(o.id); live {
+			continue
+		}
 		orphans = append(orphans, o)
 	}
 
 	n := 0
 	for _, o := range orphans {
-		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost")
+		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost", orphanedByRestart)
 		n++
 	}
 	if n > 0 {
@@ -2574,20 +2608,23 @@ func (e *Engine) reapOrphansOnce(ctx context.Context, staleAfter time.Duration) 
 
 	n := 0
 	for _, o := range orphans {
-		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost")
+		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost", orphanedByAge)
 		n++
 	}
 	return n
 }
 
-// reconcileWorkflowOrphan transition a workflow run and its child runs to failure status.
+// reconcileWorkflowOrphan transitions a workflow run and its child runs to
+// failure: reason is the code its child runs carry, why the words on the
+// workflow's own page. It raises the workflow's one alert (2.7.2, the owner):
+// the child runs it ends raise none, and a run ended here told nobody.
 func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	id           string
 	workflowName string
 	workflowID   int64
 	startedAt    string
 	triggeredBy  string
-}, reason string) {
+}, reason, why string) {
 	now := timetext.Now()
 	var durationMs int64
 	if o.startedAt != "" {
@@ -2598,9 +2635,13 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 
 	// Idempotently update status to failure.
 	res, err := e.db.ExecContext(ctx, `
-		UPDATE workflow_runs SET status = 'failure', completed_at = ?, duration_ms = ?
+		UPDATE workflow_runs SET status = 'failure', completed_at = ?, duration_ms = ?,
+		       -- After what noteHalt had already recorded; a cancelled run says it was cancelled.
+		       queued_reason = CASE WHEN cancelled = 1 THEN queued_reason
+		                            WHEN COALESCE(queued_reason, '') = '' THEN ?
+		                            ELSE queued_reason || '; ' || ? END
 		WHERE id = ? AND status = 'running'
-	`, now, durationMs, o.id)
+	`, now, durationMs, why, why, o.id)
 	if err != nil {
 		e.log.Error("workflow: reconcile update failed", "id", o.id, "error", err)
 		return
@@ -2636,6 +2677,7 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	if err != nil {
 		e.log.Error("workflow: reconcile child runs failed", "workflow_run_id", o.id, "error", err)
 	}
+	e.alertStopped(ctx, o.id, o.workflowName)
 }
 
 // ─── SW: the sub-workflow nesting ceiling ───────────────────────────────────

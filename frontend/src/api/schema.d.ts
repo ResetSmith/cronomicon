@@ -13038,7 +13038,7 @@ export interface components {
             /**
              * @description Matched case-insensitively against the run's terminal status; `any` matches every run. `n-failures-window` was removed in v0.52.23 — nothing implemented the window.
              *
-             *     v2.7.2: a WORKFLOW's failure is an outcome too when it failed because a step never started (its job was already active, is disabled, no runner took it in time): no job run failed then, so a `failure` or `any` rule whose target is `all` hears of the workflow once, with the reason. Where a step ran and failed, its job's own alert is the only one.
+             *     v2.7.2: a WORKFLOW's failure is an outcome too when it failed because a step never started (its job was already active, is disabled, no runner took it in time): no job run failed then, so a `failure` or `any` rule whose target is `all` hears of the workflow once, with the reason. Where a step ran and failed, its job's own alert is the only one. The same is sent for a workflow that a restart of the server cut off, or that ran past 24 hours.
              *
              *     `sla-breach` and `missed-run` (SL) are NOT run outcomes: one fires mid-run when a job passes its `warnAfterSeconds` or `mustFinishBy` deadline, the other when a schedule expected a fire and none appeared. `any` deliberately does NOT cover them — an operator with an "any run" rule asked about run outcomes, and silently widening it would have turned every such rule into a pager the day SL shipped.
              *

@@ -13,7 +13,7 @@ import (
 // package, which imports it), so it is given two callbacks: one for a schedule
 // entry that fires, one for a parked run whose time has come. They are built
 // here and not in the server's main so that a test can drive them. n takes the
-// alert of a workflow whose step never started (Engine.alertNeverStarted).
+// alert of a workflow that stopped with no job's alert (Engine.alertStopped).
 
 // ScheduledFirer is the scheduler's callback for a workflow's schedule entry:
 // it starts a run of the entry's workflow, tagged scheduled, with the entry's

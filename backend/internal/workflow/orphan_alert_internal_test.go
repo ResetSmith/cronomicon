@@ -1,0 +1,148 @@
+package workflow
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/notify"
+)
+
+type alerts []notify.RunEvent
+
+func (a *alerts) RunEnded(ev notify.RunEvent)   { *a = append(*a, ev) }
+func (a *alerts) AlertRaised(notify.AlertEvent) {}
+func (a *alerts) take() []notify.RunEvent       { out := *a; *a = nil; return out }
+
+// 2.7.2 (the owner, 2026-12-22): a workflow cut off by a restart was marked
+// failed, its job runs with it, and nobody was told. It says why, and raises
+// one alert.
+func TestAWorkflowCutOffByARestartSaysSoOnce(t *testing.T) {
+	e := identityPool(t)
+	var sent alerts
+	e.WithNotifier(&sent)
+	ctx := context.Background()
+	wf := func(id, parent, reason string, cancelled int, started time.Time) {
+		t.Helper()
+		if _, err := e.db.Exec(`INSERT INTO workflow_runs
+			(id, workflow_id, workflow_name, status, queued_reason, cancelled, parent_workflow_run_id, triggered_by, trigger_kind, created_at, started_at)
+			VALUES (?, 1, 'wf-'||?, 'running', NULLIF(?, ''), ?, NULLIF(?, ''), 't', 'scheduled', ?, ?)`,
+			id, id, reason, cancelled, parent, started.UTC().Format(time.RFC3339), started.UTC().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := func(id, wfID, status, reason string) {
+		t.Helper()
+		if _, err := e.db.Exec(`INSERT INTO runs (id, job_name, run_type, status, queued_reason, workflow_run_id, triggered_by, trigger_kind, created_at)
+			VALUES (?, 'j', 'bash', ?, NULLIF(?, ''), ?, 't', 'workflow', 't')`, id, status, reason, wfID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	wf("plain", "", "", 0, now)
+	job("on-agent", "plain", "running", "")
+	wf("parent", "", "", 0, now)
+	wf("child", "parent", "", 0, now)
+	wf("cancelled", "", "", 1, now)
+	wf("noted", "", "load did not start: it is disabled", 0, now)
+	// The local runner's own sweep ran first and raised the job's alert: the
+	// workflow's is another fact, and is still raised.
+	wf("local", "", "", 0, now)
+	job("on-server", "local", "failure", "executor_lost")
+	// Started by the scheduler of this very process, before the sweep.
+	wf("live", "", "", 0, now)
+	job("live-job", "live", "queued", "")
+	liveWalks.Store("live", struct{}{})
+	t.Cleanup(func() { liveWalks.Delete("live") })
+
+	e.sweepOrphansOnStartup(ctx)
+	got := map[string]string{}
+	for _, ev := range sent.take() {
+		if _, twice := got[ev.TraceID]; twice {
+			t.Errorf("%s: alerted twice", ev.TraceID)
+		}
+		got[ev.TraceID] = ev.Reason
+		if ev.JobName != "wf-"+ev.TraceID || ev.OwnerKind != "workflow" || ev.Status != "failure" {
+			t.Errorf("alert = %+v", ev)
+		}
+	}
+	want := map[string]string{
+		"plain": orphanedByRestart, "parent": orphanedByRestart, "local": orphanedByRestart,
+		"noted": "load did not start: it is disabled; " + orphanedByRestart,
+	}
+	for id, why := range want {
+		if got[id] != why {
+			t.Errorf("%s: alert reason = %q, want %q", id, got[id], why)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("alerts = %v, want one each for %v", got, want)
+	}
+
+	state := func(table, id string) string {
+		t.Helper()
+		var s string
+		if err := e.db.QueryRow(`SELECT status || '|' || COALESCE(queued_reason, '') FROM `+table+` WHERE id = ?`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for id, w := range map[string]string{
+		"plain": "failure|" + orphanedByRestart, "child": "failure|" + orphanedByRestart,
+		"cancelled": "failure|", "live": "running|",
+	} {
+		if s := state("workflow_runs", id); s != w {
+			t.Errorf("workflow run %s = %q, want %q", id, s, w)
+		}
+	}
+	for id, w := range map[string]string{"on-agent": "failure|orchestrator_lost", "on-server": "failure|executor_lost", "live-job": "queued|"} {
+		if s := state("runs", id); s != w {
+			t.Errorf("run %s = %q, want %q", id, s, w)
+		}
+	}
+	e.sweepOrphansOnStartup(ctx)
+	if again := sent.take(); len(again) != 0 {
+		t.Errorf("a second start: alerts = %+v, want none", again)
+	}
+
+	// The other way there: past the 24 hours, and no restart to blame.
+	wf("old", "", "", 0, now.Add(-25*time.Hour))
+	e.reapOrphansOnce(ctx, 24*time.Hour)
+	if old := sent.take(); len(old) != 1 || old[0].TraceID != "old" || old[0].Reason != orphanedByAge || strings.Contains(old[0].Reason, "restart") {
+		t.Errorf("past 24 hours: alerts = %+v", old)
+	}
+}
+
+// The scheduler starts before the API's engine and promotes what came due while
+// the server was down at once: such a run is walked, by another engine.
+func TestTheStartupSweepLeavesThisProcesssOwnWorkflows(t *testing.T) {
+	e := identityPool(t)
+	if _, err := e.db.Exec(`INSERT INTO jobs (name, run_type, concurrency_policy, synced_at) VALUES ('waits', 'bash', 'Allow', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	var sent alerts
+	walker := New(e.db, e.log)
+	res, err := walker.Trigger(context.Background(), TriggerParams{WorkflowName: "due", WorkflowID: 1, TriggeredBy: "t", Steps: []Step{{Type: "job", Name: "waits"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.WithNotifier(&sent).sweepOrphansOnStartup(context.Background())
+	var status string
+	if err := e.db.QueryRow(`SELECT status FROM workflow_runs WHERE id = ?`, res.TraceID).Scan(&status); err != nil || status != "running" {
+		t.Errorf("status = %q (%v), want running: it is being walked", status, err)
+	}
+	if got := sent.take(); len(got) != 0 {
+		t.Errorf("alerts = %+v, want none", got)
+	}
+	// And is forgotten once its walk ends.
+	walker.Cancel(context.Background(), res.TraceID)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, live := liveWalks.Load(res.TraceID); !live {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("still held as live after its walk ended")
+		}
+	}
+}
