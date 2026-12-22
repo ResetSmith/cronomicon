@@ -8,6 +8,7 @@ import { CopyButton } from "../../components/ui";
 import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
 import { byCount } from "../../utils/words";
+import { runnerStatusWord } from "../runners/status";
 
 // Keys by runner (2.5.7 RK6, the SSH Keys tab's half): which runners a key
 // reaches, assigning them, revoking the key, and testing a login with it.
@@ -111,7 +112,7 @@ export function pickerRunners(runners: Runner[]): PickerRunner[] {
     .map((r) => {
       const name = r.name ?? "";
       const shared = (count.get(name) ?? 0) > 1 && !!r.id;
-      const status = r.status ?? "status unknown";
+      const status = r.status ? runnerStatusWord(r.status) : "status unknown";
       return {
         runner: r,
         label: shared ? `${name} (…${r.id!.slice(-6)})` : name,

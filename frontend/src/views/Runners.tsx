@@ -50,6 +50,7 @@ import { globalAgencyName } from "../globalName";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { agencyLabel } from "../globalName";
 import { byCount } from "../utils/words";
+import { isReachable, runnerStatusColor, runnerStatusLabel } from "./runners/status";
 
 // Ported from the prototype's RunnersSection (cronomicon-settings.jsx).
 // GET /runners, GET|POST /runners/registration-tokens (single-use, Phase 7),
@@ -921,7 +922,7 @@ function RunnerDetail({
   const tc = runner.toolchains;
   const load = runner.load ?? 0;
   const max = runner.maxConcurrent ?? 0;
-  const sc = statusColor(runner.status);
+  const sc = runnerStatusColor(runner.status);
   const sandboxed = tc == null || tc.sandboxed == null ? null : tc.sandboxed;
   const local = isLocal(runner);
   const ms = runner.managedSettings ?? null;
@@ -1401,24 +1402,7 @@ const RUNNER_SORT_COLS: SortColumn<Runner>[] = [
   { key: "lastSeen", get: (r) => r.lastHeartbeatAt, type: "date" },
 ];
 
-const statusColor = (status?: string): string => {
-  switch (status) {
-    case "online":
-      return c.success;
-    case "draining":
-    case "degraded":
-      return c.warning;
-    default:
-      return c.textSec; // offline / unknown — grey
-  }
-};
 
-// FX-7 — "is there an agent on the other end to answer?", which is the actual
-// precondition for Resync / Scan keys / Drain. `degraded` still heartbeats and
-// still holds work, so it belongs here; `draining` is already on its way out and
-// `offline` has nobody to ask, so for both of them these actions are irrelevant
-// rather than merely unavailable — and irrelevance is the one case that hides.
-const isReachable = (status?: string): boolean => status === "online" || status === "degraded";
 
 // RU1 — the upgrade command targets THIS server (the host already trusts it for
 // registration and polling, and it is what publishes /agents/). A function, not a
@@ -1492,7 +1476,7 @@ export function Runners() {
       width: COL_W.status,
       fixed: true,
       cell: (r) => {
-        const sc = statusColor(r.status);
+        const sc = runnerStatusColor(r.status);
         return (
           <span
             style={{
@@ -1508,7 +1492,7 @@ export function Runners() {
             }}
           >
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: sc }} />
-            {r.status === "draining" ? `Draining (${r.load ?? 0} active)` : statusLabel(r.status)}
+            {r.status === "draining" ? `Draining (${r.load ?? 0} active)` : runnerStatusLabel(r.status)}
           </span>
         );
       },

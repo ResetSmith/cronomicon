@@ -8,6 +8,7 @@ import { isRunnerOnly } from "../../runtypes";
 import { AlertBanner, Btn, InlineLoading, Modal } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
 import { byCount, count } from "../../utils/words";
+import { isReachable, runnerStatusWord } from "../runners/status";
 
 // Scope↔runner bindings — the UI (SB band).
 //
@@ -55,7 +56,6 @@ export interface RunnerLite {
   kind?: string;
 }
 
-const isReachable = (status?: string | null) => status === "online" || status === "degraded";
 
 /** True when the binding names a runner that could claim work right now. */
 export const canServe = (b: BoundRunner) => b.registered && b.eligible && isReachable(b.status);
@@ -64,7 +64,7 @@ export const canServe = (b: BoundRunner) => b.registered && b.eligible && isReac
 export function boundRunnerState(b: BoundRunner): string {
   if (!b.registered) return "deregistered";
   if (!b.eligible) return "not in this scope's agency";
-  if (!isReachable(b.status)) return b.status || "offline";
+  if (!isReachable(b.status)) return runnerStatusWord(b.status);
   return "";
 }
 
@@ -478,7 +478,7 @@ export function ScopeRunnersDialog({
         <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
           {ghosts.map((g) => row(g.runnerId, g.name, "deregistered — untick to remove", { warn: true }))}
           {eligible.map((r) =>
-            row(String(r.id), r.name, isReachable(r.status) ? r.status ?? "" : r.status || "offline", { warn: !isReachable(r.status) }),
+            row(String(r.id), r.name, runnerStatusWord(r.status), { warn: !isReachable(r.status) }),
           )}
           {ineligible.map((r) =>
             row(
@@ -587,7 +587,7 @@ export function ReplaceRunnerDialog({
             {candidates.map((r) => (
               <option key={String(r.id)} value={String(r.id)}>
                 {r.name}
-                {isReachable(r.status) ? "" : ` (${r.status || "offline"})`}
+                {isReachable(r.status) ? "" : ` (${runnerStatusWord(r.status)})`}
               </option>
             ))}
           </select>

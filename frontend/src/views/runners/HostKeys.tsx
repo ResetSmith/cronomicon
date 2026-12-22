@@ -22,6 +22,7 @@ import {
 } from "../../components/ui";
 import { fmtStampFull } from "../../utils/datetime";
 import { byCount, count } from "../../utils/words";
+import { isReachable } from "./status";
 
 // Runner host keys — the UI (SB band).
 //
@@ -80,7 +81,6 @@ interface RunnerLite {
   kind?: string;
 }
 
-const isReachable = (status?: string | null) => status === "online" || status === "degraded";
 
 // ── Shared bits ──────────────────────────────────────────────────────────────
 
