@@ -100,8 +100,8 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   job is already active".
 - **A workflow run says why it stopped at a step that never started**: "load
   did not start: a run for this job is already active", and likewise for a job
-  that is disabled or in the recycle bin (`statusReason`, now on the run's
-  detail too). Each step that did not run states its own reason (`detail`). A
+  that is disabled or in the recycle bin and for a sub-workflow that cannot
+  run (`statusReason`, now on the run's detail too). Each step that did not run states its own reason (`detail`). A
   step in the arm a branch did not take no longer says that an earlier step
   failed.
 - **Two people running one Forbid or Queue job in the same moment**: the second

@@ -127,6 +127,24 @@ func TestAWorkflowSaysWhichStepNeverStarted(t *testing.T) {
 		t.Errorf("a parallel arm: %q, want %q", got, want)
 	}
 
+	// Through a sub-workflow: its own run says it, and so does its parent's.
+	seedWorkflow(t, pool, "child", `[{"type":"job","name":"importer"}]`)
+	if got := haltReason(t, pool, run(workflow.Step{Type: "workflow", Name: "load", Workflow: "child"})); got != "load: "+want {
+		t.Errorf("a sub-workflow: %q, want %q", got, "load: "+want)
+	}
+	// One that never started at all.
+	if got := haltReason(t, pool, run(workflow.Step{Type: "workflow", Name: "gone", Workflow: "nobody"})); !strings.HasPrefix(got, "gone did not start: ") {
+		t.Errorf("a sub-workflow that does not exist: %q", got)
+	}
+
+	seedJob(t, pool, "binned")
+	if _, err := pool.Exec(`UPDATE jobs SET deleted_at = '2026-12-22T00:00:00Z' WHERE name = 'binned'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := haltReason(t, pool, run(workflow.Step{Type: "job", Name: "binned"})); !strings.HasPrefix(got, "binned did not start: ") || !strings.Contains(got, "recycle bin") {
+		t.Errorf("a job in the recycle bin: %q", got)
+	}
+
 	seedJob(t, pool, "breaks")
 	done := make(chan struct{})
 	defer close(done)
