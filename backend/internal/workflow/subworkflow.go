@@ -526,8 +526,11 @@ func (e *Engine) CancelTree(ctx context.Context, wfTraceID string) bool {
 	return cancelled
 }
 
-// DescendantRunAgencyScopes is DescendantRunScopes with each run's scope
-// owner, the agency its scope is looked for in (I2), from the run's snapshot.
+// DescendantRunAgencyScopes returns the distinct scopes of the job runs that
+// belong to the sub-workflow runs UNDER a workflow run, everything CancelTree
+// would stop beyond the addressed run's own children (GC-10), each with its
+// owner, the agency the scope is looked for in (I2), from the run's snapshot.
+// An unbound run yields an empty scope.
 func (e *Engine) DescendantRunAgencyScopes(ctx context.Context, wfTraceID string) ([]AgencyScope, error) {
 	rows, err := e.db.QueryContext(ctx, `
 		WITH RECURSIVE tree(id) AS (

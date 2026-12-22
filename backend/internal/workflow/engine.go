@@ -1489,9 +1489,10 @@ func (e *Engine) JobAgencyScopesAt(ctx context.Context, steps []Step, wfSource, 
 	return out, nil
 }
 
-// SubWorkflowJobAgencyScopesAt is SubWorkflowJobScopesAt with each scope's
-// agency (the job's owner, agencyid.JobSQL), for a caller that asks a grant of
-// it (I2).
+// SubWorkflowJobAgencyScopesAt returns the scope of every job reachable THROUGH
+// the sub-workflow steps of a graph (walkSubWorkflowJobs), each with its agency
+// (the job's owner, agencyid.JobSQL), for a caller that asks a grant of it
+// (I2). An unscoped job yields an empty scope.
 func (e *Engine) SubWorkflowJobAgencyScopesAt(ctx context.Context, steps []Step, wfSource, home string) ([]AgencyScope, error) {
 	seen := map[AgencyScope]bool{}
 	var out []AgencyScope
@@ -1506,8 +1507,28 @@ func (e *Engine) SubWorkflowJobAgencyScopesAt(ctx context.Context, steps []Step,
 }
 
 // walkSubWorkflowJobs visits the job definitions of every workflow reachable
-// through the sub-workflow steps of a graph, as SubWorkflowJobScopes
-// describes.
+// through the sub-workflow steps of a graph: the jobs the engine will run on
+// the caller's behalf that the graph itself never names (GC-10). home is the
+// graph's own (see Home); each child is walked from ITS OWN home, so a Git
+// child's steps resolve in the child's repository.
+//
+// Each child is resolved by loadChildWorkflow, the function the engine itself
+// calls when the step runs, so the walk authorizes the workflow that would
+// actually run and nothing else. Authorizing against every workflow that merely
+// SHARES the name would be wrong in the other direction: names are per-agency,
+// so another department could veto this one's trigger, pause and cancel by
+// creating a workflow of the same name. A child that does not resolve
+// contributes nothing: it will not run either.
+//
+// The answer is true at the moment it is given. A child that is disabled now
+// and enabled before its step is reached runs on an authorization that did not
+// see it; closing that window needs the run to carry the resolution it was
+// authorized on, which it does not yet.
+//
+// Descent stops at MaxWorkflowDepth, the engine's own ceiling. A workflow is
+// walked again when it is reached at a SHALLOWER depth than before: its
+// subtree was cut off earlier at the ceiling, and from nearer the root more of
+// it is reachable, and the engine would run that part.
 func (e *Engine) walkSubWorkflowJobs(ctx context.Context, steps []Step, wfSource, home string, visit func(jobDef)) error {
 	walkedAt := map[int64]int{} // workflow rowid → shallowest depth walked from
 	var walk func(steps []Step, source, home string, depth int) error
@@ -2466,19 +2487,7 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	}
 }
 
-// ─── SW: sub-workflow reference validation ───────────────────────────────────
-
-// WorkflowRefs returns every (workflow) step's referenced workflow name, so the
-// write path can check existence and cycles without re-walking the graph.
-func WorkflowRefs(steps []Step) []string {
-	var out []string
-	for _, n := range flattenWorkflowNodes(steps) {
-		if w := strings.TrimSpace(n.Workflow); w != "" {
-			out = append(out, w)
-		}
-	}
-	return out
-}
+// ─── SW: the sub-workflow nesting ceiling ───────────────────────────────────
 
 // MaxWorkflowDepth is the nesting ceiling (PF-Q13).
 //
