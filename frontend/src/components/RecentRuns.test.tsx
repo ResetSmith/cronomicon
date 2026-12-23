@@ -156,9 +156,9 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
   // has nothing left; a job's own list (no Job column) and an unmeasured one keep it.
   it("drops By, not Job, when a list with a Job column is narrow", () => {
     expect(showsBy(true, 520)).toBe(false);
-    // 2.7.2: the wider Started column (a date and time) moved the line to 652.
+    // 2.7.2: the wider Started column (a date and time) moved the line, and a job's name needs room.
     expect(showsBy(true, 600)).toBe(false);
-    expect(showsBy(true, 652)).toBe(true);
+    expect(showsBy(true, 760)).toBe(true);
     expect(showsBy(true, null)).toBe(true);
     expect(showsBy(false, 300)).toBe(true);
   });

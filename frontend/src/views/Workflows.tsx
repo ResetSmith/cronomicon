@@ -17,6 +17,8 @@ import { badgeStyle, type Workflow } from "./workflows/shared";
 import { StepChain } from "./workflows/StepChain";
 import { normalizeGraph } from "./workflows/graphView";
 import { WorkflowRunsTable } from "./workflows/WorkflowRunsTable";
+import { WorkflowStatusStrip } from "./workflows/WorkflowStatusStrip";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
 import { rollupKey, useCalendarRollupMap } from "./scheduling/calendars";
 import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactions";
 import { ReactionPanels } from "./scheduling/ReactionPanels";
@@ -28,7 +30,7 @@ const WorkflowCanvasLazy = lazy(() =>
 );
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
-import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, RefreshButton, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagEditor, TagFilterSelect, Toast, statusLabel, matchesStatus, matchesTags, statusTone, agencySortKey } from "../components/ui";
+import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagEditor, TagFilterSelect, Toast, statusLabel, matchesStatus, matchesTags, statusTone, agencySortKey } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
@@ -180,6 +182,27 @@ function WorkflowAnnotation({
       />
       <AnnotationSection kind="workflow" value={resolve(annotationOf(data ?? w))} onSave={onSave} error={error} />
     </>
+  );
+}
+
+function WorkflowManaged({ w }: { w: Workflow }) {
+  const [moveState, setMoveState] = useState<string | null>(null);
+  return (
+    <Section title="Where it is managed" collapseId="workflows.managed" defaultOpen={false} keepMounted mark={moveState ?? undefined}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
+        {w.uid && w.id != null && (
+          <MovePanel
+            kind="workflow"
+            uid={w.uid}
+            name={w.name ?? "workflow"}
+            source={w.source}
+            download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }}
+            onState={setMoveState}
+          />
+        )}
+      </div>
+    </Section>
   );
 }
 
@@ -698,9 +721,12 @@ export function Workflows() {
                   detail fetch, the runs table and the reaction panels all
                   re-fetch together. Refresh leads the strip. */}
               <RefreshScope>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
-                <RefreshButton />
-                <span style={{ display: "flex", gap: 6 }}>
+              {/* 2.7.2 — the job panel's format (panelParts.tsx): whose it is
+                  and what can be done, how it is doing, its setup, its runs. */}
+              <PanelStack>
+              <PanelBar
+                actions={
+                <>
                   {/* FX-8 — the same gate its siblings carry (Run at :280, Edit/Delete on
                       canCompose): pausing a workflow is a trigger-class action, so a
                       Viewer should not be offered it. No source gate — verified against
@@ -742,30 +768,46 @@ export function Workflows() {
                       Delete
                     </Btn>
                   )}
-                </span>
-              </div>
+                </>
+                }
+              >
+                <OwnerWords source={w.source} sourcePath={w.sourcePath} />
+              </PanelBar>
 
-              <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start", marginTop: 14 }}>
-                <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-                  {/* AN-3 — above Steps, for the reason the jobs twin sits above
-                      the overview grid: it says what this is and who owns it,
-                      which you need before the graph underneath means anything. */}
-                  <WorkflowAnnotation
-                    w={w}
-                    resolve={(base) => inlineAnnotation.valueFor(w, base)}
-                    onSave={(next) => inlineAnnotation.save(w, next)}
-                    error={inlineAnnotation.errors[String(w.id)]}
-                  />
+              {/* AN-3 — the notes stay above Steps: they say what this is and
+                  who owns it before the graph underneath means anything. */}
+              <WorkflowStatusStrip w={w} refresh={refresh}>
+                <WorkflowAnnotation
+                  w={w}
+                  resolve={(base) => inlineAnnotation.valueFor(w, base)}
+                  onSave={(next) => inlineAnnotation.save(w, next)}
+                  error={inlineAnnotation.errors[String(w.id)]}
+                />
+              </WorkflowStatusStrip>
 
-                  {/* 2.6.0 DS5 — a Git-owned workflow says where it is changed,
-                      which is why the strip above offers no Edit (DS-2). */}
-                  {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
-                  {/* 2.6.1 HO5 — handed over to its repository, or kept in
-                      the app when its file is removed, staying itself. */}
-                  {w.uid && w.id != null && (
-                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} source={w.source} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
-                  )}
+              <Sheet columns>
+                <SheetColumn>
+                  {/* 2.7.0 — the step graph has the room of a whole column; the
+                      runs are below both (as on Jobs). */}
+                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">
+                    {/* WC-R1: the numbered chain for graphs it can draw honestly;
+                        the dagre canvas (pan/zoom/minimap) once the graph nests
+                        containers inside branch arms — which StepChain flattens —
+                        or grows past a single readable horizontal row. */}
+                    {(() => {
+                      const g = normalizeGraph(w.steps ?? []);
+                      return g.useCanvas ? (
+                        <Suspense fallback={<div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading graph…</div>}>
+                          <WorkflowCanvasLazy steps={g.def} height={420} />
+                        </Suspense>
+                      ) : (
+                        <StepChain steps={w.steps ?? []} />
+                      );
+                    })()}
+                  </Section>
+                </SheetColumn>
 
+                <SheetColumn>
                   {/* CAL-12 — "does this workflow run on holidays?" in one place.
                       Taken from the server's roll-up (one /schedules fetch for the
                       page): unlike the Jobs detail, a workflow catalog row carries
@@ -792,29 +834,13 @@ export function Workflows() {
                       <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{inlineTags.errors[String(w.id)]}</div>
                     )}
                   </Section>
-                </div>
 
-                {/* 2.7.0 — the step graph takes the right column, where it has
-                    the room; the runs are below both columns (as on Jobs). */}
-                <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">
-                    {/* WC-R1: the numbered chain for graphs it can draw honestly;
-                        the dagre canvas (pan/zoom/minimap) once the graph nests
-                        containers inside branch arms — which StepChain flattens —
-                        or grows past a single readable horizontal row. */}
-                    {(() => {
-                      const g = normalizeGraph(w.steps ?? []);
-                      return g.useCanvas ? (
-                        <Suspense fallback={<div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading graph…</div>}>
-                          <WorkflowCanvasLazy steps={g.def} height={420} />
-                        </Suspense>
-                      ) : (
-                        <StepChain steps={w.steps ?? []} />
-                      );
-                    })()}
-                  </Section>
-                </div>
-              </div>
+                  {/* 2.6.0 DS5, 2.6.1 HO5 — whose file it is, and the workflow's
+                      move between its repository and the app. Folded, as a job's:
+                      it is read once. Mounted, so a mark shows on the heading. */}
+                  {(w.source === "git" || (w.uid && w.id != null)) && <WorkflowManaged w={w} />}
+                </SheetColumn>
+              </Sheet>
 
               {/* Recent runs at the panel's full width: the shared
                   WorkflowRunsTable, pinned to this workflow, with History's
@@ -823,7 +849,7 @@ export function Workflows() {
                   "Recent Workflow Runs" table: with the table in the row, the
                   bottom copy only duplicated History → Workflow Runs. One
                   storageKey across all rows, like the Jobs drill-in. */}
-              <div style={{ marginTop: 22 }}>
+              <Sheet>
                 <Section title="Recent runs" collapseId="workflows.runs">
                   <WorkflowRunsTable
                     compact
@@ -833,7 +859,8 @@ export function Workflows() {
                     storageKey="workflow-panel-runs"
                   />
                 </Section>
-              </div>
+              </Sheet>
+              </PanelStack>
               </RefreshScope>
             </DetailCell>
           </tr>
@@ -975,7 +1002,7 @@ export function Workflows() {
               <>
                 <div style={{ color: c.danger, marginBottom: 10 }}>{delBlock}</div>
                 Deleting anyway keeps those reactions rather than removing them: they will show as{" "}
-                <strong>missing</strong> on <Link to="/schedules?tab=reactions">Schedules → Reactions</Link> and can
+                <strong>missing</strong> on <Link to="/schedules?tab=reactions" style={{ color: c.primary }}>Schedules → Reactions</Link> and can
                 never fire until you repoint or delete them.
               </>
             ) : (

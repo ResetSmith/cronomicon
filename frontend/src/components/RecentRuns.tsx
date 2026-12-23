@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, statusLabel, statusTone, type PagerState } from "./ui";
+import { Badge, DetailCell, HoverTr, InlineLoading, Pager, When, statusLabel, statusTone, type PagerState } from "./ui";
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
@@ -18,13 +18,14 @@ type Run = components["schemas"]["Run"];
 const RECENT_RUNS_MAX_H = 340;
 
 // 2.7.0 — a list with a Job column (a runner's) in a narrow column: Trace,
-// Result, Started and Duration are fixed at 462px and By at 104, so under
-// about 650px the Job column, which takes what is left, had nothing left and
-// vanished. By gives way first: below this width it is not drawn, and who
+// Result, Started and Duration are fixed at 476px and By at 116, so under
+// about 760px the Job column, which takes what is left, could not hold a job's
+// name. By gives way first: below this width it is not drawn, and who
 // started the run is the Job cell's tooltip. Unknown width (no measurement
 // yet, or no ResizeObserver) keeps By, as before. (2.7.2: Started is a date
-// and time now, up to "Dec 31, 2026, 12:22 PM", so 170px, not 118.)
-const BY_MIN_W = 652;
+// and time now, so 140px, not 74; one with its year too is cut, whole in its
+// tooltip.)
+const BY_MIN_W = 760;
 export function showsBy(showJob: boolean, width: number | null): boolean {
   return !showJob || width == null || width >= BY_MIN_W;
 }
@@ -44,8 +45,11 @@ function runDotColor(status?: Run["status"]): string {
   return statusTone(status).color;
 }
 
+/** What a trend reads of a run: a job's run or a workflow's. */
+export type TrendRun = { status?: Run["status"]; durationMs?: number | null };
+
 /** The finished runs a trend draws, oldest first: the newest 20 with a duration. */
-export function trendPoints(runs: Run[]): Run[] {
+export function trendPoints<R extends TrendRun>(runs: R[]): R[] {
   return runs
     .filter((r) => r.durationMs != null && r.status !== "running" && r.status !== "queued" && r.status !== "skipped")
     .slice(0, 20)
@@ -58,7 +62,7 @@ export type TrendForm = "bars" | "line";
 // panel's strip offers both). Each run wears its result's colour, so a failing
 // tail is visible at a glance. Pure SVG, no deps. The two forms share a size,
 // so changing one for the other moves nothing around it.
-export function DurationChart({ pts, form = "line", width: W = 280, label, tip = "above" }: { pts: Run[]; form?: TrendForm; width?: number; label?: string; /** Where a run's hover label goes: below, in a box that clips its top edge. */ tip?: "above" | "below" }) {
+export function DurationChart({ pts, form = "line", width: W = 280, label, tip = "above" }: { pts: TrendRun[]; form?: TrendForm; width?: number; label?: string; /** Where a run's hover label goes: below, in a box that clips its top edge. */ tip?: "above" | "below" }) {
   const [hover, setHover] = useState<number | null>(null);
   const vals = pts.map((r) => r.durationMs as number);
   const max = Math.max(...vals);
@@ -124,27 +128,6 @@ export function DurationChart({ pts, form = "line", width: W = 280, label, tip =
           {statusLabel(pts[hover].status)}, {fmtDuration(pts[hover].durationMs)}
         </div>
       )}
-    </div>
-  );
-}
-
-// The captioned spark line on a runner's panel.
-export function DurationTrend({ runs }: { runs: Run[] }) {
-  const pts = trendPoints(runs);
-  if (pts.length < 2) return null;
-  const avg = Math.round(pts.reduce((a, r) => a + (r.durationMs as number), 0) / pts.length);
-  return (
-    // EV-2/R7 — frameless. This was a tinted, bordered card sitting beside a bare
-    // table in the same column, so two lists of equal standing were contained
-    // differently for no reason. The column split does the grouping now.
-    <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-      <div>
-        <SectionLabel>Duration trend</SectionLabel>
-        <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          Last {pts.length} runs · avg <strong style={{ color: c.text }}>{fmtDuration(avg)}</strong>
-        </div>
-      </div>
-      <DurationChart pts={pts} />
     </div>
   );
 }
@@ -269,8 +252,8 @@ export function RecentRuns({
               <colgroup>
                 <col style={{ width: 138 }} />
                 <col />
-                <col style={{ width: 170 }} />
-                <col style={{ width: 74 }} />
+                <col style={{ width: 118 }} />
+                <col style={{ width: 140 }} />
                 <col style={{ width: 80 }} />
                 {withBy && <col style={{ width: 116 }} />}
               </colgroup>
@@ -313,7 +296,7 @@ export function RecentRuns({
                         )}
                       </td>
                       {/* 2.7.2 (item 2): the date and time, the relative words in the title. */}
-                      <td style={{ ...runTd, color: c.textSec }}><When iso={r.startedAt} /></td>
+                      <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }}><When iso={r.startedAt} /></td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
                       {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
                       {withRunner && (

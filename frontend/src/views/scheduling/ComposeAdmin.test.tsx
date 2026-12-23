@@ -43,7 +43,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       GET: vi.fn(async (path: string, init?: { params?: { path?: { name?: string }; query?: Record<string, unknown> } }) => {
         gets.push({ path, query: init?.params?.query });
         if (path === "/schedule-defs") return { data: [FIN_SCHEDULE, TAX_SCHEDULE, ...EXTRA] };
-        if (path === "/schedule-defs/{name}") return { data: init?.params?.path?.name === "weekly" ? TAX_SCHEDULE : FIN_SCHEDULE };
+        if (path === "/schedule-defs/{name}") return { data: [TAX_SCHEDULE, ...EXTRA].find((x) => x.name === init?.params?.path?.name) ?? FIN_SCHEDULE };
         if (path === "/calendars") return { data: { items: CALENDARS, expiryWarningDays: 30 } };
         if (path === "/calendars/{name}") return { data: CALENDARS.find((x) => x.name === init?.params?.path?.name) };
         if (path === "/agencies") return { data: [{ id: "global", name: "Global" }, { id: "ag-fin", name: "Finance" }, { id: "ag-tax", name: "Tax" }] };
@@ -100,6 +100,9 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     EXTRA = [{ name: "yearly", source: "git", cron: "0 0 1 1 *", tags: [], usedBy: [], ownerAgency: "ag-fin", sourcePath: "schedules/yearly.yaml" }];
     await openCatalog();
     fireEvent.click(screen.getByText("yearly.yaml"));
+    // 2.7.2: the bar names the file; the whole sentence is under a fold, as on a job's panel.
+    await waitFor(() => expect(screen.getAllByText("schedules/yearly.yaml").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole("button", { name: "Where it is managed" }));
     const note = await waitFor(() => screen.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
     // In the same branch as the row's Edit and Delete (Schedules.tsx), so its
     // presence is their absence for this row.

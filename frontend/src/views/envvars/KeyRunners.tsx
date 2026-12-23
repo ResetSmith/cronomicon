@@ -4,7 +4,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet, rows } from "../../hooks";
 import { c } from "../../theme";
-import { CopyButton } from "../../components/ui";
+import { CopyButton, Section } from "../../components/ui";
 import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle } from "./ui";
 import { When } from "../../components/When";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
@@ -482,7 +482,7 @@ export function RevokeKeyDialog({
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {result.runsInFlight.map((r) => (
                   <li key={r.traceId}>
-                    <Link to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName}</Link>
+                    <Link style={{ color: c.primary }} to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName}</Link>
                     {r.runnerName ? ` on ${r.runnerName}` : ""} — {r.stopped ? "stopped" : r.notStopped ? `not stopped: ${r.notStopped}` : "still running"}
                   </li>
                 ))}
@@ -582,9 +582,9 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
   };
 
   return (
-    <div style={{ marginTop: 12 }}>
-      <DetailLabel
-        action={
+    <Section
+        title="Runners"
+        actions={
           canAssign ? (
             <span style={{ display: "inline-flex", gap: 6 }}>
               <Btn small onClick={() => setAssigning(true)}>
@@ -597,9 +597,6 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
           ) : undefined
         }
       >
-        Runners
-      </DetailLabel>
-      <div style={detailBoxStyle()}>
         {q.loading && <div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading…</div>}
         {!q.loading && !answer?.restricted && (
           <div style={{ fontSize: c.fontSm, color: c.warning }}>
@@ -626,7 +623,7 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
                     {r.runnerName}
                     {r.gone && <span style={{ color: c.textSec }}> (gone)</span>}
                   </td>
-                  <td>{r.lastTraceId ? <Link to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}><When iso={r.lastUsedAt} /></Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
+                  <td>{r.lastTraceId ? <Link style={{ color: c.primary }} to={`/runs?trace=${encodeURIComponent(r.lastTraceId)}`}><When iso={r.lastUsedAt} /></Link> : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td>{r.lastTestStatus ? `${testWords(r.lastTestStatus)} · ${fmtStamp(r.lastTestAt)}` : <span style={{ color: c.textMuted }}>—</span>}</td>
                   <td style={{ textAlign: "right" }}>
                     {canAssign && !r.gone && !isLocal(r.runnerId) && (
@@ -640,7 +637,6 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
             </tbody>
           </table>
         )}
-      </div>
       {assigning && <AssignKeyRunnersDialog cred={cred} current={list} onClose={() => setAssigning(false)} onSaved={done} />}
       {revoking && <RevokeKeyDialog cred={cred} onClose={() => setRevoking(false)} onRevoked={done} onReplace={onReplace} />}
       {testing && (
@@ -653,7 +649,7 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
           }}
         />
       )}
-    </div>
+    </Section>
   );
 }
 

@@ -8,7 +8,8 @@ import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
+import { Btn, CHIPS_MAX_H, DetailCell, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -534,8 +535,10 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
 
   return (
     // EP-4 Shape A — the schedule's own detail fetch.
-    <DetailPanel
-      style={{ display: "flex", flexDirection: "column", gap: 14 }}
+    // 2.7.2: in the job panel's format (panelParts.tsx). No strip: a schedule
+    // has no state of its own.
+    <PanelStack>
+    <PanelBar
       // 2.6.2 — every action on the schedule, in one strip at the top of its
       // panel, as a job's are (the owner). They were a row at its foot.
       actions={
@@ -580,13 +583,22 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         </>
       }
     >
-      <div style={{ display: "flex", gap: 28, flexWrap: "wrap", fontSize: c.fontSm }}>
+      <OwnerWords source={s.source ?? listRow.source} sourcePath={s.sourcePath} />
+    </PanelBar>
+    {/* What the bar's buttons cannot say for themselves: why they are off, and
+        what a refused delete answered. */}
+    {isCronomicon && canCompose && authorWhy && <div role="note" style={{ color: c.textSec }}>{authorWhy}</div>}
+    {isCronomicon && !canCompose && (
+      <div style={{ color: c.textSec }}>Built in the app: changing it requires the {PERMISSIONS.compose.label} permission on its agency.</div>
+    )}
+    {delErr && <div role="alert" style={{ color: pendingForce ? c.warning : c.danger }}>{delErr}</div>}
+    <Sheet columns>
+    <SheetColumn>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
         <Field label="Cron" value={s.cron ?? "—"} mono />
-        <Field label="Source" value={s.source ?? "—"} />
         <Field label="Owner" value={ownerName} />
-        <Field label="Source file" value={s.sourcePath ?? "—"} mono />
-        <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
+        {s.contentHash && <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash} />}
+        {s.syncedAt && <Field label="Synced" value={fmtStampFull(s.syncedAt)} />}
       </div>
 
       {envKeys.length > 0 && (
@@ -595,6 +607,11 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         </Section>
       )}
 
+      {/* 2.6.1 HO5 — a schedule moves too: handed over to its repository, or
+          kept in the app when its file is removed, staying itself. */}
+      <ScheduleManaged s={s} isCronomicon={isCronomicon} />
+    </SheetColumn>
+    <SheetColumn>
       <Section title={`Used by ${usedBy.length} definition${byCount(usedBy.length, "", "s")}`} collapseId="schedules.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
@@ -630,35 +647,29 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
           Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
         </div>
       </Section>
+    </SheetColumn>
+    </Sheet>
+    </PanelStack>
+  );
+}
 
-      {/* What the strip's buttons cannot say for themselves: why they are
-          off, whose the schedule is, what a refused delete answered. */}
-      {(isCronomicon ? (canCompose ? !!authorWhy : true) : true) || delErr ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${c.border}`, paddingTop: 12 }}>
-          {isCronomicon ? (
-            canCompose && authorWhy ? (
-              <span role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>{authorWhy}</span>
-            ) : canCompose ? null : (
-              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the {PERMISSIONS.compose.label} permission on its agency.</span>
-            )
-          ) : (
-            <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
-          )}
-          {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
-        </div>
-      ) : null}
-      {/* 2.6.1 HO5 — a schedule moves too: handed over to its repository, or
-          kept in the app when its file is removed, staying itself. */}
+/** Where the schedule is made, and moving it: folded, as on a job's panel; its heading says when a move needs a look. */
+function ScheduleManaged({ s, isCronomicon }: { s: Schedule; isCronomicon: boolean }) {
+  const [mark, setMark] = useState<string | null>(null);
+  return (
+    <Section title="Where it is managed" collapseId="schedules.managed" defaultOpen={false} keepMounted mark={mark ?? undefined}>
+      {!isCronomicon && <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />}
       {s.uid && s.name && (
         <MovePanel
           kind="schedule"
           uid={s.uid}
           name={s.name}
           source={s.source}
+          onState={setMark}
           download={{ kind: "schedule", name: s.name, source: isCronomicon ? "cronomicon" : "git", agencyId: s.ownerAgency || undefined }}
         />
       )}
-    </DetailPanel>
+    </Section>
   );
 }
 

@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { DetailPanel, SectionLabel, statusLabel, statusTone } from "../../components/ui";
+import { CopyText, Section, SectionLabel, When, statusLabel, statusTone } from "../../components/ui";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { badgeStyle, fmtDuration, type WfRunStep, type WfStep } from "./shared";
 import { StepChain } from "./StepChain";
 import { normalizeGraph } from "./graphView";
 import { RunLog } from "../history/RunLog";
-import { Field, RunContact, definitionHref, shortTrace } from "../history/shared";
+import { RunContact, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
 import { fmtStamp } from "../../utils/datetime";
 import { Reason } from "../../components/Reason";
@@ -19,6 +20,10 @@ const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ 
 
 interface RunDetailResp {
   status?: string;
+  workflowName?: string;
+  queuedAt?: string | null;
+  startedAt?: string | null;
+  durationMs?: number | null;
   /** 2.7.2: why it was suppressed, or which step never started and why. */
   statusReason?: string | null;
   statusReasonText?: string;
@@ -29,32 +34,6 @@ interface RunDetailResp {
   ownerAgency?: string;
   /** 2.5.2 OP-2 — who to call: the workflow's annotation. */
   annotation?: { contact: string; critical: boolean; agencyContact?: string };
-}
-
-/**
- * Who to call about the run and its workflow one click away (2.5.2 OP-2).
- * The link opens the workflow in the agency in use, which is the run's: History
- * shows a run in its own agency, and the Workflows page embeds this with
- * `showOwner` off (the workflow is the row it sits under).
- */
-function RunOwner({ data }: { data: RunDetailResp }) {
-  if (!data.annotation && !data.workflowUid) return null;
-  return (
-    <div style={{ display: "flex", gap: 32, flexWrap: "wrap" }}>
-      {data.annotation && (
-        <Field label="Contact">
-          <RunContact contact={data.annotation.contact} critical={data.annotation.critical} agencyContact={data.annotation.agencyContact} />
-        </Field>
-      )}
-      {data.workflowUid && (
-        <Field label="Workflow">
-          <Link to={definitionHref("workflow", data.workflowUid)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
-            Open workflow
-          </Link>
-        </Field>
-      )}
-    </div>
-  );
 }
 
 // Shared workflow-run drill-down (WB-O1/O3/O4/O5): a grouped step-graph view
@@ -79,8 +58,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
 
   if (loading) return <div style={muted()}>Loading steps…</div>;
   if (error) return <div style={{ ...muted(), color: c.danger }}>Error loading run: {error}</div>;
-  const owner = showOwner && data ? <RunOwner data={data} /> : null;
-  // 2.5.2 OP4 — the run's acknowledgement and notes, under who to call.
+  // 2.5.2 OP4 — the run's acknowledgement and notes, beside who to call.
   const notes = (
     <RunNotesPanel
       kind="workflow"
@@ -89,57 +67,106 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
       offerAck={isFailed(data?.status) || data?.status === "running"}
     />
   );
+  const running = data?.status === "running" || data?.status === "queued";
+  // WB-O3: a still-starting run reads differently from one that recorded none.
+  const noSteps = steps.length === 0 && <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>;
+  const stepGraph = steps.length > 0 && graph.length > 0 && (
+    <Section title="Step graph">
+      {g.useCanvas ? (
+        <Suspense fallback={<div style={muted()}>Loading graph…</div>}>
+          <WorkflowCanvasLazy steps={g.def} statusById={g.statusById} height={380} />
+        </Suspense>
+      ) : (
+        <div style={{ overflowX: "auto", paddingBottom: 4 }}>
+          <StepChain steps={graph} />
+        </div>
+      )}
+    </Section>
+  );
+  const timeline = steps.length > 0 && (
+    <Section title="Execution timeline">
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        {steps.map((step, i) => (
+          <StepRow key={step.id ?? i} step={step} isLast={i === steps.length - 1} />
+        ))}
+      </div>
+    </Section>
+  );
   // 2.7.2: which step never started and why, or why the whole run was
   // suppressed. Null when a step ran and failed: its own log says that.
   const reason = data?.statusReason ? (
-    <div role="note" style={{ fontSize: c.fontSm, color: c.text, overflowWrap: "anywhere" }}>
+    <div role="note" style={{ color: c.text, overflowWrap: "anywhere" }}>
       <strong>{isFailed(data.status) ? "Why it failed: " : "Reason: "}</strong>
       <Reason stored={data.statusReason} text={data.statusReasonText} />
     </div>
   ) : null;
-  if (steps.length === 0) {
-    // WB-O3: a still-starting run reads differently from one that recorded none.
-    const running = data?.status === "running" || data?.status === "queued";
+
+  // On a workflow's own panel this opens inside its Recent runs, which is on a
+  // sheet already, under a row that says the result: the parts alone, on no
+  // sheet of their own.
+  if (!showOwner) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {owner}
+      <PanelStack style={{ gap: 18 }}>
+        <PanelBar />
         {reason}
         {notes}
-        <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>
-      </div>
+        {noSteps}
+        {stepGraph}
+        {timeline}
+      </PanelStack>
     );
   }
 
   return (
-    // EP-4 Shape A — the workflow-run fetch plus every step's log viewer inside.
-    <DetailPanel style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      {owner}
-      {reason}
-      {notes}
-      {graph.length > 0 && (
-        <div>
-          <SectionLabel>Step Graph</SectionLabel>
-          {g.useCanvas ? (
-            <Suspense fallback={<div style={muted()}>Loading graph…</div>}>
-              <WorkflowCanvasLazy steps={g.def} statusById={g.statusById} height={380} />
-            </Suspense>
-          ) : (
-            <div style={{ overflowX: "auto", paddingBottom: 4 }}>
-              <StepChain steps={graph} />
-            </div>
-          )}
-        </div>
-      )}
-      <div>
-        <SectionLabel>Execution Timeline</SectionLabel>
-        <div style={{ display: "flex", flexDirection: "column" }}>
-          {steps.map((step, i) => (
-            <StepRow key={step.id ?? i} step={step} isLast={i === steps.length - 1} />
-          ))}
-        </div>
-      </div>
-    </DetailPanel>
+    // 2.7.2: in the job panel's format (panelParts.tsx).
+    <PanelStack>
+      <PanelBar
+        actions={
+          // The link opens the workflow in the agency in use, which is the
+          // run's: History shows a run in its own agency (2.5.2 OP-2).
+          data?.workflowUid && (
+            <Link to={definitionHref("workflow", data.workflowUid)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none", marginLeft: 8 }}>
+              Open workflow
+            </Link>
+          )
+        }
+      >
+        {data?.workflowName && <strong style={{ color: c.text, marginRight: 10 }}>{data.workflowName}</strong>}
+        <CopyText text={traceId} />
+      </PanelBar>
+      <StatusStrip>
+        <StripState tone={statusTone(data?.status).color} title={statusLabel(data?.status) || "—"}>
+          <When iso={data?.startedAt ?? data?.queuedAt} />
+          {data?.durationMs != null && <>, took {fmtDuration(data.durationMs)}</>}
+        </StripState>
+        {/* How it was started is the row's to say: this answer has no
+            triggerKind, and the name alone reads a scheduled run as a person's. */}
+        {data?.annotation && (
+          <StripFact label="Contact" value={<RunContact contact={data.annotation.contact} critical={data.annotation.critical} agencyContact={data.annotation.agencyContact} />} />
+        )}
+        <StripFact label="Steps" value={steps.filter((s) => s.stepType !== "system").length}>
+          {stepsWords(steps)}
+        </StripFact>
+        {reason && <StripRow>{reason}</StripRow>}
+      </StatusStrip>
+      <Sheet columns>
+        <SheetColumn>
+          {stepGraph}
+          {timeline}
+          {noSteps}
+        </SheetColumn>
+        <SheetColumn>{notes}</SheetColumn>
+      </Sheet>
+    </PanelStack>
   );
+}
+
+/** How the steps went, only what is out of the ordinary: "1 failed, 2 skipped". */
+function stepsWords(steps: WfRunStep[]): string {
+  const jobs = steps.filter((s) => s.stepType !== "system");
+  const failed = jobs.filter((s) => isFailed(s.status)).length;
+  const skipped = jobs.filter((s) => s.status === "skipped").length;
+  return [failed && `${failed} failed`, skipped && `${skipped} skipped`].filter(Boolean).join(", ");
 }
 
 function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {

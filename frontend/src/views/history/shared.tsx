@@ -99,7 +99,7 @@ export function RunnerCell({ executor, runnerName }: { executor?: string | null;
     <span
       title={old ? "Ran from the server, by the in-app SSH executor (before v2.3.0)" : `Taken by runner ${label}`}
       style={{
-        fontSize: c.fontSm,
+        fontSize: "inherit",
         color: old ? c.textSec : c.text,
         whiteSpace: "nowrap",
         overflow: "hidden",
@@ -257,7 +257,7 @@ export function EmptyRow({ colSpan, title, hint, action }: { colSpan: number; ti
 // breakAll because these fields carry trace ids and hashes, which must wrap
 // anywhere rather than at word boundaries.
 export function Field({ label, isMono, children }: { label: string; isMono?: boolean; children: ReactNode }) {
-  return <UIField label={label} value={children} mono={isMono} breakAll />;
+  return <UIField label={label} value={children} mono={isMono} breakAll={isMono} />;
 }
 
 /**

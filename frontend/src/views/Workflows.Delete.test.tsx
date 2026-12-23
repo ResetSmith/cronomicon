@@ -155,6 +155,10 @@ describe("Workflows — expanded-row Delete", () => {
     try {
       const q = await renderWorkflows();
       expandRow(q, "git-wf.yaml");
+      // The short form is always in view; the sentence is a fold away, as on a job.
+      const fold = await waitFor(() => q.getByRole("button", { name: "Where it is managed" }));
+      expect(q.getAllByText("workflows/git-wf.yaml").map((n) => n.parentElement!.textContent)).toContain("Managed in Git: workflows/git-wf.yaml");
+      fireEvent.click(fold);
       const note = await waitFor(() => q.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
       expect(note.textContent).toBe(
         "This workflow is managed in Git: read-only here. Change workflows/git-wf.yaml in Operations's repository; the next sync brings the change in.",

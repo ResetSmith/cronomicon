@@ -6,7 +6,7 @@ import { globalAgencyName } from "../../globalName";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState } from "../../components/ui";
+import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState, Section } from "../../components/ui";
 import { detailBoxStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
 import { count } from "../../utils/words";
@@ -150,9 +150,9 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
   const changes = pageOf(u.changes, changesPager);
 
   return (
-    <div style={{ marginTop: 12 }} aria-label="Usage">
-      <SectionLabel>Usage</SectionLabel>
-      <div style={{ ...detailBoxStyle(), display: "grid", gap: 14 }}>
+    <div role="group" aria-label="Usage">
+      <Section title="Usage">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", gap: "18px 40px" }}>
         <div>
           <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>Referred to by</div>
           {u.references.length === 0 && u.others === 0 && <div style={muted}>Nothing refers to it.</div>}
@@ -160,7 +160,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
               {refs.rows.map((r) => (
                 <li key={`${r.via}:${r.ownerKind}:${r.ownerId}`}>
-                  {r.ownerKind === "job" ? <Link to={`/runs?jobUid=${encodeURIComponent(r.ownerId)}`} title="Its runs in History">{r.name}</Link> : r.name}{" "}
+                  {r.ownerKind === "job" ? <Link style={{ color: c.primary }} to={`/runs?jobUid=${encodeURIComponent(r.ownerId)}`} title="Its runs in History">{r.name}</Link> : r.name}{" "}
                   <span style={{ color: c.textMuted }}>
                     ({r.ownerKind}
                     {r.scope ? `, scope ${r.scope}` : ""}, {VIA[r.via] ?? r.via}
@@ -195,11 +195,11 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
                   {r.via === "test" ? (
                     // 2.5.7 RK-8: a connection test, not a run — History knows no such trace.
                     <span>
-                      Connection test{r.testedBy ? ` by ${r.testedBy}` : ""} on <Link to="/runners">{r.runnerName || "a runner"}</Link>
+                      Connection test{r.testedBy ? ` by ${r.testedBy}` : ""} on <Link style={{ color: c.primary }} to="/runners">{r.runnerName || "a runner"}</Link>
                       {r.testResult ? ` — ${r.testResult.replace(/_/g, " ")}` : ""}
                     </span>
                   ) : (
-                    <Link to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName || r.traceId}</Link>
+                    <Link style={{ color: c.primary }} to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName || r.traceId}</Link>
                   )}
                   <span style={{ color: c.textMuted }}>
                     {" "}
@@ -256,6 +256,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
           )}
         </div>
       </div>
+      </Section>
     </div>
   );
 }

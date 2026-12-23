@@ -15,8 +15,8 @@ import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section,
-  SectionLook, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
+import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section,
+  SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
   DocLink,
   When,
   codeBlock,
@@ -31,6 +31,7 @@ import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { RecentRuns } from "../components/RecentRuns";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
 import { JobStatusStrip } from "./jobs/JobStatusStrip";
 import { RunReceives } from "./jobs/RunReceives";
 import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
@@ -1212,33 +1213,20 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     { label: "Last edited", at: j.lastModifiedAt },
     { label: "Last changed", at: j.lastChangedAt },
   ].filter((d) => d.at != null);
-  const sheet: React.CSSProperties = { background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "16px 18px 18px", minWidth: 0 };
-  const column: React.CSSProperties = { flex: "1 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 };
 
   return (
     // 2.7.2 — the panel is three white sheets: how the job is doing (the strip),
     // how it is set up (quiet, two columns), and its recent runs. Their headings
     // are plain (SectionLook), since the sheet already groups them.
-    <SectionLook.Provider value="plain">
-    <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 4, fontSize: c.fontSm }}>
+    <PanelStack style={{ marginTop: 4 }}>
       {/* EV-4 — actions get ONE home: the top right. EP-4 — Refresh is always
           there, even on a job this operator may not run or edit, and leads so the
           non-destructive control is not beside Delete. The left says who owns the
           job (DS-2), which is why a Git-owned one has no Edit; the whole sentence
           is under Where it is managed. */}
-      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-        <span style={{ marginRight: "auto", color: c.textSec, minWidth: 0, overflowWrap: "anywhere" }}>
-          {j.source === "git" ? (
-            <>
-              Managed in Git{j.sourcePath && <>: <span style={{ fontFamily: c.mono, color: c.text }}>{j.sourcePath}</span></>}
-            </>
-          ) : (
-            "Built in the app"
-          )}
-        </span>
-        <RefreshButton />
-        {actions}
-      </div>
+      <PanelBar actions={actions}>
+        <OwnerWords source={j.source} sourcePath={j.sourcePath} />
+      </PanelBar>
 
       {/* AN-3 — the notes stay at the top: they answer "what am I looking at and
           who owns it" before the setup means anything. */}
@@ -1253,7 +1241,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
         {onSaveAnnotation && (
           <AnnotationSection
             kind="job"
-            line
             value={(resolveAnnotation ?? ((b) => b))(annotationOf(j))}
             onSave={onSaveAnnotation}
             error={annotationErr}
@@ -1265,8 +1252,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           composer's parts, with its words, read-only (2.7.0). The facts that need
           the detail (identity, fixed values, inputs) wait for it: the list row
           carries none of them, and "none" while it loads would be untrue. */}
-      <div style={{ ...sheet, display: "flex", gap: "22px 40px", flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={column}>
+      <Sheet columns>
+        <SheetColumn>
           <Section title="Where it runs" collapseId="jobs.where">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <div style={{ gridColumn: "1 / -1" }}>
@@ -1399,9 +1386,9 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               ))}
             </div>
           )}
-        </div>
+        </SheetColumn>
 
-        <div style={column}>
+        <SheetColumn>
           {jobId != null && (
             <Section
               title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
@@ -1466,12 +1453,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               </div>
             </Section>
           )}
-        </div>
-      </div>
+        </SheetColumn>
+      </Sheet>
 
       {/* 2.7.0 — Recent runs at the panel's full width: every column fits, with
           the runner that took each run. Its ten-row cap and its pager are its own. */}
-      <div style={sheet}>
+      <Sheet>
         <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
           <RecentRuns
             runs={runs}
@@ -1484,9 +1471,8 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             showRunner
           />
         </Section>
-      </div>
-    </div>
-    </SectionLook.Provider>
+      </Sheet>
+    </PanelStack>
   );
 }
 

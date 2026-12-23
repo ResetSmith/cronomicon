@@ -8,7 +8,6 @@ import { resolve } from "node:path";
 // share an id fold together. This pins the list, so a rename is deliberate.
 const FILES = [
   "views/Jobs.tsx",
-  "components/Annotation.tsx",
   "views/scheduling/ReactionPanels.tsx",
   "views/Workflows.tsx",
   "views/Runners.tsx",
@@ -16,6 +15,7 @@ const FILES = [
   "views/runners/RunnerKeys.tsx",
   "views/Scripts.tsx",
   "views/Schedules.tsx",
+  "views/scopes/ScopesTab.tsx",
   "views/history/ExecutionsTab.tsx",
   "views/JobComposer.tsx",
   "views/WorkflowEditor.tsx",
@@ -31,7 +31,6 @@ describe("foldable section ids (2.7.0)", () => {
     const all = FILES.flatMap(idsIn);
     expect([...new Set(all)].sort()).toEqual(
       [
-        "${kind}s.notes",
         "${kind}s.reactedOnBy",
         "${kind}s.reactsTo",
         "compose.login",
@@ -60,22 +59,26 @@ describe("foldable section ids (2.7.0)", () => {
         "runners.certificates",
         "runners.injection",
         "runners.registration",
-        "runners.reliability",
         "runners.runs",
         "runners.running",
         "runners.scopes",
         "runners.settings",
         "runners.sshKeys",
         "runners.tags",
+        "schedules.managed",
         "schedules.tags",
         "schedules.usedBy",
         "schedules.values",
+        "scopes.inventory",
+        "scopes.placement",
+        "scopes.ssh",
         "scripts.lint",
         "scripts.receives",
         "scripts.source",
         "scripts.tags",
         "scripts.usedBy",
         "workflows.calendars",
+        "workflows.managed",
         "workflows.runs",
         "workflows.steps",
         "workflows.tags",
@@ -98,14 +101,5 @@ describe("foldable section ids (2.7.0)", () => {
     const src = (f: string) => readFileSync(resolve(__dirname, "..", f), "latin1");
     expect(src("views/Runners.tsx")).toContain(`useSectionOpen("runners.registrationTokens"`);
     expect(src("views/settings/SshCertificates.tsx")).toContain(`useSectionOpen("settings.sshCertFiles"`);
-  });
-
-  // Scopes keeps its three sections' choices through sectionChoice with ids
-  // built from a fixed list, which the pattern above cannot see.
-  it("Scopes remembers inventory, placement and ssh under scopes.<name>", () => {
-    const src = readFileSync(resolve(__dirname, "..", "views/scopes/ScopesTab.tsx"), "latin1");
-    expect(src).toMatch(/const REMEMBERED = new Set\(\["inventory", "placement", "ssh"\]\)/);
-    expect(src).toContain("sectionChoice(`scopes.${name}`)");
-    expect(src).toContain("setSectionChoice(`scopes.${name}`");
   });
 });
