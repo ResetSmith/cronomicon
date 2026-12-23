@@ -13,12 +13,15 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.7.2] - Unreleased
+## [2.7.2] - 2026-12-23
 
 One way to say each thing (UN): times, permissions, and how a run was started
 are shown the same way everywhere, and each person chooses a 24-hour or
-12-hour clock. Fixes to reactions, the installation Vault card and warned
-jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
+12-hour clock. Every expanded row has a new layout, a run and its alert say why
+it ended, a workflow that fails with no failed job to show for it sends an
+alert of its own, and an agency's administrators change what its scripts
+declare. Fixes to false "did not run" alerts, reactions, script tags and
+references, and warned jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 15. See UPGRADING.md.
 
 ### Added
