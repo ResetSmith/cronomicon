@@ -89,6 +89,18 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   when the job is marked to move or has something to check. A reference that
   resolves no longer spells out where it was found, except on hover, and the
   *Not recorded* line is gone.
+- **Every other expanded row is laid out as the job's.** A first line says what
+  the row is or whose it is, with Refresh and its actions; the rest is on plain
+  sheets, with none of the bordered boxes inside a tinted panel there were.
+  Where the thing has a state, a strip says it first, in its color: a workflow's
+  last run (with its last runs, next run and notes), a runner's status (with its
+  last runs, load and sandbox), whether a scope's bound runners can take its
+  jobs, whether an agency has an online runner, and the result of a run or a
+  workflow run in History. Variables, secrets, SSH keys, schedules, scripts and
+  Git syncs have no state of their own, so no strip and no color. A workflow's
+  and a schedule's managed in Git notice and move are under *Where it is
+  managed*, folded, as a job's are. A runner's *Reliability* section is the
+  strip's now.
 - **One form for a time.** A moment is written *Dec 21, 14:22*, with the year
   only when it is not this year, in the application's timezone; a run's
   detail has the year and the seconds. A job panel's facts, tables and lists

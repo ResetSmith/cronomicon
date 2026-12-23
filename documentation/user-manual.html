@@ -2971,12 +2971,18 @@
                 <p>Since 2.7.0 every section of an expanded row on Jobs, Workflows, Runners, Scripts, Schedules and
                     History's run detail folds: click its title (or the <span class="kbd">▼</span> beside it). The choice
                     is kept in this browser for that page and section, not for that one row: fold <em>Analytics</em> on
-                    one job and every job's row shows it folded until you open it again. Everything starts open, but for a
-                    job's <em>Analytics</em> and <em>Where it is managed</em> (2.7.2).</p>
+                    one job and every job's row shows it folded until you open it again. Everything starts open, but for a job's <em>Analytics</em> and, on a job, a workflow and a schedule,
+                    <em>Where it is managed</em> (2.7.2).</p>
+                <p id="expanded-row"><strong>Every expanded row is laid out the same way</strong> (2.7.2). A first line
+                    says what the row is or whose it is, with <strong>Refresh</strong> and the row's actions at its
+                    right. Under it, where the thing has a state, a strip: a workflow's last run, a runner's status, a
+                    scope whose bound runners can or cannot take its jobs, an agency's online runners, a run's result.
+                    A color there is always that state; a variable, a secret, a key, a schedule or a script has none,
+                    and no strip. Then plain sheets: what the thing is, and what has happened to it.</p>
                 <ul>
                     <li>A folded section keeps its count in its title, and shows a mark when it holds something you
                         should see: references that will not resolve, serious lint findings, required inputs a run went
-                        without, a run still going, a job that is marked to move or has something to check, a runner's keys written to disk or open to any of its agency's
+                        without, a run still going, a job, workflow or schedule that is marked to move or has something to check, a runner's keys written to disk or open to any of its agency's
                         runners, a certificate grant for a scope that is gone.</li>
                     <li>A folded section mostly loads nothing, so folding what you never read (Analytics, a long
                         log, a workflow's runs) makes the row open faster. A few stay loaded while folded, because
@@ -4175,8 +4181,10 @@
                     its heading gives the count, for example <em>What the script receives (16)</em>, so nothing cut off
                     is a surprise. The target groups stop at five lines. Recent runs pages as well, since its runs are
                     read a page at a time.</p>
-                <p><strong>The same layout elsewhere (2.7.0).</strong> A workflow's expanded row shows its steps in
-                    the right column and its <strong>Recent runs</strong> below both columns at full width, with
+                <p><strong>The same layout elsewhere.</strong> Since 2.7.2 every expanded row is laid out as a job's is
+                    (<a href="#expanded-row">§3.3</a>). A workflow's opens with the same strip: its last run, its last
+                    runs as bars or a line, its next run and its notes. Below it are its steps, its tags and
+                    <strong>Where it is managed</strong>, and then its <strong>Recent runs</strong> at full width, with
                     History's columns (Completed, Triggered By, Schedule) and the same step drill-down; the table
                     stops at about ten rows and scrolls until a run is opened. On Scripts and Schedules a
                     <strong>Used by</strong> list, a script's <strong>Lint</strong> findings and its detected
@@ -4191,8 +4199,7 @@
                     this breaks), and free-text notes with who wrote them and when. Any
                     logged-in user can edit them (<strong>+ Add a note</strong> / <strong>Edit</strong>), and they are
                     stored in Cronomicon only: never written to Git, kept across syncs. Long notes cap at five
-                    lines and scroll, with a fade hinting at more below. A workflow's row keeps them in a
-                    <strong>Notes</strong> section of its own.</p>
+                    lines and scroll, with a fade hinting at more below. A workflow's are on the last line of its strip too.</p>
                 <p id="job-managed-in-git"><strong>A job managed in Git says so</strong> at the top left of the panel, with
                     its file: <em>Managed in Git: <code>jobs/…yaml</code></em> (a job built in the app says <em>Built in
                     the app</em>). The section <strong>Where it is managed</strong>, folded until you open it, has the whole of it: <em>This job is managed in Git: read-only here. Change <code>jobs/…yaml</code> in
@@ -5045,8 +5052,9 @@
                         the definition, its schedule and its references (the definition goes to the <a
                             href="#recycle-bin">Recycle Bin</a>, where it holds its name until it is purged). The
                         editor offers the same delete. A
-                        workflow <strong>managed in Git</strong> has none of the three. Its expanded row shows the
-                        <em>managed in Git</em> notice beside its steps (<em>This workflow is managed in Git:
+                        workflow <strong>managed in Git</strong> has none of the three. Its expanded row
+                        names its file at the top left, and <strong>Where it is managed</strong>, folded until you
+                        open it, has the whole notice (<em>This workflow is managed in Git:
                             read-only here. Change <code>workflows/…yaml</code> in …'s repository; the next sync
                             brings the change in.</em>, <a href="#managed-in-git">§2.2</a>). A delete sent for
                         one is refused: <em>Only a workflow built in the app is deleted here: one managed in Git is
@@ -5055,7 +5063,7 @@
                         and sub-workflow its steps reach (<a href="#download-files">§10.3</a>; a workflow built in the
                         app has it since 2.6.1). All of
                         these sit together at the <strong>top right of the expanded detail</strong>, matching Jobs and
-                        Runners. Above the steps sits the workflow's move, as on a job's panel (<a
+                        Runners. Also under <strong>Where it is managed</strong> is the workflow's move, as on a job's panel (<a
                             href="#job-move">§7.2</a>): <strong>Hand over to its repository…</strong> on a workflow
                         built in the app, <strong>Keep in the app when its file is removed…</strong> on one managed
                         in Git, or the mark and its <strong>Withdraw</strong>.
@@ -5081,7 +5089,7 @@
                     </li>
                 </ul>
                 <p><strong>Recent runs</strong>, in the workflow's expanded row, lists its runs with trace IDs and
-                    child-job counts; click one to open its vertical <strong>Execution Timeline</strong> (per-step status, duration and
+                    child-job counts; click one to open its vertical <strong>Execution timeline</strong> (per-step status, duration and
                     timing; system/bookkeeping steps show a ⚙ icon).</p>
 
                 <h3>8.3 The per-instance Pause toggle</h3>
@@ -5268,10 +5276,12 @@
                                 schedule</strong> opens the <a href="#compose">Schedule Builder</a>. An expanded row
                             built in the app has Edit/Delete for whoever holds Compose on its agency (anyone else
                             reads <em>Built in the app — changing it requires the Create jobs &amp; workflows permission on its
-                                agency.</em>). An expanded row managed in Git shows the <em>managed in Git</em>
-                            notice with its file (<a href="#managed-in-git">§2.2</a>) and no Edit or Delete.
+                                agency.</em>). An expanded row
+                            managed in Git names its file at the top left and has no Edit or Delete; the whole
+                            <em>managed in Git</em> notice (<a href="#managed-in-git">§2.2</a>) is under <strong>Where
+                                it is managed</strong>, folded until you open it.
                             Every expanded row has <strong>Download files</strong> (<a href="#download-files">§10.3</a>)
-                            and, below it, the schedule's move (<a href="#move-to-git">§2.2</a>): <strong>Hand over to
+                            and, under <strong>Where it is managed</strong>, the schedule's move (<a href="#move-to-git">§2.2</a>): <strong>Hand over to
                                 its repository…</strong> on one built in the app, <strong>Keep in the app when its
                                 file is removed…</strong> on one managed in Git (both since 2.6.1).
                             Expanding a row also reveals the inline tag editor (SQLite-only, preserved on sync,
@@ -6698,13 +6708,14 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         read-only. Tags are stored in Cronomicon only and never come from Git, so a
                         <strong>Git</strong> scope is taggable too and a re-sync leaves its tags alone. A tag is a
                         label and nothing more: no tag changes where or whether a job runs.</li>
-                    <li>The expanded row is in three parts. A <strong>summary</strong> at the top: the scope's
-                        <strong>Agency</strong> (<a href="#agencies">§11.2</a>), its <strong>Runners</strong> (with
-                        <strong>Bind runners…</strong>), how its runs log in (<em>Keys</em> or
-                        <em>Certificates</em>), the number of hosts, its tags and, for a Git scope, the
-                        <strong>Owner</strong> its sidecar or pragma declares, the inventory file and the sidecar
-                        path. Then <strong>Hosts</strong>: the host chips (Cronomicon scopes only). Then three
-                        sections that open when you click them, each header saying its state:
+                    <li>The expanded row opens with a <strong>strip</strong> (2.7.2). Its first cell says whether the
+                        scope's bound runners can take its jobs, in green or orange, and names them; a scope bound
+                        to none says <em>Any runner of</em> its agency, in no color. It has <strong>Bind
+                            runners…</strong> (<strong>Change…</strong> once bound). Beside it are the number of
+                        hosts, how its runs log in (<em>Keys</em> or <em>Certificates</em>) and its
+                        <strong>Agency</strong> (<a href="#agencies">§11.2</a>). Then a sheet with the
+                        <strong>Hosts</strong> (Cronomicon scopes only), its tags and, for a Git scope, the
+                        <strong>Owner</strong> its sidecar or pragma declares and the sidecar path. Then three sections that open when you click them, each header saying its state:
                         <strong>Inventory</strong> (its groups side by side and the host variables; for those who
                         configure the scope), <strong>Placement &amp; host keys</strong> (the Agency line,
                         the bound runners and their host keys) and <strong>SSH logins &amp; certificates</strong>
@@ -6752,8 +6763,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                 </ul>
                 <p>The <strong>Runners</strong> line under <strong>Placement &amp; host keys</strong> lists each bound
                     runner as a chip; a runner that is not serving says why on the chip (<em>offline</em>,
-                    <em>deregistered</em>, <em>not in this scope's agency</em>). In the summary at the top of the
-                    expanded row, <strong>Bind runners…</strong> (or <strong>Change…</strong> once there is a
+                    <em>deregistered</em>, <em>not in this scope's agency</em>). In the strip at the top of the expanded row, <strong>Bind runners…</strong> (or <strong>Change…</strong> once there is a
                     binding) opens <em>Runners for &lt;scope&gt;</em>. It needs <strong>Configure</strong> on the
                     scope's agency, and each runner you add must <em>serve</em> that agency — you do not need authority
                     over the runner itself. Without the permission the line is read-only. Like the agency and the
@@ -6853,7 +6863,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     the ones where running on any eligible runner is fine; it is recorded with your name.</p>
 
                 <h4 id="scope-certificates">SSH logins &mdash; a scope that logs in with certificates (since 2.5.8)</h4>
-                <p>A scope's expanded row says how its runs log in: <strong>SSH logins</strong> in the summary reads
+                <p>A scope's expanded row says how its runs log in: <strong>SSH logins</strong> in the strip reads
                     <em>Keys</em> (the default) or <em>Certificates</em>, where each run logs in with a certificate
                     the agency's CA signs for it. Everyone who can see the scope reads it. The controls are in the
                     <strong>SSH logins &amp; certificates</strong> section below. Choosing it, preparing the hosts, the readiness table and retiring the old keys are an
@@ -7750,8 +7760,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         freeze ended (since 2.5.9)</div>
                     <p>A run someone started during a freeze (<a href="#run-during-freeze">§7.5</a>) carries a
                         <strong>During a freeze</strong> chip on its row in Executions; hovering it says which freezes,
-                        who and why. Its detail has a <strong>Started during a freeze</strong> field: <em>Started
-                            during &lt;the freezes&gt; by &lt;person&gt; at &lt;time&gt;: &lt;reason&gt;</em>. The same
+                        who and why. The strip at the top of its detail says so: <em>Started during &lt;the freezes&gt; by &lt;person&gt; at &lt;time&gt;: &lt;reason&gt;</em>. The same
                         start is in the Change Log (category <em>Runs</em>, action <em>Started during a freeze</em>) and in
                         Activity.</p>
                     <p>A queued run that a freeze ended before a runner took it reads <span class="pill mut"><span
@@ -7843,7 +7852,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <strong>Critical</strong> mark when the job carries one. <strong>Open job</strong> (or <strong>Open
                         workflow</strong>) opens it on the Jobs (Workflows) page, its folder open and its row expanded;
                     the address is <code>/jobs?job={uid}</code> (<code>/workflows?workflow={uid}</code>).</p>
-                <p>Between the run's fields and its log sits <strong>Acknowledgement and notes</strong>: what a shift
+                <p>Beside the run's times, under the strip that says how it ended, sits <strong>Acknowledgement and
+                        notes</strong>: what a shift
                     knew about this run, for the next one. It is one thread, shared by the agency's own people and the
                     operations team &mdash; anyone who can read the run may read it and add to it. The newest entry is
                     on top; about five show at once and the rest scroll, and a thread longer than ten entries is paged
@@ -9474,7 +9484,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <li>Reference <code>$DEPLOY_VERSION</code> in the consuming job's script — the engine injects it at
                         run time (a missing upstream output resolves to empty, deterministically).</li>
                     <li>Trigger from <a href="#workflows">Workflows</a> (<strong>▶ Run</strong>); expand the row to
-                        watch the step chain, then open the run's Execution Timeline.</li>
+                        watch the step chain, then open the run's Execution timeline.</li>
                     <li>Verify in <a href="#history">History → Executions</a>: the consuming child run (carrying a
                         “workflow” chip) shows the value in its log.</li>
                 </ol>

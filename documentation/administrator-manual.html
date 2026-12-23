@@ -8504,8 +8504,9 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
 
                 <h3>7.9 How to manage a runner from the UI</h3>
                 <p>Runner registry rows are <strong>click-to-expand</strong>. The compact row keeps Test + Deregister
-                    and shows the runner's tags as chips. The expanded detail panel holds: the health data (heartbeat,
-                    load/max, Sandboxed or Unsandboxed posture); a copyable Runner ID, which is a <strong>UUID</strong>
+                    and shows the runner's tags as chips. The expanded detail panel opens with the health data (status and heartbeat, its last
+                    runs as bars or a line with how many succeeded, load/max, Sandboxed or Unsandboxed posture). It
+                    also holds: a copyable Runner ID, which is a <strong>UUID</strong>
                     (universally unique identifier) string and not an integer; the full capability list; its resolvable
                     <strong>Key names</strong> chips (a host's <code>authKeyEnvVar</code> must match one); an
                     agent-vs-bundled <em>Upgrade available</em> badge; recent runs
