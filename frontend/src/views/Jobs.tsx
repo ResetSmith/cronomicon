@@ -2330,8 +2330,13 @@ export function RunDialog({
   // RU-5 — and now also counts the per-run env overrides that moved in with it,
   // since the collapsed bar is the only thing on screen saying they exist.
   const outstandingCount = inputStates.filter((st) => st.unfilled || st.unconfirmed).length;
+  // 2.7.2 — and what the job and its script hand the run anyway, as the rail
+  // lists it: "none declared" stood beside a list of them.
+  const handed = preflight.declared.length + Object.keys(jobDetail.env ?? {}).length;
   const varsSummary =
     [
+      handed > 0 ? `${handed} declared` : "",
+      preflight.unread ? "some could not be read" : "",
       inputStates.length > 0 ? `${inputStates.length - outstandingCount} of ${inputStates.length} ready` : "",
       namedOverrides > 0 ? `${namedOverrides} override${byCount(namedOverrides, "", "s")}` : "",
       // RD5 — references moved in here from "Where it runs": they are things the

@@ -186,7 +186,8 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   department you do not have manageEnvVars on" beside each secret, variable and
   key in the panels, and the Run dialog counted them as unresolved, though the
   run receives them. That question is asked only of a reference one adds to a
-  run (`declared` on `POST /references/validate`).
+  run (`declared` on `POST /references/validate`). The Run dialog's *What the
+  script receives* also counts what is declared, where it read "none declared".
 - **A reference check could confirm a name another agency holds.** Someone in
   one agency could ask whether another agency holds a secret, variable or SSH
   key of a given name, though never see its value. An agency one does not read
