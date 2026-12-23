@@ -39,7 +39,7 @@ describe("the run detail of a run started during a freeze", () => {
       },
     };
     render(<MemoryRouter><RunDetail traceId="t-fo" /></MemoryRouter>);
-    expect(await screen.findByText("Started during a freeze")).toBeTruthy();
+    expect(await screen.findByText(/^Started during the installation freeze/)).toBeTruthy();
     expect(
       screen.getByText(/Started during the installation freeze \(year-end\); the freeze calendar audit of FIN \(close\) by/),
     ).toBeTruthy();
@@ -51,6 +51,6 @@ describe("the run detail of a run started during a freeze", () => {
     RUN = { traceId: "t-2", jobName: "deploy", status: "success" };
     render(<MemoryRouter><RunDetail traceId="t-2" /></MemoryRouter>);
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByText("Started during a freeze")).toBeNull();
+    expect(screen.queryByText(/^Started during/)).toBeNull();
   });
 });

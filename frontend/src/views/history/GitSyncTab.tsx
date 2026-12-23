@@ -7,7 +7,8 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../comp
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { EmptyRow, ErrorMsg, Field, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
-import { Btn, DetailCell, DetailPanel, SkeletonRows, TableSurface } from "../../components/ui";
+import { Btn, DetailCell, SkeletonRows, TableSurface, Section, CopyText, LIST_MAX_H } from "../../components/ui";
+import { PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
 import { fmtStamp } from "../../utils/datetime";
 import { statusLabel } from "../../components/ui";
 import { agencyLabel } from "../../globalName";
@@ -284,59 +285,40 @@ export function GitSyncTab() {
                       style={{
                         borderBottom: `1px solid ${c.border}`,
                         cursor: "pointer",
-                        background: isOpen ? c.panel2 : "transparent",
+                        background: isOpen ? c.primaryBg : "transparent",
                       }}
                     >
                       {renderCells(cols.visible, g, { base: td })}
                     </tr>
                     {isOpen && (
                       <tr style={{ borderBottom: `1px solid ${c.border}` }}>
-                        <DetailCell colSpan={cols.visible.length} padding="16px 14px" background={c.bg}>
-                          <DetailPanel also={refetch}>
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 12 }}>
-                            <Field label="Commit" isMono>
-                              {g.commit ?? "—"}
-                            </Field>
-                            <Field label="Author">{g.author ?? "—"}</Field>
-                          </div>
-                          <div
-                            style={{
-                              marginBottom: 12,
-                              padding: "10px 14px",
-                              background: c.panel,
-                              borderRadius: c.radiusSurface,
-                              border: `1px solid ${c.border}`,
-                              fontSize: c.fontSm,
-                            }}
-                          >
-                            <div style={{ fontWeight: 600, marginBottom: 4 }}>{g.message ?? "—"}</div>
-                            <div style={{ ...mono(), fontSize: c.fontXs }}>{g.changes ?? ""}</div>
-                          </div>
-                          {g.files && (
-                            <div>
-                              <div
-                                style={{
-                                  fontSize: c.fontXs,
-                                  fontFamily: c.sansCond,
-                                  fontWeight: 600,
-                                  color: c.textSec,
-                                  textTransform: "uppercase",
-                                  letterSpacing: 0.7,
-                                  marginBottom: 6,
-                                }}
-                              >
-                                Files Changed
-                              </div>
-                              <div style={{ padding: "10px 14px", background: c.panel, borderRadius: c.radiusSurface, border: `1px solid ${c.border}` }}>
-                                {g.files.split(",").map((file, idx) => (
-                                  <div key={idx} style={{ padding: "3px 0", ...mono() }}>
-                                    {file.trim()}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                          </DetailPanel>
+                        <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" background={c.primaryBg}>
+                          {/* 2.7.2: in the job panel's format (panelParts.tsx). */}
+                          <PanelStack>
+                            <PanelBar also={refetch}>{g.commit ? <CopyText text={g.commit} /> : "No commit recorded"}</PanelBar>
+                            <Sheet columns>
+                              <SheetColumn>
+                                <Section title="Message">
+                                  <div style={{ overflowWrap: "anywhere" }}>{g.message ?? "—"}</div>
+                                  {g.changes && <div style={{ ...mono(), fontSize: c.fontXs, marginTop: 4 }}>{g.changes}</div>}
+                                </Section>
+                                <Field label="Author">{g.author ?? "—"}</Field>
+                              </SheetColumn>
+                              {g.files && (
+                                <SheetColumn>
+                                  <Section title={`Files changed (${g.files.split(",").length})`}>
+                                    <div style={{ maxHeight: LIST_MAX_H, overflowY: "auto" }}>
+                                      {g.files.split(",").map((file, idx) => (
+                                        <div key={idx} style={{ padding: "3px 0", ...mono(), overflowWrap: "anywhere" }}>
+                                          {file.trim()}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </Section>
+                                </SheetColumn>
+                              )}
+                            </Sheet>
+                          </PanelStack>
                         </DetailCell>
                       </tr>
                     )}

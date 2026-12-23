@@ -9,7 +9,8 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
 import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, td, th, usePager } from "./shared";
-import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
+import { Btn, CappedList, CopyText, DetailCell, Section, When, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel, statusTone } from "../../components/ui";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
@@ -825,7 +826,7 @@ export function ExecutionsTab() {
                   </HoverTr>
                   {expanded === r.traceId && (
                     <tr style={{ borderBottom: `1px solid ${c.border}` }}>
-                      <DetailCell colSpan={cols.visible.length} padding="16px 14px" background={c.bg}>
+                      <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" background={c.primaryBg}>
                         <RefreshScope>
                         <RunDetail traceId={r.traceId} />
                         </RefreshScope>
@@ -857,52 +858,123 @@ export function RunDetail({ traceId }: { traceId: string }) {
   const runRefs = useRunReferences(traceId);
 
   return (
-    // EP-4 Shape A — the drawer's own fetch (and, once EP-8 lands, its log tail).
-    <DetailPanel>
+    // 2.7.2: in the job panel's format (panelParts.tsx).
+    <PanelStack>
+      <PanelBar
+        actions={
+          d?.jobUid && (
+            <Link to={definitionHref("job", d.jobUid, d.ownerAgency)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none", marginLeft: 8 }}>
+              Open job
+            </Link>
+          )
+        }
+      >
+        {d && (
+          <>
+            {d.jobName && <strong style={{ color: c.text, marginRight: 10 }}>{d.jobName}</strong>}
+            {d.jobNameNow && (
+              <span style={{ marginRight: 10 }}>
+                called {d.jobNameNow} now; this run was made as {d.jobName}
+              </span>
+            )}
+            <CopyText text={d.traceId} />
+          </>
+        )}
+      </PanelBar>
       {detail.loading && <Loading />}
       {detail.error && <ErrorMsg msg={detail.error} />}
       {d && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12, marginBottom: 14 }}>
-          <Field label="Trace ID" isMono>
-            {d.traceId}
-          </Field>
-          {/* E-4: statusLabel, not the wire value. The collapsed row's badge
-              says "Failed"; expanding it used to say "danger". The reason in
-              words, a stored code in its tooltip (P12-2). */}
-          <Field label="Result">
-            {statusLabel(d.status)}
-            {d.statusReason && (
-              <>
-                {" "}(<Reason stored={d.statusReason} text={d.statusReasonText} />)
-              </>
-            )}
-            {isRunnerLost(d.status, d.statusReason) && (
-              <span style={{ marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
-                <LostBadge />
+        <StatusStrip>
+          {/* E-4: statusLabel, not the wire value. The reason in words, a stored
+              code in its tooltip (P12-2). */}
+          <StripState
+            tone={statusTone(d.status).color}
+            title={
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {statusLabel(d.status)}
+                {isRunnerLost(d.status, d.statusReason) && <LostBadge />}
+                {/* RX-23/RX-5 — killedBy is the provenance half of a disposition:
+                    the status says what it was recorded as, this says a human did
+                    it. Naming them here is the detail view's job. */}
+                {d.killedBy && <StoppedBadge by={d.killedBy} />}
               </span>
+            }
+          >
+            <When iso={d.startedAt ?? d.queuedAt} />
+            {d.durationMs != null && <>, took {fmtDuration(d.durationMs)}</>}
+            {d.killedBy && <div>Stopped by {d.killedBy}</div>}
+            {d.statusReason && (
+              <div style={{ color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}>
+                <Reason stored={d.statusReason} text={d.statusReasonText} />
+              </div>
             )}
-            {/* RX-23/RX-5 — killedBy is the provenance half of a disposition:
-                the status says what it was recorded as, this says a human did
-                it. Naming them here is the detail view's job. */}
-            {d.killedBy && (
-              <>
-                <span style={{ marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
-                  <StoppedBadge by={d.killedBy} />
-                </span>
-                <span style={{ color: c.textMuted }}> stopped by {d.killedBy}</span>
-              </>
-            )}
-          </Field>
-          {/* 2.5.2 OP-2 — who to call about this run, and its job one click
-              away: the two things an operator mid-incident looked for here and
-              had to go to the agency's Jobs page to find. */}
+          </StripState>
+          {/* RX-17 — "why did this run?", answered by pointing rather than by
+              prose: the run whose end set it off, or the workflow's run. */}
+          <StripFact
+            label={TRIGGERED_BY}
+            value={
+              d.reactedToRunId ? (
+                <>
+                  Reaction to <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
+                </>
+              ) : d.workflowTraceId ? (
+                <>
+                  Workflow step of <WorkflowRunLink run={d} />
+                </>
+              ) : (
+                runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })
+              )
+            }
+          />
+          {/* Always present, as the Executor field was: "—" is the answer for a
+              run nobody has claimed, and a missing field would read as a
+              missing fact. */}
+          <StripFact label="Runner" value={<RunnerCell executor={d.executor} runnerName={d.runnerName} />}>
+            {d.scope && <>on scope {d.scope}</>}
+          </StripFact>
+          <StripFact flex="1 1 100px" label="Exit code" value={<span style={{ fontFamily: c.mono, color: d.exitCode ? c.danger : undefined }}>{d.exitCode ?? "—"}</span>} />
           {/* 2.5.9 FO-6: who started it during a freeze, why, and which. */}
           {d.freezeOverride && (
-            <Field label="Started during a freeze">
+            <StripRow>
               Started during {freezesWords(d.freezeOverride.freezes)} by <strong>{d.freezeOverride.by}</strong>
               {d.freezeOverride.at && <> at {fmtStampFull(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
+            </StripRow>
+          )}
+        </StatusStrip>
+      )}
+      {d && (
+      <Sheet columns>
+        <SheetColumn>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
+          <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
+          <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
+          <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
+          {/* 2.5.2 OP-2 — who to call about this run. */}
+          {d.annotation && (
+            <Field label="Contact">
+              <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />
             </Field>
           )}
+          {/* RX-17 — the other direction: a reaction's coupling is invisible
+              everywhere else, and an operator mid-incident needs whichever one
+              they are standing on. */}
+          <Field label="Set off">
+            <TriggeredRunsLink runId={d.traceId} />
+          </Field>
+          {/* RT-3 — the pin this run was DISPATCHED with, frozen at trigger time:
+              one is intent, the runner that took it the outcome. */}
+          {d.runnerTag && <Field label="Pinned to runner tag" isMono>{d.runnerTag}</Field>}
+          {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
+          {/* CAL — the structured provenance of the suppression, named so the
+              audit answer is legible on the row itself and not only in the filter. */}
+          {d.suppressedByCalendar && <Field label="Suppressed by calendar">{d.suppressedByCalendar}</Field>}
+          {/* SL-3 — the log below may be served from the archive tier once the
+              local file is reaped; naming the moment it was copied is what lets
+              an operator trust a log that outlived its disk. */}
+          {d.logArchivedAt && <Field label="Log archived to S3">{fmtStampFull(d.logArchivedAt)}</Field>}
+        </div>
+        {/* What needs the column's width stands under the grid. */}
           {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
               findings are. */}
           {d.setupAction && (
@@ -937,88 +1009,19 @@ export function RunDetail({ traceId }: { traceId: string }) {
               ))}
             </Field>
           )}
-          {d.annotation && (
-            <Field label="Contact">
-              <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />
-            </Field>
-          )}
-          {d.jobUid && (
-            <Field label="Job">
-              <Link to={definitionHref("job", d.jobUid, d.ownerAgency)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
-                Open job
-              </Link>
-              {d.jobNameNow && (
-                <span style={{ color: c.textSec, marginLeft: 8 }}>
-                  called {d.jobNameNow} now; this run was made as {d.jobName}
-                </span>
-              )}
-            </Field>
-          )}
-          {/* RX-17 — "why did this run?", answered by pointing rather than by
-              prose. Both directions live here because a reaction's coupling is
-              invisible everywhere else: the forward link is a field on this row,
-              the reverse is a query, and an operator mid-incident needs whichever
-              one they are standing on. */}
-          {d.reactedToRunId && (
-            <Field label={TRIGGERED_BY}>
-              Reaction to <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
-            </Field>
-          )}
-          <Field label="Set off">
-            <TriggeredRunsLink runId={d.traceId} />
-          </Field>
-          {/* Always present, as the Executor field was: "—" is the answer for a
-              run nobody has claimed, and a missing field would read as a
-              missing fact. */}
-          <Field label="Runner">
-            <RunnerCell executor={d.executor} runnerName={d.runnerName} />
-          </Field>
-          {/* RT-3 — the pin this run was DISPATCHED with, frozen at trigger time.
-              Deliberately its own field beside the runner that actually took it:
-              one is intent, the other outcome. A run that waited an hour shows
-              WHAT it was waiting for here, which no other field can say. */}
-          {d.runnerTag && <Field label="Pinned to runner tag" isMono>{d.runnerTag}</Field>}
-          <Field label="Exit Code" isMono>
-            {d.exitCode ?? "—"}
-          </Field>
-          <Field label="Duration" isMono>
-            {fmtDuration(d.durationMs)}
-          </Field>
-          <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
-          <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
-          <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
-          {/* A run a reaction started says so above, with the link. */}
-          {!d.reactedToRunId && <Field label={TRIGGERED_BY}>
-            {d.workflowTraceId ? (
-              <>
-                Workflow step of <WorkflowRunLink run={d} />
-              </>
-            ) : (
-              runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })
-            )}
-          </Field>}
-          {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
-          {/* CAL — the structured provenance of the suppression, named so the
-              audit answer is legible on the row itself and not only in the filter. */}
-          {d.suppressedByCalendar && <Field label="Suppressed by calendar">{d.suppressedByCalendar}</Field>}
-          {d.killedBy && <Field label="Killed By">{d.killedBy}</Field>}
-          {d.scope && <Field label="Scope">{d.scope}</Field>}
-          {/* SL-3 — the log below may be served from the archive tier once the
-              local file is reaped; naming the moment it was copied is what lets
-              an operator trust a log that outlived its disk. */}
-          {d.logArchivedAt && <Field label="Log archived to S3">{fmtStampFull(d.logArchivedAt)}</Field>}
-        </div>
-      )}
-      {/* 2.5.2 OP4 — what a shift knew about this run, between its fields and
-          its log. Acknowledge is offered where it means something: a run that
-          failed, was stopped or lost, or is still running (it may be overdue). */}
-      {d && (
-        <RunNotesPanel
-          kind="run"
-          traceId={d.traceId}
-          agencyId={d.ownerAgency}
-          offerAck={isFailed(d.status) || d.status === "running"}
-        />
+        </SheetColumn>
+        {/* 2.5.2 OP4 — what a shift knew about this run. Acknowledge is offered
+            where it means something: a run that failed, was stopped or lost, or
+            is still running (it may be overdue). */}
+        <SheetColumn>
+          <RunNotesPanel
+            kind="run"
+            traceId={d.traceId}
+            agencyId={d.ownerAgency}
+            offerAck={isFailed(d.status) || d.status === "running"}
+          />
+        </SheetColumn>
+      </Sheet>
       )}
       {/* 2.7.0 — what the run was handed, where and as whom, under the Run
           dialog's headings in the past tense (.aidata/20261216-2.7.0-vocabulary-
@@ -1031,6 +1034,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
       {/* EP-8b — tail while the run is still going. `d` is the fetched detail,
           so a drawer opened on a queued run starts tailing as soon as it moves. */}
       {/* 2.7.0: folds like the sections above; folded, the log is not fetched. */}
+      <Sheet>
       <Section
         title="Log output (redacted)"
         collapseId="history.log"
@@ -1039,7 +1043,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
       >
         <RunLog traceId={traceId} label="" height="wide" active={d?.status === "running" || d?.status === "queued"} />
       </Section>
-    </DetailPanel>
+      </Sheet>
+    </PanelStack>
   );
 }
 
@@ -1083,15 +1088,15 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
   const extraVars = o.ansibleExtraVars && Object.keys(o.ansibleExtraVars).length > 0 ? o.ansibleExtraVars : null;
   const advanced = flags.length > 0 || !!extraVars;
 
+  if (!o.ansibleCheck && !received && !ranWhere && !loggedIn && !advanced) return null;
   return (
-    <>
+    <Sheet style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {o.ansibleCheck && (
-        <div style={{ fontSize: c.fontSm, color: c.text, background: c.infoBg, border: `1px solid ${c.info}40`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 16 }}>
+        <div style={{ color: c.text }}>
           <strong style={{ color: c.info }}>Check mode (dry run)</strong> — ansible reported what would change and{" "}
           <strong>applied nothing</strong>. The result below records the rehearsal, not a deployment.
         </div>
       )}
-      <div style={{ display: "flex", flexDirection: "column", gap: 16, marginBottom: 16 }}>
       {received && (
         <Section
           title="What the script received"
@@ -1182,7 +1187,6 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
           {extraVars && line("Extra-vars", mono(Object.entries(extraVars).map(([k, v]) => `${k}=${v}`).join("   ")))}
         </Section>
       )}
-      </div>
-    </>
+    </Sheet>
   );
 }

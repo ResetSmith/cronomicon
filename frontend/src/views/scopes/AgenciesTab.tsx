@@ -8,13 +8,14 @@ import { useGet, rows, useTableSort } from "../../hooks";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
-import { DetailCell, DetailPanel, ExpandChevron, InlineLoading, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
+import { DetailCell, ExpandChevron, InlineLoading, Section, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { REPAIR_HINT, RepairDialog, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
 import { Btn, Chevron, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle, thStyle } from "../envvars/ui";
 import { When } from "../../components/When";
 import { fmtStampFull } from "../../utils/datetime";
-import { byCount } from "../../utils/words";
+import { byCount, count } from "../../utils/words";
 
 interface AgencyRow {
   id?: string;
@@ -261,8 +262,7 @@ export function AgenciesTab({
                     </tr>
                     {isExp && a.id != null && (
                       <tr style={{ background: c.primaryBg, borderBottom: `1px solid ${c.border}` }}>
-                        <td style={{ borderBottom: "none" }} />
-                        <DetailCell colSpan={4} padding="2px 16px 16px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
+                        <DetailCell colSpan={5} padding="10px 16px 18px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
                           <RefreshScope>
                           <AgencyDetailPanel agencyId={a.id} canEdit={canEdit} globalAdmin={globalAdmin} rolesAdmin={rolesAdmin} maxConcurrent={a.maxConcurrent ?? null} onMembersChanged={() => setDep((n) => n + 1)}
                             // 2.6.2 — every action on the agency, in one strip at the top of
@@ -681,51 +681,37 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
 
   return (
     // EP-4 Shape A — the agency detail plus the runner-agency matrix behind it.
-    <DetailPanel actions={actions} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    // 2.7.2: in the job panel's format (panelParts.tsx).
+    <PanelStack>
+      <PanelBar actions={actions} />
       {err && (
         <Notice kind="error" onDismiss={() => setErr(null)}>
           {err}
         </Notice>
       )}
-      {online === 0 && (
-        <div
-          style={{
-            fontSize: c.fontSm,
-            color: c.text,
-            background: c.warningBg,
-            border: `1px solid ${c.warning}55`,
-            borderRadius: c.radiusSurface,
-            padding: "8px 12px",
-            lineHeight: 1.55,
-          }}
-        >
-          ⚠ <strong>No online runner serves this agency.</strong> Every run whose scope belongs here stays{" "}
-          <em>queued indefinitely</em> — it is not failed, so nothing alerts, and the only other place this shows
-          is one run's status line at a time.{" "}
-          {queued > 0 ? (
-            <>
-              <strong>
-                {queued} run{byCount(queued, " is", "s are")} waiting right now.
-              </strong>
-            </>
-          ) : (
-            <>Nothing is waiting yet.</>
-          )}{" "}
-          <Link to="/runners" style={{ color: c.primary }}>
-            Enrol a runner for this agency
-          </Link>{" "}
-          (Runners → Add Runner, with this agency as its owner), or bring one of its runners back online.
-        </div>
-      )}
-      {online > 0 && (
-        <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          <strong style={{ color: c.text }}>{online}</strong> online runner{byCount(online, "", "s")} serve this
-          agency
-          {queued > 0 ? `, with ${queued} run${byCount(queued, "", "s")} queued.` : "; nothing is waiting."}
-        </div>
-      )}
+      <StatusStrip>
+        <StripState tone={online === 0 ? c.warning : c.success} title={online === 0 ? "No online runner" : count(online, "runner") + " online"}>
+          {online === 0 ? "Its runs wait until there is one." : "Its runs can be taken."}
+        </StripState>
+        <StripFact label="Runs waiting" value={queued} />
+        <StripFact label="Runners that serve it" value={members.filter((m) => m.kind === "runner").length} />
+        {online === 0 && (
+          <StripRow>
+            <div style={{ lineHeight: 1.55 }}>
+              ⚠ <strong>No online runner serves this agency.</strong> Every run whose scope belongs here stays{" "}
+              <em>queued indefinitely</em>: it is not failed, so nothing alerts, and the only other place this shows
+              is one run&rsquo;s status line at a time.{" "}
+              <Link to="/runners" style={{ color: c.primary }}>
+                Enrol a runner for this agency
+              </Link>{" "}
+              (Runners → Add Runner, with this agency as its owner), or bring one of its runners back online.
+            </div>
+          </StripRow>
+        )}
+      </StatusStrip>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+      <Sheet>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "18px 24px" }}>
         {groups.map((g) => {
           const mine = members.filter((m) => m.kind === g.kind);
           const avail = canEdit ? candidates(g.kind) : [];
@@ -745,7 +731,7 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
             ((matrixData?.rows ?? []).find((r) => r.kind === m.kind && r.id === m.id)?.agencyIds ?? []).length > 1;
           return (
             <div key={g.kind}>
-              <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 700, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
+              <div style={{ fontWeight: 600, color: c.text, marginBottom: 8 }}>
                 {g.label} ({mine.length})
               </div>
               {mine.length === 0 && !canEdit && <div style={{ fontSize: c.fontSm, color: c.textMuted }}>—</div>}
@@ -834,11 +820,12 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
           );
         })}
       </div>
-      <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
+      <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 16 }}>
         A scope, secret, variable and key belongs to exactly one agency, and another agency gets one by a copy. A global
         administrator can repair a placement that was a mistake: add one of {globalAgencyName()}'s here, which makes this agency its
         owner, or change its agency on the row itself. A repair asks for a reason, written to the audit log.
       </div>
+      </Sheet>
       {pending && (
         <RepairDialog
           title={pending.title}
@@ -854,11 +841,17 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
           onConfirm={save}
         />
       )}
-      {agencyId !== GLOBAL_AGENCY && <VaultPathsEditor agencyId={agencyId} globalAdmin={globalAdmin} />}
-      {agencyId !== GLOBAL_AGENCY && <GroupsEditor agencyId={agencyId} rolesAdmin={rolesAdmin} />}
-      <ConcurrencyEditor agencyId={agencyId} value={maxConcurrent} globalAdmin={globalAdmin} onSaved={onMembersChanged} />
-      <AgencyElsewhere agencyId={agencyId} />
-    </DetailPanel>
+      <Sheet columns>
+        <SheetColumn>
+          {agencyId !== GLOBAL_AGENCY && <VaultPathsEditor agencyId={agencyId} globalAdmin={globalAdmin} />}
+          {agencyId !== GLOBAL_AGENCY && <GroupsEditor agencyId={agencyId} rolesAdmin={rolesAdmin} />}
+        </SheetColumn>
+        <SheetColumn>
+          <ConcurrencyEditor agencyId={agencyId} value={maxConcurrent} globalAdmin={globalAdmin} onSaved={onMembersChanged} />
+          <AgencyElsewhere agencyId={agencyId} />
+        </SheetColumn>
+      </Sheet>
+    </PanelStack>
   );
 }
 
@@ -901,10 +894,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
   );
 
   return (
-    <div style={{ borderTop: `1px solid ${c.borderLight}`, paddingTop: 10 }}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 700, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
-        Repository, Vault, access and alerts
-      </div>
+    <Section title="Repository, Vault, access and alerts">
       {line(
         "Repository",
         repoQ.loading ? (
@@ -975,7 +965,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
         "alerts",
         "Alerts →",
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -1029,10 +1019,7 @@ function VaultPathsEditor({ agencyId, globalAdmin }: { agencyId: string; globalA
   };
 
   return (
-    <div style={{ borderTop: `1px solid ${c.borderLight}`, paddingTop: 10 }}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 700, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
-        Vault paths ({prefixes.length})
-      </div>
+    <Section title={`Vault paths (${prefixes.length})`}>
       {draft === null ? (
         <>
           {prefixes.length === 0 ? (
@@ -1094,7 +1081,7 @@ function VaultPathsEditor({ agencyId, globalAdmin }: { agencyId: string; globalA
           </div>
         </>
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -1147,10 +1134,7 @@ function GroupsEditor({ agencyId, rolesAdmin }: { agencyId: string; rolesAdmin: 
   };
 
   return (
-    <div style={{ borderTop: `1px solid ${c.borderLight}`, paddingTop: 10 }}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 700, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
-        Groups ({groups.length})
-      </div>
+    <Section title={`Groups (${groups.length})`}>
       {draft === null ? (
         <>
           {groups.length === 0 ? (
@@ -1210,7 +1194,7 @@ function GroupsEditor({ agencyId, rolesAdmin }: { agencyId: string; rolesAdmin: 
           </div>
         </>
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -1259,10 +1243,7 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
   };
 
   return (
-    <div style={{ borderTop: `1px solid ${c.borderLight}`, paddingTop: 10 }}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 700, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 6 }}>
-        Concurrency cap
-      </div>
+    <Section title="Concurrency cap">
       {draft === null ? (
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span style={{ fontSize: c.fontSm, color: c.text }}>
@@ -1306,7 +1287,7 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
           </div>
         </>
       )}
-    </div>
+    </Section>
   );
 }
 

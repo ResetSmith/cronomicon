@@ -1111,7 +1111,16 @@ function useViewportWidth(): number {
 // exported constant so tests and call sites cannot drift.
 const RAIL_BREAKPOINT = 1200;
 
-export function Modal({
+export function Modal(props: Parameters<typeof ModalBody>[0]) {
+  // A dialog opened from an expanded row is not on its sheet.
+  return (
+    <SectionLook.Provider value="rule">
+      <ModalBody {...props} />
+    </SectionLook.Provider>
+  );
+}
+
+function ModalBody({
   title,
   onClose,
   wide,
@@ -1624,53 +1633,6 @@ export function RefreshButton({ also, title }: { also?: () => void; title?: stri
       <IcRefresh size={12} />
       {busy ? "Refreshing…" : "Refresh"}
     </button>
-  );
-}
-
-// DetailPanel (EP-4) — the wrapper every expanded row's content sits in.
-//
-// Two jobs, both of which must be uniform across thirteen panels or the control
-// stops meaning one thing: it opens a RefreshScope (so one button re-fetches
-// everything inside, including nested components' requests), and it renders the
-// panel's action strip top-right — Refresh FIRST, then whatever else the panel
-// offers. Refresh leads because it is the non-destructive one and must not sit
-// beside Delete.
-//
-// `also` is for the five panels that render LIST-ROW data and fetch nothing of
-// their own (Scopes, the three Env Vars tabs, Git Sync): there the button
-// additionally drives the view's own list reload. EP-Q1 — they get the button
-// like everyone else; which shape a panel is stays an implementation detail the
-// operator never has to model. Pass a reload that does NOT collapse the
-// expansion, or the button closes the panel it refreshed.
-//
-// THIS COMPONENT DOES NOT PROVIDE THE SCOPE — <RefreshScope> goes at the CALL
-// SITE, around the detail component. Found the hard way: React context reaches
-// DESCENDANTS, so a provider rendered inside a detail's own `return` leaves that
-// component's own useGet calls OUTSIDE it — they run in the component function,
-// which sits above the provider in the tree. Only the nested children's fetches
-// were covered, and a Jobs panel refresh re-fired 2 of its 5 requests. Nothing
-// caught it: tsc passed and 928 unit tests passed; a browser network trace
-// found it. Keeping the provider out of here is what makes the mistake hard to
-// repeat — placement is now a visible decision at each call site.
-export function DetailPanel({
-  also,
-  actions,
-  children,
-  style,
-}: {
-  also?: () => void;
-  actions?: ReactNode;
-  children: ReactNode;
-  style?: CSSProperties;
-}) {
-  return (
-    <div style={style}>
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-        <RefreshButton also={also} />
-        {actions}
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -2538,8 +2500,9 @@ export function CappedList({ children, maxHeight = LIST_MAX_H }: { children: Rea
 
 // 2.7.2 — how a panel's foldable headings are drawn. "rule" is the app's: a
 // chevron, the title, a hairline. "plain" is for sections that sit on a white
-// sheet of their own (the job's panel): the title alone, the chevron at the far
-// right, no line, so ten headings in a row do not compete with what they hold.
+// sheet (an expanded row's: panelParts.tsx): the title alone, the chevron at the
+// far right, no line, so ten headings in a row do not compete with what they
+// hold. A Modal opened from a panel is back to "rule".
 export const SectionLook = createContext<"rule" | "plain">("rule");
 
 export function Section({
@@ -2551,6 +2514,7 @@ export function Section({
   collapseId,
   defaultOpen = true,
   mark,
+  summary,
   keepMounted,
 }: {
   title: ReactNode;
@@ -2569,6 +2533,8 @@ export function Section({
   defaultOpen?: boolean;
   /** Shown beside a folded section's title: a warning it holds ("⚠ 1 warning"). */
   mark?: ReactNode;
+  /** Shown at the right of a folded section's heading: what it holds, in a few words, when that is no warning. */
+  summary?: ReactNode;
   /** Keep the body mounted (hidden) while folded: for a section holding a draft. */
   keepMounted?: boolean;
 }) {
@@ -2609,7 +2575,8 @@ export function Section({
           {!open && mark != null && <span style={{ fontSize: c.fontXs, color: c.warning }}>{mark}</span>}
           {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
           {open && actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}
-          {plain && <span style={{ marginLeft: open && actions ? 0 : "auto" }}>{chevron}</span>}
+          {!open && summary != null && <span style={{ marginLeft: "auto", fontSize: c.fontXs, color: c.textSec, textAlign: "right" }}>{summary}</span>}
+          {plain && <span style={{ marginLeft: (open && actions) || (!open && summary != null) ? 0 : "auto" }}>{chevron}</span>}
         </div>
         {open && info != null && showInfo && <InfoBody>{info}</InfoBody>}
         {/* A folded body is not rendered (it loads nothing), unless it holds a
@@ -2629,7 +2596,14 @@ export function Section({
   }
   return (
     <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          ...(plain ? { minHeight: 24, marginBottom: 8 } : { paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }),
+        }}
+      >
         <span style={{ fontSize: c.fontSm, fontWeight: 600, color: c.text }}>{title}</span>
         {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
         {actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}

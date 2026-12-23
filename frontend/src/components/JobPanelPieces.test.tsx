@@ -57,7 +57,7 @@ describe("ReferenceRow, quiet", () => {
 describe("AnnotationSection as a line", () => {
   const value = { critical: true, contact: "DBA on call", notes: "Rerun before 06:00.", notesBy: "a@example.com", notesAt: "2026-12-10T10:00:00Z" };
   it("has no heading to fold, and opens the same form in place", () => {
-    render(<AnnotationSection kind="job" line value={value as never} onSave={vi.fn()} />);
+    render(<AnnotationSection kind="job" value={value as never} onSave={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /^Notes/ })).toBeNull();
     for (const t of ["Critical", "DBA on call", "Rerun before 06:00."]) expect(screen.getByText(t)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -67,7 +67,7 @@ describe("AnnotationSection as a line", () => {
     expect(screen.getByText("Rerun before 06:00.")).toBeTruthy();
   });
   it("offers a note where there is none", () => {
-    render(<AnnotationSection kind="job" line value={{ critical: false, contact: "", notes: "" } as never} onSave={vi.fn()} />);
+    render(<AnnotationSection kind="job" value={{ critical: false, contact: "", notes: "" } as never} onSave={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Add a note/ }));
     expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });

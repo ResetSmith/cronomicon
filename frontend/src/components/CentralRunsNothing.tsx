@@ -93,7 +93,7 @@ export function CentralRunsNothing() {
         <div style={{ color: c.text, fontWeight: 600, marginBottom: 6 }}>There is no agency yet.</div>
         <div style={{ fontSize: c.fontSm }}>
           {name} runs nothing: work happens in an agency. A global administrator creates the first one on the{" "}
-          <Link to={`/?agency=overview`}>All-agencies Dashboard</Link>.
+          <Link to={`/?agency=overview`} style={{ color: c.primary }}>All-agencies Dashboard</Link>.
         </div>
       </div>
     );

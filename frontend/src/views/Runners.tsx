@@ -8,8 +8,9 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../compone
 import { RefreshScope } from "../components/RefreshScope";
 import { repoLabel, useRepoConnections } from "../components/RepoPicker";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, type RepairBody } from "../components/RepairDialog";
-import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager, When } from "../components/ui";
-import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager, When } from "../components/ui";
+import { RecentRuns } from "../components/RecentRuns";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripState, TrendCell } from "../components/panelParts";
 import { useSectionOpen } from "../components/sectionChoices";
 import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
@@ -21,7 +22,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
 import { type SortColumn } from "../utils/sort";
-import { fmtDuration, fmtStampFull } from "../utils/datetime";
+import { fmtStampFull } from "../utils/datetime";
 import { scrollIntoViewRespectingMotion } from "../utils/motion";
 import {
   RUNNER_INSTALL_SCRIPT_PATH,
@@ -235,19 +236,6 @@ const UNDETERMINED_HOW =
   "This agent's lookup for the toolchain on its own host never returned, so it does not claim the run type and those runs stay queued. On RHEL 8 (systemd 239) its unit needs SystemCallErrorNumber=EPERM: run Copy upgrade command on the host, which adds it. Otherwise a directory on the agent's PATH is on a hung mount. The agent's journal names the lookup.";
 
 type Run = components["schemas"]["Run"];
-
-// A pill for the health-at-a-glance line. `tone` picks the accent colour.
-// Chip shape, not the round status pill (VU-17): three of its four uses carry a
-// measurement (heartbeat, load, sandbox mode), and the runner's actual status
-// pill is the one in the table row.
-function HealthPill({ label, value, tone }: { label: string; value: React.ReactNode; tone: string }) {
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontWeight: 600, background: `${tone}1f`, color: tone }}>
-      <span style={{ color: c.textMuted, fontFamily: c.sansCond, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.7, fontSize: c.fontXs }}>{label}</span>
-      {value}
-    </span>
-  );
-}
 
 // PlacementOffer surfaces a prior placement for an operator to confirm (DR-7).
 //
@@ -903,7 +891,7 @@ function RunnerDetail({
   );
   const runsPg = paged<Run>(runsQ.data);
   const runs = runsPg.items;
-  // Reliability, the trend and "Currently running" describe the MOST RECENT runs
+  // The trend and "Currently running" describe the MOST RECENT runs
   // — pin them to page 1's rows while the operator browses older pages, rather
   // than silently recomputing "recent" over page N.
   const [recent, setRecent] = useState<Run[]>([]);
@@ -913,12 +901,6 @@ function RunnerDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runsQ.data, runsQ.loading, runsPager.page]);
 
-  // Reliability/throughput over the most recent page of job runs.
-  const terminal = recent.filter((r) => r.status !== "running" && r.status !== "queued");
-  const successes = terminal.filter((r) => r.status === "success").length;
-  const successRate = terminal.length ? Math.round((successes / terminal.length) * 100) : null;
-  const durs = terminal.filter((r) => r.durationMs != null).map((r) => r.durationMs as number);
-  const avgDur = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null;
   const inflight = recent.filter((r) => r.status === "running" || r.status === "queued");
 
   const tc = runner.toolchains;
@@ -946,8 +928,7 @@ function RunnerDetail({
   // purpose — the compact row directly above already shows them (R4); the health
   // pills own status/load.
   const upgradeHow = `Run "Copy upgrade command" (top right) as root on ${runner.name}. It downloads this server's agent binary for the host's architecture, verifies it against SHA256SUMS, swaps ${AGENT_BIN_PATH} (keeping the old one at .prev) and restarts the service. Registration, id and config are untouched — a checksum mismatch aborts before anything is replaced.`;
-  const overview: { label: string; value: React.ReactNode; mono?: boolean; wide?: boolean; present: boolean }[] = [
-    { label: "Runner ID", mono: true, wide: true, present: !!runner.id, value: runner.id ? <CopyText text={runner.id} /> : null },
+  const overview: { label: string; value: React.ReactNode; mono?: boolean; present: boolean }[] = [
     { label: "OS", present: !!runner.os, value: runner.os },
     { label: "Inventory", present: true, value: runner.inventory ?? "cronomicon" },
     {
@@ -989,42 +970,48 @@ function RunnerDetail({
   const missing = overview.filter((f) => !f.present).map((f) => f.label);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20, marginTop: 4, fontSize: c.fontSm }}>
-      {/* Top strip (R6): health at a glance on the left, the per-runner action
-          bar on the right — one consistent home for every action. */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <HealthPill label="Status" value={runner.status === "draining" ? `Draining (${load} active)` : (runner.status ?? "unknown")} tone={sc} />
-        {/* Liveness stays relative and ticks (2.7.2 UN-Q12), the stamp in its title. */}
-        <HealthPill label="Heartbeat" value={<When iso={runner.lastHeartbeatAt} relative empty="never" />} tone={runner.status === "offline" ? c.danger : c.textSec} />
-        <HealthPill label="Load" value={`${load}/${max}`} tone={max > 0 && load >= max ? c.danger : c.textSec} />
-        <HealthPill
-          label="Sandbox"
-          value={sandboxed == null ? "unknown" : sandboxed ? "Sandboxed" : "Unsandboxed"}
-          tone={sandboxed == null ? c.textSec : sandboxed ? c.success : c.warning}
-        />
-        {/* EP-4 Shape A — Refresh joins the existing per-runner action bar and
-            leads it, so the non-destructive control is not beside Deregister.
-            The span is unconditional now (Refresh is always offered) where the
-            actions themselves stay gated. */}
-        <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
-          <RefreshButton />
-          {actions}
-        </span>
-      </div>
+    // 2.7.2: in the job panel's format (panelParts.tsx).
+    <PanelStack style={{ marginTop: 4 }}>
+      {/* EP-4 Shape A — Refresh leads the per-runner actions (R6), so the
+          non-destructive control is not beside Deregister. */}
+      <PanelBar actions={actions}>
+        {runner.id && (
+          <>
+            Runner ID <CopyText text={runner.id} />
+          </>
+        )}
+      </PanelBar>
 
-      {/* R2 — two columns at wide viewports: configuration (left), activity
-          (right). Flex-basis wrap collapses this to one column when narrow. */}
-      {/* The columns end level (2026-12-15): they stretch to the taller one, and
-          Recent jobs, last in the activity column, fills what is left of it. */}
-      <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "stretch" }}>
-        <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+      {/* Is it up, is it busy, how have its jobs gone. */}
+      <StatusStrip>
+        <StripState tone={sc} title={runner.status === "draining" ? `Draining (${load} active)` : runnerStatusLabel(runner.status)}>
+          {/* Liveness stays relative and ticks (2.7.2 UN-Q12), the stamp in its title. */}
+          Heartbeat <When iso={runner.lastHeartbeatAt} relative empty="never" />
+        </StripState>
+        <TrendCell runs={recent} />
+        <StripFact flex="1 1 120px" label="Load" value={<span style={{ color: max > 0 && load >= max ? c.danger : undefined }}>{`${load}/${max}`}</span>}>
+          {max > 0 && load >= max ? "Every slot is taken" : undefined}
+        </StripFact>
+        <StripFact
+          flex="1 1 140px"
+          label="Sandbox"
+          value={<span style={{ color: sandboxed === false ? c.warning : undefined }}>{sandboxed == null ? "Unknown" : sandboxed ? "Sandboxed" : "Unsandboxed"}</span>}
+        />
+      </StatusStrip>
+
+      {/* R2 — two sheets side by side at wide viewports: configuration (left),
+          activity (right), one under the other when narrow. They end level
+          (2026-12-15): Recent jobs, last in the activity sheet, fills what is
+          left of it. */}
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "stretch" }}>
+        <Sheet style={{ flex: "1 1 460px", display: "flex", flexDirection: "column", gap: 22 }}>
           {/* Overview facts — populated fields only (R5), in an aligned grid so
               labels form scanning columns. FX-14: Protocol and Registered stay in
               the Registration section, the one place that carries them. */}
           <div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               {overview.filter((f) => f.present).map((f) => (
-                <div key={f.label} style={f.wide ? { gridColumn: "span 2" } : undefined}>
+                <div key={f.label}>
                   <Field label={f.label} value={f.value} mono={f.mono} />
                 </div>
               ))}
@@ -1212,10 +1199,11 @@ function RunnerDetail({
             )}
           </Section>
 
-        </div>
+        </Sheet>
 
-        {/* Activity column — what has this runner been doing. */}
-        <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+        {/* Activity — what has this runner been doing. */}
+        {/* Wide enough that Recent jobs shows a job's name; under that the two stack. */}
+        <Sheet style={{ flex: "1 1 620px", display: "flex", flexDirection: "column", gap: 22 }}>
           {inflight.length > 0 && (
             <Section title={`Currently running (${inflight.length})`} collapseId="runners.running">
               {/* R7 — hairline rows, the same frameless treatment as every other
@@ -1236,17 +1224,6 @@ function RunnerDetail({
             </Section>
           )}
 
-          {recent.length > 0 && (
-            <Section title="Reliability" collapseId="runners.reliability">
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "14px 24px", marginBottom: 12 }}>
-                <Field label="Recent job runs" value={String(recent.length)} mono />
-                <Field label="Success rate" value={successRate == null ? "—" : `${successRate}% (${successes}/${terminal.length})`} mono />
-                <Field label="Avg duration" value={avgDur == null ? "—" : fmtDuration(avgDur)} mono />
-              </div>
-              <DurationTrend runs={recent} />
-            </Section>
-          )}
-
           {/* 25 a page, fixed: the box is as tall as the column allows, and a
               page's rows scroll inside it when they do not fit. */}
           <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill collapseId="runners.runs">
@@ -1264,28 +1241,24 @@ function RunnerDetail({
               sizes={[RECENT_JOBS_PAGE_SIZE]}
             />
           </Section>
-        </div>
+        </Sheet>
       </div>
 
-      {/* 2.7.0 — keys and certificates, side by side below the two columns.
-          They were the last two sections of the configuration column, which
-          ran a screen longer than the activity column: Recent jobs, which
-          fills what is left of its column, was mostly an empty box. Here the
-          two columns above end about level with a page of 25 runs, and
-          nothing is behind a click (each carries a warning that must show).
-          Keys takes the row when there is no certificates section. */}
-      <div style={{ display: "flex", gap: "22px 36px", flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+      {/* 2.7.0 — keys and certificates, side by side below the two: each
+          carries a warning that must show. Keys takes the row when there is no
+          certificates section. */}
+      <Sheet columns>
+        <SheetColumn>
           {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
           <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
-        </div>
+        </SheetColumn>
         {runner.id != null && runnerShowsCertGrants({ kind: runner.kind, ownerAgencyId: runner.ownerAgency?.id, canConfig }) && (
-          <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+          <SheetColumn>
             {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
             <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
-          </div>
+          </SheetColumn>
         )}
-      </div>
+      </Sheet>
 
       {/* SB — what this runner trusts. Two lists that are deliberately not
           one: what was approved here, and what the runner's own file holds.
@@ -1295,6 +1268,7 @@ function RunnerDetail({
           fingerprint that wraps is one nobody compares. */}
       {canConfig && runner.id != null && (
         // Does not fold: a key review is worked through while it is open.
+        <Sheet>
         <Section
           title="Trusted host keys"
           info={
@@ -1329,8 +1303,9 @@ function RunnerDetail({
             onChanged={onSaved}
           />
         </Section>
+        </Sheet>
       )}
-    </div>
+    </PanelStack>
   );
 }
 

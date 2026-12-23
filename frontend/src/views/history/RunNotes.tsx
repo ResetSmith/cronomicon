@@ -4,7 +4,7 @@ import type { components } from "../../api/schema";
 import { useAgencyOptional } from "../../agency";
 import { useClientPager, useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, Pager, SectionLabel } from "../../components/ui";
+import { Btn, Pager } from "../../components/ui";
 import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { isFailed } from "../../components/runVocabulary";
@@ -165,9 +165,14 @@ export function RunNotesPanel({
   ) : null;
 
   return (
-    <div data-testid="run-notes" style={{ marginBottom: 16, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "10px 12px" }}>
-      <SectionLabel
-        action={
+    // 2.7.2: a part of a sheet (panelParts.tsx), with no box of its own. It does
+    // not fold: Acknowledge stays in view.
+    <div data-testid="run-notes">
+      <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap", marginBottom: 8 }}>
+        <span role="heading" aria-level={3} style={{ fontSize: c.fontSm, fontWeight: 600, color: c.text }}>
+          Acknowledgement and notes
+        </span>
+        <span style={{ marginLeft: "auto" }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             {state}
             {acked ? (
@@ -188,10 +193,8 @@ export function RunNotesPanel({
               )
             )}
           </span>
-        }
-      >
-        Acknowledgement and notes
-      </SectionLabel>
+        </span>
+      </div>
 
       {q.loading && !q.data ? null : notes.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textMuted, padding: "4px 0 8px" }}>No notes on this run yet.</div>

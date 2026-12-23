@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { c } from "../theme";
-import { Btn, InfoBody, Section, inputStyle } from "./ui";
+import { Btn, InfoBody, inputStyle } from "./ui";
 import { fmtStamp } from "../utils/datetime";
 
 // AN-3 (the annotations plan) — the operator annotation surface,
@@ -165,10 +165,10 @@ export function CriticalChip({ title }: { title?: string }) {
 }
 
 /**
- * AnnotationSection — the display/edit block at the top of an expanded row.
+ * AnnotationSection — the notes' line in a panel's status strip (2.7.2; a
+ * section with a card of its own before).
  *
- * It sits ABOVE the overview grid and the step graph rather than below the
- * tags, because it answers "what am I looking at and who owns it" — the
+ * It sits ABOVE the setup and the step graph rather than below the tags, because it answers "what am I looking at and who owns it" — the
  * question you have before any of the fields underneath mean anything.
  *
  * Editing is open to any logged-in user (AN-Q1), matching the Tags section
@@ -183,14 +183,11 @@ export function AnnotationSection({
   onSave,
   error,
   kind,
-  line,
 }: {
   value: Annotation;
   onSave: (next: Annotation) => void;
   error?: string;
   kind: "job" | "workflow";
-  /** One line of a panel's status strip, not a section of its own. */
-  line?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [critical, setCritical] = useState(!!value.critical);
@@ -295,105 +292,31 @@ export function AnnotationSection({
       </div>
     ) : null;
 
-  if (line) {
-    if (editing) return <div><InfoBody>{info}</InfoBody>{form}</div>;
-    if (!annotated)
-      return (
-        <div>
-          {addNote}
-          {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
-        </div>
-      );
+  if (editing) return <div><InfoBody>{info}</InfoBody>{form}</div>;
+  if (!annotated)
     return (
-      <div role="group" aria-label="Notes" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        {value.critical && <CriticalChip title={`This ${kind} is marked critical`} />}
-        {value.contact && (
-          <span title="Contact" style={{ fontWeight: 600, color: c.text }}>
-            {value.contact}
-          </span>
-        )}
-        <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-          {value.notes && <NotesBody notes={value.notes} />}
-          {byline}
-        </div>
-        <Btn small onClick={start}>
-          Edit
-        </Btn>
-        {error && <div style={{ fontSize: c.fontXs, color: c.danger, flexBasis: "100%" }}>{error}</div>}
-      </div>
-    );
-  }
-
-  if (!editing && !annotated) {
-    // Empty state: one quiet affordance, not a labelled empty box. Every logged-in
-    // user can write, so there is no read-only branch that renders nothing.
-    return (
-      <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
+      <div>
         {addNote}
         {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
-      </Section>
+      </div>
     );
-  }
-
-  if (!editing) {
-    return (
-      <Section
-        title="Notes"
-        info={info}
-        collapseId={`${kind}s.notes`}
-        actions={
-          <Btn small onClick={start}>
-            Edit
-          </Btn>
-        }
-      >
-        {/* EP-1 (20260818-expanded-panels.md) — the read view sits on an opaque
-            card. The expanded row behind it is a translucent primaryBg tint over
-            the table, and free-text prose was the one thing in the panel that a
-            weak background genuinely hurt. c.panel deliberately: it inverts
-            against the tint in both themes, and c.text on c.panel is the app's
-            primary body pair — already in the WCAG matrix, so no new contrast
-            pair. The surface lives on THIS wrapper, never on NotesBody's scroll
-            container — padding there would pull the mask fade's
-            calc(100% - 1.5em) into the padding instead of over the last line.
-            Border, not shadow (house rule: a surface gets one or the other).
-            The empty state and the edit form stay card-less: one dashed button
-            on a card is a box around nothing, and the form's inputs already
-            carry their own panelInput surfaces. */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            background: c.panel,
-            border: `1px solid ${c.border}`,
-            borderRadius: c.radiusSurface,
-            padding: "10px 12px",
-          }}
-        >
-          {value.critical && (
-            <div>
-              <CriticalChip title={`This ${kind} is marked critical`} />
-            </div>
-          )}
-          {value.contact && (
-            <div style={{ fontSize: c.fontSm, color: c.text }}>
-              <span style={{ color: c.textMuted }}>Contact: </span>
-              {value.contact}
-            </div>
-          )}
-          {value.notes && <NotesBody notes={value.notes} />}
-          {byline}
-          {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
-        </div>
-      </Section>
-    );
-  }
-
   return (
-    <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
-      {form}
-    </Section>
+    <div role="group" aria-label="Notes" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      {value.critical && <CriticalChip title={`This ${kind} is marked critical`} />}
+      {value.contact && (
+        <span title="Contact" style={{ fontWeight: 600, color: c.text }}>
+          {value.contact}
+        </span>
+      )}
+      <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+        {value.notes && <NotesBody notes={value.notes} />}
+        {byline}
+      </div>
+      <Btn small onClick={start}>
+        Edit
+      </Btn>
+      {error && <div style={{ fontSize: c.fontXs, color: c.danger, flexBasis: "100%" }}>{error}</div>}
+    </div>
   );
 }
 

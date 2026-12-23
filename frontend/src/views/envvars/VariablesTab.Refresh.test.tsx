@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { DetailPanel } from "../../components/ui";
+import { PanelBar } from "../../components/panelParts";
 import { useGet } from "../../hooks";
 import { RefreshScope } from "../../components/RefreshScope";
 
@@ -24,9 +24,9 @@ describe("Shape-B panel refresh (EP-4)", () => {
     // content comes from the list, and whose Refresh gets `reloadList`.
     function Tab() {
       return (
-        <DetailPanel also={reloadList}>
+        <PanelBar also={reloadList}>
           <div data-testid="panel">value from the list row</div>
-        </DetailPanel>
+        </PanelBar>
       );
     }
     render(<Tab />);
@@ -44,16 +44,16 @@ describe("Shape-B panel refresh (EP-4)", () => {
       calls.n += 1;
       return Promise.resolve({ data: "detail" });
     };
-    // The detail's own useGet and its DetailPanel are BOTH inside the provider,
-    // because the provider is at the call site. DetailPanel deliberately does
+    // The detail's own useGet and its PanelBar are BOTH inside the provider,
+    // because the provider is at the call site. PanelBar deliberately does
     // not provide the scope itself — see its comment, and the placement
     // regression tests in RefreshScope.test.tsx.
     function Panel() {
       const q = useGet<string>(fetcher, []);
       return (
-        <DetailPanel>
+        <PanelBar>
           <span data-testid="v">{q.data ?? "…"}</span>
-        </DetailPanel>
+        </PanelBar>
       );
     }
     render(
@@ -70,9 +70,9 @@ describe("Shape-B panel refresh (EP-4)", () => {
 
   it("Refresh leads the action strip — it must not sit beside a destructive action", () => {
     render(
-      <DetailPanel actions={<button>Delete</button>}>
+      <PanelBar actions={<button>Delete</button>}>
         <div />
-      </DetailPanel>,
+      </PanelBar>,
     );
     const buttons = screen.getAllByRole("button");
     expect(buttons[0].textContent).toMatch(/refresh/i);

@@ -10,8 +10,9 @@ import { HeldByGlobal, RowUsagePanel, SecretsReportButton } from "./RowUsage";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { pubKeyFilename, toOpenSSH, toRFC4716 } from "../../utils/sshpubkey";
-import { CopyButton, CopyText, DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import { Btn, Chevron, ConfirmDialog, DetailGrid, DetailLabel, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueBoxStyle } from "./ui";
+import { CopyButton, CopyText, DetailCell, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags, Section } from "../../components/ui";
+import { PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
+import { Btn, Chevron, ConfirmDialog, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
@@ -328,14 +329,16 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                     </tr>
                     {isExp && (
                       <tr style={{ background: rowBg, borderBottom: `1px solid ${c.border}` }}>
-                        <td style={{ borderBottom: "none" }} />
-                        <DetailCell colSpan={cols.visible.length - 1} padding="2px 16px 16px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
+                        <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
                           {/* EP-4 Shape B — this panel renders the LIST ROW, so
                               "refresh this panel" means reload the list. Uses
                               reloadList, not refetch: refetch also collapses the
                               expansion, which would close the panel the button
                               was asked to refresh. */}
-                          <DetailPanel
+                          {/* 2.7.2: in the job panel's format (panelParts.tsx). No strip:
+                              nothing here has a state of its own to colour. */}
+                          <PanelStack>
+                          <PanelBar
                             also={reloadList}
                             // 2.6.2 — every action on the item, in one strip at the top of its
                             // panel, as a job's are: the row carries none (the owner).
@@ -389,12 +392,13 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               )
                             }
                           >
-                          <DetailGrid>
-                            {/* The public key fills its column, so the box
-                                runs as long as Details beside it. */}
-                            <div style={{ display: "flex", flexDirection: "column" }}>
-                              <DetailLabel
-                                action={
+                            {v.ownerAgency ? <>Belongs to {v.ownerAgency}</> : null}
+                          </PanelBar>
+                          <Sheet columns>
+                          <SheetColumn>
+                            <Section
+                                title="Public key"
+                                actions={
                                   v.publicKey ? (
                                     <CopyButton
                                       text={v.publicKey}
@@ -405,16 +409,11 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                     />
                                   ) : undefined
                                 }
-                              >
-                                Public Key
-                              </DetailLabel>
+                            >
                               <div
                                 style={{
-                                  ...valueBoxStyle(),
-                                  flex: 1,
+                                  ...valueStyle(),
                                   maxHeight: "none",
-                                  fontFamily: c.mono,
-                                  fontSize: c.fontBody,
                                   color: v.publicKey ? c.text : c.textMuted,
                                   lineHeight: 1.6,
                                 }}
@@ -424,10 +423,17 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               {v.publicKey && (
                                 <PubKeyDownload large publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
                               )}
-                            </div>
-                            <div>
-                              <DetailLabel>Details</DetailLabel>
-                              <div style={detailBoxStyle()}>
+                            </Section>
+                          <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
+                          <Section title={`Tags${tagState.tagsFor(v).length ? ` (${tagState.tagsFor(v).length})` : ""}`}>
+                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
+                            {tagState.errors[v.id] && (
+                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
+                            )}
+                          </Section>
+                          </SheetColumn>
+                          <SheetColumn>
+                            <Section title="Details">
                                 <DetailRow label="Key Type" value={v.keyType || "—"} />
                                 <DetailRow
                                   label="Fingerprint"
@@ -447,10 +453,11 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
                                 <DetailRow label="Last Rotated" value={fmtStampFull(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
-                              </div>
-                            </div>
-                          </DetailGrid>
+                            </Section>
+                          </SheetColumn>
+                          </Sheet>
                           {v.id && (
+                            <Sheet>
                             <KeyRunnersPanel
                               cred={v}
                               onReplace={() => setEditing(v)}
@@ -459,19 +466,12 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 reloadList();
                               }}
                             />
+                            </Sheet>
                           )}
-                          </DetailPanel>
-                          <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
-                          <div style={{ marginTop: 12 }}>
-                            <DetailLabel>Tags</DetailLabel>
-                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
-                            {tagState.errors[v.id] && (
-                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
-                            )}
-                          </div>
                           {/* 2.6.2 — what grows or opens comes last in a panel (the owner):
                               the usage history sat between Details and the reference. */}
-                          {v.id && <RowUsagePanel kind="key" id={v.id} />}
+                          {v.id && <Sheet><RowUsagePanel kind="key" id={v.id} /></Sheet>}
+                          </PanelStack>
                         </DetailCell>
                       </tr>
                     )}

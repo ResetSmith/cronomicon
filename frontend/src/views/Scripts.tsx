@@ -6,9 +6,11 @@ import { useGet, rows, useClientPager, useColumnWidths, useInlineTags, useTableS
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
+import { PERMISSIONS } from "../api/permissions";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle, codeBlock } from "../components/ui";
+import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle, codeBlock } from "../components/ui";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
@@ -496,70 +498,37 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, fontFamily: c.mono }}>Scripts / {scriptDisplayPath(s)}</div>
-        <RefreshButton />
-        {/* Hand-off into the composer with this script preselected (?script= is
-            consumed by JobComposer / ScriptPicker, which resolves by name). */}
-        {canCompose && (
-          <Link to={`/compose?script=${encodeURIComponent(name)}`} style={{ textDecoration: "none" }}>
-            <Btn small primary>+ Create Job</Btn>
-          </Link>
-        )}
-      </div>
-      <div style={{ display: "flex", gap: 28, flexWrap: "wrap", fontSize: c.fontSm }}>
-        <Field label="Run type" value={s.runType ?? "—"} mono />
-        <Field label="Source file" value={s.sourcePath ?? "—"} mono />
-        <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
-      </div>
-
-      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="scripts.tags">
-        <TagEditor tags={tags} onChange={onSaveTags} />
-        {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
-        </div>
-      </Section>
-
-      {warnings.length > 0 && (
-        <Section
-          title={`Lint (${warnings.length})`}
-          collapseId="scripts.lint"
-          mark={dangers.length > 0 ? `⚠ ${dangers.length} serious` : undefined}
-        >
-          {dangers.length > 0 && (
-            <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
-          )}
-          {/* 2.7.0: a wrap of chips stops at about five rows and scrolls. */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
-            {warnings.map((w, i) => (
-              <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />
-            ))}
+    // 2.7.2: in the job panel's format (panelParts.tsx). No strip: a script has
+    // no state of its own.
+    <PanelStack>
+      <PanelBar
+        actions={
+          // Hand-off into the composer with this script preselected (?script= is
+          // consumed by JobComposer / ScriptPicker, which resolves by name).
+          canCompose && (
+            <Link to={`/compose?script=${encodeURIComponent(name)}`} style={{ textDecoration: "none" }}>
+              <Btn small primary>+ Create Job</Btn>
+            </Link>
+          )
+        }
+      >
+        <OwnerWords source="git" sourcePath={s.sourcePath ?? scriptDisplayPath(s)} />
+      </PanelBar>
+      <Sheet columns>
+        <SheetColumn>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "14px 24px" }}>
+            <Field label="Run type" value={s.runType ?? "—"} mono />
+            <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
+            <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
           </div>
-        </Section>
-      )}
-
-      <ScriptBody script={s} />
-
-      <div>
-        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} capped />
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          ✓ already defined as an Env Var or Secret · ● required · ○ optional (the script supplies a default).
-          A job gives them a value as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for
-          one run.
-        </div>
-      </div>
-
       {/* Kept mounted while folded: the editor holds a draft until Save. */}
       <Section title="What this script receives" collapseId="scripts.receives" keepMounted>
         <ReferenceBindingsEditor owner={{ script: name }} scope="" runType={s.runType} />
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
           Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
           such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
-          run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the Manage Env
-          Vars permission.
+          run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the {PERMISSIONS.manageEnvVars.label}
+          permission.
         </div>
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
           A script has no scope of its own, so each reference is checked against the <strong>agency-wide</strong> rows
@@ -594,7 +563,50 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
           </div>
         )}
       </Section>
-    </div>
+        </SheetColumn>
+        <SheetColumn>
+      {warnings.length > 0 && (
+        <Section
+          title={`Lint (${warnings.length})`}
+          collapseId="scripts.lint"
+          mark={dangers.length > 0 ? `⚠ ${dangers.length} serious` : undefined}
+        >
+          {dangers.length > 0 && (
+            <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
+          )}
+          {/* 2.7.0: a wrap of chips stops at about five rows and scrolls. */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
+            {warnings.map((w, i) => (
+              <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <div>
+        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} capped />
+        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
+          ✓ already defined as an Env Var or Secret · ● required · ○ optional (the script supplies a default).
+          A job gives them a value as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for
+          one run.
+        </div>
+      </div>
+
+      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="scripts.tags">
+        <TagEditor tags={tags} onChange={onSaveTags} />
+        {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
+        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
+          Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
+        </div>
+      </Section>
+        </SheetColumn>
+      </Sheet>
+      {s.sourceKind && (
+        <Sheet>
+          <ScriptBody script={s} />
+        </Sheet>
+      )}
+    </PanelStack>
   );
 }
 

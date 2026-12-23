@@ -1,6 +1,7 @@
+import { useContext } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { CHIPS_MAX_H } from "./ui";
+import { CHIPS_MAX_H, SectionLook } from "./ui";
 
 type Variable = components["schemas"]["ScriptVariable"];
 
@@ -38,6 +39,8 @@ export function ScriptVariablesPanel({
   /** Stop the chips at about five rows and scroll (an expanded panel, 2.7.0); the heading has the count. */
   capped?: boolean;
 }) {
+  // On a panel's sheet the headings are plain (2.7.2).
+  const plain = useContext(SectionLook) === "plain";
   const vars = variables ?? [];
   const notAnalyzed = !!runType && NOT_ANALYZED.has(runType);
   const isSatisfied = (name: string) => satisfied?.has(name) ?? false;
@@ -46,7 +49,7 @@ export function ScriptVariablesPanel({
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <span style={label()}>{title}</span>
+        <span style={plain ? { fontSize: c.fontSm, fontWeight: 600, color: c.text } : label()}>{title}</span>
         {!notAnalyzed && vars.length > 0 && <span style={{ fontSize: c.fontXs, color: c.textMuted }}>({vars.length})</span>}
         {onAdd && missing.length > 1 && (
           <button
