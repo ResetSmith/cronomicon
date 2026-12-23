@@ -1,3 +1,4 @@
+import { Reason } from "./Reason";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { c } from "../theme";
@@ -10,7 +11,7 @@ import { byCount } from "../utils/words";
 // one remaining run chart. Theme tokens are still read at render, never hoisted
 // to module consts (theme-staleness rule).
 
-type Failure = { reason: string; count: number };
+type Failure = { reason: string; text?: string; count: number };
 // The API also returns per-day `buckets`; the charts that consumed them were
 // removed (JP-1) and the field is deliberately not modeled here.
 type Analytics = {
@@ -158,7 +159,7 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
               style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: c.fontSm, paddingBottom: 3 }}
             >
               <span style={{ color: c.danger, fontWeight: 700, minWidth: 26 }}>{f.count}</span>
-              <span style={{ color: c.textSec, wordBreak: "break-word" }}>{f.reason}</span>
+              <span style={{ color: c.textSec, wordBreak: "break-word" }}><Reason stored={f.reason} text={f.text} /></span>
             </div>
           ))}
         </div>

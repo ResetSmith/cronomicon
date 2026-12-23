@@ -16185,6 +16185,7 @@ components:
             type: object
             properties:
               reason: { type: string }
+              text: { type: string, description: v2.7.2 — the reason in words, where it is stored as a code. }
               count: { type: integer }
 
     DefinitionRevision:

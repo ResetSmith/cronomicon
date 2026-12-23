@@ -11165,6 +11165,8 @@ export interface components {
             /** @description The window's most common failure reasons, most frequent first (max 8). */
             failures?: {
                 reason?: string;
+                /** @description v2.7.2 — the reason in words */
+                text?: string;
                 count?: number;
             }[];
         };

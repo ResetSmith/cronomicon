@@ -4,5 +4,7 @@
 // guides list the problems by code. No screen turns a code into words itself.
 export function Reason({ stored, text }: { stored?: string | null; text?: string | null }) {
   if (!stored) return null;
-  return text ? <span title={stored}>{text}</span> : <>{stored}</>;
+  // A run's detail breaks its values anywhere, for its ids: a sentence breaks
+  // between words.
+  return <span title={text ? stored : undefined} style={{ wordBreak: "normal", overflowWrap: "anywhere" }}>{text || stored}</span>;
 }

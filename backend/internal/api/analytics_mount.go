@@ -11,6 +11,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/agencyctx"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 )
 
 // Run analytics (SL-E, the prod-features plan §3).
@@ -55,6 +56,8 @@ type analyticsBucket struct {
 type analyticsFailure struct {
 	Reason string `json:"reason"`
 	Count  int    `json:"count"`
+	// Text is Reason in words, where they differ (2.7.2 P12-1).
+	Text string `json:"text,omitempty"`
 }
 
 type analyticsResponse struct {
@@ -289,7 +292,7 @@ func (s *Server) runAnalytics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for reason, n := range failureReasons {
-		out.Failures = append(out.Failures, analyticsFailure{Reason: reason, Count: n})
+		out.Failures = append(out.Failures, analyticsFailure{Reason: reason, Text: runreason.Differs(reason), Count: n})
 	}
 	sort.Slice(out.Failures, func(i, j int) bool {
 		if out.Failures[i].Count != out.Failures[j].Count {
