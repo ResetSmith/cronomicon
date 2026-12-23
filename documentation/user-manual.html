@@ -2796,7 +2796,7 @@
                         <code>source/jobname</code>; a custom key is shared within the job's agency only) plus a
                         policy: <strong>Allow</strong> (default),
                         <strong>Forbid</strong>, or <strong>Skip</strong>. A Forbid-suppressed fire is recorded once per
-                        blocking episode as a terminal <span class="pill mut"><span class="dot"></span>skipped</span>
+                        blocking episode, schedule and day as a terminal <span class="pill mut"><span class="dot"></span>skipped</span>
                         run, so it doesn't silently vanish.
                         <strong>A workflow's step is stricter</strong>: whatever the policy, it does not start while
                         any workflow's step (the same workflow started twice, or another arm of it, included), or a
@@ -7576,9 +7576,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     summary cut short with the whole of it on hover. The choice is remembered in this browser.
                 </p>
                 <p>Cards that involve a runner carry a chip with the runner's <strong>name</strong>; on a run an
-                    operator stopped, both the person and the runner show. A service account shows as <em>Token
-                    &lt;name&gt;</em> and a file watch as <em>File arrival</em>, as in History; the search box and the
-                    hover text have the stored name, <code>svc:&lt;name&gt;</code>. Drain, key-scan and resync events name the
+                    operator stopped, both the person and the runner show. A workflow that a service account started
+                    shows <em>Token &lt;name&gt;</em>, as in History; the search box and the hover text have the stored
+                    name, <code>svc:&lt;name&gt;</code>. Drain, key-scan and resync events name the
                     operator who requested them.</p>
                 <p>Since 2.7.2 the card of a run that was a workflow's step names the workflow (<em>load-customers
                         &middot; in nightly-load</em>), and a search for the workflow finds it. The card of a failed
@@ -10810,7 +10810,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     </dd>
                     <dt>concurrency_key / concurrency_policy</dt>
                     <dd>A grouping key (default <code>source/jobname</code>) and a policy — Allow (default), Forbid, or
-                        Skip — gating concurrent runs. A Forbid-suppressed fire is recorded once per episode as a <span
+                        Skip — gating concurrent runs. A Forbid-suppressed fire is recorded once per episode and day as a <span
                             class="pill mut"><span class="dot"></span>skipped</span> run.</dd>
                     <dt>Control plane</dt>
                     <dd>Cronomicon's role: it schedules and tracks jobs, and runners execute them. With no agent

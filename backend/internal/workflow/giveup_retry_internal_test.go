@@ -1,7 +1,10 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"sync"
 	"testing"
 	"time"
 )
@@ -10,6 +13,58 @@ import (
 // retried. The next attempt met the first: refused as already active, which then
 // stood as the reason, whatever the job's policy (a step always holds the key);
 // or, where the first had ended during the backoff, it ran the job again.
+func TestAStepIsWhatItsRunWasLeftAs(t *testing.T) {
+	e := identityPool(t)
+	for id, want := range map[string]struct {
+		status string
+		goesOn bool
+	}{"running": {"danger", true}, "success": {"success", false}, "warning": {"success", false}, "failure": {"danger", false}, "": {"danger", false}} {
+		if id != "" {
+			if _, err := e.db.Exec(`INSERT INTO runs (id, job_name, run_type, status, triggered_by, trigger_kind, created_at)
+				VALUES (?1, 'load', 'bash', ?1, 't', 'workflow', 't')`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if status, goesOn := e.asLeft(context.Background(), id); status != want.status || goesOn != want.goesOn {
+			t.Errorf("%q: %s, goes on %v; want %+v", id, status, goesOn, want)
+		}
+	}
+}
+
+// Cancelling a workflow is no error: the walk does not go on to read its step.
+func TestACancelledWalkLogsNoError(t *testing.T) {
+	e := identityPool(t)
+	var log lockedBuffer
+	e.log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelError}))
+	if _, err := e.db.Exec(`INSERT INTO jobs (uid, name, run_type, timeout_seconds, synced_at) VALUES ('uid-load', 'load', 'bash', 60, 't')`); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Trigger(context.Background(), TriggerParams{WorkflowName: "nightly", WorkflowID: 1, TriggeredBy: "t@example.com",
+		Steps: []Step{{Type: "job", Name: "load"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		r, err := e.db.Exec(`UPDATE runs SET status = 'running' WHERE workflow_run_id = ? AND status = 'queued'`, res.TraceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := r.RowsAffected(); n == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the step was never queued")
+		}
+	}
+	if !e.Cancel(context.Background(), res.TraceID) {
+		t.Fatal("not cancelled")
+	}
+	time.Sleep(500 * time.Millisecond) // the walk ends
+	if out := log.String(); out != "" {
+		t.Errorf("logged:\n%s", out)
+	}
+}
+
 func TestAStepGivenUpOnWhileItRunsIsNotRetried(t *testing.T) {
 	for _, policy := range []string{"Allow", "Forbid"} {
 		t.Run(policy, func(t *testing.T) {
@@ -56,4 +111,22 @@ func TestAStepGivenUpOnWhileItRunsIsNotRetried(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lockedBuffer is a log written by the walk and read by the test.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

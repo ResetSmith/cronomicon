@@ -1,5 +1,5 @@
 // Every address the app links to is one it mounts. A link to an unmounted path
-// opens a blank page and says nothing: it happened twice with "/history"
+// opens "There is no page at this address" (nothing at all before 2.7.2): it happened twice with "/history"
 // (History is mounted at /runs), in the reaction links and then in a scope's
 // certificate section. This reads the routes from App.tsx and every literal
 // target of a Link, a NavLink, a Navigate or navigate() from the source.
@@ -27,8 +27,9 @@ describe("in-app addresses", () => {
   it("reads the routes and the links", () => {
     expect(mounted.has("/runs")).toBe(true);
     expect(mounted.has("/history")).toBe(false);
-    // The catch-all draws "no page at this address": it mounts no link's target.
-    expect([...mounted].filter((p) => p.includes("*"))).toEqual([]);
+    // The catch-all is no link's target, and is not read as one.
+    expect(readFileSync(join(SRC, "App.tsx"), "utf8")).toContain('<Route path="*" element={<NotFound />} />');
+    expect(mounted.has("/*")).toBe(false);
     expect(targets('<Link to={`/history?trace=${x}`}>')).toEqual(["/history"]);
     expect(targets('navigate("/jobs?job=1")')).toEqual(["/jobs"]);
   });

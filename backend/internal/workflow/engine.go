@@ -608,7 +608,7 @@ func (e *Engine) runStep(
 // runJob enqueues a child run with the given trace id and polls until it reaches a
 // terminal state. refused reports that the engine itself decided the step must
 // not run and inserted its child row already failed, or that its run goes on
-// past the walk's wait (stillRuns) — as opposed to a step that ran and failed,
+// past the walk's wait (asLeft) — as opposed to a step that ran and failed,
 // or could not be enqueued at all — which runStep reads as "do not retry".
 func (e *Engine) runJob(
 	ctx context.Context,
@@ -915,21 +915,46 @@ func (e *Engine) runJob(
 		maxWait = time.Duration(jd.timeout)*time.Second + e.waitGrace
 	}
 	status = e.waitForRun(ctx, traceID, maxWait)
-	return status, stepStatus != "queued" || (status == "danger" && e.stillRuns(ctx, traceID))
+	goesOn := false
+	if status == "danger" && ctx.Err() == nil { // a walk that was ended retries nothing
+		status, goesOn = e.asLeft(ctx, traceID)
+	}
+	return status, stepStatus != "queued" || goesOn
 }
 
-// stillRuns is true of a run the walk stopped waiting for that has not ended.
-// Its step is not retried: the next attempt would be refused as already active
-// (a step holds its job's key), or, once this one had ended, run the job again.
-// A run that cannot be read is taken to run still.
-func (e *Engine) stillRuns(ctx context.Context, traceID string) bool {
-	var status string
-	err := e.db.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, traceID).Scan(&status)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		e.log.Error("workflow: read a step the walk stopped waiting for", "trace", traceID, "err", err)
-		return true
+// asLeft is a step's status once the walk has stopped waiting for its run, and
+// whether that run goes on. A step whose run goes on is not retried: the next
+// attempt would be refused as already active (a step holds its job's key), or,
+// once this one had ended, run the job again. One that ended just as the walk
+// gave up is what it ended as. A run that cannot be read is taken to go on; one
+// that is gone does not.
+func (e *Engine) asLeft(ctx context.Context, traceID string) (status string, goesOn bool) {
+	var stored string
+	err := e.db.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, traceID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "danger", false
 	}
-	return status == "running"
+	if err != nil {
+		e.log.Error("workflow: read a step the walk stopped waiting for", "trace", traceID, "err", err)
+		return "danger", true
+	}
+	if ended := stepOutcome(stored); ended != "" {
+		return ended, false
+	}
+	return "danger", stored == "running"
+}
+
+// stepOutcome is a run's stored status as its step's, "" while it has not ended.
+func stepOutcome(stored string) string {
+	switch stored {
+	case "success", "warning":
+		return "success"
+	case "failure", "killed", "danger":
+		return "danger"
+	case "skipped":
+		return "skipped"
+	}
+	return ""
 }
 
 // effectiveRetry resolves a step's retry config (WB-R1, D3): the per-step value
@@ -1144,13 +1169,8 @@ func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Du
 				e.log.Error("workflow: poll run status", "trace", traceID, "err", err)
 				continue
 			}
-			switch status {
-			case "success", "warning":
-				return "success"
-			case "failure", "killed", "danger":
-				return "danger"
-			case "skipped":
-				return "skipped"
+			if ended := stepOutcome(status); ended != "" {
+				return ended
 			}
 			// queued or running — keep waiting.
 		}

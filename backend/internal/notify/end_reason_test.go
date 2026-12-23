@@ -29,6 +29,7 @@ func TestAJobsAlertSaysWhy(t *testing.T) {
 		"runner_lost":                       "its runner stopped answering, restarted or was removed while the job was running",
 		"executor_lost":                     "Cronomicon restarted, or lost track of the run, while the local runner was running it",
 		"orchestrator_lost":                 "its workflow was cut off, and the run was ended with it",
+		"timed_out":                         "it ran past its timeout, and was ended",
 		"drain_timeout":                     "its runner was being drained, and the run did not finish in time",
 		"key_not_assigned":                  "it needs an SSH key its runner is not assigned",
 		"host_key_unverified: web-1, web-2": "the runner has no approved host key for web-1, web-2",

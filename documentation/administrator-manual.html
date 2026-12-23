@@ -12938,7 +12938,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dd>A grouping key (an operator-set custom key, else the job's uid, else
                         <code>source/name</code>) and a policy (<strong>Allow</strong>, the default;
                         <strong>Forbid</strong>; or <strong>Queue</strong>) that gate concurrent runs. A fire that
-                        Forbid suppresses is recorded one time per episode, as a <span class="pill mut"><span
+                        Forbid suppresses is recorded one time per episode and day, as a <span class="pill mut"><span
                                 class="dot"></span>skipped</span> run; Queue parks the fire (cap 3 per key) until the
                         gate clears (&sect;4.4).</dd>
                     <dt>Control plane</dt>

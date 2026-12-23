@@ -740,7 +740,8 @@ func (s *Scheduler) fire(source, jobName, jobUID, runType, scope, policy, concKe
 			JobName: jobName, JobSource: source, JobUID: jobUID, RunType: runType, Scope: scope,
 			TargetHost: jobTargetHost.String, ScheduleName: scheduleName,
 			ConcurrencyKey: effectiveConcKey, Executor: executor,
-		}, skipRecord{Reason: runref.QueuedReasonUnboundReferences, Mode: dedupeEpisode}); err != nil {
+		}, skipRecord{Reason: runref.QueuedReasonUnboundReferences, Mode: dedupeEpisode,
+			Day: calendar.DayOf(time.Now(), s.location()), Loc: s.location()}); err != nil {
 			s.log.Error("scheduler: record unbound-reference skip", "job", jobName, "err", err)
 		}
 		return
@@ -895,10 +896,11 @@ func (s *Scheduler) holdOrSkip(ctx context.Context, params EnqueueParams, jobNam
 		return
 	}
 	// V1.1-12: surface the suppressed fire in History as a terminal
-	// 'skipped' run (best-effort; de-duped per blocking episode).
+	// 'skipped' run (best-effort; de-duped per blocking episode and day).
 	if err := s.recordSuppression(ctx, params, skipRecord{
 		Reason: "Skipped: a run for this job is already active (Forbid policy)",
 		Mode:   dedupeEpisode,
+		Day:    calendar.DayOf(time.Now(), s.location()), Loc: s.location(),
 	}); err != nil {
 		s.log.Error("scheduler: record skipped fire", "job", jobName, "err", err)
 	}
@@ -1194,7 +1196,9 @@ const (
 	// dedupeEpisode collapses a storm of suppressions into one record per
 	// blocking episode: a no-op while the most recent non-calendar run for this
 	// concurrency key is already skipped. Correct for Forbid, where the same
-	// blocker suppresses every fire until it clears.
+	// blocker suppresses every fire until it clears. With Day set (every
+	// production caller), one record per schedule entry and day of the episode:
+	// that is what missed-run detection asks for (see skipAlreadyRecorded).
 	dedupeEpisode skipDedupe = iota
 	// dedupeDay collapses to one record per suppressed DAY per schedule entry.
 	// Correct for calendar suppression, where the "episode" rule would record a
@@ -1246,7 +1250,7 @@ type skipRecord struct {
 	// Day is the app-zone day the fire landed on ('YYYY-MM-DD'), used by
 	// dedupeDay. Empty disables day de-duping (every suppression records), which
 	// is the correct degradation for callers that do not use dedupeDay.
-	// Under dedupeEpisodeReason it is optional and bounds the episode by the day.
+	// Under the two episode modes it is optional and bounds the episode by the day.
 	Day string
 	// TriggerKind and TriggeredBy are the start the record stands for, when it
 	// was not the schedule's (2.5.3, CA-32: a service account's trigger, a
@@ -1483,7 +1487,27 @@ func skipAlreadyRecorded(ctx context.Context, database *sql.DB, p EnqueueParams,
 		if err != nil {
 			return false, nil // no prior run (or unreadable): record it
 		}
-		return last == "skipped", nil
+		if last != "skipped" || rec.Day == "" {
+			return last == "skipped", nil
+		}
+		// 2.7.2: that skip may be another job's that shares the custom key, or
+		// yesterday's for a job that has run past midnight. Missed-run detection
+		// takes neither for this fire (fireExplained, check 3) and alerted it as
+		// missed: the episode is recorded once per entry and day.
+		var createdAt string
+		err = database.QueryRowContext(ctx, `
+			SELECT created_at FROM runs
+			 WHERE `+jobRowsOfEntrySQL+` AND COALESCE(schedule_name,'') = ?4
+			   AND concurrency_key = ?5 AND status = 'skipped' AND suppressed_by_calendar IS NULL
+			 ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+			p.JobUID, p.JobName, p.jobSourceOrDefault(), p.ScheduleName, p.ConcurrencyKey).Scan(&createdAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("check recorded skips: %w", err)
+		}
+		return calendar.DayOf(parseStamp(createdAt), rec.Loc) == rec.Day, nil
 	}
 }
 

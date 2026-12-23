@@ -16,9 +16,8 @@ const ROWS = [
   { id: 2, kind: "run-end", outcome: "warning", actor: "bob@corp.example", runnerName: "runner-west", jobName: "stopped", at: "2026-08-25T09:00:00Z" },
   // No runner at all: unchanged from before the band.
   { id: 3, kind: "config", actor: "alice@corp.example", runnerName: null, summary: "settings updated", at: "2026-08-25T08:00:00Z" },
-  // 2.7.2: a service account, and a file watch.
-  { id: 4, kind: "run-start", actor: "svc:ci", runnerName: null, jobName: "deploy", at: "2026-08-25T07:00:00Z" },
-  { id: 5, kind: "run-start", actor: "watcher:0198", runnerName: null, jobName: "import", at: "2026-08-25T06:00:00Z" },
+  // 2.7.2: a workflow a service account started.
+  { id: 4, kind: "workflow-start", actor: "svc:ci", runnerName: null, workflowName: "deploy", at: "2026-08-25T07:00:00Z" },
 ];
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -30,7 +29,7 @@ vi.mock("../api/client", async (importOriginal) => {
         if (path === "/activity") {
           return { data: { items: ROWS, totalItems: ROWS.length, totalPages: 1, page: 1, pageSize: 25 } };
         }
-        if (path === "/activity/actors") return { data: { users: [], runners: [], system: ["svc:ci", "watcher:0198"] } };
+        if (path === "/activity/actors") return { data: { users: ["svc:ci@corp"], runners: [], system: ["svc:ci"] } };
         if (path === "/me") return { data: { email: "op@ex.com", roles: ["operator"] } };
         return { data: [] };
       }),
@@ -74,14 +73,13 @@ describe("Activity — runner chip (AA-3)", () => {
     expect(q.getByText("bob@corp.example")).toBeTruthy();
   });
 
-  it("names a service account and a file watch as History does; the filter sends what is stored", async () => {
+  it("names a service account as History does; the filter sends what is stored", async () => {
     const { q } = await renderFeed();
     expect(q.getByText("Token ci", { selector: "span" }).title).toBe("svc:ci");
-    expect(q.getByText("File arrival", { selector: "span" }).title).toBe("watcher:0198");
     expect(q.getByText("alice@corp.example").title).toBe("");
     const options = [...(q.getByLabelText("Filter by actor") as HTMLSelectElement).options].map((o) => [o.value, o.text]);
     expect(options).toContainEqual(["s:svc:ci", "Token ci"]);
-    expect(options).toContainEqual(["s:watcher:0198", "File arrival (0198)"]);
+    expect(options).toContainEqual(["u:svc:ci@corp", "Token ci@corp"]); // the server lists a name with "@" as a user
   });
 
   it("leaves a runner-less row exactly as it was", async () => {

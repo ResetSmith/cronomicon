@@ -163,9 +163,6 @@ const KINDS: { value: string; label: string }[] = [
 
 // The stored actor, as a tooltip where the label says something else.
 const rawActor = (actor: string) => (actorLabel(actor) === actor ? undefined : actor);
-// In the filter two runners' file watches would read alike.
-const systemActor = (actor: string) =>
-  actor.startsWith("watcher:") ? `${actorLabel(actor)} (${actor.slice("watcher:".length)})` : actorLabel(actor);
 
 // The actor filter is ONE choice across three groups, so it is one piece of
 // state rather than a user-picker plus a runner-picker (AA-Q3). Which group the
@@ -314,7 +311,7 @@ export function Activity() {
   const items = pg.items;
   const anyFilter = !!search || kind !== "All" || mineOnly || !!actorSel;
   // What the empty state should call the thing it found nothing for.
-  const chosenActor = mineOnly ? "you" : actorSel && (actorSel.group === "system" ? systemActor(actorSel.value) : actorSel.value);
+  const chosenActor = mineOnly ? "you" : actorSel && actorLabel(actorSel.value);
 
   // Grouped per PAGE: filtering and paging both change which events are
   // adjacent, and the collapsed row must describe what the operator is
@@ -381,7 +378,7 @@ export function Activity() {
             {!!facets?.users?.length && (
               <optgroup label="Users">
                 {facets.users.map((u) => (
-                  <option key={u} value={actorOptionValue("user", u)}>{u}</option>
+                  <option key={u} value={actorOptionValue("user", u)}>{actorLabel(u)}</option>
                 ))}
               </optgroup>
             )}
@@ -395,7 +392,7 @@ export function Activity() {
             {!!facets?.system?.length && (
               <optgroup label="System">
                 {facets.system.map((sa) => (
-                  <option key={sa} value={actorOptionValue("system", sa)}>{systemActor(sa)}</option>
+                  <option key={sa} value={actorOptionValue("system", sa)}>{actorLabel(sa)}</option>
                 ))}
               </optgroup>
             )}

@@ -162,15 +162,18 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **A false "did not run" alert.** A workflow that skipped a job, because its
   branch took the other arm, left a record that hid the next *skipped* row of
   the job's own schedule. So where that schedule came due while the job was
-  still running, and was rightly skipped, it was reported as a missed run.
+  still running, and was rightly skipped, it was reported as a missed run. So
+  was a skipped run of a job that had been running since the day before, or
+  that shares its overlap key with another job, or that a schedule is refused
+  for its credentials day after day. Such a job now has a *skipped* run for each
+  schedule and each day it is held, where it had one for as long as it was held.
 - **A workflow retried a step whose job was still running.** Once it gave up on
   a step past its timeout, a step with retries was started again: refused as
   "already active", which then stood as the reason, or, where the first run
   ended in between, run a second time. It is not retried; the job is left to
   finish, and the reason is that it was still running.
-- **Activity showed a service account as `svc:name`** and a file watch by its
-  runner's id. They read *Token name* and *File arrival*, as in History; hover
-  for the stored name.
+- **Activity showed a workflow's service account as `svc:name`.** It reads
+  *Token name*, as in History; hover for the stored name.
 - **Two people running one Forbid or Queue job in the same moment**: the second
   was answered 500, and a scheduled fire that lost such a race left only an
   error in the log. Under Forbid they are now the 409 `concurrency_conflict`
