@@ -488,6 +488,82 @@ describe("what a runner trusts", () => {
     expect(screen.getByText("Rejected")).toBeTruthy();
   });
 
+  it("shows five rows and scrolls, the problems first, and narrows to them or to a host", async () => {
+    const present = (id: number) => led({ id, host: `10.1.0.${id}`, hostName: `web0${id}`, presentInFile: true });
+    hostKeys = {
+      pending: 0,
+      inForce: [
+        present(1), present(2), present(3), present(4),
+        led({ id: 5, host: "10.1.0.5", hostName: "queued05", deliveredAt: undefined, presentInFile: undefined }),
+        led({ id: 6, host: "10.1.0.6", hostName: "lost06", presentInFile: false }),
+      ],
+      history: [],
+      knownHosts: {
+        reportedAt: "2026-10-02T08:00:00Z",
+        truncated: false,
+        entries: [
+          ...[1, 2, 3, 4].map((n) => ({ line: n, hosts: `10.1.0.${n}`, hashed: false, marker: "" as const, keyType: "ssh-ed25519", fingerprint: FP("1"), approvedHere: true })),
+          { line: 5, hosts: "legacy-box", hashed: false, marker: "", keyType: "ssh-rsa", fingerprint: FP("L"), approvedHere: false },
+          { line: 6, hosts: "*.old", hashed: false, marker: "revoked", keyType: "ssh-rsa", fingerprint: FP("R"), approvedHere: false },
+        ],
+      },
+    };
+    render(<TrustedHostKeys runner={RUNNER} canScan />);
+    const approved = await screen.findByRole("region", { name: "Approved in Cronomicon" });
+    const file = screen.getByRole("region", { name: "Present in the runner's known_hosts file" });
+    const firstCells = (el: HTMLElement, cell: number) => within(el).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[cell].textContent);
+    expect(approved.style.overflowY).toBe("auto");
+    expect(approved.style.maxHeight).not.toBe("");
+    expect(firstCells(approved, 0).map((t) => t?.slice(0, 6))).toEqual(["lost06", "queued", "web011", "web021", "web031", "web041"]);
+    expect(firstCells(file, 0)).toEqual(["6", "5", "1", "2", "3", "4"]);
+
+    // Only the problems: one approved key, two lines of the file.
+    fireEvent.click(button("Problems (1)"));
+    expect(screen.queryByText("web01")).toBeNull();
+    expect(screen.getByText("lost06")).toBeTruthy();
+    expect(screen.getByText("1 of 6 shown")).toBeTruthy();
+    // The heading still says how many there are.
+    expect(screen.getByText("Approved in Cronomicon (6)")).toBeTruthy();
+    fireEvent.click(button("Problems (2)"));
+    expect(screen.getByText("2 of 6 shown")).toBeTruthy();
+
+    // By host, and words of its own when nothing matches.
+    fireEvent.click(screen.getAllByRole("button", { name: "All" })[0]);
+    const find = screen.getByLabelText("Filter: Approved in Cronomicon");
+    fireEvent.change(find, { target: { value: "WEB03" } });
+    expect(screen.getByText("web03")).toBeTruthy();
+    expect(screen.queryByText("lost06")).toBeNull();
+    fireEvent.change(find, { target: { value: "nowhere" } });
+    expect(screen.getByText("No key matches the filter.")).toBeTruthy();
+    expect(screen.queryByText("No keys have been approved for this runner.")).toBeNull();
+  });
+
+  it("goes back to every key when the last problem is put right", async () => {
+    const keys = (lost: boolean) => [1, 2, 3, 4, 5, 6].map((id) => led({ id, host: `10.1.0.${id}`, hostName: `web0${id}`, presentInFile: !(lost && id === 6) }));
+    hostKeys = { ...hostKeys, inForce: keys(true) };
+    render(<TrustedHostKeys runner={RUNNER} canScan />);
+    fireEvent.click(await screen.findByRole("button", { name: "Problems (1)" }));
+    expect(screen.queryByText("web01")).toBeNull();
+    hostKeys = { ...hostKeys, inForce: keys(false) };
+    fireEvent.click(button("Send the key for web06 again"));
+    expect(await screen.findByText("web01")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Problems/ })).toBeNull();
+  });
+
+  it("offers no filter and no scroll on a short list, and no problems for the local runner", async () => {
+    hostKeys = { ...hostKeys, inForce: [led({ id: 1, host: "10.1.0.5", hostName: "web01", presentInFile: false })] };
+    const { unmount } = render(<TrustedHostKeys runner={RUNNER} canScan />);
+    await screen.findByText("web01");
+    expect(screen.queryByLabelText(/^Filter:/)).toBeNull();
+    expect(screen.queryByRole("region")).toBeNull();
+    unmount();
+    hostKeys = { ...hostKeys, inForce: [1, 2, 3, 4, 5, 6].map((id) => led({ id, host: `10.1.0.${id}`, hostName: `web0${id}`, presentInFile: false })) };
+    render(<TrustedHostKeys runner={{ ...RUNNER, local: true }} canScan />);
+    await screen.findByText("web01");
+    expect(screen.getByLabelText("Filter: Approved in Cronomicon")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Problems/ })).toBeNull();
+  });
+
   it("says so when the runner has not reported its file, rather than showing an empty list as fact", async () => {
     hostKeys = { ...hostKeys, inForce: [led({ id: 1, host: "10.1.0.5" })] };
     render(<TrustedHostKeys runner={RUNNER} canScan />);

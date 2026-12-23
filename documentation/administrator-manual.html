@@ -9003,6 +9003,9 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         <em>Certificate authority</em>. A hashed entry cannot show its host name and is matched
                         by fingerprint.</li>
                 </ul>
+                <p>Each list shows five rows and scrolls to the rest. The problems come first: an approved key that
+                    is <em>Not in the file</em>, and each line of the file that is not <em>Approved here</em>. Use
+                    <strong>Problems</strong> to show only these, or type a host or a fingerprint in the box.</p>
                 <p><strong>The report wins over the stamps.</strong> An approved key that the last complete report
                     does not hold loses its confirmation and is not counted as trusted in a scope's coverage. A
                     retired key that is still in the file is queued for removal again, at most one time each hour

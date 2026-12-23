@@ -8540,6 +8540,11 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         runner reports when it starts and after every change made from here; <strong>Ask for a fresh
                             report</strong> requests one. A very long file is shown to its first 5,000 entries.</li>
                 </ul>
+                <p>Each list shows five rows and scrolls to the rest, with its problems at the top: approved keys that
+                    are <em>Not in the file</em>, and lines of the file that are <em>Revoked</em>, a <em>Certificate
+                        authority</em> or <em>Not approved here</em>. Above a list of more than five,
+                    <strong>Problems</strong> shows only those, and the box beside it finds a host or a
+                    fingerprint.</p>
                 <p>Every approval, rejection and removal is also a <strong>Host Keys</strong> row in History →
                     Change Log, naming the runner and the scope; <strong>Show keys</strong> on the row opens the keys
                     of that change. A key is kept on record for as long as it is trusted. Rejected, removed and

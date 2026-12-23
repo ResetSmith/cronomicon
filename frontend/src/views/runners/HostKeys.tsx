@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { agenciesFor, useMyAccess } from "../../api/access";
 import { useGet, rows } from "../../hooks";
@@ -7,6 +7,7 @@ import { c } from "../../theme";
 import {
   AlertBanner,
   Btn,
+  ChoiceBtn,
   ConfirmDialog,
   CopyButton,
   EmptyCell,
@@ -16,6 +17,7 @@ import {
   Rule,
   SectionLabel,
   Select,
+  smallControl,
   TabBar,
   tdStyle,
   thStyle,
@@ -1020,6 +1022,150 @@ function FileState({ k, local }: { k: LedgerRow; local?: boolean }) {
   return <ToneBadge tone="muted" title="The runner has not reported its known_hosts file since this key was sent">Sent</ToneBadge>;
 }
 
+/** How many keys a list shows before it scrolls (the owner, 2026-12-23). */
+const KEYS_SHOWN = 5;
+// Where nothing has a height (a test): about five rows of two lines and the header.
+const KEYS_FALLBACK_H = 300;
+
+/** An approved key, worst first: 0 is a problem (runs on that host fail). */
+export function approvedRank(k: LedgerRow, local?: boolean): number {
+  if (local) return 3;
+  if (!k.deliveredAt) return 1;
+  if (k.presentInFile === false) return 0;
+  return k.presentInFile === true ? 3 : 2;
+}
+
+type FileEntry = RunnerHostKeys["knownHosts"]["entries"][number];
+
+/** A line of the runner's file, worst first: all but a line approved here (3) is a problem. */
+export function fileRank(e: FileEntry): number {
+  if (e.marker === "revoked") return 0;
+  if (e.marker === "cert-authority") return 1;
+  return e.approvedHere ? 3 : 2;
+}
+
+/**
+ * KeyTable shows five rows and scrolls to the rest. Rows wrap (a fingerprint, a
+ * scope's name), so the height is measured from the rows themselves.
+ */
+function KeyTable({ label, head, rows: count, resetKey, tinted, children }: {
+  label: string;
+  head: { label: string; width?: number }[];
+  rows: number;
+  /** Changes when the rows are chosen anew: the list goes back to its top. */
+  resetKey?: string;
+  tinted?: boolean;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  const over = count > KEYS_SHOWN;
+  useLayoutEffect(() => {
+    const measure = () => {
+      const next = table.current?.tBodies[0]?.rows[KEYS_SHOWN];
+      if (!box.current || !table.current || !next) return;
+      const rowsH = next.getBoundingClientRect().top - table.current.getBoundingClientRect().top;
+      // The borders, and a sideways scrollbar where there is one.
+      setHeight(rowsH > 0 ? Math.ceil(rowsH + box.current.offsetHeight - box.current.clientHeight) : null);
+    };
+    measure();
+    if (!over || !table.current || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(table.current);
+    return () => ro.disconnect();
+  }, [over, count, resetKey, children]);
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [resetKey]);
+  return (
+    <div
+      ref={box}
+      {...(over ? { role: "region", "aria-label": label, tabIndex: 0 } : null)}
+      style={{
+        border: `1px solid ${c.border}`,
+        borderRadius: c.radiusSurface,
+        overflowX: "auto",
+        background: tinted ? c.panel2 : undefined,
+        ...(over ? { overflowY: "auto" as const, maxHeight: height ?? KEYS_FALLBACK_H } : null),
+      }}
+    >
+      <table ref={table} style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            {head.map((h) => (
+              <th key={h.label} style={denseTh({ width: h.width, ...(over ? { position: "sticky", top: 0, zIndex: 1, background: c.panel2 } : null) })}>
+                {h.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * KeyList is a KeyTable with its problems first and, once it scrolls, a way to
+ * narrow it: to the problems, or to what matches the words typed.
+ */
+function KeyList<T>({ label, head, items, rank, isProblem, text, row, tinted }: {
+  label: string;
+  head: { label: string; width?: number }[];
+  items: T[];
+  rank: (item: T) => number;
+  isProblem: (item: T) => boolean;
+  /** What the filter box looks in. */
+  text: (item: T) => string;
+  row: (item: T) => ReactNode;
+  tinted?: boolean;
+}) {
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [find, setFind] = useState("");
+  const problems = items.filter(isProblem).length;
+  // The last problem may be put right while only problems are shown.
+  const narrowed = onlyProblems && problems > 0;
+  const words = find.trim().toLowerCase();
+  const filterable = items.length > KEYS_SHOWN;
+  const shown = [...items]
+    .sort((a, b) => rank(a) - rank(b))
+    .filter((i) => !filterable || ((!narrowed || isProblem(i)) && text(i).toLowerCase().includes(words)));
+  return (
+    <>
+      {filterable && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+          {problems > 0 && (
+            <>
+              <ChoiceBtn on={!narrowed} onClick={() => setOnlyProblems(false)}>All</ChoiceBtn>
+              <ChoiceBtn on={narrowed} onClick={() => setOnlyProblems(true)}>Problems ({problems})</ChoiceBtn>
+            </>
+          )}
+          <input
+            aria-label={`Filter: ${label}`}
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            placeholder="Host or fingerprint"
+            style={{ ...smallControl(), width: 220 }}
+          />
+          {shown.length < items.length && (
+            <span role="status" style={{ fontSize: c.fontXs, color: c.textSec }}>
+              {shown.length} of {items.length} shown
+            </span>
+          )}
+        </div>
+      )}
+      {shown.length === 0 ? (
+        <div style={{ fontSize: c.fontSm, color: c.textMuted }}>No key matches the filter.</div>
+      ) : (
+        <KeyTable label={label} head={head} rows={shown.length} resetKey={`${narrowed}|${words}`} tinted={tinted}>
+          {shown.map(row)}
+        </KeyTable>
+      )}
+    </>
+  );
+}
+
 /**
  * TrustedHostKeys is the runner's host-key panel: what was approved here, what
  * the runner's own file holds, and the way to add more.
@@ -1127,18 +1273,14 @@ export function TrustedHostKeys({
         {inForce.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>No keys have been approved for this runner.</div>
         ) : (
-          <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th style={denseTh()}>Host</th>
-                  <th style={denseTh()}>Key</th>
-                  <th style={denseTh()}>Approved</th>
-                  <th style={denseTh()}>On the runner</th>
-                </tr>
-              </thead>
-              <tbody>
-                {inForce.map((k) => (
+          <KeyList
+            label="Approved in Cronomicon"
+            head={[{ label: "Host" }, { label: "Key" }, { label: "Approved" }, { label: "On the runner" }]}
+            items={inForce}
+            rank={(k) => approvedRank(k, runner.local)}
+            isProblem={(k) => approvedRank(k, runner.local) === 0}
+            text={(k) => `${k.hostName ?? ""} ${k.host} ${k.scopeName ?? ""} ${k.keyType} ${k.fingerprint}`}
+            row={(k) => (
                   <tr key={k.id}>
                     <td style={dense({ minWidth: 130 })}>
                       <HostCell host={k.host} hostName={k.hostName} note={k.scopeName ? `scope ${k.scopeName}` : undefined} />
@@ -1175,10 +1317,8 @@ export function TrustedHostKeys({
                       </div>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            )}
+          />
         )}
         {history.length > 0 && (
           <div style={{ marginTop: 10 }}>
@@ -1191,17 +1331,8 @@ export function TrustedHostKeys({
               <ExpandChevron open={showHistory} /> History ({history.length})
             </button>
             {showHistory && (
-              <div style={{ marginTop: 8, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <thead>
-                    <tr>
-                      <th style={denseTh()}>Decision</th>
-                      <th style={denseTh()}>Host</th>
-                      <th style={denseTh()}>Key</th>
-                      <th style={denseTh()}>By</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <div style={{ marginTop: 8 }}>
+                <KeyTable label="Host key history" head={[{ label: "Decision" }, { label: "Host" }, { label: "Key" }, { label: "By" }]} rows={history.length}>
                     {history.map((k) => (
                       <tr key={k.id}>
                         <td style={dense({ whiteSpace: "nowrap" })}>
@@ -1225,8 +1356,7 @@ export function TrustedHostKeys({
                         </td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
+                </KeyTable>
               </div>
             )}
           </div>
@@ -1270,18 +1400,15 @@ export function TrustedHostKeys({
           <AlertBanner type="warning">The file is longer than one report carries. Only its first 5,000 entries are shown.</AlertBanner>
         )}
         {knownHosts.entries.length > 0 && (
-          <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflowX: "auto", background: c.panel2 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th style={denseTh({ width: 44 })}>Line</th>
-                  <th style={denseTh()}>Host</th>
-                  <th style={denseTh()}>Key</th>
-                  <th style={denseTh()}>Origin</th>
-                </tr>
-              </thead>
-              <tbody>
-                {knownHosts.entries.map((e) => (
+          <KeyList
+            tinted
+            label="Present in the runner's known_hosts file"
+            head={[{ label: "Line", width: 44 }, { label: "Host" }, { label: "Key" }, { label: "Origin" }]}
+            items={knownHosts.entries}
+            rank={fileRank}
+            isProblem={(e) => fileRank(e) < 3}
+            text={(e) => `${e.hosts} ${e.hashed ? "hashed entry" : ""} ${e.keyType} ${e.fingerprint}`}
+            row={(e) => (
                   <tr key={e.line}>
                     <td style={dense({ ...mono(), color: c.textSec })}>{e.line}</td>
                     <td style={dense({ wordBreak: "break-all", minWidth: 130 })}>{hostLabel(e.hosts, e.hashed)}</td>
@@ -1304,10 +1431,8 @@ export function TrustedHostKeys({
                       )}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            )}
+          />
         )}
       </div>
       )}
