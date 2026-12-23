@@ -119,6 +119,8 @@ describe("Dashboard → Score normalisation", () => {
 const feeds = vi.hoisted(() => ({
   failed: [] as unknown[],
   warned: [] as unknown[],
+  // 2.7.2 P12-5: GET /workflow-runs?ownFailure=true; null = it does not answer.
+  stopped: [] as unknown[] | null,
   upcoming: [] as unknown[],
   // The Score's own read (2.4.4): set, /runs with a page answers one run a
   // page, of this many in all.
@@ -156,6 +158,11 @@ vi.mock("../api/client", async (importOriginal) => {
             return { data: { items: [run], totalItems: feeds.scoreTotal, totalPages: feeds.scoreTotal, page } };
           }
         }
+        if (path === "/workflow-runs") {
+          const q = opts?.params?.query;
+          if (!q?.ownFailure || !q.endedFrom) throw new Error("the Dashboard asks for the workflows that failed by themselves, by when they ended");
+          return feeds.stopped ? { data: { items: feeds.stopped, totalItems: feeds.stopped.length } } : { error: { message: "no" } };
+        }
         return { data: { items: [], totalItems: 0 } };
       }),
     } as unknown as typeof actual.api,
@@ -182,6 +189,7 @@ const renderDashboard = async (withProbe = false) => {
 beforeEach(() => {
   feeds.failed = [];
   feeds.warned = [];
+  feeds.stopped = [];
   feeds.upcoming = [];
   feeds.scoreTotal = null;
   resetScoreRunsCache();
@@ -535,5 +543,76 @@ describe("Dashboard → the Score's readout", () => {
     const note = await screen.findByTestId("score-cut");
     expect(note.textContent).toContain("Showing the newest 5 of 1,350 runs");
     expect(note.textContent).not.toContain("one agency at a time");
+  });
+});
+
+// 2.7.2 P12-5 (UN-Q19): a workflow that failed because a step never started has
+// no failed job, and the page said "All 2 jobs healthy".
+describe("Dashboard → a workflow no failed job speaks for", () => {
+  const why = "load did not start: a run for this job is already active";
+  const stopped = (over: Record<string, unknown> = {}) => ({
+    traceId: "wr-1", workflowUid: "wf-1", workflowName: "nightly", status: "danger", completedAt: ago(60_000), statusReason: why, ...over,
+  });
+  const strip = () => screen.getByLabelText("Status");
+
+  it("is said in the strip and listed with its reason, and opens its own run", async () => {
+    feeds.stopped = [stopped()];
+    await renderDashboard(true);
+    const row = await screen.findByTestId("attention-row");
+    expect(row.textContent).toContain("nightly· workflowFailed" + why);
+    expect(strip().textContent).toContain("1 workflow needs attention.1 workflow stopped in the last 24 hours.");
+    expect(screen.queryByText(/healthy/)).toBeNull();
+    fireEvent.click(row);
+    expect(screen.getByTestId("location").textContent).toBe("/runs?tab=workflow-runs&trace=wr-1");
+  });
+
+  it("speaks for the step a restart ended with it, not for a job that failed by itself", async () => {
+    feeds.stopped = [stopped({ statusReason: "Cronomicon restarted" }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
+    const failed = (name: string, over: Record<string, unknown>) => ({ jobName: name, jobUid: name, status: "danger", completedAt: ago(90_000), workflowName: "nightly", ...over });
+    feeds.failed = [
+      failed("cut-off", { statusReason: "orchestrator_lost", workflowTraceId: "wr-1" }),
+      failed("own", { workflowTraceId: "wr-1" }),
+      // Its workflow is not on the list: nothing else tells of it.
+      failed("alone", { statusReason: "orchestrator_lost", workflowTraceId: "wr-9" }),
+    ];
+    await renderDashboard();
+    const text = (await screen.findAllByTestId("attention-row")).map((r) => r.textContent ?? "");
+    expect(text).toHaveLength(3);
+    expect(text[0]).toContain("nightly· workflowFailed ×2Cronomicon restarted");
+    expect(text.join()).toContain("own· in nightly");
+    expect(text.join()).toContain("alone");
+    expect(text.join()).not.toContain("cut-off");
+    expect(strip().textContent).toContain("2 jobs and 1 workflow need attention.3 failed · 2 workflows stopped in the last 24 hours.");
+  });
+
+  it("shows the words of a stored code", async () => {
+    feeds.stopped = [stopped({ statusReason: "some_code", statusReasonText: "what it means" })];
+    await renderDashboard();
+    expect((await screen.findByText("what it means")).title).toBe("some_code");
+  });
+
+  it("brings a dismissed strip back when another workflow stops", async () => {
+    feeds.stopped = [stopped()];
+    await renderDashboard();
+    fireEvent.click(await screen.findByRole("button", { name: /Dismiss this alert/ }));
+    expect(screen.queryByLabelText("Status")).toBeNull();
+    cleanup();
+    feeds.stopped = [stopped(), stopped({ traceId: "wr-2", workflowUid: "wf-2", workflowName: "month-end" })];
+    await renderDashboard();
+    await waitFor(() => expect(strip().textContent).toContain("2 workflows need attention."));
+  });
+
+  it("claims nothing while it cannot tell", async () => {
+    feeds.stopped = null;
+    await renderDashboard();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/healthy/)).toBeNull();
+  });
+
+  it("is said where there is no job left at all", async () => {
+    jobsFeed.length = 0;
+    feeds.stopped = [stopped()];
+    await renderDashboard();
+    await waitFor(() => expect(strip().textContent).toContain("1 workflow needs attention."));
   });
 });

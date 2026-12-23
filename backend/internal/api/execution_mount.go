@@ -3658,6 +3658,16 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		base += " AND (" + frag + ")"
 		args = append(args, fargs...)
 	}
+	// 2.7.2 P12-5: the workflows no failed job speaks for, as their alert.
+	if q.Get("ownFailure") == "true" {
+		base += " AND " + workflow.StoppedSQL
+	}
+	// When it ended, not when it was made: a workflow ended at its 24-hour limit
+	// was made a day before.
+	if ended := q.Get("endedFrom"); ended != "" {
+		base += " AND completed_at >= ?"
+		args = append(args, ended)
+	}
 	// CAL-29, workflow half. Workflow skip rows exist only from CAL-32 onward, so
 	// unlike the jobs side this table had no prior 'skipped' rows at all.
 	if calendarFilter == "*" {

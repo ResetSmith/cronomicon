@@ -53,6 +53,8 @@ type AttentionItem = {
   traceId?: string;
   /** The workflow whose step a job's run was (2.7.2). */
   workflowName?: string;
+  /** Why the run failed, in words, where it recorded it (P12-5). */
+  reason?: string;
   // Who to call (2.5.2 OP-1): the job's or workflow's annotation.
   contact?: string;
   critical?: boolean;
@@ -668,6 +670,7 @@ function NeedsAttention({
                       <CriticalChip />
                     </span>
                   )}
+                  {it.reason && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}>{it.reason}</div>}
                   {/* OP-11 — a new failure is a new item; say it has history. */}
                   {it.previousAck && (
                     <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 3 }}>

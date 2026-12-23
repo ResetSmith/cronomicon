@@ -18,7 +18,8 @@ import { appZoneParts, fmtInAppZone } from "../utils/datetime";
 import { useAgencyOptional } from "../agency";
 import { AllAgenciesDashboard } from "./dashboard/AllAgencies";
 import { inWorkflow } from "../components/runVocabulary";
-import { byCount } from "../utils/words";
+import { byCount, count } from "../utils/words";
+import { Reason } from "../components/Reason";
 import { readChoice, writeChoice } from "../utils/storage";
 import { isScheduled } from "../utils/jobs";
 
@@ -54,9 +55,35 @@ interface Run {
   // 2.7.2 — the workflow whose step it was.
   workflowName?: string | null;
   workflowTraceId?: string | null;
+  statusReason?: string | null;
   executor?: string | null;
   runnerId?: string | null;
   runnerName?: string | null;
+}
+
+/** A workflow's run that failed with a reason of its own (?ownFailure=true). */
+interface StoppedWorkflow {
+  traceId?: string;
+  workflowUid?: string | null;
+  workflowName?: string;
+  agencies?: string[];
+  completedAt?: string | null;
+  statusReason?: string | null;
+  statusReasonText?: string;
+}
+
+/** A row of Recent errors: a job by its failed and warned runs, or a workflow
+ *  by its runs that stopped, `stopped` the latest of them. */
+interface AttentionItem {
+  key: string;
+  name: string;
+  uid?: string | null;
+  agencies?: string[];
+  status: string;
+  count: number;
+  latestAt: number | null;
+  runs: Run[];
+  stopped?: StoppedWorkflow;
 }
 
 interface RunnerRow {
@@ -150,6 +177,18 @@ function AgencyDashboard() {
         params: {
           query: { status: "warning", kind: "job", from: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), pageSize: 20 },
         },
+      }),
+    [],
+    () => true,
+  );
+  // 2.7.2 P12-5 (UN-Q19): the workflows that failed with no failed job to show
+  // for it (a step never started, a restart cut them off): those an alert is
+  // sent for, judged by the server. By when they ended: one stopped at its
+  // 24-hour limit was made a day before.
+  const stoppedQ = useLiveGet<unknown>(
+    () =>
+      api.GET("/workflow-runs", {
+        params: { query: { ownFailure: true, endedFrom: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), pageSize: 20 } },
       }),
     [],
     () => true,
@@ -267,6 +306,11 @@ function AgencyDashboard() {
   const warnedPage = paged<Run>(warnedQ.data);
   const warnedRuns = warnedPage.items;
   const warnedCount = warnedPage.totalItems;
+  const stoppedPage = paged<StoppedWorkflow>(stoppedQ.data);
+  const stoppedWorkflows = stoppedPage.items;
+  const stoppedCount = stoppedPage.totalItems;
+  // "Nothing has failed" is said only when all three have answered.
+  const verdictKnown = !!failedQ.data && !!warnedQ.data && !!stoppedQ.data;
   const scheduled = jobs.filter(isScheduled);
 
   // ── Current Status (CS) ──
@@ -275,7 +319,11 @@ function AgencyDashboard() {
   // one row with a count, not seven identical rows — worst outcome wins, latest
   // occurrence shown. Failures sort before warnings, then by recency.
   const attention = useMemo(() => {
-    const byJob = new Map<string, { name: string; uid?: string | null; agencies?: string[]; status: string; count: number; latestAt: number | null; runs: Run[] }>();
+    const byJob = new Map<string, AttentionItem>();
+    // A step's run ended only because its workflow was cut off: the workflow's
+    // row says it. A step that failed by itself keeps its row, as its alert.
+    const listed = new Set(stoppedWorkflows.map((w) => w.traceId));
+    const own = failedRuns.filter((r) => !(r.statusReason === "orchestrator_lost" && r.workflowTraceId && listed.has(r.workflowTraceId)));
     const fold = (list: Run[], status: string) => {
       for (const r of list) {
         const name = r.jobName ?? "—";
@@ -287,7 +335,7 @@ function AgencyDashboard() {
         const at = Date.parse(r.completedAt ?? r.startedAt ?? "");
         const cur = byJob.get(key);
         if (!cur) {
-          byJob.set(key, { name, uid: r.jobUid, agencies: r.agencies, status, count: 1, latestAt: Number.isNaN(at) ? null : at, runs: [r] });
+          byJob.set(key, { key, name, uid: r.jobUid, agencies: r.agencies, status, count: 1, latestAt: Number.isNaN(at) ? null : at, runs: [r] });
         } else {
           cur.count += 1;
           cur.runs.push(r);
@@ -297,15 +345,32 @@ function AgencyDashboard() {
       }
     };
     // Failures fold first so a job that failed AND warned reads as failed.
-    fold(failedRuns, "danger");
+    fold(own, "danger");
     fold(warnedRuns, "warning");
     // Newest first, failures and warnings together, as inWorkflow reads them.
     const at = (r: Run) => Date.parse(r.completedAt ?? r.startedAt ?? "") || 0;
     for (const j of byJob.values()) j.runs.sort((a, b) => at(b) - at(a));
-    return [...byJob.values()].sort((a, b) =>
+    const byWorkflow = new Map<string, AttentionItem>();
+    for (const w of stoppedWorkflows) { // newest first, as the server lists them
+      const name = w.workflowName ?? "—";
+      const key = `workflow:${w.workflowUid || name}`;
+      const ended = Date.parse(w.completedAt ?? "") || 0;
+      const cur = byWorkflow.get(key);
+      if (!cur) {
+        byWorkflow.set(key, { key, name, uid: w.workflowUid, agencies: w.agencies, status: "danger", count: 1, latestAt: ended || null, runs: [], stopped: w });
+        continue;
+      }
+      cur.count += 1;
+      if (ended > (cur.latestAt ?? 0)) {
+        cur.latestAt = ended;
+        cur.stopped = w;
+      }
+    }
+    return [...byJob.values(), ...byWorkflow.values()].sort((a, b) =>
       a.status === b.status ? (b.latestAt ?? 0) - (a.latestAt ?? 0) : a.status === "danger" ? -1 : 1,
     );
-  }, [failedRuns, warnedRuns]);
+  }, [failedRuns, warnedRuns, stoppedWorkflows]);
+  const stoppedNames = attention.filter((a) => a.stopped).length;
   // ── Dismissing the verdict strip ──
   // The strip can be silenced, but ONLY for the situation it is currently
   // reporting. The dismissal stores a SIGNATURE of the attention set, and the
@@ -321,7 +386,7 @@ function AgencyDashboard() {
   // to count 1 and re-match a stale dismissal, hiding a failure that is newer
   // than the one the operator acknowledged.
   const attentionSig = useMemo(
-    () => attention.map((a) => `${a.uid || a.name}:${a.status}:${a.count}:${a.latestAt ?? 0}`).join("|"),
+    () => attention.map((a) => `${a.stopped ? a.key : a.uid || a.name}:${a.status}:${a.count}:${a.latestAt ?? 0}`).join("|"),
     [attention],
   );
   // A refused read or write costs a re-dismiss after reload, never a crash.
@@ -334,10 +399,10 @@ function AgencyDashboard() {
 
   // The badge appears only when this tile list actually holds two jobs of one
   // name — the whole point being that the two tiles are now distinguishable.
-  const attentionLabel = useNameDisambiguator(attention, (a) => ({ uid: a.uid, name: a.name, agencies: a.agencies }));
+  const attentionLabel = useNameDisambiguator(attention, (a) => ({ uid: a.uid, name: a.name, agencies: a.agencies, group: a.stopped ? "workflow" : "job" }));
   // Each feed is capped at a page; past that the per-job counts are floors, so
   // say so rather than presenting a truncated list as the whole story.
-  const attentionTruncated = failedCount > failedRuns.length || warnedCount > warnedRuns.length;
+  const attentionTruncated = failedCount > failedRuns.length || warnedCount > warnedRuns.length || stoppedCount > stoppedWorkflows.length;
   // The forward-looking facts. `upcoming` is sorted ascending by the backend and
   // already excludes calendar-suppressed instants (CAL-11, filtered once above).
   //
@@ -393,6 +458,9 @@ function AgencyDashboard() {
             failedCount={failedCount}
             warnedCount={warnedCount}
             runningCount={runningCount}
+            stoppedNames={stoppedNames}
+            stoppedCount={stoppedCount}
+            known={verdictKnown}
             dismissed={verdictDismissed}
             onDismiss={dismissVerdict}
             onShowErrors={() => errorsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
@@ -570,17 +638,20 @@ function AgencyDashboard() {
                 <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${c.borderLight}`, flexWrap: "wrap" }}>
                   <span style={eyebrow}>Recent errors</span>
                   <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-                    {failedCount > 0 ? `${failedCount} failed` : ""}
-                    {failedCount > 0 && warnedCount > 0 ? " · " : ""}
-                    {warnedCount > 0 ? `${warnedCount} with warnings` : ""}
+                    {[
+                      failedCount > 0 ? `${failedCount} failed` : "",
+                      warnedCount > 0 ? `${warnedCount} with warnings` : "",
+                      stoppedCount > 0 ? `${count(stoppedCount, "workflow")} stopped` : "",
+                    ].filter(Boolean).join(" · ")}
                     {" — last 24 hours"}
                   </span>
                 </div>
                 {attention.map((item, i) => (
                   <AttentionRow
-                    key={item.uid || item.name}
+                    key={item.key}
                     name={attentionLabel(item)}
-                    part={inWorkflow(item.runs)}
+                    part={item.stopped ? "workflow" : inWorkflow(item.runs)}
+                    reason={item.stopped && <Reason stored={item.stopped.statusReason} text={item.stopped.statusReasonText} />}
                     status={item.status}
                     count={item.count}
                     when={item.latestAt != null ? new Date(item.latestAt).toISOString() : null}
@@ -593,7 +664,9 @@ function AgencyDashboard() {
                     // into this job's history. Name for pre-backfill rows.
                     onClick={() =>
                       navigate(
-                        item.uid
+                        item.stopped
+                          ? `/runs?tab=workflow-runs&trace=${encodeURIComponent(item.stopped.traceId ?? "")}`
+                          : item.uid
                           ? `/runs?jobUid=${encodeURIComponent(item.uid)}`
                           : `/runs?job=${encodeURIComponent(item.name)}`,
                       )
@@ -627,6 +700,7 @@ function AgencyDashboard() {
 function AttentionRow({
   name,
   part,
+  reason,
   status,
   count,
   when,
@@ -636,6 +710,8 @@ function AttentionRow({
   name: string;
   /** "in nightly-load": its failures were a workflow's steps ("" when none was). */
   part: string;
+  /** Why a workflow stopped. A failed job's own log says why it failed. */
+  reason?: React.ReactNode;
   status: string;
   count: number;
   when: string | null;
@@ -672,7 +748,8 @@ function AttentionRow({
         {statusLabel(status)}
         {count > 1 ? ` ×${count}` : ""}
       </span>
-      <When iso={when} relative style={{ marginLeft: "auto", color: c.textMuted, fontSize: c.fontXs }} />
+      {reason && <span style={{ color: c.textSec, fontSize: c.fontSm, minWidth: 0, overflowWrap: "anywhere" }}>{reason}</span>}
+      <When iso={when} relative style={{ marginLeft: "auto", color: c.textMuted, fontSize: c.fontXs, flexShrink: 0 }} />
     </div>
   );
 }
@@ -713,6 +790,9 @@ function Verdict({
   failedCount,
   warnedCount,
   runningCount,
+  stoppedNames,
+  stoppedCount,
+  known,
   dismissed,
   onDismiss,
   onShowErrors,
@@ -723,6 +803,11 @@ function Verdict({
   failedCount: number;
   warnedCount: number;
   runningCount: number;
+  /** Of attentionCount, how many are workflows; and their failed runs. */
+  stoppedNames: number;
+  stoppedCount: number;
+  /** Every feed has answered, so an empty list means nothing failed. */
+  known: boolean;
   dismissed: boolean;
   onDismiss: () => void;
   onShowErrors: () => void;
@@ -741,19 +826,6 @@ function Verdict({
     fontSize: c.fontBody,
   };
 
-  if (jobCount === 0) {
-    // The invitation the retired all-clear card used to carry, word for word.
-    return (
-      <div style={shell} aria-label="Status">
-        <span style={{ fontWeight: 600, color: c.text }}>No jobs yet.</span>
-        <span style={{ fontSize: c.fontSm, color: c.textSec }}>Create a job in Compose and it will report in here.</span>
-        <span style={{ fontSize: c.fontSm, color: c.textSec }}>
-          New to Cronomicon? <DocLink href={DOC_LINKS.operatorCourse}>Take the Operator Course</DocLink>
-        </span>
-      </div>
-    );
-  }
-
   if (attentionCount > 0) {
     // Dismissed for THIS situation. Recent errors is untouched below — silencing
     // the summary must not hide the detail, or dismissing would cost the
@@ -761,7 +833,11 @@ function Verdict({
     if (dismissed) return null;
     // Counts come from the EXACT totals (CC.23), not from the fetched page
     // lengths — the list below may be truncated, the verdict must not be.
-    const parts = [failedCount > 0 ? `${failedCount} failed` : "", warnedCount > 0 ? `${warnedCount} warned` : ""].filter(Boolean);
+    const parts = [failedCount > 0 ? `${failedCount} failed` : "", warnedCount > 0 ? `${warnedCount} warned` : "", stoppedCount > 0 ? `${count(stoppedCount, "workflow")} stopped` : ""].filter(Boolean);
+    const who = [
+      attentionCount > stoppedNames ? count(attentionCount - stoppedNames, "job") : "",
+      stoppedNames > 0 ? count(stoppedNames, "workflow") : "",
+    ].filter(Boolean).join(" and ");
     return (
       <div aria-label="Status" style={{ ...shell, border: `1px solid ${c.danger}`, background: c.dangerBg, gap: 0 }}>
         {/* The message and the dismiss control are two REAL buttons rather than
@@ -788,7 +864,7 @@ function Verdict({
           }}
         >
           <span style={{ fontWeight: 600, color: c.danger }}>
-            {attentionCount} job{byCount(attentionCount, "", "s")} need{byCount(attentionCount, "s", "")} attention.
+            {who} need{byCount(attentionCount, "s", "")} attention.
           </span>
           <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>
         </button>
@@ -813,6 +889,21 @@ function Verdict({
       </div>
     );
   }
+
+  if (jobCount === 0) {
+    // The invitation the retired all-clear card used to carry, word for word.
+    return (
+      <div style={shell} aria-label="Status">
+        <span style={{ fontWeight: 600, color: c.text }}>No jobs yet.</span>
+        <span style={{ fontSize: c.fontSm, color: c.textSec }}>Create a job in Compose and it will report in here.</span>
+        <span style={{ fontSize: c.fontSm, color: c.textSec }}>
+          New to Cronomicon? <DocLink href={DOC_LINKS.operatorCourse}>Take the Operator Course</DocLink>
+        </span>
+      </div>
+    );
+  }
+
+  if (!known) return null;
 
   return (
     <div style={shell} aria-label="Status">

@@ -1262,6 +1262,15 @@ func (e *Engine) haltReason(ctx context.Context, stepName, childID string) (stri
 	return stepName + " did not start: " + why, nil
 }
 
+// StoppedSQL is true of the row of workflow_runs that failed with a reason of
+// its own (2.7.2): no job's run says why, so it is the workflow's to say. The
+// one alert a workflow has (alertStopped) and the Dashboard's list (GET
+// /workflow-runs?ownFailure=true) are both of these runs and no others. A
+// sub-workflow's reason is carried up to the run that started it, and a
+// cancelled run is a person's doing.
+const StoppedSQL = `(status = 'failure' AND cancelled = 0
+	AND parent_workflow_run_id IS NULL AND COALESCE(queued_reason, '') <> '')`
+
 // alertStopped raises the one alert a workflow has (2.7.2): it failed
 // because a step never started (noteHalt), so no job run failed, or because
 // Cronomicon stopped following it (reconcileWorkflowOrphan), which ends its
@@ -1278,9 +1287,7 @@ func (e *Engine) alertStopped(ctx context.Context, wfTraceID, wfName string) {
 		return
 	}
 	var reason string
-	err := e.db.QueryRowContext(ctx, `SELECT queued_reason FROM workflow_runs
-		WHERE id = ? AND status = 'failure' AND cancelled = 0
-		  AND parent_workflow_run_id IS NULL AND COALESCE(queued_reason, '') <> ''`, wfTraceID).Scan(&reason)
+	err := e.db.QueryRowContext(ctx, `SELECT queued_reason FROM workflow_runs WHERE id = ? AND `+StoppedSQL, wfTraceID).Scan(&reason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return
 	}
@@ -2610,7 +2617,7 @@ func (e *Engine) sweepOrphansOnStartup(ctx context.Context) {
 
 	n := 0
 	for _, o := range orphans {
-		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost", orphanedByRestart)
+		e.reconcileWorkflowOrphan(ctx, o, runreason.OrchestratorLost, orphanedByRestart)
 		n++
 	}
 	if n > 0 {
@@ -2665,7 +2672,7 @@ func (e *Engine) reapOrphansOnce(ctx context.Context, staleAfter time.Duration) 
 
 	n := 0
 	for _, o := range orphans {
-		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost", orphanedByAge)
+		e.reconcileWorkflowOrphan(ctx, o, runreason.OrchestratorLost, orphanedByAge)
 		n++
 	}
 	return n

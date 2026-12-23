@@ -75,7 +75,7 @@ func TestEveryCodeHasWords(t *testing.T) {
 	}{
 		{"../sshexec/*.go", []string{`queued_reason *= *'` + code + `'`, `finalizeReason\([^\n]*"` + code + `"\)`, `HostKeyUnverified = "` + code + `"`}, 4},
 		{"../runner/*.go", []string{`queued_reason *= *'` + code + `'`, `reason[A-Za-z]* += "` + code + `"`, `"failure", nil, 0, "` + code + `"`}, 5},
-		{"../workflow/*.go", []string{`queued_reason *= *'` + code + `'`, `[rR]eason[A-Za-z]* += "([a-z]+(?:_[a-z0-9]+)+)"`, `"(orchestrator_lost)"`}, 1},
+		{"../workflow/*.go", []string{`queued_reason *= *'` + code + `'`, `[rR]eason[A-Za-z]* += "([a-z]+(?:_[a-z0-9]+)+)"`}, 0},
 		{"../runref/*.go", []string{`QueuedReason[A-Za-z]* = "` + code + `"`, `Code[A-Z][A-Za-z]* += "` + code + `"`}, 8},
 		{"../agent/*.go", []string{`Reason[A-Z][A-Za-z]* += "` + code + `"`, `"([a-z]+(?:_[a-z0-9]+)+): " \+`}, 3},
 		{"../runner/manifest.go", []string{`httpx\.Fail(?:500)?\(w, [^"\n]*"` + code + `"`}, 15},

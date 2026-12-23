@@ -13553,6 +13553,8 @@ export interface components {
                 traceId?: string;
                 /** @description 2.7.2 — on a job's item, the workflow whose step the run was; absent when the job ran on its own. */
                 workflowName?: string;
+                /** @description 2.7.2 — why the run failed, in words, where it recorded a reason. */
+                reason?: string;
                 /** @description 2.5.2 (OP-1) — the job's or workflow's annotation contact; absent when it has none, and on a sync item. */
                 contact?: string;
                 /** @description 2.5.2 (OP-1) — the annotation's critical flag; absent when false. */
@@ -15965,8 +15967,12 @@ export interface operations {
                 workflowName?: string;
                 /** @description WB-D2 — narrows workflowName to one source. */
                 workflowSource?: "git" | "cronomicon";
-                /** @description Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued, matching the console's one-word fold. */
+                /** @description Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued (none is stored). */
                 status?: components["schemas"]["RunStatus"];
+                /** @description v2.7.2: true lists only the runs that failed with a reason of their own (statusReason) and no failed job to say it: a step never started, or Cronomicon stopped following the run. A sub-workflow's run is not listed (the run that started it carries the reason), nor a cancelled one. The runs an alert is sent for. */
+                ownFailure?: boolean;
+                /** @description v2.7.2: only runs that ended at or after this moment (from and to read when a run was made). */
+                endedFrom?: string;
                 /**
                  * @description CAL — return only fires suppressed by this working calendar; pass "*"
                  *     for any calendar suppression. Matches the structured
