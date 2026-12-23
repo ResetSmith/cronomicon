@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // 2.7.2 — a workflow that failed because a step could not start says so on its
 // own page. It read Failed over a dimmed, struck-through step and no reason.
 
 let RUN: Record<string, unknown> = {};
+let FAILS = false;
 
 vi.mock("../../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/client")>();
   return {
     ...actual,
     api: {
-      GET: vi.fn(async (path: string) => (path === "/workflow-runs/{traceId}" ? { data: RUN } : { data: { notes: [], acknowledged: null } })),
+      GET: vi.fn(async (path: string) => (path === "/workflow-runs/{traceId}" ? (FAILS ? { error: { message: "no answer" } } : { data: RUN }) : { data: { notes: [], acknowledged: null } })),
       POST: vi.fn(async () => ({ data: {} })),
     } as unknown as typeof actual.api,
   };
@@ -31,7 +32,10 @@ const show = (run: Record<string, unknown>, showOwner = true) => {
 };
 const step = (over: Record<string, unknown>) => ({ id: "r-1", stepIndex: 0, stepType: "job", stepName: "importer", jobType: "bash", ...over });
 
-afterEach(cleanup);
+afterEach(() => {
+  FAILS = false;
+  cleanup();
+});
 
 describe("WorkflowRunDetail", () => {
   it("says which step did not start and why, and says it on the step", async () => {
@@ -63,5 +67,25 @@ describe("WorkflowRunDetail", () => {
   it("still says why it failed inside the workflow's own panel, which has no strip", async () => {
     show({ status: "danger", statusReason: "importer did not start", steps: [step({ status: "skipped" })] }, false);
     expect((await screen.findByText(/Why it failed/)).closest('[role="note"]')!.textContent).toMatch(/importer did not start/);
+  });
+
+  // The read when a run ends is a first load to useGet, which clears the data
+  // when it fails: the panel, and a note being written in it, went with it.
+  it("keeps the run and a note being written when the read at its end fails, and says so", async () => {
+    RUN = { status: "running", steps: [step({ status: "running" })] };
+    const at = (live: boolean) => (
+      <MemoryRouter>
+        <WorkflowRunDetail traceId="wr-1" live={live} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(at(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "called the DBA" } });
+    FAILS = true;
+    rerender(at(false));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Could not read this run again: no answer/);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("called the DBA");
+    expect(screen.getAllByText("importer").length).toBeGreaterThan(0);
   });
 });

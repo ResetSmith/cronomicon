@@ -831,8 +831,12 @@ export interface paths {
          *     because the payload is a binding SET — a job resolves every chip in one
          *     round-trip and the Run dialog re-resolves the set on every scope override.
          *
-         *     Values are NEVER returned; SSH keys carry no scope column, so a key verdict
-         *     is pure existence and `resolvedScope` is always null for them.
+         *     Values are NEVER returned; SSH keys carry no scope column, so
+         *     `resolvedScope` is always null for them.
+         *
+         *     v2.7.2 — an agency the caller does not read holds nothing for them: its
+         *     rows and keys answer `not_found`, as a name nobody holds, and a key's
+         *     verdict names only agencies the caller reads.
          */
         post: operations["validateReferences"];
         delete?: never;
@@ -10988,8 +10992,8 @@ export interface components {
          *     when an override is in play. Omit or send "" for a run with no scope.
          *
          *     v2.7.2 — whose run it is: `agencyId`, else the agency in use
-         *     (`X-Cronomicon-Agency`) for no scope or a scope of its own, else the
-         *     agency of the one scope of that name.
+         *     (`X-Cronomicon-Agency`) for no scope, a scope of its own or a scope
+         *     nobody holds, else the agency of the one scope of that name.
          */
         ReferenceValidateRequest: {
             /** @description The run scope to resolve from; "" (or omitted) is no scope. */

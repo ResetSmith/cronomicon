@@ -164,6 +164,9 @@ export function ScopesTab({
   // view; a scope not in this agency's list says so.
   const [focusShown, setFocusShown] = useState<string | null>(null);
   useEffect(() => setInventoryOf({}), [dep]);
+  // The scope whose inventory is being edited: its section stays open, since
+  // folding it would drop the text.
+  const [inventoryEdit, setInventoryEdit] = useState<string | null>(null);
   useEffect(() => {
     if (!focusId || loading) return;
     if (scopes.some((x) => x.id === focusId)) {
@@ -710,10 +713,12 @@ export function ScopesTab({
                                     defaultOpen={false}
                                     unset={!(inventoryOf[String(s.id)] ?? s.hasInventory) && "None"}
                                     summary="Groups and host variables"
+                                    editing={inventoryEdit === String(s.id)}
                                   >
                                     <InventoryPanel
                                       scopeId={s.id as string}
                                       sayEmpty
+                                      onEditing={(on) => setInventoryEdit((cur) => (on ? String(s.id) : cur === String(s.id) ? null : cur))}
                                       onRead={(has) => setInventoryOf((cur) => (cur[String(s.id)] === has ? cur : { ...cur, [String(s.id)]: has }))}
                                     />
                                   </Section>
@@ -976,17 +981,27 @@ function InventoryPanel({
   scopeId,
   sayEmpty,
   onRead,
+  onEditing,
 }: {
   scopeId: string;
   sayEmpty?: boolean;
   /** Whether the scope has an inventory, as last read here: newer than the list's row after a save. */
   onRead?: (has: boolean) => void;
+  /** Whether its text is being edited here; false again when this goes away. */
+  onEditing?: (on: boolean) => void;
 }) {
   const [doc, setDoc] = useState<InventoryDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // M5 authoring state (cronomicon scopes).
   const [editing, setEditing] = useState(false);
+  const sayEditing = useRef(onEditing);
+  sayEditing.current = onEditing;
+  useEffect(() => {
+    if (!editing) return;
+    sayEditing.current?.(true);
+    return () => sayEditing.current?.(false);
+  }, [editing]);
   const [rawText, setRawText] = useState("");
   const [busy, setBusy] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);

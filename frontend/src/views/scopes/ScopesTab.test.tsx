@@ -731,6 +731,35 @@ describe("ScopesTab — the expanded panel's layout", () => {
     }
   });
 
+  it("does not fold the inventory over text being edited, and its heading follows what was read", async () => {
+    inventory = { editable: true, hasInventory: true, raw: "[web]\nhost1.internal", parseStatus: "ok", projection: { groups: [], hosts: [] } };
+    try {
+      // The list's row is older than the document: it says there is none.
+      const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1, hasInventory: false }], true);
+      const q = within(container);
+      expand(q, "edge-lab");
+      const heading = () => q.getByRole("button", { name: /^Inventory/ });
+      await waitFor(heading);
+      expect(heading().parentElement!.textContent).toMatch(/None/);
+      fireEvent.click(heading());
+      await q.findByRole("button", { name: "Upload…" });
+      await waitFor(() => expect(heading().parentElement!.textContent).not.toMatch(/None/));
+
+      const bar = q.getByRole("button", { name: "Upload…" }).parentElement!;
+      fireEvent.click(within(bar).getByRole("button", { name: "Edit" }));
+      const box = q.getByPlaceholderText(/ansible_host=/) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: "[web]\nhost2.internal" } });
+      fireEvent.click(heading());
+      expect((q.getByPlaceholderText(/ansible_host=/) as HTMLTextAreaElement).value).toBe("[web]\nhost2.internal");
+      // Cancelled, it folds again.
+      fireEvent.click(within(box.parentElement!).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(heading());
+      expect(heading().getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      inventory = NO_INVENTORY;
+    }
+  });
+
   it("opens Placement by itself when no bound runner can claim work, or the scope is in several agencies", async () => {
     const stuck = { ...LOCAL, agencies: [FIN], boundRunners: [runner({ status: "offline" })] as never };
     const { container } = renderTab([stuck], true);

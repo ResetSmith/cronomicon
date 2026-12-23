@@ -59,6 +59,10 @@ func TestAScriptRouteMeansTheRepositoryAsked(t *testing.T) {
 		t.Errorf("TAX's tags were changed: %s", got)
 	}
 
+	// An agency with no repository has no scripts, whatever another's is called.
+	exec(`INSERT INTO agencies (id, name, created_at) VALUES ('ag:NEW','NEW','2026-01-01T00:00:00Z')`)
+	want(in("PUT", "/api/v1/script-tags/"+name, gRoot, `{"tags":["x"]}`, "ag:NEW"), 404, "tags in an agency with no repository")
+
 	// References: a global administrator's write, on the one script.
 	set := `{"bindings":[{"kind":"var","name":"LOG_LEVEL"}]}`
 	want(in("PUT", "/api/v1/script-reference-bindings/"+name+"?repo=repo-FIN", gRoot, set, "ag:TAX"), 200, "references, repo named")
@@ -140,7 +144,10 @@ func TestAReferenceIsPreviewedInTheAgencyInUse(t *testing.T) {
 		{gFinAdmin, "ag:FIN", "prod", "FIN_LEVEL", "resolved"},
 		{gRoot, "ag:TAX", "prod", "FIN_LEVEL", "not_found"},
 		{gRoot, "ag:TAX", "", "FIN_LEVEL", "not_found"},
-		// A scope that is another agency's is judged as that agency's.
+		// A scope nobody holds is free text: its run is the agency's own.
+		{gRoot, "ag:FIN", "nowhere", "FIN_LEVEL", "resolved"},
+		// A scope only another agency holds is judged as that agency's (a job
+		// opened from another agency's page).
 		{gRoot, "ag:FIN", "tax-hosts", "TAX_LEVEL", "resolved"},
 		// Naming an agency one does not read opens nothing.
 		{gFinAdmin, "ag:TAX", "", "TAX_LEVEL", "not_found"},
@@ -148,5 +155,66 @@ func TestAReferenceIsPreviewedInTheAgencyInUse(t *testing.T) {
 		if got := ask(c.who, c.agency, c.scope, c.name); got != c.want {
 			t.Errorf("%s in %s, scope %q, %s = %s, want %s", c.who, c.agency, c.scope, c.name, got, c.want)
 		}
+	}
+}
+
+// 2.7.2 — nothing tells one agency's people a name another agency holds: not a
+// scan of their own script, and not a preview that names the other agency.
+func TestNoReferenceCheckTellsAnotherAgencysNames(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	const at = "2026-01-01T00:00:00Z"
+	for _, a := range []string{"FIN", "TAX"} {
+		exec(`INSERT INTO scopes (id,name,source,created_at) VALUES (?,'prod','cronomicon',?)`, "sc:prod-"+a, at)
+		exec(`INSERT INTO scope_agencies (scope_id,agency_id) VALUES (?,?)`, "sc:prod-"+a, "ag:"+a)
+		for _, scope := range []string{"", "prod"} {
+			id, up := a+scope, a+strings.ToUpper(scope)
+			exec(`INSERT INTO env_vars (id, key, value, scope, owner_agency, created_by, created_at, last_modified_by, last_modified_at)
+			      VALUES (?,?,'v',NULLIF(?,''),?,'t',?,'t',?)`, "v-"+id, up+"_LEVEL", scope, "ag:"+a, at, at)
+			exec(`INSERT INTO env_var_agencies (env_var_id, agency_id) VALUES (?,?)`, "v-"+id, "ag:"+a)
+			exec(`INSERT INTO secrets (id, key, source, scope, owner_agency, created_by, created_at, last_modified_by, last_modified_at)
+			      VALUES (?,?,'stored',NULLIF(?,''),?,'t',?,'t',?)`, "s-"+id, up+"_TOKEN", scope, "ag:"+a, at, at)
+			exec(`INSERT INTO secret_agencies (secret_id, agency_id) VALUES (?,?)`, "s-"+id, "ag:"+a)
+		}
+		exec(`INSERT INTO ssh_credentials (id, label, source, owner_agency, created_at) VALUES (?,?,'stored',?,?)`, "k-"+a, a+"_KEY", "ag:"+a, at)
+		exec(`INSERT INTO ssh_credential_agencies (credential_id, agency_id) VALUES (?,?)`, "k-"+a, "ag:"+a)
+	}
+	exec(`INSERT INTO git_repos (id, agency_id, url, created_at) VALUES ('repo-names','ag:FIN','https://git.example/names.git',?)`, at)
+	exec(`INSERT INTO scripts(uid, repo_id, name, run_type, command, executor, content_hash, source_path, synced_at)
+	      VALUES('s-names','repo-names','names','bash','echo $FIN_LEVEL $FIN_TOKEN $FIN_KEY $TAX_LEVEL $TAX_TOKEN $TAX_KEY $TAXPROD_LEVEL $TAXPROD_TOKEN','ssh','h','scripts/names.yaml',?)`, at)
+
+	rec := gateReq(t, h, "GET", "/api/v1/script-reference-scan/names?repo=repo-names", gFinAdmin, "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "FIN_LEVEL") || !strings.Contains(rec.Body.String(), "FIN_TOKEN") || !strings.Contains(rec.Body.String(), "FIN_KEY") {
+		t.Errorf("a scan does not name the agency's own rows: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "TAX") {
+		t.Errorf("a scan names another agency's rows: %s", rec.Body.String())
+	}
+
+	// The same answer, but for the name asked, as for a name nobody holds.
+	ask := func(who, header, body, kind, name string) string {
+		t.Helper()
+		rec := gateReqWithHeader(t, h, "POST", "/api/v1/references/validate", who,
+			`{`+body+`"references":[{"kind":"`+kind+`","name":"`+name+`"}]}`, agencyctx.Header, header)
+		return http.StatusText(rec.Code) + strings.ReplaceAll(rec.Body.String(), name, "<name>")
+	}
+	for _, c := range []struct{ what, header, body string }{
+		{"the agency named", "ag:FIN", `"agencyId":"ag:TAX","scope":"",`},
+		{"the agency named, its scope", "ag:FIN", `"agencyId":"ag:TAX","scope":"prod",`},
+		{"the agency in use", "ag:TAX", `"scope":"",`},
+		{"one's own agency", "ag:FIN", `"scope":"",`},
+		{"one's own scope of the same name", "ag:FIN", `"scope":"prod",`},
+	} {
+		for _, ref := range [][3]string{{"var", "TAX_LEVEL", "NO_LEVEL"}, {"var", "TAXPROD_LEVEL", "NO_LEVEL"},
+			{"secret", "TAX_TOKEN", "NO_TOKEN"}, {"secret", "TAXPROD_TOKEN", "NO_TOKEN"}, {"key", "TAX_KEY", "NO_KEY"}} {
+			held, absent := ask(gFinAdmin, c.header, c.body, ref[0], ref[1]), ask(gFinAdmin, c.header, c.body, ref[0], ref[2])
+			if held != absent {
+				t.Errorf("%s: %s tells itself from a name nobody holds:\n %s\n %s", c.what, ref[1], held, absent)
+			}
+		}
+	}
+	// Who reads both is still told whose the key is.
+	if got := ask(gRoot, "ag:FIN", `"scope":"prod",`, "key", "TAX_KEY"); !strings.Contains(got, "the key belongs to") {
+		t.Errorf("a global administrator is not told whose the key is: %s", got)
 	}
 }

@@ -69,7 +69,7 @@ func (s *Server) mountBindings(mux *http.ServeMux) {
 }
 
 // previewAgency is whose run a preview that names no agency is for: the agency
-// in use, for no scope or for a scope of its own; else the agency of the one
+// in use, for no scope, a scope of its own or one nobody holds; else the agency of the one
 // scope of that name (execspec.ScopeOwnerByName), as before 2.7.2. By name
 // alone, no scope (what the Scripts page asks) and a scope two agencies both
 // have were the built-in agency's, which holds neither's rows: a reference
@@ -79,13 +79,14 @@ func (s *Server) previewAgency(r *http.Request, scope string) (string, error) {
 		if scope == "" {
 			return a, nil
 		}
-		var one int
-		err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM scopes WHERE name = ? AND owner_agency = ?`, scope, a).Scan(&one)
-		if err == nil {
-			return a, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		// A scope nobody holds is free text on a job, and its run is the
+		// job's agency's (execspec.ScopeAgencies).
+		var held, own int
+		if err := s.db.QueryRowContext(r.Context(), `SELECT COUNT(*), COUNT(CASE WHEN owner_agency = ? THEN 1 END) FROM scopes WHERE name = ?`, a, scope).Scan(&held, &own); err != nil {
 			return "", err
+		}
+		if own > 0 || held == 0 {
+			return a, nil
 		}
 	}
 	return execspec.ScopeOwnerByName(r.Context(), s.db, scope)
@@ -143,7 +144,8 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 	for _, b := range body.References {
 		in = append(in, runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As)})
 	}
-	results, err := runref.ValidateAll(r.Context(), s.db, in, agency, body.Scope, auth.ReaderIn(actor, agency))
+	results, err := runref.ValidateAll(r.Context(), s.db, in, agency, body.Scope, auth.ReaderIn(actor, agency),
+		func(a string) bool { return readsAgency(r, a) })
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -571,96 +573,84 @@ func (s *Server) putScriptBindings(w http.ResponseWriter, r *http.Request) {
 // suggestions prefill a script's binding set (W5 → D2 handoff).
 func (s *Server) scanScriptBindings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	body, ok := s.loadScriptBody(w, r, name)
+	body, agency, ok := s.loadScriptBody(w, r, name)
 	if !ok {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"suggested":      runref.ScanBody(body),
-		"bareReferences": runref.LintBareNames(body, s.knownReferenceNames(r)),
+		"bareReferences": runref.LintBareNames(body, s.knownReferenceNames(r, agency)),
 	})
 }
 
 // loadScriptBody resolves a script's executable body (inline command/script, or a
 // repo file read from the synced clone). Mirrors getScriptContent's resolution;
-// writes the response and returns ok=false on a missing/unreadable script.
-func (s *Server) loadScriptBody(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+// writes the response and returns ok=false on a missing/unreadable script. agency
+// is whose script it is.
+func (s *Server) loadScriptBody(w http.ResponseWriter, r *http.Request, name string) (body, agency string, ok bool) {
 	repo, ok := s.scriptRepo(w, r)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	var command, script, scriptPath sql.NullString
 	err := s.db.QueryRowContext(r.Context(),
-		`SELECT command, script, script_path FROM scripts WHERE repo_id = ? AND name = ?`, repo, name).
-		Scan(&command, &script, &scriptPath)
+		`SELECT command, script, script_path, `+agencyid.ScriptOwnerSQL("scripts")+` FROM scripts WHERE repo_id = ? AND name = ?`, repo, name).
+		Scan(&command, &script, &scriptPath, &agency)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
-		return "", false
+		return "", "", false
 	}
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
-		return "", false
+		return "", "", false
 	}
 	switch {
 	case command.Valid && command.String != "":
-		return command.String, true
+		return command.String, agency, true
 	case script.Valid && script.String != "":
-		return script.String, true
+		return script.String, agency, true
 	case scriptPath.Valid && scriptPath.String != "":
 		data, _, rerr := execspec.ReadSyncedFile(r.Context(), s.db, gitlab.CloneDirFor, repo, scriptPath.String, scriptBodyDisplayCap)
 		if rerr != nil {
 			httpx.Fail(w, http.StatusConflict, "script_unreadable",
 				"script file could not be read from the synced repository")
-			return "", false
+			return "", "", false
 		}
-		return string(data), true
+		return string(data), agency, true
 	default:
-		return "", true // empty body — nothing to scan
+		return "", agency, true // empty body — nothing to scan
 	}
 }
 
-// knownReferenceNames maps every Env Vars row's bare name → its reference kind,
-// for the bare-name migration lint. Three small standalone queries (never nested
+// knownReferenceNames maps the names a script of this agency could reference to
+// their kinds, for the bare-name migration lint: its own agency's rows, in the
+// scopes the caller reads. Three small standalone queries (never nested
 // iterators — pool deadlock, see db.maxOpenConns).
 //
-// M3(a): the scan endpoint echoes matches back (LintBareNames), so an UNFILTERED
-// map lets any session confirm out-of-scope secret/var names by planting tokens in
-// a script body — a cross-scope existence oracle in tension with P1.7's
-// scope-filtered lists. Secrets and env_vars carry a scope column, so they are
-// filtered by the caller's grants (global always visible; unrestricted "*" ⇒ all;
-// empty grants ⇒ global only, A5 fix). ssh_credentials has NO scope column (access
-// is the host record FK — the accepted §8 limitation), so key labels are not
-// scope-filtered.
-func (s *Server) knownReferenceNames(r *http.Request) map[string]runref.Kind {
+// The scan echoes matches back (LintBareNames), so a name of another agency
+// would confirm its existence to anyone who can commit a script (M3(a)); a run
+// of the script could not resolve it either. Until 2.7.2 every agency's
+// agency-wide names and every key label were in the map. The caller reads the
+// agency: scriptRepo has asked.
+func (s *Server) knownReferenceNames(r *http.Request, agency string) map[string]runref.Kind {
 	id, _ := auth.IdentityFrom(r.Context())
 	known := map[string]runref.Kind{}
-	loadScoped := func(query string, kind runref.Kind) {
-		rows, err := s.db.QueryContext(r.Context(), query)
+	load := func(query string, kind runref.Kind) {
+		rows, err := s.db.QueryContext(r.Context(), query, agency)
 		if err != nil {
 			return
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var name, owner string
-			var scope sql.NullString
-			if rows.Scan(&name, &scope, &owner) == nil && name != "" && auth.ScopeReadableIn(id, owner, scope.String) {
+			var name, scope string
+			if rows.Scan(&name, &scope) == nil && name != "" && auth.ScopeReadableIn(id, agency, scope) {
 				known[name] = kind
 			}
 		}
 	}
-	// A row's scope is its owner's scope of that name (I2).
-	loadScoped(`SELECT key, scope, owner_agency FROM secrets`, runref.KindSecret)
-	loadScoped(`SELECT key, scope, owner_agency FROM env_vars`, runref.KindVar)
-	// Keys: no scope column (§8) — labels are not scope-filtered.
-	rows, err := s.db.QueryContext(r.Context(), `SELECT label FROM ssh_credentials`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var name string
-			if rows.Scan(&name) == nil && name != "" {
-				known[name] = runref.KindKey
-			}
-		}
-	}
+	own := ` WHERE ` + agencyid.Owner("owner_agency") + ` = ?`
+	load(`SELECT key, COALESCE(scope,'') FROM secrets`+own, runref.KindSecret)
+	load(`SELECT key, COALESCE(scope,'') FROM env_vars`+own, runref.KindVar)
+	load(`SELECT label, '' FROM ssh_credentials`+own, runref.KindKey)
 	return known
 }

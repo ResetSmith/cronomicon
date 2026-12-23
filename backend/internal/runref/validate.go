@@ -3,8 +3,8 @@ package runref
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"strings"
 )
@@ -110,7 +110,11 @@ func refTable(k Kind) (table, nameCol string, scoped bool, ok bool) {
 // would this binding resolve for a run in runScope? canRead is the caller's own
 // row-visibility filter (see CanReadScope); a nil canRead is treated as
 // "GLOBAL only", the fail-closed reading of a zero grant.
-func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, runScope string, canRead CanReadScope) (Validation, error) {
+//
+// readsAgency is the reading rule (CF-1): an agency the caller does not read
+// holds nothing for them. Its rows answer exactly as a name nobody holds, and
+// it is never named (2.7.2). Nil reads none.
+func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, runScope string, canRead CanReadScope, readsAgency func(agencyID string) bool) (Validation, error) {
 	v := Validation{Kind: kind, Name: name, Reference: kind.Reference(name), InjectReference: kind.Reference(name)}
 	if canRead == nil {
 		canRead = func(scope string) bool { return scope == "" }
@@ -125,6 +129,12 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 		v.Reason = "reference name is empty"
 		return v, nil
 	}
+	if agency == "" {
+		agency = agencyid.Global
+	}
+	if readsAgency == nil {
+		readsAgency = func(string) bool { return false }
+	}
 	table, nameCol, scoped, _ := refTable(kind)
 
 	// Keys have no scope axis at all (resolve.go's resolveKey documents why), so
@@ -132,11 +142,11 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	// sshkeys.ResolveMaterialByName's `SELECT id FROM ssh_credentials WHERE label = ?`.
 	// Existence only: validation must never decrypt material.
 	if !scoped {
-		found, err := rowExists(ctx, database, table, nameCol, name)
+		owners, err := keyAgencyNames(ctx, database, name, readsAgency)
 		if err != nil {
 			return v, err
 		}
-		if !found {
+		if len(owners) == 0 || !readsAgency(agency) {
 			v.Outcome = OutcomeNotFound
 			// G-2 (VF-6): kindNoun, not a retyped noun. This read "no SSH key
 			// credential named %q exists" — `credential` is the ssh_credentials
@@ -158,10 +168,6 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 			return v, err
 		}
 		if !inAgency {
-			owners, oerr := keyAgencyNames(ctx, database, name)
-			if oerr != nil {
-				return v, oerr
-			}
 			v.Outcome, v.OtherScopes = OutcomeOutOfScope, owners
 			v.Reason = fmt.Sprintf("the key belongs to %s; this run's scope belongs to %s",
 				joinAgencies(owners), joinAgencies(runAgencies))
@@ -180,7 +186,7 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	if err != nil {
 		return v, err
 	}
-	if found {
+	if found && readsAgency(agency) {
 		// A row can resolve and still be one the caller may not read (a global row
 		// is readable by everyone, so in practice this only bites a restricted actor
 		// previewing another scope's run). Report the ✓ — dispatch WILL inject it —
@@ -195,7 +201,7 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	}
 
 	// Nothing in scope. Classify — but only over rows the CALLER can already see.
-	others, err := visibleScopes(ctx, database, table, nameCol, name, canRead)
+	others, err := visibleScopes(ctx, database, table, nameCol, name, agency, canRead)
 	if err != nil {
 		return v, err
 	}
@@ -218,10 +224,10 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 // but a malformed one is reported as OutcomeInvalid here rather than surfacing as
 // a 422 on save, and the collision check (RA-Q2) runs across the whole set so the
 // dialog shows the clash before the trigger refuses it.
-func ValidateAll(ctx context.Context, database *sql.DB, bindings []Binding, agency, runScope string, canRead CanReadScope) ([]Validation, error) {
+func ValidateAll(ctx context.Context, database *sql.DB, bindings []Binding, agency, runScope string, canRead CanReadScope, readsAgency func(agencyID string) bool) ([]Validation, error) {
 	out := make([]Validation, 0, len(bindings))
 	for _, b := range bindings {
-		v, err := Validate(ctx, database, b.Kind, b.Name, agency, runScope, canRead)
+		v, err := Validate(ctx, database, b.Kind, b.Name, agency, runScope, canRead, readsAgency)
 		if err != nil {
 			return nil, err
 		}
@@ -288,30 +294,18 @@ func collisionKeys(bindings []Binding) map[string]bool {
 	return out
 }
 
-// rowExists reports whether `table` holds a row whose name column equals name.
-// table/nameCol are compile-time constants from refTable, never user input.
-func rowExists(ctx context.Context, database *sql.DB, table, nameCol, name string) (bool, error) {
-	var one int
-	err := database.QueryRowContext(ctx,
-		`SELECT 1 FROM `+table+` WHERE `+nameCol+` = ? LIMIT 1`, name).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lookup %s %q: %w", table, name, err)
-	}
-	return true, nil
-}
-
 // visibleScopes returns the scopes holding a row of this name that the CALLER may
 // read, sorted, excluding the global scope (a global row is visible from every
 // scope, so it would have resolved). This is the filtered classification that
 // replaces scopeOrMissing's unfiltered COUNT(*) on the authoring surface.
-func visibleScopes(ctx context.Context, database *sql.DB, table, nameCol, name string, canRead CanReadScope) ([]string, error) {
+//
+// Only the run's agency's rows: canRead answers for its scopes, and another
+// agency's scope of the same name is not one of them (I2).
+func visibleScopes(ctx context.Context, database *sql.DB, table, nameCol, name, agency string, canRead CanReadScope) ([]string, error) {
 	rows, err := database.QueryContext(ctx,
 		`SELECT DISTINCT COALESCE(scope,'') FROM `+table+`
-		 WHERE `+nameCol+` = ? AND COALESCE(scope,'') <> ''
-		 ORDER BY 1`, name)
+		 WHERE `+nameCol+` = ? AND COALESCE(scope,'') <> '' AND `+agencyid.Owner("owner_agency")+` = ?
+		 ORDER BY 1`, name, agency)
 	if err != nil {
 		return nil, fmt.Errorf("classify %s %q: %w", table, name, err)
 	}
@@ -402,26 +396,28 @@ func scopeAgencyNames(ctx context.Context, database *sql.DB, agency, scope strin
 	return execspec.ScopeAgencies(ctx, database, agency, scope)
 }
 
-// keyAgencyNames lists the agencies an SSH-key label belongs to, for the
-// validator's precise out-of-agency reason.
-func keyAgencyNames(ctx context.Context, database *sql.DB, label string) ([]string, error) {
+// keyAgencyNames lists the agencies an SSH-key label belongs to that the caller
+// reads: none for a label nobody holds and for one only others hold.
+func keyAgencyNames(ctx context.Context, database *sql.DB, label string, readsAgency func(string) bool) ([]string, error) {
 	out := []string{}
 	rows, err := database.QueryContext(ctx, `
-		SELECT a.name FROM ssh_credential_agencies ca
+		SELECT DISTINCT a.id, a.name FROM ssh_credential_agencies ca
 		JOIN ssh_credentials c ON c.id = ca.credential_id
 		JOIN agencies a        ON a.id = ca.agency_id
 		WHERE c.label = ?
 		ORDER BY a.name`, label)
 	if err != nil {
-		return out, nil
+		return nil, fmt.Errorf("agencies of key %q: %w", label, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var id, n string
+		if err := rows.Scan(&id, &n); err != nil {
 			return out, err
 		}
-		out = append(out, n)
+		if readsAgency(id) {
+			out = append(out, n)
+		}
 	}
 	return out, rows.Err()
 }

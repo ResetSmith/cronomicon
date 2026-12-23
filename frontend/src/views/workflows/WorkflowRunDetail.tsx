@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
@@ -45,19 +45,24 @@ interface RunDetailResp {
 export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId: string; live?: boolean; showOwner?: boolean }) {
   // While the run is in flight, poll so step status/duration advance live; stop
   // once terminal (WB-O2).
-  const { data, error, loading } = useGet<RunDetailResp>(
+  const { data: read, error, loading } = useGet<RunDetailResp>(
     () => api.GET("/workflow-runs/{traceId}", { params: { path: { traceId } } }),
     [traceId],
     live ? 4000 : undefined,
   );
+  // What was last read of THIS run. The read when a run ends is a first load to
+  // useGet, which clears the data if it fails; the notes below hold a draft.
+  const kept = useRef<{ traceId: string; data: RunDetailResp } | null>(null);
+  if (read) kept.current = { traceId, data: read };
+  const data = read ?? (kept.current?.traceId === traceId ? kept.current.data : null);
   const steps = data?.steps ?? [];
   const graph = data?.graph ?? [];
   // WC-R1: chain-vs-canvas per the same rule the Workflows page uses, plus the
   // per-node status map so the canvas tints each job by its child run's outcome.
   const g = useMemo(() => normalizeGraph(graph), [graph]);
 
-  // Only with nothing read yet: the notes below hold a draft, and a run that ends
-  // (it is read again) or a refresh that fails must not take it away.
+  // Only with nothing read yet: a read that fails later is said beside what was
+  // read before it.
   if (loading && !data) return <div style={muted()}>Loading steps…</div>;
   if (error && !data) {
     const why = <div style={{ ...muted(), color: c.danger }}>Error loading run: {error}</div>;
@@ -65,6 +70,11 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
     // ink is under 4.5:1 on the row's dark tint.
     return showOwner ? <Sheet>{why}</Sheet> : why;
   }
+  const stale = error ? (
+    <div role="alert" style={{ color: c.danger, overflowWrap: "anywhere" }}>
+      Could not read this run again: {error}. What is below was read before.
+    </div>
+  ) : null;
   // 2.5.2 OP4 — the run's acknowledgement and notes, beside who to call.
   const notes = (
     <RunNotesPanel
@@ -115,6 +125,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
     return (
       <PanelStack style={{ gap: 18 }}>
         <PanelBar />
+        {stale}
         {reason}
         {notes}
         {noSteps}
@@ -139,6 +150,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
         {data?.workflowName && <strong style={{ color: c.text, marginRight: 10 }}>{data.workflowName}</strong>}
         <CopyText text={traceId} />
       </PanelBar>
+      {stale && <Sheet>{stale}</Sheet>}
       <StatusStrip>
         <StripState tone={statusTone(data?.status).color} title={statusLabel(data?.status) || "—"}>
           <When iso={data?.startedAt ?? data?.queuedAt} />

@@ -134,8 +134,12 @@ func TestScanBareNamesScopeFiltered(t *testing.T) {
 	for _, b := range got.BareReferences {
 		seen[b.Name] = true
 	}
-	if !seen["SEC_GLOBAL"] || !seen["SEC_PROD"] {
-		t.Errorf("in-scope/global names missing from scan: %v", seen)
+	if !seen["SEC_PROD"] {
+		t.Errorf("the agency's own name is missing from the scan: %v", seen)
+	}
+	// The built-in agency's name is nothing to this agency's script (2.7.2).
+	if seen["SEC_GLOBAL"] {
+		t.Errorf("another agency's agency-wide name leaked via scan lint: %v", seen)
 	}
 	if seen["SEC_STAGING"] {
 		t.Errorf("out-of-scope secret name leaked via scan lint: %v", seen)
