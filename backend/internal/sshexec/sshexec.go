@@ -31,6 +31,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/remotecmd"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
@@ -1116,6 +1117,14 @@ func (s *Service) finalizeReason(ctx context.Context, r claimedRun, status strin
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 
+	// ctx is the PROCESS's: cancelled, the server is stopping and cut this run
+	// off. It says so, as a run found at the next start after a crash does
+	// (reconcileOrphan). A person's Stop and a timeout cancel the run's own
+	// context and leave this one, so they record nothing here (2.7.2).
+	if reason == "" && status != "success" && ctx.Err() != nil {
+		reason = runreason.ExecutorLost
+	}
+
 	now := time.Now().UTC()
 	ts := now.Format(time.RFC3339)
 	var exitVal any
@@ -1161,7 +1170,7 @@ func (s *Service) releaseLoad(ctx context.Context) {
 // emitRunTerminal; both finalize() and the orphan reaper call it so the
 // run-end side effects can't drift between the normal and reconcile paths.
 // Callers own the runs terminal-status UPDATE (it differs: finalize records
-// duration/exit, the reaper records queued_reason='executor_lost').
+// duration/exit, and the reaper queued_reason='executor_lost').
 func (s *Service) emitTerminal(ctx context.Context, traceID, jobName, scope, status string, exit *int) {
 	ts := timetext.Now()
 	_ = auditlog.WriteActivity(ctx, s.db, auditlog.ActivityParams{

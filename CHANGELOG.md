@@ -97,6 +97,9 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   code it is stored as is the words' tooltip in History and on a job's page, and the administrator manual
   lists them. On the API `statusReason` and `lastSkipReason` are as before;
   `statusReasonText` and `lastSkipReasonText` hold the words.
+- **A run the local runner had in hand when Cronomicon was stopped says so**
+  (`executor_lost`). Only one that a crash left behind did; after an ordinary
+  stop, an upgrade for one, it was a failure with no reason.
 - **A waiting run reads Queued in History** and has its own choice in the
   Result filter. It read Running, and was listed under it, beside a log that
   said it was waiting to start.

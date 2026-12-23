@@ -1278,9 +1278,8 @@ const StoppedSQL = `(status = 'failure' AND cancelled = 0
 // failed has its job's own alert.
 //
 // A restart may send two: a job the local runner was running has its own alert
-// (killed at the stop, or executor_lost at the start), which says nothing of
-// the steps that will not follow. A sub-workflow
-// raises none: the run that started it carries its reason up (noteHalt) and
+// (executor_lost, at the stop or at the next start), which says nothing of the
+// steps that will not follow. A sub-workflow raises none: the run that started it carries its reason up (noteHalt) and
 // raises it once, or went on past it. A cancelled run is a person's doing.
 func (e *Engine) alertStopped(ctx context.Context, wfTraceID, wfName string) {
 	if e.notifier == nil {
