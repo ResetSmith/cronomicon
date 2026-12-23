@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ItemRenameDialog } from "../../components/ItemRenameDialog";
-import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState, TagsSection } from "../../components/panelParts";
 import { api } from "../../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../../components/RepoPicker";
 import { GLOBAL_AGENCY, type AgencyRef } from "../../api/access";
@@ -11,7 +11,7 @@ import { useColumnWidths, useGet, useInlineTags, rows, useTableSort } from "../.
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
+import { BtnLink, DetailCell, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagFilterSelect, fieldLabelStyle, matchesTags, smallControl } from "../../components/ui";
 import { Btn, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle } from "../envvars/ui";
 import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, boundRunnerState, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
 import { ScopeCertificatesField } from "./ScopeCertificates";
@@ -515,27 +515,13 @@ export function ScopesTab({
                                 {isLocal ? (
                                   (s.canEdit ?? canEdit) ? <Btn small onClick={() => setEditing(s)}>Edit</Btn> : null
                                 ) : s.gitlabUrl ? (
-                                <a
-                                href={s.gitlabUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
-                                style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                padding: "5px 12px",
-                                    lineHeight: "16px",
-                                border: `1px solid ${c.border}`,
-                                borderRadius: c.radiusChip,
-                                background: "transparent",
-                                color: c.text,
-                                fontSize: c.fontXs,
-                                fontWeight: 400,
-                                textDecoration: "none",
-                                }}
-                                >
-                                Edit in GitLab ↗
-                                </a>
+                                  <BtnLink
+                                    external
+                                    to={s.gitlabUrl}
+                                    title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
+                                  >
+                                    Edit in GitLab ↗
+                                  </BtnLink>
                                 ) : null}
                                 {/* 2.7.1 SR: a scope built in the app is renamed and moves what names it. */}
                                 {isLocal && s.id != null && (s.canEdit ?? canEdit) && (
@@ -689,16 +675,13 @@ export function ScopesTab({
                                         reader can fix, so the editor goes read-only rather
                                         than disabled-with-a-reason. */}
                                     {s.id != null && (
-                                      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`}>
-                                        {mayConfigure || tags.length > 0 ? (
-                                          <TagEditor tags={tags} onChange={(next) => tagState.save(s, next)} disabled={!mayConfigure} />
-                                        ) : (
-                                          <span style={{ color: c.textSec, fontStyle: "italic" }}>No tags</span>
-                                        )}
-                                        {tagState.errors[String(s.id)] && (
-                                          <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(s.id)]}</div>
-                                        )}
-                                      </Section>
+                                      <TagsSection
+                                        collapseId="scopes.tags"
+                                        tags={tags}
+                                        onChange={(next) => tagState.save(s, next)}
+                                        disabled={!mayConfigure}
+                                        error={tagState.errors[String(s.id)]}
+                                      />
                                     )}
                                     {(s.owner || s.name || s.sidecarPath) && (
                                       <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 32px" }}>
@@ -718,7 +701,13 @@ export function ScopesTab({
                                     are a section that opens on demand, with the two below.
                                     It is read (one request) only when it is opened. */}
                                 {showInventory && (
-                                  <Section title="Inventory" collapseId="scopes.inventory" defaultOpen={false} summary="Groups and host variables">
+                                  <Section
+                                    title="Inventory"
+                                    collapseId="scopes.inventory"
+                                    defaultOpen={false}
+                                    unset={!s.hasInventory && "None"}
+                                    summary="Groups and host variables"
+                                  >
                                     <InventoryPanel scopeId={s.id as string} sayEmpty />
                                   </Section>
                                 )}
@@ -747,8 +736,8 @@ export function ScopesTab({
                                       )}
                                       {!mayRepair(s) ? (
                                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                          <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
-                                          <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
+                                          <span style={fieldLabelStyle("0")}>Agency</span>
+                                          <span style={{ fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
                                           <span style={{ color: c.textSec, fontSize: c.fontSm }}>
                                             {effect} {REPAIR_HINT}
                                           </span>
@@ -758,7 +747,7 @@ export function ScopesTab({
                                           const options = agencyOptionsFor(current);
                                           return (
                                             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                              <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
+                                              <span style={fieldLabelStyle("0")}>Agency</span>
                                               <select
                                                 aria-label={`Agency for ${s.scope}`}
                                                 value={single}
@@ -769,7 +758,7 @@ export function ScopesTab({
                                                   setRepairError("");
                                                   setScopeRepair({ scope: s, target });
                                                 }}
-                                                style={{ ...inputStyle(), cursor: "pointer", maxWidth: 260 }}
+                                                style={{ ...smallControl(), cursor: "pointer", maxWidth: 260 }}
                                               >
                                                 {current.length !== 1 && <option value="">Choose its one agency…</option>}
                                                 {options.map((a) => (
@@ -808,7 +797,7 @@ export function ScopesTab({
                                           agency's (2.5.9 FOa: the row's flag). */}
                                       {canEdit && bound.length > 0 && (
                                         <div>
-                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys on the bound runners</div>
+                                          <div style={fieldLabelStyle("0 0 6px")}>Host keys on the bound runners</div>
                                           <ScopeKeyCoverage scopeId={String(s.id)} bound={bound.length} canConfig={mayConfigure} />
                                         </div>
                                       )}
@@ -818,7 +807,7 @@ export function ScopesTab({
                                           reader who needs it is the one who cannot act. */}
                                       {bound.length === 0 && (
                                         <div>
-                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys</div>
+                                          <div style={fieldLabelStyle("0 0 6px")}>Host keys</div>
                                           <UnboundHostKeysNote />
                                         </div>
                                       )}
@@ -987,6 +976,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [lineErrs, setLineErrs] = useState<{ line?: number; message?: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const load = () =>
     api.GET("/scopes/{scopeId}/inventory", { params: { path: { scopeId } } }).then(({ data, error: e }) => {
@@ -1100,8 +1090,8 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
 
   return (
     <div style={{ marginTop: 14 }}>
-      <div style={{ ...labelStyle(), marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        Ansible inventory
+      <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={fieldLabelStyle("0")}>Ansible inventory</span>
         {doc.hasInventory && (
           <span
             title="The parsed view is a navigational aid. Execution always uses the raw inventory file via ansible -i."
@@ -1113,6 +1103,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
         {editable && !editing && (
           <div style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
             <Btn
+              small
               onClick={() => {
                 setRawText(doc.raw ?? "");
                 setEditing(true);
@@ -1122,15 +1113,20 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             >
               {doc.hasInventory ? "Edit" : "Add inventory"}
             </Btn>
-            <label
-              style={{ fontSize: c.fontSm, padding: "6px 12px", border: `1px solid ${c.border}`, borderRadius: c.radiusChip, color: c.textSec, cursor: "pointer", background: c.panel2 }}
-            >
-              Upload
-              <input type="file" accept=".ini,.txt" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
-            </label>
+            <Btn small onClick={() => fileInput.current?.click()}>
+              Upload…
+            </Btn>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".ini,.txt"
+              aria-label="Inventory file to upload"
+              style={{ display: "none" }}
+              onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
+            />
             {doc.hasInventory && doc.parseStatus !== "unavailable" && (
-              <Btn onClick={importHosts} disabled={busy}>
-                Import hosts → SSH
+              <Btn small onClick={importHosts} disabled={busy} title="Makes a record on Settings → SSH Targets for each host of the inventory">
+                Import as SSH targets
               </Btn>
             )}
           </div>
@@ -1162,10 +1158,11 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </div>
           )}
           <div style={{ display: "flex", gap: 6 }}>
-            <Btn primary onClick={save} disabled={busy}>
+            <Btn small primary onClick={save} disabled={busy}>
               {busy ? "Saving…" : "Save inventory"}
             </Btn>
             <Btn
+              small
               onClick={() => {
                 setEditing(false);
                 setLineErrs([]);
@@ -1176,7 +1173,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </Btn>
           </div>
           <div style={{ fontSize: c.fontXs, color: c.textSec }}>
-            INI format only. Secret <em>values</em> are rejected — reference keys by env-var NAME. After saving, “Import hosts → SSH” materializes dialable hosts.
+            INI format only. Secret <em>values</em> are rejected — reference keys by env-var NAME. After saving, “Import as SSH targets” makes a record for each of its hosts.
           </div>
         </div>
       ) : !doc.hasInventory ? (
@@ -1242,7 +1239,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
           </div>
           {hostsWithVars.length > 0 && (
             <div>
-              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host vars ({hostsWithVars.length})</div>
+              <div style={fieldLabelStyle("0 0 6px")}>Host variables ({hostsWithVars.length})</div>
               {/* Host and its variables in two aligned columns. */}
               <div role="region" aria-label="Host variables" tabIndex={0} style={{ ...scrollBox(260), display: "grid", gridTemplateColumns: "max-content 1fr", gap: "3px 16px", fontSize: c.fontXs, fontFamily: c.mono }}>
                 {hostsWithVars.map((h) => (

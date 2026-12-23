@@ -3,7 +3,7 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
 import { globalAdminOnly } from "../api/globalAdmin";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
-import { Btn, InlineLoading } from "./ui";
+import { Btn, InlineLoading, fieldLabelStyle, smallControl } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
 import { refKindTag } from "./receivesParts";
@@ -399,7 +399,7 @@ function DeliverAs({ kind, runType, value, onChange }: { kind: string; runType?:
       onChange={(e) => onChange(e.target.value as "env" | "file")}
       aria-label="Deliver as"
       title="An environment variable holds the value. A file is written on the runner for the run, and removed when it ends; the variable holds its path."
-      style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
+      style={smallControl()}
     >
       <option value="env">as a variable</option>
       <option value="file">as a file</option>
@@ -498,8 +498,11 @@ export function ReferenceBindingsEditor({
   scope,
   kinds = KINDS,
   runType,
+  onCount,
 }: {
   owner: Owner;
+  /** How many are declared, for the section's heading; null while loading. */
+  onCount?: (n: number | null) => void;
   scope?: string | null;
   kinds?: Kind[];
   /** The owner's run type, for "Deliver as" (2.5.7 RK-12). */
@@ -569,6 +572,13 @@ export function ReferenceBindingsEditor({
     setDraft(serverBindings.map((b) => ({ ...b })));
   }, [serverBindings]);
 
+  // The draft is a render behind the server's on load: the larger of the two
+  // never reads as "nothing" when something is declared.
+  const declared = bindingsQ.data ? Math.max(draft.length, serverBindings.length) : null;
+  useEffect(() => {
+    onCount?.(declared);
+  }, [declared, onCount]);
+
   // bkey carries the alias, so changing ONLY a destination reads as dirty — which it
   // is: the value lands on a different key.
   const dirty = useMemo(() => {
@@ -630,6 +640,9 @@ export function ReferenceBindingsEditor({
   const unknown = (b: ReferenceBinding): boolean => !(known[b.kind as Kind] ?? []).includes(b.name);
 
   if (bindingsQ.loading) return <InlineLoading what="references" />;
+  // Unread is not "nothing declared", and a save replaces the whole set: no form.
+  if (bindingsQ.error && !bindingsQ.data)
+    return <span style={{ fontSize: c.fontSm, color: c.danger }}>Could not read what is declared: {bindingsQ.error}</span>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -672,7 +685,7 @@ export function ReferenceBindingsEditor({
             value={addKind}
             aria-label="Kind to add"
             onChange={(e) => setAddKind(e.target.value as Kind)}
-            style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
+            style={{ ...smallControl() }}
           >
             {/* 2.7.0: the kinds by the lists' words. */}
             {kinds.map((k) => (
@@ -692,7 +705,7 @@ export function ReferenceBindingsEditor({
                 addBinding(addKind, addName);
               }
             }}
-            style={{ fontSize: c.fontSm, padding: "4px 8px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}`, fontFamily: c.mono, minWidth: 180 }}
+            style={{ ...smallControl(), fontFamily: c.mono, minWidth: 180 }}
           />
           <datalist id={`known-${addKind}`}>
             {(known[addKind] ?? []).map((n) => (
@@ -718,7 +731,7 @@ export function ReferenceBindingsEditor({
                 addBinding(addKind, addName, addAs);
               }
             }}
-            style={{ fontSize: c.fontSm, padding: "4px 8px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.border}`, fontFamily: c.mono, minWidth: 150 }}
+            style={{ ...smallControl(), fontFamily: c.mono, minWidth: 150 }}
           />
           {addAs.trim() && (
             <span style={{ fontSize: c.fontXs, color: c.textSec, fontFamily: c.mono }}>
@@ -796,8 +809,11 @@ export function JobKeyField({
   jobId,
   scope,
   runType,
+  onChanged,
 }: {
   jobId: number;
+  /** After a key is assigned or removed: the list above counts them. */
+  onChanged?: () => void;
   scope?: string | null;
   // The job's run type, for the delivery caveat: it applies to the shell types,
   // which the local runner could otherwise take.
@@ -830,7 +846,10 @@ export function JobKeyField({
     const error = await putBindings(owner, next, (b) => b.kind === "key");
     setBusy(false);
     if (error) setErr(error);
-    else setRefresh((n) => n + 1);
+    else {
+      setRefresh((n) => n + 1);
+      onChanged?.();
+    }
   };
   const assign = (name: string) => {
     if (!name || keys.some((k) => k.name === name)) return;
@@ -842,17 +861,18 @@ export function JobKeyField({
 
   return (
     <div style={{ gridColumn: "span 2", minWidth: 0 }}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
+      <div
+        style={fieldLabelStyle("0 0 3px")}
+        title="For a playbook or script that reads CRONOMICON_KEY_<label>. The connection to a host uses the host record's own key, not one declared here."
+      >
         {/* 2.7.0: "SSH key files", as the composer calls this kind. "SSH key"
             read as the key the run logs in with, which is another field. */}
         SSH key files
       </div>
       {keys.length === 0 ? (
-        <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
-          None declared — for a playbook or script that reads{" "}
-          <span style={{ fontFamily: c.mono }}>CRONOMICON_KEY_&lt;label&gt;</span>. The connection to a host uses the
-          host record&rsquo;s own key, not one declared here.
-        </div>
+        // 2.7.2: with the picker below, that says it; what they are for is the
+        // label's tooltip.
+        !canManage && <div style={{ fontSize: c.fontSm, color: c.textMuted }}>None</div>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {keys.map((b) => (
@@ -895,7 +915,7 @@ export function JobKeyField({
                 disabled={busy}
                 aria-label="Assign an SSH key"
                 onChange={(e) => assign(e.target.value)}
-                style={{ fontSize: c.fontSm, padding: "3px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}`, maxWidth: 260 }}
+                style={{ ...smallControl(), maxWidth: 260 }}
               >
                 <option value="">Assign a key…</option>
                 {unbound.map((l) => (

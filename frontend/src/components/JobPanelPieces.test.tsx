@@ -68,7 +68,7 @@ describe("AnnotationSection as a line", () => {
   });
   it("offers a note where there is none", () => {
     render(<AnnotationSection kind="job" value={{ critical: false, contact: "", notes: "" } as never} onSave={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /Add a note/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
     expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });
 });

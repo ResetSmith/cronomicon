@@ -4,7 +4,7 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet, rows } from "../../hooks";
 import { c } from "../../theme";
-import { CopyButton, Section } from "../../components/ui";
+import { CopyButton, Section, fieldLabelStyle } from "../../components/ui";
 import { Btn, DetailLabel, Modal, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle } from "./ui";
 import { When } from "../../components/When";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
@@ -557,6 +557,9 @@ export function RevokeKeyDialog({
   );
 }
 
+/** A column heading of this small table: a field's label. */
+const fieldHead = (): CSSProperties => ({ ...fieldLabelStyle("0"), display: "table-cell", padding: "0 12px 6px 0" });
+
 /**
  * The key's runners (RK-19): who it is assigned to, the last run on each that
  * was handed it and the last connection test there; and, for whoever may
@@ -581,19 +584,26 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
     onChanged(text);
   };
 
+  const read = !q.loading && !!answer;
   return (
+    <>
     <Section
-        title="Runners"
+        title={`Runners${list.length ? ` (${list.length})` : ""}`}
+        collapseId="keys.runners"
+        // Restricted to none is what a new key is; any runner of the agency is a
+        // warning, so it is a mark and the section stays open.
+        unset={!read ? undefined : !!answer?.restricted && list.length === 0 && "None: no run is handed it"}
+        mark={read && !answer?.restricted ? "⚠ any runner of its agency" : undefined}
         actions={
           canAssign ? (
-            <span style={{ display: "inline-flex", gap: 6 }}>
-              <Btn small onClick={() => setAssigning(true)}>
-                Assign runners…
+            <>
+              <Btn small onClick={() => setAssigning(true)} ariaLabel="Assign runners">
+                Assign…
               </Btn>
               <Btn small dangerQuiet onClick={() => setRevoking(true)}>
                 Revoke…
               </Btn>
-            </span>
+            </>
           ) : undefined
         }
       >
@@ -609,10 +619,10 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
         {list.length > 0 && (
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: c.fontSm }}>
             <thead>
-              <tr style={{ color: c.textSec, textAlign: "left" }}>
-                <th style={{ fontWeight: 500 }}>Runner</th>
-                <th style={{ fontWeight: 500 }}>Last handed to a run</th>
-                <th style={{ fontWeight: 500 }}>Last connection test</th>
+              <tr style={{ textAlign: "left" }}>
+                <th style={fieldHead()}>Runner</th>
+                <th style={fieldHead()}>Last handed to a run</th>
+                <th style={fieldHead()}>Last connection test</th>
                 <th />
               </tr>
             </thead>
@@ -637,6 +647,7 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
             </tbody>
           </table>
         )}
+    </Section>
       {assigning && <AssignKeyRunnersDialog cred={cred} current={list} onClose={() => setAssigning(false)} onSaved={done} />}
       {revoking && <RevokeKeyDialog cred={cred} onClose={() => setRevoking(false)} onRevoked={done} onReplace={onReplace} />}
       {testing && (
@@ -649,7 +660,7 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
           }}
         />
       )}
-    </Section>
+    </>
   );
 }
 

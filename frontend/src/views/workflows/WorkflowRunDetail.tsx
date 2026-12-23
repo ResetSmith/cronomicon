@@ -1,10 +1,10 @@
 import { Suspense, lazy, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { CopyText, Section, SectionLabel, When, statusLabel, statusTone } from "../../components/ui";
+import { Btn, BtnLink, CopyText, Section, SectionLabel, When, statusLabel, statusTone } from "../../components/ui";
 import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
+import { KindTag } from "../../components/receivesParts";
 import { badgeStyle, fmtDuration, type WfRunStep, type WfStep } from "./shared";
 import { StepChain } from "./StepChain";
 import { normalizeGraph } from "./graphView";
@@ -76,7 +76,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   // WB-O3: a still-starting run reads differently from one that recorded none.
   const noSteps = steps.length === 0 && <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>;
   const stepGraph = steps.length > 0 && graph.length > 0 && (
-    <Section title="Step graph">
+    <Section title="Step graph" collapseId="workflowrun.graph">
       {g.useCanvas ? (
         <Suspense fallback={<div style={muted()}>Loading graph…</div>}>
           <WorkflowCanvasLazy steps={g.def} statusById={g.statusById} height={380} />
@@ -89,7 +89,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
     </Section>
   );
   const timeline = steps.length > 0 && (
-    <Section title="Execution timeline">
+    <Section title="Execution timeline" collapseId="workflowrun.timeline">
       <div style={{ display: "flex", flexDirection: "column" }}>
         {steps.map((step, i) => (
           <StepRow key={step.id ?? i} step={step} isLast={i === steps.length - 1} />
@@ -130,9 +130,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
           // The link opens the workflow in the agency in use, which is the
           // run's: History shows a run in its own agency (2.5.2 OP-2).
           data?.workflowUid && (
-            <Link to={definitionHref("workflow", data.workflowUid)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none", marginLeft: 8 }}>
-              Open workflow
-            </Link>
+            <BtnLink to={definitionHref("workflow", data.workflowUid)}>Open workflow</BtnLink>
           )
         }
       >
@@ -228,17 +226,10 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
             {/* Dimmed here and not on the card: the reason below is to be read. */}
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", opacity: isSkipped ? 0.6 : 1 }}>
               {step.stepType && step.stepType !== "job" && (
-                <span
-                  title={`${step.stepType} step`}
-                  style={{ fontSize: c.fontXs, fontWeight: 700, color: c.accent, border: `1px solid ${c.accent}40`, borderRadius: c.radiusChip, padding: "1px 5px", textTransform: "uppercase", letterSpacing: 0.4 }}
-                >
-                  {step.stepType}
-                </span>
+                <KindTag title={`${step.stepType} step`}>{step.stepType}</KindTag>
               )}
               {step.jobType && (
-                <span style={{ fontSize: c.fontXs, color: c.textSec, fontFamily: c.mono, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "1px 5px" }}>
-                  {step.jobType}
-                </span>
+                <KindTag>{step.jobType}</KindTag>
               )}
               <span style={{ fontWeight: 600, color: c.text, fontSize: c.fontSm, textDecoration: isSkipped ? "line-through" : "none" }}>
                 {step.stepName}
@@ -252,9 +243,9 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
               <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
                 <span style={{ color: c.textSec, fontSize: c.fontXs, fontFamily: c.mono }}>{fmtDuration(step.durationMs)}</span>
                 {(canDrill || hasCtx) && (
-                  <button onClick={() => setOpen((o) => !o)} style={miniBtn()}>
+                  <Btn small onClick={() => setOpen((o) => !o)} ariaExpanded={open}>
                     {open ? "Hide" : "Details"}
-                  </button>
+                  </Btn>
                 )}
               </span>
             </div>
@@ -305,15 +296,3 @@ function ContextTable({ ctx }: { ctx: Record<string, string> }) {
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
 const muted = (): React.CSSProperties => ({ color: c.textSec, fontSize: c.fontSm, padding: "8px 0" });
-const miniBtn = (): React.CSSProperties => ({
-  padding: "2px 9px",
-  background: c.panel2,
-  color: c.textSec,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  fontSize: c.fontXs,
-  fontWeight: 600,
-  cursor: "pointer",
-  fontFamily: "inherit",
-  whiteSpace: "nowrap",
-});

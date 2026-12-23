@@ -5,7 +5,7 @@ import type { components } from "../../api/schema";
 import { c } from "../../theme";
 import { Link } from "react-router-dom";
 import { isRunnerOnly } from "../../runtypes";
-import { AlertBanner, Btn, InlineLoading, Modal } from "../../components/ui";
+import { AlertBanner, Btn, InlineLoading, Modal, fieldLabelStyle } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
 import { byCount, count } from "../../utils/words";
 import { isReachable, runnerStatusWord } from "../runners/status";
@@ -154,7 +154,7 @@ export function ScopeRunnersField({
   return (
     <div style={{ marginTop: showEdit ? 12 : 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ fontFamily: c.sansCond, textTransform: "uppercase", fontSize: c.fontXs, letterSpacing: 0.5, color: c.textSec }}>
+        <span style={fieldLabelStyle("0")}>
           Runners{bound.length ? ` (${bound.length})` : ""}
         </span>
         {bound.length === 0 ? (
@@ -661,6 +661,11 @@ export function UnboundHostKeysNote() {
   );
 }
 
+/** Where a job runs when its scope is bound to no runner: the default, in words. */
+export function runsAnywhereWords(scope?: string | null, runType?: string | null): string {
+  return `Any ${isRunnerOnly(runType) ? "agent" : "runner"} that serves ${scope ? "its scope" : "the job's agency"}`;
+}
+
 // RunsOn is the job detail's answer to "where does this run": the bound runners
 // when the job's scope has any, each with the reason it is not serving if it is
 // not, and otherwise the plain statement that any eligible runner may take it.
@@ -705,7 +710,7 @@ export function RunsOn({
             : "An agent, or the local runner (this server) where it is switched on and belongs to the agency. A job that binds an SSH key is taken by an agent only, and only by one that may be handed the key: a restricted key's assigned runners (Env Vars → SSH Keys)."
         }
       >
-        Any {agent ? "agent" : "runner"} that serves {scope ? "its scope" : "the job's agency"}
+        {runsAnywhereWords(scope, runType)}
       </span>
     );
   }

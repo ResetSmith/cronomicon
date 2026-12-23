@@ -2973,6 +2973,13 @@
                     is kept in this browser for that page and section, not for that one row: fold <em>Analytics</em> on
                     one job and every job's row shows it folded until you open it again. Everything starts open, but for a job's <em>Analytics</em> and, on a job, a workflow and a schedule,
                     <em>Where it is managed</em> (2.7.2).</p>
+                <p id="nothing-set"><strong>A setting with nothing set takes one line</strong> (2.7.2). A section that is empty, or at
+                    its default, starts as its title and a few words at the right: <em>Tags: None</em>, <em>Where it runs: Any
+                    runner that serves its scope</em>, <em>Concurrency cap: None</em>. Its button (<strong>Edit</strong>, for
+                    one) is still there, and a click on the title opens it. Opening an empty one is for this visit and
+                    is not kept, so adding a first tag to one job does not open the empty Tags of every other. Single facts with nothing
+                    set are named together on one quiet line (<em>Not set: Description</em>). A section says <em>None</em> only
+                    of what was read: one still loading, or one that could not be read, stays open.</p>
                 <p id="expanded-row"><strong>Every expanded row is laid out the same way</strong> (2.7.2). A first line
                     says what the row is or whose it is, with <strong>Refresh</strong> and the row's actions at its
                     right. Under it, where the thing has a state, a strip: a workflow's last run, a runner's status, a
@@ -4164,7 +4171,7 @@
                     and the names it takes from the runner's environment); <strong>When it runs</strong> (its
                     working calendars, drawn only when it has any); and, each a section of its own,
                     <strong>Schedules</strong> and <strong>File arrivals</strong>. Change any of
-                    them in the composer (<strong>Edit in Composer</strong> on the section); a job managed in Git
+                    them in the composer (<strong>Edit</strong> on the section); a job managed in Git
                     keeps its <strong>SSH key files</strong> editor here, since its file does not state them. A reference
                     that resolves shows a tick and the scope it was found in; hover it for the whole sentence. One that does
                     not says why. With the setup are the job's tags, <strong>Analytics</strong> (folded until you
@@ -4197,7 +4204,7 @@
                 <p>The last line of the strip is the job's <strong>notes</strong>, the operator annotation surface:
                     the <span class="pill fail">Critical</span> marker, a <strong>contact</strong> (who to reach when
                     this breaks), and free-text notes with who wrote them and when. Any
-                    logged-in user can edit them (<strong>+ Add a note</strong> / <strong>Edit</strong>), and they are
+                    logged-in user can edit them (<strong>Add note</strong> / <strong>Edit</strong>), and they are
                     stored in Cronomicon only: never written to Git, kept across syncs. Long notes cap at five
                     lines and scroll, with a fade hinting at more below. A workflow's are on the last line of its strip too.</p>
                 <p id="job-managed-in-git"><strong>A job managed in Git says so</strong> at the top left of the panel, with
@@ -6932,10 +6939,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     a <strong>Host vars</strong> list, read-only.</p>
                 <ul>
                     <li><strong>Authoring (Cronomicon scopes).</strong> <strong>Edit</strong> / <strong>Add
-                            inventory</strong> opens an <strong>INI-only</strong> editor; <strong>Upload</strong>
-                        accepts a <code>.ini</code>/<code>.txt</code> file. <strong>Save inventory</strong> validates
+                            inventory</strong> opens an <strong>INI-only</strong> editor; <strong>Upload…</strong> accepts a <code>.ini</code>/<code>.txt</code> file. <strong>Save inventory</strong> validates
                         through the same pipeline GitLab sync uses. The inventory of a scope managed in Git is not editable here.</li>
-                    <li><strong>Import hosts → SSH</strong> (shown once an inventory exists and previews) materializes
+                    <li><strong>Import as SSH targets</strong> (shown once an inventory exists and previews) materializes
                         the inventory's hosts into the SSH registry so the local runner can dial them, reporting
                         <em>“Imported to SSH inventory: N created, N updated, N skipped.”</em>
                     </li>
@@ -7081,7 +7087,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                 <h4 id="vault-paths">Vault paths</h4>
                 <p>The installation has one Vault connection, and a global administrator divides it between agencies.
                     Each expanded agency carries a <strong>Vault paths</strong> list — the path prefixes
-                    assigned to it, edited with <strong>Edit Vault paths</strong>, one prefix per line. The agency's
+                    assigned to it, edited with <strong>Edit</strong> on its heading, one prefix per line. The agency's
                     administrators may then name, for the Vault-backed secrets and keys their agency owns, any path
                     inside one of those prefixes and none outside. A reference outside them is <strong>refused when it
                         is written, never at run time</strong>; a row that already falls outside keeps working, cannot
@@ -7095,13 +7101,13 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     the settings that are the agency's:</p>
                 <ul>
                     <li><strong>Directory groups</strong> — the groups the agency's access grants may name,
-                        one per line, matched exactly, under <strong>Edit groups</strong>. A global administrator lists
+                        one per line, matched exactly, under <strong>Groups</strong> → <strong>Edit</strong>. A global administrator lists
                         them; the agency's administrators may grant access to these groups and to no other. The list
                         starts empty. A grant that names a group no longer listed keeps working, and is listed in
                         Notices (<code>grant_group_unlisted</code>).</li>
                     <li><strong>Concurrency cap</strong> — the agency's own cap (<a
                             href="#concepts">§2.7</a>): <em>None of its own: the installation's cap alone</em>, or
-                        <em>N runs at a time</em>. A global administrator sets it with <strong>Edit cap</strong>.</li>
+                        <em>N runs at a time</em>. A global administrator sets it with <strong>Edit</strong> on its heading.</li>
                     <li><strong>Repository, access and alerts</strong> — read-only: the agency's repository (URL,
                         branch, last sync), the access grants that name it, and its alert rules and push targets, each
                         with a link to the page that edits it (<em>Repositories →</em>, <em>Users &amp; Access →</em>,
@@ -7284,7 +7290,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         the warning colour when it is assigned to no runner and so no run can use it, or
                         <em>Unrestricted</em>, as a key from before 2.5.7 is. A key you
                         add picks its runners in the same form, and reaches only those. Expand a key to see each
-                        runner's last run with the key and its last connection test, and, with <strong>Configure</strong>: <strong>Assign runners…</strong> (the first assignment of an <em>Any
+                        runner's last run with the key and its last connection test, and, with <strong>Configure</strong>: <strong>Assign…</strong> (the first assignment of an <em>Any
                             runner</em> key cannot be undone, and the dialog names the runners that lose it; each
                             runner shows whether it is online or when it was last seen, and two runners of one name
                             are told apart by the end of their ids),
@@ -7861,10 +7867,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     back to the top of the first page, where it appears.</p>
                 <ul>
                     <li><strong>Acknowledge</strong> says you have the run in hand; it is offered on a run that failed,
-                        was stopped or lost, or is still running (it may be overdue). Text in the note box goes in as its
-                        first note. <strong>Remove acknowledgement</strong> takes it back. Acknowledging what is already
+                        was stopped or lost, or is still running (it may be overdue). Text typed under <strong>Add note</strong> goes in as its first note. <strong>Remove acknowledgement</strong> takes it back. Acknowledging what is already
                         acknowledged changes nothing, so two people pressing at once make one acknowledgement.</li>
-                    <li><strong>Add a note</strong> on any run: what changed, who you spoke to, what the next shift
+                    <li><strong>Add note</strong> on any run: what changed, who you spoke to, what the next shift
                         should do. At most 1,000 characters.</li>
                     <li>Each entry shows when, who, and how they stood to the run's agency: the agency's name for one of
                         its people, <em>Global administrator</em>, or the built-in agency's name (<em>Administration</em>) for the operations team (someone
@@ -8102,7 +8107,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             says</strong>: it is also the
                         reinstall command, and “up to date” compares version <em>strings</em>, so a locally-built agent
                         can read current while speaking an older protocol.</li>
-                    <li><strong>⚙ Edit</strong> sits on the <em>Managed settings</em> section header — the thing it
+                    <li><strong>Edit</strong> sits on the <em>Managed settings</em> section header — the thing it
                         edits — and carries the pending-change dot. From 2.3.2 the drawer also has a <strong>Poll
                             interval</strong> (30 to 90 seconds): how often the runner asks for work when it has been
                         given none. Lower means a queued run is picked up sooner; it takes effect without a
@@ -8384,7 +8389,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <code>runner.env</code>, the matching install one-liner (with the key/known_hosts/CA and — —
                     checkout/vault secret-file flags), and the <code>docker run</code> variant. Mint a token first
                     (§13.2) and it's filled in automatically. Max jobs, sandbox caps, and checkout policy are not
-                    helper inputs — set them on the runner's row (<strong>⚙ Settings</strong>) after it registers
+                    helper inputs — set them in the runner's expanded row (<strong>Managed settings</strong> → <strong>Edit</strong>) after it registers
                     (§13.1).
                 </p>
 
@@ -11902,7 +11907,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         and no agent of your department is permitted to receive them.</li>
                     <li><em>this run hands over the SSH key &hellip;, which is restricted to the runners it is assigned
                             to, and none of them can take this run</em> (since 2.5.7) — assign the key to a runner that
-                        serves the scope (Env Vars → SSH Keys → <strong>Assign runners…</strong>, &sect;11.5).</li>
+                        serves the scope (Env Vars → SSH Keys → the key → Runners → <strong>Assign…</strong>, &sect;11.5).</li>
                     <li><em>this run writes key or secret files on its runner, its agency (or the installation) refuses
                             runners without memory-backed storage, and no runner that could take it reports any</em>
                         (since 2.5.7) — an administrator gives a runner memory-backed storage, or changes Settings →

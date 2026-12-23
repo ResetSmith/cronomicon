@@ -101,6 +101,18 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and a schedule's managed in Git notice and move are under *Where it is
   managed*, folded, as a job's are. A runner's *Reliability* section is the
   strip's now.
+- **A setting with nothing set takes one line in an expanded row.** A section
+  that is empty or at its default (Tags, Concurrency cap, Managed settings, a
+  job that any runner may take) starts folded, with *None* or what the default
+  is beside its title and its Edit still in reach. Opening one is for that visit
+  only. Facts with nothing set share one line. A section never says *None* of
+  something it could not read.
+- **The expanded rows' buttons, fields and text match.** One size of button and
+  field, one size for each kind of text, and one wording: a section's button is
+  *Edit*, *Add* or *Assign…*, without the section's name, a gear, an arrow or a
+  plus. *Edit in Composer*, *⚙ Settings*, *Edit groups*, *Edit cap* and *Edit
+  Vault paths* are *Edit*; *Import hosts → SSH* is *Import as SSH targets*; a
+  run's note box opens from *Add note*.
 - **One form for a time.** A moment is written *Dec 21, 14:22*, with the year
   only when it is not this year, in the application's timezone; a run's
   detail has the year and the seconds. A job panel's facts, tables and lists

@@ -15,6 +15,8 @@ import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/re
 let getResponses: Record<string, unknown> = {};
 // Whether the mocked capabilities grant ManageEnvVars — the editor's write
 // controls, including each row's remove button, hang off it.
+/** Reads that fail, by path. */
+let getErrors: Record<string, unknown> = {};
 let manageEnvVars = false;
 // GC-3 (v2.2.2) — the SCRIPT editor asks for a global administrator for
 // manageEnvVars, reported separately from the flat flag the job editor reads.
@@ -33,7 +35,7 @@ vi.mock("../api/client", async (importOriginal) => {
   return {
     ...actual,
     api: {
-      GET: vi.fn(async (path: string) => ({ data: getResponses[path] ?? {} })),
+      GET: vi.fn(async (path: string) => (getErrors[path] ? { error: getErrors[path] } : { data: getResponses[path] ?? {} })),
       PUT: vi.fn(async (path: string, opts: { body?: unknown }) => {
         putBodies.push({ path, body: opts.body as { bindings?: { kind: string; name: string }[] } });
         return { data: {} };
@@ -102,6 +104,7 @@ const verdict = (kind: string, name: string, over: Record<string, unknown>) => (
 
 beforeEach(() => {
   getResponses = {};
+  getErrors = {};
   verdicts = {};
   manageEnvVars = false;
   manageEnvVarsGlobal = false;
@@ -111,6 +114,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("reference rows", () => {
+  // 2.7.2: an unread set was drawn as "Nothing declared", over a form whose save
+  // replaces the whole set.
+  it("says a set it could not read is unread, and offers no form over it", async () => {
+    manageEnvVarsGlobal = true;
+    getErrors["/script-reference-bindings/{name}"] = { code: "not_found", message: "script not found" };
+    const onCount = vi.fn();
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "x" }} scope="" onCount={onCount} />);
+    const q = within(container);
+    expect(await q.findByText(/Could not read what is declared: script not found/)).toBeTruthy();
+    expect(q.queryByText(/Nothing declared/)).toBeNull();
+    expect(q.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(onCount).not.toHaveBeenCalledWith(0);
+  });
+
   it("shows the resolved scope on a reference that resolves (T1.6)", async () => {
     getResponses["/job-reference-bindings/{jobId}"] = { bindings: [binding("secret", "DB_PASS")] };
     verdicts["secret DB_PASS"] = verdict("secret", "DB_PASS", {
@@ -323,7 +340,7 @@ describe("promoted SSH key field", () => {
     const { container } = render(<JobKeyField jobId={1} scope="" runType="ansible" />);
     const q = within(container);
     await waitFor(() => expect(q.getByText("SSH key files")).toBeTruthy());
-    expect(q.getByText(/None declared/)).toBeTruthy();
+    expect(q.getByText("None")).toBeTruthy();
   });
 
   it("offers stored key labels — the picker no source had before EV-6", async () => {

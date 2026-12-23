@@ -28,6 +28,8 @@ let agencies: { id: string; name: string }[] = [];
 let repoNames: unknown[] = [{ id: "global", agencyId: "global", agencyName: "Global", canSync: true }];
 
 let ACCESS: unknown = null;
+const NO_INVENTORY = { editable: false, hasInventory: false };
+let inventory: unknown = NO_INVENTORY;
 vi.mock("../../api/access", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/access")>();
   return { ...actual, fetchMyAccess: vi.fn(async () => ACCESS), useMyAccess: () => ACCESS };
@@ -49,7 +51,7 @@ vi.mock("../../api/client", async (importOriginal) => {
             ? { data: bindingNotices }
             : path === "/git-repo-names"
               ? { data: { items: repoNames } }
-              : { data: { editable: false, hasInventory: false } },
+              : { data: inventory },
       ),
       DELETE: vi.fn(async (path: string, opts: { params?: unknown }) => {
         deletes.push({ path, params: opts.params });
@@ -685,7 +687,8 @@ describe("ScopesTab — the expanded panel's layout", () => {
     // 2.6.2: the inventory is a section that opens on demand, with the settings.
     const inventory = q.getByRole("button", { name: /^Inventory/ });
     expect(inventory.getAttribute("aria-expanded")).toBe("false");
-    expect(inventory.parentElement!.textContent).toMatch(/Groups and host variables/);
+    // It has none, and says so in place of what it would hold.
+    expect(inventory.parentElement!.textContent).toMatch(/None/);
     // The summary: the agency, where it runs, how it logs in, and the way to bind runners.
     expect(q.getByText("Any runner of Finance")).toBeTruthy();
     expect(q.queryByText(/can take its jobs/)).toBeNull(); // unbound: the row does not say which are up
@@ -709,6 +712,23 @@ describe("ScopesTab — the expanded panel's layout", () => {
     expect(q.getByText(/No runner is named for this scope/)).toBeTruthy();
     // One way to bind: the summary's, not a second button in the section.
     expect(q.getAllByRole("button", { name: "Bind runners…" })).toHaveLength(1);
+  });
+
+  // 2.7.2: the page went down when the document arrived (a hook under an early
+  // return), and every test above answers with one that never gets that far.
+  it("opens the inventory of a scope built in the app, with its actions", async () => {
+    inventory = { editable: true, hasInventory: true, raw: "[web]\nhost1.internal", parseStatus: "ok", projection: { groups: [{ name: "web", hosts: ["host1.internal"] }], hosts: [] } };
+    try {
+      const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1, hasInventory: true }], true);
+      const q = within(container);
+      expand(q, "edge-lab");
+      fireEvent.click(await waitFor(() => q.getByRole("button", { name: /^Inventory/ })));
+      expect(await q.findByRole("button", { name: "Upload…" })).toBeTruthy();
+      expect(q.getByRole("button", { name: "Import as SSH targets" })).toBeTruthy();
+      expect(q.getByLabelText("Inventory file to upload")).toBeTruthy();
+    } finally {
+      inventory = NO_INVENTORY;
+    }
   });
 
   it("opens Placement by itself when no bound runner can claim work, or the scope is in several agencies", async () => {

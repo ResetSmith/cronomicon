@@ -10,9 +10,9 @@ import { HeldByGlobal, RowUsagePanel, SecretsReportButton } from "./RowUsage";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { pubKeyFilename, toOpenSSH, toRFC4716 } from "../../utils/sshpubkey";
-import { CopyButton, CopyText, DetailCell, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags, Section } from "../../components/ui";
-import { PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
-import { Btn, Chevron, ConfirmDialog, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueStyle } from "./ui";
+import { CopyButton, CopyText, DetailCell, EmptyCell, InlineTags, SkeletonRows, TagFilterSelect, matchesTags, Section } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../../components/panelParts";
+import { Btn, Chevron, ConfirmDialog, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, usageFact, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
@@ -54,7 +54,7 @@ function copy(text: string, ok: () => void) {
  * Only rendered where a public key exists; a Vault-source credential has none
  * stored (it resolves at run time), so it has nothing to download.
  */
-function PubKeyDownload({ publicKey, label, onError, large }: { publicKey: string; label: string; onError: (text: string) => void; large?: boolean }) {
+function PubKeyDownload({ publicKey, label, onError }: { publicKey: string; label: string; onError: (text: string) => void }) {
   const save = (format: "openssh" | "rfc4716") => {
     let text: string;
     try {
@@ -72,12 +72,12 @@ function PubKeyDownload({ publicKey, label, onError, large }: { publicKey: strin
   };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-      <span style={{ fontSize: large ? c.fontBody : c.fontXs, color: c.textSec }}>Download public key files</span>
-      <Btn small={!large} onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
+      <span style={{ fontSize: c.fontXs, color: c.textSec }}>Download the public key as</span>
+      <Btn small onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
         OpenSSH
       </Btn>
-      <Btn small={!large} onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
-        RFC4716
+      <Btn small onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
+        RFC 4716
       </Btn>
     </div>
   );
@@ -398,14 +398,14 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                           <SheetColumn>
                             <Section
                                 title="Public key"
+                                collapseId="keys.publicKey"
+                                unset={!v.publicKey && (isVault ? "Read from the secret store at run time" : "Not recorded")}
                                 actions={
                                   v.publicKey ? (
                                     <CopyButton
                                       text={v.publicKey}
-                                      variant="text"
                                       ariaLabel="Copy public key to clipboard"
                                       onCopied={() => setNotice({ kind: "info", text: "Public key copied" })}
-                                      style={{ fontSize: c.fontSm, flexShrink: 0 }}
                                     />
                                   ) : undefined
                                 }
@@ -421,38 +421,29 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 {v.publicKey || (isVault ? "(resolved from the secret store at run time)" : "—")}
                               </div>
                               {v.publicKey && (
-                                <PubKeyDownload large publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
+                                <PubKeyDownload publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
                               )}
                             </Section>
-                          <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
-                          <Section title={`Tags${tagState.tagsFor(v).length ? ` (${tagState.tagsFor(v).length})` : ""}`}>
-                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
-                            {tagState.errors[v.id] && (
-                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
-                            )}
-                          </Section>
+                          <ReferenceField page="keys" reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
+                          <TagsSection collapseId="keys.tags" tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} error={tagState.errors[v.id]} />
                           </SheetColumn>
                           <SheetColumn>
-                            <Section title="Details">
-                                <DetailRow label="Key Type" value={v.keyType || "—"} />
-                                <DetailRow
-                                  label="Fingerprint"
-                                  value={
-                                    v.fingerprint ? (
-                                      <CopyText
-                                        text={v.fingerprint}
-                                        style={{ fontFamily: c.mono, fontSize: c.fontXs, color: c.primary }}
-                                      />
-                                    ) : (
-                                      "—"
-                                    )
-                                  }
-                                />
-                                <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Used By" value={count(uses, "host record")} />
-                                <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
-                                <DetailRow label="Last Rotated" value={fmtStampFull(v.lastModifiedAt)} />
-                                <DetailRow label="Created By" value={v.createdBy || "—"} last />
+                            <Section title="Details" collapseId="keys.details">
+                              <Facts none="None"
+                                items={[
+                                  { label: "Key type", value: v.keyType },
+                                  { label: "Used by", value: count(uses, "host record") },
+                                  { label: "Bound by", value: usageFact(usage.usageFor("key", v.label)) },
+                                  { label: "Last rotated", value: v.lastModifiedAt && fmtStampFull(v.lastModifiedAt) },
+                                  { label: "Created by", value: v.createdBy },
+                                  {
+                                    label: "Fingerprint",
+                                    value: v.fingerprint && <CopyText text={v.fingerprint} style={{ fontFamily: c.mono, fontSize: c.fontXs, color: c.primary }} />,
+                                    wide: true,
+                                  },
+                                  { label: "Description", value: v.description, wide: true },
+                                ]}
+                              />
                             </Section>
                           </SheetColumn>
                           </Sheet>

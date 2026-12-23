@@ -4,7 +4,7 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle, Para, Mono } from "../../components/ui";
+import { Btn, ConfirmDialog, InlineLoading, Modal, fieldLabelStyle, inputStyle, smallControl, Para, Mono } from "../../components/ui";
 import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
 import { FreezeNote } from "../freezes/FreezeNote";
 import type { FreezeInForceView } from "../freezes/freezeWords";
@@ -190,7 +190,7 @@ export function certTestAgents(scope: Scope, runners: Runner[]): Runner[] {
 }
 
 function Label({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted, marginBottom: 6 }}>{children}</div>;
+  return <div style={fieldLabelStyle("0 0 6px")}>{children}</div>;
 }
 
 
@@ -415,7 +415,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             Refresh
           </Btn>
           {hasNext && (
-            <select aria-label="Readiness for which CA" value={slot} onChange={(e) => setSlot(e.target.value as "active" | "next")} style={{ ...inputStyle(), width: 160 }}>
+            <select aria-label="Readiness for which CA" value={slot} onChange={(e) => setSlot(e.target.value as "active" | "next")} style={{ ...smallControl(), width: 160 }}>
               <option value="active">The active CA</option>
               <option value="next">The next CA</option>
             </select>

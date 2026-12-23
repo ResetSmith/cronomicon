@@ -8,7 +8,7 @@ import { useGet, rows, useTableSort } from "../../hooks";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
-import { DetailCell, ExpandChevron, InlineLoading, Section, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
+import { DetailCell, ExpandChevron, InlineLoading, Section, SkeletonRows, SortableLabel, DocLink, fieldLabelStyle, smallControl } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
 import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { REPAIR_HINT, RepairDialog, vaultChangesOf, type RepairBody, type VaultChange } from "../../components/RepairDialog";
@@ -679,6 +679,10 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
     );
   };
 
+  // Runners always has its column: its link is where one is enrolled.
+  const isBare = (kind: string) => kind !== "runner" && !members.some((m) => m.kind === kind) && !(canEdit && candidates(kind).length > 0);
+  const bare = groups.filter((g) => isBare(g.kind));
+
   return (
     // EP-4 Shape A — the agency detail plus the runner-agency matrix behind it.
     // 2.7.2: in the job panel's format (panelParts.tsx).
@@ -711,10 +715,23 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
       </StatusStrip>
 
       <Sheet>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "18px 24px" }}>
+      <Section
+        title="What it owns"
+        collapseId="agencies.members"
+        info={
+          <>
+            A scope, secret, variable and key belongs to exactly one agency, and another agency gets one by a copy. A global
+            administrator can repair a placement that was a mistake: add one of {globalAgencyName()}'s here, which makes this agency its
+            owner, or change its agency on the row itself. A repair asks for a reason, written to the audit log.
+          </>
+        }
+      >
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "18px 24px" }}>
         {groups.map((g) => {
           const mine = members.filter((m) => m.kind === g.kind);
           const avail = canEdit ? candidates(g.kind) : [];
+          // 2.7.2 — none, and nothing to give it: named on the one line below.
+          if (isBare(g.kind)) return null;
           // Runners are not members to add or remove here (v2.3.0, MA-11): an
           // agent serves the agency whose token it enrolled with. The list is
           // shown, and the Runners page is where one is enrolled or removed.
@@ -731,10 +748,9 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
             ((matrixData?.rows ?? []).find((r) => r.kind === m.kind && r.id === m.id)?.agencyIds ?? []).length > 1;
           return (
             <div key={g.kind}>
-              <div style={{ fontWeight: 600, color: c.text, marginBottom: 8 }}>
+              <div style={fieldLabelStyle("0 0 6px")}>
                 {g.label} ({mine.length})
               </div>
-              {mine.length === 0 && !canEdit && <div style={{ fontSize: c.fontSm, color: c.textMuted }}>—</div>}
               {mine.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: canEdit ? 6 : 0 }}>
                   {mine.map((m) => (
@@ -788,10 +804,10 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
                   .
                 </div>
               )}
-              {canEdit && !readOnly && (
+              {canEdit && !readOnly && avail.length > 0 && (
                 <select
                   value=""
-                  disabled={busy != null || avail.length === 0 || !!why}
+                  disabled={busy != null || !!why}
                   title={why || undefined}
                   aria-label={`Add a ${g.label.replace(/s$/, "").toLowerCase()} to this agency`}
                   onChange={(e) => {
@@ -799,15 +815,13 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
                     if (r) add(g.kind, r.id, r.name);
                   }}
                   style={{
-                    ...inputStyle(),
+                    ...smallControl(),
                     width: "100%",
-                    fontSize: c.fontXs,
-                    padding: "3px 6px",
-                    cursor: why ? "not-allowed" : avail.length === 0 ? "default" : "pointer",
+                    cursor: why ? "not-allowed" : "pointer",
                     color: c.textSec,
                   }}
                 >
-                  <option value="">{avail.length === 0 ? `Nothing of ${globalAgencyName()}'s to add` : `+ Add one of ${globalAgencyName()}'s…`}</option>
+                  <option value="">{`Add one of ${globalAgencyName()}'s…`}</option>
                   {avail.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name}
@@ -820,11 +834,8 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
           );
         })}
       </div>
-      <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 16 }}>
-        A scope, secret, variable and key belongs to exactly one agency, and another agency gets one by a copy. A global
-        administrator can repair a placement that was a mistake: add one of {globalAgencyName()}'s here, which makes this agency its
-        owner, or change its agency on the row itself. A repair asks for a reason, written to the audit log.
-      </div>
+      {bare.length > 0 && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 12 }}>None: {bare.map((g) => g.label).join(", ")}</div>}
+      </Section>
       </Sheet>
       {pending && (
         <RepairDialog
@@ -884,9 +895,9 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
   const repo = repoQ.data;
 
   const line = (label: string, body: React.ReactNode, tab: string, linkLabel: string) => (
-    <div style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: c.fontSm, marginBottom: 4 }}>
-      <span style={{ minWidth: 86, color: c.textSec }}>{label}</span>
-      <span style={{ flex: 1, minWidth: 0 }}>{body}</span>
+    <div style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: c.fontSm, marginBottom: 6 }}>
+      <span style={{ ...fieldLabelStyle("0"), flex: "0 0 86px" }}>{label}</span>
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{body}</span>
       <Link to={there(tab)} style={{ color: c.primary, fontSize: c.fontXs, whiteSpace: "nowrap" }}>
         {linkLabel}
       </Link>
@@ -894,7 +905,11 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
   );
 
   return (
-    <Section title="Repository, Vault, access and alerts">
+    <Section
+      title="Repository, Vault, access and alerts"
+      collapseId="agencies.elsewhere"
+      mark={!repoQ.loading && !repoQ.error && !repo?.url ? "⚠ no repository connected" : undefined}
+    >
       {line(
         "Repository",
         repoQ.loading ? (
@@ -913,7 +928,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
           <span style={{ color: c.warning }}>none connected</span>
         ),
         "repositories",
-        "Repositories →",
+        "Repositories",
       )}
       {line(
         "Vault",
@@ -927,7 +942,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
           <span style={{ color: c.textSec }}>the installation's</span>
         ),
         "agencyvault",
-        "Vault →",
+        "Secret store",
       )}
       {line(
         "Access",
@@ -949,7 +964,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
           </span>
         ),
         "users",
-        "Users & Access →",
+        "Users & Access",
       )}
       {line(
         "Alerts",
@@ -963,7 +978,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
           </span>
         ),
         "alerts",
-        "Alerts →",
+        "Alerts",
       )}
     </Section>
   );
@@ -1019,7 +1034,20 @@ function VaultPathsEditor({ agencyId, globalAdmin }: { agencyId: string; globalA
   };
 
   return (
-    <Section title={`Vault paths (${prefixes.length})`}>
+    <Section
+      title={`Vault paths${prefixes.length ? ` (${prefixes.length})` : ""}`}
+      collapseId="agencies.vaultPaths"
+      unset={prefixes.length === 0 && "None: it can hold no Vault-backed secret or key"}
+      editing={draft !== null}
+      info="The agency's administrators may name any path inside one of these, for the secrets and keys the agency owns."
+      actions={
+        draft === null && (
+          <Btn small onClick={() => setDraft(prefixes.join("\n"))} disabled={!!why} title={why || undefined} ariaLabel="Edit Vault paths">
+            Edit
+          </Btn>
+        )
+      }
+    >
       {draft === null ? (
         <>
           {prefixes.length === 0 ? (
@@ -1036,19 +1064,10 @@ function VaultPathsEditor({ agencyId, globalAdmin }: { agencyId: string; globalA
               ))}
             </div>
           )}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
-            <Btn small onClick={() => setDraft(prefixes.join("\n"))} disabled={!!why} title={why || undefined}>
-              Edit Vault paths
-            </Btn>
-            <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-              {why ||
-                "The agency's administrators may name any path inside one of these, for the secrets and keys the agency owns."}
-            </span>
-          </div>
         </>
       ) : (
         <>
-          <label style={{ ...labelStyle(), display: "block" }}>
+          <label style={{ ...fieldLabelStyle("0"), display: "block" }}>
             One path prefix per line
             <textarea
               aria-label="Vault path prefixes, one per line"
@@ -1072,8 +1091,8 @@ function VaultPathsEditor({ agencyId, globalAdmin }: { agencyId: string; globalA
             </div>
           )}
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <Btn small primary onClick={save} disabled={busy}>
-              {busy ? "Saving…" : "Save Vault paths"}
+            <Btn small primary onClick={save} disabled={busy} ariaLabel={busy ? undefined : "Save Vault paths"}>
+              {busy ? "Saving…" : "Save"}
             </Btn>
             <Btn small onClick={() => setDraft(null)} disabled={busy}>
               Cancel
@@ -1134,7 +1153,20 @@ function GroupsEditor({ agencyId, rolesAdmin }: { agencyId: string; rolesAdmin: 
   };
 
   return (
-    <Section title={`Groups (${groups.length})`}>
+    <Section
+      title={`Groups${groups.length ? ` (${groups.length})` : ""}`}
+      collapseId="agencies.groups"
+      unset={groups.length === 0 && "None: its administrators can grant access to no group"}
+      editing={draft !== null}
+      info="The agency's administrators may grant access to these directory groups, and to no other."
+      actions={
+        draft === null && (
+          <Btn small onClick={() => setDraft(groups.join("\n"))} disabled={!!why} title={why || undefined} ariaLabel="Edit groups">
+            Edit
+          </Btn>
+        )
+      }
+    >
       {draft === null ? (
         <>
           {groups.length === 0 ? (
@@ -1151,18 +1183,10 @@ function GroupsEditor({ agencyId, rolesAdmin }: { agencyId: string; rolesAdmin: 
               ))}
             </div>
           )}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
-            <Btn small onClick={() => setDraft(groups.join("\n"))} disabled={!!why} title={why || undefined}>
-              Edit groups
-            </Btn>
-            <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-              {why || "The agency's administrators may grant access to these groups, and to no other."}
-            </span>
-          </div>
         </>
       ) : (
         <>
-          <label style={{ ...labelStyle(), display: "block" }}>
+          <label style={{ ...fieldLabelStyle("0"), display: "block" }}>
             One directory group per line
             <textarea
               aria-label="Directory groups, one per line"
@@ -1185,8 +1209,8 @@ function GroupsEditor({ agencyId, rolesAdmin }: { agencyId: string; rolesAdmin: 
             </div>
           )}
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <Btn small primary onClick={save} disabled={busy}>
-              {busy ? "Saving…" : "Save groups"}
+            <Btn small primary onClick={save} disabled={busy} ariaLabel={busy ? undefined : "Save groups"}>
+              {busy ? "Saving…" : "Save"}
             </Btn>
             <Btn small onClick={() => setDraft(null)} disabled={busy}>
               Cancel
@@ -1243,20 +1267,26 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
   };
 
   return (
-    <Section title="Concurrency cap">
-      {draft === null ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span style={{ fontSize: c.fontSm, color: c.text }}>
-            {value == null ? "None of its own: the installation's cap alone." : `${value} ${byCount(value, "run", "runs")} at a time`}
-          </span>
-          <Btn small onClick={() => setDraft(value == null ? "" : String(value))} disabled={!!why} title={why || undefined}>
-            Edit cap
+    <Section
+      title="Concurrency cap"
+      collapseId="agencies.concurrency"
+      unset={value == null && "None: the installation's cap alone"}
+      editing={draft !== null}
+      actions={
+        draft === null && (
+          <Btn small onClick={() => setDraft(value == null ? "" : String(value))} disabled={!!why} title={why || undefined} ariaLabel="Edit cap">
+            Edit
           </Btn>
-          {why && <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{why}</span>}
+        )
+      }
+    >
+      {draft === null ? (
+        <div style={{ fontSize: c.fontSm, color: c.text }}>
+          {value == null ? "None of its own: the installation's cap alone." : `${value} ${byCount(value, "run", "runs")} at a time`}
         </div>
       ) : (
         <>
-          <label style={{ ...labelStyle(), display: "block" }}>
+          <label style={{ ...fieldLabelStyle("0"), display: "block" }}>
             Runs at a time (empty for none)
             <input
               aria-label="Concurrency cap"
@@ -1278,8 +1308,8 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
             </div>
           )}
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <Btn small primary onClick={save} disabled={busy}>
-              {busy ? "Saving…" : "Save cap"}
+            <Btn small primary onClick={save} disabled={busy} ariaLabel={busy ? undefined : "Save cap"}>
+              {busy ? "Saving…" : "Save"}
             </Btn>
             <Btn small onClick={() => setDraft(null)} disabled={busy}>
               Cancel

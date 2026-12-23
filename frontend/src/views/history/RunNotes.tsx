@@ -4,7 +4,7 @@ import type { components } from "../../api/schema";
 import { useAgencyOptional } from "../../agency";
 import { useClientPager, useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, Pager } from "../../components/ui";
+import { Btn, Pager, fieldLabelStyle } from "../../components/ui";
 import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { fmtStamp } from "../../utils/datetime";
 import { isFailed } from "../../components/runVocabulary";
@@ -121,6 +121,8 @@ export function RunNotesPanel({
     POLL_MS,
   );
   const [draft, setDraft] = useState("");
+  // 2.7.2 — the form is behind its button: most runs never get a note.
+  const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const acked = q.data?.acknowledged ?? null;
@@ -145,7 +147,11 @@ export function RunNotesPanel({
       setErr(errMsg(error));
       return;
     }
-    if (body) setDraft("");
+    // A draft nobody sent stays open (an acknowledgement taken back sends none).
+    if (body) {
+      setDraft("");
+      setWriting(false);
+    }
     // The entry just written is the newest: show the top of the first page.
     pager.setPage(0);
     if (list.current) list.current.scrollTop = 0;
@@ -175,6 +181,11 @@ export function RunNotesPanel({
         <span style={{ marginLeft: "auto" }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             {state}
+            {!writing && (
+              <Btn small onClick={() => setWriting(true)}>
+                Add note
+              </Btn>
+            )}
             {acked ? (
               <Btn small onClick={() => post("unacknowledged", "")} disabled={busy}>
                 Remove acknowledgement
@@ -196,9 +207,7 @@ export function RunNotesPanel({
         </span>
       </div>
 
-      {q.loading && !q.data ? null : notes.length === 0 ? (
-        <div style={{ fontSize: c.fontSm, color: c.textMuted, padding: "4px 0 8px" }}>No notes on this run yet.</div>
-      ) : (
+      {notes.length > 0 && (
         <div style={{ marginBottom: 10 }}>
           <ol ref={list} data-testid="run-notes-list" style={{ listStyle: "none", margin: 0, padding: 0, maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
             {pageItems.map((n) => (
@@ -225,12 +234,15 @@ export function RunNotesPanel({
         </div>
       )}
 
-      <label htmlFor={`run-note-${traceId}`} style={{ display: "block", fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>
+      {writing && (
+      <>
+      <label htmlFor={`run-note-${traceId}`} style={fieldLabelStyle("0 0 4px")}>
         Add a note
       </label>
       <textarea
         id={`run-note-${traceId}`}
         rows={2}
+        autoFocus
         value={draft}
         maxLength={RUN_NOTE_MAX}
         placeholder="What changed, who you spoke to, what the next shift should do"
@@ -252,10 +264,22 @@ export function RunNotesPanel({
         <span style={{ flex: 1, fontSize: c.fontXs, color: c.textMuted }}>
           Do not paste credentials. Notes cannot be edited once added, and each is recorded in {agencyName}'s change log.
         </span>
-        <Btn small onClick={() => post("note", draft.trim())} disabled={busy || !draft.trim()}>
-          Add note
+        <Btn small primary onClick={() => post("note", draft.trim())} disabled={busy || !draft.trim()}>
+          Save note
+        </Btn>
+        <Btn
+          small
+          onClick={() => {
+            setDraft("");
+            setWriting(false);
+          }}
+          disabled={busy}
+        >
+          Cancel
         </Btn>
       </div>
+      </>
+      )}
       {(err || q.error) && <div style={{ marginTop: 6, fontSize: c.fontSm, color: c.danger }}>{err ?? q.error}</div>}
     </div>
   );

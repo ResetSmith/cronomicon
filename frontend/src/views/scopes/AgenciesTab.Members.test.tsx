@@ -256,6 +256,8 @@ describe("agency Vault paths (LR-80)", () => {
 
   it("says what no prefixes means", async () => {
     await openAgency(true, true);
+    expect(await screen.findByText("None: it can hold no Vault-backed secret or key")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Vault paths/ }));
     expect(await screen.findByText(/None assigned\. This agency cannot create a Vault-backed secret or key/)).toBeTruthy();
   });
 

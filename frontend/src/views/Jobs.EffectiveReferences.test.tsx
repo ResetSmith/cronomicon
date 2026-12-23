@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 // the EFFECTIVE set (the job's own bindings ∪ the referenced script's), hidden
 // entirely when that set is empty. What is worth pinning: no add/remove controls
 // survive here, script-declared references are shown and labelled, the section
-// disappears for a job that uses none, and the "Edit in Composer" affordance
+// disappears for a job that uses none, and the "Edit" affordance
 // follows the same gate as the row's Edit button.
 
 let composeOn = true;
@@ -164,26 +164,26 @@ describe("Jobs — effective references (JP-4b)", () => {
     expect(q.getByText("from the script")).toBeTruthy();
   });
 
-  it("offers Edit in Composer only for an cronomicon row the caller may compose", async () => {
+  it("offers Edit only for an cronomicon row the caller may compose", async () => {
     const q = await renderJobs("job-with-refs");
     expandRow(q, "job-with-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
-    expect(q.getByRole("button", { name: "Edit in Composer" })).toBeTruthy();
+    expect(q.getByRole("link", { name: "Edit what the script receives" })).toBeTruthy();
   });
 
-  it("withholds Edit in Composer on a git-source row", async () => {
+  it("withholds Edit on a git-source row", async () => {
     const q = await renderJobs("job-script-refs");
     expandRow(q, "job-script-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_VAR_REGION")).toBeTruthy());
-    expect(q.queryByRole("button", { name: "Edit in Composer" })).toBeNull();
+    expect(q.queryByRole("link", { name: "Edit what the script receives" })).toBeNull();
   });
 
-  it("withholds Edit in Composer when the caller cannot compose", async () => {
+  it("withholds Edit when the caller cannot compose", async () => {
     composeOn = false;
     const q = await renderJobs("job-with-refs");
     expandRow(q, "job-with-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
-    expect(q.queryByRole("button", { name: "Edit in Composer" })).toBeNull();
+    expect(q.queryByRole("link", { name: "Edit what the script receives" })).toBeNull();
   });
 });
 

@@ -163,7 +163,7 @@ describe("Jobs — operator annotations (AN-3)", () => {
     fireEvent.click(q.getByText("plain-job").closest("tr")!);
     // Every logged-in user may write (compose is false in this fixture), so the
     // empty state is an invitation, not an empty labelled box.
-    await waitFor(() => expect(q.getByRole("button", { name: /Add a note/ })).toBeTruthy());
+    await waitFor(() => expect(q.getByRole("button", { name: "Add note" })).toBeTruthy());
   });
 
   it("saves an annotation and repaints the row's chip optimistically", async () => {
@@ -172,7 +172,7 @@ describe("Jobs — operator annotations (AN-3)", () => {
     expect(within(q.getByText("plain-job").closest("tr")!).queryByText("Critical")).toBeNull();
 
     fireEvent.click(q.getByText("plain-job").closest("tr")!);
-    fireEvent.click(await waitFor(() => q.getByRole("button", { name: /Add a note/ })));
+    fireEvent.click(await waitFor(() => q.getByRole("button", { name: "Add note" })));
 
     fireEvent.click(q.getByLabelText(/Critical/));
     fireEvent.change(q.getByPlaceholderText(/Who to contact/), { target: { value: "sre@corp.example" } });
@@ -305,7 +305,7 @@ describe("Jobs — the Critical column (CO-1.1)", () => {
     // a module const sorts the SERVER's value while the row renders the
     // operator's, a one-render disagreement indistinguishable from a sort bug.
     fireEvent.click(q.getByText("plain-job").closest("tr")!);
-    fireEvent.click(await waitFor(() => q.getByRole("button", { name: /Add a note/ })));
+    fireEvent.click(await waitFor(() => q.getByRole("button", { name: "Add note" })));
     fireEvent.click(q.getByLabelText(/Critical/));
     fireEvent.click(q.getByRole("button", { name: "Save" }));
 

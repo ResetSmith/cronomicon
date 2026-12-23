@@ -108,7 +108,9 @@ export function JobReceives({
   );
   const fixedNames = fixed.map(([k]) => k);
   const passthrough = isRunnerOnly(job.type) ? (job.envPassthrough ?? []) : [];
-  const count = ready ? (job.prompts ?? []).length + effective.length + fixed.length + scheduleValues.length + passthrough.length : null;
+  // A Git job's own key files are the editor's below, and are received like the rest.
+  const ownKeys = fromGit ? (jobQ.data?.bindings ?? []).filter((b) => b.kind === "key").length : 0;
+  const count = ready ? ownKeys + (job.prompts ?? []).length + effective.length + fixed.length + scheduleValues.length + passthrough.length : null;
   useEffect(() => {
     onCount?.(count);
   }, [count, onCount]);
@@ -193,7 +195,7 @@ export function JobReceives({
       {appKeys && !isRunnerOnly(job.type) && (
         <div style={{ fontSize: c.fontXs, color: c.warning, maxWidth: "70ch" }}>{KEY_NEEDS_AGENT}</div>
       )}
-      {fromGit && <JobKeyField jobId={jobId} scope={job.scope ?? ""} runType={job.type} />}
+      {fromGit && <JobKeyField jobId={jobId} scope={job.scope ?? ""} runType={job.type} onChanged={jobQ.refetch} />}
     </div>
   );
 }

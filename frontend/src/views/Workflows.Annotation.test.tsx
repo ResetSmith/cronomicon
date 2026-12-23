@@ -116,7 +116,7 @@ describe("Workflows — operator annotations (AN-3)", () => {
   it("offers a quiet add affordance when nothing is annotated", async () => {
     const q = await renderWorkflows();
     fireEvent.click(q.getByText("nightly-tidy").closest("tr")!);
-    await waitFor(() => expect(q.getByRole("button", { name: /Add a note/ })).toBeTruthy());
+    await waitFor(() => expect(q.getByRole("button", { name: "Add note" })).toBeTruthy());
   });
 
   it("saves through the workflow route and repaints the chip optimistically", async () => {
@@ -124,7 +124,7 @@ describe("Workflows — operator annotations (AN-3)", () => {
     expect(within(q.getByText("nightly-tidy").closest("tr")!).queryByText("Critical")).toBeNull();
 
     fireEvent.click(q.getByText("nightly-tidy").closest("tr")!);
-    fireEvent.click(await waitFor(() => q.getByRole("button", { name: /Add a note/ })));
+    fireEvent.click(await waitFor(() => q.getByRole("button", { name: "Add note" })));
     fireEvent.click(q.getByLabelText(/Critical/));
     fireEvent.change(q.getByPlaceholderText(/Who to contact/), { target: { value: "#sre" } });
     fireEvent.click(q.getByRole("button", { name: "Save" }));
@@ -219,7 +219,7 @@ describe("Workflows — the Critical column (CO-1.2)", () => {
     await waitFor(() => expect(nameOrder(q)[0]).toBe("release-train"));
 
     fireEvent.click(q.getByText("nightly-tidy").closest("tr")!);
-    fireEvent.click(await waitFor(() => q.getByRole("button", { name: /Add a note/ })));
+    fireEvent.click(await waitFor(() => q.getByRole("button", { name: "Add note" })));
     fireEvent.click(q.getByLabelText(/Critical/));
     fireEvent.click(q.getByRole("button", { name: "Save" }));
 

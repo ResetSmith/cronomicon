@@ -10,16 +10,17 @@ import { MovePanel, RenameButton } from "../components/MoveMark";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
-import { RunsOn, useBoundRunners } from "./scopes/ScopeRunners";
+import { RunsOn, runsAnywhereWords, useBoundRunners } from "./scopes/ScopeRunners";
 import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section,
-  SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
+import { Badge, Btn, BtnLink, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section,
+  SkeletonRows, SourceBadge, TabBar, TableSurface, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
   DocLink,
   When,
   codeBlock,
+  fieldLabelStyle,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
@@ -31,7 +32,7 @@ import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
 import { RecentRuns } from "../components/RecentRuns";
-import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
 import { JobStatusStrip } from "./jobs/JobStatusStrip";
 import { RunReceives } from "./jobs/RunReceives";
 import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
@@ -811,17 +812,13 @@ export function Jobs() {
                       editor-only (D4); it is now also a row action here, behind the
                       same confirm. */}
                   {canComposeHere && j.source === "cronomicon" && (
-                    <Link to={`/compose?id=${j.id}`} style={{ textDecoration: "none" }}>
-                      <Btn small>Edit</Btn>
-                    </Link>
+                    <BtnLink to={`/compose?id=${j.id}`}>Edit</BtnLink>
                   )}
                   {/* Clone: the composer prefilled from this job, in create mode —
                       for "same settings, different purpose" (same gate as Edit:
                       the result is an cronomicon-source job). */}
                   {canComposeHere && j.source === "cronomicon" && (
-                    <Link to={`/compose?cloneFrom=${j.id}`} style={{ textDecoration: "none" }}>
-                      <Btn small>Clone</Btn>
-                    </Link>
+                    <BtnLink to={`/compose?cloneFrom=${j.id}`}>Clone</BtnLink>
                   )}
                   {/* 2.7.1 NM: a job built in the app is renamed and stays itself. */}
                   {canComposeHere && j.source === "cronomicon" && j.id != null && (
@@ -967,9 +964,7 @@ export function Jobs() {
                 <div>No jobs yet. Jobs are synced from the jobs/ directory of the definitions repo, or authored in Compose.</div>
                 {canComposeHere && (
                   <div style={{ marginTop: 12 }}>
-                    <Link to="/compose" style={{ textDecoration: "none" }}>
-                      <Btn small>Create a job</Btn>
-                    </Link>
+                    <BtnLink to="/compose">Create a job</BtnLink>
                   </div>
                 )}
               </>
@@ -1143,7 +1138,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // SB — which runners this job's scope is bound to. The job says nothing about
   // it (that was the runner-tag pin, retired): where it runs is the scope's fact,
   // shown here because "where will this run" is asked of the job.
-  const { bound: boundRunners, certificate: certScopeOfJob } = useBoundRunners(j.scope);
+  const { bound: boundRunners, certificate: certScopeOfJob, loading: scopesLoading } = useBoundRunners(j.scope);
   // RX-16 — the whole edge list in one fetch; both directions are derived from
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
@@ -1267,7 +1262,17 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           carries none of them, and "none" while it loads would be untrue. */}
       <Sheet columns>
         <SheetColumn>
-          <Section title="Where it runs" collapseId="jobs.where">
+          {/* 2.7.2 — bound to no runner, to no certificate and to no group is the
+              default, and says itself on the folded heading. */}
+          <Section
+            title="Where it runs"
+            collapseId="jobs.where"
+            unset={
+              scopesLoading ? undefined : boundRunners.length === 0 && !certScopeOfJob && (j.targetGroups ?? []).length === 0
+                ? runsAnywhereWords(j.scope, j.type)
+                : false
+            }
+          >
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <div style={{ gridColumn: "1 / -1" }}>
                 <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
@@ -1299,7 +1304,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           </Section>
 
           {isIdentityCapable(j.type) && (
-            <Section title="How it logs in" collapseId="jobs.login">
+            <Section title="How it logs in" collapseId="jobs.login" unset={data ? !jobLoginSet(j) && defaultLoginWords(j) : undefined}>
               {!data ? (
                 <InlineLoading what="how this job logs in" />
               ) : (
@@ -1325,7 +1330,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {/* 2.7.2 (item 3): each schedule's next run is a column with a
                     head, a date and time, not "next 24h from now". */}
-                <div style={{ display: "flex", padding: "0 2px 4px", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7 }}>
+                <div style={{ ...fieldLabelStyle("0"), display: "flex", padding: "0 2px 4px" }}>
                   <span style={{ flex: 1 }}>Schedule</span>
                   <span style={{ minWidth: 150, textAlign: "right" }}>Next run</span>
                 </div>
@@ -1374,14 +1379,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               (this run, this once). An editor on the detail panel was a third
               home for the same idea, and a persistent one for a decision that
               is usually a one-run decision. */}
-          <Section
-            title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
-            collapseId="jobs.tags"
-            info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
-          >
-            <TagEditor tags={tags} onChange={onSaveTags} />
-            {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-          </Section>
+          <TagsSection collapseId="jobs.tags" tags={tags} onChange={onSaveTags} error={tagErr} />
 
           {/* SL-E — the windowed view: "is this getting worse". Folded until
               someone opens it, since the strip answers "is it healthy"; folded,
@@ -1410,6 +1408,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               // checks are what a folded heading would otherwise lose.
               keepMounted
               mark={receivesProblems ?? undefined}
+              unset={receivesCount == null ? undefined : receivesCount === 0 && "Nothing"}
               info={
                 <>
                   What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
@@ -1422,9 +1421,9 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               actions={
                 // JP-Q8 — the editor is the composer; the section says where it is.
                 canEdit ? (
-                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
-                    <Btn small>Edit in Composer</Btn>
-                  </Link>
+                  <BtnLink to={`/compose?id=${jobId}`} ariaLabel="Edit what the script receives">
+                    Edit
+                  </BtnLink>
                 ) : undefined
               }
             >
@@ -1472,7 +1471,11 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       {/* 2.7.0 — Recent runs at the panel's full width: every column fits, with
           the runner that took each run. Its ten-row cap and its pager are its own. */}
       <Sheet>
-        <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
+        <Section
+          title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`}
+          collapseId="jobs.runs"
+          unset={runsQ.error || !runsQ.data ? undefined : runsPg.totalItems === 0 && "None yet"}
+        >
           <RecentRuns
             runs={runs}
             loading={runsQ.loading}
@@ -1524,16 +1527,22 @@ function vaultPasswordEntry(j: Job): { label: string; value: React.ReactNode; pr
 // How a job's runs log in (2.7.0), read-only, as the composer's part of that
 // name: Connect as, Log in with key, and for an Ansible job the become password
 // and the Ansible Vault password. One line when nothing is set.
+/** Whether the job names anything of its own to log in with (a missing Vault password it needs counts). */
+function jobLoginSet(job: Job): boolean {
+  return !!(job.sshUser ?? "").trim() || !!(job.sshCredential ?? "").trim() || (job.type === "ansible" && !!(job.becomePasswordSecret ?? "").trim()) || vaultPasswordEntry(job).length > 0;
+}
+
+const defaultLoginWords = (job: Job) => (job.type === "ansible" ? "The inventory's user and key" : "Each host's own user and key");
+
 function JobLogin({ job }: { job: Job }) {
   const user = (job.sshUser ?? "").trim();
   const key = (job.sshCredential ?? "").trim();
   const become = job.type === "ansible" ? (job.becomePasswordSecret ?? "").trim() : "";
   const vault = vaultPasswordEntry(job);
-  if (!user && !key && !become && vault.length === 0) {
+  if (!jobLoginSet(job)) {
     return (
       <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-        {job.type === "ansible" ? "The inventory's user and key, on every host." : "Each host's own user and key."} The Run dialog can
-        change either for one run.
+        {defaultLoginWords(job)}. The Run dialog can change either for one run.
       </div>
     );
   }
@@ -1558,21 +1567,9 @@ function JobSource({ job }: { job: Job }) {
       <Section title="Script" collapseId="jobs.script">
         <Link
           to={`/scripts?focus=${encodeURIComponent(job.scriptRef)}`}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "9px 13px",
-            background: c.panel2,
-            border: `1px solid ${c.border}`,
-            borderRadius: c.radiusChip,
-            fontFamily: c.mono,
-            fontSize: c.fontSm,
-            color: c.primary,
-            textDecoration: "none",
-          }}
+          style={{ fontFamily: c.mono, fontSize: c.fontSm, color: c.primary, textDecoration: "none", overflowWrap: "anywhere" }}
         >
-          {job.scriptRef} <span aria-hidden>→</span>
+          {job.scriptRef}
         </Link>
       </Section>
     );

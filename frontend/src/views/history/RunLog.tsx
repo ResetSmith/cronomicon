@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errMsg } from "../../api/client";
 import { c } from "../../theme";
-import { CopyButton } from "../../components/ui";
+import { CopyButton, fieldLabelStyle, smallBtnBox } from "../../components/ui";
 import { ErrorMsg, Loading } from "./shared";
 import { readChoice, writeChoice } from "../../utils/storage";
 
@@ -163,9 +163,7 @@ export function RunLog({
     <div>
       {label && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7 }}>
-            {label}
-          </span>
+          <span style={fieldLabelStyle("0")}>{label}</span>
           {active && <TailingChip />}
         </div>
       )}
@@ -189,17 +187,8 @@ export function RunLog({
               onClick={toggleTall}
               aria-pressed={tall}
               title={tall ? "Back to the usual height" : "Make the log nearly as tall as the window"}
-              style={{
-                padding: "5px 12px",
-                borderRadius: c.radiusChip,
-                border: `1px solid ${c.border}`,
-                background: c.panel,
-                color: c.text,
-                fontFamily: c.sans,
-                fontSize: c.fontXs,
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
+              // Over the log's own text, so filled where a Btn is clear.
+              style={{ ...smallBtnBox(), background: c.panel, color: c.text, cursor: "pointer" }}
             >
               {tall ? "Shorter" : "Taller"}
             </button>
@@ -232,19 +221,7 @@ export function RunLog({
             <button
               type="button"
               onClick={() => setFollowing(true)}
-              style={{
-                position: "absolute",
-                right: 12,
-                bottom: 12,
-                padding: "3px 9px",
-                borderRadius: c.radiusChip,
-                border: `1px solid ${c.border}`,
-                background: c.panel,
-                color: c.textSec,
-                fontFamily: c.sans,
-                fontSize: c.fontXs,
-                cursor: "pointer",
-              }}
+              style={{ ...smallBtnBox(), position: "absolute", right: 12, bottom: 12, background: c.panel, color: c.text, cursor: "pointer" }}
             >
               ↓ Resume following
             </button>

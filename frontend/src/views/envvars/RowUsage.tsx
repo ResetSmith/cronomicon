@@ -6,7 +6,7 @@ import { globalAgencyName } from "../../globalName";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState, Section } from "../../components/ui";
+import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, fieldLabelStyle, usePager, type PagerState, Section } from "../../components/ui";
 import { detailBoxStyle } from "./ui";
 import { fmtStampFull } from "../../utils/datetime";
 import { count } from "../../utils/words";
@@ -151,10 +151,14 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
 
   return (
     <div role="group" aria-label="Usage">
-      <Section title="Usage">
+      <Section
+        title="Usage"
+        collapseId={`${kind}s.usage`}
+        unset={u.references.length === 0 && u.others === 0 && u.recent.length === 0 && u.uses.days90 === 0 && "Nothing uses it"}
+      >
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", gap: "18px 40px" }}>
         <div>
-          <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>Referred to by</div>
+          <div style={fieldLabelStyle("0 0 4px")}>Referred to by</div>
           {u.references.length === 0 && u.others === 0 && <div style={muted}>Nothing refers to it.</div>}
           {u.references.length > 0 && (
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
@@ -179,9 +183,9 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
         </div>
 
         <div>
-          <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>
+          <div style={fieldLabelStyle("0 0 4px")}>
             Used by runs{" "}
-            <span style={{ ...muted, fontWeight: 400, fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ marginLeft: 6, fontWeight: 400, letterSpacing: 0, textTransform: "none", fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
               {u.uses.days7} in 7 days · {u.uses.days30} in 30 · {u.uses.days90} in 90
             </span>
           </div>
@@ -214,7 +218,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
         </div>
 
         <div>
-          <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>Changes</div>
+          <div style={fieldLabelStyle("0 0 4px")}>Changes</div>
           {u.changes.length === 0 ? (
             <div style={muted}>No change recorded.</div>
           ) : (
@@ -229,8 +233,6 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
                       <span
                         style={{
                           marginLeft: 6,
-                          fontFamily: c.sansCond,
-                          textTransform: "uppercase",
                           fontSize: c.fontXs,
                           color: c.warning,
                           border: `1px solid ${c.warning}`,

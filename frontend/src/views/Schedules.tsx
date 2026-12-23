@@ -8,8 +8,8 @@ import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, CHIPS_MAX_H, DetailCell, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
-import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
+import { Btn, BtnLink, CHIPS_MAX_H, DetailCell, ExpandChevron, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
+import { Facts, OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -428,9 +428,7 @@ function CatalogTab() {
           <div>No schedules yet. Schedules are synced from the schedules/ directory of the definitions repo, or authored in the Schedule Builder.</div>
           {canCompose && (
             <div style={{ marginTop: 12 }}>
-              <Link to="/schedule-builder" style={{ textDecoration: "none" }}>
-                <Btn small>New schedule</Btn>
-              </Link>
+              <BtnLink to="/schedule-builder">New schedule</BtnLink>
             </div>
           )}
         </div>
@@ -561,9 +559,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             </>
           ) : isCronomicon && canCompose ? (
             <>
-              <Link to={`/schedule-builder?name=${encodeURIComponent(name)}${agencyId ? `&agencyId=${encodeURIComponent(agencyId)}` : ""}`} style={{ textDecoration: "none" }}>
-                <Btn small>Edit</Btn>
-              </Link>
+              <BtnLink to={`/schedule-builder?name=${encodeURIComponent(name)}${agencyId ? `&agencyId=${encodeURIComponent(agencyId)}` : ""}`}>Edit</BtnLink>
               {pendingForce ? (
                 <>
                   <Btn small danger disabled={deleting} onClick={() => del(true)}>
@@ -594,12 +590,15 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
     {delErr && <div role="alert" style={{ color: pendingForce ? c.warning : c.danger }}>{delErr}</div>}
     <Sheet columns>
     <SheetColumn>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-        <Field label="Cron" value={s.cron ?? "—"} mono />
-        <Field label="Owner" value={ownerName} />
-        {s.contentHash && <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash} />}
-        {s.syncedAt && <Field label="Synced" value={fmtStampFull(s.syncedAt)} />}
-      </div>
+      <Facts
+        items={[
+          { label: "Cron", value: s.cron, mono: true },
+          { label: "Owner", value: ownerName },
+          // A schedule built in the app has no file: these are not "not set" on it.
+          ...(s.contentHash ? [{ label: "Content hash", value: shortHash(s.contentHash), mono: true, title: s.contentHash }] : []),
+          ...(s.syncedAt ? [{ label: "Synced", value: fmtStampFull(s.syncedAt) }] : []),
+        ]}
+      />
 
       {envKeys.length > 0 && (
         <Section title={`Values handed to its runs (${envKeys.length})`} collapseId="schedules.values">
@@ -612,7 +611,12 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
       <ScheduleManaged s={s} isCronomicon={isCronomicon} />
     </SheetColumn>
     <SheetColumn>
-      <Section title={`Used by ${usedBy.length} definition${byCount(usedBy.length, "", "s")}`} collapseId="schedules.usedBy">
+      <Section
+        title={usedBy.length ? `Used by ${usedBy.length} definition${byCount(usedBy.length, "", "s")}` : "Used by"}
+        collapseId="schedules.usedBy"
+        // The list row does not carry it: unknown until the detail is read.
+        unset={data ? usedBy.length === 0 && "No job or workflow yet" : undefined}
+      >
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job or workflow references this schedule yet — it is an orphan.
@@ -640,13 +644,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         )}
       </Section>
 
-      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="schedules.tags">
-        <TagEditor tags={tags} onChange={onSaveTags} />
-        {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
-        </div>
-      </Section>
+      <TagsSection collapseId="schedules.tags" tags={tags} onChange={onSaveTags} error={tagErr} />
     </SheetColumn>
     </Sheet>
     </PanelStack>

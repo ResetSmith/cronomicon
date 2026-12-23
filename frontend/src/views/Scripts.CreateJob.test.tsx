@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// The Scripts detail pane's "Create Job" hand-off into JobComposer. What is worth
+// The Scripts detail pane's "Create job" hand-off into JobComposer. What is worth
 // pinning: the link carries the selected script's NAME (URL-encoded — script names
 // contain slashes) as ?script=, and it is compose-gated like every other create
 // affordance (never offer a button that dead-ends on the composer's notice).
@@ -91,23 +91,23 @@ const renderAndExpand = async () => {
   return q;
 };
 
-describe("Scripts — detail-pane Create Job", () => {
+describe("Scripts — detail-pane Create job", () => {
   it("links to the composer with the script preset (URL-encoded name)", async () => {
     const q = await renderAndExpand();
     const link = await waitFor(() => {
-      const el = q.getByRole("link", { name: "+ Create Job" });
+      const el = q.getByRole("link", { name: "Create job" });
       expect(el).toBeTruthy();
       return el;
     });
     expect(link.getAttribute("href")).toBe("/compose?script=tools%2Fbackup.sh");
   });
 
-  it("hides Create Job without the compose capability", async () => {
+  it("hides Create job without the compose capability", async () => {
     composeOn = false;
     const q = await renderAndExpand();
     // The detail pane rendered (Run type is on screen), so the absence is the
     // gate, not a loading race.
-    expect(q.queryByRole("link", { name: "+ Create Job" })).toBeNull();
+    expect(q.queryByRole("link", { name: "Create job" })).toBeNull();
   });
 });
 
