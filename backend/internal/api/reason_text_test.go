@@ -35,7 +35,7 @@ func TestARunSaysItsReasonInWords(t *testing.T) {
 	}
 	lost := row("runner_lost")
 	if lost["statusReason"] != "runner_lost" ||
-		lost["statusReasonText"] != "its runner stopped answering, or restarted, while the job was running" {
+		lost["statusReasonText"] != "its runner stopped answering, restarted or was removed while the job was running" {
 		t.Errorf("a code: %v / %v", lost["statusReason"], lost["statusReasonText"])
 	}
 	for _, stored := range []any{nil, "Skipped: a run for this job is already active"} {

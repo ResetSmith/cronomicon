@@ -3843,6 +3843,22 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 			items[len(items)-1]["workflowNameNow"] = now
 		}
 	}
+	if q.Get("ownFailure") == "true" {
+		ids := make([]any, len(bases))
+		for i, b := range bases {
+			ids[i] = b.traceID
+		}
+		ended, err := s.runsEndedWith(r.Context(), ids)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		for i, b := range bases {
+			if runs := ended[b.traceID]; len(runs) > 0 {
+				items[i]["endedRuns"] = runs
+			}
+		}
+	}
 	s.attachRunNoteSummaries(r.Context(), runNotesByWR, items) // 2.5.2 OP-18
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
 }
@@ -4207,6 +4223,36 @@ func (s *Server) cancelWorkflowRun(eng *workflow.Engine) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+// runsEndedWith is, for each of these workflow runs, the job runs that were ended
+// only because it was cut off, those of its sub-workflows included (2.7.2
+// P12-5): what the Dashboard's one row for it stands for. The agency's own runs
+// only, as StepWorkflowNameSQL names them.
+func (s *Server) runsEndedWith(ctx context.Context, ids []any) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH RECURSIVE tree(top, id) AS (
+			SELECT id, id FROM workflow_runs WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`)
+			UNION
+			SELECT t.top, c.id FROM tree t JOIN workflow_runs c ON c.parent_workflow_run_id = t.id)
+		SELECT t.top, r.id FROM tree t JOIN runs r ON r.workflow_run_id = t.id
+		 WHERE r.queued_reason = '`+runreason.OrchestratorLost+`' AND `+agencyid.StepWorkflowNameSQL("r")+` IS NOT NULL`, ids...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var top, id string
+		if err := rows.Scan(&top, &id); err != nil {
+			return nil, err
+		}
+		out[top] = append(out[top], id)
+	}
+	return out, rows.Err()
 }
 
 func (s *Server) childTraceIDs(r *http.Request, wfTraceID string) []string {
@@ -5738,9 +5784,7 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 		// 2.7.2 P12-4: a step's row shows its workflow's name, which it does not
 		// record (attachActivityRuns), so a search for the name finds it too.
 		base += ` AND (job_name LIKE ? OR workflow_name LIKE ? OR summary LIKE ?
-			OR (kind IN ('run-start', 'run-end') AND trace_id IN (
-				SELECT sr.id FROM workflow_runs wr JOIN runs sr ON sr.workflow_run_id = wr.id
-				 WHERE wr.workflow_name LIKE ? AND ` + agencyid.StepWorkflowNameSQL("sr") + ` IS NOT NULL)))`
+			OR (kind IN ('run-start', 'run-end') AND trace_id IN (` + stepRunsOfWorkflowSQL + `)))`
 		args = append(args, "%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%")
 	}
 	if from != "" {
@@ -5864,6 +5908,15 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
 }
+
+// stepRunsOfWorkflowSQL is the runs that were a step of a workflow whose name is
+// like the parameter, by the rule attachActivityRuns shows the name by. The
+// names are matched first, on the smaller table, and the runs found by index:
+// written as a join, every search read the whole of `runs`
+// (TestTheActivitySearchDoesNotReadEveryRun).
+var stepRunsOfWorkflowSQL = `SELECT sr.id FROM runs sr
+	 WHERE sr.workflow_run_id IN (SELECT nr.id FROM workflow_runs nr WHERE nr.workflow_name LIKE ?)
+	   AND ` + agencyid.StepWorkflowNameSQL("sr") + ` IS NOT NULL`
 
 // attachActivityRuns adds to a page of the feed what the events' runs say and
 // the rows do not (2.7.2 P12-4): the workflow a job's run was a step of, and why

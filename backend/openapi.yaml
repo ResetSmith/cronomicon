@@ -14635,6 +14635,12 @@ components:
           type: boolean
           readOnly: true
           description: True when the run was soft-cancelled (WB-S2); the status then displays as 'cancelled'.
+        endedRuns:
+          type: array
+          items: { type: string }
+          description: >-
+            v2.7.2 — with `ownFailure=true`: the job runs that were ended only because this run was cut
+            off, its sub-workflows' included (statusReason orchestrator_lost). Absent when there are none.
         jobTraceIds:
           type: array
           readOnly: true

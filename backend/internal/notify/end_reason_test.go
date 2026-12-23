@@ -26,7 +26,7 @@ func TestAJobsAlertSaysWhy(t *testing.T) {
 	for code, want := range map[string]string{
 		// The reaper, the local runner's orphan sweep, the workflow engine, a
 		// drain, an agent's end, and an agent handing back a refusal.
-		"runner_lost":                       "its runner stopped answering, or restarted, while the job was running",
+		"runner_lost":                       "its runner stopped answering, restarted or was removed while the job was running",
 		"executor_lost":                     "Cronomicon restarted, or lost track of the run, while the local runner was running it",
 		"orchestrator_lost":                 "its workflow was cut off, and the run was ended with it",
 		"drain_timeout":                     "its runner was being drained, and the run did not finish in time",

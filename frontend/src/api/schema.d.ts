@@ -9867,6 +9867,8 @@ export interface components {
             readonly durationMs?: number | null;
             /** @description True when the run was soft-cancelled (WB-S2); the status then displays as 'cancelled'. */
             readonly cancelled?: boolean;
+            /** @description v2.7.2 — with `ownFailure=true`: the job runs that were ended only because this run was cut off, its sub-workflows' included (statusReason orchestrator_lost). Absent when there are none. */
+            endedRuns?: string[];
             readonly jobTraceIds?: string[];
             /** @description 2.5.2 (OP-18) — on the list (GET /workflow-runs) only, and only on a run with entries. */
             notes?: components["schemas"]["RunNotesSummary"];

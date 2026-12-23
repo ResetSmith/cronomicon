@@ -14234,8 +14234,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     between screens. Wire values are the API enum; only the printed text is mapped.</p>
                 <p id="status-reasons"><strong>Status reasons.</strong> Cronomicon records why a run ended when it
                     knows, as a code in <code>statusReason</code>. Since 2.7.2 every screen, a job's alert
-                    (<code>Reason:</code>) and a workflow's own reason say it in words; on a screen, the code is
-                    the words' tooltip. The API returns both (<code>statusReason</code> as before,
+                    (<code>Reason:</code>) and a workflow's own reason say it in words; in History and on a job's page the
+                    code is the words' tooltip. The API returns both (<code>statusReason</code> as before,
                     <code>statusReasonText</code> the words, present where they differ). A script that failed by
                     itself has no code: its log says why. An operator's stop is <code>killed</code>, with who
                     under <strong>Killed By</strong>.</p>
@@ -14250,7 +14250,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         <tbody>
                             <tr>
                                 <td><code>runner_lost</code></td>
-                                <td>Its runner stopped answering, or restarted, while the job was running</td>
+                                <td>Its runner stopped answering, restarted or was removed while the job was running</td>
                             </tr>
                             <tr>
                                 <td><code>executor_lost</code></td>

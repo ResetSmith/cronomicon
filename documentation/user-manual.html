@@ -3717,6 +3717,12 @@
                                     <strong>dismiss</strong> (✕) — see below.</td>
                             </tr>
                             <tr>
+                                <td><strong>Could not check</strong></td>
+                                <td><em>“Could not check for failures.”</em> The server did not answer, so the page
+                                    does not say that all is healthy (since 2.7.2).</td>
+                                <td>Reload the page.</td>
+                            </tr>
+                            <tr>
                                 <td><strong>No jobs yet</strong></td>
                                 <td><em>“No jobs yet. Create a job in Compose and it will report in here.”</em></td>
                                 <td>An invitation on a fresh install, rather than a blank page.</td>
@@ -7867,8 +7873,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         (<code>runner_lost</code>) — a runner problem, not a script error.</li>
                     <li>Click the row. Read <strong>Exit Code</strong>, the <strong>Runner</strong> that took it, the
                         status <strong>reason</strong> in
-                        parentheses, where Cronomicon knows one: <em>Failed (its runner stopped answering, or
-                            restarted, while the job was running)</em>. It is said in words since 2.7.2; hover it for
+                        parentheses, where Cronomicon knows one: <em>Failed (its runner stopped answering,
+                            restarted or was removed while the job was running)</em>. It is said in words since 2.7.2; hover it for
                         the code it is stored as (<code>runner_lost</code>), which is what the API and older notes
                         name. The administrator manual lists them all (Appendices, <em>Status reasons</em>). The run's alert
                         and its Activity card give the same reason. A script that failed by itself has none: read its

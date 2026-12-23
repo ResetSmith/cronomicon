@@ -60,7 +60,7 @@ func TestActivitySaysWhichWorkflowAndWhy(t *testing.T) {
 		return out
 	}
 	got := get("")
-	lost := "its runner stopped answering, or restarted, while the job was running"
+	lost := "its runner stopped answering, restarted or was removed while the job was running"
 	note := "the end of its log was not kept: it could not be checked for secrets"
 	for key, want := range map[string][3]string{ // workflow, reason, note
 		"run-start t-lost":  {"nightly_load", "", ""},

@@ -60,6 +60,36 @@ func TestTheWorkflowsNoFailedJobSpeaksFor(t *testing.T) {
 			t.Errorf("%s %s = %v (total %d), want %v", c.group, c.query, ids, total, c.want)
 		}
 	}
+	// The runs its row stands for: those ended with it, a sub-workflow's
+	// included, and neither a step that failed by itself nor another agency's.
+	run := func(id, wr, reason, agency string) {
+		exec(`INSERT INTO runs (id, job_name, run_type, status, triggered_by, trigger_kind, workflow_run_id, created_at, completed_at, agencies_json, owner_agency, queued_reason)
+			VALUES (?, 'load', 'bash', 'failure', 't', 'workflow', ?, ?, ?, '["FIN"]', ?, NULLIF(?,''))`, id, wr, day, day, agency, reason)
+	}
+	run("r-cut", "stopped", "orchestrator_lost", "ag:FIN")
+	run("r-nested", "child", "orchestrator_lost", "ag:FIN")
+	run("r-own", "stopped", "", "ag:FIN")
+	run("r-lost", "stopped", "runner_lost", "ag:FIN")
+	run("r-theirs", "stopped", "orchestrator_lost", "ag:TAX")
+	run("r-old", "old", "", "ag:FIN")
+	for query, want := range map[string][]string{"&ownFailure=true": {"r-cut", "r-nested"}, "": nil} {
+		rec := gateReq(t, h, http.MethodGet, "/api/v1/workflow-runs?pageSize=100"+query, gFinAdmin, "")
+		var page struct {
+			Items []struct {
+				TraceID   string
+				EndedRuns []string
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range page.Items {
+			slices.Sort(it.EndedRuns)
+			if w := want; it.TraceID == "stopped" && !slices.Equal(it.EndedRuns, w) || it.TraceID != "stopped" && it.EndedRuns != nil {
+				t.Errorf("%q: %s ended with %v, want %v", query, it.TraceID, it.EndedRuns, w)
+			}
+		}
+	}
 	if ids, _ := list(gFinAdmin, ""); len(ids) != 9 {
 		t.Errorf("without the filter: %v", ids)
 	}

@@ -55,7 +55,6 @@ interface Run {
   // 2.7.2 — the workflow whose step it was.
   workflowName?: string | null;
   workflowTraceId?: string | null;
-  statusReason?: string | null;
   executor?: string | null;
   runnerId?: string | null;
   runnerName?: string | null;
@@ -70,6 +69,8 @@ interface StoppedWorkflow {
   completedAt?: string | null;
   statusReason?: string | null;
   statusReasonText?: string;
+  /** The runs that were ended with it, whose rows it stands for. */
+  endedRuns?: string[];
 }
 
 /** A row of Recent errors: a job by its failed and warned runs, or a workflow
@@ -311,6 +312,9 @@ function AgencyDashboard() {
   const stoppedCount = stoppedPage.totalItems;
   // "Nothing has failed" is said only when all three have answered.
   const verdictKnown = !!failedQ.data && !!warnedQ.data && !!stoppedQ.data;
+  // Until each has answered or failed the strip waits: drawn from the first
+  // answer, one that was dismissed came back for a moment on every visit.
+  const verdictReady = [failedQ, warnedQ, stoppedQ].every((x) => !!x.data || !!x.error);
   const scheduled = jobs.filter(isScheduled);
 
   // ── Current Status (CS) ──
@@ -318,12 +322,16 @@ function AgencyDashboard() {
   // in words. This folds the failure/warning feeds per JOB — a flapping job is
   // one row with a count, not seven identical rows — worst outcome wins, latest
   // occurrence shown. Failures sort before warnings, then by recency.
+  // A step's run ended only because its workflow was cut off, a sub-workflow's
+  // included: the workflow's row says it. A step that failed by itself keeps its
+  // own, as it has its own alert.
+  const own = useMemo(() => {
+    const ended = new Set(stoppedWorkflows.flatMap((w) => w.endedRuns ?? []));
+    return failedRuns.filter((r) => !r.traceId || !ended.has(r.traceId));
+  }, [failedRuns, stoppedWorkflows]);
+  const ownFailedCount = failedCount - (failedRuns.length - own.length);
   const attention = useMemo(() => {
     const byJob = new Map<string, AttentionItem>();
-    // A step's run ended only because its workflow was cut off: the workflow's
-    // row says it. A step that failed by itself keeps its row, as its alert.
-    const listed = new Set(stoppedWorkflows.map((w) => w.traceId));
-    const own = failedRuns.filter((r) => !(r.statusReason === "orchestrator_lost" && r.workflowTraceId && listed.has(r.workflowTraceId)));
     const fold = (list: Run[], status: string) => {
       for (const r of list) {
         const name = r.jobName ?? "—";
@@ -369,7 +377,7 @@ function AgencyDashboard() {
     return [...byJob.values(), ...byWorkflow.values()].sort((a, b) =>
       a.status === b.status ? (b.latestAt ?? 0) - (a.latestAt ?? 0) : a.status === "danger" ? -1 : 1,
     );
-  }, [failedRuns, warnedRuns, stoppedWorkflows]);
+  }, [own, warnedRuns, stoppedWorkflows]);
   const stoppedNames = attention.filter((a) => a.stopped).length;
   // ── Dismissing the verdict strip ──
   // The strip can be silenced, but ONLY for the situation it is currently
@@ -455,12 +463,13 @@ function AgencyDashboard() {
           <Verdict
             jobCount={jobs.length}
             attentionCount={attention.length}
-            failedCount={failedCount}
+            failedCount={ownFailedCount}
             warnedCount={warnedCount}
             runningCount={runningCount}
             stoppedNames={stoppedNames}
             stoppedCount={stoppedCount}
             known={verdictKnown}
+            ready={verdictReady}
             dismissed={verdictDismissed}
             onDismiss={dismissVerdict}
             onShowErrors={() => errorsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
@@ -639,9 +648,9 @@ function AgencyDashboard() {
                   <span style={eyebrow}>Recent errors</span>
                   <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
                     {[
-                      failedCount > 0 ? `${failedCount} failed` : "",
+                      ownFailedCount > 0 ? `${ownFailedCount} failed` : "",
                       warnedCount > 0 ? `${warnedCount} with warnings` : "",
-                      stoppedCount > 0 ? `${count(stoppedCount, "workflow")} stopped` : "",
+                      stoppedCount > 0 ? `${count(stoppedCount, "workflow run")} stopped` : "",
                     ].filter(Boolean).join(" · ")}
                     {" — last 24 hours"}
                   </span>
@@ -793,6 +802,7 @@ function Verdict({
   stoppedNames,
   stoppedCount,
   known,
+  ready,
   dismissed,
   onDismiss,
   onShowErrors,
@@ -808,6 +818,8 @@ function Verdict({
   stoppedCount: number;
   /** Every feed has answered, so an empty list means nothing failed. */
   known: boolean;
+  /** Every feed has answered or failed. */
+  ready: boolean;
   dismissed: boolean;
   onDismiss: () => void;
   onShowErrors: () => void;
@@ -826,6 +838,8 @@ function Verdict({
     fontSize: c.fontBody,
   };
 
+  if (!ready) return null;
+
   if (attentionCount > 0) {
     // Dismissed for THIS situation. Recent errors is untouched below — silencing
     // the summary must not hide the detail, or dismissing would cost the
@@ -833,7 +847,7 @@ function Verdict({
     if (dismissed) return null;
     // Counts come from the EXACT totals (CC.23), not from the fetched page
     // lengths — the list below may be truncated, the verdict must not be.
-    const parts = [failedCount > 0 ? `${failedCount} failed` : "", warnedCount > 0 ? `${warnedCount} warned` : "", stoppedCount > 0 ? `${count(stoppedCount, "workflow")} stopped` : ""].filter(Boolean);
+    const parts = [failedCount > 0 ? `${failedCount} failed` : "", warnedCount > 0 ? `${warnedCount} warned` : "", stoppedCount > 0 ? `${count(stoppedCount, "workflow run")} stopped` : ""].filter(Boolean);
     const who = [
       attentionCount > stoppedNames ? count(attentionCount - stoppedNames, "job") : "",
       stoppedNames > 0 ? count(stoppedNames, "workflow") : "",
@@ -903,7 +917,14 @@ function Verdict({
     );
   }
 
-  if (!known) return null;
+  if (!known) {
+    return (
+      <div style={shell} aria-label="Status">
+        <span style={{ fontWeight: 600, color: c.text }}>Could not check for failures.</span>
+        <span style={{ fontSize: c.fontSm, color: c.textSec }}>Cronomicon did not answer. Reload the page to try again.</span>
+      </div>
+    );
+  }
 
   return (
     <div style={shell} aria-label="Status">

@@ -94,7 +94,7 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **A reason is said in words.** "Failed (executor lost)" is now "Failed
   (Cronomicon restarted, or lost track of the run, while the local runner was
   running it)", in History, on a job's and a workflow's page and in alerts. The
-  code it is stored as is the words' tooltip, and the administrator manual
+  code it is stored as is the words' tooltip in History and on a job's page, and the administrator manual
   lists them. On the API `statusReason` and `lastSkipReason` are as before;
   `statusReasonText` and `lastSkipReasonText` hold the words.
 - **A waiting run reads Queued in History** and has its own choice in the

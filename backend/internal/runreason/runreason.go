@@ -32,7 +32,7 @@ const (
 // runreason_test.go fails when the code that stores or answers one has no entry
 // here.
 var words = map[string]string{
-	RunnerLost:                 "its runner stopped answering, or restarted, while the job was running",
+	RunnerLost:                 "its runner stopped answering, restarted or was removed while the job was running",
 	ExecutorLost:               "Cronomicon restarted, or lost track of the run, while the local runner was running it",
 	OrchestratorLost:           "its workflow was cut off, and the run was ended with it",
 	"drain_timeout":            "its runner was being drained, and the run did not finish in time",

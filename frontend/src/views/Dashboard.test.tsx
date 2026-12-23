@@ -560,20 +560,22 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     await renderDashboard(true);
     const row = await screen.findByTestId("attention-row");
     expect(row.textContent).toContain("nightly· workflowFailed" + why);
-    expect(strip().textContent).toContain("1 workflow needs attention.1 workflow stopped in the last 24 hours.");
+    expect(strip().textContent).toContain("1 workflow needs attention.1 workflow run stopped in the last 24 hours.");
     expect(screen.queryByText(/healthy/)).toBeNull();
     fireEvent.click(row);
     expect(screen.getByTestId("location").textContent).toBe("/runs?tab=workflow-runs&trace=wr-1");
   });
 
   it("speaks for the step a restart ended with it, not for a job that failed by itself", async () => {
-    feeds.stopped = [stopped({ statusReason: "Cronomicon restarted" }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
+    feeds.stopped = [stopped({ statusReason: "Cronomicon restarted", endedRuns: ["r-cut", "r-nested"] }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
     const failed = (name: string, over: Record<string, unknown>) => ({ jobName: name, jobUid: name, status: "danger", completedAt: ago(90_000), workflowName: "nightly", ...over });
     feeds.failed = [
-      failed("cut-off", { statusReason: "orchestrator_lost", workflowTraceId: "wr-1" }),
-      failed("own", { workflowTraceId: "wr-1" }),
+      failed("cut-off", { traceId: "r-cut", statusReason: "orchestrator_lost", workflowTraceId: "wr-1" }),
+      // A step of a sub-workflow: its workflow run is not the listed one.
+      failed("nested", { traceId: "r-nested", statusReason: "orchestrator_lost", workflowTraceId: "wr-1-child" }),
+      failed("own", { traceId: "r-own", workflowTraceId: "wr-1" }),
       // Its workflow is not on the list: nothing else tells of it.
-      failed("alone", { statusReason: "orchestrator_lost", workflowTraceId: "wr-9" }),
+      failed("alone", { traceId: "r-alone", statusReason: "orchestrator_lost", workflowTraceId: "wr-9" }),
     ];
     await renderDashboard();
     const text = (await screen.findAllByTestId("attention-row")).map((r) => r.textContent ?? "");
@@ -581,8 +583,8 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     expect(text[0]).toContain("nightly· workflowFailed ×2Cronomicon restarted");
     expect(text.join()).toContain("own· in nightly");
     expect(text.join()).toContain("alone");
-    expect(text.join()).not.toContain("cut-off");
-    expect(strip().textContent).toContain("2 jobs and 1 workflow need attention.3 failed · 2 workflows stopped in the last 24 hours.");
+    expect(text.join()).not.toMatch(/cut-off|nested/);
+    expect(strip().textContent).toContain("2 jobs and 1 workflow need attention.2 failed · 2 workflow runs stopped in the last 24 hours.");
   });
 
   it("shows the words of a stored code", async () => {
@@ -605,7 +607,7 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
   it("claims nothing while it cannot tell", async () => {
     feeds.stopped = null;
     await renderDashboard();
-    await new Promise((r) => setTimeout(r, 50));
+    await screen.findByText("Could not check for failures.");
     expect(screen.queryByText(/healthy/)).toBeNull();
   });
 
