@@ -399,3 +399,35 @@ func TestReferenceUsageTellsNoOtherAgencysJob(t *testing.T) {
 		}
 	}
 }
+
+// 2.7.2 — the preview and the trigger say the same of an operator who manages no
+// variables: a run receives what its script declares, and may not be given it.
+func TestAnOperatorRunsWhatAScriptDeclaresAndAddsNothing(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	const at = "2026-01-01T00:00:00Z"
+	exec(`INSERT INTO git_repos (id, agency_id, url, created_at) VALUES ('r-FIN','ag:FIN','https://git.example/f.git',?)`, at)
+	exec(`INSERT INTO scripts(uid, repo_id, name, run_type, script, content_hash, synced_at) VALUES('s-run','r-FIN','run-me','bash','echo','h',?)`, at)
+	exec(`INSERT INTO scopes (id,name,source,created_at) VALUES ('sc:run','run-hosts','cronomicon',?)`, at)
+	exec(`INSERT INTO scope_agencies (scope_id,agency_id) VALUES ('sc:run','ag:FIN')`)
+	exec(`INSERT INTO env_vars(id, key, value, owner_agency, created_by, created_at, last_modified_by, last_modified_at) VALUES ('v-run','RUN_LEVEL','v','ag:FIN','t',?,'t',?)`, at, at)
+	exec(`INSERT INTO env_var_agencies (env_var_id, agency_id) VALUES ('v-run','ag:FIN')`)
+	exec(`INSERT INTO jobs (uid, name, source, run_type, scope, owner_agency, script_ref, script_uid, synced_at) VALUES ('j-run','run-it','cronomicon','bash','run-hosts','ag:FIN','run-me','s-run',?)`, at)
+	if rec := gateReq(t, h, "PUT", "/api/v1/script-reference-bindings/run-me?repo=r-FIN", gFinAdmin, `{"bindings":[{"kind":"var","name":"RUN_LEVEL"}]}`); rec.Code != 200 {
+		t.Fatalf("declare: %d %s", rec.Code, rec.Body)
+	}
+	var id string
+	if err := pool.QueryRow(`SELECT rowid FROM jobs WHERE uid = 'j-run'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	run := func(body string) *httptest.ResponseRecorder {
+		exec(`DELETE FROM runs`)
+		return gateReq(t, h, "POST", "/api/v1/jobs/"+id+"/run", gFinOperator, body)
+	}
+	if rec := run(`{}`); rec.Code/100 != 2 {
+		t.Errorf("an operator runs the job = %d, want it queued (%s)", rec.Code, rec.Body)
+	}
+	if rec := run(`{"references":[{"kind":"var","name":"RUN_LEVEL"}]}`); rec.Code != 403 {
+		t.Errorf("an operator adds the reference to a run = %d, want 403 (%s)", rec.Code, rec.Body)
+	}
+}
