@@ -160,11 +160,15 @@ type Engine struct {
 	// notifier takes the one alert the engine raises: a workflow that failed
 	// with no step's own alert to say so (alertStopped). Nil raises none.
 	notifier notify.Notifier
+
+	// waitGrace is how long past a job's timeout the walk waits for its step to
+	// end (runJob). A field only so that a test need not wait it out.
+	waitGrace time.Duration
 }
 
 // New creates an Engine.
 func New(database *sql.DB, log *slog.Logger) *Engine {
-	return &Engine{db: database, log: log, cancels: map[string]context.CancelFunc{}}
+	return &Engine{db: database, log: log, cancels: map[string]context.CancelFunc{}, waitGrace: 60 * time.Second}
 }
 
 // WithNotifier gives the engine where to raise its alert. Every engine that
@@ -603,9 +607,9 @@ func (e *Engine) runStep(
 
 // runJob enqueues a child run with the given trace id and polls until it reaches a
 // terminal state. refused reports that the engine itself decided the step must
-// not run and inserted its child row already failed — as opposed to a step that
-// ran and failed, or could not be enqueued at all — which runStep reads as "do
-// not retry".
+// not run and inserted its child row already failed, or that its run goes on
+// past the walk's wait (stillRuns) — as opposed to a step that ran and failed,
+// or could not be enqueued at all — which runStep reads as "do not retry".
 func (e *Engine) runJob(
 	ctx context.Context,
 	wfTraceID, wfName string,
@@ -908,9 +912,24 @@ func (e *Engine) runJob(
 	// non-emitting step can't pin the walk goroutine forever (A12/§13.2).
 	var maxWait time.Duration
 	if jd.timeout > 0 {
-		maxWait = time.Duration(jd.timeout)*time.Second + 60*time.Second
+		maxWait = time.Duration(jd.timeout)*time.Second + e.waitGrace
 	}
-	return e.waitForRun(ctx, traceID, maxWait), stepStatus != "queued"
+	status = e.waitForRun(ctx, traceID, maxWait)
+	return status, stepStatus != "queued" || (status == "danger" && e.stillRuns(ctx, traceID))
+}
+
+// stillRuns is true of a run the walk stopped waiting for that has not ended.
+// Its step is not retried: the next attempt would be refused as already active
+// (a step holds its job's key), or, once this one had ended, run the job again.
+// A run that cannot be read is taken to run still.
+func (e *Engine) stillRuns(ctx context.Context, traceID string) bool {
+	var status string
+	err := e.db.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, traceID).Scan(&status)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		e.log.Error("workflow: read a step the walk stopped waiting for", "trace", traceID, "err", err)
+		return true
+	}
+	return status == "running"
 }
 
 // effectiveRetry resolves a step's retry config (WB-R1, D3): the per-step value
@@ -1181,23 +1200,7 @@ func (e *Engine) markSkipped(
 	// FX-D1 — a reason, for the same argument as the cancel path: this row is
 	// surfaced as the job's most recent suppression, and one with no reason
 	// renders as a blank next to a timestamp.
-	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, reasonUntakenArm)
-}
-
-// reasonUntakenArm is the reason of a job in the arm of a branch that was not
-// taken. Until 2.7.2 it said "an earlier step in the workflow failed"
-// (ReasonUntakenArmBefore272), which is untrue where the Pass arm was taken.
-const (
-	reasonUntakenArm          = "Skipped: the workflow's branch took its other arm"
-	ReasonUntakenArmBefore272 = "Skipped: an earlier step in the workflow failed"
-)
-
-// StepReason is a child run's stored reason as a workflow run's page states it.
-func StepReason(stored string) string {
-	if stored == ReasonUntakenArmBefore272 {
-		return reasonUntakenArm
-	}
-	return runreason.Words(stored)
+	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, runreason.UntakenArm)
 }
 
 // noteHalt records on the workflow run why it stopped, when the step that
@@ -1330,14 +1333,6 @@ func (e *Engine) recordSkippedStep(
 	if jobSrc == "" {
 		jobSrc = "git"
 	}
-	concKey := cronutil.ConcurrencyKey(jd.concurrencyKey, jd.agency, jd.uid, jobSrc, jobName)
-	if reason == reasonStepJobActive {
-		// No key, for standingRefusal's reason (scheduler.go): written while the
-		// key is held, this row would be the latest one for it, the next cron
-		// fire's own Forbid skip would be taken as recorded already, and that
-		// fire would be reported as a missed run (the review of phase 10).
-		concKey = ""
-	}
 	// TG-2: target_host is carried here purely so a skipped row DISPLAYS the pin the
 	// step would have run against — a skipped run never executes, so this has no
 	// blast-radius meaning.
@@ -1346,15 +1341,18 @@ func (e *Engine) recordSkippedStep(
 	// always has on this path, and Terminal takes no dispatch snapshot.
 	if _, err := scheduler.InsertRun(ctx, e.db, scheduler.RunRow{
 		EnqueueParams: scheduler.EnqueueParams{
-			JobName:        jobName,
-			JobSource:      jobSrc,
-			JobUID:         jd.uid,
-			RunType:        jd.runType,
-			TargetHost:     jd.targetHost,
-			TriggerKind:    "workflow",
-			TriggeredBy:    actor,
-			ConcurrencyKey: concKey,
-			WorkflowRunID:  wfTraceID,
+			JobName:     jobName,
+			JobSource:   jobSrc,
+			JobUID:      jd.uid,
+			RunType:     jd.runType,
+			TargetHost:  jd.targetHost,
+			TriggerKind: "workflow",
+			TriggeredBy: actor,
+			// No ConcurrencyKey, for standingRefusal's reason (scheduler.go): with
+			// one, this row would be the latest of its key, the next cron fire's own
+			// Forbid skip would be taken as recorded already, and that fire would be
+			// reported as a missed run. The row holds nothing: it is over.
+			WorkflowRunID: wfTraceID,
 		},
 		TraceID:      traceID,
 		Status:       "skipped",

@@ -24,6 +24,18 @@ const (
 	ExecutorLost     = "executor_lost"
 	OrchestratorLost = "orchestrator_lost"
 	LogNotRedactable = "log_not_redactable"
+	// TimedOut is stored by the local runner and sent by an agent (2.7.2 on):
+	// the job's timeout_seconds passed. Only where nothing else was found to say.
+	TimedOut = "timed_out"
+)
+
+// UntakenArm is the reason of a step in the arm of a branch that was not taken.
+// Until 2.7.2 such a row said untakenArmBefore272, which is untrue where the
+// Pass arm was taken; nothing else stored that sentence, so Words rewords it
+// wherever an old row is read.
+const (
+	UntakenArm          = "Skipped: the workflow's branch took its other arm"
+	untakenArmBefore272 = "Skipped: an earlier step in the workflow failed"
 )
 
 // words is every known code in words: a clause, so that it reads after
@@ -38,6 +50,7 @@ var words = map[string]string{
 	"drain_timeout":            "its runner was being drained, and the run did not finish in time",
 	"log_stream_lost":          "the runner's log ended without saying how the run finished",
 	LogNotRedactable:           "the end of its log was not kept: it could not be checked for secrets",
+	TimedOut:                   "it ran past its timeout, and was ended",
 	"output_secret_leak":       "one of its outputs contained a secret",
 	"local_runner_read_failed": "the local runner could not read what the run needs",
 	"host_key_unverified":      "the runner has no approved host key for %s",
@@ -96,7 +109,8 @@ var codeForm = regexp.MustCompile(`^([a-z0-9]+(?:_[a-z0-9]+)*)(?::\s*(.*))?$`)
 // agent's reason is stored as it was sent, and this text goes into mail.
 const maxWords = 600
 
-// Words is a stored reason in words, on one line. A sentence comes back as it is.
+// Words is a stored reason in words, on one line. A sentence comes back as it is
+// (but for untakenArmBefore272).
 // A code this table lacks (an older or a newer agent's) loses its underscores.
 //
 // Only a code that wants a detail is read as "code: detail". Anything else of
@@ -104,6 +118,9 @@ const maxWords = 600
 // step load_customers stores "load_customers: importer did not start: …".
 func Words(stored string) string {
 	stored = oneLine(stored)
+	if stored == untakenArmBefore272 {
+		return UntakenArm
+	}
 	m := codeForm.FindStringSubmatch(stored)
 	if m == nil {
 		return stored

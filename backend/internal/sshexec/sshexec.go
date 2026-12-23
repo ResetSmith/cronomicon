@@ -789,27 +789,37 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 	s.writeOutputs(ctx, r.traceID, capturedOutputs)
 
 	status, exit := aggregate(results)
-	if execCtx.Err() == context.DeadlineExceeded {
+	timedOut := execCtx.Err() == context.DeadlineExceeded
+	if timedOut {
 		sink.line("", "cronomicon: job timed out")
 		status = "failure"
 	}
-	// A run that failed because the local runner has no approved key for a
-	// host says so where History shows it, as an agent's run does, and not
-	// only in its log: it is the one failure with a fixed remedy, and since
-	// 2.3.0 it is what a host the server has never connected to produces.
 	reason := ""
 	if status != "success" {
-		var unverified []string
-		for _, hr := range results {
-			if hr.err != nil && strings.Contains(hr.err.Error(), HostKeyUnverified) {
-				unverified = append(unverified, hr.host)
-			}
-		}
-		if len(unverified) > 0 {
-			reason = HostKeyUnverified + ": " + strings.Join(unverified, ", ")
-		}
+		reason = failureReason(results, timedOut)
 	}
 	s.finalizeReason(ctx, r, status, exit, reason)
+}
+
+// failureReason is what a failed run records beside its status, as an agent's
+// run does, or "" where the exit code and the log say it. A host the local
+// runner has no approved key for comes first: it is the one failure with a fixed
+// remedy, and since 2.3.0 it is what a host the server has never connected to
+// produces. Then the job's timeout (2.7.2), which only the log told.
+func failureReason(results []hostResult, timedOut bool) string {
+	var unverified []string
+	for _, hr := range results {
+		if hr.err != nil && strings.Contains(hr.err.Error(), HostKeyUnverified) {
+			unverified = append(unverified, hr.host)
+		}
+	}
+	switch {
+	case len(unverified) > 0:
+		return HostKeyUnverified + ": " + strings.Join(unverified, ", ")
+	case timedOut:
+		return runreason.TimedOut
+	}
+	return ""
 }
 
 // resolveReferences loads the run's declared reference bindings (from its job and,

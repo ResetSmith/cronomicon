@@ -4394,7 +4394,7 @@ func stepDetail(reason string) any {
 	if reason == "" {
 		return nil
 	}
-	return workflow.StepReason(reason)
+	return runreason.Words(reason)
 }
 
 // runContextSnapshot builds a step's resolved context for the run timeline (WB-O1

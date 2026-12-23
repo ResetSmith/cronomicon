@@ -22,6 +22,8 @@ func TestWords(t *testing.T) {
 		{"timeout", "timeout"},
 		// Sentences, names and all, are as written.
 		{"Skipped: a run for this job is already active", "Skipped: a run for this job is already active"},
+		{"Skipped: an earlier step in the workflow failed", UntakenArm}, // a row from before 2.7.2
+		{"timed_out", words["timed_out"]},
 		{"Waiting: no online runner in web_ops", "Waiting: no online runner in web_ops"},
 		{"load_customers did not start: a run for this job is already active", "load_customers did not start: a run for this job is already active"},
 		// A sub-workflow step's reason begins with the step's name, which may

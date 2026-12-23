@@ -69,6 +69,14 @@ func TestAWorkflowRunSaysWhyItsStepsDidNotRun(t *testing.T) {
 	if got.StatusReason == nil || *got.StatusReason != "a did not start: a run for this job is already active" {
 		t.Errorf("statusReason = %v", got.StatusReason)
 	}
+	// The step's own run says the same.
+	var run struct {
+		Text *string `json:"statusReasonText"`
+	}
+	if rec := gateReq(t, h, http.MethodGet, "/api/v1/runs/r-b", gFinViewer, ""); json.Unmarshal(rec.Body.Bytes(), &run) != nil ||
+		run.Text == nil || *run.Text != "Skipped: the workflow's branch took its other arm" {
+		t.Errorf("the step's run = %d %s", rec.Code, rec.Body)
+	}
 	want := map[string]string{"a": "Skipped: a run for this job is already active", "b": "Skipped: the workflow's branch took its other arm", "c": ""}
 	if len(got.Steps) != len(want) {
 		t.Fatalf("steps = %s", rec.Body)
