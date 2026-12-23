@@ -163,10 +163,14 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   branch took the other arm, left a record that hid the next *skipped* row of
   the job's own schedule. So where that schedule came due while the job was
   still running, and was rightly skipped, it was reported as a missed run. So
-  was a skipped run of a job that had been running since the day before, or
-  that shares its overlap key with another job, or that a schedule is refused
-  for its credentials day after day. Such a job now has a *skipped* run for each
-  schedule and each day it is held, where it had one for as long as it was held.
+  was a rightly skipped start of a job that had been running since the day
+  before, or that shares its overlap key with another job. Each schedule now
+  leaves a *skipped* run on each day its job is held back.
+- **A job refused for a credential its agency may not use** left a *skipped* run
+  at every start of its schedule, or, under Forbid or Queue, only one, and was
+  reported as missed from the next day on. It leaves one a day.
+- **A workflow cancelled while its last step waited for a runner** could be
+  stored as a success. It is stored as cancelled and failed, as any other.
 - **A workflow retried a step whose job was still running.** Once it gave up on
   a step past its timeout, a step with retries was started again: refused as
   "already active", which then stood as the reason, or, where the first run

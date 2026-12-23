@@ -19,7 +19,7 @@ func TestAStepIsWhatItsRunWasLeftAs(t *testing.T) {
 	for id, want := range map[string]struct {
 		status string
 		goesOn bool
-	}{"running": {"danger", true}, "success": {"success", false}, "warning": {"success", false}, "failure": {"danger", false}, "skipped": {"danger", false}, "": {"danger", false}} {
+	}{"running": {"danger", true}, "success": {"success", false}, "warning": {"success", false}, "failure": {"danger", false}, "skipped": {"danger", false}, "queued": {"danger", true}, "": {"danger", false}} {
 		if id != "" {
 			if _, err := e.db.Exec(`INSERT INTO runs (id, job_name, run_type, status, triggered_by, trigger_kind, created_at)
 				VALUES (?1, 'load', 'bash', ?1, 't', 'workflow', 't')`, id); err != nil {
@@ -60,7 +60,14 @@ func TestACancelledWalkLogsNoError(t *testing.T) {
 	if !e.Cancel(context.Background(), res.TraceID) {
 		t.Fatal("not cancelled")
 	}
-	time.Sleep(500 * time.Millisecond) // the walk ends
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, live := liveWalks.Load(res.TraceID); !live {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the walk did not end")
+		}
+	}
 	if out := log.String(); out != "" {
 		t.Errorf("logged:\n%s", out)
 	}
@@ -72,7 +79,7 @@ func TestAStepGivenUpOnWhileItRunsIsNotRetried(t *testing.T) {
 			e := identityPool(t)
 			e.waitGrace = 0
 			if _, err := e.db.Exec(`INSERT INTO jobs (uid, name, run_type, concurrency_policy, timeout_seconds, synced_at)
-				VALUES ('uid-load', 'load', 'bash', ?, 1, 't')`, policy); err != nil {
+				VALUES ('uid-load', 'load', 'bash', ?, 3, 't')`, policy); err != nil {
 				t.Fatal(err)
 			}
 			// A runner takes every attempt the moment it is queued, and none ends.
@@ -142,6 +149,44 @@ func TestAStepNoRunnerTookIsRetriedAndFailsItsWorkflow(t *testing.T) {
 	}
 	if status != "failure" || !strings.Contains(reason, haltNotTaken) || rows != 2 || closed != 2 {
 		t.Errorf("the workflow is %s (%q), %d attempts, %d closed; want failure, %q, 2 and 2", status, reason, rows, closed, haltNotTaken)
+	}
+}
+
+// A cancel reaches a walk of another engine (the scheduler's) through the
+// database alone. The last step's run, closed as skipped, is no success.
+func TestAWorkflowCancelledAtItsLastStepIsNoSuccess(t *testing.T) {
+	e := identityPool(t)
+	if _, err := e.db.Exec(`INSERT INTO jobs (uid, name, run_type, synced_at) VALUES ('uid-load', 'load', 'bash', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Trigger(context.Background(), TriggerParams{WorkflowName: "nightly", WorkflowID: 1, TriggeredBy: "t@example.com",
+		Steps: []Step{{Type: "job", Name: "load"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var n int
+		if err := e.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE workflow_run_id = ? AND status = 'queued'`, res.TraceID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the step was never queued")
+		}
+	}
+	if !New(e.db, e.log).Cancel(context.Background(), res.TraceID) {
+		t.Fatal("not cancelled")
+	}
+	status := "running"
+	for end := time.Now().Add(15 * time.Second); status == "running" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if err := e.db.QueryRow(`SELECT status FROM workflow_runs WHERE id = ?`, res.TraceID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status != "failure" {
+		t.Errorf("a cancelled workflow is stored as %q", status)
 	}
 }
 

@@ -1476,39 +1476,66 @@ func skipAlreadyRecorded(ctx context.Context, database *sql.DB, p EnqueueParams,
 		return true, nil
 
 	default: // dedupeEpisode
-		// Ignore calendar-suppressed rows entirely: they are a different reason
-		// with a different rule, and letting one of them stand in for "the most
-		// recent run" is precisely how the Forbid rule used to leak.
-		var last string
-		err := database.QueryRowContext(ctx, `
-			SELECT status FROM runs
-			 WHERE concurrency_key = ? AND suppressed_by_calendar IS NULL
-			 ORDER BY created_at DESC, rowid DESC LIMIT 1`, p.ConcurrencyKey).Scan(&last)
-		if err != nil {
-			return false, nil // no prior run (or unreadable): record it
+		if p.ConcurrencyKey == "" && rec.Day == "" {
+			return false, nil // nothing to tell an episode by: record it
 		}
-		if last != "skipped" || rec.Day == "" {
-			return last == "skipped", nil
+		if p.ConcurrencyKey != "" {
+			// Ignore calendar-suppressed rows entirely: they are a different reason
+			// with a different rule, and letting one of them stand in for "the most
+			// recent run" is precisely how the Forbid rule used to leak.
+			var last string
+			err := database.QueryRowContext(ctx, `
+				SELECT status FROM runs
+				 WHERE concurrency_key = ? AND suppressed_by_calendar IS NULL
+				 ORDER BY created_at DESC, rowid DESC LIMIT 1`, p.ConcurrencyKey).Scan(&last)
+			if err != nil {
+				return false, nil // no prior run (or unreadable): record it
+			}
+			if last != "skipped" || rec.Day == "" {
+				return last == "skipped", nil
+			}
 		}
 		// 2.7.2: that skip may be another job's that shares the custom key, or
 		// yesterday's for a job that has run past midnight. Missed-run detection
 		// takes neither for this fire (fireExplained, check 3) and alerted it as
-		// missed: the episode is recorded once per entry and day.
-		var createdAt string
-		err = database.QueryRowContext(ctx, `
-			SELECT created_at FROM runs
-			 WHERE `+jobRowsOfEntrySQL+` AND COALESCE(schedule_name,'') = ?4
-			   AND concurrency_key = ?5 AND status = 'skipped' AND suppressed_by_calendar IS NULL
-			 ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-			p.JobUID, p.JobName, p.jobSourceOrDefault(), p.ScheduleName, p.ConcurrencyKey).Scan(&createdAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
+		// missed: the episode is recorded once per entry and day. A run with no key
+		// (an Allow job refused for its credentials) has the day alone.
+		query, args, err := skipOfTheDaySQL(p, rec)
 		if err != nil {
+			return false, err
+		}
+		var found bool
+		if err := database.QueryRowContext(ctx, query, args...).Scan(&found); err != nil {
 			return false, fmt.Errorf("check recorded skips: %w", err)
 		}
-		return calendar.DayOf(parseStamp(createdAt), rec.Loc) == rec.Day, nil
+		return found, nil
 	}
+}
+
+// skipOfTheDaySQL asks whether this entry has a skip for this reason and key on
+// rec.Day. It runs at every fire a long run holds back, so it seeks the job's
+// rows of that day (idx_runs_job_uid_created, idx_runs_job_created): by status, or
+// with the two ways to know a job in one OR, it read every skip or every run of
+// the job. A record written with a uid is found by it.
+func skipOfTheDaySQL(p EnqueueParams, rec skipRecord) (string, []any, error) {
+	loc := rec.Loc
+	if loc == nil {
+		loc = time.Local
+	}
+	day, err := time.ParseInLocation(time.DateOnly, rec.Day, loc)
+	if err != nil {
+		return "", nil, fmt.Errorf("the day of a skipped run: %w", err)
+	}
+	stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	whose, args := `job_uid = ?`, []any{p.JobUID}
+	if p.JobUID == "" {
+		whose, args = `job_name = ? AND job_source = ?`, []any{p.JobName, p.jobSourceOrDefault()}
+	}
+	return `SELECT EXISTS (SELECT 1 FROM runs
+		 WHERE ` + whose + ` AND created_at >= ? AND created_at < ?
+		   AND COALESCE(schedule_name,'') = ? AND COALESCE(concurrency_key,'') = ?
+		   AND status = 'skipped' AND queued_reason = ? AND suppressed_by_calendar IS NULL)`,
+		append(args, stamp(day), stamp(day.AddDate(0, 0, 1)), p.ScheduleName, p.ConcurrencyKey, rec.Reason), nil
 }
 
 // recordSkippedWorkflowFire is the workflow half of the audit trail (CAL-32).

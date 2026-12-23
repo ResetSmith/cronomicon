@@ -2793,9 +2793,9 @@
                         skipped), and a waiting run starts only while fewer than that many are running. The
                         installation's cap still applies.</li>
                     <li><strong>Per-job overlap policy</strong> — a <code>concurrency_key</code> (default
-                        <code>source/jobname</code>; a custom key is shared within the job's agency only) plus a
+                        the job itself; a custom key is shared within the job's agency only) plus a
                         policy: <strong>Allow</strong> (default),
-                        <strong>Forbid</strong>, or <strong>Skip</strong>. A Forbid-suppressed fire is recorded once per
+                        <strong>Forbid</strong>, or <strong>Queue</strong>. A Forbid-suppressed fire is recorded once per
                         blocking episode, schedule and day as a terminal <span class="pill mut"><span class="dot"></span>skipped</span>
                         run, so it doesn't silently vanish.
                         <strong>A workflow's step is stricter</strong>: whatever the policy, it does not start while
@@ -10809,8 +10809,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             href="#concepts">§2.7</a>.
                     </dd>
                     <dt>concurrency_key / concurrency_policy</dt>
-                    <dd>A grouping key (default <code>source/jobname</code>) and a policy — Allow (default), Forbid, or
-                        Skip — gating concurrent runs. A Forbid-suppressed fire is recorded once per episode and day as a <span
+                    <dd>A grouping key (default the job itself) and a policy — Allow (default), Forbid, or
+                        Queue — gating concurrent runs. A Forbid-suppressed fire is recorded once per episode and day as a <span
                             class="pill mut"><span class="dot"></span>skipped</span> run.</dd>
                     <dt>Control plane</dt>
                     <dd>Cronomicon's role: it schedules and tracks jobs, and runners execute them. With no agent

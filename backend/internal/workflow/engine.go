@@ -552,6 +552,11 @@ func (e *Engine) walkSteps(
 			}
 		}
 	}
+	// A cancel that came while the last step waited (2.7.2): its run was closed as
+	// skipped, which is not a workflow that succeeded.
+	if ctx.Err() != nil || e.runCancelled(ctx, wfTraceID) {
+		return "danger"
+	}
 	return "success"
 }
 
@@ -927,8 +932,9 @@ func (e *Engine) runJob(
 // attempt would be refused as already active (a step holds its job's key), or,
 // once this one had ended, run the job again. One that succeeded just as the
 // walk gave up has succeeded. A skipped one is a failed step still: the walk
-// closed it itself, since no runner took it (waitMore). A run that cannot be
-// read is taken to go on; one that is gone does not.
+// closed it itself, since no runner took it (waitMore); one still queued could not
+// be closed, and goes on as a running one does. A run that cannot be read is
+// taken to go on; one that is gone does not.
 func (e *Engine) asLeft(ctx context.Context, traceID string) (status string, goesOn bool) {
 	var stored string
 	err := e.db.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, traceID).Scan(&stored)
@@ -942,7 +948,7 @@ func (e *Engine) asLeft(ctx context.Context, traceID string) (status string, goe
 	if stepOutcome(stored) == "success" {
 		return "success", false
 	}
-	return "danger", stored == "running"
+	return "danger", stored == "running" || stored == "queued"
 }
 
 // stepOutcome is a run's stored status as its step's, "" while it has not ended.

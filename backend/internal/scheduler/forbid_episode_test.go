@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,12 +20,14 @@ func TestAForbidSkipIsRecordedForEachDayAndEachJobOfAKey(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		firstJob, second string
+		secondEntry      string
 		apart            time.Duration
 		wantSecond       bool
 	}{
-		{"the same job a minute later", "a", "a", time.Minute, false},
-		{"the same job the next day", "a", "a", 24 * time.Hour, true},
-		{"another job of the key", "a", "b", time.Minute, true},
+		{"the same job a minute later", "a", "a", "hourly", time.Minute, false},
+		{"the same job the next day", "a", "a", "hourly", 24 * time.Hour, true},
+		{"another job of the key", "a", "b", "hourly", time.Minute, true},
+		{"another schedule of the job", "a", "a", "nightly", time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := mustPool(t)
@@ -35,30 +38,30 @@ func TestAForbidSkipIsRecordedForEachDayAndEachJobOfAKey(t *testing.T) {
 			seedQueueJob(t, pool, "b", cronutil.PolicyForbid)
 			seedActiveKeyedRun(t, pool, "active", "a", "shared")
 			noon := time.Date(2026, 9, 1, 12, 0, 0, 0, loc)
-			skip := func(job string, when time.Time) bool {
+			skip := func(job, entry string, when time.Time) bool {
 				t.Helper()
 				wrote, err := recordSkippedFire(ctx, pool, EnqueueParams{JobName: job, JobSource: "git", JobUID: "uid-" + job, RunType: "bash",
-					TriggerKind: "scheduled", TriggeredBy: "scheduler", ConcurrencyKey: "shared", ScheduleName: "hourly"},
+					TriggerKind: "scheduled", TriggeredBy: "scheduler", ConcurrencyKey: "shared", ScheduleName: entry},
 					skipRecord{Reason: reason, Mode: dedupeEpisode, At: at(when), Day: calendar.DayOf(when, loc), Loc: loc})
 				if err != nil {
 					t.Fatal(err)
 				}
 				return wrote
 			}
-			if !skip(tc.firstJob, noon) {
+			if !skip(tc.firstJob, "hourly", noon) {
 				t.Fatal("the first skip was not written")
 			}
 			fire := noon.Add(tc.apart)
-			if got := skip(tc.second, fire); got != tc.wantSecond {
+			if got := skip(tc.second, tc.secondEntry, fire); got != tc.wantSecond {
 				t.Errorf("the second skip: written %v, want %v", got, tc.wantSecond)
 			}
 			ok, err := s.fireExplained(ctx, detectionEntry{ownerKind: "job", ownerSource: "git", ownerName: tc.second, ownerUID: "uid-" + tc.second,
-				name: "hourly", cron: "0 * * * *"}, fire, loc)
+				name: tc.secondEntry, cron: "0 * * * *"}, fire, loc)
 			if err != nil || !ok {
 				t.Errorf("the second fire is explained=%v (%v): it would be alerted as missed", ok, err)
 			}
 			// What stops at yesterday's skip stops at one a day, not one a fire.
-			if tc.wantSecond && skip(tc.second, fire.Add(time.Minute)) {
+			if tc.wantSecond && skip(tc.second, tc.secondEntry, fire.Add(time.Minute)) {
 				t.Error("a third skip was written the same day")
 			}
 		})
@@ -66,7 +69,7 @@ func TestAForbidSkipIsRecordedForEachDayAndEachJobOfAKey(t *testing.T) {
 }
 
 // The whole of it, through a fire and the detector: a job still running from
-// yesterday, whose skip of yesterday is the newest row of its key.
+// two days ago, whose skip of that day is the newest row of its key.
 func TestAForbidJobRunningOverMidnightIsNotReportedAsMissed(t *testing.T) {
 	pool := mustPool(t)
 	s := New(pool, quietLog(), nil)
@@ -86,21 +89,78 @@ func TestAForbidJobRunningOverMidnightIsNotReportedAsMissed(t *testing.T) {
 	stamp := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339) }
 	seedQueueJob(t, pool, "patch", cronutil.PolicyForbid)
 	seedActiveKeyedRun(t, pool, "active", "patch", "uid-patch")
-	exec(`UPDATE runs SET created_at = ?, job_uid = 'uid-patch' WHERE id = 'active'`, stamp(-30*time.Hour))
+	exec(`UPDATE runs SET created_at = ?, job_uid = 'uid-patch' WHERE id = 'active'`, stamp(-54*time.Hour))
 	fire := now.Add(-10 * time.Minute)
 	seedSchedule(t, pool, "job", "patch", "daily", fire.In(loc).Format("4 15 * * *"), 0)
 	do := func(age time.Duration) {
 		s.fire("git", "patch", "uid-patch", "bash", "prod", cronutil.PolicyForbid, "uid-patch", "daily", "")
 		exec(`UPDATE runs SET created_at = ? WHERE status = 'skipped' AND created_at >= ?`, stamp(age), stamp(-time.Minute))
 	}
-	do(-24 * time.Hour)
+	do(-48 * time.Hour)
 	do(-10 * time.Minute)
 	if n := countRuns(t, pool, "patch", "skipped"); n != 2 {
-		t.Errorf("%d skips recorded, want yesterday's and today's", n)
+		t.Errorf("%d skips recorded, want the earlier day's and today's", n)
 	}
 	exec(`INSERT INTO settings(key, value) VALUES (?, ?)`, settingsKeyMissedCursor, stamp(-20*time.Minute))
 	s.ScanMissedRuns(context.Background())
 	if len(alerts.events) != 0 {
 		t.Errorf("alerted: %+v", alerts.events)
+	}
+}
+
+// A job refused for its credentials leaves one skip a day for each schedule,
+// whatever its policy: under Allow it left one at every fire, under Forbid one
+// for as long as the refusal stood, and was then alerted as missed.
+func TestAJobRefusedForItsCredentialsIsRecordedOnceADay(t *testing.T) {
+	for _, policy := range []string{cronutil.PolicyAllow, cronutil.PolicyForbid} {
+		t.Run(policy, func(t *testing.T) {
+			pool, exec := unboundFireDB(t)
+			exec(`INSERT INTO reference_bindings(owner_kind,owner_source,owner_name,ref_kind,ref_name,created_at)
+			      VALUES('job','git','unscoped-job','secret','DEPT_PASSWORD','t')`)
+			s := New(pool, quietLog(), nil)
+			fire := func() {
+				for range 3 {
+					s.fire("git", "unscoped-job", "", "bash", "", policy, "unscoped-job", "nightly", "")
+				}
+			}
+			fire()
+			if n := countRuns(t, pool, "unscoped-job", "skipped"); n != 1 {
+				t.Errorf("%d skips after three fires, want 1", n)
+			}
+			exec(`UPDATE runs SET created_at = ?`, time.Now().Add(-48*time.Hour).UTC().Format(time.RFC3339))
+			fire()
+			if n := countRuns(t, pool, "unscoped-job", "skipped"); n != 2 {
+				t.Errorf("%d skips on the second day, want 2", n)
+			}
+		})
+	}
+}
+
+// The question is asked at every fire a long run holds back: it seeks the job's
+// rows of one day.
+func TestTheSkipOfTheDayIsSoughtByJobAndDay(t *testing.T) {
+	pool := mustPool(t)
+	for uid, want := range map[string]string{"uid-a": "(job_uid=? AND created_at>? AND created_at<?)", "": "(job_name=? AND job_source=? AND created_at>? AND created_at<?)"} {
+		query, args, err := skipOfTheDaySQL(EnqueueParams{JobName: "a", JobUID: uid}, skipRecord{Day: "2026-09-01", Loc: time.UTC})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := pool.Query("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := ""
+		for rows.Next() {
+			var id, parent, x int
+			var detail string
+			if err := rows.Scan(&id, &parent, &x, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan += detail + "\n"
+		}
+		rows.Close()
+		if !strings.Contains(plan, want) {
+			t.Errorf("uid %q: plan is\n%swant a search by %s", uid, plan, want)
+		}
 	}
 }
