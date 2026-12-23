@@ -20,6 +20,7 @@ import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
 import { fmtStamp, fmtStampFull } from "../../utils/datetime";
 import { TRIGGER_WORDS, inWorkflow, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { Reason } from "../../components/Reason";
 import { shortId } from "../../utils/ids";
 import { byCount } from "../../utils/words";
 
@@ -72,6 +73,7 @@ interface Run {
   runnerTag?: string | null;
   status?: string;
   statusReason?: string | null;
+  statusReasonText?: string;
   // CAL — the STRUCTURED provenance of a calendar suppression. The ?calendar=
   // filter matches on this column, never on statusReason's wording, so a copy
   // edit to the message can never break the audit query.
@@ -865,12 +867,15 @@ export function RunDetail({ traceId }: { traceId: string }) {
             {d.traceId}
           </Field>
           {/* E-4: statusLabel, not the wire value. The collapsed row's badge
-              says "Failed"; expanding it used to say "danger", and appended a
-              raw statusReason like `runner_lost` that appears nowhere else in
-              the UI. */}
+              says "Failed"; expanding it used to say "danger". The reason in
+              words, a stored code in its tooltip (P12-2). */}
           <Field label="Result">
             {statusLabel(d.status)}
-            {d.statusReason ? ` (${d.statusReason.replace(/_/g, " ")})` : ""}
+            {d.statusReason && (
+              <>
+                {" "}(<Reason stored={d.statusReason} text={d.statusReasonText} />)
+              </>
+            )}
             {isRunnerLost(d.status, d.statusReason) && (
               <span style={{ marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
                 <LostBadge />

@@ -5,6 +5,7 @@ import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import { c } from "../theme";
 import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, ToggleChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
+import { inWorkflow } from "../components/runVocabulary";
 import { fmtInAppZone, fmtStamp, appZoneName } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { readChoice, writeChoice } from "../utils/storage";
@@ -27,6 +28,10 @@ export interface Entry {
   runnerName?: string | null;
   workflowName?: string;
   summary?: string;
+  // 2.7.2 P12-4: why it did not succeed, or a note on its log; in words, from
+  // the run itself.
+  reason?: string;
+  note?: string;
   at?: string;
 }
 
@@ -53,10 +58,10 @@ export interface ActivityGroup {
   latestAt?: string;
 }
 
-// An activity row's identity is WHAT IT SAYS, not when it said it. These six
+// An activity row's identity is WHAT IT SAYS, not when it said it. These
 // fields are exactly the ones the row renders — title (job/workflow/kind), the
-// kind chip, the outcome badge, the summary and the actor. Two entries matching
-// on all six are indistinguishable to a reader, so the only information a second
+// kind chip, the outcome badge, the summary, the reason and the actor. Two entries
+// matching on all of them are indistinguishable to a reader, so the only information a second
 // copy carries is its instant, which the collapsed row reports as a range.
 // Deliberately excludes `id` and `at`, and excludes wire fields the row does not
 // display (traceId, target, details): folding on them would split visually
@@ -69,6 +74,9 @@ export function activityKey(e: Entry): string {
     e.jobName ?? "",
     e.workflowName ?? "",
     e.summary ?? "",
+    // Two failures for two reasons are two things that happened.
+    e.reason ?? "",
+    e.note ?? "",
   ]);
 }
 
@@ -463,6 +471,9 @@ export function Activity() {
           const e = g.head;
           const count = g.members.length;
           const open = expanded[g.id] ?? false;
+          // What the row says besides its name: the summary, then why it ended
+          // as it did.
+          const says = [e.summary, e.reason && `Reason: ${e.reason}`, e.note && `Note: ${e.note}`].filter((x): x is string => !!x);
           return (
             <div
               key={g.id}
@@ -479,13 +490,18 @@ export function Activity() {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, flex: compact ? 1 : undefined }}>
                   <span style={{ fontWeight: 600, whiteSpace: compact ? "nowrap" : undefined }}>{entryLabel(e) || e.kind}</span>
+                  {/* 2.7.2 P12-4: a step says which workflow it belongs to, as
+                      History and the Dashboard do. */}
+                  {e.jobName && e.workflowName && (
+                    <span style={{ color: c.textSec, fontSize: c.fontSm, whiteSpace: compact ? "nowrap" : undefined }}>· {inWorkflow([e])}</span>
+                  )}
                   <TagChip label={e.kind} />
-                  {compact && e.summary && (
+                  {compact && says.length > 0 && (
                     <span
-                      title={e.summary}
+                      title={says.join(" · ")}
                       style={{ color: c.textSec, fontSize: c.fontSm, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     >
-                      {e.summary}
+                      {says.join(" · ")}
                     </span>
                   )}
                   {compact && e.runnerName && (
@@ -532,7 +548,9 @@ export function Activity() {
                   </span>
                 </span>
               </div>
-              {!compact && e.summary && <div style={{ color: c.textSec, fontSize: c.fontSm, marginTop: 2 }}>{e.summary}</div>}
+              {!compact && says.map((line) => (
+                <div key={line} style={{ color: c.textSec, fontSize: c.fontSm, marginTop: 2, overflowWrap: "anywhere" }}>{line}</div>
+              ))}
               {/* AA-3 — the readable half of what a runner sort would have
                   bought: the eye can scan for "which runner" without sorting.
                   A `runner:<id>` actor is redundant beside the name, so it

@@ -28,6 +28,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
@@ -191,7 +192,10 @@ type jobRow struct {
 	// it as the last run made a job that has not executed in weeks look current.
 	LastSkippedAt  *string `json:"lastSkippedAt"`
 	LastSkipReason *string `json:"lastSkipReason"`
-	NextRunAt      *string `json:"nextRunAt"`
+	// LastSkipReasonText is that reason in words, where it is stored as a code
+	// (2.7.2 P12-2).
+	LastSkipReasonText string  `json:"lastSkipReasonText,omitempty"`
+	NextRunAt          *string `json:"nextRunAt"`
 	// PendingRunAt is the earliest deferred ad-hoc run parked against this job
 	// (AR), nil when none — a run someone scheduled from the Run dialog, as
 	// distinct from NextRunAt's standing-schedule projection.
@@ -658,6 +662,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		if j.lastSkipReason.Valid && j.lastSkipReason.String != "" {
 			jr.LastSkipReason = &j.lastSkipReason.String
+			jr.LastSkipReasonText = runreason.Differs(j.lastSkipReason.String)
 		}
 		if j.lastDurationMs.Valid {
 			jr.LastDurationMs = &j.lastDurationMs.Int64
@@ -950,6 +955,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	}
 	if lastSkipReason.Valid && lastSkipReason.String != "" {
 		jr.LastSkipReason = &lastSkipReason.String
+		jr.LastSkipReasonText = runreason.Differs(lastSkipReason.String)
 	}
 
 	// Multi-entry schedules + per-definition nextRunAt (nil when paused).
@@ -2695,9 +2701,12 @@ type workflowRow struct {
 	// this area were all a guard applied to one twin and not the other.
 	LastSkippedAt  *string `json:"lastSkippedAt"`
 	LastSkipReason *string `json:"lastSkipReason"`
-	NextRunAt      *string `json:"nextRunAt"`
-	CreatedAt      *string `json:"createdAt"`
-	LastModifiedAt *string `json:"lastModifiedAt"`
+	// LastSkipReasonText is that reason in words, where it is stored as a code
+	// (2.7.2 P12-2).
+	LastSkipReasonText string  `json:"lastSkipReasonText,omitempty"`
+	NextRunAt          *string `json:"nextRunAt"`
+	CreatedAt          *string `json:"createdAt"`
+	LastModifiedAt     *string `json:"lastModifiedAt"`
 	// DeletedAt — the recycle-bin stamp (RH); see jobRow.DeletedAt.
 	DeletedAt *string         `json:"deletedAt,omitempty"`
 	Steps     []workflow.Step `json:"steps"`
@@ -3082,6 +3091,7 @@ func (s *Server) listWorkflows(w http.ResponseWriter, r *http.Request) {
 		}
 		if wf.lastSkipReason.Valid && wf.lastSkipReason.String != "" {
 			wr.LastSkipReason = &wf.lastSkipReason.String
+			wr.LastSkipReasonText = runreason.Differs(wf.lastSkipReason.String)
 		}
 		wr.NextRunAt = nextRuns[nextRunOwner{uid: wf.uid.String, source: wf.source, name: wf.name}.key()]
 		items = append(items, wr)
@@ -3815,6 +3825,9 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 			"reactionDepth":        b.reactionDepth.Int64,
 			"jobTraceIds":          s.childTraceIDs(r, b.traceID),
 		})
+		if t := runreason.Differs(b.queuedReason.String); t != "" {
+			items[len(items)-1]["statusReasonText"] = t // 2.7.2 P12-2
+		}
 		// 2.7.1 NM-Q2: the workflow's name now, when it was renamed since.
 		if now := wfNamesNow[b.workflowUID.String]; now != "" && now != b.wfName {
 			items[len(items)-1]["workflowNameNow"] = now
@@ -3950,6 +3963,9 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		"jobTraceIds":  jobIDs,
 		"steps":        s.workflowRunSteps(r, children, containers),
 		"graph":        workflowRunGraph(stepsSnapshot.String, stats),
+	}
+	if t := runreason.Differs(statusReason.String); t != "" {
+		resp["statusReasonText"] = t // 2.7.2 P12-2
 	}
 	if ann := s.runAnnotation(r.Context(), "workflow", wfUID.String, wrAgency); ann != nil {
 		resp["annotation"] = ann
@@ -5269,6 +5285,13 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	if rr.workflowName.String != "" {
 		out["workflowName"] = rr.workflowName.String
 	}
+	// 2.7.2 P12-2: a stored code (runner_lost) in words, beside it. Absent
+	// where the reason is a sentence already (the goldens again).
+	if stored, ok := statusReason.(string); ok {
+		if t := runreason.Differs(stored); t != "" {
+			out["statusReasonText"] = t
+		}
+	}
 	return out
 }
 
@@ -5702,8 +5725,13 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 		args = append(args, scopeFilter)
 	}
 	if search != "" {
-		base += " AND (job_name LIKE ? OR workflow_name LIKE ? OR summary LIKE ?)"
-		args = append(args, "%"+search+"%", "%"+search+"%", "%"+search+"%")
+		// 2.7.2 P12-4: a step's row shows its workflow's name, which it does not
+		// record (attachActivityRuns), so a search for the name finds it too.
+		base += ` AND (job_name LIKE ? OR workflow_name LIKE ? OR summary LIKE ?
+			OR (kind IN ('run-start', 'run-end') AND trace_id IN (
+				SELECT sr.id FROM workflow_runs wr JOIN runs sr ON sr.workflow_run_id = wr.id
+				 WHERE wr.workflow_name LIKE ? AND ` + agencyid.StepWorkflowNameSQL("sr") + ` IS NOT NULL)))`
+		args = append(args, "%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%")
 	}
 	if from != "" {
 		base += " AND at >= ?"
@@ -5816,10 +5844,82 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 			"commitSha":    nullStrVal(commitSha),
 		})
 	}
+	rows.Close()
+	if err := s.attachActivityRuns(r.Context(), items); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	if items == nil {
 		items = []map[string]any{}
 	}
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
+}
+
+// attachActivityRuns adds to a page of the feed what the events' runs say and
+// the rows do not (2.7.2 P12-4): the workflow a job's run was a step of, and why
+// a run or a workflow did not succeed, in words. Read from the runs, not
+// written into the rows: rows from before 2.7.2 have it too, and a workflow's
+// name on a job's row would make the row that workflow's (WriteActivity finds
+// the uid by the name). A row whose run is past its retention has neither.
+//
+// A run a person stopped has no reason: its row may still hold the hint of why
+// it once waited. A row whose summary is the reason (a freeze's "Skipped: …")
+// does not say it twice.
+func (s *Server) attachActivityRuns(ctx context.Context, items []map[string]any) error {
+	byTrace := map[string][]map[string]any{}
+	ids := []any{}
+	for _, it := range items {
+		switch it["kind"] {
+		case "run-start", "run-end", "workflow-end":
+		default:
+			continue
+		}
+		id, _ := it["traceId"].(string)
+		if id == "" {
+			continue
+		}
+		if byTrace[id] == nil {
+			ids = append(ids, id)
+		}
+		byTrace[id] = append(byTrace[id], it)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	in := "(?" + strings.Repeat(",?", len(ids)-1) + ")"
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.id, `+agencyid.StepWorkflowNameSQL("r")+`,
+		       CASE WHEN COALESCE(r.killed_by, '') = '' AND r.status NOT IN ('queued', 'running') THEN r.queued_reason END
+		  FROM runs r WHERE r.id IN `+in+`
+		UNION ALL
+		SELECT id, NULL, CASE WHEN status = 'failure' AND cancelled = 0 THEN queued_reason END
+		  FROM workflow_runs WHERE id IN `+in, append(append([]any{}, ids...), ids...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var workflow, stored sql.NullString
+		if err := rows.Scan(&id, &workflow, &stored); err != nil {
+			return err
+		}
+		for _, it := range byTrace[id] {
+			if workflow.String != "" && it["jobName"] != nil && it["workflowName"] == nil {
+				it["workflowName"] = workflow.String
+			}
+			why := runreason.Words(stored.String)
+			if summary, _ := it["summary"].(string); why == "" || it["kind"] == "run-start" || strings.Contains(summary, why) {
+				continue
+			}
+			if runreason.IsNote(stored.String) {
+				it["note"] = why
+			} else if it["outcome"] != "success" {
+				it["reason"] = why
+			}
+		}
+	}
+	return rows.Err()
 }
 
 // listActivityActors serves the option list for the feed's actor filter (AA-2).

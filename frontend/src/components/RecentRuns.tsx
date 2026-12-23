@@ -6,6 +6,7 @@ import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
 import { runTrigger } from "./runVocabulary";
+import { Reason } from "./Reason";
 
 // Shared run-history UI extracted from Jobs.tsx (v0.47.21) so the Runners view
 // can reuse it for per-runner job history. Both callers fetch GET /runs with
@@ -312,7 +313,7 @@ export function RecentRuns({
                               the operator is actually reading. */}
                           <div style={{ width: 0, minWidth: "100%" }}>
                             {r.statusReason && (
-                              <div style={{ fontSize: c.fontXs, color: c.warning, marginBottom: 8 }}>Reason: {r.statusReason.replace(/_/g, " ")}</div>
+                              <div style={{ fontSize: c.fontXs, color: c.warning, marginBottom: 8 }}>Reason: <Reason stored={r.statusReason} text={r.statusReasonText} /></div>
                             )}
                             {/* EP-8b — this is the drill-in an operator opens right
                                 after pressing Run, so it is the surface tailing

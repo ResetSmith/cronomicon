@@ -11,6 +11,7 @@ import { RunLog } from "../history/RunLog";
 import { Field, RunContact, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
 import { fmtStamp } from "../../utils/datetime";
+import { Reason } from "../../components/Reason";
 import { isFailed } from "../../components/runVocabulary";
 
 // WC-R1: the dagre canvas loads on demand (xyflow + dagre share the editor's chunk).
@@ -20,6 +21,7 @@ interface RunDetailResp {
   status?: string;
   /** 2.7.2: why it was suppressed, or which step never started and why. */
   statusReason?: string | null;
+  statusReasonText?: string;
   steps?: WfRunStep[];
   graph?: WfStep[];
   workflowUid?: string | null;
@@ -92,7 +94,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   const reason = data?.statusReason ? (
     <div role="note" style={{ fontSize: c.fontSm, color: c.text, overflowWrap: "anywhere" }}>
       <strong>{isFailed(data.status) ? "Why it failed: " : "Reason: "}</strong>
-      {reasonText(data.statusReason)}
+      <Reason stored={data.statusReason} text={data.statusReasonText} />
     </div>
   ) : null;
   if (steps.length === 0) {
@@ -138,11 +140,6 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
       </div>
     </DetailPanel>
   );
-}
-
-/** A stored reason in words: a bare code ("runner_lost") loses its underscores, a sentence is as written. */
-function reasonText(reason: string): string {
-  return /^[a-z_]+$/.test(reason) ? reason.replace(/_/g, " ") : reason;
 }
 
 function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
@@ -229,7 +226,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
                 )}
               </span>
             </div>
-            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>{reasonText(step.detail)}</div>}
+            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>{step.detail}</div>}
             {step.startedAt && (
               <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
                 {fmtStamp(step.startedAt)} → {step.finishedAt ? fmtStamp(step.finishedAt) : "…"}

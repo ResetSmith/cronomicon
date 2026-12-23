@@ -5,6 +5,7 @@ import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { Reason } from "../components/Reason";
 import { MovePanel, RenameButton } from "../components/MoveMark";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
@@ -1211,7 +1212,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       label: "Last fire suppressed",
       value: j.lastSkippedAt ? (
         <>
-          <When iso={j.lastSkippedAt} /> — {j.lastSkipReason ?? "no reason recorded"}
+          <When iso={j.lastSkippedAt} /> — {j.lastSkipReason ? <Reason stored={j.lastSkipReason} text={j.lastSkipReasonText} /> : "no reason recorded"}
         </>
       ) : (
         "—"
@@ -1231,8 +1232,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
     // use for one is not told it is "not recorded".
     // 2.7.0 — the groups the job's runs are limited to. Present-only: a job
     // with a host or none says so on its row.
-    { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
-    { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
+    { label: "Waiting because", value: j.queuedReason ?? "", present: !!j.queuedReason },
   ];
   // VU2-5 — the tail splits in two. A job with no runs at all says so once, in
   // words that name the action that fixes it; anything else absent keeps the

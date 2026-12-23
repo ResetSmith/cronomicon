@@ -47,9 +47,9 @@ describe("WorkflowRunDetail", () => {
     for (let el: HTMLElement | null = detail; el; el = el.parentElement) expect(el.style.opacity || "1").toBe("1");
   });
 
-  it("says nothing more of a step that ran and failed, and writes a code in words", async () => {
-    show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "runner_lost" })] });
-    expect(await screen.findByText("runner lost")).toBeTruthy();
+  it("says nothing more of a step that ran and failed, and says why its run ended", async () => {
+    show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "its runner stopped answering, or restarted, while the job was running" })] });
+    expect(await screen.findByText("its runner stopped answering, or restarted, while the job was running")).toBeTruthy();
     expect(screen.queryByText(/Why it failed/)).toBeNull();
   });
 });

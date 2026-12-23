@@ -35,6 +35,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
 	"github.com/ResetSmith/cronomicon/internal/timetext"
@@ -1196,7 +1197,7 @@ func StepReason(stored string) string {
 	if stored == ReasonUntakenArmBefore272 {
 		return reasonUntakenArm
 	}
-	return stored
+	return runreason.Words(stored)
 }
 
 // noteHalt records on the workflow run why it stopped, when the step that
@@ -1254,9 +1255,7 @@ func (e *Engine) haltReason(ctx context.Context, stepName, childID string) (stri
 	case (status != "skipped" && status != "failure") || why == "":
 		return "", nil
 	}
-	if !strings.Contains(why, " ") {
-		why = strings.ReplaceAll(why, "_", " ") // a bare code
-	}
+	why = runreason.Words(why)             // a bare code (unbound_references) in words
 	if isWorkflow && status == "failure" { // it ran, and itself stopped at such a step
 		return stepName + ": " + why, nil
 	}

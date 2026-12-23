@@ -12252,6 +12252,10 @@ components:
           type: [string, 'null']
           readOnly: true
           description: Why that fire was suppressed, in the same wording History records.
+        lastSkipReasonText:
+          type: string
+          readOnly: true
+          description: "v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code."
         nextRunAt: { type: [string, 'null'], format: date-time, readOnly: true }
         pendingRunAt:
           type: [string, 'null']
@@ -13304,6 +13308,10 @@ components:
           type: [string, 'null']
           readOnly: true
           description: Why that fire was suppressed.
+        lastSkipReasonText:
+          type: string
+          readOnly: true
+          description: "v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code."
         nextRunAt: { type: [string, 'null'], format: date-time, readOnly: true }
         createdAt: { type: [string, 'null'], format: date-time, readOnly: true }
         lastModifiedAt: { type: [string, 'null'], format: date-time, readOnly: true }
@@ -14460,7 +14468,15 @@ components:
         statusReason:
           type: [string, 'null']
           readOnly: true
-          description: e.g. log_stream_lost, drain_timeout, vault_unreachable, killed.
+          description: >-
+            Why the run is in its state: a sentence, or a short code (runner_lost, drain_timeout,
+            log_stream_lost, ...). The codes are stable; statusReasonText says one in words.
+        statusReasonText:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.2: statusReason in words, on one line. Present only where statusReason is a code;
+            absent where it is a sentence already, or null.
         manual: { type: boolean, readOnly: true }
         triggeredBy:
           type: [string, 'null']
@@ -14564,6 +14580,7 @@ components:
         triggeredBy: { type: [string, 'null'], readOnly: true }
         scheduleName: { type: [string, 'null'], readOnly: true, description: Schedule entry that fired this workflow run; null for manual. }
         statusReason: { type: [string, 'null'], readOnly: true, description: "Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed." }
+        statusReasonText: { type: string, readOnly: true, description: "v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null." }
         triggerKind:
           readOnly: true
           description: How the workflow run was started (v2.7.2 TriggerKind); null on none.
@@ -14754,7 +14771,21 @@ components:
         workflowUid:
           type: [string, 'null']
           description: R2-1 — the permanent identity of the workflow this entry concerns; NULL on unattributable backfill rows (see `jobUid`).
-        workflowName: { type: [string, 'null'] }
+        workflowName:
+          type: [string, 'null']
+          description: On a run entry, the workflow the run was a step of (since v2.7.2).
+        # run-end / workflow-end
+        reason:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.2: why the run or workflow did not succeed, in words, where it recorded a reason
+            that `summary` does not already give. Absent otherwise, on a run a person stopped, and
+            once the run is past its retention.
+        note:
+          type: string
+          readOnly: true
+          description: "v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept)."
         # config
         category: { type: [string, 'null'] }
         action: { type: [string, 'null'] }

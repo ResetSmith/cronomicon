@@ -7892,6 +7892,8 @@ export interface components {
             readonly lastSkippedAt?: string | null;
             /** @description Why that fire was suppressed, in the same wording History records. */
             readonly lastSkipReason?: string | null;
+            /** @description v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code. */
+            readonly lastSkipReasonText?: string;
             /** Format: date-time */
             readonly nextRunAt?: string | null;
             /**
@@ -8687,6 +8689,8 @@ export interface components {
             readonly lastSkippedAt?: string | null;
             /** @description Why that fire was suppressed. */
             readonly lastSkipReason?: string | null;
+            /** @description v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code. */
+            readonly lastSkipReasonText?: string;
             /** Format: date-time */
             readonly nextRunAt?: string | null;
             /** Format: date-time */
@@ -9734,8 +9738,10 @@ export interface components {
              */
             readonly executor?: "runner" | "ssh";
             status?: components["schemas"]["RunStatus"];
-            /** @description e.g. log_stream_lost, drain_timeout, vault_unreachable, killed. */
+            /** @description Why the run is in its state: a sentence, or a short code (runner_lost, drain_timeout, log_stream_lost, ...). The codes are stable; statusReasonText says one in words. */
             readonly statusReason?: string | null;
+            /** @description v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null. */
+            readonly statusReasonText?: string;
             readonly manual?: boolean;
             /** @description User email for manual runs; null for scheduler-triggered. */
             readonly triggeredBy?: string | null;
@@ -9821,6 +9827,8 @@ export interface components {
             readonly scheduleName?: string | null;
             /** @description Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed. */
             readonly statusReason?: string | null;
+            /** @description v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null. */
+            readonly statusReasonText?: string;
             /** @description How the workflow run was started (v2.7.2 TriggerKind); null on none. */
             readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /**
@@ -9968,7 +9976,12 @@ export interface components {
             workflowId?: number | null;
             /** @description R2-1 — the permanent identity of the workflow this entry concerns; NULL on unattributable backfill rows (see `jobUid`). */
             workflowUid?: string | null;
+            /** @description On a run entry, the workflow the run was a step of (since v2.7.2). */
             workflowName?: string | null;
+            /** @description v2.7.2: why the run or workflow did not succeed, in words, where it recorded a reason that `summary` does not already give. Absent otherwise, on a run a person stopped, and once the run is past its retention. */
+            readonly reason?: string;
+            /** @description v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept). */
+            readonly note?: string;
             category?: string | null;
             action?: string | null;
             target?: string | null;
