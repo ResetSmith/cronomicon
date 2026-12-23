@@ -272,7 +272,7 @@ func (s *Scheduler) ScanMissedRuns(ctx context.Context) {
 	windowEnd := now.Add(-missedGrace)
 
 	// Before the cursor is read or written: a first pass must see that it is one.
-	entries, watch, err := s.noteWatched(ctx)
+	entries, watch, loc, err := s.noteWatched(ctx)
 	if err != nil {
 		return // logged; the cursor stays, so the next pass judges these fires
 	}
@@ -295,7 +295,6 @@ func (s *Scheduler) ScanMissedRuns(ctx context.Context) {
 		return // nothing has aged past the grace window yet
 	}
 
-	loc := s.location()
 	for _, e := range entries {
 		// Nothing was expected of an entry before it was there as it is now.
 		since := parseStamp(watch[e.watchKey(loc)])
@@ -321,7 +320,9 @@ func (s *Scheduler) ScanMissedRuns(ctx context.Context) {
 		// (Before/After) are zone-independent; only the enumeration is not.
 		for t := sched.Next(cursor.In(loc)); !t.IsZero() && t.Before(windowEnd); t = sched.Next(t) {
 			fired := t.UTC()
-			if fired.Before(since) {
+			// Not After, rather than Before: since is to the second, so a start due in
+			// that very second may have been due just before the entry was made.
+			if !fired.After(since) {
 				continue
 			}
 			explained, err := s.fireExplained(ctx, e, fired, loc)
@@ -362,14 +363,19 @@ type detectionEntry struct {
 }
 
 // watchKey is the entry as the detector expects fires of it: whose it is, its
-// name, everything that decides its fire times, and the zone they are read in.
-// An edited schedule is therefore another entry, as a new one is.
+// name, everything that decides its fire times, and, for a cron, the zone it is
+// read in (an interval's and a one-time start's moments do not move with it). An
+// edited schedule is therefore another entry, as a new one is.
 func (e detectionEntry) watchKey(loc *time.Location) string {
 	owner := e.ownerUID
 	if owner == "" {
 		owner = e.ownerSource + "/" + e.ownerName
 	}
-	return strings.Join([]string{e.ownerKind, owner, e.name, e.cron, e.interval, e.startAt, e.endAt, loc.String()}, "|")
+	zone := ""
+	if e.cron != "" && e.interval == "" {
+		zone = loc.String()
+	}
+	return strings.Join([]string{e.ownerKind, owner, e.name, e.cron, e.interval, e.startAt, e.endAt, zone}, "|")
 }
 
 // noteWatched reads the entries the detector watches and records since when it
@@ -384,19 +390,23 @@ func (e detectionEntry) watchKey(loc *time.Location) string {
 // that minute goes unreported, which is the side this detector errs on. With no
 // record yet (the first start of a release that keeps one) every entry counts as
 // watched all along, as before, except on an installation's very first pass.
-func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[string]string, error) {
+//
+// The zone it returns is the one the record's keys were made in: the scan reads
+// the record with it, since another read could find a zone changed in between.
+func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[string]string, *time.Location, error) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
+	loc := s.location()
 	entries, err := s.scheduleEntriesForDetection(ctx)
 	if err != nil {
 		s.log.Error("sla: load schedule entries", "err", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var stored string
 	err = s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, settingsKeyMissedWatch).Scan(&stored)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		s.log.Error("sla: read the watched schedules", "err", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var before map[string]string
 	if stored != "" {
@@ -410,7 +420,6 @@ func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[stri
 		firstSeen = ""
 	}
 
-	loc := s.location()
 	watch := make(map[string]string, len(entries))
 	for _, e := range entries {
 		k := e.watchKey(loc)
@@ -421,7 +430,7 @@ func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[stri
 		}
 	}
 	if before != nil && maps.Equal(before, watch) {
-		return entries, watch, nil
+		return entries, watch, loc, nil
 	}
 	b, err := json.Marshal(watch)
 	if err == nil {
@@ -431,9 +440,9 @@ func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[stri
 	}
 	if err != nil {
 		s.log.Error("sla: write the watched schedules", "err", err)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return entries, watch, nil
+	return entries, watch, loc, nil
 }
 
 // scheduleEntriesForDetection returns every entry belonging to a live, enabled,
