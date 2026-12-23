@@ -2331,8 +2331,10 @@ export function RunDialog({
   // since the collapsed bar is the only thing on screen saying they exist.
   const outstandingCount = inputStates.filter((st) => st.unfilled || st.unconfirmed).length;
   // 2.7.2 — and what the job and its script hand the run anyway, as the rail
-  // lists it: "none declared" stood beside a list of them.
-  const handed = preflight.declared.length + Object.keys(jobDetail.env ?? {}).length;
+  // lists it: "none declared" stood beside a list of them. A fixed value that
+  // answers a question is counted with the questions.
+  const asked = new Set((jobDetail.prompts ?? []).map((p) => p.name));
+  const handed = preflight.declared.length + Object.keys(jobDetail.env ?? {}).filter((k) => !asked.has(k)).length;
   const varsSummary =
     [
       handed > 0 ? `${handed} declared` : "",

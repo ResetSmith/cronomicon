@@ -200,6 +200,9 @@ describe("RunDialog — run inputs", () => {
   it("counts what the job hands the run anyway in the folded line", () => {
     const { q } = renderDialog(makeJob([], { MODE: "full", REGION: "eu" }));
     expect(q.getByText("2 declared")).toBeTruthy();
+    // A fixed value that answers a question is counted once, with the questions.
+    const asks = renderDialog(makeJob([{ name: "REGION", label: "Region" } as JobPrompt], { MODE: "full", REGION: "eu" }));
+    expect(asks.q.getByText(/^1 declared · /)).toBeTruthy();
     expect(q.queryByText("none declared")).toBeNull();
   });
 

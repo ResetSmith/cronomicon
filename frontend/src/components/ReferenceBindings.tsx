@@ -73,10 +73,10 @@ const SR_ONLY: CSSProperties = {
 
 // useReferenceValidation resolves a binding set against `scope` ("" = global).
 // Pass scope=null to skip validation entirely (nothing to resolve against).
-// `declared`: how many of the first refs the job or its script declares already
-// (all of them, omitted as true). Those are asked only whether they resolve; the
-// rest also whether the caller may attach them, which an operator who may run the
-// job need not be able to (2.7.2).
+// `declared`: true where the refs are a job's or a script's own list, saved or
+// being edited: only whether they resolve is asked. The Run dialog gives how many
+// of the first are declared; the rest, added to the one run, are also asked
+// whether the caller may attach them, as the trigger does (2.7.2).
 export function useReferenceValidation(refs: { kind: string; name: string; as?: string }[], scope: string | null, declared: number | boolean) {
   const isDeclared = (i: number) => (typeof declared === "number" ? i < declared : declared);
   // The refs array is a fresh object every render; its sorted key list is the
@@ -994,8 +994,9 @@ export function ComposeKeyPicker({
     [sig],
   );
   const effScope = scope === undefined ? null : (scope ?? "");
-  // One who may not change the list reads what the job already declares.
-  const { byKey: verdicts } = useReferenceValidation(bindings, effScope, !canManage);
+  // A job's save asks nothing of the row (putJobBindings judges the job's scope):
+  // only whether it resolves is a question here.
+  const { byKey: verdicts } = useReferenceValidation(bindings, effScope, true);
   const unbound = labels.filter((l) => !keys.includes(l));
   if (part === "rows" && keys.length === 0) return null;
 
@@ -1117,7 +1118,7 @@ export function ComposeReferencePicker({
 
   const effScope = scope === undefined ? null : (scope ?? "");
   // The "add" half draws no rows, so it validates none.
-  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope, !canManage);
+  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope, true);
   const unresolvedCount = part === "add" ? 0 : bindings.filter((b) => verdicts[bkey(b)] && !verdicts[bkey(b)].ok).length;
   useEffect(() => {
     onUnresolved?.(unresolvedCount);

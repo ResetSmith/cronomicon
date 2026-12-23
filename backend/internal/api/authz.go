@@ -792,8 +792,8 @@ func (s *Server) requireRefEntityAgency(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	s.denyEntityAgency(w, r, id, auth.PermManageEnvVars, auth.AllScopes,
-		"cannot attach "+string(b.Kind)+" "+b.Name+": it belongs to a department you do not "+
-			"have "+auth.PermManageEnvVars+" on")
+		"cannot attach "+string(b.Kind)+" "+b.Name+
+			": adding it to a run takes the Manage variables & secrets permission on its agency")
 	return false
 }
 

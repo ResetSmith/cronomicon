@@ -794,6 +794,12 @@ describe("what is declared is not asked who may attach it", () => {
     await waitFor(() => expect((postedBodies.at(-1)?.references as Ref[] | undefined)?.map((r) => [r.name, !!r.declared])).toEqual([["DB_PASS", true], ["REGION", true], ["EXTRA", false]]));
   });
 
+  it("the composer asks only whether a job's references resolve, as its save does", async () => {
+    manageEnvVars = true;
+    render(<ComposeReferencePicker bindings={[{ ...binding("var", "REGION"), kind: "var" }]} onChange={() => {}} scope="prod" canManage />);
+    await waitFor(() => expect((postedBodies.at(-1)?.references as Ref[] | undefined)?.map((r) => [r.name, !!r.declared])).toEqual([["REGION", true]]));
+  });
+
   it("a panel's list is all declared", async () => {
     getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("var", "REGION")] };
     render(<ReferenceBindingsEditor owner={{ script: "s" }} scope="" />);
