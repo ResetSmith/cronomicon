@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyctx"
+	"github.com/ResetSmith/cronomicon/internal/runref"
 )
 
 // 2.7.2 — a script's tags, references and scan are those of the script the
@@ -212,6 +213,38 @@ func TestNoReferenceCheckTellsAnotherAgencysNames(t *testing.T) {
 				t.Errorf("%s: %s tells itself from a name nobody holds:\n %s\n %s", c.what, ref[1], held, absent)
 			}
 		}
+	}
+	// The preview resolves exactly what the run would (runref.LookupEntityID, the
+	// dispatch lookup), the built-in agency's rows included, for one who reads
+	// their own agency only; and still says where in it a name is held.
+	exec(`INSERT INTO env_vars (id, key, value, owner_agency, created_by, created_at, last_modified_by, last_modified_at) VALUES ('v-C','CENT_LEVEL','v','global','t',?,'t',?)`, at, at)
+	exec(`INSERT INTO secrets (id, key, source, owner_agency, created_by, created_at, last_modified_by, last_modified_at) VALUES ('s-C','CENT_TOKEN','stored','global','t',?,'t',?)`, at, at)
+	exec(`INSERT INTO ssh_credentials (id, label, source, owner_agency, created_at) VALUES ('k-C','CENT_KEY','stored','global',?)`, at)
+	resolves := 0
+	for _, scope := range []string{"", "prod"} {
+		for _, ref := range [][2]string{
+			{"var", "FIN_LEVEL"}, {"var", "FINPROD_LEVEL"}, {"var", "TAX_LEVEL"}, {"var", "TAXPROD_LEVEL"}, {"var", "CENT_LEVEL"},
+			{"secret", "FIN_TOKEN"}, {"secret", "FINPROD_TOKEN"}, {"secret", "TAX_TOKEN"}, {"secret", "TAXPROD_TOKEN"}, {"secret", "CENT_TOKEN"},
+			{"key", "FIN_KEY"}, {"key", "TAX_KEY"}, {"key", "CENT_KEY"},
+		} {
+			_, found, err := runref.LookupEntityID(t.Context(), pool, runref.Kind(ref[0]), ref[1], scope, []string{"FIN"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ask(gFinAdmin, "ag:FIN", `"scope":"`+scope+`",`, ref[0], ref[1])
+			if strings.Contains(got, `"ok":true`) != found {
+				t.Errorf("scope %q, %s: the run finds it = %v, the preview says %s", scope, ref[1], found, got)
+			}
+			if found {
+				resolves++
+			}
+		}
+	}
+	if resolves != 8 {
+		t.Errorf("%d of the names resolve for FIN's runs, want 8: its own", resolves)
+	}
+	if got := ask(gFinAdmin, "ag:FIN", `"scope":"",`, "var", "FINPROD_LEVEL"); !strings.Contains(got, `"out_of_scope"`) || !strings.Contains(got, "prod") {
+		t.Errorf("one's own scope is not named: %s", got)
 	}
 	// Who reads both is still told whose the key is.
 	if got := ask(gRoot, "ag:FIN", `"scope":"prod",`, "key", "TAX_KEY"); !strings.Contains(got, "the key belongs to") {

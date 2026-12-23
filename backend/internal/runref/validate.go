@@ -142,23 +142,9 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	// sshkeys.ResolveMaterialByName's `SELECT id FROM ssh_credentials WHERE label = ?`.
 	// Existence only: validation must never decrypt material.
 	if !scoped {
-		owners, err := keyAgencyNames(ctx, database, name, readsAgency)
-		if err != nil {
-			return v, err
-		}
-		if len(owners) == 0 || !readsAgency(agency) {
-			v.Outcome = OutcomeNotFound
-			// G-2 (VF-6): kindNoun, not a retyped noun. This read "no SSH key
-			// credential named %q exists" — `credential` is the ssh_credentials
-			// table's name leaking into a sentence the operator reads verbatim in
-			// the References editor and the Run dialog's preflight, where the UI's
-			// word for the thing is SSH Key and nothing else.
-			v.Reason = fmt.Sprintf("no %s named %q exists", kindNoun(kind), name)
-			return v, nil
-		}
-		// AG-Q5 (Phase 3): keys carry agency membership. A key that is Global's is
-		// usable from every agency — the state an upgrade leaves every key nobody
-		// assigned in, which is what kept the tightening from being a cliff.
+		// AG-Q5 (Phase 3): keys carry agency membership. The run's own question
+		// first, as for a secret or a variable below; whose it is otherwise is said
+		// only of agencies the caller reads.
 		runAgencies, err := scopeAgencyNames(ctx, database, agency, runScope)
 		if err != nil {
 			return v, err
@@ -167,7 +153,18 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 		if err != nil {
 			return v, err
 		}
-		if !inAgency {
+		if !inAgency || !readsAgency(agency) {
+			owners, err := keyAgencyNames(ctx, database, name, readsAgency)
+			if err != nil {
+				return v, err
+			}
+			if len(owners) == 0 || !readsAgency(agency) {
+				v.Outcome = OutcomeNotFound
+				// G-2 (VF-6): kindNoun, not a retyped noun: the UI's word for the
+				// thing is SSH key and nothing else.
+				v.Reason = fmt.Sprintf("no %s named %q exists", kindNoun(kind), name)
+				return v, nil
+			}
 			v.Outcome, v.OtherScopes = OutcomeOutOfScope, owners
 			v.Reason = fmt.Sprintf("the key belongs to %s; this run's scope belongs to %s",
 				joinAgencies(owners), joinAgencies(runAgencies))
