@@ -106,11 +106,19 @@ func TestScriptBindingWriteRequiresUnrestricted(t *testing.T) {
 func TestScanBareNamesScopeFiltered(t *testing.T) {
 	h, pool := secretRBACServer(t, map[string]string{"viewer": "prod"})
 	// A script body mentioning all three seeded secret keys as bare words.
-	if _, err := pool.Exec(`INSERT INTO scripts(name, run_type, command, executor, content_hash, source_path, synced_at)
-		VALUES('probe.yaml', 'bash', 'echo SEC_GLOBAL SEC_PROD SEC_STAGING', 'ssh', 'h1', 'scripts/probe.yaml', '2026-01-01T00:00:00Z')`); err != nil {
-		t.Fatalf("seed script: %v", err)
+	// It is in the repository of the viewer's own agency, and one of the name is
+	// in the built-in agency's, which they do not read (2.7.2: absent to them,
+	// as its text is; until then the scan answered for it).
+	mustExec(t, pool)(`INSERT INTO git_repos (id, agency_id, url, created_at)
+		SELECT 'repo-prod', owner_agency, 'https://git.example/prod.git', '2026-01-01T00:00:00Z' FROM scopes WHERE name = 'prod'`)
+	for uid, repo := range map[string]string{"s-prod": "repo-prod", "s-glob": "global"} {
+		mustExec(t, pool)(`INSERT INTO scripts(uid, repo_id, name, run_type, command, executor, content_hash, source_path, synced_at)
+			VALUES(?, ?, 'probe.yaml', 'bash', 'echo SEC_GLOBAL SEC_PROD SEC_STAGING', 'ssh', 'h1', 'scripts/probe.yaml', '2026-01-01T00:00:00Z')`, uid, repo)
 	}
-	rec := reqAs(t, h, http.MethodGet, "/api/v1/script-reference-scan/probe.yaml", "sec-viewers", "")
+	if rec := reqAs(t, h, http.MethodGet, "/api/v1/script-reference-scan/probe.yaml", "sec-viewers", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("scan of the built-in agency's script by one who does not read it = %d, want 404", rec.Code)
+	}
+	rec := reqAs(t, h, http.MethodGet, "/api/v1/script-reference-scan/probe.yaml?repo=repo-prod", "sec-viewers", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("scan = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
