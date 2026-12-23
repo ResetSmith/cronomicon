@@ -47,6 +47,7 @@ describe("foldable section ids (2.7.0)", () => {
         "jobs.analytics",
         "jobs.fileArrivals",
         "jobs.login",
+        "jobs.managed",
         "jobs.receives",
         "jobs.runs",
         "jobs.schedules",

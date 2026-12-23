@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api/client";
 import type { components } from "../api/schema";
 import { c } from "../theme";
+import { byCount } from "../utils/words";
 import { DownloadFilesButton, type DownloadTarget } from "./DownloadFiles";
 import { type DefinitionKind, useAgencyWord } from "./ManagedInGit";
 import { AlertBanner, Btn, InlineLoading, Modal } from "./ui";
@@ -148,6 +149,7 @@ export function MovePanel({
   name,
   source,
   download,
+  onState,
 }: {
   kind: DefinitionKind;
   uid: string | null | undefined;
@@ -157,8 +159,21 @@ export function MovePanel({
   source?: string | null;
   /** What Download files fetches, offered in the handover dialog. */
   download?: DownloadTarget;
+  /** What the heading says while this is folded away: a mark, or things to check. */
+  onState?: (state: string | null) => void;
 }) {
   const { data, setData, error, loading, reload } = useMove(kind, uid, source);
+  const checks = data?.toCheck?.length ?? 0;
+  const state = error
+    ? "⚠ its move could not be read"
+    : checks
+      ? `⚠ ${checks} ${byCount(checks, "thing", "things")} to check`
+      : data?.mark
+        ? data.mark.direction === "handover"
+          ? "Marked to be handed over"
+          : "Marked to be kept in the app"
+        : null;
+  useEffect(() => onState?.(state), [state, onState]);
   const [dialog, setDialog] = useState<"handover" | "return" | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

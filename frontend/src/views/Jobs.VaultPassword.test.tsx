@@ -6,8 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 // 2.5.6 VP-1, VP-2 — the job panel's "Ansible Vault password" row. What is
 // worth pinning: a job that names passwords shows them (with the vault id when
 // there is one) and VP-2's sentence; an Ansible job that requires `vault` and
-// names none is told so; any other job has no row at all (not even in the
-// "Not recorded" tail).
+// names none is told so; any other job has no row at all.
 
 const DETAIL: Record<number, Record<string, unknown>> = {
   1: {
@@ -100,11 +99,10 @@ describe("Jobs — the panel's Ansible Vault password row (VP)", () => {
     expect(q.getByText(/None named\. This job uses Ansible Vault/)).toBeTruthy();
   });
 
-  it("has no row, and no 'not recorded' mention, for a job with no use for one", async () => {
+  it("has no row for a job with no use for one", async () => {
     const q = await openJob("plain-job");
-    // The list row and the detail agree here (a bash job), so whichever the
-    // panel is drawn from, the tail is the place a wrong row would show up.
-    await waitFor(() => expect(q.getByText(/Not recorded:/)).toBeTruthy());
+    // How it logs in is drawn from the detail, so its line says the detail is read.
+    await waitFor(() => expect(q.getByText(/Each host's own user and key/)).toBeTruthy());
     expect(q.queryByText(/Ansible Vault password/)).toBeNull();
   });
 });

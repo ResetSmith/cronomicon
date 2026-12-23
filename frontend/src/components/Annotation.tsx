@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { c } from "../theme";
-import { Btn, Section, inputStyle } from "./ui";
+import { Btn, InfoBody, Section, inputStyle } from "./ui";
 import { fmtStamp } from "../utils/datetime";
 
 // AN-3 (the annotations plan) — the operator annotation surface,
@@ -183,11 +183,14 @@ export function AnnotationSection({
   onSave,
   error,
   kind,
+  line,
 }: {
   value: Annotation;
   onSave: (next: Annotation) => void;
   error?: string;
   kind: "job" | "workflow";
+  /** One line of a panel's status strip, not a section of its own. */
+  line?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [critical, setCritical] = useState(!!value.critical);
@@ -221,26 +224,112 @@ export function AnnotationSection({
     "Notes, criticality and a contact are stored in Cronomicon only — never written back to Git, and kept across syncs. " +
     "They are separate from the description, which Git owns and overwrites on every sync.";
 
+  const form = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text }}>
+        <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />
+        Critical
+        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
+          — shown as a chip and named in failure notifications. It does not change scheduling or who is paged.
+        </span>
+      </label>
+
+      <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
+        Contact
+        <input
+          value={contact}
+          maxLength={MAX_CONTACT}
+          placeholder="Who to contact when this breaks — a rota or distribution list is fine"
+          onChange={(e) => setContact(e.target.value)}
+          style={inputStyle()}
+        />
+      </label>
+
+      <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
+        Notes
+        <textarea
+          value={notes}
+          maxLength={MAX_NOTES}
+          rows={5}
+          placeholder="What this is for, what to check before re-running…"
+          onChange={(e) => setNotes(e.target.value)}
+          style={{ ...inputStyle(), resize: "vertical", fontFamily: c.sans, lineHeight: 1.5 }}
+        />
+      </label>
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn small primary onClick={commit}>
+          Save
+        </Btn>
+        <Btn small onClick={() => setEditing(false)}>
+          Cancel
+        </Btn>
+      </div>
+      {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
+    </div>
+  );
+  const addNote = (
+    <button
+      onClick={start}
+      style={{
+        background: "none",
+        border: `1px dashed ${c.border}`,
+        borderRadius: c.radiusChip,
+        color: c.textMuted,
+        fontSize: c.fontXs,
+        fontFamily: c.sans,
+        padding: "4px 10px",
+        cursor: "pointer",
+      }}
+    >
+      + Add a note
+    </button>
+  );
+  const byline =
+    value.notesBy || value.notesAt ? (
+      // Attribution makes staleness visible: a note is last-writer-wins, so
+      // "who and when" is what tells you whether to trust it.
+      <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
+        Updated{value.notesBy ? ` by ${value.notesBy}` : ""}
+        {value.notesAt ? `, ${fmtStamp(value.notesAt)}` : ""}
+      </div>
+    ) : null;
+
+  if (line) {
+    if (editing) return <div><InfoBody>{info}</InfoBody>{form}</div>;
+    if (!annotated)
+      return (
+        <div>
+          {addNote}
+          {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
+        </div>
+      );
+    return (
+      <div role="group" aria-label="Notes" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        {value.critical && <CriticalChip title={`This ${kind} is marked critical`} />}
+        {value.contact && (
+          <span title="Contact" style={{ fontWeight: 600, color: c.text }}>
+            {value.contact}
+          </span>
+        )}
+        <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+          {value.notes && <NotesBody notes={value.notes} />}
+          {byline}
+        </div>
+        <Btn small onClick={start}>
+          Edit
+        </Btn>
+        {error && <div style={{ fontSize: c.fontXs, color: c.danger, flexBasis: "100%" }}>{error}</div>}
+      </div>
+    );
+  }
+
   if (!editing && !annotated) {
     // Empty state: one quiet affordance, not a labelled empty box. Every logged-in
     // user can write, so there is no read-only branch that renders nothing.
     return (
       <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
-        <button
-          onClick={start}
-          style={{
-            background: "none",
-            border: `1px dashed ${c.border}`,
-            borderRadius: c.radiusChip,
-            color: c.textMuted,
-            fontSize: c.fontXs,
-            fontFamily: c.sans,
-            padding: "4px 10px",
-            cursor: "pointer",
-          }}
-        >
-          + Add a note
-        </button>
+        {addNote}
         {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
       </Section>
     );
@@ -294,14 +383,7 @@ export function AnnotationSection({
             </div>
           )}
           {value.notes && <NotesBody notes={value.notes} />}
-          {(value.notesBy || value.notesAt) && (
-            // Attribution makes staleness visible: a note is last-writer-wins, so
-            // "who and when" is what tells you whether to trust it.
-            <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
-              Updated{value.notesBy ? ` by ${value.notesBy}` : ""}
-              {value.notesAt ? `, ${fmtStamp(value.notesAt)}` : ""}
-            </div>
-          )}
+          {byline}
           {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
         </div>
       </Section>
@@ -310,48 +392,7 @@ export function AnnotationSection({
 
   return (
     <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text }}>
-          <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />
-          Critical
-          <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-            — shown as a chip and named in failure notifications. It does not change scheduling or who is paged.
-          </span>
-        </label>
-
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
-          Contact
-          <input
-            value={contact}
-            maxLength={MAX_CONTACT}
-            placeholder="Who to contact when this breaks — a rota or distribution list is fine"
-            onChange={(e) => setContact(e.target.value)}
-            style={inputStyle()}
-          />
-        </label>
-
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
-          Notes
-          <textarea
-            value={notes}
-            maxLength={MAX_NOTES}
-            rows={5}
-            placeholder="What this is for, what to check before re-running…"
-            onChange={(e) => setNotes(e.target.value)}
-            style={{ ...inputStyle(), resize: "vertical", fontFamily: c.sans, lineHeight: 1.5 }}
-          />
-        </label>
-
-        <div style={{ display: "flex", gap: 8 }}>
-          <Btn small primary onClick={commit}>
-            Save
-          </Btn>
-          <Btn small onClick={() => setEditing(false)}>
-            Cancel
-          </Btn>
-        </div>
-        {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
-      </div>
+      {form}
     </Section>
   );
 }

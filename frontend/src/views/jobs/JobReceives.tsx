@@ -152,6 +152,7 @@ export function JobReceives({
               key={`${fromScript ? "s" : "j"}${vk(b)}`}
               b={b}
               v={byKey[vk(b)]}
+              quiet
               trailing={
                 <>
                   {refKindTag(b.kind)}

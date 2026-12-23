@@ -44,27 +44,95 @@ function runDotColor(status?: Run["status"]): string {
   return statusTone(status).color;
 }
 
-// Sparkline of recent run durations (oldest→newest, left→right). Dots are tinted
-// by run result so a failing tail is visible at a glance. Pure SVG, no deps.
-export function DurationTrend({ runs }: { runs: Run[] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const pts = runs
-    .filter((r) => r.durationMs != null && r.status !== "running" && r.status !== "queued")
+/** The finished runs a trend draws, oldest first: the newest 20 with a duration. */
+export function trendPoints(runs: Run[]): Run[] {
+  return runs
+    .filter((r) => r.durationMs != null && r.status !== "running" && r.status !== "queued" && r.status !== "skipped")
     .slice(0, 20)
     .reverse();
-  if (pts.length < 2) return null;
+}
+
+export type TrendForm = "bars" | "line";
+
+// Recent run durations, oldest to newest, as a spark line or as bars (the job
+// panel's strip offers both). Each run wears its result's colour, so a failing
+// tail is visible at a glance. Pure SVG, no deps. The two forms share a size,
+// so changing one for the other moves nothing around it.
+export function DurationChart({ pts, form = "line", width: W = 280, label, tip = "above" }: { pts: Run[]; form?: TrendForm; width?: number; label?: string; /** Where a run's hover label goes: below, in a box that clips its top edge. */ tip?: "above" | "below" }) {
+  const [hover, setHover] = useState<number | null>(null);
   const vals = pts.map((r) => r.durationMs as number);
   const max = Math.max(...vals);
   const min = Math.min(...vals);
   const span = max - min || 1;
-  const W = 280, H = 46, pad = 5;
-  const coords = vals.map((v, i) => ({
-    x: pad + (i / (vals.length - 1)) * (W - pad * 2),
-    y: pad + (1 - (v - min) / span) * (H - pad * 2),
-    status: pts[i].status,
-    durationMs: v,
-  }));
-  const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  const H = 46, pad = 5;
+  const step = Math.min(18, W / Math.max(1, vals.length));
+  const at = vals.map((v, i) => {
+    if (form === "bars") {
+      // From zero, so a bar twice as tall took twice as long; never too short to see.
+      const h = Math.max(4, max > 0 ? (v / max) * (H - 2) : 4);
+      return { x: i * step + step / 2, y: H - h, h };
+    }
+    return { x: vals.length > 1 ? pad + (i / (vals.length - 1)) * (W - pad * 2) : W / 2, y: pad + (1 - (v - min) / span) * (H - pad * 2), h: 0 };
+  });
+  const on = (i: number) => ({
+    onMouseEnter: () => setHover(i),
+    onMouseLeave: () => setHover((h) => (h === i ? null : h)),
+  });
+  return (
+    <div style={{ position: "relative", flexShrink: 0, width: W, maxWidth: "100%" }}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role={label ? "img" : undefined} aria-label={label} data-form={form} style={{ display: "block", maxWidth: "100%" }}>
+        {form === "line" && (
+          <polyline points={at.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={c.primary} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+        )}
+        {at.map((p, i) =>
+          form === "bars" ? (
+            <g key={i}>
+              {/* A run that went well is the quiet one. */}
+              <rect x={p.x - step / 2} y={p.y} width={step - 4} height={p.h} rx={2} fill={runDotColor(pts[i].status)} opacity={pts[i].status === "success" ? 0.75 : 1} style={{ pointerEvents: "none" }} />
+              <rect x={p.x - step / 2} y={0} width={step} height={H} fill="transparent" style={{ cursor: "pointer" }} {...on(i)} />
+            </g>
+          ) : (
+            <g key={i}>
+              {/* The visible dot is non-interactive so the larger transparent hit
+                  circle layered on top catches the hover across its whole area. */}
+              <circle cx={p.x} cy={p.y} r={2.5} fill={runDotColor(pts[i].status)} style={{ pointerEvents: "none" }} />
+              <circle cx={p.x} cy={p.y} r={8} fill="transparent" style={{ cursor: "pointer" }} {...on(i)} />
+            </g>
+          ),
+        )}
+      </svg>
+      {hover != null && at[hover] && (
+        <div
+          style={{
+            position: "absolute",
+            left: Math.min(Math.max(at[hover].x, 50), W - 50),
+            top: tip === "below" ? H + 4 : at[hover].y - 8,
+            transform: tip === "below" ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+            padding: "3px 7px",
+            background: c.panel,
+            border: `1px solid ${c.border}`,
+            borderRadius: c.radiusChip,
+            fontSize: c.fontXs,
+            fontWeight: 600,
+            color: c.text,
+            whiteSpace: "nowrap",
+            pointerEvents: "none",
+            boxShadow: "0 2px 10px rgba(0,0,0,0.35)",
+            zIndex: 5,
+          }}
+        >
+          {statusLabel(pts[hover].status)}, {fmtDuration(pts[hover].durationMs)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The captioned spark line on a runner's panel.
+export function DurationTrend({ runs }: { runs: Run[] }) {
+  const pts = trendPoints(runs);
+  if (pts.length < 2) return null;
+  const avg = Math.round(pts.reduce((a, r) => a + (r.durationMs as number), 0) / pts.length);
   return (
     // EV-2/R7 — frameless. This was a tinted, bordered card sitting beside a bare
     // table in the same column, so two lists of equal standing were contained
@@ -76,50 +144,7 @@ export function DurationTrend({ runs }: { runs: Run[] }) {
           Last {pts.length} runs · avg <strong style={{ color: c.text }}>{fmtDuration(avg)}</strong>
         </div>
       </div>
-      <div style={{ position: "relative", flexShrink: 0 }}>
-        <svg width={W} height={H} style={{ display: "block" }}>
-          <polyline points={coords.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={c.primary} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
-          {coords.map((p, i) => (
-            <g key={i}>
-              {/* The visible dot is non-interactive so the larger transparent hit
-                  circle layered on top catches the hover across its whole area. */}
-              <circle cx={p.x} cy={p.y} r={2.5} fill={runDotColor(p.status)} style={{ pointerEvents: "none" }} />
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={8}
-                fill="transparent"
-                style={{ cursor: "pointer" }}
-                onMouseEnter={() => setHover(i)}
-                onMouseLeave={() => setHover((h) => (h === i ? null : h))}
-              />
-            </g>
-          ))}
-        </svg>
-        {hover != null && coords[hover] && (
-          <div
-            style={{
-              position: "absolute",
-              left: coords[hover].x,
-              top: coords[hover].y - 8,
-              transform: "translate(-50%, -100%)",
-              padding: "3px 7px",
-              background: c.panel,
-              border: `1px solid ${c.border}`,
-              borderRadius: c.radiusChip,
-              fontSize: c.fontXs,
-              fontWeight: 600,
-              color: c.text,
-              whiteSpace: "nowrap",
-              pointerEvents: "none",
-              boxShadow: "0 2px 10px rgba(0,0,0,0.35)",
-              zIndex: 5,
-            }}
-          >
-            {fmtDuration(coords[hover].durationMs)}
-          </div>
-        )}
-      </div>
+      <DurationChart pts={pts} />
     </div>
   );
 }
