@@ -49,6 +49,10 @@ A change of image with two migrations (schema v2030), which apply themselves at 
 - **A job whose last run warned reads Warn**, under its own tab on Jobs, and no longer counts as Failed.
 - **How a run was started has one set of words**: *Schedule*, *Manual*, *Reaction*, *Workflow step*, *Token or file* (was *Webhook*) and *Setup run*.
 - **A failed job says which workflow it is part of**, on the Dashboard, in History and in its alert, whose body has a new `Workflow:` line. Subjects are unchanged, so mail filters keep working.
+- **Reasons are said in words**, not as codes, on every screen; hover one for the code. **A job's alert has a new `Reason:` line** in its body where Cronomicon knows why the run ended (its runner was lost, a restart cut it off, it was refused what it needed). Subjects are unchanged.
+- **The Dashboard may ask for attention where it said all was healthy.** It lists a workflow that failed with no failed job to show for it, the same ones the new alert below is sent for.
+- **A waiting run reads Queued in History**, not Running, and is a choice of its own in the Result filter.
+- **The columns and the filter named User, By and Trigger are Triggered By.**
 - **One new alert.** A workflow that fails because a step never started (its job was already active, is disabled, no runner took it in time), or that Cronomicon stopped following (a restart cut it off, it ran past 24 hours, or a step was still running well past its timeout), used to tell nobody. Alert rules for *Job fails* (or `any`) whose target is **All Jobs** now get one message for the workflow, with the reason: `[Cronomicon] nightly-load FAILED`. A rule that names one job does not. A step that ran and failed has its job's alert, as before, and the workflow adds none.
 - **The upgrade is itself a restart.** The first start of 2.7.2 sends that alert for each workflow the upgrade cut off. Upgrade when no workflow is running, or expect the messages; a job that the local runner was running sends its own as well, as it did before.
 
@@ -63,6 +67,7 @@ For scripts, dashboards and monitors:
 - A workflow run that a service account started, deferred ones included, is `triggerKind: "webhook"` (it was `manual`). Migration 2030 relabels past ones by their actor, `svc:…`, so the runs of a person whose sign-in begins with `svc:` would be relabelled too. Going back to 2.7.1 does not undo it.
 - `PUT /api/v1/me/preferences` keeps a field that is left out, matches field names exactly, and refuses a body that names none (422). A script that sent `{}` to clear the default agency sends `{"defaultAgencyId": null}`.
 - `GET /api/v1/settings/vault` returns the stored connection whichever is in force, and the new read-only `source`, `environmentAddr` and `environmentNamespace`.
+- `statusReason` keeps its codes; `statusReasonText` beside it holds the words, where they differ. A script that reads an alert's **body** should expect the `Reason:` and `Workflow:` lines.
 - The metric `cronomicon_schedule_publishes_total` is gone (it had not moved since 2.6.0). An alert rule with `absent()` on it would fire.
 
 Going back to 2.7.1 drops each person's clock choice.

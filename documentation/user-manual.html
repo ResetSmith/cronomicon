@@ -3148,7 +3148,7 @@
                     <li><strong>The Score</strong> across every agency, each run with its agency.</li>
                     <li><strong>Needs attention</strong> &mdash; across agencies: jobs and workflows whose last run
                         failed, runs lost because their agent went away, runs past their timeout, and failed repository
-                        syncs. A step that fails its workflow is listed once, under the workflow; open the workflow's
+                        syncs. An item says why, where Cronomicon knows (since 2.7.2). A step that fails its workflow is listed once, under the workflow; open the workflow's
                         run to reach the step. Each item says <strong>who to call</strong> (the job's or workflow's contact, else the
                         agency's, marked <em>(agency)</em>), marks a critical one, and shows its
                         <strong>acknowledgement</strong>: who has it in hand and when, the latest note and how many
@@ -3709,9 +3709,11 @@
                             <tr>
                                 <td><strong>Needs attention</strong></td>
                                 <td><em>“2 jobs need attention.”</em> over the exact totals — <em>“1 failed · 1 warned
-                                        in the last 24 hours.”</em></td>
+                                        in the last 24 hours.”</em> A workflow that failed with no failed job to show
+                                    for it is counted beside them (<em>“2 jobs and 1 workflow need attention.”</em>,
+                                    since 2.7.2).</td>
                                 <td>Red-tinted and clickable: it scrolls you down to <strong>Recent errors</strong> on
-                                    this same page, where the jobs are named. It is also the one state you can
+                                    this same page, where they are named. It is also the one state you can
                                     <strong>dismiss</strong> (✕) — see below.</td>
                             </tr>
                             <tr>
@@ -3727,7 +3729,7 @@
                     you spend fixing the thing it named. Two rules make that safe:</p>
                 <ul>
                     <li><strong>It comes back the moment anything changes.</strong> The dismissal remembers the exact
-                        situation you acknowledged — which jobs, at what severity, how many times, and when each last
+                        situation you acknowledged — which jobs and workflows, at what severity, how many times, and when each last
                         failed. A new job failing, an existing one failing again, or a warning turning into a failure is
                         a <em>different</em> situation, and the strip returns saying so. Dismissing can silence what you
                         have seen; it can never swallow news.</li>
@@ -3783,8 +3785,12 @@
                                         something to report</strong>; on a clean day the section simply ends after Up
                                     next, because the strip at the top has already said so. A job that failed as part
                                     of a workflow names it (<em>load-customers &middot; in nightly-load</em>), since
-                                    2.7.2.</td>
-                                <td>Each row → <code>/runs?job={name}</code></td>
+                                    2.7.2. So is a <strong>workflow</strong> that failed with no failed job to show
+                                    for it: a step never started, or a restart cut it off. Its row says why, and
+                                    takes the place of the runs that were ended with it. These are the workflows
+                                    that have an alert of their own.</td>
+                                <td>A job's row → <code>/runs?job={name}</code>; a workflow's → its latest run, under
+                                    Workflow Runs</td>
                             </tr>
                         </tbody>
                     </table>
@@ -4158,7 +4164,7 @@
                     <strong>Used by</strong> list, a script's <strong>Lint</strong> findings and its detected
                     variables stop at about five rows of chips and scroll, with the count in the heading. A
                     runner's <strong>Recent jobs</strong> in a narrow column keeps its <strong>Job</strong> column
-                    and leaves out <strong>By</strong> (who started a run is then the Job cell's tooltip).</p>
+                    and leaves out <strong>Triggered By</strong> (who started a run is then the Job cell's tooltip).</p>
                 <p><strong>A job that has never run says so once.</strong> The panel lists only the facts it
                     actually has, collecting the absent ones into a single muted <em>“Not recorded: …”</em> line rather
                     than a grid of labelled dashes. When a job has no runs at all, that line would be an inventory of
@@ -4923,7 +4929,7 @@
                                     run</strong> &mdash; see below.</td>
                         </tr>
                         <tr>
-                            <td><strong>Warning</strong></td>
+                            <td><strong>Warn</strong></td>
                             <td>It finished, but not cleanly.</td>
                         </tr>
                     </tbody>
@@ -4999,7 +5005,7 @@
                     <li>Tabs <span class="tag">All</span> <span class="tag">Running</span> <span
                             class="tag">Success</span> <span class="tag">Failed</span> (live counts — and each tab
                         counts what its label promises: the <em>Failed</em> tab includes a <em>killed</em>
-                        workflow run, and <em>Running</em> includes a queued one); search by name/description, and filter
+                        workflow run); search by name/description, and filter
                         by user-authored tags using the <strong>Tag</strong> dropdown; <strong>+ Create</strong> opens
                         the editor. Like the other catalogs, workflows in GitOps sub-folders render as a <a
                             href="#scripts">folder tree</a>, and searching flattens to full-path results.</li>
@@ -5810,7 +5816,7 @@
                 <h4>Why did this run? &mdash; and what did it set off?</h4>
                 <p>In <a href="#history">History</a>, a reaction-fired run names the run that caused it and links
                     straight to it; every run offers the reverse (<em>jobs</em> and <em>workflows</em> separately, since
-                    a reaction can start either). A <strong>Trigger</strong> filter narrows History to everything a
+                    a reaction can start either). The <strong>Triggered By</strong> filter narrows History to everything a
                     cascade produced. All of it lives in the URL, so &ldquo;what did last night's failure set
                     off?&rdquo; is a link you can paste to someone.</p>
 
@@ -7563,6 +7569,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                 <p>Cards that involve a runner carry a chip with the runner's <strong>name</strong>; on a run an
                     operator stopped, both the person and the runner show. Drain, key-scan and resync events name the
                     operator who requested them.</p>
+                <p>Since 2.7.2 the card of a run that was a workflow's step names the workflow (<em>load-customers
+                        &middot; in nightly-load</em>), and a search for the workflow finds it. The card of a failed
+                    run or workflow has a <strong>Reason</strong> line where Cronomicon knows why; both also on entries
+                    from before the upgrade.</p>
                 <p>Freezes (since 2.5.9): a run started during a freeze adds a <code>config</code> card with a warning
                     outcome, <em>&lt;person&gt; started the job &lt;name&gt; during &lt;freezes&gt;: &lt;reason&gt;</em>
                     (for a setup run, <em>the setup run …</em>), beside the run's own cards (<a
@@ -7600,10 +7610,10 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                 </p>
                 <figure class="shot">
                     <img class="dark" src="manual/history-dark.png"
-                        alt="History on the Executions tab: per-run rows with job name, trace ID, type, the runner that took it, schedule, start time, user, duration, notes and result pills, with the Workflow Runs, Analytics, Change Log and Git Sync tabs across the top"
+                        alt="History on the Executions tab: per-run rows with job name, trace ID, type, the runner that took it, schedule, start time, triggered by, duration, notes and result pills, with the Workflow Runs, Analytics, Change Log and Git Sync tabs across the top"
                         loading="lazy" width="1600" height="900">
                     <img class="light" src="manual/history-light.png"
-                        alt="History on the Executions tab: per-run rows with job name, trace ID, type, the runner that took it, schedule, start time, user, duration, notes and result pills, with the Workflow Runs, Analytics, Change Log and Git Sync tabs across the top"
+                        alt="History on the Executions tab: per-run rows with job name, trace ID, type, the runner that took it, schedule, start time, triggered by, duration, notes and result pills, with the Workflow Runs, Analytics, Change Log and Git Sync tabs across the top"
                         loading="lazy" width="1600" height="900">
                     <figcaption>The Executions tab (default): one row per run with trace ID, timing and result
                         (a <em>workflow</em> chip marks child runs of a workflow); <strong>Runner</strong> names
@@ -7737,11 +7747,11 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             freeze</em>. See <a href="#calendar-freeze">§9.2</a>.</p>
                 </div>
                 <div class="callout tip">
-                    <div class="ct"><span class="em">&#128279;</span> <strong>Trigger</strong> and
+                    <div class="ct"><span class="em">&#128279;</span> <strong>Triggered By</strong> and
                         <strong>Stopped</strong> — why a run happened, and who ended it
                     </div>
                     <p>Two controls sit beside <em>Result</em>, and each answers something <em>Result</em> cannot.
-                        <strong>Trigger</strong> (<em>All · Schedule · Manual · Reaction · Workflow step · Token or file · Setup run</em>; the last two
+                        <strong>Triggered By</strong> (<em>Trigger</em> before 2.7.2; <em>All · Schedule · Manual · Reaction · Workflow step · Token or file · Setup run</em>; the last two
                         since 2.7.2, <em>Token or file</em> being the former <em>Webhook</em>) is
                         <strong>how the run was caused</strong> — pick <em>Reaction</em> to see everything a cascade
                         produced. <strong>Stopped</strong> (<em>Stopped by a human</em> / <em>Not stopped</em>) is
@@ -7750,9 +7760,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             class="pill mut"><span class="dot"></span>Stopped</span> marker in the row and in its
                         detail, so a stop recorded as a success cannot hide inside <em>Success</em>.
                     </p>
-                    <p>The same words name a run's cause in its <strong>Triggered by</strong> field and in every
-                        <strong>By</strong>, <strong>User</strong> and <strong>Triggered By</strong> column (one set
-                        since 2.7.2): a person's sign-in for a run someone started, <em>Schedule nightly</em>,
+                    <p>The same words name a run's cause in its <strong>Triggered By</strong> field and in every
+                        <strong>Triggered By</strong> column (one name and one set since 2.7.2; the columns were
+                        <em>User</em>, <em>Trigger</em> and <em>By</em>): a person's sign-in for a run someone started, <em>Schedule nightly</em>,
                         <em>Reaction</em>, <em>Workflow step of nightly-load</em>, <em>Token ci</em> for a service account,
                         <em>File arrival</em>, or <em>Setup run by …</em>. A workflow a service account starts
                         reads <em>Token ci</em> too since 2.7.2; it used to be recorded as a person's start.
@@ -7763,7 +7773,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         does Needs attention for a step whose workflow is not listed there itself. The job's alert names
                         the workflow on its <code>Workflow:</code> line.
                     </p>
-                    <p>A reaction-fired run's detail reads <strong>“Triggered by run:”</strong> and links to the run
+                    <p>A reaction-fired run's detail reads <strong>Triggered By</strong> <em>Reaction to</em> the run, and links to the run
                         that caused it — with an <em>(as workflow run)</em> alternative, since the stored link records
                         the causing run's id but not its kind — plus <em>hop N of the chain</em> once a chain runs more
                         than one deep. Every run offers the reverse as two pivots, <strong>jobs &rarr;</strong> and
@@ -7807,7 +7817,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         be, and its detail has a <strong>Setup run</strong> field (<em>… on scope &lt;scope&gt;: the
                             published setup playbook, with no job behind it</em>) that points to the scope's readiness
                         table on Scopes, where what it found on each host is kept, instead of an <strong>Open
-                            job</strong> link. The <strong>Trigger</strong> filter lists setup runs under
+                            job</strong> link. The <strong>Triggered By</strong> filter lists setup runs under
                         <em>All</em>; <em>Manual</em> leaves them out.</p>
                 </div>
 
@@ -7857,10 +7867,12 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                         (<code>runner_lost</code>) — a runner problem, not a script error.</li>
                     <li>Click the row. Read <strong>Exit Code</strong>, the <strong>Runner</strong> that took it, the
                         status <strong>reason</strong> in
-                        parentheses (e.g. <code>failure (runner_lost)</code>, <code>killed</code>,
-                        <code>drain_timeout</code>, <code>vault_unreachable</code>, <code>orchestrator_lost</code> — a
-                        workflow child run reclaimed because the orchestrating workflow was lost to a server restart or
-                        the 24h stale limit; plain Failed badge, not the amber Lost badge), and <strong>Killed
+                        parentheses, where Cronomicon knows one: <em>Failed (its runner stopped answering, or
+                            restarted, while the job was running)</em>. It is said in words since 2.7.2; hover it for
+                        the code it is stored as (<code>runner_lost</code>), which is what the API and older notes
+                        name. The administrator manual lists them all (Appendices, <em>Status reasons</em>). The run's alert
+                        and its Activity card give the same reason. A script that failed by itself has none: read its
+                        log. Read also <strong>Killed
                             By</strong> if present.
                     </li>
                     <li>Read the <strong>“Log Output (redacted)”</strong> pane — secret/env values are masked as
@@ -9726,7 +9738,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     </li>
                     <li>Trigger the upstream (or wait for its own schedule). Within about half a minute the downstream
                         run appears in <a href="#history">History</a> with <strong>Trigger = Reaction</strong> and a
-                        <em>“Triggered by run:”</em> link back to the run that caused it. Remember it fires on the
+                        <em>Reaction to</em> link back to the run that caused it. Remember it fires on the
                         <strong>next</strong> matching completion — never retroactively on one that already happened.
                     </li>
                     <li>For a job or workflow <strong>managed in Git</strong>, do all of this in its file instead, under
@@ -11156,7 +11168,8 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <dt>Current status (Dashboard)</dt>
                     <dd>The section beneath the Score carrying the detail behind the verdict: <strong>Up next</strong>
                         names the next three scheduled runs, and <strong>Recent errors</strong> folds the last 24 hours
-                        of failures and warnings per job (appearing only when there are any). See <a href="#dashboard">§5.3</a>.</dd>
+                        of failures and warnings per job, and the workflows that failed with no failed job to show for
+                        it (appearing only when there are any). See <a href="#dashboard">§5.3</a>.</dd>
                     <dt>Verdict strip (Dashboard)</dt>
                     <dd>The one-line answer to “is everything okay?” at the top of the Dashboard, above the stat tiles:
                         a quiet <em>“All 14 jobs healthy.”</em> when nothing is wrong, a red, clickable <em>“N jobs need
@@ -11787,13 +11800,17 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                             </tr>
                             <tr>
                                 <td><span class="pill run"><span class="dot"></span>Running</span></td>
-                                <td><code>running</code>, <code>queued</code></td>
-                                <td>In-flight; the dot pulses while running. A <em>job</em> whose next run is merely
-                                    enqueued reads <strong>Queued</strong> instead</td>
+                                <td><code>running</code></td>
+                                <td>In-flight; the dot pulses while running</td>
                             </tr>
                             <tr>
-                                <td><span class="pill mut"><span class="dot"></span>Paused</span> / Idle / Queued</td>
-                                <td><code>paused</code>, <code>idle</code>, <code>queued</code></td>
+                                <td><span class="pill run"><span class="dot"></span>Queued</span></td>
+                                <td><code>queued</code></td>
+                                <td>Waiting to start: no runner has taken it yet. History said Running before 2.7.2</td>
+                            </tr>
+                            <tr>
+                                <td><span class="pill mut"><span class="dot"></span>Paused</span> / Idle</td>
+                                <td><code>paused</code>, <code>idle</code></td>
                                 <td>Job and workflow <em>states</em> (not run results). A paused workflow reads Paused
                                     too</td>
                             </tr>

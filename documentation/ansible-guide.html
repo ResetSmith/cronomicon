@@ -267,7 +267,7 @@ The runner scans the inventory for <code>lookup('env',NAME)</code> names, and br
 <tr><td>“env passthrough var(s) not set”</td><td>A <code>lookup('env',NAME)</code> name isn't provisioned in the runner's environment — or the name is a nested template rather than a bare literal. Add it to <code>secrets.env</code> (or the sidecar template) and restart the agent.</td></tr>
 <tr><td>Ansible authenticates with the wrong / no key</td><td>Targets resolve to multiple distinct key names (the auto <code>--private-key</code> bridge only engages on exactly one), or the host references a Stored credential by ID (§5). Set an explicit <code>ansible_ssh_private_key_file</code> lookup, or unify the key name.</td></tr>
 <tr><td>Play hangs, then times out</td><td>Usually an interactive prompt — <code>vars_prompt</code>, <code>-K</code>, or an unapproved sudo password. Replace with run inputs and env lookups (§4–§5).</td></tr>
-<tr><td>Run failed with reason <code>runner_lost</code> (amber <strong>Lost</strong> badge)</td><td>The runner stopped heartbeating mid-run — a runner problem, not a play error. See <a href="./runner-manage.html"><code>runner-manage.html</code></a>.</td></tr>
+<tr><td>Run failed: <em>its runner stopped answering, or restarted, while the job was running</em> (<code>runner_lost</code>, amber <strong>Lost</strong> badge)</td><td>The runner stopped heartbeating mid-run — a runner problem, not a play error. See <a href="./runner-manage.html"><code>runner-manage.html</code></a>.</td></tr>
 <tr><td>A vault-decrypted value appeared in a log</td><td>Run-time-decrypted values bypass redaction. Add <code>no_log: true</code> to the task; rotate the exposed value.</td></tr>
 </tbody>
 </table></div>

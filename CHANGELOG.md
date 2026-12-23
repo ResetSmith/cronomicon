@@ -31,7 +31,7 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   (alerts, logs, the audit export) does not follow it.
 - **A Warn tab on Jobs**, with its count. See Fixed.
 - **A Next run for each entry** in a job's Schedules list.
-- **History's Trigger filter has Setup run.**
+- **History's Triggered By filter has Setup run.**
 - **A notice for a reaction whose interval cannot hold**
   (`reaction_interval_unanchored`): its minimum interval is longer than runs
   are kept. See Fixed.
@@ -42,9 +42,22 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and, where the workflow itself is not listed as failed, Needs attention say
   "load-customers · in nightly-load"; History's row
   has the same words on its chip and *Workflow step of nightly-load* under
-  User, and the run's detail links to the workflow's run. On the API,
+  Triggered By, and the run's detail links to the workflow's run. On the API,
   `workflowName` on a run and on an attention item, absent for a job that ran
   on its own.
+- **The Dashboard lists a workflow that failed with no failed job to show for
+  it** (a step never started, or a restart cut it off), under Recent errors and
+  in the line at the top, with the reason. The page could say "All 40 jobs
+  healthy" beside it. These are the workflows an alert is sent for; the runs
+  ended with one are told by its row. On the API,
+  `GET /workflow-runs?ownFailure=true` and `endedFrom`.
+- **A job's alert says why the run ended** where Cronomicon knows it: a
+  `Reason:` line in the body, and a `Note:` where the end of the log was not
+  kept. A script that failed by itself has none. The subject is unchanged.
+- **Activity names a step's workflow and says why a run or a workflow
+  failed**, on older entries too; its search finds a step by its workflow
+  (`workflowName`, `reason`, `note`). Needs attention, on the all-agencies
+  Dashboard, says why as well.
 - **An alert for a workflow that failed because a step never started**: "[Cronomicon]
   nightly-load FAILED", with the reason. No job run failed, so nothing told
   anyone. It is sent once, for the workflow that was started and not for its
@@ -78,8 +91,20 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   roles & access). A message that asked for the *Compose* permission names it
   Create jobs & workflows, as the role editor does. The API's keys and what
   each allows are unchanged.
+- **A reason is said in words.** "Failed (executor lost)" is now "Failed
+  (Cronomicon restarted, or lost track of the run, while the local runner was
+  running it)", in History, on a job's and a workflow's page and in alerts. The
+  code it is stored as is the words' tooltip, and the administrator manual
+  lists them. On the API `statusReason` and `lastSkipReason` are as before;
+  `statusReasonText` and `lastSkipReasonText` hold the words.
+- **A waiting run reads Queued in History** and has its own choice in the
+  Result filter. It read Running, and was listed under it, beside a log that
+  said it was waiting to start.
+- **One name for how a run was started, Triggered By.** The column was User on
+  Executions, By on Recent runs and Trigger on the Score, and the filter was
+  Trigger. A run a reaction started says so once in its detail.
 - **One set of words for how a run was started**, in History's filter, the
-  By, User and Triggered By columns (which sort by the words they show), a
+  Triggered By columns (which sort by the words they show), a
   run's detail and the Score: a person, *Schedule nightly*, *Reaction*,
   *Workflow step*, *Token ci*, *File arrival*, *Setup run by …*. The filter's
   *Webhook* is *Token or file*.
