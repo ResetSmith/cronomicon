@@ -604,7 +604,7 @@ function AgencyDetailPanel({ agencyId, canEdit, globalAdmin, rolesAdmin = false,
   // waits for "Move anyway" (2.5.1 SG6.2).
   const [vaultChanges, setVaultChanges] = useState<VaultChange[] | null>(null);
   if (loading) return <InlineLoading />;
-  if (error) return <div style={{ fontSize: c.fontSm, color: c.danger }}>Could not load this agency: {error}</div>;
+  if (error) return <Sheet><div style={{ fontSize: c.fontSm, color: c.danger }}>Could not load this agency: {error}</div></Sheet>;
 
   const detail = saved ?? data;
   const members = detail?.members ?? [];

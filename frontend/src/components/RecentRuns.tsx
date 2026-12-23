@@ -48,12 +48,9 @@ function runDotColor(status?: Run["status"]): string {
 /** What a trend reads of a run: a job's run or a workflow's. */
 export type TrendRun = { status?: Run["status"]; durationMs?: number | null };
 
-/** The finished runs a trend draws, oldest first: the newest 20 with a duration. */
-export function trendPoints<R extends TrendRun>(runs: R[]): R[] {
-  return runs
-    .filter((r) => r.durationMs != null && r.status !== "running" && r.status !== "queued" && r.status !== "skipped")
-    .slice(0, 20)
-    .reverse();
+/** The newest 20 finished runs, newest first: what a trend counts, and draws where there is a duration. */
+export function finishedRuns<R extends TrendRun>(runs: R[]): R[] {
+  return runs.filter((r) => r.status !== "running" && r.status !== "queued" && r.status !== "skipped").slice(0, 20);
 }
 
 export type TrendForm = "bars" | "line";

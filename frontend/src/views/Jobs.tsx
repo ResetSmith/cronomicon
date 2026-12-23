@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useAgencyOptional } from "../agency";
@@ -1137,7 +1137,7 @@ export function Jobs() {
 // stay in sync); onTagsSaved propagates an edit back up for the optimistic table
 // update. Tags are operator-owned and SQLite-only (tags-support.md D6).
 function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit, resolveAnnotation, onSaveAnnotation, annotationErr }: { jobId?: number; fallback: Job; tags: string[]; onSaveTags: (tags: string[]) => void; tagErr?: string; actions?: React.ReactNode; canEdit?: boolean; resolveAnnotation?: (base: Annotation) => Annotation; onSaveAnnotation?: (next: Annotation) => void; annotationErr?: string }) {
-  const { data, error: detailErr } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
+  const { data, error: detailErr, refetch: rereadJob } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
   const j = data ?? fallback;
   const name = j.name ?? fallback.name ?? "";
   // SB — which runners this job's scope is bound to. The job says nothing about
@@ -1174,21 +1174,33 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   );
   const runsPg = paged<Run>(runsQ.data);
   const runs = runsPg.items;
-  // The duration trend depicts the MOST RECENT runs. Pin it to page 1's rows
-  // while the operator browses older pages — recomputing it over page N would
-  // silently turn "recent" into "wherever you happen to be".
-  const [trendRuns, setTrendRuns] = useState<Run[]>([]);
+  // The strip depicts the MOST RECENT runs, whatever page of them the table
+  // shows, so it reads its own (as WorkflowStatusStrip does).
+  const newestQ = useGet<unknown>(
+    () => api.GET("/runs", { params: { query: { ...(runsUid ? { jobUid: runsUid } : { job: name }), page: 1, pageSize: 25 } } }),
+    [name, runsUid],
+  );
+  // The row above is polled and this panel is not: when the row moves (a run
+  // began or ended, a pause, a new next run), read the panel again, or its strip
+  // says "succeeded" under a row that says Failed. As a refresh, so nothing that
+  // is open closes.
+  const rowNow = [fallback.status, fallback.lastRunAt, fallback.nextRunAt, fallback.pendingRunAt, fallback.lastSkippedAt].join("|");
+  const rowRead = useRef(rowNow);
   useEffect(() => {
-    if (runsPager.page === 0 && !runsQ.loading) setTrendRuns(runs);
-    // runs is derived from runsQ.data; the data object is its stable identity.
+    if (rowRead.current === rowNow) return;
+    rowRead.current = rowNow;
+    rereadJob();
+    runsQ.refetch();
+    newestQ.refetch();
+    // The refetches are remade each render; the row's change is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runsQ.data, runsQ.loading, runsPager.page]);
+  }, [rowNow]);
   // Tag edits go through the parent's shared useInlineTags hook (CC.18).
 
   // Scope, Host, Schedule and Last run are deliberately ABSENT below: the
   // collapsed row directly above already carries all four (EV-2). `totalItems`
   // is the authoritative "has this ever run" signal (VU2-5).
-  const neverRan = !runsQ.loading && !runsQ.error && runsPg.totalItems === 0;
+  const neverRan = !newestQ.loading && !newestQ.error && paged<Run>(newestQ.data).totalItems === 0;
   // What a folded "Where it is managed" would otherwise hide.
   const [moveState, setMoveState] = useState<string | null>(null);
   // FX-D1 — the newest SUPPRESSED fire, apart from the last run so neither
@@ -1231,10 +1243,11 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
       {/* AN-3 — the notes stay at the top: they answer "what am I looking at and
           who owns it" before the setup means anything. */}
       <JobStatusStrip
-        job={j}
-        runs={trendRuns}
-        loading={runsQ.loading}
-        error={runsQ.error}
+        // Paused or not, and the next run, as the row says them now.
+        job={{ ...j, status: fallback.status, nextRunAt: fallback.nextRunAt }}
+        runs={paged<Run>(newestQ.data).items}
+        loading={newestQ.loading}
+        error={newestQ.error}
         neverRan={neverRan}
         facts={facts.length > 0 ? <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 32px" }}>{facts}</div> : undefined}
       >

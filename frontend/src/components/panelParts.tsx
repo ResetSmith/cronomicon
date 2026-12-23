@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { c } from "../theme";
 import { InlineLoading, RefreshButton, SectionLook, When, statusLabel, statusTone } from "./ui";
-import { DurationChart, trendPoints, type TrendForm, type TrendRun } from "./RecentRuns";
+import { DurationChart, finishedRuns, type TrendForm, type TrendRun } from "./RecentRuns";
 import { Reason } from "./Reason";
 import { fmtDuration } from "../utils/datetime";
 import { readChoice, writeChoice } from "../utils/storage";
@@ -217,21 +217,23 @@ export function TrendCell({ runs }: { runs: TrendRun[] }) {
     setForm(f);
     writeChoice(FORM_KEY, f);
   };
-  const pts = trendPoints(runs);
-  if (pts.length === 0) return null;
-  const good = pts.filter((r) => r.status === "success").length;
-  const avg = Math.round(pts.reduce((a, r) => a + (r.durationMs as number), 0) / pts.length);
+  const done = finishedRuns(runs);
+  if (done.length === 0) return null;
+  // A run closed before it began has no duration: counted, but not drawn or averaged.
+  const pts = done.filter((r) => r.durationMs != null).reverse();
+  const good = done.filter((r) => r.status === "success").length;
+  const avg = pts.length > 0 ? Math.round(pts.reduce((a, r) => a + (r.durationMs as number), 0) / pts.length) : null;
   return (
     <StripCell flex="1.6 1 380px">
       <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
         <div style={{ flex: "0 1 auto", minWidth: 0 }}>
-          <DurationChart
+          {pts.length > 0 && <DurationChart
             pts={pts}
             form={form}
             width={320}
             tip="below"
-            label={`How long the last ${pts.length} ${byCount(pts.length, "run", "runs")} took, oldest first; ${good} succeeded`}
-          />
+            label={`How long ${pts.length < done.length ? `${pts.length} of ` : ""}the last ${done.length} ${byCount(done.length, "run", "runs")} took, oldest first; ${good} succeeded`}
+          />}
         </div>
         <div role="group" aria-label="Chart" style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
           {FORMS.map((f) => (
@@ -261,9 +263,9 @@ export function TrendCell({ runs }: { runs: TrendRun[] }) {
       </div>
       <div style={{ color: c.textSec, marginTop: 6 }}>
         <strong style={{ color: c.text }}>
-          {good} of the last {pts.length}
+          {good} of the last {done.length}
         </strong>{" "}
-        succeeded, {fmtDuration(avg)} on average
+        succeeded{avg != null && <>, {fmtDuration(avg)} on average</>}
       </div>
     </StripCell>
   );
