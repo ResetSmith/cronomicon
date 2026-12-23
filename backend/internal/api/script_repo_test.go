@@ -64,7 +64,7 @@ func TestAScriptRouteMeansTheRepositoryAsked(t *testing.T) {
 	exec(`INSERT INTO agencies (id, name, created_at) VALUES ('ag:NEW','NEW','2026-01-01T00:00:00Z')`)
 	want(in("PUT", "/api/v1/script-tags/"+name, gRoot, `{"tags":["x"]}`, "ag:NEW"), 404, "tags in an agency with no repository")
 
-	// References: a global administrator's write, on the one script.
+	// References: on the one script.
 	set := `{"bindings":[{"kind":"var","name":"LOG_LEVEL"}]}`
 	want(in("PUT", "/api/v1/script-reference-bindings/"+name+"?repo=repo-FIN", gRoot, set, "ag:TAX"), 200, "references, repo named")
 	if got := one(`SELECT group_concat(owner_uid) FROM reference_bindings WHERE owner_kind='script'`); got != "s-FIN" {
@@ -73,7 +73,6 @@ func TestAScriptRouteMeansTheRepositoryAsked(t *testing.T) {
 	if got := one(`SELECT agency_id FROM change_log WHERE category='Scripts' ORDER BY rowid DESC LIMIT 1`); got != "ag:FIN" {
 		t.Errorf("the change is logged as %s's, want ag:FIN", got)
 	}
-	want(in("PUT", "/api/v1/script-reference-bindings/"+name+"?repo=repo-FIN", gFinAdmin, set, "ag:FIN"), 403, "references by one agency's administrator")
 	count := func(rec *httptest.ResponseRecorder) int {
 		t.Helper()
 		var b struct {
@@ -263,5 +262,64 @@ func TestNoReferenceCheckTellsAnotherAgencysNames(t *testing.T) {
 	// Who reads both is still told whose the key is.
 	if got := ask(gRoot, "ag:FIN", `"scope":"prod",`, "key", "TAX_KEY"); !strings.Contains(got, "the key belongs to") {
 		t.Errorf("a global administrator is not told whose the key is: %s", got)
+	}
+}
+
+// 2.7.2 — what a script declares is changed by who manages variables and
+// secrets in the script's agency, on one grant; the row says so to the screen.
+// A script of the built-in agency's repository stays a global administrator's.
+func TestAScriptsReferencesAreItsAgencysToChange(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	const at = "2026-01-01T00:00:00Z"
+	for repo, agency := range map[string]string{"r-FIN": "ag:FIN", "r-TAX": "ag:TAX"} {
+		exec(`INSERT INTO git_repos (id, agency_id, url, created_at) VALUES (?,?,?,?)`, repo, agency, "https://git.example/"+repo+".git", at)
+	}
+	for _, repo := range []string{"r-FIN", "r-TAX", "global"} {
+		exec(`INSERT INTO scripts(uid, repo_id, name, run_type, script, content_hash, synced_at) VALUES(?,?,'refs','bash','echo','h',?)`, "refs-"+repo, repo, at)
+	}
+	both := gFinAdmin + "," + gAllViewer // administers FIN, reads everything
+	for _, c := range []struct {
+		who, repo string
+		want      int
+	}{
+		{gFinAdmin, "r-FIN", 200}, {gFinAdmin, "r-TAX", 404}, {gFinAdmin, "global", 404},
+		{gFinViewer, "r-FIN", 403}, {gFinOperator, "r-FIN", 403},
+		{gTaxAdmin, "r-FIN", 404}, {gTaxAdmin, "r-TAX", 200},
+		{gAllViewer, "r-FIN", 403}, {gAllViewer, "global", 403},
+		{both, "r-FIN", 200}, {both, "r-TAX", 403}, {both, "global", 403},
+		{gRoot, "r-FIN", 200}, {gRoot, "r-TAX", 200}, {gRoot, "global", 200},
+	} {
+		exec(`DELETE FROM reference_bindings`)
+		rec := gateReq(t, h, "PUT", "/api/v1/script-reference-bindings/refs?repo="+c.repo, c.who, `{"bindings":[{"kind":"var","name":"LOG_LEVEL"}]}`)
+		if rec.Code != c.want {
+			t.Errorf("%s on %s = %d, want %d (%s)", c.who, c.repo, rec.Code, c.want, rec.Body)
+		}
+		var n int
+		if err := pool.QueryRow(`SELECT COUNT(*) FROM reference_bindings`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if (n == 1) != (c.want == 200) {
+			t.Errorf("%s on %s answered %d and wrote %d rows", c.who, c.repo, rec.Code, n)
+		}
+		if c.want == 404 {
+			continue
+		}
+		// The flag the screen reads is the same answer, on the row and the list.
+		type row struct {
+			RepoID string `json:"repoId"`
+			May    bool   `json:"canManageReferences"`
+		}
+		var one row
+		var list struct {
+			Items []row `json:"items"`
+		}
+		a, b := gateReq(t, h, "GET", "/api/v1/scripts/refs?repo="+c.repo, c.who, ""), gateReq(t, h, "GET", "/api/v1/scripts?repo="+c.repo, c.who, "")
+		if json.Unmarshal(a.Body.Bytes(), &one) != nil || json.Unmarshal(b.Body.Bytes(), &list) != nil || len(list.Items) != 1 {
+			t.Fatalf("%s reads %s: %d %d %s", c.who, c.repo, a.Code, b.Code, b.Body)
+		}
+		if may := c.want == 200; one.May != may || list.Items[0].May != may {
+			t.Errorf("%s on %s: the row says %v, the list %v, want %v", c.who, c.repo, one.May, list.Items[0].May, may)
+		}
 	}
 }

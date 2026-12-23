@@ -244,6 +244,17 @@ type scriptRow struct {
 	// Unlike every other field they are WRITABLE (PUT /script-tags) and are NOT
 	// derived from Git — they persist across syncs. Always serialized ([] when none).
 	Tags []string `json:"tags"`
+	// CanManageReferences (2.7.2): the caller may change what the script
+	// declares, manageEnvVars on its agency (putScriptBindings' own question).
+	CanManageReferences bool `json:"canManageReferences"`
+	ownerAgency         string
+}
+
+// flagged sets the row's per-caller flag.
+func (sr scriptRow) flagged(r *http.Request) scriptRow {
+	id, ok := auth.IdentityFrom(r.Context())
+	sr.CanManageReferences = ok && id.CanAgency(auth.PermManageEnvVars, sr.ownerAgency)
+	return sr
 }
 
 // scriptVariable is the wire shape of one referenced env variable, mirroring
@@ -369,7 +380,7 @@ func (s *Server) listScripts(w http.ResponseWriter, r *http.Request) {
 		           ELSE ''
 		       END AS source_kind,
 		       (SELECT COUNT(*) FROM jobs j WHERE j.script_uid = s.uid) AS used_by,
-		       s.repo_id
+		       s.repo_id, `+agencyid.ScriptOwnerSQL("s")+`
 		FROM scripts s`+where+`
 		ORDER BY s.name, s.repo_id LIMIT ? OFFSET ?`, pageArgs...)
 	if err != nil {
@@ -384,7 +395,7 @@ func (s *Server) listScripts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		items = append(items, sr)
+		items = append(items, sr.flagged(r))
 	}
 
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
@@ -400,7 +411,7 @@ func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	}
 	row := s.db.QueryRowContext(r.Context(), `
 		SELECT name, description, run_type, command, script, script_path,
-		       executor, content_hash, source_path, synced_at, warnings, variables, tags, prompts_json, 0, repo_id
+		       executor, content_hash, source_path, synced_at, warnings, variables, tags, prompts_json, 0, repo_id, `+agencyid.ScriptOwnerSQL("scripts")+`
 		FROM scripts WHERE uid = ?`, uid)
 	sr, err := scanScript(row)
 	if err != nil {
@@ -446,7 +457,7 @@ func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	}
 	sr.UsedByCount = total
 
-	httpx.JSON(w, http.StatusOK, sr)
+	httpx.JSON(w, http.StatusOK, sr.flagged(r))
 }
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows so list and detail share
@@ -463,7 +474,7 @@ func scanScript(sc rowScanner) (scriptRow, error) {
 		tags, prompts                             sql.NullString
 	)
 	if err := sc.Scan(&sr.Name, &description, &sr.RunType, &command, &script, &scriptPath,
-		&executor, &sr.ContentHash, &sourcePath, &sr.SyncedAt, &warnings, &variables, &tags, &prompts, &sr.UsedByCount, &sr.RepoID); err != nil {
+		&executor, &sr.ContentHash, &sourcePath, &sr.SyncedAt, &warnings, &variables, &tags, &prompts, &sr.UsedByCount, &sr.RepoID, &sr.ownerAgency); err != nil {
 		return scriptRow{}, err
 	}
 	sr.Warnings = parseWarnings(warnings.String)
@@ -503,7 +514,7 @@ func scanScriptListRow(sc rowScanner) (scriptRow, error) {
 	)
 	if err := sc.Scan(&sr.Name, &description, &sr.RunType, &scriptPath,
 		&executor, &sr.ContentHash, &sourcePath, &sr.SyncedAt, &warnings, &variables, &tags,
-		&prompts, &sourceKind, &sr.UsedByCount, &sr.RepoID); err != nil {
+		&prompts, &sourceKind, &sr.UsedByCount, &sr.RepoID, &sr.ownerAgency); err != nil {
 		return scriptRow{}, err
 	}
 	sr.Warnings = parseWarnings(warnings.String)
@@ -581,7 +592,7 @@ func (s *Server) updateScriptTags(w http.ResponseWriter, r *http.Request) {
 		       s.executor, s.content_hash, s.source_path, s.synced_at, s.warnings, s.variables, s.tags,
 		       s.prompts_json,
 		       (SELECT COUNT(*) FROM jobs j WHERE j.script_uid = s.uid) AS used_by,
-		       s.repo_id
+		       s.repo_id, `+agencyid.ScriptOwnerSQL("s")+`
 		FROM scripts s WHERE s.uid = ?`, uid)
 	sr, err := scanScript(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -593,5 +604,5 @@ func (s *Server) updateScriptTags(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, sr)
+	httpx.JSON(w, http.StatusOK, sr.flagged(r))
 }

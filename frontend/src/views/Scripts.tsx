@@ -533,13 +533,13 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
             Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
             such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
             run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the{" "}
-            {PERMISSIONS.manageEnvVars.label} permission. A script has no scope of its own, so each reference is checked
+            {PERMISSIONS.manageEnvVars.label} permission on the script&apos;s agency. A script has no scope of its own, so each reference is checked
             against the <strong>agency-wide</strong> rows (those with no scope): the answer that holds for every job. A
             reference marked as living only in a named scope still resolves for jobs in that scope.
           </>
         }
       >
-        <ReferenceBindingsEditor owner={{ script: name, repo }} scope="" runType={s.runType} onCount={setDeclared} />
+        <ReferenceBindingsEditor owner={{ script: name, repo }} scope="" runType={s.runType} onCount={setDeclared} mayEdit={s.canManageReferences} />
       </Section>
 
       <Section

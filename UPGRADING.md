@@ -52,7 +52,8 @@ A change of image with two migrations (schema v2030), which apply themselves at 
   /references/validate` answers `not_found` for a secret, variable or SSH key of
   an agency the caller does not read, where it could answer `out_of_scope`; a
   script's scan lists its own agency's names only.
-- **Scripts take tags and declared references again.** On the Scripts page, saving either answered "script not found" for a script of an agency's repository, which since 2.5.3 is every script. What a script declares is still a global administrator's to change.
+- **An agency's own people may change what its scripts declare.** Anyone who holds *Manage variables & secrets* on an agency (its administrators, unless you changed the roles) may set the secrets, variables and SSH key files its scripts declare, and every job that runs such a script receives them. Until now only a global administrator could. They can already set the same on each job, and a run still receives its own agency's rows only.
+- **Scripts take tags and declared references again.** On the Scripts page, saving either answered "script not found" for a script of an agency's repository, which since 2.5.3 is every script.
 - **How a run was started has one set of words**: *Schedule*, *Manual*, *Reaction*, *Workflow step*, *Token or file* (was *Webhook*) and *Setup run*.
 - **A failed job says which workflow it is part of**, on the Dashboard, in History and in its alert, whose body has a new `Workflow:` line. Subjects are unchanged, so mail filters keep working.
 - **Reasons are said in words**, not as codes, on every screen; in most places, hover one for the code. **A job's alert has a new `Reason:` line** in its body where Cronomicon knows why the run ended (its runner was lost, a restart cut it off, it ran past its timeout, it was refused what it needed). For a timeout on an agent, upgrade the agent. Subjects are unchanged.

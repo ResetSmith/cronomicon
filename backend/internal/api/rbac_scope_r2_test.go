@@ -74,9 +74,10 @@ func TestJobBindingReadScopeEnforced(t *testing.T) {
 	}
 }
 
-// TestScriptBindingWriteRequiresUnrestricted (M1/DEC-3): scripts have no scope, so
-// only an unrestricted manager may edit their (cross-scope shared) bindings.
-func TestScriptBindingWriteRequiresUnrestricted(t *testing.T) {
+// TestBuiltInAgencysScriptBindingWriteRequiresUnrestricted (M1/DEC-3): a script of
+// the built-in agency's repository is an unrestricted manager's to change; an
+// agency's own is TestAScriptsReferencesAreItsAgencysToChange's.
+func TestBuiltInAgencysScriptBindingWriteRequiresUnrestricted(t *testing.T) {
 	seedScript := func(pool *sql.DB) {
 		if _, err := pool.Exec(`INSERT INTO scripts(name, run_type, command, executor, content_hash, source_path, synced_at)
 			VALUES('shared.yaml', 'bash', 'echo hi', 'ssh', 'h1', 'scripts/shared.yaml', '2026-01-01T00:00:00Z')`); err != nil {
@@ -85,11 +86,12 @@ func TestScriptBindingWriteRequiresUnrestricted(t *testing.T) {
 	}
 	body := `{"bindings":[{"kind":"secret","name":"SEC_GLOBAL"}]}`
 
-	// Restricted manager → 403.
+	// Restricted manager → 404: they do not read that agency's scripts (403 until
+	// 2.7.2, when the permission was asked before the script was looked for).
 	hR, poolR := secretRBACServer(t, map[string]string{"admin": "prod"})
 	seedScript(poolR)
-	if rec := reqAs(t, hR, http.MethodPut, "/api/v1/script-reference-bindings/shared.yaml", "sec-admins", body); rec.Code != http.StatusForbidden {
-		t.Errorf("restricted script-binding write = %d, want 403; body: %s", rec.Code, rec.Body.String())
+	if rec := reqAs(t, hR, http.MethodPut, "/api/v1/script-reference-bindings/shared.yaml", "sec-admins", body); rec.Code != http.StatusNotFound {
+		t.Errorf("restricted script-binding write = %d, want 404; body: %s", rec.Code, rec.Body.String())
 	}
 
 	// Unrestricted manager → 200.

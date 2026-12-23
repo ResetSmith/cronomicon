@@ -536,20 +536,21 @@ func (s *Server) putScriptBindings(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
 		return
 	}
-	// M1/DEC-3: scripts have no scope column and are shared across jobs of many
-	// scopes, so a per-scope gate is not well-defined. Require an UNRESTRICTED
-	// manager to edit script bindings — the simplest safe rule (a restricted manager
-	// rarely authors shared scripts). A restricted actor is refused with 403.
-	if !actor.GlobalAdmin(auth.PermManageEnvVars) { // GC-3: the grant must carry the verb
-		// The requirement is not a scope but "any scope", so this audits with the
-		// AllScopes target rather than a scope name (see denyUnrestricted).
-		s.denyUnrestricted(w, r,
-			"script bindings are shared across scopes; only an unrestricted manager may edit them")
-		return
-	}
 	name := r.PathValue("name")
 	uid, ok := s.namedScript(w, r, name)
 	if !ok {
+		return
+	}
+	// The permission on the script's agency, on one grant (2.7.2). A script is
+	// its repository's agency's, only that agency's jobs run it (GR-14), and a
+	// run resolves its own agency's rows: what the script declares reaches
+	// nothing the grant does not. Until then scripts were shared by every
+	// agency, and this was a global administrator's (M1/DEC-3), as it still is
+	// for a script of the built-in agency (CanAgency).
+	agency := s.ownerBy(r.Context(), `SELECT `+agencyid.ScriptOwnerSQL("sx")+` FROM scripts sx WHERE sx.uid = ?`, uid)
+	if !actor.CanAgency(auth.PermManageEnvVars, agency) {
+		s.denyEntityAgency(w, r, actor, auth.PermManageEnvVars, agency,
+			"changing what a script declares takes "+auth.PermManageEnvVars+" on the script's agency")
 		return
 	}
 	in, ok := decodeBindings(w, r)

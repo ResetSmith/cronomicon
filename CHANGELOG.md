@@ -79,6 +79,12 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 
 ### Changed
 
+- **An agency's administrators change what its scripts declare.** The secrets,
+  variables and key files a script declares were a global administrator's to
+  change, from when every agency shared one set of scripts. It takes *Manage
+  variables & secrets* on the script's agency now; a script of the built-in
+  agency's repository stays a global administrator's. A script's row says whether
+  the caller may (`canManageReferences`).
 - **A job's panel opens with how the job is doing.** A strip at the top has the
   last run in its result's color (with the reason, where one is known), the last
   20 finished runs, the next run and the job's notes. The runs are drawn as bars

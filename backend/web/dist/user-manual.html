@@ -3927,7 +3927,8 @@
                     handed on every job that runs it, each row tagged with its kind as in the composer's list (where
                     each job shows them marked <em>from the script</em>), with a kind select (<em>Stored secret</em>,
                     <em>Stored variable</em>, <em>SSH key file</em>) and a <strong>Suggest from body</strong> button
-                    that scans the script to prefill likely bindings — and the <strong>Used by</strong> reverse index (the job chips that reference
+                    that scans the script to prefill likely bindings; changing the list needs <strong>Manage variables
+                        &amp; secrets</strong> on the script's agency (since 2.7.2) — and the <strong>Used by</strong> reverse index (the job chips that reference
                     it, or <em>“…it is an orphan.”</em>).
                 </p>
                 <p>An inline <code>command</code>/<code>script</code> body comes straight from the database. A
@@ -7399,7 +7400,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     job's script runs on its target, not where the file is, so a shell job cannot have one: the editor
                     says why, and the server refuses it. Editing bindings needs the <strong>Manage variables &amp; secrets</strong> permission (without it the
                     editor is read-only chips) and is <strong>scope-checked</strong> — a job's bindings gate on the
-                    job's scope; script bindings require an unrestricted manager.
+                    job's scope, and a script's on the script's agency (since 2.7.2; a global administrator's alone until
+                    then, and still for a script of the built-in agency's repository). What a script declares reaches
+                    every job of the agency that runs it.
                 </p>
 
                 <h4>Injecting under a different name &mdash; the alias</h4>

@@ -740,7 +740,9 @@ export interface paths {
         /**
          * Set a script's reference bindings (full replace)
          * @description Replaces the script's declared reference-binding set. Gated ManageEnvVars
-         *     (+ CSRF); validation as for the job endpoint.
+         *     on the script's agency (v2.7.2; a global administrator's until then, and
+         *     still for a script of the built-in agency's repository) (+ CSRF);
+         *     validation as for the job endpoint.
          */
         put: operations["setScriptReferenceBindings"];
         post?: never;
@@ -8271,6 +8273,11 @@ export interface components {
              *     name is a script in each repository that has one.
              */
             readonly repoId?: string;
+            /**
+             * @description v2.7.2 — the caller may change what the script declares
+             *     (`PUT /script-reference-bindings/{name}`): ManageEnvVars on its agency.
+             */
+            readonly canManageReferences?: boolean;
             readonly description?: string | null;
             runType?: components["schemas"]["RunType"];
             /** @description Inline one-liner executable source. Exactly one of command/script/scriptPath is set. */

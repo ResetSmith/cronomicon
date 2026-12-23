@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
-import { globalAdminOnly } from "../api/globalAdmin";
+import { PERMISSIONS } from "../api/permissions";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
 import { Btn, InfoBody, InfoToggle, InlineLoading, fieldLabelStyle, smallControl } from "./ui";
@@ -502,8 +502,11 @@ export function ReferenceBindingsEditor({
   kinds = KINDS,
   runType,
   onCount,
+  mayEdit,
 }: {
   owner: Owner;
+  /** A script's row's canManageReferences; a job's editor asks the flat flag. */
+  mayEdit?: boolean;
   /** How many are declared, for the section's heading; null while loading. */
   onCount?: (n: number | null) => void;
   scope?: string | null;
@@ -514,26 +517,20 @@ export function ReferenceBindingsEditor({
   const isJob = "job" in owner;
   const ownsKind = (k: string) => kinds.includes(k as Kind);
   const [refresh, setRefresh] = useState(0);
-  // GC-3 (v2.2.2) — a JOB's bindings are judged against the job's scope, so the
-  // flat manageEnvVars flag is the right question there. A SCRIPT has no scope:
-  // its bindings are inherited by every job that runs it, whatever its scope, so
-  // the server takes that write only from a global administrator for
-  // manageEnvVars (one grant covering every agency AND carrying the verb — the
-  // permission-blind `unrestricted` it used to ask let a viewer-everywhere who
-  // manages one agency through). `scriptWhy` is the read-only explanation for a
-  // departmental manager, who would otherwise see the controls simply missing.
-  const [canManage, setCanManage] = useState(false);
-  const [scriptWhy, setScriptWhy] = useState("");
+  // A JOB's bindings are judged against the job's scope, and the flat flag
+  // stands for it here. A SCRIPT's are judged on its agency (2.7.2; a global
+  // administrator's until then), which its row answers (`mayEdit`). `scriptWhy`
+  // is said to one who manages variables somewhere else and would otherwise see
+  // the controls simply missing.
+  const [managesVars, setManagesVars] = useState(false);
   useEffect(() => {
-    fetchCapabilities().then((caps) => {
-      setCanManage(isJob ? caps.manageEnvVars : !!caps.manageEnvVarsGlobal);
-      setScriptWhy(
-        !isJob && caps.manageEnvVars && !caps.manageEnvVarsGlobal
-          ? `Read-only. A script's references are inherited by every job that runs it. ${globalAdminOnly("change them")}`
-          : "",
-      );
-    });
-  }, [isJob]);
+    fetchCapabilities().then((caps) => setManagesVars(caps.manageEnvVars));
+  }, []);
+  const canManage = isJob ? managesVars : !!mayEdit;
+  const scriptWhy =
+    !isJob && managesVars && !mayEdit
+      ? `Read-only. A script's references are inherited by every job that runs it. Changing them takes ${PERMISSIONS.manageEnvVars.label} on the script's agency.`
+      : "";
 
   const bindingsQ = useGet<{ bindings?: ReferenceBinding[] }>(
     () =>

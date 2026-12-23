@@ -1404,7 +1404,9 @@ paths:
       summary: Set a script's reference bindings (full replace)
       description: |
         Replaces the script's declared reference-binding set. Gated ManageEnvVars
-        (+ CSRF); validation as for the job endpoint.
+        on the script's agency (v2.7.2; a global administrator's until then, and
+        still for a script of the built-in agency's repository) (+ CSRF);
+        validation as for the job endpoint.
       parameters:
         - { $ref: '#/components/parameters/scriptName' }
         - name: repo
@@ -12830,6 +12832,12 @@ components:
           description: |
             v2.4.0 — the repository the script is of; `global` for Global's. A
             name is a script in each repository that has one.
+        canManageReferences:
+          type: boolean
+          readOnly: true
+          description: |
+            v2.7.2 — the caller may change what the script declares
+            (`PUT /script-reference-bindings/{name}`): ManageEnvVars on its agency.
         description: { type: [string, 'null'], readOnly: true }
         runType: { $ref: '#/components/schemas/RunType' }
         command:

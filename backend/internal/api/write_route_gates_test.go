@@ -103,7 +103,7 @@ var writeRouteGates = map[string]routeGate{
 	"PUT /api/v1/me/preferences":                                          {clsSelf, "the caller's own default agency, one they may read (2.4.4)"},
 	"POST /api/v1/auth/sessions/revoke":                                   {clsGlobal, "signs out every agency's users (LR-79); requireGlobal(manageRoles)"},
 	"PUT /api/v1/job-reference-bindings/{jobId}":                          {clsObject, "manageEnvVars on the job's scope, from ONE grant (unbound: every scope)"},
-	"PUT /api/v1/script-reference-bindings/{name...}":                     {clsGlobal, "a script is shared across scopes: an unrestricted manageEnvVars grant"},
+	"PUT /api/v1/script-reference-bindings/{name...}":                     {clsObject, "manageEnvVars on the script's agency (2.7.2; a global administrator's until then)"},
 	"POST /api/v1/references/validate":                                    {clsOpen, "validates reference names for the caller; writes nothing"},
 	"POST /api/v1/calendars":                                              {clsObject, "the kind's permission on the calendar's owner: compose for an ordinary calendar, manageFreezes for a freeze (ownerAgency; §0a; 2.5.9 FO-11)"},
 	"PUT /api/v1/settings/freeze":                                         {clsGlobal, "the installation-wide freeze is an installation setting (§0a, open point 2): manageFreezes on every agency since 2.5.9 (FO-11)"},

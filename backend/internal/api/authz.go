@@ -189,23 +189,6 @@ func (s *Server) requireCan(w http.ResponseWriter, r *http.Request, id auth.Iden
 	return false
 }
 
-// denyUnrestricted writes the 403 for a guard that requires an UNRESTRICTED
-// actor rather than access to any one scope (currently only script bindings,
-// which are shared across scopes and so have no scope to name).
-//
-// It reuses reason insufficient_scope with target "*" — the same AllScopes
-// sentinel the resolver uses for "every scope" — rather than minting a distinct
-// reason, so a query for scope denials does not silently miss this one. The
-// details string says plainly that the requirement was unrestricted access, for
-// the auditor reading a row rather than aggregating.
-func (s *Server) denyUnrestricted(w http.ResponseWriter, r *http.Request, message string) {
-	if s.auth != nil {
-		s.auth.AuditDenied(r, auditActor(r), "insufficient_scope", auth.AllScopes,
-			auditDetails(r, "unrestricted scope access required: "+message))
-	}
-	httpx.Fail(w, http.StatusForbidden, "forbidden", message)
-}
-
 // requireGlobal gates an act on the INSTALLATION rather than on any one agency's
 // objects (GC-1): install-wide settings, the audit export, the agency catalog,
 // and every shared object that has no owner yet. It requires an UNRESTRICTED

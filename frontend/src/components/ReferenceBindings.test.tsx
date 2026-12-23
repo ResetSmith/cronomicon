@@ -20,7 +20,6 @@ let getErrors: Record<string, unknown> = {};
 let manageEnvVars = false;
 // GC-3 (v2.2.2) — the SCRIPT editor asks for a global administrator for
 // manageEnvVars, reported separately from the flat flag the job editor reads.
-let manageEnvVarsGlobal = false;
 // Every /references/validate body the component posted, in order.
 const postedBodies: { scope?: string; references?: { kind: string; name: string }[] }[] = [];
 // Every binding-set PUT, in order — the promoted key field and the secrets/variables
@@ -53,7 +52,7 @@ vi.mock("../api/client", async (importOriginal) => {
         };
       }),
     } as unknown as typeof actual.api,
-    fetchCapabilities: vi.fn(async () => ({ manageEnvVars, manageEnvVarsGlobal, configureApp: false })),
+    fetchCapabilities: vi.fn(async () => ({ manageEnvVars, configureApp: false })),
   };
 });
 
@@ -107,7 +106,6 @@ beforeEach(() => {
   getErrors = {};
   verdicts = {};
   manageEnvVars = false;
-  manageEnvVarsGlobal = false;
   postedBodies.length = 0;
   putBodies.length = 0;
 });
@@ -117,10 +115,9 @@ describe("reference rows", () => {
   // 2.7.2: an unread set was drawn as "Nothing declared", over a form whose save
   // replaces the whole set.
   it("says a set it could not read is unread, and offers no form over it", async () => {
-    manageEnvVarsGlobal = true;
     getErrors["/script-reference-bindings/{name}"] = { code: "not_found", message: "script not found" };
     const onCount = vi.fn();
-    const { container } = render(<ReferenceBindingsEditor owner={{ script: "x" }} scope="" onCount={onCount} />);
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "x" }} scope="" onCount={onCount} mayEdit />);
     const q = within(container);
     expect(await q.findByText(/Could not read what is declared: script not found/)).toBeTruthy();
     expect(q.queryByText(/Nothing declared/)).toBeNull();
@@ -601,20 +598,18 @@ describe("alias (RA-1)", () => {
   });
 });
 
-// GC-3 (v2.2.2, gate closing) — a SCRIPT has no scope: its reference bindings are
-// inherited by every job that runs it, in every agency. So PUT
-// /script-reference-bindings/{name} is taken only from a global administrator for
-// manageEnvVars (one grant covering every agency AND carrying the verb). A JOB's
-// bindings are judged against the job's scope, and the flat flag is still the
-// right question there — the job editor must not have narrowed with it.
-describe("script reference bindings need a global manager (GC-3)", () => {
-  const WHY = /A script's references are inherited by every job that runs it\. Only a global administrator \(a role on every agency\) can change them\./;
+// 2.7.2 — what a SCRIPT declares is changed by who manages variables and secrets
+// in the script's agency (a global administrator's alone until then, GC-3): its
+// row says whether that is the caller. A JOB's bindings are judged against the
+// job's scope, and the flat flag is still the question there.
+describe("a script's references are its agency's to change", () => {
+  const WHY = /A script's references are inherited by every job that runs it\. Changing them takes Manage variables & secrets on the script's agency\./;
   const stub = () => {
     getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("secret", "DB_PASS")] };
     getResponses["/job-reference-bindings/{jobId}"] = { bindings: [binding("secret", "DB_PASS")] };
   };
 
-  it("is read-only, and says why, for a departmental manager", async () => {
+  it("is read-only, and says why, for one who manages another agency's", async () => {
     manageEnvVars = true;
     stub();
     const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh" }} scope="" />);
@@ -627,11 +622,10 @@ describe("script reference bindings need a global manager (GC-3)", () => {
     expect(q.queryByRole("button", { name: "Suggest from body" })).toBeNull();
   });
 
-  it("is editable for a global manager, with no note", async () => {
+  it("is editable where the script's row says so, with no note", async () => {
     manageEnvVars = true;
-    manageEnvVarsGlobal = true;
     stub();
-    const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh" }} scope="" />);
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh" }} scope="" mayEdit />);
     const q = within(container);
     await waitFor(() => expect(q.getByRole("button", { name: "Remove reference DB_PASS" })).toBeTruthy());
     expect(q.getByRole("button", { name: "Add" })).toBeTruthy();
@@ -669,9 +663,8 @@ describe("Deliver as (RK-12)", () => {
 
   it("offers a file for an Ansible script, and a save keeps every binding's delivery", async () => {
     manageEnvVars = true;
-    manageEnvVarsGlobal = true;
     getResponses["/script-reference-bindings/{name}"] = { bindings: [fileBinding] };
-    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" mayEdit />);
     const q = within(container);
     await waitFor(() => expect(q.getByTitle(/Written to a file on the runner/)).toBeTruthy());
     fireEvent.change(q.getByPlaceholderText("reference name…"), { target: { value: "API_TOKEN" } });
@@ -686,9 +679,8 @@ describe("Deliver as (RK-12)", () => {
 
   it("offers no file for a shell script, and says why", async () => {
     manageEnvVars = true;
-    manageEnvVarsGlobal = true;
     getResponses["/script-reference-bindings/{name}"] = { bindings: [] };
-    const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh" }} scope="" runType="bash" />);
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh" }} scope="" runType="bash" mayEdit />);
     const q = within(container);
     await waitFor(() => expect(q.getByRole("button", { name: "Add" })).toBeTruthy());
     expect(q.queryByLabelText("Deliver as")).toBeNull();
@@ -728,9 +720,8 @@ describe("the composer's file bindings (RK-12)", () => {
 describe("the script editor's save does not move (2.7.0)", () => {
   it("names each row's kind and offers the kinds by the lists' words", async () => {
     manageEnvVars = true;
-    manageEnvVarsGlobal = true;
     getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("secret", "DB_PASS"), binding("key", "deploy")] };
-    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" mayEdit />);
     const q = within(container);
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASS")).toBeTruthy());
     // The tags on the rows (the select's options carry the same words).
@@ -749,10 +740,9 @@ describe("the script editor's save does not move (2.7.0)", () => {
 
   it("sends one binding of each kind as it did", async () => {
     manageEnvVars = true;
-    manageEnvVarsGlobal = true;
     getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("var", "BASE")] };
     getResponses["/ssh/credentials"] = [{ id: "k1", label: "deploy" }];
-    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" />);
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "site.yml" }} scope="" runType="ansible" mayEdit />);
     const q = within(container);
     await waitFor(() => expect(q.getByPlaceholderText("reference name…")).toBeTruthy());
     const kindSelect = () => q.getAllByRole("combobox").find((el) => within(el).queryByRole("option", { name: /secret/i })) as HTMLSelectElement;
