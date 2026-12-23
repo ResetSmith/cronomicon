@@ -162,6 +162,14 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 		t.Errorf("the seed raises a %s notice: %s", n.Kind, n.Detail)
 	}
 
+	// A workflow run is its workflow's agency's (2.7.2): the lists go by the
+	// agency it records, and the demo agency's was empty.
+	var astray int
+	if err := pool.QueryRow(`SELECT COUNT(*) FROM workflow_runs wr JOIN workflows w ON w.uid = wr.workflow_uid
+	                          WHERE wr.agency_id IS NOT w.owner_agency`).Scan(&astray); err != nil || astray != 0 {
+		t.Errorf("%d workflow runs are not their workflow's agency's (%v)", astray, err)
+	}
+
 	// Re-seeding is a no-op (idempotent guard).
 	if err := Seed(ctx, pool, log); err != nil {
 		t.Fatalf("re-seed: %v", err)

@@ -809,6 +809,9 @@ func Seed(ctx context.Context, database *sql.DB, log *slog.Logger) error {
 	// longer syncs (2.6.0 DS5), which is false of the demo's.
 	exec(`UPDATE workflows SET owner_agency = (SELECT g.agency_id FROM git_repos g WHERE g.id = workflows.repo_id)
 	       WHERE source = 'git' AND repo_id IS NOT NULL AND repo_id <> 'global'`)
+	// And so are its runs, which were written above, while it was still the
+	// built-in agency's: a workflow run is listed by the agency it records.
+	exec(`UPDATE workflow_runs SET agency_id = COALESCE((SELECT w.owner_agency FROM workflows w WHERE w.uid = workflow_runs.workflow_uid), agency_id)`)
 
 	settings := map[string]string{
 		"appName":           "Cronomicon",
