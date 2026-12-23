@@ -1551,6 +1551,11 @@ func (s *Service) HandleRunnerHostKeys(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		present := slices.ContainsFunc(view.KnownHosts.Entries, func(e knownHostsFileRow) bool { return holds(e, view.InForce[i]) })
+		// Absence from part of a file proves nothing: left unsaid, as the
+		// reconcile leaves it.
+		if !present && view.KnownHosts.Truncated {
+			continue
+		}
 		view.InForce[i].PresentInFile = &present
 	}
 	for i := range view.KnownHosts.Entries {

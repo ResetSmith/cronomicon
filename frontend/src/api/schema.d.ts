@@ -11898,7 +11898,7 @@ export interface components {
              * @description Null while the key is in force.
              */
             supersededAt?: string | null;
-            /** @description On in-force rows, once the runner has reported its file — whether the key is in it. Absent before any report. */
+            /** @description On in-force rows, once the runner has reported its file — whether the key is in it. Absent before any report, and where a truncated report does not show the key (it may be past the part reported). */
             presentInFile?: boolean;
         };
         KnownHostsEntry: {
