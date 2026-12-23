@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { agenciesFor, useMyAccess } from "../../api/access";
 import { useGet, rows } from "../../hooks";
@@ -13,6 +13,7 @@ import {
   EmptyCell,
   ExpandChevron,
   InlineLoading,
+  Input,
   Modal,
   Rule,
   SectionLabel,
@@ -1046,7 +1047,8 @@ export function fileRank(e: FileEntry): number {
 
 /**
  * KeyTable shows five rows and scrolls to the rest. Rows wrap (a fingerprint, a
- * scope's name), so the height is measured from the rows themselves.
+ * scope's name), so the height is measured from the rows themselves, which
+ * CappedList's fixed height cannot do.
  */
 function KeyTable({ label, head, rows: count, resetKey, tinted, children }: {
   label: string;
@@ -1074,7 +1076,7 @@ function KeyTable({ label, head, rows: count, resetKey, tinted, children }: {
     const ro = new ResizeObserver(measure);
     ro.observe(table.current);
     return () => ro.disconnect();
-  }, [over, count, resetKey, children]);
+  }, [over, count, resetKey]);
   useEffect(() => {
     if (box.current) box.current.scrollTop = 0;
   }, [resetKey]);
@@ -1087,14 +1089,14 @@ function KeyTable({ label, head, rows: count, resetKey, tinted, children }: {
         borderRadius: c.radiusSurface,
         overflowX: "auto",
         background: tinted ? c.panel2 : undefined,
-        ...(over ? { overflowY: "auto" as const, maxHeight: height ?? KEYS_FALLBACK_H } : null),
+        ...(over ? { overflowY: "auto" as const, maxHeight: height ?? KEYS_FALLBACK_H, scrollPaddingTop: 40 } : null),
       }}
     >
       <table ref={table} style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
           <tr>
             {head.map((h) => (
-              <th key={h.label} style={denseTh({ width: h.width, ...(over ? { position: "sticky", top: 0, zIndex: 1, background: c.panel2 } : null) })}>
+              <th key={h.label} style={denseTh({ width: h.width, background: c.panel2, ...(over ? { position: "sticky", top: 0, zIndex: 1, boxShadow: `inset 0 -1px ${c.border}` } : null) })}>
                 {h.label}
               </th>
             ))}
@@ -1124,13 +1126,21 @@ function KeyList<T>({ label, head, items, rank, isProblem, text, row, tinted }: 
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [find, setFind] = useState("");
   const problems = items.filter(isProblem).length;
-  // The last problem may be put right while only problems are shown.
+  // The last problem may be put right while only problems are shown: back to
+  // every key, and a problem found later does not narrow the list by itself.
+  if (onlyProblems && problems === 0) setOnlyProblems(false);
   const narrowed = onlyProblems && problems > 0;
-  const words = find.trim().toLowerCase();
+  // A file may hold 5,000 lines: the box takes the typing, the rows follow.
+  const words = useDeferredValue(find.trim().toLowerCase());
   const filterable = items.length > KEYS_SHOWN;
-  const shown = [...items]
-    .sort((a, b) => rank(a) - rank(b))
-    .filter((i) => !filterable || ((!narrowed || isProblem(i)) && text(i).toLowerCase().includes(words)));
+  const shown = useMemo(
+    () =>
+      [...items]
+        .sort((a, b) => rank(a) - rank(b))
+        .filter((i) => !filterable || ((!narrowed || isProblem(i)) && text(i).toLowerCase().includes(words))),
+    [items, rank, isProblem, text, filterable, narrowed, words],
+  );
+  const list = useMemo(() => shown.map(row), [shown, row]);
   return (
     <>
       {filterable && (
@@ -1141,7 +1151,7 @@ function KeyList<T>({ label, head, items, rank, isProblem, text, row, tinted }: 
               <ChoiceBtn on={narrowed} onClick={() => setOnlyProblems(true)}>Problems ({problems})</ChoiceBtn>
             </>
           )}
-          <input
+          <Input
             aria-label={`Filter: ${label}`}
             value={find}
             onChange={(e) => setFind(e.target.value)}
@@ -1159,7 +1169,7 @@ function KeyList<T>({ label, head, items, rank, isProblem, text, row, tinted }: 
         <div style={{ fontSize: c.fontSm, color: c.textMuted }}>No key matches the filter.</div>
       ) : (
         <KeyTable label={label} head={head} rows={shown.length} resetKey={`${narrowed}|${words}`} tinted={tinted}>
-          {shown.map(row)}
+          {list}
         </KeyTable>
       )}
     </>

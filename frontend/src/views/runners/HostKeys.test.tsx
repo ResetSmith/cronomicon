@@ -548,6 +548,12 @@ describe("what a runner trusts", () => {
     fireEvent.click(button("Send the key for web06 again"));
     expect(await screen.findByText("web01")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Problems/ })).toBeNull();
+    // A problem found later does not narrow the list by itself.
+    hostKeys = { ...hostKeys, inForce: keys(true) };
+    fireEvent.click(button("Remove the key for web01"));
+    fireEvent.click(button("Remove key"));
+    expect(await screen.findByRole("button", { name: "Problems (1)" })).toBeTruthy();
+    expect(screen.getByText("web01")).toBeTruthy();
   });
 
   it("offers no filter and no scroll on a short list, and no problems for the local runner", async () => {

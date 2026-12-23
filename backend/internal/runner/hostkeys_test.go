@@ -1038,6 +1038,9 @@ func TestReportReconcilesTheLedger(t *testing.T) {
 	if v := f.view(); v.InForce[0].ConfirmedAt == nil {
 		t.Fatalf("a truncated report un-confirmed a key")
 	}
+	if v := f.view(); v.InForce[0].PresentInFile != nil {
+		t.Fatalf("a truncated report without the key said presentInFile = %v; want nothing said", *v.InForce[0].PresentInFile)
+	}
 
 	// A replaced key whose removal was sent but which the file STILL holds is
 	// queued for removal again — once the first attempt is old enough.
