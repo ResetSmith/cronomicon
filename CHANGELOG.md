@@ -79,6 +79,16 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 
 ### Changed
 
+- **A job's panel opens with how the job is doing.** A strip at the top has the
+  last run in its result's color (with the reason, where one is known), the last
+  20 finished runs, the next run and the job's notes. The runs are drawn as bars
+  or as a line, a choice kept in the browser. The setup is below it on one plain
+  sheet and the recent runs on another; the ten headings of equal weight on one
+  tint are gone. *Analytics* and the new *Where it is managed* (the managed in
+  Git notice and the job's move) start folded; the second says on its heading
+  when the job is marked to move or has something to check. A reference that
+  resolves no longer spells out where it was found, except on hover, and the
+  *Not recorded* line is gone.
 - **One form for a time.** A moment is written *Dec 21, 14:22*, with the year
   only when it is not this year, in the application's timezone; a run's
   detail has the year and the seconds. A job panel's facts, tables and lists

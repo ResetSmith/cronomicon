@@ -2971,11 +2971,12 @@
                 <p>Since 2.7.0 every section of an expanded row on Jobs, Workflows, Runners, Scripts, Schedules and
                     History's run detail folds: click its title (or the <span class="kbd">▼</span> beside it). The choice
                     is kept in this browser for that page and section, not for that one row: fold <em>Analytics</em> on
-                    one job and every job's row shows it folded until you open it again. Everything starts open.</p>
+                    one job and every job's row shows it folded until you open it again. Everything starts open, but for a
+                    job's <em>Analytics</em> and <em>Where it is managed</em> (2.7.2).</p>
                 <ul>
                     <li>A folded section keeps its count in its title, and shows a mark when it holds something you
                         should see: references that will not resolve, serious lint findings, required inputs a run went
-                        without, a run still going, a runner's keys written to disk or open to any of its agency's
+                        without, a run still going, a job that is marked to move or has something to check, a runner's keys written to disk or open to any of its agency's
                         runners, a certificate grant for a scope that is gone.</li>
                     <li>A folded section mostly loads nothing, so folding what you never read (Analytics, a long
                         log, a workflow's runs) makes the row open faster. A few stay loaded while folded, because
@@ -4136,8 +4137,17 @@
                 <h3>7.2 The job detail panel</h3>
                 <p>Click any row (not the Actions cell) to expand an in-place, read-only detail panel — the row is also
                     reachable with <span class="kbd">Tab</span> and opens on <span class="kbd">Enter</span> or <span
-                        class="kbd">Space</span>. Since 2.7.0 its left column is in the <a href="#compose">Job
-                        Composer</a>'s parts, read-only: <strong>Where it runs</strong> (<strong>Runs on</strong>,
+                        class="kbd">Space</span>.</p>
+                <p id="job-strip"><strong>It opens with how the job is doing</strong> (2.7.2). The first cell wears the
+                    last run's color and says how it ended, when, how long it took and, when Cronomicon knows it, why
+                    it failed; or that the job is running, is waiting to start, or has not run yet. Beside it are up
+                    to the last 20 finished runs, each in its result's color, with how many succeeded and how long
+                    they took on average. The two small buttons there draw them as <strong>bars</strong> or as a
+                    <strong>line</strong>; the choice is kept in this browser, for every job. Hover a run for its
+                    result and duration. The third cell is the <strong>next run</strong>, and a run scheduled once
+                    from the Run dialog. Under them, only when there is something to say: <strong>Last fire
+                    suppressed</strong> and <strong>Waiting because</strong>, each with its reason.</p>
+                <p>Below it is the job's setup, in the <a href="#compose">Job Composer</a>'s parts, read-only: <strong>Where it runs</strong> (<strong>Runs on</strong>,
                     and the job's target groups); <strong>How it logs in</strong> (Connect as, Log in with key, and
                     for an Ansible job the become password and the Ansible Vault password; one line when the job
                     sets none; no such section on a Terraform job); <strong>What the script receives</strong> (one
@@ -4149,15 +4159,14 @@
                     working calendars, drawn only when it has any); and, each a section of its own,
                     <strong>Schedules</strong> and <strong>File arrivals</strong>. Change any of
                     them in the composer (<strong>Edit in Composer</strong> on the section); a job managed in Git
-                    keeps its <strong>SSH key files</strong> editor here, since its file does not state them. The panel also shows the next run and the last duration (moments are written as a date and time, for
-                    example <em>Dec 23, 00:00</em>, with how long ago or ahead on hover; the <strong>Schedules</strong>
-                    list has a <strong>Next run</strong> for each entry, both since 2.7.2), a <strong>Waiting
-                        because</strong> line when the
-                    job is queued (a <em>reason</em>, spelled out rather than the raw
-                    <code>runner_lost</code>-style wire value). Beside the configuration are a <strong>duration
-                        sparkline</strong> of the last ~20 runs, <strong>Analytics</strong> and the executable source (a
-                    linked <code>scriptRef →</code>, an inline command, an inline script, or a script-file path).
-                    Below both, at the panel's full width, is the <strong>Recent runs</strong> table, with the runner
+                    keeps its <strong>SSH key files</strong> editor here, since its file does not state them. A reference
+                    that resolves shows a tick and the scope it was found in; hover it for the whole sentence. One that does
+                    not says why. With the setup are the job's tags, <strong>Analytics</strong> (folded until you
+                    open it), when the job was created and last edited, and the executable source (a linked
+                    <code>scriptRef →</code>, an inline command, an inline script, or a script-file path). Moments are written as a date and time, for
+                    example <em>Dec 23, 00:00</em>, with how long ago or ahead on hover, and the
+                    <strong>Schedules</strong> list has a <strong>Next run</strong> for each entry (2.7.2).
+                    Last, at the panel's full width, is the <strong>Recent runs</strong> table, with the runner
                     that took each run. Click a run row to lazily load its <strong>redacted
                         log</strong>; a <code>Reason:</code> line appears above it for killed / lost / timed-out runs.
                 </p>
@@ -4174,22 +4183,19 @@
                     variables stop at about five rows of chips and scroll, with the count in the heading. A
                     runner's <strong>Recent jobs</strong> in a narrow column keeps its <strong>Job</strong> column
                     and leaves out <strong>Triggered By</strong> (who started a run is then the Job cell's tooltip).</p>
-                <p><strong>A job that has never run says so once.</strong> The panel lists only the facts it
-                    actually has, collecting the absent ones into a single muted <em>“Not recorded: …”</em> line rather
-                    than a grid of labelled dashes. When a job has no runs at all, that line would be an inventory of
-                    four nothings, so it collapses to <em>“No runs yet — Run it to start recording history.”</em> — the
-                    Run button being right there at the top of the same panel. Facts absent for other reasons (a job
-                    with no working calendar, say) keep the <em>Not recorded</em> line, which is where naming them earns
-                    its keep.</p>
-                <p>The panel opens with the <strong>Notes</strong> section — the operator annotation surface:
-                    the <span class="pill fail">Critical</span> marker, a <strong>Contact</strong> (who to reach when
-                    this breaks), and free-text notes with an attribution line saying who wrote them and when. Any
-                    logged-in user can edit them (<strong>+ Add a note</strong> / <strong>Edit</strong>), they are
-                    stored in Cronomicon only — never written to Git, kept across syncs — and they sit on their own
-                    <strong>opaque card</strong> so the prose reads clearly against the expanded row's tint instead of
-                    floating on it. Long notes cap at five lines and scroll, with a fade hinting at more below.</p>
-                <p id="job-managed-in-git"><strong>A job managed in Git says so</strong>, under its Notes and above
-                    its fields: <em>This job is managed in Git: read-only here. Change <code>jobs/…yaml</code> in
+                <p><strong>A job that has never run says so once</strong>, in the first cell: <em>Has not run yet. Run
+                    it to start recording history.</em> The panel shows only the facts it has; one that is absent is
+                    left out.</p>
+                <p>The last line of the strip is the job's <strong>notes</strong>, the operator annotation surface:
+                    the <span class="pill fail">Critical</span> marker, a <strong>contact</strong> (who to reach when
+                    this breaks), and free-text notes with who wrote them and when. Any
+                    logged-in user can edit them (<strong>+ Add a note</strong> / <strong>Edit</strong>), and they are
+                    stored in Cronomicon only: never written to Git, kept across syncs. Long notes cap at five
+                    lines and scroll, with a fade hinting at more below. A workflow's row keeps them in a
+                    <strong>Notes</strong> section of its own.</p>
+                <p id="job-managed-in-git"><strong>A job managed in Git says so</strong> at the top left of the panel, with
+                    its file: <em>Managed in Git: <code>jobs/…yaml</code></em> (a job built in the app says <em>Built in
+                    the app</em>). The section <strong>Where it is managed</strong>, folded until you open it, has the whole of it: <em>This job is managed in Git: read-only here. Change <code>jobs/…yaml</code> in
                         …'s repository; the next sync brings the change in.</em> It names the job's file and whose
                     repository it is in (<a href="#managed-in-git">§2.2</a>). That is why such a job has no
                     <strong>Edit</strong>, <strong>Clone</strong>, <strong>History</strong> or
@@ -4199,8 +4205,9 @@
                     job is handed to another agency (<a href="#download-files">§10.3</a>), and it took the place of
                     <em>Give to an agency…</em> in 2.6.0. Tags and Notes are kept in Cronomicon, so they
                     stay editable on a Git-owned job, and it is paused and resumed like any other.</p>
-                <p id="job-move"><strong>The job's move</strong> (since 2.6.1) sits there too, under the notice
-                    where there is one, on every job's panel. A job built in the app offers <strong>Hand over to its repository…</strong>, which
+                <p id="job-move"><strong>The job's move</strong> (since 2.6.1) is in <strong>Where it is managed</strong> too, on
+                    every job's panel. While the section is folded, its heading says when the job is marked to move or
+                    has something to check. A job built in the app offers <strong>Hand over to its repository…</strong>, which
                     makes it a job managed in Git that keeps its identity (<a href="#recipe-move-to-git">§15.9</a>);
                     a job managed in Git offers <strong>Keep in the app when its file is removed…</strong>, which
                     makes it a job built in the app when its file goes (<a href="#recipe-return-to-app">§15.10</a>).
@@ -4253,18 +4260,15 @@
                 </div>
                 <figure class="shot">
                     <img class="dark" src="manual/jobs-detail-dark.png"
-                        alt="A job managed in Git, expanded in place: Refresh, Run, Pause and Download files top right, the Notes section, the managed in Git notice, then Where it runs, How it logs in and What the script receives on the left and the duration trend and analytics on the right"
+                        alt="A job managed in Git, expanded in place: its file at the top left and Refresh, Run, Pause and Download files at the top right; a strip with the last run, the last 20 runs as bars, the next run and the job's notes; then its setup in two columns"
                         loading="lazy" width="1600" height="900">
                     <img class="light" src="manual/jobs-detail-light.png"
-                        alt="A job managed in Git, expanded in place: Refresh, Run, Pause and Download files top right, the Notes section, the managed in Git notice, then Where it runs, How it logs in and What the script receives on the left and the duration trend and analytics on the right"
+                        alt="A job managed in Git, expanded in place: its file at the top left and Refresh, Run, Pause and Download files at the top right; a strip with the last run, the last 20 runs as bars, the next run and the job's notes; then its setup in two columns"
                         loading="lazy" width="1600" height="900">
-                    <figcaption>The expanded detail panel of a job managed in Git: actions at the top right, with
-                        <strong>Download files</strong> and no Edit or Delete; Notes; the <em>managed in Git</em>
-                        notice with the job's file and whose repository it is in; then the job's parts on the left
-                        (<strong>Where it runs</strong>, <strong>How it logs in</strong>, <strong>What the script
-                        receives</strong>, here two values from its schedule) and activity on the right (duration
-                        trend, analytics). Recent runs follow below both columns. Each part folds from its
-                        heading.</figcaption>
+                    <figcaption>The expanded detail panel of a job managed in Git: its file at the top left, and at the top
+                        right its actions, with <strong>Download files</strong> and no Edit or Delete; the strip, with
+                        the last run in its result's color, the last 20 runs, the next run and the job's notes; then
+                        the job's setup. Recent runs follow below. Each part folds from its heading.</figcaption>
                 </figure>
 
                 <h3>7.3 Lifecycle controls</h3>

@@ -3,7 +3,7 @@
 // app keeps one visual language. Everything reads the mutable `c` tokens during
 // render (theme.ts), so components repaint on theme toggle via the Outlet
 // remount in Shell.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { c } from "../theme";
 import { useTheme } from "../theme-context";
 import { useRefreshAction } from "./RefreshScope";
@@ -2536,6 +2536,12 @@ export function CappedList({ children, maxHeight = LIST_MAX_H }: { children: Rea
   return <div style={{ maxHeight, overflowY: "auto" }}>{children}</div>;
 }
 
+// 2.7.2 — how a panel's foldable headings are drawn. "rule" is the app's: a
+// chevron, the title, a hairline. "plain" is for sections that sit on a white
+// sheet of their own (the job's panel): the title alone, the chevron at the far
+// right, no line, so ten headings in a row do not compete with what they hold.
+export const SectionLook = createContext<"rule" | "plain">("rule");
+
 export function Section({
   title,
   info,
@@ -2569,7 +2575,13 @@ export function Section({
   const [showInfo, setShowInfo] = useState(false);
   const [open, setOpen] = useSectionOpen(collapseId, defaultOpen);
   const bodyId = useId();
+  const plain = useContext(SectionLook) === "plain";
   if (collapseId) {
+    const chevron = (
+      <span onClick={() => setOpen(!open)} style={{ cursor: "pointer", marginRight: plain ? 0 : -2 }}>
+        <ExpandChevron open={open} style={{ width: 10, display: "inline-block" }} />
+      </span>
+    );
     const titleStyle: CSSProperties = { fontSize: c.fontSm, fontWeight: 600, color: c.text };
     return (
       <div style={fill && open ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
@@ -2578,17 +2590,13 @@ export function Section({
             display: "flex",
             alignItems: "center",
             gap: 8,
-            paddingBottom: 6,
-            borderBottom: `1px solid ${c.border}`,
-            marginBottom: open ? 10 : 0,
+            ...(plain ? { minHeight: 24, marginBottom: open ? 8 : 0 } : { paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: open ? 10 : 0 }),
           }}
         >
           {/* The chevron sits beside the button, not in it, so the title is
               the button's own text and the heading keeps the depth an open
               Section has (title → heading row → section). */}
-          <span onClick={() => setOpen(!open)} style={{ cursor: "pointer", marginRight: -2 }}>
-            <ExpandChevron open={open} style={{ width: 10, display: "inline-block" }} />
-          </span>
+          {!plain && chevron}
           <button
             type="button"
             onClick={() => setOpen(!open)}
@@ -2601,6 +2609,7 @@ export function Section({
           {!open && mark != null && <span style={{ fontSize: c.fontXs, color: c.warning }}>{mark}</span>}
           {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
           {open && actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}
+          {plain && <span style={{ marginLeft: open && actions ? 0 : "auto" }}>{chevron}</span>}
         </div>
         {open && info != null && showInfo && <InfoBody>{info}</InfoBody>}
         {/* A folded body is not rendered (it loads nothing), unless it holds a

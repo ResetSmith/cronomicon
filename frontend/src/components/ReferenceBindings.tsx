@@ -220,6 +220,7 @@ export function ReferenceRow({
   onRemove,
   unsavedUnknown,
   trailing,
+  quiet,
 }: {
   b: ReferenceBinding;
   v?: ReferenceValidation;
@@ -230,6 +231,9 @@ export function ReferenceRow({
    *  one inside another list item is invalid and wrapped the chip onto its own
    *  line. */
   trailing?: React.ReactNode;
+  /** A read-only list: a reference that resolves says so by its tick and its
+   *  scope; the sentence is for screen readers and the tooltip. */
+  quiet?: boolean;
 }) {
   const col = kindColor(b.kind);
   const st = statusOf(v);
@@ -242,6 +246,7 @@ export function ReferenceRow({
   return (
     <li
       aria-describedby={reason ? reasonId : undefined}
+      title={quiet && v?.ok && reason ? reason : undefined}
       style={{
         display: "flex",
         alignItems: "center",
@@ -327,7 +332,7 @@ export function ReferenceRow({
           next row rather than this one. */}
       {trailing}
       {reason && (
-        <span id={reasonId} style={{ flex: "1 1 auto", minWidth: 0, fontSize: c.fontXs, color: c.textSec }}>
+        <span id={reasonId} style={quiet && v?.ok ? SR_ONLY : { flex: "1 1 auto", minWidth: 0, fontSize: c.fontXs, color: c.textSec }}>
           {reason}
         </span>
       )}

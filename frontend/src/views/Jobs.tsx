@@ -15,7 +15,8 @@ import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
+import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section,
+  SectionLook, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
   DocLink,
   When,
   codeBlock,
@@ -29,13 +30,14 @@ import { useRunReferencePreflight } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
-import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { RecentRuns } from "../components/RecentRuns";
+import { JobStatusStrip } from "./jobs/JobStatusStrip";
 import { RunReceives } from "./jobs/RunReceives";
 import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
 import { buildRunSummary, type SummaryAccent } from "./jobs/runSummary";
 import { SummaryGroups } from "./jobs/SummaryRail";
-import { fmtDuration, fmtInAppZone, nextHourInAppZone } from "../utils/datetime";
+import { fmtInAppZone, nextHourInAppZone } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { RunCalendarNote } from "./scheduling/RunCalendarNote";
 import { FreezeNote } from "./freezes/FreezeNote";
@@ -1182,134 +1184,89 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   }, [runsQ.data, runsQ.loading, runsPager.page]);
   // Tag edits go through the parent's shared useInlineTags hook (CC.18).
 
-  // EV-2 — populated fields only, with the absent ones collected into one muted
-  // tail line instead of ~6 labelled "—" cells. Scope, Host, Schedule and Last
-  // run are deliberately ABSENT from this grid: the collapsed row directly above
-  // already carries all four, and repeating them was the single largest source
-  // of noise here.
-  // VU2-5 — `runFact` marks the fields that exist only once a job has RUN. A
-  // job that has never run is missing all of them at once, and enumerating the
-  // absence of four run facts is a noisy way to say "this has not run yet";
-  // the tail line below collapses exactly that case. Definition facts (Created,
-  // Last edited, Working calendars…) are NOT run facts: they are absent for
-  // unrelated reasons and keep the enumeration, which is where it earns its keep.
-  const overview: { label: string; value: React.ReactNode; mono?: boolean; present: boolean; runFact?: boolean }[] = [
-    // "Run on" leads: it is the whole answer to where this job runs. There is no
-    // executor to name beside it any more (2.3.0, LR-50) — a run is taken by
-    // whichever runner may serve its scope. Always present, because "any runner
-    // that serves the scope" is a real and useful answer, not a missing value.
-    // 2.7.2 (item 4, UN-1): times are dates and times, the relative words in the title.
-    { label: "Next run", value: j.status === "paused" ? "—" : <When iso={j.nextRunAt} />, present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
-    // AR — a parked ad-hoc run someone scheduled from the Run dialog; distinct
-    // from Next run (the standing-schedule projection). Cancel lives on
-    // Schedules → Upcoming.
-    { label: "Scheduled ad-hoc run", value: <When iso={j.pendingRunAt} />, present: j.pendingRunAt != null, runFact: true },
-    { label: "Last duration", value: j.lastDurationMs != null ? fmtDuration(j.lastDurationMs) : "—", mono: true, present: j.lastDurationMs != null, runFact: true },
-    // FX-D1 — the newest SUPPRESSED fire, apart from the last run so neither
-    // impersonates the other. The reason is the value: "when" without "why"
-    // would just be an alarming timestamp.
-    {
-      label: "Last fire suppressed",
-      value: j.lastSkippedAt ? (
-        <>
-          <When iso={j.lastSkippedAt} /> — {j.lastSkipReason ? <Reason stored={j.lastSkipReason} text={j.lastSkipReasonText} /> : "no reason recorded"}
-        </>
-      ) : (
-        "—"
-      ),
-      present: j.lastSkippedAt != null,
-      runFact: true,
-    },
-    { label: "Last changed", value: <When iso={j.lastChangedAt} />, present: j.lastChangedAt != null },
-    { label: "Created", value: <When iso={j.createdAt} full />, mono: true, present: j.createdAt != null },
-    { label: "Last edited", value: <When iso={j.lastModifiedAt} full />, mono: true, present: j.lastModifiedAt != null },
-    // CAL-12 — "does this job run on holidays?" answered in one place. Computed
-    // from the entries the detail already carries rather than fetching the whole
-    // schedules inventory to look one definition up.
-    // 2.5.6 VP-1, VP-2 — the Ansible Vault password(s) the job names. Shown
-    // when it names one, or when it uses Vault and names none (what the notice
-    // vault_password_unnamed counts); absent otherwise, so a job that has no
-    // use for one is not told it is "not recorded".
-    // 2.7.0 — the groups the job's runs are limited to. Present-only: a job
-    // with a host or none says so on its row.
-    { label: "Waiting because", value: j.queuedReason ?? "", present: !!j.queuedReason },
-  ];
-  // VU2-5 — the tail splits in two. A job with no runs at all says so once, in
-  // words that name the action that fixes it; anything else absent keeps the
-  // EV-2 enumeration. `totalItems` is the authoritative "has this ever run"
-  // signal — the run feed this panel already fetched — rather than an inference
-  // from which fields happen to be null.
-  const neverRan = !runsQ.loading && runsPg.totalItems === 0;
-  const missingAll = overview.filter((f) => !f.present);
-  const missing = missingAll.filter((f) => !(neverRan && f.runFact)).map((f) => f.label);
-  const noRunsYet = neverRan && missingAll.some((f) => f.runFact);
+  // Scope, Host, Schedule and Last run are deliberately ABSENT below: the
+  // collapsed row directly above already carries all four (EV-2). `totalItems`
+  // is the authoritative "has this ever run" signal (VU2-5).
+  const neverRan = !runsQ.loading && !runsQ.error && runsPg.totalItems === 0;
+  // What a folded "Where it is managed" would otherwise hide.
+  const [moveState, setMoveState] = useState<string | null>(null);
+  // FX-D1 — the newest SUPPRESSED fire, apart from the last run so neither
+  // impersonates the other. The reason is the value: "when" without "why"
+  // would just be an alarming timestamp.
+  const facts = [
+    j.lastSkippedAt != null && (
+      <Field
+        key="skip"
+        label="Last fire suppressed"
+        value={
+          <>
+            <When iso={j.lastSkippedAt} /> — {j.lastSkipReason ? <Reason stored={j.lastSkipReason} text={j.lastSkipReasonText} /> : "no reason recorded"}
+          </>
+        }
+      />
+    ),
+    j.queuedReason && <Field key="wait" label="Waiting because" value={j.queuedReason} />,
+  ].filter(Boolean);
+  const dates = [
+    { label: "Created", at: j.createdAt },
+    { label: "Last edited", at: j.lastModifiedAt },
+    { label: "Last changed", at: j.lastChangedAt },
+  ].filter((d) => d.at != null);
+  const sheet: React.CSSProperties = { background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: "16px 18px 18px", minWidth: 0 };
+  const column: React.CSSProperties = { flex: "1 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20, marginTop: 4, fontSize: c.fontSm }}>
-      {/* EV-4 — actions get ONE home: top-right of the detail's header strip,
-          matching Runners. They used to sit in a lone strip above the detail.
-          EP-4 — the strip now renders unconditionally, because Refresh is always
-          available even on a job this operator may not run or edit; Refresh
-          leads so the non-destructive control is not beside Delete. */}
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
+    // 2.7.2 — the panel is three white sheets: how the job is doing (the strip),
+    // how it is set up (quiet, two columns), and its recent runs. Their headings
+    // are plain (SectionLook), since the sheet already groups them.
+    <SectionLook.Provider value="plain">
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 4, fontSize: c.fontSm }}>
+      {/* EV-4 — actions get ONE home: the top right. EP-4 — Refresh is always
+          there, even on a job this operator may not run or edit, and leads so the
+          non-destructive control is not beside Delete. The left says who owns the
+          job (DS-2), which is why a Git-owned one has no Edit; the whole sentence
+          is under Where it is managed. */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <span style={{ marginRight: "auto", color: c.textSec, minWidth: 0, overflowWrap: "anywhere" }}>
+          {j.source === "git" ? (
+            <>
+              Managed in Git{j.sourcePath && <>: <span style={{ fontFamily: c.mono, color: c.text }}>{j.sourcePath}</span></>}
+            </>
+          ) : (
+            "Built in the app"
+          )}
+        </span>
         <RefreshButton />
         {actions}
       </div>
 
-      {/* AN-3 — the annotation leads the panel. It answers "what am I looking at
-          and who owns it", which is the question you have BEFORE the overview
-          grid's fields mean anything; below the fold as a footnote it would be
-          read after the decision it exists to inform. */}
-      {onSaveAnnotation && (
-        <AnnotationSection
-          kind="job"
-          value={(resolveAnnotation ?? ((b) => b))(annotationOf(j))}
-          onSave={onSaveAnnotation}
-          error={annotationErr}
-        />
-      )}
+      {/* AN-3 — the notes stay at the top: they answer "what am I looking at and
+          who owns it" before the setup means anything. */}
+      <JobStatusStrip
+        job={j}
+        runs={trendRuns}
+        loading={runsQ.loading}
+        error={runsQ.error}
+        neverRan={neverRan}
+        facts={facts.length > 0 ? <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 32px" }}>{facts}</div> : undefined}
+      >
+        {onSaveAnnotation && (
+          <AnnotationSection
+            kind="job"
+            line
+            value={(resolveAnnotation ?? ((b) => b))(annotationOf(j))}
+            onSave={onSaveAnnotation}
+            error={annotationErr}
+          />
+        )}
+      </JobStatusStrip>
 
-      {/* 2.6.0 DS5 — a Git-owned job says where it is changed, which is why
-          the strip above offers no Edit (DS-2: one owner per definition). */}
-      {/* The list row carries no ownerAgency (the detail does), so the
-          notice waits for the detail rather than change its words when it
-          arrives; a failed detail read leaves the words without the agency. */}
-      {j.source === "git" && (data || detailErr) && (
-        <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
-      )}
-      {/* 2.6.1 HO5 — the job changes owner and stays itself: handed over to
-          its repository, or kept in the app when its file is removed. Read
-          when the panel opens (the read runs the editor's checks for a Git
-          job), never per row. */}
-      {j.uid && j.id != null && (
-        <MovePanel kind="job" uid={j.uid} name={j.name ?? "job"} source={j.source} download={{ kind: "job", id: j.id, name: j.name ?? "job" }} />
-      )}
-
-      {/* EV-2 — two columns at wide viewports: configuration (left), activity
-          (right). The flex-basis wrap collapses to one column when narrow.
-          2.7.0: the right column is the trend, Analytics and the script; the
-          runs are below both, full width. */}
-      <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              {overview.filter((f) => f.present).map((f) => (
-                <Field key={f.label} label={f.label} value={f.value} mono={f.mono} />
-              ))}
-            </div>
-            {noRunsYet && (
-              <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 10 }}>No runs yet — Run it to start recording history.</div>
-            )}
-            {missing.length > 0 && (
-              <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 10 }}>Not recorded: {missing.join(" · ")}</div>
-            )}
-          </div>
-
-          {/* 2.7.0 — the composer's four parts, in its order and with its words,
-              read-only (.aidata/20261216-2.7.0-vocabulary-alignment.md, item 1).
-              The facts that need the detail (identity, fixed values, inputs)
-              wait for it: the list row carries none of them, and "none" while
-              it loads would be untrue. */}
+      {/* The setup, in two columns that wrap to one when narrow (EV-2). The
+          composer's parts, with its words, read-only (2.7.0). The facts that need
+          the detail (identity, fixed values, inputs) wait for it: the list row
+          carries none of them, and "none" while it loads would be untrue. */}
+      <div style={{ ...sheet, display: "flex", gap: "22px 40px", flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div style={column}>
           <Section title="Where it runs" collapseId="jobs.where">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <div style={{ gridColumn: "1 / -1" }}>
@@ -1351,68 +1308,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             </Section>
           )}
 
-          {jobId != null && (
-            <Section
-              title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
-              collapseId="jobs.receives"
-              // Kept mounted: the list counts itself for the title, and its
-              // checks are what a folded heading would otherwise lose.
-              keepMounted
-              mark={receivesProblems ?? undefined}
-              info={
-                <>
-                  What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
-                  secrets, variables and key files (names only; values are resolved at dispatch and never shown), its fixed
-                  values, and names from the runner&rsquo;s environment. Each reference is checked against this job&rsquo;s
-                  scope; the Run dialog checks again against the scope a run targets and can add more for one run. Change
-                  the job&rsquo;s own in the composer; one marked <em>from the script</em> is declared on the Scripts page.
-                </>
-              }
-              actions={
-                // JP-Q8 — the editor is the composer; the section says where it is.
-                canEdit ? (
-                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
-                    <Btn small>Edit in Composer</Btn>
-                  </Link>
-                ) : undefined
-              }
-            >
-              <JobReceives
-                job={j}
-                jobId={jobId}
-                loaded={!!data}
-                inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
-                onCount={setReceivesCount}
-                onProblems={setReceivesProblems}
-              />
-            </Section>
-          )}
-
-          {/* The pin is READ-ONLY here — "Runs on" above states the resolved
-              answer and attributes it. Placement is authored in two places and
-              two only: the Composer (the job's declared pin) and the Run dialog
-              (this run, this once). An editor on the detail panel was a third
-              home for the same idea, and a persistent one for a decision that
-              is usually a one-run decision. */}
-          <Section
-            title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
-            collapseId="jobs.tags"
-            info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
-          >
-            <TagEditor tags={tags} onChange={onSaveTags} />
-            {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-          </Section>
-
           {/* 2.7.0 — When it runs, as the composer's part: what starts the job,
               and the calendars that hold it back. */}
           {calendarRollup(j.schedules ?? []) && (
             <Section title="When it runs" collapseId="jobs.when">
               <Field label="Working calendars" value={calendarRollup(j.schedules ?? [])} />
             </Section>
-          )}
-
-          {jobId != null && (j.watch?.length ?? 0) > 0 && (
-            <FileArrivalsSection jobId={jobId} />
           )}
 
           {j.schedules && j.schedules.length > 0 && (
@@ -1457,43 +1358,135 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             </Section>
           )}
 
+          {jobId != null && (j.watch?.length ?? 0) > 0 && (
+            <FileArrivalsSection jobId={jobId} />
+          )}
+
           {/* RX-16 — reactions are the fourth trigger kind, so they sit beside
               Schedules and above the definition body. Both directions: the
               "reacted on by" half is the one nothing else on this page could
               show, because a reaction lives on the OTHER definition. */}
           <ReactionPanels edges={reactionEdges} kind="job" source={j.source} name={name} />
-        </div>
 
-        {/* Activity column — what has this job been doing. */}
-        <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-          <DurationTrend runs={trendRuns} />
-          {/* SL-E — the windowed view. DurationTrend answers "what did the last
-              twenty runs do"; this answers "is this getting worse". */}
-          <Section title="Analytics" collapseId="jobs.analytics">
+          {/* The pin is READ-ONLY here — "Runs on" above states the resolved
+              answer and attributes it. Placement is authored in two places and
+              two only: the Composer (the job's declared pin) and the Run dialog
+              (this run, this once). An editor on the detail panel was a third
+              home for the same idea, and a persistent one for a decision that
+              is usually a one-run decision. */}
+          <Section
+            title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+            collapseId="jobs.tags"
+            info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
+          >
+            <TagEditor tags={tags} onChange={onSaveTags} />
+            {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
+          </Section>
+
+          {/* SL-E — the windowed view: "is this getting worse". Folded until
+              someone opens it, since the strip answers "is it healthy"; folded,
+              it asks the server for nothing. */}
+          <Section title="Analytics" collapseId="jobs.analytics" defaultOpen={false}>
             <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
-          {/* 2.7.0 — the script or command sits here, where Recent runs was:
-              a link or a capped code block, short beside the configuration. */}
+
+          {dates.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 18px", fontSize: c.fontXs, color: c.textMuted }}>
+              {dates.map((d) => (
+                <span key={d.label}>
+                  {d.label} <When iso={d.at} full />
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div style={column}>
+          {jobId != null && (
+            <Section
+              title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
+              collapseId="jobs.receives"
+              // Kept mounted: the list counts itself for the title, and its
+              // checks are what a folded heading would otherwise lose.
+              keepMounted
+              mark={receivesProblems ?? undefined}
+              info={
+                <>
+                  What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
+                  secrets, variables and key files (names only; values are resolved at dispatch and never shown), its fixed
+                  values, and names from the runner&rsquo;s environment. Each reference is checked against this job&rsquo;s
+                  scope; the Run dialog checks again against the scope a run targets and can add more for one run. Change
+                  the job&rsquo;s own in the composer; one marked <em>from the script</em> is declared on the Scripts page.
+                </>
+              }
+              actions={
+                // JP-Q8 — the editor is the composer; the section says where it is.
+                canEdit ? (
+                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
+                    <Btn small>Edit in Composer</Btn>
+                  </Link>
+                ) : undefined
+              }
+            >
+              <JobReceives
+                job={j}
+                jobId={jobId}
+                loaded={!!data}
+                inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
+                onCount={setReceivesCount}
+                onProblems={setReceivesProblems}
+              />
+            </Section>
+          )}
+
           <JobSource job={j} />
+
+          {/* 2.6.0 DS5, 2.6.1 HO5 — whose file it is, and the job's move between
+              its repository and the app. Folded: it is read once, not every
+              time. It stays mounted, so a mark or something to check shows on
+              the folded heading. The Git notice waits for the detail (the list
+              row carries no ownerAgency) rather than change its words when it
+              arrives; a failed detail read leaves the words without the agency. */}
+          {(j.source === "git" || (j.uid && j.id != null)) && (
+            <Section title="Where it is managed" collapseId="jobs.managed" defaultOpen={false} keepMounted mark={moveState ?? undefined}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {j.source === "git" && (data || detailErr) && (
+                  <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
+                )}
+                {j.uid && j.id != null && (
+                  <MovePanel
+                    kind="job"
+                    uid={j.uid}
+                    name={j.name ?? "job"}
+                    source={j.source}
+                    download={{ kind: "job", id: j.id, name: j.name ?? "job" }}
+                    onState={setMoveState}
+                  />
+                )}
+              </div>
+            </Section>
+          )}
         </div>
       </div>
 
-      {/* 2.7.0 — Recent runs below both columns, at the panel's full width:
-          every column fits, and there is room for the runner that took each
-          run. It keeps its ten-row cap and its pager. */}
-      <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
-        <RecentRuns
-          runs={runs}
-          loading={runsQ.loading}
-          error={runsQ.error}
-          emptyText="No runs recorded for this job yet."
-          pager={runsPager}
-          page={runsPager.page}
-          total={runsPg.totalItems}
-          showRunner
-        />
-      </Section>
+      {/* 2.7.0 — Recent runs at the panel's full width: every column fits, with
+          the runner that took each run. Its ten-row cap and its pager are its own. */}
+      <div style={sheet}>
+        <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
+          <RecentRuns
+            runs={runs}
+            loading={runsQ.loading}
+            error={runsQ.error}
+            emptyText="No runs recorded for this job yet."
+            pager={runsPager}
+            page={runsPager.page}
+            total={runsPg.totalItems}
+            showRunner
+          />
+        </Section>
+      </div>
     </div>
+    </SectionLook.Provider>
   );
 }
 
