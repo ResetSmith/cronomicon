@@ -1,3 +1,4 @@
+import { TRIGGERED_BY } from "./runVocabulary";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { c } from "../theme";
 import { Btn, CopyText, statusLabel, statusTone } from "./ui";
@@ -16,6 +17,8 @@ import {
   type MarkGroup,
   type Window,
 } from "./score-model";
+import { shortId } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 // ── The Score ────────────────────────────────────────────────────────────────
 // One timeline replacing four dashboard cards — the histogram, Upcoming, Recent
@@ -417,7 +420,7 @@ function Header({
             onClick={onToggleExpand}
           >
             <span aria-hidden style={{ marginRight: 5, color: c.textMuted }}>{expanded ? "▼" : "▶"}</span>
-            {expanded ? "Collapse" : `Full score (${jobCount} job${jobCount === 1 ? "" : "s"})`}
+            {expanded ? "Collapse" : `Full score (${jobCount} job${byCount(jobCount, "", "s")})`}
           </Btn>
         )}
       </div>
@@ -665,7 +668,7 @@ function Readout({
                     {agencies && <th scope="col" style={head}>Agency</th>}
                     <th scope="col" style={head}>Status</th>
                     <th scope="col" style={head}>{past ? "Started" : "Fires"}</th>
-                    {past && <th scope="col" style={head}>Trigger</th>}
+                    {past && <th scope="col" style={head}>{TRIGGERED_BY}</th>}
                     {past && <th scope="col" style={head}>Runner</th>}
                     {past && <th scope="col" style={head}>Duration</th>}
                     {past && <th scope="col" style={head}>Trace</th>}
@@ -706,7 +709,7 @@ function Readout({
                       {past && <td style={{ ...quiet, fontFamily: c.mono }}>{m.durationMs != null ? fmtDuration(m.durationMs) : ""}</td>}
                       {past && (
                         <td style={{ ...quiet, fontFamily: c.mono }}>
-                          {m.traceId && <CopyText text={m.traceId} display={m.traceId.slice(0, 8)} title={`${m.traceId} — click to copy`} />}
+                          {m.traceId && <CopyText text={m.traceId} display={shortId(m.traceId)} title={`${m.traceId} — click to copy`} />}
                         </td>
                       )}
                       {past && runHref && (
@@ -843,8 +846,8 @@ export function FullScore({
           }}
         >
           {showQuiet
-            ? `Hide ${quietCount} quiet job${quietCount === 1 ? "" : "s"}`
-            : `+${quietCount} quiet job${quietCount === 1 ? "" : "s"} — no runs or scheduled runs in this window`}
+            ? `Hide ${quietCount} quiet job${byCount(quietCount, "", "s")}`
+            : `+${quietCount} quiet job${byCount(quietCount, "", "s")} — no runs or scheduled runs in this window`}
         </button>
       )}
     </div>

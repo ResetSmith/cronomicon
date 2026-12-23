@@ -7,6 +7,7 @@ import { useGet, rows } from "../../hooks";
 import { Btn, Card } from "../../components/ui";
 import { c } from "../../theme";
 import { AgencyFormModal } from "../scopes/AgenciesTab";
+import { readChoice, writeChoice } from "../../utils/storage";
 
 // The first agency (2.5.3 CA-16). Central runs nothing, so a new installation
 // starts with one working agency, Operations, made at first start (question
@@ -25,11 +26,7 @@ type Grant = { agencyId?: string };
 
 const dismissKey = (id: string) => `cronomicon.nameYourAgency.dismissed.${id}`;
 function isDismissed(id: string): boolean {
-  try {
-    return window.localStorage.getItem(dismissKey(id)) === "1";
-  } catch {
-    return false;
-  }
+  return readChoice(dismissKey(id)) === "1";
 }
 
 function useGlobalAdmin(): boolean {
@@ -127,11 +124,8 @@ function NameYourAgency({ agency }: { agency: string }) {
     setDone(said.length > 0 ? `${said.join(" ")} Change either in Scopes → Agencies and Settings → Users & Access.` : "Kept as it is.");
   };
   const dismiss = () => {
-    try {
-      window.localStorage.setItem(dismissKey(agency), "1");
-    } catch {
-      // Browser storage refused (a private window): hidden for this visit only.
-    }
+    // A refused write (a private window) hides it for this visit only.
+    writeChoice(dismissKey(agency), "1");
     setDismissed(true);
   };
 

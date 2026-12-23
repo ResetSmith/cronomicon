@@ -8,30 +8,7 @@ import { useNameDisambiguator } from "../../utils/disambiguate";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
-import {
-  EmptyRow,
-  ErrorMsg,
-  Field,
-  FilterSelect,
-  Loading,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  RunnerCell,
-  LostBadge,
-  StoppedBadge,
-  isRunnerLost,
-  filterBar,
-  fmtDuration,
-  fmtTime,
-  mono,
-  RunContact,
-  definitionHref,
-  TraceId,
-  td,
-  th,
-  usePager,
-} from "./shared";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, td, th, usePager } from "./shared";
 import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
@@ -41,7 +18,11 @@ import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtStamp, fmtStampFull } from "../../utils/datetime";
+import { TRIGGERED_BY, TRIGGER_WORDS, inWorkflow, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { Reason } from "../../components/Reason";
+import { shortId } from "../../utils/ids";
+import { byCount } from "../../utils/words";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -92,6 +73,7 @@ interface Run {
   runnerTag?: string | null;
   status?: string;
   statusReason?: string | null;
+  statusReasonText?: string;
   // CAL — the STRUCTURED provenance of a calendar suppression. The ?calendar=
   // filter matches on this column, never on statusReason's wording, so a copy
   // edit to the message can never break the audit query.
@@ -110,6 +92,8 @@ interface Run {
   /** The name of the runner that took the run — the run's own copy, kept after the runner is gone. */
   runnerName?: string | null;
   workflowTraceId?: string | null;
+  /** 2.7.2 — the workflow whose step it was, by the name it ran under. */
+  workflowName?: string | null;
   queuedAt?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
@@ -150,6 +134,17 @@ interface Run {
   } | null;
 }
 
+/** 2.7.2 — the workflow run a step's run belongs to, opened on its own tab in its agency. */
+export function WorkflowRunLink({ run }: { run: Pick<Run, "workflowTraceId" | "workflowName" | "ownerAgency"> }) {
+  const q = new URLSearchParams({ tab: "workflow-runs", trace: run.workflowTraceId ?? "" });
+  if (run.ownerAgency) q.set("agency", run.ownerAgency);
+  return (
+    <Link to={`/runs?${q.toString()}`} style={{ color: c.primary, textDecoration: "none" }} title="Open the workflow's run">
+      {run.workflowName || "a workflow"}
+    </Link>
+  );
+}
+
 // RX-17 — the forward because-of link. A reaction-fired run names its cause, and
 // the link pivots History to that run rather than describing it: an operator
 // following a cascade backwards wants the upstream's own row, with its log.
@@ -166,7 +161,7 @@ export function ReactionCauseLink({ runId, depth }: { runId: string; depth: numb
         style={{ fontFamily: c.mono, color: c.primary, textDecoration: "none" }}
         title="Open the JOB run whose completion caused this one"
       >
-        {runId.slice(0, 8)}
+        {shortId(runId)}
       </Link>
       <Link
         to={`/runs?tab=workflow-runs&trace=${q}`}
@@ -228,7 +223,7 @@ const TYPES = ["All", ...RUN_TYPES];
 // is a *workflow-run* display status — the runs.status CHECK has no such value
 // (migration 260) — so an option for it on this tab could never match a row.
 // The Workflow Runs filter is where it belongs, and F-1 gave it one.
-const RESULTS = ["All", ...["success", "warning", "danger", "skipped", "running"].map((s) => statusLabel(s))];
+const RESULTS = ["All", ...["success", "warning", "danger", "skipped", "queued", "running"].map((s) => statusLabel(s))];
 
 // RX-22 — the "stopped by a human" filter's two-way label/wire mapping. The wire
 // values are the ?stopped= booleans the server reads (killedBy IS NOT NULL / IS
@@ -249,14 +244,8 @@ const STOPPED_WIRE: Record<string, string> = Object.fromEntries(
 // ?triggerKind=nonsense reads as unfiltered rather than silently returning
 // nothing while the control claims "All".
 const TRIGGER_ALL = "All";
-const TRIGGER_LABELS: Record<string, string> = {
-  "": TRIGGER_ALL,
-  reaction: "Reaction",
-  scheduled: "Schedule",
-  manual: "Manual",
-  workflow: "Workflow step",
-  webhook: "Webhook",
-};
+// 2.7.2 (F2): the shared words (runVocabulary), Setup run among them.
+const TRIGGER_LABELS: Record<string, string> = { "": TRIGGER_ALL, ...TRIGGER_WORDS };
 const TRIGGER_WIRE: Record<string, string> = Object.fromEntries(
   Object.entries(TRIGGER_LABELS).map(([wire, label]) => [label, wire]),
 );
@@ -299,18 +288,21 @@ function RunChip({ title, label, tone = "info" }: { title: string; label: string
   );
 }
 
+// 2.7.2: the shortened trace ID with its copy icon needs 130 (at 110 the icon
+// lay on the Type icon) and "Not acknowledged" needs 150; Type is an icon.
+// The defaults add up to 1340, what a 1600px window gives the table.
 const COL_W: Record<string, number> = {
-  job: 220,
-  trace: 110,
-  type: 110,
-  runner: 150,
-  schedule: 150,
-  started: 150,
-  completed: 150,
+  job: 210,
+  trace: 130,
+  type: 70,
+  runner: 130,
+  schedule: 120,
+  started: 180,
+  completed: 180,
   user: 140,
   duration: 100,
   status: 110,
-  notes: 130,
+  notes: 150,
 };
 
 // Sortable columns (TS-5/TS-23, the sorting-update plan). serverSide: the
@@ -376,7 +368,8 @@ export function ExecutionsTab() {
   // and mirroring it through state would let the two disagree after a Back.
   const reactedTo = searchParams.get("reactedTo") ?? "";
   // RX-17 — the forward pivot's landing spot: one run, by trace id.
-  const traceFocus = searchParams.get("trace") ?? "";
+  // Not a workflow run's: this tab stays mounted while Workflow Runs is shown.
+  const traceFocus = (searchParams.get("tab") ?? "executions") === "executions" ? (searchParams.get("trace") ?? "") : "";
   // 2.4.4 (SW-8) — the list is the agency in use's; a link to another agency's
   // run (an alert, a notice, a colleague) switches to its agency. Reading the
   // one run is not narrowed, and says whose it is.
@@ -436,7 +429,7 @@ export function ExecutionsTab() {
             // RX-22 — killedBy IS NOT NULL / IS NULL, server-side so the pager
             // and totals describe the filtered set.
             ...(stoppedFilter ? { stopped: stoppedFilter === "true" } : {}),
-            ...(triggerFilter ? { triggerKind: triggerFilter as "manual" | "scheduled" | "workflow" | "webhook" | "reaction" } : {}),
+            ...(triggerFilter ? { triggerKind: triggerFilter as TriggerFilter } : {}),
             // RX-17, the reverse link — "what did this run trigger?". Set only
             // by following a because-of link, never by a control: it is a
             // pivot, not a filter an operator composes.
@@ -604,7 +597,7 @@ export function ExecutionsTab() {
           {r.jobNameNow && (
             <RunChip title={`Ran as ${r.jobName ?? "—"}; the job is called ${r.jobNameNow} now`} label={`now ${r.jobNameNow}`} />
           )}
-          {r.workflowTraceId && <RunChip title={`Part of workflow run ${r.workflowTraceId}`} label="workflow" />}
+          {r.workflowTraceId && <RunChip title={`${r.workflowName ? `A step of the workflow ${r.workflowName}` : "A step of a workflow"} (run ${r.workflowTraceId})`} label={inWorkflow([r])} />}
           {/* 2.5.9 FO-6: started through a freeze, by a person, with a reason. */}
           {r.freezeOverride && (
             <RunChip
@@ -625,7 +618,7 @@ export function ExecutionsTab() {
           {unfilledInputs(r).length > 0 && (
             <RunChip
               tone="warning"
-              title={`Ran with ${unfilledInputs(r).length} required input${unfilledInputs(r).length === 1 ? "" : "s"} unfilled: ${unfilledInputs(r).join(", ")}`}
+              title={`Ran with ${unfilledInputs(r).length} required input${byCount(unfilledInputs(r).length, "", "s")} unfilled: ${unfilledInputs(r).join(", ")}`}
               label={`⚠ ${unfilledInputs(r).length} unfilled`}
             />
           )}
@@ -654,16 +647,21 @@ export function ExecutionsTab() {
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
       cell: (r) => r.scheduleName || <EmptyCell />,
     },
-    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.startedAt) },
+    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.startedAt) },
     // 2.6.2 — hidden until asked for: Started and Duration say the same.
-    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.completedAt) },
+    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.completedAt) },
     {
       key: "user",
-      label: "User",
+      label: TRIGGERED_BY,
       sortKey: "user",
       width: COL_W.user,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
-      cell: (r) => (r.manual ? (r.triggeredBy ?? <EmptyCell />) : "Cronomicon"),
+      // 2.7.2 (F2): how the run was started, in the shared words (it said
+      // "Cronomicon" for every run a person did not start).
+      cell: (r) => {
+        const by = runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName });
+        return <span title={by}>{by}</span>;
+      },
     },
     {
       key: "duration",
@@ -715,7 +713,7 @@ export function ExecutionsTab() {
             can produce a run of any result and "why did this run?" is the
             question the implicit reaction graph otherwise leaves unanswerable. */}
         <FilterSelect
-          label="Trigger"
+          label={TRIGGERED_BY}
           value={TRIGGER_LABELS[triggerFilter] ?? TRIGGER_ALL}
           options={Object.values(TRIGGER_LABELS)}
           onChange={(v) => setTriggerFilter(TRIGGER_WIRE[v] ?? "")}
@@ -732,38 +730,7 @@ export function ExecutionsTab() {
             the operator did not choose on this page must be visible and
             reversible, or the short table has no stated reason. */}
         {(reactedTo || traceFocus) && (
-          <span
-            data-testid="reacted-to-chip"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "5px 8px 5px 10px",
-              borderRadius: c.radiusChip,
-              border: `1px solid ${c.border}`,
-              background: c.accentBg,
-              color: c.text,
-              fontSize: c.fontSm,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span style={{ color: c.textSec }}>{reactedTo ? "Triggered by run:" : "Run:"}</span>
-            <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{(reactedTo || traceFocus).slice(0, 8)}</strong>
-            <button
-              onClick={() => {
-                const next = new URLSearchParams(searchParams);
-                next.delete("reactedTo");
-                next.delete("trace");
-                setSearchParams(next, { replace: true });
-                pager.setPage(0);
-              }}
-              aria-label="Clear the run pivot"
-              title="Show runs from every cause"
-              style={{ background: "none", border: "none", color: c.textSec, cursor: "pointer", fontSize: c.fontSm, padding: 0, lineHeight: 1 }}
-            >
-              ✕
-            </button>
-          </span>
+          <RunPivotChip reactedTo={reactedTo} trace={traceFocus} onClear={() => pager.setPage(0)} />
         )}
         {/* CS-2 — a server-side filter the operator did not set from this page
             must be visible and reversible here. Without the chip, arriving from
@@ -900,12 +867,15 @@ export function RunDetail({ traceId }: { traceId: string }) {
             {d.traceId}
           </Field>
           {/* E-4: statusLabel, not the wire value. The collapsed row's badge
-              says "Failed"; expanding it used to say "danger", and appended a
-              raw statusReason like `runner_lost` that appears nowhere else in
-              the UI. */}
+              says "Failed"; expanding it used to say "danger". The reason in
+              words, a stored code in its tooltip (P12-2). */}
           <Field label="Result">
             {statusLabel(d.status)}
-            {d.statusReason ? ` (${d.statusReason.replace(/_/g, " ")})` : ""}
+            {d.statusReason && (
+              <>
+                {" "}(<Reason stored={d.statusReason} text={d.statusReasonText} />)
+              </>
+            )}
             {isRunnerLost(d.status, d.statusReason) && (
               <span style={{ marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
                 <LostBadge />
@@ -930,7 +900,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           {d.freezeOverride && (
             <Field label="Started during a freeze">
               Started during {freezesWords(d.freezeOverride.freezes)} by <strong>{d.freezeOverride.by}</strong>
-              {d.freezeOverride.at && <> at {fmtInAppZone(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
+              {d.freezeOverride.at && <> at {fmtStampFull(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
             </Field>
           )}
           {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
@@ -950,8 +920,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
             <Field label="SSH certificates">
               {(d.sshCertificates ?? []).map((cert) => (
                 <div key={cert.serial + cert.at} style={{ fontSize: c.fontSm, marginBottom: 4 }}>
-                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtInAppZone(cert.at)} for{" "}
-                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtInAppZone(cert.validBefore)}
+                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtStampFull(cert.at)} for{" "}
+                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtStampFull(cert.validBefore)}
                   {cert.sourceAddresses.length > 0 && <> from {cert.sourceAddresses.join(", ")}</>}; serial{" "}
                   <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.serial}</span>, key id{" "}
                   <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.keyId}</span>, CA{" "}
@@ -959,7 +929,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
                   {cert.revokedAt && (
                     <span style={{ color: c.warning }}>
                       {" "}
-                      — revoked {fmtInAppZone(cert.revokedAt)}
+                      — revoked {fmtStampFull(cert.revokedAt)}
                       {cert.revokedBy ? ` (${cert.revokedBy})` : ""}
                     </span>
                   )}
@@ -990,8 +960,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
               the reverse is a query, and an operator mid-incident needs whichever
               one they are standing on. */}
           {d.reactedToRunId && (
-            <Field label="Triggered by">
-              <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
+            <Field label={TRIGGERED_BY}>
+              Reaction to <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
             </Field>
           )}
           <Field label="Set off">
@@ -1014,10 +984,19 @@ export function RunDetail({ traceId }: { traceId: string }) {
           <Field label="Duration" isMono>
             {fmtDuration(d.durationMs)}
           </Field>
-          <Field label="Queued at">{fmtTime(d.queuedAt)}</Field>
-          <Field label="Started at">{fmtTime(d.startedAt)}</Field>
-          <Field label="Completed at">{fmtTime(d.completedAt)}</Field>
-          <Field label="Triggered By">{d.manual ? (d.triggeredBy ?? "—") : "Cronomicon (scheduled)"}</Field>
+          <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
+          <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
+          <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
+          {/* A run a reaction started says so above, with the link. */}
+          {!d.reactedToRunId && <Field label={TRIGGERED_BY}>
+            {d.workflowTraceId ? (
+              <>
+                Workflow step of <WorkflowRunLink run={d} />
+              </>
+            ) : (
+              runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })
+            )}
+          </Field>}
           {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
           {/* CAL — the structured provenance of the suppression, named so the
               audit answer is legible on the row itself and not only in the filter. */}
@@ -1027,7 +1006,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           {/* SL-3 — the log below may be served from the archive tier once the
               local file is reaped; naming the moment it was copied is what lets
               an operator trust a log that outlived its disk. */}
-          {d.logArchivedAt && <Field label="Log archived to S3">{fmtTime(d.logArchivedAt)}</Field>}
+          {d.logArchivedAt && <Field label="Log archived to S3">{fmtStampFull(d.logArchivedAt)}</Field>}
         </div>
       )}
       {/* 2.5.2 OP4 — what a shift knew about this run, between its fields and
@@ -1038,7 +1017,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
           kind="run"
           traceId={d.traceId}
           agencyId={d.ownerAgency}
-          offerAck={["danger", "failure", "killed", "running"].includes(d.status ?? "")}
+          offerAck={isFailed(d.status) || d.status === "running"}
         />
       )}
       {/* 2.7.0 — what the run was handed, where and as whom, under the Run
@@ -1117,14 +1096,14 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
         <Section
           title="What the script received"
           collapseId="history.received"
-          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${unfilled.length === 1 ? "" : "s"} unfilled` : undefined}
+          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${byCount(unfilled.length, "", "s")} unfilled` : undefined}
         >
           {/* T2.2 — the run-input audit leads: "this ran without a value someone
               said was required" is the first thing an auditor needs. */}
           {unfilled.length > 0 && (
             <div style={{ marginBottom: 8 }}>
               <div style={{ fontSize: c.fontSm, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}40`, borderRadius: c.radiusSurface, padding: "8px 10px" }}>
-                ⚠ Ran with {unfilled.length} required input{unfilled.length === 1 ? "" : "s"} unfilled: {mono(unfilled.join(", "))}
+                ⚠ Ran with {unfilled.length} required input{byCount(unfilled.length, "", "s")} unfilled: {mono(unfilled.join(", "))}
                 <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>
                   {o.promptAcknowledged
                     ? "The operator was shown this in the Run dialog and chose to run without it."

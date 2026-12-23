@@ -8,6 +8,7 @@ import { c } from "../../theme";
 import { AlertBanner, ConfirmDialog, InlineLoading } from "../../components/ui";
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
+import { agencyLabel } from "../../globalName";
 
 type LocalRunner = components["schemas"]["LocalRunner"];
 type Agency = { id: string; name: string };
@@ -49,7 +50,7 @@ export function LocalRunnerSection({ canWrite }: { canWrite: boolean }) {
   const agencies = (Array.isArray(agenciesQ.data) ? agenciesQ.data : []).filter((a) => a.id !== GLOBAL_AGENCY);
   const owner = lr.owner && lr.owner.id !== GLOBAL_AGENCY ? lr.owner : null;
   const ownerName = owner?.name ?? "";
-  const nameOf = (id: string) => agencies.find((a) => a.id === id)?.name ?? id;
+  const nameOf = (id: string) => agencyLabel(id, agencies.find((a) => a.id === id)?.name);
 
   const put = async (body: { ownerAgency?: string; enabled?: boolean; maxConcurrent?: number }) => {
     setSaving(true);

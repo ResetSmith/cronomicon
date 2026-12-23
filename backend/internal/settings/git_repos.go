@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // A repository per agency (2.4.0; GR-1, GR-9). Global's repository is the row
@@ -244,7 +244,7 @@ func PutAgencyRepo(ctx context.Context, database *sql.DB, appCfg *config.Config,
 		inp.Kind = RepoKindFromURL(inp.RepoUrl)
 	}
 	if created {
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		if _, err := database.ExecContext(ctx,
 			`INSERT INTO git_repos (id, agency_id, created_by, created_at, last_modified_by, last_modified_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			repoID, agencyID, actor, now, actor, now); err != nil {

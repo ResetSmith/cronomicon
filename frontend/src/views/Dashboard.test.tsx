@@ -119,6 +119,10 @@ describe("Dashboard → Score normalisation", () => {
 const feeds = vi.hoisted(() => ({
   failed: [] as unknown[],
   warned: [] as unknown[],
+  // 2.7.2 P12-5: GET /workflow-runs?ownFailure=true; null = it does not answer.
+  stopped: [] as unknown[] | null,
+  // Set, that answer waits for it.
+  stoppedAfter: null as Promise<void> | null,
   upcoming: [] as unknown[],
   // The Score's own read (2.4.4): set, /runs with a page answers one run a
   // page, of this many in all.
@@ -156,6 +160,12 @@ vi.mock("../api/client", async (importOriginal) => {
             return { data: { items: [run], totalItems: feeds.scoreTotal, totalPages: feeds.scoreTotal, page } };
           }
         }
+        if (path === "/workflow-runs") {
+          const q = opts?.params?.query;
+          if (!q?.ownFailure || !q.endedFrom) throw new Error("the Dashboard asks for the workflows that failed by themselves, by when they ended");
+          if (feeds.stoppedAfter) await feeds.stoppedAfter;
+          return feeds.stopped ? { data: { items: feeds.stopped, totalItems: feeds.stopped.length } } : { error: { message: "no" } };
+        }
         return { data: { items: [], totalItems: 0 } };
       }),
     } as unknown as typeof actual.api,
@@ -182,6 +192,8 @@ const renderDashboard = async (withProbe = false) => {
 beforeEach(() => {
   feeds.failed = [];
   feeds.warned = [];
+  feeds.stopped = [];
+  feeds.stoppedAfter = null;
   feeds.upcoming = [];
   feeds.scoreTotal = null;
   resetScoreRunsCache();
@@ -487,6 +499,23 @@ describe("Dashboard → Current status", () => {
     expect(screen.getByText("Failed ×3")).toBeTruthy();
   });
 
+  it("says which workflow a failed job is part of (2.7.2)", async () => {
+    const step = { ...FAILED, workflowTraceId: "wf-1", workflowName: "nightly-load" };
+    feeds.failed = [step, { ...step, traceId: "t-2" }, { ...FAILED, traceId: "t-3", jobName: "report" }];
+    await renderDashboard();
+    const rows = await screen.findAllByTestId("attention-row");
+    const text = (name: string) => rows.find((r) => r.textContent!.startsWith(name))!.textContent;
+    expect(text("k8s-node-drain")).toContain("· in nightly-load");
+    expect(text("report")).not.toContain("·");
+  });
+
+  it("names the newest run's workflow, a warning's too (2.7.2)", async () => {
+    feeds.failed = [{ ...FAILED, workflowTraceId: "wf-1", workflowName: "nightly-load", startedAt: ago(60 * 60_000), completedAt: ago(59 * 60_000) }];
+    feeds.warned = [{ ...FAILED, traceId: "w-1", status: "warning", workflowTraceId: "wf-2", workflowName: "hourly", startedAt: ago(11 * 60_000), completedAt: ago(10 * 60_000) }];
+    await renderDashboard();
+    expect((await screen.findByTestId("attention-row")).textContent).toContain("· in hourly and 1 other");
+  });
+
   it("keeps warnings in the list, sorted below failures (CS-Q1)", async () => {
     feeds.failed = [FAILED];
     feeds.warned = [{ traceId: "w-1", jobName: "cert-renewal", status: "warning", startedAt: ago(11 * 60_000), completedAt: ago(10 * 60_000) }];
@@ -518,5 +547,97 @@ describe("Dashboard → the Score's readout", () => {
     const note = await screen.findByTestId("score-cut");
     expect(note.textContent).toContain("Showing the newest 5 of 1,350 runs");
     expect(note.textContent).not.toContain("one agency at a time");
+  });
+});
+
+// 2.7.2 P12-5 (UN-Q19): a workflow that failed because a step never started has
+// no failed job, and the page said "All 2 jobs healthy".
+describe("Dashboard → a workflow no failed job speaks for", () => {
+  const why = "load did not start: a run for this job is already active";
+  const stopped = (over: Record<string, unknown> = {}) => ({
+    traceId: "wr-1", workflowUid: "wf-1", workflowName: "nightly", status: "danger", completedAt: ago(60_000), statusReason: why, ...over,
+  });
+  const strip = () => screen.getByLabelText("Status");
+  const failed = (name: string, over: Record<string, unknown>) => ({ jobName: name, jobUid: name, status: "danger", completedAt: ago(90_000), workflowName: "nightly", ...over });
+
+  it("is said in the strip and listed with its reason, and opens its own run", async () => {
+    feeds.stopped = [stopped()];
+    await renderDashboard(true);
+    const row = await screen.findByTestId("attention-row");
+    expect(row.textContent).toContain("nightly· workflowFailed" + why);
+    expect(strip().textContent).toContain("1 workflow needs attention.1 workflow run stopped in the last 24 hours.");
+    expect(screen.queryByText(/healthy/)).toBeNull();
+    fireEvent.click(row);
+    expect(screen.getByTestId("location").textContent).toBe("/runs?tab=workflow-runs&trace=wr-1");
+  });
+
+  it("speaks for the step a restart ended with it, not for a job that failed by itself", async () => {
+    feeds.stopped = [stopped({ statusReason: "Cronomicon restarted", endedRuns: ["r-cut", "r-nested"] }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
+    feeds.failed = [
+      failed("cut-off", { traceId: "r-cut", statusReason: "orchestrator_lost", workflowTraceId: "wr-1" }),
+      // A step of a sub-workflow: its workflow run is not the listed one.
+      failed("nested", { traceId: "r-nested", statusReason: "orchestrator_lost", workflowTraceId: "wr-1-child" }),
+      failed("own", { traceId: "r-own", workflowTraceId: "wr-1" }),
+      // Its workflow is not on the list: nothing else tells of it.
+      failed("alone", { traceId: "r-alone", statusReason: "orchestrator_lost", workflowTraceId: "wr-9" }),
+    ];
+    await renderDashboard();
+    const text = (await screen.findAllByTestId("attention-row")).map((r) => r.textContent ?? "");
+    expect(text).toHaveLength(3);
+    expect(text[0]).toContain("nightly· workflowFailed ×2Cronomicon restarted");
+    expect(text.join()).toContain("own· in nightly");
+    expect(text.join()).toContain("alone");
+    expect(text.join()).not.toMatch(/cut-off|nested/);
+    expect(strip().textContent).toContain("2 jobs and 1 workflow need attention.2 failed · 2 workflow runs stopped in the last 24 hours.");
+  });
+
+  it("shows the words of a stored code", async () => {
+    feeds.stopped = [stopped({ statusReason: "some_code", statusReasonText: "what it means" })];
+    await renderDashboard();
+    expect((await screen.findByText("what it means")).title).toBe("some_code");
+  });
+
+  it("brings a dismissed strip back when another workflow stops", async () => {
+    feeds.stopped = [stopped()];
+    await renderDashboard();
+    fireEvent.click(await screen.findByRole("button", { name: /Dismiss this alert/ }));
+    expect(screen.queryByLabelText("Status")).toBeNull();
+    cleanup();
+    feeds.stopped = [stopped(), stopped({ traceId: "wr-2", workflowUid: "wf-2", workflowName: "month-end" })];
+    await renderDashboard();
+    await waitFor(() => expect(strip().textContent).toContain("2 workflows need attention."));
+  });
+
+  it("claims nothing while it cannot tell", async () => {
+    feeds.stopped = null;
+    await renderDashboard();
+    await screen.findByText("Could not check for failures.");
+    expect(screen.queryByText(/healthy/)).toBeNull();
+  });
+
+  it("says that a list is missing beside what the others hold", async () => {
+    feeds.stopped = null;
+    feeds.failed = [failed("alone", { traceId: "r-alone" })];
+    await renderDashboard();
+    await waitFor(() => expect(strip().textContent).toContain("1 failed in the last 24 hours. Not everything could be checked."));
+  });
+
+  it("waits for every list, so a dismissed strip does not come back while they load", async () => {
+    let answer = () => {};
+    feeds.stoppedAfter = new Promise<void>((r) => { answer = r; });
+    feeds.failed = [failed("alone", { traceId: "r-alone" })];
+    await renderDashboard();
+    await screen.findByText("alone");
+    expect(screen.queryByLabelText("Status")).toBeNull();
+    answer();
+    await waitFor(() => expect(strip().textContent).toContain("1 job needs attention."));
+    expect(strip().textContent).not.toContain("Not everything");
+  });
+
+  it("is said where there is no job left at all", async () => {
+    jobsFeed.length = 0;
+    feeds.stopped = [stopped()];
+    await renderDashboard();
+    await waitFor(() => expect(strip().textContent).toContain("1 workflow needs attention."));
   });
 });

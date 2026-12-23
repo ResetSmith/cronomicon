@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/backup"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The backup keys (2.5.1 SG1): the age public keys every nightly snapshot is
@@ -131,7 +131,7 @@ func SetBackupRecipients(ctx context.Context, database *sql.DB, recipients []str
 	if err != nil {
 		return BackupKeys{}, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO settings(key, value, last_modified_by, last_modified_at) VALUES(?, ?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value,
@@ -210,7 +210,7 @@ func SeedBackupRecipientsFromEnv(ctx context.Context, database *sql.DB, raw stri
 	const actor = "system (env bootstrap)"
 	res, err := database.ExecContext(ctx, `
 		INSERT INTO settings(key, value, last_modified_by, last_modified_at) VALUES(?, ?, ?, ?)
-		ON CONFLICT(key) DO NOTHING`, backupRecipientsKey, string(b), actor, time.Now().UTC().Format(time.RFC3339))
+		ON CONFLICT(key) DO NOTHING`, backupRecipientsKey, string(b), actor, timetext.Now())
 	if err != nil {
 		return false, err
 	}

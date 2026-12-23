@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/inventory"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Sentinel errors the API handlers map to HTTP status codes (M5).
@@ -24,12 +24,6 @@ var (
 	// ErrProjectionDegraded — can't import from an unparsed inventory (409).
 	ErrProjectionDegraded = errors.New("inventory projection is unavailable; fix the inventory before importing hosts")
 )
-
-// InventoryInput is the PUT /scopes/{id}/inventory body.
-type InventoryInput struct {
-	Raw    string
-	Format string
-}
 
 // InventoryImportResult is the import-hosts outcome.
 type InventoryImportResult struct {
@@ -297,7 +291,7 @@ func PutScopeInventory(ctx context.Context, database *sql.DB, id, raw, format, a
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE scopes SET raw_inventory=?, inventory_format=?, projection_status=?, projection_json=?,
 		                  last_modified_by=?, last_modified_at=? WHERE id=?`,
@@ -370,7 +364,7 @@ func ImportScopeHosts(ctx context.Context, database *sql.DB, id string, hosts []
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	nullOf := func(s string) any {
 		if s == "" {
 			return nil

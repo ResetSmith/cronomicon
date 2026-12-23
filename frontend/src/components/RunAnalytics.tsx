@@ -1,6 +1,9 @@
+import { Reason } from "./Reason";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { c } from "../theme";
+import { fmtDuration } from "../utils/datetime";
+import { byCount } from "../utils/words";
 
 // Run analytics (SL-E): stat tiles + most-common-failure list over a picked
 // window. The per-day charts this panel once drew (OutcomeBars / DurationLine)
@@ -8,7 +11,7 @@ import { c } from "../theme";
 // one remaining run chart. Theme tokens are still read at render, never hoisted
 // to module consts (theme-staleness rule).
 
-type Failure = { reason: string; count: number };
+type Failure = { reason: string; text?: string; count: number };
 // The API also returns per-day `buckets`; the charts that consumed them were
 // removed (JP-1) and the field is deliberately not modeled here.
 type Analytics = {
@@ -34,17 +37,6 @@ const WINDOWS = [
   { label: "30d", days: 30 },
   { label: "90d", days: 90 },
 ];
-
-function fmtMs(ms?: number | null): string {
-  if (ms == null || ms <= 0) return "—";
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rem = Math.round(s % 60);
-  if (m < 60) return `${m}m ${rem}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
 
 function Stat({ label, value, tone, hint }: { label: string; value: string; tone?: string; hint?: string }) {
   return (
@@ -99,7 +91,7 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
         <span style={{ fontSize: c.fontXs, color: c.textSec }}>
           {loading
             ? "Loading…"
-            : `${data?.total ?? 0} run${(data?.total ?? 0) === 1 ? "" : "s"} in the last ${
+            : `${data?.total ?? 0} run${byCount((data?.total ?? 0), "", "s")} in the last ${
                 data?.windowDays ?? days
               } days${(data?.skipped ?? 0) > 0 ? ` · ${data?.skipped} suppressed` : ""}`}
         </span>
@@ -140,8 +132,8 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
           />
         ) : null}
         <Stat label="Failures" value={String(data?.failure ?? 0)} tone={(data?.failure ?? 0) > 0 ? c.danger : undefined} />
-        <Stat label="Median" value={fmtMs(data?.p50Ms)} hint="Median duration across the window." />
-        <Stat label="p95" value={fmtMs(data?.p95Ms)} hint="95th-percentile duration — the slow tail." />
+        <Stat label="Median" value={fmtDuration(data?.p50Ms, { precise: true })} hint="Median duration across the window." />
+        <Stat label="p95" value={fmtDuration(data?.p95Ms, { precise: true })} hint="95th-percentile duration — the slow tail." />
         <Stat
           label="Late"
           value={String(data?.slaBreaches ?? 0)}
@@ -167,7 +159,7 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
               style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: c.fontSm, paddingBottom: 3 }}
             >
               <span style={{ color: c.danger, fontWeight: 700, minWidth: 26 }}>{f.count}</span>
-              <span style={{ color: c.textSec, wordBreak: "break-word" }}>{f.reason}</span>
+              <span style={{ color: c.textSec, wordBreak: "break-word" }}><Reason stored={f.reason} text={f.text} /></span>
             </div>
           ))}
         </div>

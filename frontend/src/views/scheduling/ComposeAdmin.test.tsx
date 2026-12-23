@@ -111,7 +111,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await expandRow("nightly");
     expect(screen.queryByRole("button", { name: "+ New schedule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByText(/changing it requires the Compose permission on its agency/)).toBeTruthy();
+    expect(screen.getByText(/changing it requires the Create jobs & workflows permission on its agency/)).toBeTruthy();
   });
 
   it("lets a Finance composer author Finance's schedule, naming the agency, and not Tax's", async () => {
@@ -131,7 +131,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await openCatalog();
     await expandRow("weekly");
     await waitFor(() => expect(btn("Edit").disabled).toBe(true));
-    expect(btn("Edit").title).toBe("This schedule belongs to Tax — only that agency's composers can change it.");
+    expect(btn("Edit").title).toBe("This schedule belongs to Tax — only someone with Create jobs & workflows on it can change it.");
     expect(btn("Delete").disabled).toBe(true);
     expect(screen.getByRole("note").textContent).toMatch(/belongs to Tax/);
   });
@@ -150,7 +150,7 @@ describe("Schedule Builder — the page itself (I2; R8)", () => {
   it("says what it takes to a caller who composes nowhere", async () => {
     at("/schedule-builder", <ScheduleBuilder />);
     const note = await waitFor(() => screen.getByRole("note"));
-    expect(note.textContent).toMatch(/Compose permission on the agency the schedule belongs to/);
+    expect(note.textContent).toMatch(/Create jobs & workflows permission on the agency the schedule belongs to/);
     expect(screen.queryByRole("button", { name: /Create schedule|Save/ })).toBeNull();
   });
 
@@ -193,7 +193,7 @@ describe("Calendars tab — a calendar is its agency's (I2; R8)", () => {
 
     fireEvent.click(rowButton("freeze"));
     await waitFor(() => expect(screen.getByText(/Viewing the working calendar/)).toBeTruthy());
-    await waitFor(() => expect(screen.getByRole("note").textContent).toMatch(/Tax's — only that agency's composers/));
+    await waitFor(() => expect(screen.getByRole("note").textContent).toMatch(/Tax's — only someone with Create jobs & workflows on it/));
     expect(gets.find((g) => g.path === "/calendars/{name}")?.query).toMatchObject({ agencyId: "ag-tax" });
     // Its "global" reaches Tax's schedules only (2.4.0): the box says whose.
     expect(screen.getByText(/Freeze: forbid its days to every start of Tax/)).toBeTruthy();

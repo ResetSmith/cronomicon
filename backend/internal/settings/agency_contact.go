@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
+
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // maxAgencyContact matches an annotation's contact (api/annotations_mount.go):
@@ -33,7 +34,7 @@ func SetAgencyContact(ctx context.Context, database *sql.DB, agencyID, contact, 
 	if ag.Contact == contact {
 		return ag, nil
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx,
 		`UPDATE agencies SET contact = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
 		contact, actor, now, agencyID); err != nil {

@@ -130,9 +130,9 @@ func TestTheFirersStartTheWorkflowTheyAreHanded(t *testing.T) {
 	twoNightlies(f)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	ScheduledFirer(f.e.db, log)(ctx, scheduler.WorkflowFire{
+	ScheduledFirer(f.e.db, log, nil)(ctx, scheduler.WorkflowFire{
 		UID: "w-tax", Source: "cronomicon", Name: "nightly", ScheduleName: "tax-at-three"})
-	PendingFirer(f.e.db, log)(ctx, scheduler.PendingWorkflowFire{
+	PendingFirer(f.e.db, log, nil)(ctx, scheduler.PendingWorkflowFire{
 		UID: "w-fin", Source: "cronomicon", Name: "nightly", TriggeredBy: "someone", TriggerKind: "manual"})
 
 	for who, want := range map[string]struct{ uid, step string }{
@@ -153,8 +153,8 @@ func TestTheFirersStartTheWorkflowTheyAreHanded(t *testing.T) {
 	// A fire that names no workflow, of a name two hold, starts nothing.
 	var before, after int
 	_ = f.e.db.QueryRow(`SELECT COUNT(*) FROM workflow_runs`).Scan(&before)
-	ScheduledFirer(f.e.db, log)(ctx, scheduler.WorkflowFire{Source: "cronomicon", Name: "nightly", ScheduleName: "whose"})
-	PendingFirer(f.e.db, log)(ctx, scheduler.PendingWorkflowFire{Source: "cronomicon", Name: "nightly", TriggeredBy: "whoever"})
+	ScheduledFirer(f.e.db, log, nil)(ctx, scheduler.WorkflowFire{Source: "cronomicon", Name: "nightly", ScheduleName: "whose"})
+	PendingFirer(f.e.db, log, nil)(ctx, scheduler.PendingWorkflowFire{Source: "cronomicon", Name: "nightly", TriggeredBy: "whoever"})
 	_ = f.e.db.QueryRow(`SELECT COUNT(*) FROM workflow_runs`).Scan(&after)
 	if after != before {
 		t.Errorf("%d runs were started by fires that name no workflow, of a name two workflows hold", after-before)

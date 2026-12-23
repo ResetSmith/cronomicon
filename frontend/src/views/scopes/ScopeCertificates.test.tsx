@@ -275,7 +275,7 @@ describe("ScopeCertificatesField — the review of SC6", () => {
 
   // Finding 8: with no active issuer the route takes only a keyed Prepare or
   // break-glass run while the agency has CAs; a key and a become secret need
-  // Manage Env Vars.
+  // Manage variables & secrets.
   it("offers only what the route takes with no active issuer", async () => {
     serve({ sshAuth: "key", slot: "active", hosts: [] }, [agent], [], undefined, []);
     renderField();
@@ -289,7 +289,7 @@ describe("ScopeCertificatesField — the review of SC6", () => {
     await waitFor(() => expect(again.disabled).toBe(false));
   });
 
-  it("refuses a keyed run to someone without Manage Env Vars, saying why", async () => {
+  it("refuses a keyed run to someone without Manage variables & secrets, saying why", async () => {
     caps.manageEnvVars = false;
     serve({ sshAuth: "key", slot: "active", caFingerprint: "SHA256:ca", hosts: [{ host: "web01", state: "not_tested" }] });
     renderField();
@@ -298,7 +298,7 @@ describe("ScopeCertificatesField — the review of SC6", () => {
     fireEvent.click(prepare);
     fireEvent.change(screen.getByLabelText("Log in as"), { target: { value: "deploy" } });
     const start = screen.getByRole("button", { name: "Start: Prepare hosts" }) as HTMLButtonElement;
-    await waitFor(() => expect(start.title).toMatch(/Manage Env Vars/));
+    await waitFor(() => expect(start.title).toMatch(/Manage variables & secrets/));
     expect(start.disabled).toBe(true);
     expect((screen.getByLabelText("With the key") as HTMLSelectElement).disabled).toBe(true);
   });

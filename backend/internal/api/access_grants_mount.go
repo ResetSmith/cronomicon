@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyctx"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
@@ -14,6 +13,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Access grants (RB-18, the rbac-update plan Phase 2).
@@ -281,7 +281,7 @@ func (s *Server) handleCreateAccessGrant(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	newID := db.NewID()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	var agency any
 	if in.AgencyID != "" {
 		agency = in.AgencyID
@@ -344,7 +344,7 @@ func (s *Server) handleUpdateAccessGrant(w http.ResponseWriter, r *http.Request)
 		!s.requireGroupListed(w, r, id, in.AdGroup, in.AgencyID, in.AllScopes, false) {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	var agency any
 	if in.AgencyID != "" {
 		agency = in.AgencyID

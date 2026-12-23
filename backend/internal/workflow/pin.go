@@ -10,9 +10,9 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // 2.6.0 DS3a (DS-10, question 282): a step of a workflow built in the app
@@ -449,7 +449,7 @@ func PinStoredSteps(ctx context.Context, database *sql.DB, log *slog.Logger) (Pi
 	}
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, ?, 'system (2.6.0 upgrade)', ?)
-		ON CONFLICT(key) DO NOTHING`, pinStepsMarker, "pinned", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		ON CONFLICT(key) DO NOTHING`, pinStepsMarker, "pinned", timetext.Now()); err != nil {
 		return rep, fmt.Errorf("write %s: %w", pinStepsMarker, err)
 	}
 	rep.Complete = true

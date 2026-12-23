@@ -12,23 +12,13 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../comp
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DetailCell, DetailPanel, Disclosure, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  ConfirmDialog,
-  Modal,
-  Notice,
-  SearchBar,
-  csrfHeader,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  tdStyle,
-  } from "../envvars/ui";
+import { Btn, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle } from "../envvars/ui";
 import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
 import { ScopeCertificatesField } from "./ScopeCertificates";
 import { ScopeKeyCoverage } from "../runners/HostKeys";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { When } from "../../components/When";
+import { byCount } from "../../utils/words";
 
 
 export interface ScopeRow {
@@ -309,7 +299,7 @@ export function ScopesTab({
         return (
           <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
             {row.scope}
-            <span title={`${n} pragma parse error${n === 1 ? "" : "s"}`} aria-label={`${n} pragma parse error${n === 1 ? "" : "s"}`} style={{ color: c.warning, fontSize: c.fontSm }}>
+            <span title={`${n} pragma parse error${byCount(n, "", "s")}`} aria-label={`${n} pragma parse error${byCount(n, "", "s")}`} style={{ color: c.warning, fontSize: c.fontSm }}>
               ⚠
             </span>
           </span>
@@ -391,7 +381,7 @@ export function ScopesTab({
       width: COL_W.updated,
       fixed: true,
       tdStyle: { textAlign: "right", color: c.textSec, fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
-      cell: (row) => fmtDate(row.lastChangedAt),
+      cell: (row) => <When iso={row.lastChangedAt} />,
     },
   ]);
 
@@ -576,7 +566,7 @@ export function ScopesTab({
                                 color: c.warning,
                               }}
                             >
-                              <strong>Pragma error{pragmaErrors.length === 1 ? "" : "s"}:</strong>{" "}
+                              <strong>Pragma error{byCount(pragmaErrors.length, "", "s")}:</strong>{" "}
                               {pragmaErrors.map((err, i) => (
                                 <span key={i} style={{ marginRight: 12 }}>
                                   {err.line != null && <code style={{ fontFamily: c.mono, fontSize: c.fontXs }}>line {err.line}</code>}{" "}
@@ -614,7 +604,7 @@ export function ScopesTab({
                                     ? "Not bound to named runners"
                                     : serving === 0
                                       ? `${bound.length} bound, none can claim work`
-                                      : `${bound.length} bound runner${bound.length === 1 ? "" : "s"}`;
+                                      : `${bound.length} bound runner${byCount(bound.length, "", "s")}`;
                             const sectionKey = (name: string) => `${s.id ?? s.scope}:${name}`;
                             // 2.7.0: the three sections are remembered in this
                             // browser per page (scopes.<name>), as every panel's

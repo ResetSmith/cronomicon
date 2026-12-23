@@ -332,12 +332,15 @@ describe("axis", () => {
 // SR-1 — the readout's trigger and runner phrases.
 describe("triggerLabel / runnerLabel", () => {
   it("names the person for a manual run and the schedule for a scheduled one", () => {
-    expect(triggerLabel({ triggerKind: "manual", triggeredBy: "ops@example.com" })).toBe("by ops@example.com");
-    expect(triggerLabel({ triggerKind: "scheduled", scheduleName: "nightly" })).toBe("schedule nightly");
-    expect(triggerLabel({ triggerKind: "scheduled" })).toBe("scheduled");
+    // 2.7.2 (F2): the shared words (runVocabulary), as History says them.
+    expect(triggerLabel({ triggerKind: "manual", triggeredBy: "ops@example.com" })).toBe("ops@example.com");
+    expect(triggerLabel({ triggerKind: "scheduled", scheduleName: "nightly" })).toBe("Schedule nightly");
+    expect(triggerLabel({ triggerKind: "scheduled" })).toBe("Schedule");
+    expect(triggerLabel({ triggerKind: "webhook", triggeredBy: "svc:ci" })).toBe("Token ci");
+    expect(triggerLabel({ triggerKind: "manual", triggeredBy: "ops@example.com", setupAction: "prepare" })).toBe("Setup run by ops@example.com");
   });
   it("reads a person with no kind as manual, and never invents a label for an unknown kind", () => {
-    expect(triggerLabel({ triggeredBy: "ops@example.com" })).toBe("by ops@example.com");
+    expect(triggerLabel({ triggeredBy: "ops@example.com" })).toBe("ops@example.com");
     expect(triggerLabel({ triggerKind: "promotion-adhoc" })).toBe("promotion-adhoc");
     expect(triggerLabel({})).toBe("");
   });

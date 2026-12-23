@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
-import { statusLabel, jobStatusLabel, matchesStatus, matchesTags, Section, Field, FormField, Disclosure, SectionLabel, DetailCell, CappedList, LIST_MAX_H } from "./ui";
+import { statusLabel, matchesStatus, matchesTags, Section, Field, FormField, Disclosure, SectionLabel, DetailCell, CappedList, LIST_MAX_H } from "./ui";
 
-// The canonical display vocabulary (V1.1-4) and its job-state sibling. These map
-// raw wire/DB tokens onto the labels the whole app shows (VC.1). The one subtle
-// rule is the queued fold: statusLabel folds queued→Running (correct for a run
-// result), jobStatusLabel does NOT (a job whose next run is queued reads
-// "Queued", not "Running" — else it contradicts a "Running Now: 0" tile).
+// The canonical display vocabulary (V1.1-4): raw wire/DB tokens onto the labels
+// the whole app shows (VC.1). Queued is its own word since 2.7.2.
 
 describe("statusLabel", () => {
   it("maps every known run/job token to its canonical label", () => {
@@ -24,7 +21,7 @@ describe("statusLabel", () => {
       ["skipped", "Skipped"],
       ["cancelled", "Cancelled"],
       ["running", "Running"],
-      ["queued", "Running"], // run-result fold
+      ["queued", "Queued"],
       ["paused", "Paused"],
       ["idle", "Idle"],
     ];
@@ -38,26 +35,6 @@ describe("statusLabel", () => {
   });
 });
 
-describe("jobStatusLabel", () => {
-  it("does NOT fold queued→Running for job states", () => {
-    expect(jobStatusLabel("queued")).toBe("Queued");
-    expect(jobStatusLabel("idle")).toBe("Idle");
-    expect(jobStatusLabel("paused")).toBe("Paused");
-    expect(jobStatusLabel("running")).toBe("Running");
-  });
-
-  it("delegates terminal/unknown tokens to statusLabel", () => {
-    expect(jobStatusLabel("danger")).toBe("Failed");
-    expect(jobStatusLabel("success")).toBe("Success");
-    expect(jobStatusLabel(null)).toBe("—");
-  });
-
-  it("diverges from statusLabel exactly on queued", () => {
-    expect(statusLabel("queued")).toBe("Running");
-    expect(jobStatusLabel("queued")).toBe("Queued");
-  });
-});
-
 // F-3 — the one filter predicate. Its whole contract is that it agrees with
 // statusLabel by construction, so a status filter can never exclude a row that
 // carries its own label. The three hand-rolled copies it replaced (ExecutionsTab's
@@ -65,7 +42,7 @@ describe("jobStatusLabel", () => {
 describe("matchesStatus (canonical filter predicate)", () => {
   it("matches every wire alias that renders under the chosen label", () => {
     for (const wire of ["danger", "failed", "failure", "killed"]) expect(matchesStatus("Failed", wire)).toBe(true);
-    for (const wire of ["running", "queued"]) expect(matchesStatus("Running", wire)).toBe(true);
+    expect(matchesStatus("Queued", "queued")).toBe(true);
     for (const wire of ["success", "ok"]) expect(matchesStatus("Success", wire)).toBe(true);
     expect(matchesStatus("Cancelled", "cancelled")).toBe(true);
   });
@@ -73,6 +50,7 @@ describe("matchesStatus (canonical filter predicate)", () => {
   it("excludes a row whose label differs", () => {
     expect(matchesStatus("Failed", "success")).toBe(false);
     expect(matchesStatus("Running", "skipped")).toBe(false);
+    expect(matchesStatus("Running", "queued")).toBe(false);
     expect(matchesStatus("Success", "warning")).toBe(false);
     expect(matchesStatus("Failed", undefined)).toBe(false);
   });

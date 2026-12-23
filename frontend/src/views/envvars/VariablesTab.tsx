@@ -7,41 +7,11 @@ import { MoveAgency } from "./MoveAgency";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  DetailGrid,
-  DetailLabel,
-  DetailRow,
-  Modal,
-  NamespaceHelp,
-  Notice,
-  ReferenceField,
-  ScopeFilterSelect,
-  SearchBar,
-  UsageCell,
-  csrfHeader,
-  detailBoxStyle,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  ALL_SCOPE_OPTION,
-  matchesScope,
-  scopeCell,
-  scopeForWrite,
-  AmbiguityBadge,
-  OwnerChip,
-  ShadowBadge,
-  useAmbiguityWarnings,
-  useReferenceUsage,
-  useShadowWarnings,
-  valueBoxStyle,
-} from "./ui";
+import { Btn, Chevron, ConfirmDialog, DetailGrid, DetailLabel, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueBoxStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { agencyWideLabel, pickedAgencyName, useAgencyWide } from "./scopeOption";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { fmtStampFull } from "../../utils/datetime";
 
 interface EnvVarRow {
   // UUIDv7 (K-3) — this said `number` on the strength of an openapi.yaml
@@ -384,7 +354,7 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                                   value={<UsageCell {...usage.usageFor("var", v.key)} />}
                                 />
                                 <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Last Modified" value={fmtDate(v.lastModifiedAt)} />
+                                <DetailRow label="Last Modified" value={fmtStampFull(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
                               </div>
                             </div>

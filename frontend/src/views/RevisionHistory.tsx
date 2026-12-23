@@ -3,7 +3,7 @@ import { api, csrfHeader, errMsg } from "../api/client";
 import { c } from "../theme";
 import { Btn, Modal } from "../components/ui";
 import { RepairDialog, isRepairRequired, type RepairBody } from "../components/RepairDialog";
-import { fmtInAppZone } from "../utils/datetime";
+import { fmtStampFull } from "../utils/datetime";
 
 // Revision history for one cronomicon-source definition (RH-F).
 //
@@ -185,7 +185,7 @@ export function RevisionHistory({
                   </div>
                   <div style={{ fontSize: c.fontXs, color: c.textSec }}>{r.actor}</div>
                   <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
-                    {fmtInAppZone(r.createdAt)}
+                    {fmtStampFull(r.createdAt)}
                   </div>
                 </div>
               );

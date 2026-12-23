@@ -33,11 +33,11 @@ func checkHandoverWaiting(ctx context.Context, database *sql.DB) error {
 		      FROM definition_moves m JOIN jobs j ON j.uid = m.uid
 		     WHERE m.kind = 'job' AND m.direction = 'handover' AND j.source = 'cronomicon' AND j.deleted_at IS NULL
 		    UNION ALL
-		    SELECT COALESCE(NULLIF(f.owner_agency, ''), 'global'), 'workflow', f.name, m.marked_at
+		    SELECT `+agencyid.Owner("f.owner_agency")+`, 'workflow', f.name, m.marked_at
 		      FROM definition_moves m JOIN workflows f ON f.uid = m.uid
 		     WHERE m.kind = 'workflow' AND m.direction = 'handover' AND f.source = 'cronomicon' AND f.deleted_at IS NULL
 		    UNION ALL
-		    SELECT COALESCE(NULLIF(s.owner_agency, ''), 'global'), 'schedule', s.name, m.marked_at
+		    SELECT `+agencyid.Owner("s.owner_agency")+`, 'schedule', s.name, m.marked_at
 		      FROM definition_moves m JOIN schedules s ON s.uid = m.uid
 		     WHERE m.kind = 'schedule' AND m.direction = 'handover' AND s.source = 'cronomicon' AND s.deleted_at IS NULL
 		) w LEFT JOIN agencies a ON a.id = w.agency

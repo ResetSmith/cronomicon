@@ -7,9 +7,12 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
 import { useAgencyOptional } from "../../agency";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
 import { AlertBanner, ConfirmDialog, SearchBar, SkeletonRows, SortableLabel, DocLink } from "../../components/ui";
-import { Btn, Card, csrfHeader, errMsg, fmtDateTime, inputStyle, tdStyle, thStyle } from "./ui";
+import { Btn, Card, csrfHeader, errMsg, inputStyle, tdStyle, thStyle } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
+import { PERMISSIONS, PERMISSION_ORDER } from "../../api/permissions";
+import { agencyLabel, agencyLabelOr } from "../../globalName";
 
 type RecentLogin = components["schemas"]["RecentLogin"];
 type Role = components["schemas"]["Role"];
@@ -30,36 +33,12 @@ const useRoles = (bump?: number) => {
   return { roles: rows<Role>(q.data), loading: q.loading, error: q.error };
 };
 
-// The seven permissions (eight until 2.6.0 removed Publish), in wire order, with the labels the editor renders. Kept
-// beside the type so adding one to the contract surfaces here as a missing entry
-// rather than silently disappearing from the UI.
-const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = [
-  { key: "triggerJobs", label: "Trigger jobs", hint: "Run jobs and workflows, within the scopes this role is granted." },
-  { key: "killJobs", label: "Kill jobs", hint: "Stop, pause and resume runs, within the scopes this role is granted." },
-  { key: "manageEnvVars", label: "Manage variables & secrets", hint: "Create, edit and reveal variables and secrets." },
-  { key: "configureApp", label: "Configure application", hint: "Settings, integrations, scopes, runners and SSH configuration." },
-  { key: "manageRoles", label: "Manage roles & access", hint: "This screen: roles and access grants." },
-  // AF-2. The hint states BOTH halves of the rule: it is agency-bound, and
-  // Global's definitions are a global administrator's. Since 2.4.x reusable
-  // schedules and calendars, and since 2.5.0 (SO-2) the recycle bin and a
-  // definition's revisions, are compose on their own agency, not admin-only.
-  {
-    key: "compose",
-    label: "Create jobs & workflows",
-    hint:
-      "Author jobs, workflows, reusable schedules and calendars within the agencies this role is granted, " +
-      "and restore their deleted definitions from the Recycle Bin.",
-  },
-  // 2.5.9 FO-2, FO-10. The permission that sets a freeze is the one that
-  // walks through it.
-  {
-    key: "manageFreezes",
-    label: "Manage freezes",
-    hint:
-      "Set, schedule and lift freezes (an agency's freeze calendars; on every agency, the installation freeze and the " +
-      "catalogue's), and start one run during a freeze, with a reason, recorded and announced.",
-  },
-];
+// The seven permissions (eight until 2.6.0 removed Publish), in wire order,
+// with their words and hints from the one table (api/permissions.ts, 2.7.2).
+const PERMISSION_LABELS: { key: keyof RolePermissions; label: string; hint: string }[] = PERMISSION_ORDER.map((key) => ({
+  key,
+  ...PERMISSIONS[key],
+}));
 
 const EMPTY_PERMS: RolePermissions = {
   triggerJobs: false,
@@ -121,7 +100,7 @@ const LOGIN_SORT_COLS: SortColumn<RecentLogin>[] = [
 const GRANT_SORT_COLS: SortColumn<AccessGrant>[] = [
   { key: "adGroup", get: (g) => g.adGroup, type: "text" },
   { key: "role", get: (g) => g.role, type: "text" },
-  { key: "where", get: (g) => (g.allScopes ? "All scopes" : g.agencyName || g.agencyId || ""), type: "text" },
+  { key: "where", get: (g) => (g.allScopes ? "All scopes" : agencyLabelOr(g.agencyId, g.agencyName, "")), type: "text" },
 ];
 
 // The Honest View (A3.2) — users appear only after their first successful OIDC
@@ -265,7 +244,7 @@ export function UsersAccessSection() {
       width: RECENT_LOGINS_COL_W.firstSeen,
       fixed: true,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: ({ u }) => fmtDateTime(u.firstSeenAt),
+      cell: ({ u }) => fmtStamp(u.firstSeenAt),
     },
     {
       key: "lastSeen",
@@ -274,7 +253,7 @@ export function UsersAccessSection() {
       width: RECENT_LOGINS_COL_W.lastSeen,
       fixed: true,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: ({ u }) => fmtDateTime(u.lastSeenAt),
+      cell: ({ u }) => fmtStamp(u.lastSeenAt),
     },
   ]);
 
@@ -347,7 +326,7 @@ function AccessGrantsCard() {
   // LR-9 — Global is not separately grantable: a grant that reaches Global's
   // rows is one on every agency. So it is not offered as an agency to grant on
   // or to filter by.
-  const grantable = agencies.filter((a) => a.id !== "global");
+  const grantable = agencies.filter((a) => a.id !== GLOBAL_AGENCY);
 
   const [adGroup, setAdGroup] = useState("");
   const [role, setRole] = useState("");
@@ -377,7 +356,7 @@ function AccessGrantsCard() {
   // server now refuses it (agency_context_mismatch). So "where" is the agency
   // in use; in Global it is "every agency", for a global administrator.
   const ag = useAgencyOptional();
-  const fixedWhere: string | null = ag ? (ag.agency === "global" ? (canGrantEverywhere ? "*" : "") : ag.agency) : null;
+  const fixedWhere: string | null = ag ? (ag.agency === GLOBAL_AGENCY ? (canGrantEverywhere ? "*" : "") : ag.agency) : null;
   const where = fixedWhere ?? wherePick;
   const listQ = useGet<{ groups?: string[] }>(
     () =>
@@ -387,7 +366,9 @@ function AccessGrantsCard() {
     [where],
   );
   const listed = !where || where === "*" || listQ.loading || listQ.error ? null : (listQ.data?.groups ?? []);
-  const whereName = grantable.find((a) => a.id === where)?.name ?? where;
+  // The agency in use is named by the context, whatever the card's own
+  // /agencies read has done (the review of phase 7).
+  const whereName = fixedWhere && ag && where === ag.agency ? ag.agencyName : agencyLabel(where, grantable.find((a) => a.id === where)?.name);
 
   // RF-18 — find/filter/sort. Search matches the group AND the where, because
   // "who can touch Tax?" and "what does SG-Ops hold?" are the two questions this
@@ -397,7 +378,7 @@ function AccessGrantsCard() {
   const [agencyFilter, setAgencyFilter] = useState("");
   const visible = grants.filter((g) => {
     const q = search.trim().toLowerCase();
-    const whereText = g.allScopes ? "all scopes" : (g.agencyName || g.agencyId || "").toLowerCase();
+    const whereText = g.allScopes ? "all scopes" : agencyLabelOr(g.agencyId, g.agencyName, "").toLowerCase();
     if (q && !(g.adGroup ?? "").toLowerCase().includes(q) && !whereText.includes(q)) return false;
     if (roleFilter && g.role !== roleFilter) return false;
     // "*" filters to the unrestricted grants — the ones worth auditing first,
@@ -565,7 +546,7 @@ function AccessGrantsCard() {
           {!grantsQ.loading && grants.length === 0 && (
             <tr>
               <td style={tdStyle()} colSpan={4}>
-                {ag && ag.agency !== "global" && !ag.onOverview ? (
+                {ag && ag.agency !== GLOBAL_AGENCY && !ag.onOverview ? (
                   // 2.5.6 ON-2: the list is the agency in use's (2.4.4), so the
                   // sentence is about it, and global administrators reach it
                   // through their grant on every agency.
@@ -588,7 +569,7 @@ function AccessGrantsCard() {
               <td style={tdStyle()}>{g.role}</td>
               <td style={tdStyle()}>
                 <span style={{ fontSize: c.fontXs, padding: "2px 8px", borderRadius: c.radiusChip, border: `1px solid ${c.border}`, color: g.allScopes ? c.warning : c.textSec }}>
-                  {g.allScopes ? "All scopes" : (g.agencyName || g.agencyId)}
+                  {g.allScopes ? "All scopes" : agencyLabelOr(g.agencyId, g.agencyName, "")}
                 </span>
               </td>
               <td style={{ ...tdStyle(), textAlign: "right" }}>
@@ -608,7 +589,7 @@ function AccessGrantsCard() {
             <>
               Members of <strong style={{ fontFamily: c.mono }}>{deleting.adGroup}</strong> lose{" "}
               <strong>{deleting.role}</strong> on{" "}
-              <strong>{deleting.allScopes ? "all scopes" : (deleting.agencyName || deleting.agencyId)}</strong>.
+              <strong>{deleting.allScopes ? "all scopes" : agencyLabelOr(deleting.agencyId, deleting.agencyName, "")}</strong>.
               Anyone whose access came only from this grant keeps none at all.
               <div style={{ marginTop: 10 }}>
                 This also <strong>signs out every other operator</strong>.

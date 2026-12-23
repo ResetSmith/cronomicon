@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../components/RepoPicker";
 import { useGet, rows, useClientPager, useColumnWidths, useInlineTags, useTableSort } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
@@ -8,14 +8,16 @@ import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
+import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle, codeBlock } from "../components/ui";
 import { ScriptVariablesPanel } from "../components/ScriptVariables";
 import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { useAllScripts, scriptDisplayPath } from "../utils/scripts";
-import { fmtInAppZone } from "../utils/datetime";
 import { type SortColumn } from "../utils/sort";
+import { fmtStamp, fmtStampFull } from "../utils/datetime";
+import { shortHash } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 type Script = components["schemas"]["Script"];
 // CO-4 — the table row: the script plus the per-render-mode display name.
@@ -147,7 +149,7 @@ export function Scripts() {
     const { error: err } = await api.POST("/git/sync", { params: { header: csrfHeader, query: { repo: pullRepo.id } } });
     setPulling(false);
     if (err) {
-      setNotice({ kind: "error", text: (err as { message?: string })?.message ?? "git pull failed" });
+      setNotice({ kind: "error", text: errMsg(err, "git pull failed") });
     } else {
       setNotice({ kind: "info", text: `Pull of ${repoLabel(pullRepo)} repository started — list will refresh.` });
       setBump((b) => b + 1);
@@ -256,7 +258,7 @@ export function Scripts() {
       sortKey: "usedBy",
       width: SCRIPT_COL_W.usedBy,
       tdStyle: { color: c.textSec },
-      cell: ({ s }) => `${s.usedByCount ?? 0} job${(s.usedByCount ?? 0) !== 1 ? "s" : ""}`,
+      cell: ({ s }) => `${s.usedByCount ?? 0} job${byCount((s.usedByCount ?? 0), "", "s")}`,
     },
     {
       key: "createdAt",
@@ -264,7 +266,7 @@ export function Scripts() {
       sortKey: "createdAt",
       width: SCRIPT_COL_W.createdAt,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ s }) => fmtWhen(s.createdAt),
+      cell: ({ s }) => fmtStamp(s.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -272,7 +274,7 @@ export function Scripts() {
       sortKey: "lastModifiedAt",
       width: SCRIPT_COL_W.lastModifiedAt,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ s }) => fmtWhen(s.lastModifiedAt),
+      cell: ({ s }) => fmtStamp(s.lastModifiedAt),
     },
     {
       key: "expand",
@@ -510,7 +512,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         <Field label="Run type" value={s.runType ?? "—"} mono />
         <Field label="Source file" value={s.sourcePath ?? "—"} mono />
         <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtWhen(s.syncedAt)} />
+        <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
       </div>
 
       <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="scripts.tags">
@@ -566,7 +568,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         </div>
       </Section>
 
-      <Section title={`Used by ${usedBy.length} job${usedBy.length !== 1 ? "s" : ""}`} collapseId="scripts.usedBy">
+      <Section title={`Used by ${usedBy.length} job${byCount(usedBy.length, "", "s")}`} collapseId="scripts.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job references this script yet — it is an orphan.
@@ -659,7 +661,7 @@ function CodeBlockWithCopy({ text }: { text: string }) {
   return (
     <div style={{ position: "relative" }}>
       <CopyButton text={text} overlay variant="btn" ariaLabel="Copy script to clipboard" />
-      <pre style={codeBlock()}>{text}</pre>
+      <pre style={codeBlock(320)}>{text}</pre>
     </div>
   );
 }
@@ -670,31 +672,8 @@ function sourceKind(s: Script): string {
   return s.sourceKind || "—";
 }
 
-function shortHash(h?: string | null): string {
-  if (!h) return "—";
-  const hex = h.replace(/^sha256:/, "");
-  return hex.length > 12 ? hex.slice(0, 12) : hex;
-}
 
-function fmtWhen(v?: string | null): string {
-  return fmtInAppZone(v);
-}
 
 // Computed at call time (not a module-level const) so a theme toggle re-reads
 // the active palette — module-level token capture freezes the load-time theme.
 // See theme.ts: "never capture token values in module-level constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  overflowY: "auto",
-  whiteSpace: "pre-wrap",
-  maxHeight: 320,
-});

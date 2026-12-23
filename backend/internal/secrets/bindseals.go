@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/config"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // bindSealsMarker records that every sealed value is bound (2.5.1 SG2.10).
@@ -161,7 +161,7 @@ func BindSeals(ctx context.Context, database *sql.DB, cfg *config.Config) (BindS
 	}
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, ?, 'system (2.5.1 upgrade)', ?)
-		ON CONFLICT(key) DO NOTHING`, bindSealsMarker, "bound", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		ON CONFLICT(key) DO NOTHING`, bindSealsMarker, "bound", timetext.Now()); err != nil {
 		return rep, fmt.Errorf("write %s: %w", bindSealsMarker, err)
 	}
 	RefuseUnboundSeals(true)

@@ -133,7 +133,7 @@ func TestGR2_TheEnvironmentOverridesAreReadByNoRepository(t *testing.T) {
 	pool := openTestPool(t)
 	ctx := context.Background()
 	cfg := grWebhookCfg()
-	cfg.GitLabBaseURL = "https://git.example/global/defs.git"
+	t.Setenv("CRONOMICON_GITLAB_BASE_URL", "https://git.example/global/defs.git")
 	cfg.GitLabWriteBranch = "env-branch"
 	cfg.WebhookSecret = "env-webhook-secret" // as config.Load reads it
 	t.Setenv("CRONOMICON_GITLAB_TOKEN", "env-token-for-global")

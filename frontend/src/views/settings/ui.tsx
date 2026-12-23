@@ -3,7 +3,7 @@ import { c } from "../../theme";
 import { useGet } from "../../hooks";
 import { Btn as KitBtn, InfoBody, InfoToggle, InlineLoading } from "../../components/ui";
 import { errMsg as toErrMsg } from "../../api/client";
-import { fmtInAppZone } from "../../utils/datetime";
+import { ToggleChip } from "../../components/ui";
 
 // csrfHeader (a type-satisfying placeholder; the client middleware injects the
 // real double-submit token) and errMsg now live in api/client.ts — re-exported
@@ -66,31 +66,10 @@ export function Toggle(props: { on: boolean; onChange: () => void; onColor?: str
 }
 
 // ── Pill chip (for multi-select filters) ──
+// The settings screens' filter chip is the shared ToggleChip, with its dot
+// (2.7.2 F12: this one was a bare clickable span, no keyboard, no name).
 export function Chip(props: { label: string; on: boolean; onClick: () => void }) {
-  return (
-    <span
-      onClick={props.onClick}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 7,
-        padding: "6px 12px",
-        // A filter toggle, not a status — chip shape (B-3/VU-17). The comment
-        // above still says "pill" because that is what the component was called.
-        borderRadius: c.radiusChip,
-        cursor: "pointer",
-        userSelect: "none",
-        fontSize: c.fontXs,
-        fontWeight: 500,
-        border: `1px solid ${props.on ? c.primary : c.border}`,
-        background: props.on ? `${c.primary}26` : "transparent",
-        color: props.on ? c.primary : c.textSec,
-      }}
-    >
-      <span style={{ width: 7, height: 7, borderRadius: "50%", background: props.on ? c.primary : c.textSec }} />
-      {props.label}
-    </span>
-  );
+  return <ToggleChip {...props} dot />;
 }
 
 // ── Status badge (SSH host verification) ──
@@ -244,10 +223,3 @@ export function Status({ loading, error, saveErr }: { loading: boolean; error: s
   );
 }
 
-// App-zone datetime for the settings views (timezone-update §5.2). A thin domain
-// wrapper over the shared fmtInAppZone core (utils/datetime) — the same core every
-// view's formatter routes through, including the like-named thin wrappers in
-// Jobs/Workflows, so all absolute timestamps render in the application timezone.
-export function fmtDateTime(iso?: string | null): string {
-  return fmtInAppZone(iso);
-}

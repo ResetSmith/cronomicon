@@ -10,13 +10,13 @@ import (
 	"maps"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/secretstore"
 	"github.com/ResetSmith/cronomicon/internal/secretstore/hashicorp"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // A Vault per agency (2.5.1 SG3, SG-20 to SG-27; migration 1630).
@@ -471,7 +471,7 @@ func PutAgencyVault(ctx context.Context, database *sql.DB, cfg *config.Config, a
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO agency_vaults (agency_id, provider, credential_enc, settings_json,
 		                           created_by, created_at, last_modified_by, last_modified_at)

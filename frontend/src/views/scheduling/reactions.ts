@@ -9,6 +9,8 @@
 import { api } from "../../api/client";
 import { rows, useGet } from "../../hooks";
 import type { components } from "../../api/schema";
+import { c } from "../../theme";
+import { statusTone } from "../../components/ui";
 
 export type Reaction = components["schemas"]["Reaction"];
 
@@ -89,3 +91,17 @@ export function secondsLabel(n?: number): string {
   if (n % 60 === 0) return `${n / 60}m`;
   return `${n}s`;
 }
+
+// reactionOutcomeTone is the colour of a reaction's outcome (2.7.2 F5): the
+// run vocabulary's tones for success and failure, and two of its own that are
+// deliberate. `stopped` is NEUTRAL, not red: a human ended the upstream and
+// did not say what it meant, and red would re-assert the conflation the
+// outcome exists to avoid. `any` is info. ReactionsTab and ReactionPanels
+// each had a copy.
+export function reactionOutcomeTone(outcome?: string | null): string {
+  if (outcome === "success") return statusTone("success").color;
+  if (outcome === "failure") return statusTone("failure").color;
+  if (outcome === "stopped") return c.textSec;
+  return c.info;
+}
+

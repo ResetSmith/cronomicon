@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Agency is the wire representation of an agency — a network-isolation zone that
@@ -227,7 +227,7 @@ func CreateAgency(ctx context.Context, database *sql.DB, inp AgencyInput, actor 
 		return nil, fmt.Errorf("agency name is required")
 	}
 	id := db.NewID()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	_, err := database.ExecContext(ctx,
 		`INSERT INTO agencies (id, name, description, created_by, created_at, last_modified_by, last_modified_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -251,7 +251,7 @@ func UpdateAgency(ctx context.Context, database *sql.DB, id string, inp AgencyIn
 	}
 	// 2.5.2 GR: the built-in agency is renamed like any other, and no name is
 	// reserved; names are unique, which the catalog's constraint enforces.
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	// The rename and its propagation to waiting runs are one transaction: a run
 	// stores its agencies by NAME, and the claim matches those names against the
 	// live catalog, so a rename that reached the catalog and not the runs would
@@ -552,7 +552,7 @@ type rowQuerier interface {
 // for the refusal's wording, and again inside it, where nothing else can
 // write: the write lock is taken at BEGIN (db.go, _txlock=immediate).
 func countCascades(ctx context.Context, q rowQuerier, id string, inUse *AgencyInUseError) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if err := q.QueryRowContext(ctx, `SELECT
 	      (SELECT COUNT(*) FROM access_grants WHERE agency_id = ?1),
 	      (SELECT COUNT(*) FROM service_accounts WHERE agency_id = ?1 AND revoked_at IS NULL),
@@ -971,7 +971,7 @@ func SetRunnerAgencies(ctx context.Context, database *sql.DB, assignments []Runn
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	var changed []string // "name: A, B" per runner whose set actually changed
 	for _, a := range assignments {
 		// DRF-5: what was the set BEFORE, so an unchanged runner writes no row —

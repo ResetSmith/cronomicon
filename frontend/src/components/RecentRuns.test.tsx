@@ -20,8 +20,8 @@ type Run = components["schemas"]["Run"];
 afterEach(cleanup);
 
 const RUNS = [
-  { traceId: "019f0000-1111-2222-3333-aaaaaaaaaaaa", status: "success", startedAt: "2026-07-14T10:00:00Z", durationMs: 4200, exitCode: 0, manual: true, triggeredBy: "alice@ex.com", jobName: "deploy-web" },
-  { traceId: "019f0000-1111-2222-3333-bbbbbbbbbbbb", status: "danger", startedAt: "2026-07-14T09:00:00Z", durationMs: 2100, exitCode: 1, manual: false, jobName: "db-migrate" },
+  { traceId: "019f0000-1111-2222-3333-aaaaaaaaaaaa", status: "success", startedAt: "2026-07-14T10:00:00Z", durationMs: 4200, exitCode: 0, manual: true, triggerKind: "manual", triggeredBy: "alice@ex.com", jobName: "deploy-web" },
+  { traceId: "019f0000-1111-2222-3333-bbbbbbbbbbbb", status: "danger", startedAt: "2026-07-14T09:00:00Z", durationMs: 2100, exitCode: 1, manual: false, triggerKind: "scheduled", scheduleName: "nightly", jobName: "db-migrate" },
 ] as unknown as Run[];
 
 describe("RecentRuns", () => {
@@ -48,9 +48,9 @@ describe("RecentRuns", () => {
     // Result badges go through statusLabel: success→Success, danger→Failed.
     expect(screen.getByText("Success")).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
-    // "By" column: manual → triggeredBy; scheduler-triggered → "Cronomicon".
+    // "By" column (2.7.2, the shared words): a person, or how it was started.
     expect(screen.getByText("alice@ex.com")).toBeTruthy();
-    expect(screen.getByText("Cronomicon")).toBeTruthy();
+    expect(screen.getByText("Schedule nightly")).toBeTruthy();
     // One data row per run (header row lives in <thead>).
     const bodyRows = document.querySelectorAll("tbody > tr");
     expect(bodyRows.length).toBe(RUNS.length);
@@ -110,14 +110,14 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
 
   it("names each run's job, and puts a failed run's exit code beside its result instead of in a column", () => {
     render(<RecentRuns runs={RUNS} loading={false} error={null} showJob />);
-    expect(heads()).toEqual(["Trace", "Job", "Result", "Started", "Duration", "By"]);
+    expect(heads()).toEqual(["Trace", "Job", "Result", "Started", "Duration", "Triggered By"]);
     expect(screen.getByText("deploy-web")).toBeTruthy();
     expect(screen.getByText("db-migrate")).toBeTruthy();
     expect(screen.getByTitle("Exit code 1").textContent).toBe("1");
     // Without it the columns are as they were.
     cleanup();
     render(<RecentRuns runs={RUNS} loading={false} error={null} />);
-    expect(heads()).toEqual(["Trace", "Result", "Started", "Duration", "Exit", "By"]);
+    expect(heads()).toEqual(["Trace", "Result", "Started", "Duration", "Exit", "Triggered By"]);
   });
 
   it("keeps its footer when filling, with one page size and so no size chooser", () => {
@@ -156,7 +156,9 @@ describe("RecentRuns — a list that spans jobs and fills its column", () => {
   // has nothing left; a job's own list (no Job column) and an unmeasured one keep it.
   it("drops By, not Job, when a list with a Job column is narrow", () => {
     expect(showsBy(true, 520)).toBe(false);
-    expect(showsBy(true, 600)).toBe(true);
+    // 2.7.2: the wider Started column (a date and time) moved the line to 652.
+    expect(showsBy(true, 600)).toBe(false);
+    expect(showsBy(true, 652)).toBe(true);
     expect(showsBy(true, null)).toBe(true);
     expect(showsBy(false, 300)).toBe(true);
   });

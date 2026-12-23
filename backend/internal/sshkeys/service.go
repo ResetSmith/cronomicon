@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Credential is the wire-safe representation of an ssh_credentials row — the
@@ -219,7 +219,7 @@ func (s *Service) Create(ctx context.Context, inp CreateInput, actor string) (*C
 	if err := envref.ValidateRowName(inp.Label); err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 
 	if inp.Source == "vault" {
@@ -288,7 +288,7 @@ func (s *Service) UpdateIn(ctx context.Context, q Execer, id string, inp UpdateI
 	if err := envref.ValidateRowName(inp.Label); err != nil {
 		return false, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	switch {
 	case inp.Source == "vault":

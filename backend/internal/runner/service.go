@@ -183,11 +183,6 @@ func generateToken(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(b), nil
 }
 
-// now returns the current time formatted as RFC3339 (ISO-8601, S12).
-func now() string {
-	return time.Now().UTC().Format(time.RFC3339)
-}
-
 // ErrBadTraceID rejects a trace ID that cannot safely become a filename.
 var ErrBadTraceID = errors.New("invalid trace id")
 

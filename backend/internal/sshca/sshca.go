@@ -213,16 +213,6 @@ func Lookup(id string) (Kind, error) {
 	return nil, fmt.Errorf("%w: %q", ErrUnknownKind, id)
 }
 
-// All returns every registered kind, ordered by id.
-func All() []Kind {
-	out := make([]Kind, 0, len(registry))
-	for _, k := range registry {
-		out = append(out, k)
-	}
-	slices.SortFunc(out, func(a, b Kind) int { return strings.Compare(a.ID(), b.ID()) })
-	return out
-}
-
 // failing is the issuer an agency gets when its own cannot be built (SC-7):
 // never another agency's, never the built-in CA in its place.
 type failing struct {

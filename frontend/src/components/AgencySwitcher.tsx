@@ -4,6 +4,7 @@ import { OVERVIEW, useAgency, type AgencyChoice } from "../agency";
 import { GLOBAL_AGENCY } from "../api/access";
 import { administrationLabel } from "../globalName";
 import { c } from "../theme";
+import { byCount } from "../utils/words";
 
 // 2.5.3 CA-12: Central runs nothing; among the choices it reads as what it is.
 const label = (id: string, name: string) => (id === GLOBAL_AGENCY ? administrationLabel(name) : name);
@@ -68,9 +69,9 @@ function BadgeChips({ badge }: { badge?: Badge }) {
   return (
     <span style={{ display: "inline-flex", gap: 4 }}>
       {badge.failedRuns24h > 0 &&
-        chip(badge.failedRuns24h, c.danger, `${badge.failedRuns24h} failed run${badge.failedRuns24h === 1 ? "" : "s"} in the last 24 hours`)}
+        chip(badge.failedRuns24h, c.danger, `${badge.failedRuns24h} failed run${byCount(badge.failedRuns24h, "", "s")} in the last 24 hours`)}
       {badge.openNotices > 0 &&
-        chip(badge.openNotices, c.warning, `${badge.openNotices} open notice${badge.openNotices === 1 ? "" : "s"}`)}
+        chip(badge.openNotices, c.warning, `${badge.openNotices} open notice${byCount(badge.openNotices, "", "s")}`)}
     </span>
   );
 }

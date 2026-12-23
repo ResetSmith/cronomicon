@@ -23,6 +23,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/knownhostsline"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Host-key trust — the ledger, and everything that writes to it (SB band;
@@ -508,7 +509,7 @@ func (s *Service) resolveBatch(ctx context.Context, runnerID string, approve, re
 		}
 	}
 
-	ts := now()
+	ts := timetext.Now()
 	var entries []ledgerEntry
 	scopes := map[string]bool{}
 	for _, group := range []struct {
@@ -921,7 +922,7 @@ func (s *Service) commitCandidates(ctx context.Context, runnerID, runnerName, sc
 	res.Approved = len(entries)
 	if len(entries) > 0 {
 		res.BatchID = db.NewID()
-		if err := writeLedger(ctx, tx, res.BatchID, runnerID, runnerName, actor, now(), entries); err != nil {
+		if err := writeLedger(ctx, tx, res.BatchID, runnerID, runnerName, actor, timetext.Now(), entries); err != nil {
 			return res, err
 		}
 	}
@@ -1077,7 +1078,7 @@ func (s *Service) HandleRemoveHostKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		name = runnerID // the record outlives the runner; so can the removal
 	}
-	ts, actor := now(), sessionActor(r)
+	ts, actor := timetext.Now(), sessionActor(r)
 	if _, err := tx.ExecContext(r.Context(),
 		`UPDATE host_key_ledger SET superseded_at = ? WHERE id = ?`, ts, ledgerID); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "internal", "db error")
@@ -1152,7 +1153,7 @@ func (s *Service) takeLedgerLines(ctx context.Context, runnerID, where, stampCol
 	if len(ids) == 0 {
 		return nil
 	}
-	ts := now()
+	ts := timetext.Now()
 	for _, id := range ids {
 		if _, err := s.db.ExecContext(ctx,
 			`UPDATE host_key_ledger SET `+stampCol+` = ? WHERE id = ?`, ts, id); err != nil {
@@ -1190,7 +1191,7 @@ func (s *Service) takeUntrustHosts(ctx context.Context, runnerID string) []strin
 		   AND EXISTS (SELECT 1 FROM host_key_ledger f
 		                WHERE f.runner_id = host_key_ledger.runner_id
 		                  AND f.known_hosts_line = host_key_ledger.known_hosts_line
-		                  AND f.decision = 'approved' AND f.superseded_at IS NULL)`, now(), runnerID); err != nil {
+		                  AND f.decision = 'approved' AND f.superseded_at IS NULL)`, timetext.Now(), runnerID); err != nil {
 		s.log.Error("settle superseded host keys", "runner_id", runnerID, "error", err)
 		return nil
 	}
@@ -1313,7 +1314,7 @@ func (s *Service) HandleUploadKnownHosts(w http.ResponseWriter, r *http.Request)
 		}
 		accepted++
 	}
-	ts := now()
+	ts := timetext.Now()
 	if _, err := tx.ExecContext(r.Context(),
 		`UPDATE runners SET known_hosts_reported_at = ?, known_hosts_truncated = ? WHERE id = ?`,
 		ts, truncated, runnerID); err != nil {

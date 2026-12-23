@@ -2218,7 +2218,12 @@ export interface paths {
          * @description Records of Cronomicon→GitLab pushes. 1-year retention per A4. Since
          *     v2.4.0 (GR-26) a publish to an agency's repository is listed for that
          *     agency's people and for those whose grant reaches every agency;
-         *     publishes to Global's, for every session.
+         *     publishes to the built-in agency's repository only for those whose
+         *     grant reaches every agency (the reading rule, v2.5.0 C2; this text said
+         *     "for every session" until v2.7.2, which the code has not done since).
+         *     v2.7.2: History offers this tab only while there is a record to show
+         *     (it asks `pageSize=1` for the count), and a new installation's demo
+         *     data has none.
          *
          *     **History since v2.6.0.** Cronomicon no longer pushes to a repository
          *     (`POST /schedules/publish` and assignment by commit are removed), so
@@ -3061,7 +3066,7 @@ export interface paths {
          *
          *     How it connects follows where the scope stands (question 254): on a
          *     `key` scope, and for `prepare_new`, `login` with `sshCredential` (a
-         *     key the scope's agency may use; Manage Env Vars on its agency; 422
+         *     key the scope's agency may use; Manage variables & secrets on its agency; 422
          *     `key_not_assigned` for a key restricted to no runner); on a
          *     `certificate` scope, `login` alone, which a runner's grant must cover
          *     (422 `login_not_granted`). A run that logs in with a certificate
@@ -3094,7 +3099,7 @@ export interface paths {
          *     (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
          *     left. The run is of the hosts judged here (always recorded), never of
          *     a host a sync adds while it waits. A secret named for `becomeSecret`
-         *     needs Manage Env Vars on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
+         *     needs Manage variables & secrets on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
          *     CSRF required.
          */
         post: operations["startScopeSetupRun"];
@@ -7168,8 +7173,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Store the caller's own default agency (v2.4.4)
-         * @description The caller's own choice of where a visit starts: an agency they may read, `global`, or `overview` for one whose grant reaches every agency; `null` clears it. Anything else is 422 `invalid_default_agency`, whether or not the agency exists. A default the caller later loses access to is ignored, not removed. CSRF required. Answers as GET /me/context.
+         * Store the caller's own choices (v2.4.4; the clock v2.7.2)
+         * @description The caller's own choices, each saved on its own: a field left out is KEPT, a field sent as `null` is cleared, and a body that names neither field is 422 `validation_failed` (before v2.7.2 a body without `defaultAgencyId`, `{}` included, cleared the default; send `null`). `defaultAgencyId` is where a visit starts: an agency they may read, `global`, or `overview` for one whose grant reaches every agency. Anything else is 422 `invalid_default_agency`, whether or not the agency exists. A default the caller later loses access to is ignored, not removed; an empty string clears it as `null` does. `clock` (v2.7.2) is how the app shows them times, `24h` or `12h`; `null` is the default, 24-hour; anything else, the empty string included, is 422 `invalid_clock`. A field that is not a string or null, or a body that is not an object, is 422 `invalid_json`. Field names are matched exactly (since v2.7.2: `defaultagencyid` is not `defaultAgencyId`); other fields are ignored. Nothing is written unless every named field is valid. CSRF required. Answers as GET /me/context.
          */
         put: operations["putMyPreferences"];
         post?: never;
@@ -7681,10 +7686,10 @@ export interface components {
         /** @enum {string} */
         RunType: "bash" | "ansible" | "terraform" | "powershell" | "perl" | "python";
         /**
-         * @description Aggregate job state shown in the Jobs table.
+         * @description Aggregate job state shown in the Jobs table: paused, else the newest run that ran (running, queued, success, warning; a failed or killed one is danger), else idle. v2.7.2: a job whose last run warned is `warning`; before, it was `danger`, so `GET /jobs?status=danger` no longer lists it and `?status=warning` does.
          * @enum {string}
          */
-        JobStatus: "running" | "success" | "danger" | "paused" | "idle" | "queued";
+        JobStatus: "running" | "success" | "warning" | "danger" | "paused" | "idle" | "queued";
         /**
          * @description success | warning | danger map to the prototype's history statuses; killed runs surface as danger with a reason; cancelled is a display-only status for a soft-cancelled workflow run (WB-S2).
          * @enum {string}
@@ -7887,6 +7892,8 @@ export interface components {
             readonly lastSkippedAt?: string | null;
             /** @description Why that fire was suppressed, in the same wording History records. */
             readonly lastSkipReason?: string | null;
+            /** @description v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code. */
+            readonly lastSkipReasonText?: string;
             /** Format: date-time */
             readonly nextRunAt?: string | null;
             /**
@@ -8682,6 +8689,8 @@ export interface components {
             readonly lastSkippedAt?: string | null;
             /** @description Why that fire was suppressed. */
             readonly lastSkipReason?: string | null;
+            /** @description v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code. */
+            readonly lastSkipReasonText?: string;
             /** Format: date-time */
             readonly nextRunAt?: string | null;
             /** Format: date-time */
@@ -8788,7 +8797,7 @@ export interface components {
          *
          *     A schedule built in the app belongs to one agency (v2.4.0), named by
          *     `ownerAgency` on create (Global's when absent). Creating, editing or
-         *     deleting one takes compose on that agency (403 otherwise); until v2.4.0
+         *     deleting one takes `compose` on that agency (403 otherwise); until v2.4.0
          *     every one was Global's and only an administrator holding compose and
          *     configureApp on every agency wrote them. A job or workflow binds its own
          *     agency's schedules only. The name is unique within the agency (409 when
@@ -8879,7 +8888,7 @@ export interface components {
             missing?: boolean;
         };
         ReactionInput: {
-            /** @description Slug form: lowercase letters, digits, hyphen or underscore. */
+            /** @description Slug form: lowercase letters, digits, hyphen or underscore, starting with a letter or digit, at most 64 (the pattern stated from v2.7.2, enforced before). */
             name: string;
             /** @enum {string} */
             onKind: "job" | "workflow";
@@ -8949,7 +8958,7 @@ export interface components {
          * @description A named set of wall-clock dates. Bound to schedule entries in two
          *     polarities; see ScheduleInput.skipCalendars / onlyCalendars.
          *
-         *     A calendar belongs to one agency (v2.4.0). Writing it takes compose on
+         *     A calendar belongs to one agency (v2.4.0). Writing it takes `compose` on
          *     that agency (403 otherwise), and since v2.5.9 (FO-11) a freeze
          *     calendar (`global`) takes manageFreezes there instead: every write
          *     needs the permission of the calendar's kind before AND after the
@@ -9493,7 +9502,14 @@ export interface components {
             /** @description Definitions of its agency that had the new name before a rename; a trigger still calling one of them by it will reach this one. */
             takesFormerNameOf: components["schemas"]["RenameRef"][];
         };
+        /**
+         * @description v2.7.2 — how a run or a workflow run was started, as stored: `manual` (a person; a setup run is `manual` with a `setupAction`), `scheduled`, `reaction`, `workflow` (a workflow's step, or a sub-workflow's run) and `webhook` (a service account's token, `triggeredBy` `svc:<name>`, or a file arrival, `watcher:<runner>`). Since v2.7.2 a service account's workflow start is `webhook` too (it was `manual`; migration 2030 relabels past ones).
+         * @enum {string}
+         */
+        TriggerKind: "manual" | "scheduled" | "workflow" | "webhook" | "reaction";
         Run: {
+            /** @description How the run was started (v2.7.2; sent since before, now declared). */
+            readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /** @description Whose the run is (v2.4.4, migration 1480); Global's is `global`. A link to another agency's run switches to its agency, and the Operations overview's Score names it. */
             readonly ownerAgency?: string;
             /**
@@ -9722,8 +9738,10 @@ export interface components {
              */
             readonly executor?: "runner" | "ssh";
             status?: components["schemas"]["RunStatus"];
-            /** @description e.g. log_stream_lost, drain_timeout, vault_unreachable, killed. */
+            /** @description Why the run is in its state: a sentence, or a short code (runner_lost, drain_timeout, log_stream_lost, ...). The codes are stable; statusReasonText says one in words. */
             readonly statusReason?: string | null;
+            /** @description v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null. */
+            readonly statusReasonText?: string;
             readonly manual?: boolean;
             /** @description User email for manual runs; null for scheduler-triggered. */
             readonly triggeredBy?: string | null;
@@ -9755,6 +9773,8 @@ export interface components {
              * @description FK to the owning workflow run, if any (S3 — real FK, not string convention).
              */
             readonly workflowTraceId?: string | null;
+            /** @description v2.7.2. The workflow whose step this run was, by the name the workflow ran under. Absent on a run that is no workflow's step, and on a step of another agency's workflow (possible before 2.4.2). */
+            readonly workflowName?: string;
             /** @description Schedule entry that fired this run; null for manual/workflow-child runs. */
             readonly scheduleName?: string | null;
             /** @description Name of the Script this run executed, snapshotted at enqueue (B-Git §3.3); null for legacy inline jobs. */
@@ -9805,10 +9825,12 @@ export interface components {
             readonly triggeredBy?: string | null;
             /** @description Schedule entry that fired this workflow run; null for manual. */
             readonly scheduleName?: string | null;
-            /** @description Why a run is in its current state — carries the suppression message on a calendar-skipped fire. */
+            /** @description Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed. */
             readonly statusReason?: string | null;
-            /** @description manual | scheduled | webhook | reaction. */
-            readonly triggerKind?: string | null;
+            /** @description v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null. */
+            readonly statusReasonText?: string;
+            /** @description How the workflow run was started (v2.7.2 TriggerKind); null on none. */
+            readonly triggerKind?: components["schemas"]["TriggerKind"] | null;
             /**
              * @description RX — the run whose completion CAUSED this one, for a reaction-fired
              *     run; null for every other run, which is every run that existed before
@@ -9845,6 +9867,8 @@ export interface components {
             readonly durationMs?: number | null;
             /** @description True when the run was soft-cancelled (WB-S2); the status then displays as 'cancelled'. */
             readonly cancelled?: boolean;
+            /** @description v2.7.2 — with `ownFailure=true`: the job runs that were ended only because this run was cut off, its sub-workflows' included (statusReason orchestrator_lost). Absent when there are none. */
+            endedRuns?: string[];
             readonly jobTraceIds?: string[];
             /** @description 2.5.2 (OP-18) — on the list (GET /workflow-runs) only, and only on a run with entries. */
             notes?: components["schemas"]["RunNotesSummary"];
@@ -9904,6 +9928,7 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string | null;
             durationMs?: number | null;
+            /** @description Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain. */
             detail?: string | null;
             readonly logFilePath?: string | null;
             contextSnapshot?: {
@@ -9953,7 +9978,12 @@ export interface components {
             workflowId?: number | null;
             /** @description R2-1 — the permanent identity of the workflow this entry concerns; NULL on unattributable backfill rows (see `jobUid`). */
             workflowUid?: string | null;
+            /** @description On a run entry, the workflow the run was a step of (since v2.7.2). */
             workflowName?: string | null;
+            /** @description v2.7.2: why the run or workflow did not succeed, in words, where it recorded a reason that `summary` does not already give. Absent otherwise, on a run a person stopped, and once the run is past its retention. */
+            readonly reason?: string;
+            /** @description v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept). */
+            readonly note?: string;
             category?: string | null;
             action?: string | null;
             target?: string | null;
@@ -10375,8 +10405,8 @@ export interface components {
              *       imported for the scope, or no scope of its lists the host.
              *     - `agency_no_repository` — an agency has no repository connected
              *       (v2.4.0): one created without it (v2.5.1, SG-40), one from before
-             *       v2.4.0, or Global's repository with no URL in its connection and
-             *       none in CRONOMICON_GITLAB_BASE_URL. A connected repository is
+             *       v2.4.0, or Global's repository with no URL in its connection
+             *       (CRONOMICON_GITLAB_BASE_URL is not read since v2.5.3). A connected repository is
              *       never disconnected. Nothing is refused; the agency has no
              *       files to sync. Its administrator
              *       (`configureApp` on it) connects it. Subject: the agency's id.
@@ -10498,6 +10528,18 @@ export interface components {
              *       detail names the jobs (the first ten, and how many more). Subject:
              *       the agency's id. Filed under that agency. It clears when the
              *       agency has none.
+             *     - `reaction_interval_unanchored` — v2.7.2: an agency's reactions
+             *       whose minimum interval is longer than the runs retention window
+             *       (Settings → Audit & Compliance). The interval is measured from the
+             *       last delivery that fired, which is pruned with runs, so after that
+             *       it no longer holds. A reaction saved in the app is refused such an
+             *       interval; one in a file is stored as written (sync warns), and one
+             *       saved before the window was lowered is listed too. Not listed: a
+             *       disabled reaction, one of a definition in the recycle bin, and
+             *       anything while runs are kept forever (a window of 0). The detail
+             *       names each reaction with its definition and interval (the first
+             *       ten, and how many more). Subject: the agency's id. Filed under the
+             *       reacting definition's agency. It clears when the agency has none.
              *     - `handover_waiting` — v2.6.1: an agency's definitions built in the
              *       app that were marked to be handed over to its repository 14 days
              *       ago or more and whose files no sync has taken up. A reminder: a
@@ -11125,6 +11167,8 @@ export interface components {
             /** @description The window's most common failure reasons, most frequent first (max 8). */
             failures?: {
                 reason?: string;
+                /** @description v2.7.2 — the reason in words */
+                text?: string;
                 count?: number;
             }[];
         };
@@ -12743,8 +12787,20 @@ export interface components {
             secretId?: string;
             readonly secretIdSet?: boolean;
             namespace?: string | null;
-            /** @enum {string} */
+            /**
+             * @description The health of the connection IN FORCE (see source), not necessarily of the stored one.
+             * @enum {string}
+             */
             readonly status?: "ok" | "degraded" | "unconfigured";
+            /**
+             * @description v2.7.2: which connection is in force. `environment` when CRONOMICON_VAULT_ADDR and an AppRole (CRONOMICON_VAULT_ROLE_ID and CRONOMICON_VAULT_SECRET_ID, or their _FILE forms) are both set; `stored` otherwise. Every other field is the STORED connection's, whichever is in force, so saving what was read changes nothing (before 2.7.2 the read overlaid the environment's values, and saving them stored the environment's address).
+             * @enum {string}
+             */
+            readonly source?: "environment" | "stored";
+            /** @description v2.7.2: CRONOMICON_VAULT_ADDR, when it is set. In force when source is `environment`; ignored (no AppRole beside it) when `stored`. */
+            readonly environmentAddr?: string;
+            /** @description v2.7.2: CRONOMICON_VAULT_NAMESPACE, when it is set. Unlike the address it is in force on its own, whichever connection is: every request carries it, and `namespace` (the stored one) is not used while it is set. */
+            readonly environmentNamespace?: string;
         } & components["schemas"]["AuditFields"];
         NotificationConfig: {
             /** @enum {string} */
@@ -12998,6 +13054,8 @@ export interface components {
             jobName?: string | null;
             /**
              * @description Matched case-insensitively against the run's terminal status; `any` matches every run. `n-failures-window` was removed in v0.52.23 — nothing implemented the window.
+             *
+             *     v2.7.2: a WORKFLOW's failure is an outcome too when it failed because a step never started (its job was already active, is disabled, no runner took it in time): no job run failed then, so a `failure` or `any` rule whose target is `all` hears of the workflow once, with the reason. Where a step ran and failed, its job's own alert is the only one. The same is sent for a workflow that a restart of the server cut off, that ran past 24 hours, or that gave up on a step still running past its timeout.
              *
              *     `sla-breach` and `missed-run` (SL) are NOT run outcomes: one fires mid-run when a job passes its `warnAfterSeconds` or `mustFinishBy` deadline, the other when a schedule expected a fire and none appeared. `any` deliberately does NOT cover them — an operator with an "any run" rule asked about run outcomes, and silently widening it would have turned every such rule into a pager the day SL shipped.
              *
@@ -13458,6 +13516,11 @@ export interface components {
             canOverview: boolean;
             /** @description 2.5.2 (GR) — the built-in agency's name now (id `global`): Administration on a new installation (2.5.3; Central on one made with 2.5.2, Global before), until renamed. */
             globalName?: string;
+            /**
+             * @description v2.7.2 — how the caller reads times, as they chose it (PUT /me/preferences); `24h` until they choose.
+             * @enum {string}
+             */
+            clock?: "24h" | "12h";
         };
         /** @description The Operations overview (v2.4.4; GET /overview). */
         OperationsOverview: {
@@ -13492,6 +13555,10 @@ export interface components {
                 id?: string;
                 /** @description The run (or workflow run) to open. */
                 traceId?: string;
+                /** @description 2.7.2 — on a job's item, the workflow whose step the run was; absent when the job ran on its own. */
+                workflowName?: string;
+                /** @description 2.7.2 — why the run failed, in words, where it recorded a reason. */
+                reason?: string;
                 /** @description 2.5.2 (OP-1) — the job's or workflow's annotation contact; absent when it has none, and on a sync item. */
                 contact?: string;
                 /** @description 2.5.2 (OP-1) — the annotation's critical flag; absent when false. */
@@ -15904,8 +15971,12 @@ export interface operations {
                 workflowName?: string;
                 /** @description WB-D2 — narrows workflowName to one source. */
                 workflowSource?: "git" | "cronomicon";
-                /** @description Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued, matching the console's one-word fold. */
+                /** @description Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued (none is stored). */
                 status?: components["schemas"]["RunStatus"];
+                /** @description v2.7.2: true lists only the runs that failed with a reason of their own (statusReason) and no failed job to say it: a step never started, or Cronomicon stopped following the run. A sub-workflow's run is not listed (the run that started it carries the reason), nor a cancelled one. The runs an alert is sent for. */
+                ownFailure?: boolean;
+                /** @description v2.7.2: only runs that ended at or after this moment (from and to read when a run was made). */
+                endedFrom?: string;
                 /**
                  * @description CAL — return only fires suppressed by this working calendar; pass "*"
                  *     for any calendar suppression. Matches the structured
@@ -15914,8 +15985,8 @@ export interface operations {
                  *     a copy edit to the message.
                  */
                 calendar?: string;
-                /** @description RX — filter by how the workflow run was caused. */
-                triggerKind?: "manual" | "scheduled" | "webhook" | "reaction";
+                /** @description RX — filter by how the workflow run was caused (v2.7.2 TriggerKind; `workflow` is a sub-workflow's run). */
+                triggerKind?: components["schemas"]["TriggerKind"];
                 /**
                  * @description RX — the reverse because-of link: workflow runs CAUSED BY this run id.
                  *     The jobs side is the same parameter on /runs; ask both, since a
@@ -16781,9 +16852,9 @@ export interface operations {
                  * @description RX — filter by how the run was caused. `reaction` is History's answer
                  *     to "show me everything a cascade produced". v2.5.8 (SC-19): `setup`
                  *     is a scope's setup runs (Prepare hosts, Retire the static key, …),
-                 *     and `manual` leaves them out.
+                 *     and `manual` leaves them out. v2.7.2: a TriggerKind, or `setup`.
                  */
-                triggerKind?: "manual" | "scheduled" | "workflow" | "webhook" | "reaction" | "setup";
+                triggerKind?: components["schemas"]["TriggerKind"] | "setup";
                 /**
                  * @description RX — the reverse because-of link: return only runs CAUSED BY this run
                  *     id. Ask /workflow-runs the same question, since a reaction can fire
@@ -21023,6 +21094,7 @@ export interface operations {
             content: {
                 "application/json": {
                     on: boolean;
+                    /** @description Required to turn it on. Counted in characters (v2.7.2; stated in the spec from v2.7.2, enforced before). */
                     reason?: string;
                     /** Format: date-time */
                     from?: string;
@@ -24752,7 +24824,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    defaultAgencyId: string | null;
+                    defaultAgencyId?: string | null;
+                    /** @enum {string|null} */
+                    clock?: "24h" | "12h" | null;
                 };
             };
         };
@@ -24767,7 +24841,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an agency the caller may start in. */
+            /** @description Names neither field (`validation_failed`), not an agency the caller may start in (`invalid_default_agency`), not a clock (`invalid_clock`), or not a string or null (`invalid_json`). */
             422: {
                 headers: {
                     [name: string]: unknown;

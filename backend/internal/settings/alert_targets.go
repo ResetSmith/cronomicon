@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // AlertTarget is a push target (2.5.0 C4, AL-2; migration 1540): an Apprise
@@ -160,7 +160,7 @@ func GetAlertTarget(ctx context.Context, database *sql.DB, cfg *config.Config, i
 
 // CreateAlertTarget adds a push target at the end of its agency's list.
 func CreateAlertTarget(ctx context.Context, database *sql.DB, cfg *config.Config, inp AlertTargetInput, actor string) (*AlertTarget, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID() // before the seal: the URL is bound to its row (2.5.1 SG2.10)
 	stored, err := sealTargetURL(cfg, id, inp.URL)
 	if err != nil {
@@ -181,7 +181,7 @@ func CreateAlertTarget(ctx context.Context, database *sql.DB, cfg *config.Config
 // UpdateAlertTarget replaces a push target's label, service, URL and switch;
 // its agency stays. Nil when there is none.
 func UpdateAlertTarget(ctx context.Context, database *sql.DB, cfg *config.Config, id string, inp AlertTargetInput, actor string) (*AlertTarget, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	stored, err := sealTargetURL(cfg, id, inp.URL)
 	if err != nil {
 		return nil, fmt.Errorf("seal push target URL: %w", err)

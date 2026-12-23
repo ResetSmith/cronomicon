@@ -3,6 +3,7 @@ import { useAgencyOptional } from "../agency";
 import { GLOBAL_AGENCY } from "../api/access";
 import { globalAgencyName } from "../globalName";
 import { c } from "../theme";
+import { UNKNOWN_AGENCY } from "../globalName";
 
 // The "managed in Git" notice (2.6.0 DS5, DS-2, question 277). A definition is
 // Git-owned or app-owned, never both: a Git-owned one is a file of its agency's
@@ -34,7 +35,7 @@ export function useAgencyWord(agencyId: string | null | undefined): string | nul
   if (!agencyId) return null;
   if (agencyId === GLOBAL_AGENCY) return ctx?.nameOf?.(agencyId) ?? globalAgencyName();
   const name = ctx?.nameOf?.(agencyId);
-  return name && name !== agencyId ? name : null;
+  return name && name !== agencyId && name !== UNKNOWN_AGENCY ? name : null;
 }
 
 export function ManagedInGit({

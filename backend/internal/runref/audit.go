@@ -11,6 +11,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // AuditInjectionOnce records a run's dispatch-time reference injection to change_log
@@ -91,7 +92,7 @@ func RecordUses(ctx context.Context, database *sql.DB, traceID string, refs []Re
 	if len(rows) == 0 {
 		return nil
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("record secret uses: %w", err)
@@ -147,7 +148,7 @@ func RecordTestUse(ctx context.Context, x interface {
 		INSERT OR IGNORE INTO secret_uses
 		  (at, trace_id, kind, row_id, owner_agency, via, ref_name, runner_id, runner_name, scope)
 		VALUES (?, ?, 'key', ?, ?, 'test', ?, ?, ?, ?)`,
-		time.Now().UTC().Format(time.RFC3339), TestTraceID(u.TestID), u.CredentialID, ownerOrGlobal(u.Owner),
+		timetext.Now(), TestTraceID(u.TestID), u.CredentialID, ownerOrGlobal(u.Owner),
 		u.Label, u.RunnerID, u.RunnerName, scope); err != nil {
 		return fmt.Errorf("record a connection test's key use: %w", err)
 	}

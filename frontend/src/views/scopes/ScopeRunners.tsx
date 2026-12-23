@@ -7,6 +7,8 @@ import { Link } from "react-router-dom";
 import { isRunnerOnly } from "../../runtypes";
 import { AlertBanner, Btn, InlineLoading, Modal } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
+import { byCount, count } from "../../utils/words";
+import { isReachable, runnerStatusWord } from "../runners/status";
 
 // Scope↔runner bindings — the UI (SB band).
 //
@@ -54,7 +56,6 @@ export interface RunnerLite {
   kind?: string;
 }
 
-const isReachable = (status?: string | null) => status === "online" || status === "degraded";
 
 /** True when the binding names a runner that could claim work right now. */
 export const canServe = (b: BoundRunner) => b.registered && b.eligible && isReachable(b.status);
@@ -63,7 +64,7 @@ export const canServe = (b: BoundRunner) => b.registered && b.eligible && isReac
 export function boundRunnerState(b: BoundRunner): string {
   if (!b.registered) return "deregistered";
   if (!b.eligible) return "not in this scope's agency";
-  if (!isReachable(b.status)) return b.status || "offline";
+  if (!isReachable(b.status)) return runnerStatusWord(b.status);
   return "";
 }
 
@@ -223,7 +224,6 @@ export function ScopeRunnersField({
   );
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function JobNames({ jobs }: { jobs: { name: string }[] }) {
   const shown = jobs.slice(0, 6).map((j) => j.name);
@@ -248,7 +248,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "warning",
       node: (
         <>
-          <strong>{plural(preview.runnersLosing.length, "runner")}</strong> will stop taking this scope's runs:{" "}
+          <strong>{count(preview.runnersLosing.length, "runner")}</strong> will stop taking this scope's runs:{" "}
           {who(preview.runnersLosing)}. Runs they would have taken wait for the runners that remain.
         </>
       ),
@@ -259,7 +259,7 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "info",
       node: (
         <>
-          <strong>{plural(preview.runnersGaining.length, "runner")}</strong> will start taking this scope's runs:{" "}
+          <strong>{count(preview.runnersGaining.length, "runner")}</strong> will start taking this scope's runs:{" "}
           {who(preview.runnersGaining)} — each with its own keys and its own trusted host keys.
         </>
       ),
@@ -270,9 +270,9 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
       tone: "warning",
       node: (
         <>
-          <strong>{plural(preview.jobsNeedingAgent.length, "job")}</strong> {preview.jobsNeedingAgent.length === 1 ? "binds" : "bind"} an
+          <strong>{count(preview.jobsNeedingAgent.length, "job")}</strong> {byCount(preview.jobsNeedingAgent.length, "binds", "bind")} an
           SSH key, and no agent will serve this scope. Only an agent can deliver a key file, so{" "}
-          {preview.jobsNeedingAgent.length === 1 ? "its" : "their"} runs will be refused: <JobNames jobs={preview.jobsNeedingAgent} />
+          {byCount(preview.jobsNeedingAgent.length, "its", "their")} runs will be refused: <JobNames jobs={preview.jobsNeedingAgent} />
         </>
       ),
     });
@@ -301,8 +301,8 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
         tone: "warning",
         node: (
           <>
-            <strong>{r.name}</strong> may not receive secrets, and {plural(preview.jobsNeedingInjection, "job")} on this
-            scope {preview.jobsNeedingInjection === 1 ? "binds" : "bind"} one — enable secret injection on the runner.
+            <strong>{r.name}</strong> may not receive secrets, and {count(preview.jobsNeedingInjection, "job")} on this
+            scope {byCount(preview.jobsNeedingInjection, "binds", "bind")} one — enable secret injection on the runner.
           </>
         ),
       });
@@ -314,8 +314,8 @@ function PreviewPanel({ preview, selectedCount }: { preview: Preview; selectedCo
         tone: "warning",
         node: (
           <>
-            <strong>{r.name}</strong> does not yet trust {r.hostsWithoutKey} of this scope's {plural(preview.scopeHosts, "host")}. Its runs
-            on {r.hostsWithoutKey === 1 ? "that host" : "those hosts"} fail at the first connection until you scan the scope from
+            <strong>{r.name}</strong> does not yet trust {r.hostsWithoutKey} of this scope's {count(preview.scopeHosts, "host")}. Its runs
+            on {byCount(r.hostsWithoutKey, "that host", "those hosts")} fail at the first connection until you scan the scope from
             that runner and approve the keys.
           </>
         ),
@@ -463,7 +463,7 @@ export function ScopeRunnersDialog({
             disabled={busy || !dirty || !previewReady}
             title={!dirty ? "Nothing changed" : !previewReady ? "Waiting for the preview of this selection" : undefined}
           >
-            {busy ? "Saving…" : selected.length === 0 ? "Remove binding" : `Bind ${plural(selected.length, "runner")}`}
+            {busy ? "Saving…" : selected.length === 0 ? "Remove binding" : `Bind ${count(selected.length, "runner")}`}
           </Btn>
         </div>
       }
@@ -478,7 +478,7 @@ export function ScopeRunnersDialog({
         <div style={{ border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
           {ghosts.map((g) => row(g.runnerId, g.name, "deregistered — untick to remove", { warn: true }))}
           {eligible.map((r) =>
-            row(String(r.id), r.name, isReachable(r.status) ? r.status ?? "" : r.status || "offline", { warn: !isReachable(r.status) }),
+            row(String(r.id), r.name, runnerStatusWord(r.status), { warn: !isReachable(r.status) }),
           )}
           {ineligible.map((r) =>
             row(
@@ -587,7 +587,7 @@ export function ReplaceRunnerDialog({
             {candidates.map((r) => (
               <option key={String(r.id)} value={String(r.id)}>
                 {r.name}
-                {isReachable(r.status) ? "" : ` (${r.status || "offline"})`}
+                {isReachable(r.status) ? "" : ` (${runnerStatusWord(r.status)})`}
               </option>
             ))}
           </select>
@@ -617,15 +617,15 @@ export function BindingNotices({ dep }: { dep: number; onChanged?: () => void })
   return (
     <AlertBanner type="warning">
       <span>
-        <strong>{plural(notices.length, "job")}</strong> used to be confined to particular runners by a runner tag and{" "}
-        {notices.length === 1 ? "is" : "are"} not any more
+        <strong>{count(notices.length, "job")}</strong> used to be confined to particular runners by a runner tag and{" "}
+        {byCount(notices.length, "is", "are")} not any more
         {scopes.length > 0 ? (
           <>
             {" "}
-            (scope{scopes.length === 1 ? "" : "s"} <span style={{ fontFamily: c.mono }}>{scopes.join(", ")}</span>)
+            (scope{byCount(scopes.length, "", "s")} <span style={{ fontFamily: c.mono }}>{scopes.join(", ")}</span>)
           </>
         ) : null}
-        . Bind the scope's runners below to confine {notices.length === 1 ? "it" : "them"} again.{" "}
+        . Bind the scope's runners below to confine {byCount(notices.length, "it", "them")} again.{" "}
         <Link to="/notices" style={{ color: c.primary, fontWeight: 600 }}>
           Review in Notices
         </Link>

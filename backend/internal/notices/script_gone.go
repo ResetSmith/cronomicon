@@ -29,7 +29,7 @@ const KindJobScriptGone = "job_script_gone"
 func checkJobScriptGone(ctx context.Context, database *sql.DB) error {
 	rows, err := database.QueryContext(ctx, `
 		SELECT j.uid, j.name, COALESCE(j.scope, ''), COALESCE(j.script_ref, ''),
-		       COALESCE(NULLIF(j.owner_agency, ''), ?) -- its owner (1400)
+		       `+agencyid.Owner("j.owner_agency")+` -- its owner (1400)
 		  FROM jobs j
 		 WHERE j.source <> 'git'
 		   AND j.deleted_at IS NULL
@@ -37,7 +37,7 @@ func checkJobScriptGone(ctx context.Context, database *sql.DB) error {
 		   AND (COALESCE(j.script_ref, '') <> ''
 		        OR (COALESCE(j.command, '') = '' AND COALESCE(j.script, '') = '' AND COALESCE(j.script_path, '') <> ''))
 		   AND NOT EXISTS (SELECT 1 FROM scripts s WHERE s.uid = j.script_uid)
-		 ORDER BY j.name, j.uid`, agencyid.Global)
+		 ORDER BY j.name, j.uid`)
 	if err != nil {
 		return err
 	}

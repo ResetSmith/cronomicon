@@ -6,8 +6,10 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { ReactionsNotProjectedNote } from "./ReactionsNotProjectedNote";
 import { Btn, HoverTr, Pager, SkeletonRows, TableSurface } from "../../components/ui";
-import { OwnerBadge, fmtWhen, th, td } from "./ui";
+import { OwnerBadge, th, td } from "./ui";
 import { useNameDisambiguator } from "../../utils/disambiguate";
+import { fmtStamp } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 // One projected fire from GET /schedules/upcoming.
 interface ScheduleUpcoming {
@@ -125,7 +127,7 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
           {/* QP: a queued row's `at` is when it joined the line, not when it will
               fire — which nobody knows. Saying "waiting" is honest; rendering a
               past timestamp as a future run is not. */}
-          {f.queued ? "waiting for the gate" : f.at ? fmtWhen(f.at) : "—"}
+          {f.queued ? "waiting for the gate" : f.at ? fmtStamp(f.at) : "—"}
         </span>
       ),
       tdStyle: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
@@ -221,7 +223,7 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
           </button>
         ))}
         <span style={{ color: c.textSec, fontSize: c.fontXs, marginLeft: "auto" }}>
-          {items.length} projected {items.length === 1 ? "run" : "runs"}
+          {items.length} projected {byCount(items.length, "run", "runs")}
           {suppressedCount > 0 && ` · ${suppressedCount} suppressed`}
         </span>
         <ColumnsMenu cols={cols} cw={cw} />
@@ -297,12 +299,12 @@ export function UpcomingTab({ onGoToTab }: { onGoToTab?: (i: number) => void }) 
           </TableSurface>
           {missed.length > 0 && (
             <div style={{ marginTop: 12, padding: "10px 14px", border: `1px solid ${c.warning}40`, background: `${c.warning}10`, borderRadius: c.radiusSurface, fontSize: c.fontSm, color: c.textSec }}>
-              <strong style={{ color: c.warning }}>{missed.length} missed {missed.every((m) => m.adHoc) ? "ad-hoc " : ""}{missed.length === 1 ? "run" : "runs"}</strong> — scheduled instants that passed while the run could not fire (server downtime past the 24-hour catch-up, a gate that never cleared, or the target was removed). Each stays listed until dismissed:
+              <strong style={{ color: c.warning }}>{missed.length} missed {missed.every((m) => m.adHoc) ? "ad-hoc " : ""}{byCount(missed.length, "run", "runs")}</strong> — scheduled instants that passed while the run could not fire (server downtime past the 24-hour catch-up, a gate that never cleared, or the target was removed). Each stays listed until dismissed:
               <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
                 {missed.map((m) => (
                   <div key={m.pendingId} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span style={{ fontFamily: c.mono }}>{ownerLabel(m)}</span>
-                    <span style={{ color: c.textMuted }}>was to run {m.at ? fmtWhen(m.at) : "—"}{m.scheduledBy ? ` · by ${m.scheduledBy}` : ""}{m.missReason ? ` · ${m.missReason}` : ""}</span>
+                    <span style={{ color: c.textMuted }}>was to run {m.at ? fmtStamp(m.at) : "—"}{m.scheduledBy ? ` · by ${m.scheduledBy}` : ""}{m.missReason ? ` · ${m.missReason}` : ""}</span>
                     {m.pendingId && (
                       <Btn small disabled={cancelling === m.pendingId} onClick={() => cancelPending(m.pendingId!)}>
                         Dismiss

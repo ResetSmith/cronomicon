@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
+	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -404,7 +405,7 @@ func (s *Server) replaceDefinitionReactions(w http.ResponseWriter, r *http.Reque
 				  WHEN 'job'      THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM jobs      WHERE name = ? AND source = ?
 				                          AND (source = 'git' OR `+inAppJobAgencySQL+` = ?))
 				  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?
-				                          AND (source = 'git' OR COALESCE(NULLIF(owner_agency, ''), 'global') = ?))
+				                          AND (source = 'git' OR `+agencyid.Owner("owner_agency")+` = ?))
 				END)`,
 			source, kind, name, in.Name,
 			onSource, in.OnKind, in.OnName, in.OnOutcome,
@@ -490,13 +491,22 @@ var reactionNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // reactionIntervalCeiling is the longest min_interval that can still be
 // anchored, in seconds: the runs retention window, which reaction_deliveries
-// shares.
-func (s *Server) reactionIntervalCeiling() int {
-	days := 90
-	if s.cfg != nil && s.cfg.RetentionRunsDays > 0 {
-		days = s.cfg.RetentionRunsDays
+// shares (db/retention.go prunes it by the runs window). ok is false when
+// runs are kept forever (a window of 0): then nothing is pruned and there is
+// no ceiling.
+//
+// 2.7.2 (B1): the window is the STORED one, Settings → Audit & Compliance,
+// which is what the prune reads on every sweep. It used to be
+// CRONOMICON_RETENTION_RUNS_DAYS, a first-start seed only: a window lowered
+// in the app let an interval through that the prune then disarmed, and a
+// window of 0 read as 90 days.
+func (s *Server) reactionIntervalCeiling(ctx context.Context) (seconds int, ok bool, err error) {
+	ac, err := settings.GetAuditCompliance(ctx, s.db)
+	if err != nil {
+		return 0, false, err
 	}
-	return days * 24 * 60 * 60
+	seconds, ok = reaction.IntervalCeiling(ac.RetentionDays.Runs)
+	return seconds, ok, nil
 }
 
 // reactionRef identifies one side of a reaction edge.
@@ -510,6 +520,20 @@ func (r reactionRef) String() string { return r.Kind + ":" + r.Source + "/" + r.
 // validateReactions applies every authoring-time rule (§2.8, §2.9).
 func (s *Server) validateReactions(r *http.Request, owner reactionRef, in []reactionInput) error {
 	id, _ := auth.IdentityFrom(r.Context())
+	// The runs window, read once and only when an entry sets an interval
+	// (as sync reads it): a save of reactions with none must not depend on the
+	// setting being readable.
+	ceiling, bounded := 0, false
+	for _, x := range in {
+		if x.MinIntervalSeconds > 0 {
+			var err error
+			if ceiling, bounded, err = s.reactionIntervalCeiling(r.Context()); err != nil {
+				// The window cannot be read: refuse rather than guess one.
+				return fmt.Errorf("read the runs retention window: %w", err)
+			}
+			break
+		}
+	}
 	seen := map[string]bool{}
 	for _, x := range in {
 		if strings.TrimSpace(x.Name) == "" {
@@ -543,11 +567,12 @@ func (s *Server) validateReactions(r *http.Request, owner reactionRef, in []reac
 		// table is pruned with runs. An interval longer than the retention window
 		// silently disarms itself once the anchor row is swept, which is worse
 		// than an error naming the limit.
-		if max := s.reactionIntervalCeiling(); x.MinIntervalSeconds > max {
+		if bounded && x.MinIntervalSeconds > ceiling {
 			return badReaction(fmt.Sprintf(
-				"%s: minIntervalSeconds %d exceeds the %d-second run-retention window, so the "+
-					"brake would silently disarm once its anchor is pruned",
-				x.Name, x.MinIntervalSeconds, max))
+				"%s: minIntervalSeconds %d exceeds the %d-second run-retention window "+
+					"(Settings → Audit & Compliance), so the brake would silently disarm "+
+					"once its anchor is pruned",
+				x.Name, x.MinIntervalSeconds, ceiling))
 		}
 
 		onSource := x.OnSource
@@ -846,7 +871,7 @@ func (s *Server) requireReactionOwnerCompose(w http.ResponseWriter, r *http.Requ
 		return true
 	}
 	s.denyEntityAgency(w, r, id, auth.PermCompose, agency,
-		"a reaction belongs to its definition's agency, and writing it takes compose on that agency")
+		"a reaction belongs to its definition's agency, and writing it takes Create jobs & workflows on that agency")
 	return false
 }
 

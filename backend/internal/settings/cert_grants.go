@@ -11,9 +11,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Certificate grants and source addresses (2.5.8 SC-9, SC-15, SC-25).
@@ -214,7 +214,7 @@ func setRunnerCertGrants(ctx context.Context, database *sql.DB, runnerID, expect
 	}
 
 	ch := &CertGrantsChange{Added: []CertGrantInput{}, Removed: []CertGrantInput{}}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	for g := range have {
 		if !seen[g] {
 			ch.Removed = append(ch.Removed, g)

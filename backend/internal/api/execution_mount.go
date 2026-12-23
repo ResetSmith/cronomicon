@@ -28,12 +28,14 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/sortparam"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -70,6 +72,9 @@ import (
 // trigger runs it cannot then soft-cancel.
 func (s *Server) mountExecution(mux *http.ServeMux) *workflow.Engine {
 	eng := workflow.New(s.db, s.log).WithShutdownWG(s.shutdownWG)
+	if s.cfg != nil { // notify.New reads it
+		eng.WithNotifier(notify.New(s.db, s.cfg, s.log))
+	}
 	eng.Start(s.runCtx)
 
 	requireSession := s.auth.RequireSession
@@ -187,7 +192,10 @@ type jobRow struct {
 	// it as the last run made a job that has not executed in weeks look current.
 	LastSkippedAt  *string `json:"lastSkippedAt"`
 	LastSkipReason *string `json:"lastSkipReason"`
-	NextRunAt      *string `json:"nextRunAt"`
+	// LastSkipReasonText is that reason in words, where it is stored as a code
+	// (2.7.2 P12-2).
+	LastSkipReasonText string  `json:"lastSkipReasonText,omitempty"`
+	NextRunAt          *string `json:"nextRunAt"`
 	// PendingRunAt is the earliest deferred ad-hoc run parked against this job
 	// (AR), nil when none — a run someone scheduled from the Run dialog, as
 	// distinct from NextRunAt's standing-schedule projection.
@@ -405,7 +413,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 			-- its owner's); until then it was derived from its scope's name, which
 			-- cannot say whose once names are per agency (I2). Also the id, and
 			-- the agency the last run's scope is in, for rowAuthority.
-			(SELECT GROUP_CONCAT(a.name, '\x1f') FROM agencies a
+			(SELECT GROUP_CONCAT(a.name, char(31)) FROM agencies a
 			  WHERE a.id = COALESCE(` + agencyid.JobSQL("j") + `, '` + agencyid.Global + `')) AS agencies,
 			COALESCE(` + agencyid.JobSQL("j") + `, '` + agencyid.Global + `') AS owner_agency,
 			` + agencyid.RunScopeOwnerSQL("lr.agencies_json") + ` AS last_run_owner,
@@ -485,10 +493,14 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Display status, mirroring deriveJobStatus (paused > latest-run state > idle).
+	// 2.7.2 (item 25): a last run that warned is 'warning', as the run itself
+	// reads (mapRunStatus), not 'danger'; only a failed or killed one is. No
+	// run is stored as 'danger' (it is a display value), so there is no arm
+	// for it. TestTheJobListAndDetailAgreeOnStatus holds the two equal.
 	derived := `SELECT *, CASE
 			WHEN enabled = 0 OR paused_count > 0 THEN 'paused'
-			WHEN last_run_status IN ('running', 'queued', 'success') THEN last_run_status
-			WHEN last_run_status IN ('failure', 'killed', 'danger', 'warning') THEN 'danger'
+			WHEN last_run_status IN ('running', 'queued', 'success', 'warning') THEN last_run_status
+			WHEN last_run_status IN ('failure', 'killed') THEN 'danger'
 			ELSE 'idle'
 		END AS status FROM (` + inner + `)`
 
@@ -650,6 +662,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		if j.lastSkipReason.Valid && j.lastSkipReason.String != "" {
 			jr.LastSkipReason = &j.lastSkipReason.String
+			jr.LastSkipReasonText = runreason.Differs(j.lastSkipReason.String)
 		}
 		if j.lastDurationMs.Valid {
 			jr.LastDurationMs = &j.lastDurationMs.Int64
@@ -942,6 +955,7 @@ func (s *Server) fetchJobDetail(r *http.Request, whereCol, arg string) *jobRow {
 	}
 	if lastSkipReason.Valid && lastSkipReason.String != "" {
 		jr.LastSkipReason = &lastSkipReason.String
+		jr.LastSkipReasonText = runreason.Differs(lastSkipReason.String)
 	}
 
 	// Multi-entry schedules + per-definition nextRunAt (nil when paused).
@@ -1375,10 +1389,10 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 		if !id.CanAnywhere(auth.PermManageEnvVars) {
 			if s.auth != nil {
 				s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-					auditDetails(r, "per-run reference additions need the Manage Env Vars permission"))
+					auditDetails(r, "per-run reference additions need the Manage variables & secrets permission"))
 			}
 			httpx.Fail(w, http.StatusForbidden, "forbidden",
-				"adding references to a run requires the Manage Env Vars permission")
+				"adding references to a run requires the Manage variables & secrets permission")
 			return
 		}
 		// Same bound as a stored binding set (L9): more is a mistake or a probe.
@@ -1480,10 +1494,10 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			if !id.CanAnywhere(auth.PermManageEnvVars) {
 				if s.auth != nil {
 					s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-						auditDetails(r, "selecting an SSH credential for a run needs the Manage Env Vars permission"))
+						auditDetails(r, "selecting an SSH credential for a run needs the Manage variables & secrets permission"))
 				}
 				httpx.Fail(w, http.StatusForbidden, "forbidden",
-					"selecting an SSH credential for a run requires the Manage Env Vars permission")
+					"selecting an SSH credential for a run requires the Manage variables & secrets permission")
 				return
 			}
 			// LR-73: the key of that label AS THIS RUN WILL SEE IT — its agency's
@@ -2117,7 +2131,7 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 	// QP: the gate was held and the policy says wait. Park the fully-validated
 	// trigger — every check above has already run — and answer 202 with where it
 	// sits in line, so the caller can tell "later" from "no".
-	if queueOnConflict {
+	park := func() {
 		params.Policy = cronutil.PolicyQueue
 		queued, qerr := scheduler.TryQueue(r.Context(), s.db, params)
 		if qerr != nil {
@@ -2139,14 +2153,22 @@ func (s *Server) runJobWithKind(w http.ResponseWriter, r *http.Request, triggerK
 			"queueDepth":     scheduler.QueueDepth(r.Context(), s.db, concKey),
 			"queuedBy":       id.Email,
 		})
+	}
+	if queueOnConflict {
+		park()
 		return
 	}
 
 	traceID, err := scheduler.EnqueueRunWithID(r.Context(), s.db, params)
 	if err != nil {
 		// PP-L8: partial unique index catches a concurrent Forbid-policy race that
-		// slipped past the explicit check above. Surface it as a 409 Conflict.
+		// slipped past the explicit check above. Answered as that check would
+		// have: parked under Queue, a 409 Conflict under Forbid.
 		if scheduler.IsForbidConflict(err) {
+			if concPolicy.String == cronutil.PolicyQueue {
+				park()
+				return
+			}
 			httpx.Fail(w, http.StatusConflict, "concurrency_conflict", "a run for this concurrency key is already active (Forbid policy)")
 			return
 		}
@@ -2208,7 +2230,7 @@ func (s *Server) pauseJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	src := s.defSource(r, "jobs", jobID)
 	_, err := s.db.ExecContext(r.Context(), `
 		INSERT INTO paused_jobs (source, owner_kind, name, paused_by, paused_at, owner_uid)
@@ -2514,7 +2536,7 @@ type runStop struct {
 // else may: the guarded write, the kill queued for the runner, the run-end
 // activity and the change-log row. false when the run was already terminal.
 func (s *Server) stopRun(ctx context.Context, st runStop) (bool, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// Reconcile to terminal, with the operator's disposition as the status.
 	//
@@ -2679,9 +2701,12 @@ type workflowRow struct {
 	// this area were all a guard applied to one twin and not the other.
 	LastSkippedAt  *string `json:"lastSkippedAt"`
 	LastSkipReason *string `json:"lastSkipReason"`
-	NextRunAt      *string `json:"nextRunAt"`
-	CreatedAt      *string `json:"createdAt"`
-	LastModifiedAt *string `json:"lastModifiedAt"`
+	// LastSkipReasonText is that reason in words, where it is stored as a code
+	// (2.7.2 P12-2).
+	LastSkipReasonText string  `json:"lastSkipReasonText,omitempty"`
+	NextRunAt          *string `json:"nextRunAt"`
+	CreatedAt          *string `json:"createdAt"`
+	LastModifiedAt     *string `json:"lastModifiedAt"`
 	// DeletedAt — the recycle-bin stamp (RH); see jobRow.DeletedAt.
 	DeletedAt *string         `json:"deletedAt,omitempty"`
 	Steps     []workflow.Step `json:"steps"`
@@ -3066,6 +3091,7 @@ func (s *Server) listWorkflows(w http.ResponseWriter, r *http.Request) {
 		}
 		if wf.lastSkipReason.Valid && wf.lastSkipReason.String != "" {
 			wr.LastSkipReason = &wf.lastSkipReason.String
+			wr.LastSkipReasonText = runreason.Differs(wf.lastSkipReason.String)
 		}
 		wr.NextRunAt = nextRuns[nextRunOwner{uid: wf.uid.String, source: wf.source, name: wf.name}.key()]
 		items = append(items, wr)
@@ -3224,7 +3250,7 @@ func (s *Server) patchWorkflow(eng *workflow.Engine) http.HandlerFunc {
 			return
 		}
 
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		wfSrc := s.defSource(r, "workflows", wfID)
 		if body.Disabled {
 			_, _ = s.db.ExecContext(r.Context(), `
@@ -3378,6 +3404,13 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 				_, err = s.db.ExecContext(r.Context(),
 					`UPDATE pending_runs SET owner_uid = ? WHERE id = ?`, wr.UID, pendingID)
 			}
+			if err == nil && isTokenStart(r) {
+				// 2.7.2 (item 18): a token's deferred start is promoted as a
+				// token's (webhook), as its immediate start is; a workflow row
+				// freezes no params that could carry the kind.
+				_, err = s.db.ExecContext(r.Context(),
+					`UPDATE pending_runs SET origin_kind = ? WHERE id = ?`, scheduler.OriginKindToken, pendingID)
+			}
 			if err != nil {
 				httpx.Fail500(w, s.log, "db_error", err)
 				return
@@ -3406,12 +3439,21 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 			return
 		}
 
+		// 2.7.2 (item 18): a service account's start is recorded as one, as its
+		// job runs are (runJobWithKind) and as its refused workflow start is
+		// (recordRefusedWorkflowTokenStart). Left empty, the engine records
+		// "manual", which History showed as a person's start.
+		triggerKind := ""
+		if isTokenStart(r) {
+			triggerKind = triggerKindAPI
+		}
 		result, err := eng.Trigger(r.Context(), workflow.TriggerParams{
 			WorkflowName:   wr.Name,
 			WorkflowSource: wr.Source,
 			WorkflowID:     wr.ID,
 			Steps:          wr.Steps,
 			TriggeredBy:    id.Email,
+			TriggerKind:    triggerKind,
 		})
 		if err != nil {
 			httpx.Fail500(w, s.log, "trigger_failed", err)
@@ -3421,7 +3463,7 @@ func (s *Server) triggerWorkflow(eng *workflow.Engine) http.HandlerFunc {
 		_ = workflow.InsertChangeLog(r.Context(), s.db, s.workflowAgency(r.Context(), wr.UID), id.Email, "Workflows", "Triggered", wr.Name, "workflow run "+result.TraceID)
 
 		// Build and return a WorkflowRun response.
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		resp := map[string]any{
 			"traceId":      result.TraceID,
 			"workflowId":   wr.ID,
@@ -3616,6 +3658,16 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		base += " AND (" + frag + ")"
 		args = append(args, fargs...)
 	}
+	// 2.7.2 P12-5: the workflows no failed job speaks for, as their alert.
+	if q.Get("ownFailure") == "true" {
+		base += " AND " + workflow.StoppedSQL
+	}
+	// When it ended, not when it was made: a workflow ended at its 24-hour limit
+	// was made a day before.
+	if ended := q.Get("endedFrom"); ended != "" {
+		base += " AND completed_at >= ?"
+		args = append(args, ended)
+	}
 	// CAL-29, workflow half. Workflow skip rows exist only from CAL-32 onward, so
 	// unlike the jobs side this table had no prior 'skipped' rows at all.
 	if calendarFilter == "*" {
@@ -3669,8 +3721,10 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		base += frag
 		args = append(args, fargs...)
 	}
-	// 2.4.4: the agency the request works in, on top of what may be read.
-	if frag, fargs := agencyctx.Narrow(r, agencyid.Owner(agencyid.WorkflowRunSQL("workflow_runs"))); frag != "" {
+	// 2.4.4: the agency the request works in, on top of what may be read. By the
+	// run's own agency, as the line above (2.7.2): read from the workflow, the
+	// runs of one deleted for good were listed in no agency but the built-in one.
+	if frag, fargs := agencyctx.Narrow(r, agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")); frag != "" {
 		base += frag
 		args = append(args, fargs...)
 	}
@@ -3683,7 +3737,7 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		"schedule":  "schedule_name",
 		"started":   "started_at",
 		"completed": "completed_at",
-		"user":      "triggered_by",
+		"user":      runTriggerWordsSQL(false),
 		"duration":  "duration_ms",
 		"status":    sortparam.RunStatusRank,
 	}, " ORDER BY created_at DESC", "created_at DESC, id DESC")
@@ -3781,9 +3835,28 @@ func (s *Server) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 			"reactionDepth":        b.reactionDepth.Int64,
 			"jobTraceIds":          s.childTraceIDs(r, b.traceID),
 		})
+		if t := runreason.Differs(b.queuedReason.String); t != "" {
+			items[len(items)-1]["statusReasonText"] = t // 2.7.2 P12-2
+		}
 		// 2.7.1 NM-Q2: the workflow's name now, when it was renamed since.
 		if now := wfNamesNow[b.workflowUID.String]; now != "" && now != b.wfName {
 			items[len(items)-1]["workflowNameNow"] = now
+		}
+	}
+	if q.Get("ownFailure") == "true" {
+		ids := make([]any, len(bases))
+		for i, b := range bases {
+			ids[i] = b.traceID
+		}
+		ended, err := s.runsEndedWith(r.Context(), ids)
+		if err != nil {
+			httpx.Fail500(w, s.log, "db_error", err)
+			return
+		}
+		for i, b := range bases {
+			if runs := ended[b.traceID]; len(runs) > 0 {
+				items[i]["endedRuns"] = runs
+			}
 		}
 	}
 	s.attachRunNoteSummaries(r.Context(), runNotesByWR, items) // 2.5.2 OP-18
@@ -3861,12 +3934,12 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	var durationMs sql.NullInt64
 	var cancelled int
 	var wrAgency string
-	var wfUID sql.NullString
+	var wfUID, statusReason sql.NullString
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT workflow_id, workflow_name, status, triggered_by, started_at, completed_at, schedule_name, duration_ms, steps_snapshot, cancelled,
-		       `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, workflow_uid
+		       `+agencyid.ColumnOwnerSQL("workflow_runs", "agency_id")+`, workflow_uid, queued_reason
 		FROM workflow_runs WHERE id = ?
-	`, traceID).Scan(&wrid, &wfName, &status, &triggeredBy, &startedAt, &completedAt, &scheduleName, &durationMs, &stepsSnapshot, &cancelled, &wrAgency, &wfUID)
+	`, traceID).Scan(&wrid, &wfName, &status, &triggeredBy, &startedAt, &completedAt, &scheduleName, &durationMs, &stepsSnapshot, &cancelled, &wrAgency, &wfUID, &statusReason)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "workflow run not found")
 		return
@@ -3910,9 +3983,15 @@ func (s *Server) getWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		"completedAt":  nullStrVal(completedAt),
 		"durationMs":   nullInt64ToPtr(durationMs),
 		"cancelled":    cancelled == 1,
+		// 2.7.2: as the list has it: why a fire was suppressed, or which step
+		// never started and why (workflow.Engine.noteHalt).
+		"statusReason": nullStrVal(statusReason),
 		"jobTraceIds":  jobIDs,
 		"steps":        s.workflowRunSteps(r, children, containers),
 		"graph":        workflowRunGraph(stepsSnapshot.String, stats),
+	}
+	if t := runreason.Differs(statusReason.String); t != "" {
+		resp["statusReasonText"] = t // 2.7.2 P12-2
 	}
 	if ann := s.runAnnotation(r.Context(), "workflow", wfUID.String, wrAgency); ann != nil {
 		resp["annotation"] = ann
@@ -3942,7 +4021,7 @@ type runStepScope struct{ scope, owner string }
 // with a 403 that named the scope (present defect 91). A step whose job is gone
 // adds nothing, and a job with no scope adds nothing, as before. A read that
 // fails is an error: the callers refuse, as a scope that went unread would
-// otherwise pass the read and Kill Jobs checks (2.5.0 C12's code review).
+// otherwise pass the read and Stop and pause checks (2.5.0 C12's code review).
 func (s *Server) workflowRunStepScopes(ctx context.Context, snapshot sql.NullString, runAgency string) ([]runStepScope, error) {
 	if !snapshot.Valid || snapshot.String == "" {
 		return nil, nil
@@ -4043,10 +4122,10 @@ func (s *Server) cancelWorkflowRun(eng *workflow.Engine) http.HandlerFunc {
 		if !id.CanAnywhere(auth.PermKillJobs) {
 			if s.auth != nil {
 				s.auth.AuditDenied(r, id.Email, "insufficient_permission", auth.PermKillJobs,
-					auditDetails(r, "cancelling a workflow run requires the Kill Jobs permission"))
+					auditDetails(r, "cancelling a workflow run requires the Stop and pause permission"))
 			}
 			httpx.Fail(w, http.StatusForbidden, "forbidden",
-				"cancelling a workflow run requires the Kill Jobs permission")
+				"cancelling a workflow run requires the Stop and pause permission")
 			return
 		}
 		for _, cr := range children {
@@ -4146,6 +4225,43 @@ func (s *Server) cancelWorkflowRun(eng *workflow.Engine) http.HandlerFunc {
 	}
 }
 
+// runsEndedWithSQL is runsEndedWith's statement for n workflow runs. CROSS JOIN
+// holds the order: left to choose, with no statistics to choose by, SQLite read
+// every run for each poll of the Dashboard (TestTheDashboardsPollDoesNotReadEveryRun).
+func runsEndedWithSQL(n int) string {
+	return `
+		WITH RECURSIVE tree(top, agency, id) AS (
+			SELECT id, ` + agencyid.Owner("agency_id") + `, id FROM workflow_runs WHERE id IN (?` + strings.Repeat(",?", n-1) + `)
+			UNION
+			SELECT t.top, t.agency, c.id FROM tree t JOIN workflow_runs c ON c.parent_workflow_run_id = t.id)
+		SELECT t.top, r.id FROM tree t CROSS JOIN runs r ON r.workflow_run_id = t.id
+		 WHERE r.queued_reason = '` + runreason.OrchestratorLost + `' AND ` + agencyid.Owner("r.owner_agency") + ` = t.agency`
+}
+
+// runsEndedWith is, for each of these workflow runs, the job runs that were ended
+// only because it was cut off, those of its sub-workflows included (2.7.2
+// P12-5): what the Dashboard's one row for it stands for. Only runs of the
+// workflow run's own agency: one from before 2.4.2 may hold another's.
+func (s *Server) runsEndedWith(ctx context.Context, ids []any) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, runsEndedWithSQL(len(ids)), ids...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var top, id string
+		if err := rows.Scan(&top, &id); err != nil {
+			return nil, err
+		}
+		out[top] = append(out[top], id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Server) childTraceIDs(r *http.Request, wfTraceID string) []string {
 	rows, err := s.db.QueryContext(r.Context(), `
 		SELECT id FROM runs WHERE workflow_run_id = ? ORDER BY created_at
@@ -4174,6 +4290,8 @@ type wfChildRun struct {
 	startedAt, completedAt              sql.NullString
 	durationMs                          sql.NullInt64
 	envJSON, outputsJSON                sql.NullString
+	// reason is why it waits, was skipped or was refused (queued_reason).
+	reason string
 	// scopeOwner is the agency the run's scope is looked for in (I2), from
 	// its snapshot.
 	scopeOwner string
@@ -4195,6 +4313,7 @@ type nodeStat struct {
 func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfChildRun, error) {
 	rows, err := s.db.QueryContext(r.Context(), `
 		SELECT id, job_name, run_type, status, COALESCE(scope,''), started_at, completed_at, duration_ms, env_json, outputs_json,
+		       COALESCE(queued_reason, ''),
 		       `+agencyid.RunScopeOwnerSQL("agencies_json")+`
 		FROM runs WHERE workflow_run_id = ? ORDER BY created_at
 	`, wfTraceID)
@@ -4206,7 +4325,7 @@ func (s *Server) loadWorkflowChildRuns(r *http.Request, wfTraceID string) ([]wfC
 	for rows.Next() {
 		var cr wfChildRun
 		if err := rows.Scan(&cr.id, &cr.jobName, &cr.runType, &cr.status, &cr.scope,
-			&cr.startedAt, &cr.completedAt, &cr.durationMs, &cr.envJSON, &cr.outputsJSON, &cr.scopeOwner); err != nil {
+			&cr.startedAt, &cr.completedAt, &cr.durationMs, &cr.envJSON, &cr.outputsJSON, &cr.reason, &cr.scopeOwner); err != nil {
 			return nil, err
 		}
 		out = append(out, cr)
@@ -4261,12 +4380,21 @@ func (s *Server) workflowRunSteps(r *http.Request, children []wfChildRun, contai
 			"startedAt":       nullStrVal(cr.startedAt),
 			"finishedAt":      nullStrVal(cr.completedAt),
 			"durationMs":      nullInt64ToPtr(cr.durationMs),
-			"detail":          nil,
+			"detail":          stepDetail(cr.reason),
 			"logFilePath":     nil,
 			"contextSnapshot": runContextSnapshot(cr, getRedactor),
 		})
 	}
 	return steps
+}
+
+// stepDetail is why a step waits, was skipped or was refused; nil for a step
+// that has nothing to explain.
+func stepDetail(reason string) any {
+	if reason == "" {
+		return nil
+	}
+	return runreason.Words(reason)
 }
 
 // runContextSnapshot builds a step's resolved context for the run timeline (WB-O1
@@ -4621,7 +4749,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		"schedule":  "schedule_name",
 		"started":   "started_at",
 		"completed": "completed_at",
-		"user":      "triggered_by",
+		"user":      runTriggerWordsSQL(true),
 		"duration":  "duration_ms",
 		"status":    sortparam.RunStatusRank,
 	}, " ORDER BY created_at DESC", "created_at DESC, id DESC")
@@ -4640,8 +4768,8 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 		started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups ` +
-		base + orderBy + " LIMIT ? OFFSET ?"
+		runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups, ` +
+		agencyid.StepWorkflowNameSQL("runs") + " " + base + orderBy + " LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
 	rows, err := s.db.QueryContext(r.Context(), query, args...)
@@ -4818,7 +4946,8 @@ func (s *Server) fetchRunRaw(r *http.Request, traceID string) (runRaw, bool) {
 		       started_at, completed_at, duration_ms, exit_code, created_at, schedule_name, kind, executor,
 		       script_ref, content_hash, job_source, outputs_json, override_json, agencies_json, runner_id,
 		       suppressed_by_calendar, reacted_to_run_id, reaction_depth, runner_tag, job_uid, log_archived_at,
-		       runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups
+		       runner_name, script_uid, owner_agency, setup_action, freeze_override, target_groups,
+		       `+agencyid.StepWorkflowNameSQL("runs")+`
 		FROM runs WHERE id = ?
 	`, traceID)
 	if err != nil {
@@ -4884,6 +5013,8 @@ type runRaw struct {
 	setupAction sql.NullString
 	// freezeOverride is the record of a start through a freeze (2.5.9 FO-6).
 	freezeOverride sql.NullString
+	// workflowName is the workflow whose step the run was (2.7.2).
+	workflowName sql.NullString
 }
 
 // runOwnerOf is whose a run is, by the no-owner rule: Global's for a row
@@ -4904,7 +5035,7 @@ func scanRunRaw(rows *sql.Rows) (runRaw, bool) {
 		&rr.startedAt, &rr.completedAt, &rr.durationMs, &rr.exitCode, &rr.createdAt, &rr.scheduleName,
 		&rr.kind, &rr.executor, &rr.scriptRef, &rr.contentHash, &rr.jobSource, &rr.outputsJSON, &rr.overrideJSON, &rr.agenciesJSON, &rr.runnerID,
 		&rr.suppressedByCalendar, &rr.reactedToRunID, &rr.reactionDepth, &rr.runnerTag, &rr.jobUID, &rr.logArchivedAt,
-		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride, &rr.targetGroups); err != nil {
+		&rr.runnerName, &rr.scriptUID, &rr.ownerAgency, &rr.setupAction, &rr.freezeOverride, &rr.targetGroups, &rr.workflowName); err != nil {
 		return runRaw{}, false
 	}
 	return rr, true
@@ -5210,6 +5341,18 @@ func (s *Server) runToMap(rr runRaw, caches *runMapCaches) map[string]any {
 	if rr.jobUID.Valid {
 		if now := caches.jobNamesByUID[rr.jobUID.String]; now != "" && now != rr.jobName {
 			out["jobNameNow"] = now
+		}
+	}
+	// 2.7.2: a step says which workflow it belongs to, by the name the
+	// workflow ran under. Absent on a run on its own (the goldens again).
+	if rr.workflowName.String != "" {
+		out["workflowName"] = rr.workflowName.String
+	}
+	// 2.7.2 P12-2: a stored code (runner_lost) in words, beside it. Absent
+	// where the reason is a sentence already (the goldens again).
+	if stored, ok := statusReason.(string); ok {
+		if t := runreason.Differs(stored); t != "" {
+			out["statusReasonText"] = t
 		}
 	}
 	return out
@@ -5645,8 +5788,11 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 		args = append(args, scopeFilter)
 	}
 	if search != "" {
-		base += " AND (job_name LIKE ? OR workflow_name LIKE ? OR summary LIKE ?)"
-		args = append(args, "%"+search+"%", "%"+search+"%", "%"+search+"%")
+		// 2.7.2 P12-4: a step's row shows its workflow's name, which it does not
+		// record (attachActivityRuns), so a search for the name finds it too.
+		base += ` AND (job_name LIKE ? OR workflow_name LIKE ? OR summary LIKE ?
+			OR (kind IN ('run-start', 'run-end') AND trace_id IN (` + stepRunsOfWorkflowSQL + `)))`
+		args = append(args, "%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%")
 	}
 	if from != "" {
 		base += " AND at >= ?"
@@ -5680,11 +5826,16 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 		target, scope, schedule_file, category, action, summary, details,
 		trace_id, commit_sha, repository, branch, duration_ms, killed_by, at,
 		job_uid, workflow_uid, runner_name,
-		(SELECT GROUP_CONCAT(a.name, '\x1f')
+		(SELECT GROUP_CONCAT(a.name, char(31))
 		   FROM scope_agencies sa
 		   JOIN agencies a ON a.id = sa.agency_id
 		   JOIN scopes   sc ON sc.id = sa.scope_id
-		  WHERE sc.name = activity.scope) AS agencies ` +
+		  WHERE ` + agencyid.ScopeInOrGlobal("sc", "activity.scope", activityOwnerSQL) + `
+		     -- A row 1520 could not attribute records no agency: its scope is
+		     -- the ONE of the name when there is one, else unknown (2.7.2 B3,
+		     -- the review of phase 1: it badged before and must not guess).
+		     OR (activity.agency_id IS NULL AND sc.name = activity.scope
+		         AND (SELECT COUNT(*) FROM scopes one_sc WHERE one_sc.name = activity.scope) = 1)) AS agencies ` +
 		base + " ORDER BY at DESC LIMIT ? OFFSET ?"
 	args = append(args, pageSize, (page-1)*pageSize)
 
@@ -5754,10 +5905,91 @@ func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {
 			"commitSha":    nullStrVal(commitSha),
 		})
 	}
+	rows.Close()
+	if err := s.attachActivityRuns(r.Context(), items); err != nil {
+		httpx.Fail500(w, s.log, "db_error", err)
+		return
+	}
 	if items == nil {
 		items = []map[string]any{}
 	}
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
+}
+
+// stepRunsOfWorkflowSQL is the runs that were a step of a workflow whose name is
+// like the parameter, by the rule attachActivityRuns shows the name by. The
+// names are matched first, on the smaller table, and the runs found by index:
+// written as a join, every search read the whole of `runs`
+// (TestTheActivitySearchDoesNotReadEveryRun).
+var stepRunsOfWorkflowSQL = `SELECT sr.id FROM runs sr
+	 WHERE sr.workflow_run_id IN (SELECT nr.id FROM workflow_runs nr WHERE nr.workflow_name LIKE ?)
+	   AND ` + agencyid.StepWorkflowNameSQL("sr") + ` IS NOT NULL`
+
+// attachActivityRuns adds to a page of the feed what the events' runs say and
+// the rows do not (2.7.2 P12-4): the workflow a job's run was a step of, and why
+// a run or a workflow did not succeed, in words. Read from the runs, not
+// written into the rows: rows from before 2.7.2 have it too, and a workflow's
+// name on a job's row would make the row that workflow's (WriteActivity finds
+// the uid by the name). A row whose run is past its retention has neither.
+//
+// A run a person stopped has no reason: its row may still hold the hint of why
+// it once waited. A row whose summary is the reason (a freeze's "Skipped: …")
+// does not say it twice.
+func (s *Server) attachActivityRuns(ctx context.Context, items []map[string]any) error {
+	byTrace := map[string][]map[string]any{}
+	ids := []any{}
+	for _, it := range items {
+		switch it["kind"] {
+		case "run-start", "run-end", "workflow-end":
+		default:
+			continue
+		}
+		id, _ := it["traceId"].(string)
+		if id == "" {
+			continue
+		}
+		if byTrace[id] == nil {
+			ids = append(ids, id)
+		}
+		byTrace[id] = append(byTrace[id], it)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	in := "(?" + strings.Repeat(",?", len(ids)-1) + ")"
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.id, `+agencyid.StepWorkflowNameSQL("r")+`,
+		       CASE WHEN COALESCE(r.killed_by, '') = '' AND r.status NOT IN ('queued', 'running') THEN r.queued_reason END
+		  FROM runs r WHERE r.id IN `+in+`
+		UNION ALL
+		SELECT id, NULL, CASE WHEN status = 'failure' AND cancelled = 0 THEN queued_reason END
+		  FROM workflow_runs WHERE id IN `+in, append(append([]any{}, ids...), ids...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var workflow, stored sql.NullString
+		if err := rows.Scan(&id, &workflow, &stored); err != nil {
+			return err
+		}
+		for _, it := range byTrace[id] {
+			if workflow.String != "" && it["jobName"] != nil && it["workflowName"] == nil {
+				it["workflowName"] = workflow.String
+			}
+			why := runreason.Words(stored.String)
+			if summary, _ := it["summary"].(string); why == "" || it["kind"] == "run-start" || strings.Contains(summary, why) {
+				continue
+			}
+			if runreason.IsNote(stored.String) {
+				it["note"] = why
+			} else if it["outcome"] != "success" {
+				it["reason"] = why
+			}
+		}
+	}
+	return rows.Err()
 }
 
 // listActivityActors serves the option list for the feed's actor filter (AA-2).
@@ -5999,9 +6231,10 @@ func (s *Server) deriveJobStatus(r *http.Request, source, jobName, jobUID string
 			return "queued"
 		case "success":
 			return "success"
-		case "failure", "killed", "danger":
-			return "danger"
 		case "warning":
+			// 2.7.2 (item 25): Warn, as the run itself reads; it was Failed.
+			return "warning"
+		case "failure", "killed":
 			return "danger"
 		}
 	}
@@ -6042,9 +6275,8 @@ func dbStatusFilter(col, display string) (string, []any) {
 // Cancelled. Folding the flag in here is what makes "pick a label, get rows
 // carrying that label" true.
 //
-// 'running' additionally groups queued, because the UI's canonical statusLabel
-// folds the pair into one word: a queued run's badge says Running, so the
-// Running filter has to return it.
+// 'running' additionally groups queued: a workflow's run is never stored so
+// today, and one that was would otherwise match no filter at all.
 func workflowStatusFilter(display string) (string, []any) {
 	switch display {
 	case "cancelled":
@@ -6056,6 +6288,29 @@ func workflowStatusFilter(display string) (string, []any) {
 	default:
 		return "cancelled = 0 AND status = ?", []any{display}
 	}
+}
+
+// runTriggerWordsSQL is the By column's sort key (2.7.2, the review of phase
+// 6): the words the column SHOWS (frontend runVocabulary.runTrigger), so a
+// sort by By orders what a person reads. Sorting on triggered_by scattered
+// "Workflow step" rows among people by a hidden actor and ordered "Schedule
+// …" rows by "scheduler". ofRuns is for runs, which carry setup_action and
+// name the workflow of a step.
+func runTriggerWordsSQL(ofRuns bool) string {
+	setup, step := "", "'Workflow step'"
+	if ofRuns {
+		step = "'Workflow step' || COALESCE(' of ' || " + agencyid.StepWorkflowNameSQL("runs") + ", '')"
+		setup = "WHEN setup_action IS NOT NULL THEN 'Setup run by ' || COALESCE(triggered_by, '') "
+	}
+	return `(CASE ` + setup + `
+		WHEN trigger_kind = 'manual' THEN COALESCE(triggered_by, 'Manual')
+		WHEN trigger_kind = 'scheduled' THEN 'Schedule ' || COALESCE(schedule_name, '')
+		WHEN trigger_kind = 'reaction' THEN 'Reaction'
+		WHEN trigger_kind = 'workflow' THEN ` + step + `
+		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'svc:%' THEN 'Token ' || substr(triggered_by, 5)
+		WHEN trigger_kind = 'webhook' AND triggered_by LIKE 'watcher:%' THEN 'File arrival'
+		WHEN trigger_kind = 'webhook' THEN 'Token or file'
+		ELSE COALESCE(triggered_by, '') END)`
 }
 
 func mapRunStatus(s string) string {
@@ -6188,6 +6443,10 @@ func joinAgencyNames(names []string) string {
 // subqueries produce (R2F-3). Always a non-nil slice: an `agencies: null` on the
 // wire and an empty list mean the same thing to every consumer, and only one of
 // them survives a JSON round trip intact.
+// splitAgencies splits a GROUP_CONCAT of agency names. The SQL must join with
+// char(31), the unit separator: a '\x1f' inside a raw Go string is four
+// characters to SQLite, and every scope in two agencies came back as one name
+// with a literal "\x1f" in it (2.7.2, found with B3).
 func splitAgencies(raw sql.NullString) []string {
 	if !raw.Valid || raw.String == "" {
 		return []string{}

@@ -104,17 +104,6 @@ func (a *grSchedAPI) must(method, path string, body any, want ...int) []byte {
 	return nil
 }
 
-// gitSchedule writes a Git schedule and a Git job bound to it, as a sync
-// leaves them: the job's entry is a copy of the schedule, with its name in
-// source_ref and (the name being unique at that moment) its uid.
-func (a *grSchedAPI) gitScheduleWithJob(schedule, cron, job string) {
-	a.t.Helper()
-	a.exec(`INSERT INTO schedules(uid, name, source, cron, content_hash, synced_at, repo_id, owner_agency) VALUES(?, ?, 'git', ?, 'h', 't', ?, ?)`, "s-git-"+schedule, schedule, cron, workRepo, workAgency)
-	a.exec(`INSERT INTO jobs(uid, name, source, run_type, command, synced_at, repo_id) VALUES(?, ?, 'git', 'bash', 'echo hi', 't', ?)`, "j-"+job, job, workRepo)
-	a.exec(`INSERT INTO definition_schedules(owner_source, owner_kind, owner_name, name, cron, position, source_ref, owner_uid, schedule_uid)
-	        VALUES('git', 'job', ?, ?, ?, 0, ?, ?, ?)`, job, schedule, cron, schedule, "j-"+job, "s-git-"+schedule)
-}
-
 // An in-app schedule has nothing to do with the definitions bound to a Git
 // schedule of the same name.
 //

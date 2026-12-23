@@ -1,5 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 import { WorkflowRunsTable } from "../workflows/WorkflowRunsTable";
+import { RunPivotChip } from "./shared";
 
 // History → Workflow Runs tab. Thin wrapper over the shared WorkflowRunsTable
 // (WB-O5): the same paged surface as the Workflows page, now WITH per-run
@@ -12,8 +13,16 @@ import { WorkflowRunsTable } from "../workflows/WorkflowRunsTable";
 export function WorkflowRunsTab() {
   const [params] = useSearchParams();
   const reactedTo = params.get("reactedTo") ?? undefined;
-  const traceFocus = params.get("trace") ?? undefined;
+  // A job run's trace is the Executions tab's: this tab stays mounted beside it.
+  const traceFocus = params.get("tab") === "workflow-runs" ? (params.get("trace") ?? undefined) : undefined;
   return (
-    <WorkflowRunsTable storageKey="history-workflowruns" reactedTo={reactedTo} traceFocus={traceFocus} />
+    <>
+      {(reactedTo || traceFocus) && (
+        <div style={{ marginBottom: 12 }}>
+          <RunPivotChip reactedTo={reactedTo} trace={traceFocus} />
+        </div>
+      )}
+      <WorkflowRunsTable storageKey="history-workflowruns" reactedTo={reactedTo} traceFocus={traceFocus} />
+    </>
   );
 }

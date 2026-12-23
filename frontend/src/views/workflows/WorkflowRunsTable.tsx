@@ -10,26 +10,15 @@ import { btnStyle } from "./shared";
 import { WorkflowRunDetail } from "./WorkflowRunDetail";
 import { RunNotesCell } from "../history/RunNotes";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
-import {
-  EmptyRow,
-  ErrorMsg,
-  FilterSelect,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  filterBar,
-  fmtDuration,
-  fmtTime,
-  mono,
-  shortTrace,
-  td,
-  th,
-  usePager,
-} from "../history/shared";
+import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, fmtDuration, mono, shortTrace, td, th, usePager } from "../history/shared";
 import { Btn, DetailCell, ExpandChevron, HoverTr, LIST_MAX_H, SkeletonRows, TableSurface, statusLabel } from "../../components/ui";
 import { RefreshScope } from "../../components/RefreshScope";
+import { fmtStamp } from "../../utils/datetime";
+import { TRIGGERED_BY, runTrigger } from "../../components/runVocabulary";
 
 interface WorkflowRun {
+  /** 2.7.2: how it was started (TriggerKind). */
+  triggerKind?: string | null;
   traceId: string;
   workflowId?: number;
   workflowName?: string;
@@ -56,8 +45,8 @@ interface WorkflowRun {
 // Each entry is now a wire value the server filters on, shown under the exact
 // label statusLabel gives the row itself: pick Failed, get rows that say Failed.
 //
-// `queued` is deliberately absent: statusLabel folds it into Running, and the
-// server groups the pair, so it is one option rather than two labelled the same.
+// `queued` is deliberately absent: a workflow's run is never stored so, and an
+// option for it could match no row.
 // `cancelled` is present and works — see workflowStatusFilter in
 // execution_mount.go, which had to fold the cancelled flag in for it to.
 const STATUS_WIRE = ["running", "success", "warning", "danger", "skipped", "cancelled"] as const;
@@ -66,17 +55,19 @@ const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];
 const wireFor = (label: string): StatusWire | undefined => STATUS_WIRE.find((s) => statusLabel(s) === label);
 
 // Default column widths (px) for table-layout:fixed before the user drags.
+// They add up to 1340, what a 1600px window gives the table (2.7.2: wider
+// stamps had pushed Result out of it).
 const COL_W: Record<string, number> = {
-  workflow: 200,
+  workflow: 170,
   trace: 120,
-  started: 150,
-  completed: 150,
+  started: 180,
+  completed: 180,
   user: 140,
-  schedule: 150,
+  schedule: 120,
   jobs: 70,
   duration: 100,
   status: 110,
-  notes: 130,
+  notes: 150,
 };
 
 // Sortable columns (TS-23, the sorting-update plan). serverSide: the keys go to
@@ -145,11 +136,19 @@ export function WorkflowRunsTable({
   // the workflow skip rows CAL-32 writes. Server-side against the structured
   // suppressed_by_calendar column, never the reason text.
   const [calendarFilter, setCalendarFilterRaw] = useState("");
-  const [expanded, setExpanded] = useState<string | null>(null);
+  // A link to one run opens it: a workflow's row alone does not say why it
+  // failed (2.7.2; an alert links here).
+  const [expanded, setExpanded] = useState<string | null>(traceFocus ?? null);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const pager = usePager();
   const cw = useColumnWidths(storageKey);
+  const [focused, setFocused] = useState(`${traceFocus ?? ""}|${reactedTo ?? ""}`);
+  if (focused !== `${traceFocus ?? ""}|${reactedTo ?? ""}`) { // followed another link while mounted
+    setFocused(`${traceFocus ?? ""}|${reactedTo ?? ""}`);
+    if (traceFocus) setExpanded(traceFocus);
+    pager.setPage(0);
+  }
 
   // TS-23: serverSide — the hook owns only the header state (carets/aria/
   // persistence); the DATABASE does the ordering via ?sort=&order= below, so
@@ -201,7 +200,7 @@ export function WorkflowRunsTable({
           },
         },
       }),
-    [pager.page, pager.pageSize, status, calendarFilter, filterWorkflow?.name, filterWorkflow?.source, filterWorkflow?.uid, refresh, localRefresh, sort.sortKey, sort.sortDir],
+    [pager.page, pager.pageSize, status, calendarFilter, filterWorkflow?.name, filterWorkflow?.source, filterWorkflow?.uid, reactedTo, traceFocus, refresh, localRefresh, sort.sortKey, sort.sortDir],
     (d) => paged<WorkflowRun>(d).items.some((w) => w.status === "running" || w.status === "queued"),
   );
   const pg = paged<WorkflowRun>(data);
@@ -231,7 +230,8 @@ export function WorkflowRunsTable({
   // its own clear control in the header (and belongs to the caller). In compact
   // the pinned workflow is the table's SCOPE, not a filter — an empty page there
   // means "this workflow has never run", and there is nothing to clear.
-  const filtersActive = !!search || status !== "All" || !!calendarFilter || (!compact && !!filterWorkflow);
+  const filtersSet = !!search || status !== "All" || !!calendarFilter || (!compact && !!filterWorkflow);
+  const filtersActive = filtersSet || !!traceFocus || !!reactedTo;
   // CO-6: was `compact ? 5 : 9` — two hand-typed counts that had to track the
   // conditional header. Derived from the live visible set now.
   const clearFilters = () => {
@@ -283,18 +283,19 @@ export function WorkflowRunsTable({
         </code>
       ),
     },
-    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w) => fmtTime(w.startedAt) },
+    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w) => fmtStamp(w.startedAt) },
     ...(compact && !wide
       ? []
       : [
-          { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w: WorkflowRun) => fmtTime(w.completedAt) },
+          { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (w: WorkflowRun) => fmtStamp(w.completedAt) },
           {
             key: "user",
-            label: "Triggered By",
+            label: TRIGGERED_BY,
             sortKey: "user",
             width: COL_W.user,
             tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
-            cell: (w: WorkflowRun) => w.triggeredBy ?? "Cronomicon",
+            // 2.7.2 (F2): the shared words; "Cronomicon" read as nobody.
+            cell: (w: WorkflowRun) => runTrigger({ kind: w.triggerKind, by: w.triggeredBy, schedule: w.scheduleName }),
           },
           {
             key: "schedule",
@@ -412,8 +413,12 @@ export function WorkflowRunsTable({
                   <EmptyRow
                     colSpan={cols.visible.length}
                     title="No matching workflow runs"
-                    hint="No run on this page matches the current search or result."
-                    action={<Btn small onClick={clearFilters}>Clear filters</Btn>}
+                    hint={
+                      traceFocus && !filtersSet
+                        ? "The run this link names is not in this agency's history. It may have been cleaned up."
+                        : "No run on this page matches the current search or result."
+                    }
+                    action={!filtersSet ? undefined : <Btn small onClick={clearFilters}>Clear filters</Btn>}
                   />
                 ))}
               {rowsShown.map((w) => {

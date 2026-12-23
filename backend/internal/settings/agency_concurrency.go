@@ -5,7 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
-	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // SetAgencyConcurrency sets an agency's own concurrency cap (2.5.0 C6, QT-1),
@@ -29,7 +30,7 @@ func SetAgencyConcurrency(ctx context.Context, database *sql.DB, agencyID string
 	if maxConcurrent != nil {
 		value = *maxConcurrent
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx,
 		`UPDATE agencies SET max_concurrent = ?, last_modified_by = ?, last_modified_at = ? WHERE id = ?`,
 		value, actor, now, agencyID); err != nil {

@@ -4,24 +4,24 @@ import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { DetailPanel, SectionLabel, statusLabel, statusTone } from "../../components/ui";
-import {
-  badgeStyle,
-  fmtDuration,
-  fmtTime,
-  type WfRunStep,
-  type WfStep,
-} from "./shared";
+import { badgeStyle, fmtDuration, type WfRunStep, type WfStep } from "./shared";
 import { StepChain } from "./StepChain";
 import { normalizeGraph } from "./graphView";
 import { RunLog } from "../history/RunLog";
 import { Field, RunContact, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
+import { fmtStamp } from "../../utils/datetime";
+import { Reason } from "../../components/Reason";
+import { isFailed } from "../../components/runVocabulary";
 
 // WC-R1: the dagre canvas loads on demand (xyflow + dagre share the editor's chunk).
 const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ default: m.WorkflowCanvas })));
 
 interface RunDetailResp {
   status?: string;
+  /** 2.7.2: why it was suppressed, or which step never started and why. */
+  statusReason?: string | null;
+  statusReasonText?: string;
   steps?: WfRunStep[];
   graph?: WfStep[];
   workflowUid?: string | null;
@@ -86,15 +86,24 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
       kind="workflow"
       traceId={traceId}
       agencyId={data?.ownerAgency}
-      offerAck={["failure", "danger", "running"].includes(data?.status ?? "")}
+      offerAck={isFailed(data?.status) || data?.status === "running"}
     />
   );
+  // 2.7.2: which step never started and why, or why the whole run was
+  // suppressed. Null when a step ran and failed: its own log says that.
+  const reason = data?.statusReason ? (
+    <div role="note" style={{ fontSize: c.fontSm, color: c.text, overflowWrap: "anywhere" }}>
+      <strong>{isFailed(data.status) ? "Why it failed: " : "Reason: "}</strong>
+      <Reason stored={data.statusReason} text={data.statusReasonText} />
+    </div>
+  ) : null;
   if (steps.length === 0) {
     // WB-O3: a still-starting run reads differently from one that recorded none.
     const running = data?.status === "running" || data?.status === "queued";
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {owner}
+        {reason}
         {notes}
         <div style={muted()}>{running ? "Steps are starting…" : "No step-level detail recorded for this run."}</div>
       </div>
@@ -105,6 +114,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
     // EP-4 Shape A — the workflow-run fetch plus every step's log viewer inside.
     <DetailPanel style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {owner}
+      {reason}
       {notes}
       {graph.length > 0 && (
         <div>
@@ -139,7 +149,7 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
   const isSkipped = step.status === "skipped";
   const ctx = step.contextSnapshot ?? null;
   const hasCtx = !!ctx && Object.keys(ctx).length > 0;
-  // A skipped (untaken-arm) step never ran, so it has no log to drill into.
+  // A skipped step (an untaken arm, or a job already active) never ran, so it has no log to drill into.
   const canDrill = !isSystem && !!step.id && !isSkipped;
 
   return (
@@ -181,10 +191,10 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
               border: `1px solid ${step.status === "danger" ? `${c.danger}50` : c.border}`,
               background: step.status === "danger" ? `${c.danger}10` : c.panel,
               marginBottom: 4,
-              opacity: isSkipped ? 0.6 : 1,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {/* Dimmed here and not on the card: the reason below is to be read. */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", opacity: isSkipped ? 0.6 : 1 }}>
               {step.stepType && step.stepType !== "job" && (
                 <span
                   title={`${step.stepType} step`}
@@ -216,10 +226,10 @@ function StepRow({ step, isLast }: { step: WfRunStep; isLast: boolean }) {
                 )}
               </span>
             </div>
-            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, fontFamily: c.mono }}>{step.detail}</div>}
+            {step.detail && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4, overflowWrap: "anywhere" }}>{step.detail}</div>}
             {step.startedAt && (
               <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 4 }}>
-                {fmtTime(step.startedAt)} → {step.finishedAt ? fmtTime(step.finishedAt) : "…"}
+                {fmtStamp(step.startedAt)} → {step.finishedAt ? fmtStamp(step.finishedAt) : "…"}
               </div>
             )}
             {open && (

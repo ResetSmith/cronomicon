@@ -3,10 +3,12 @@ import { Link } from "react-router-dom";
 import { api, csrfHeader, errMsg } from "../api/client";
 import { useGet } from "../hooks";
 import { AlertBanner, Btn, Disclosure, InlineLoading, Pager } from "../components/ui";
-import { fmtInAppZone } from "../utils/datetime";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { globalAgencyName } from "../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../globalName";
+import { fmtStampFull } from "../utils/datetime";
+import { agencyLabel } from "../globalName";
+import { byCount } from "../utils/words";
 
 // Notices — one inbox for standing conditions (LR-85, v2.3.0).
 //
@@ -87,6 +89,8 @@ const KINDS: Record<string, { title: string; to?: string; toLabel?: string; noun
   local_inventory_unbound_scopes: { title: "Scopes name no runner beside an agent on its own inventory", to: "/scopes", toLabel: "Scopes" },
   // 2.5.6 VP-4: Ansible Vault jobs that name no password, before 2.5.7 needs one.
   vault_password_unnamed: { title: "Ansible Vault jobs name no password", to: "/jobs", toLabel: "Jobs" },
+  // 2.7.2 B1: a reaction's minimum interval outlives the runs it is measured from.
+  reaction_interval_unanchored: { title: "Reactions wait longer between fires than runs are kept", to: "/schedules?tab=reactions", toLabel: "Reactions" },
   // 2.6.1 HO-10: a mark to hand a definition over to the repository has waited.
   handover_waiting: { title: "Definitions marked to be handed over are waiting for their files", to: "/jobs", toLabel: "Jobs" },
   // 2.6.1 HO5: a definition a return kept in the app with something to check.
@@ -185,9 +189,7 @@ export function Notices() {
       disabled={busy != null}
       ariaLabel={ariaLabel}
       title={
-        ns.length === 1
-          ? "Hide this notice and record that you did. It does not fix the condition, and it comes back if the condition does."
-          : "Hide these notices and record that you did. It does not fix the conditions, and each comes back if its condition does."
+        byCount(ns.length, "Hide this notice and record that you did. It does not fix the condition, and it comes back if the condition does.", "Hide these notices and record that you did. It does not fix the conditions, and each comes back if its condition does.")
       }
     >
       {busy === ns[0].id ? "Dismissing…" : label}
@@ -197,11 +199,11 @@ export function Notices() {
   // Grouped by agency, Global first: its notices are about the installation.
   const groups = new Map<string, { name: string; items: Notice[] }>();
   for (const n of list) {
-    const g = groups.get(n.agencyId) ?? { name: n.agencyName || n.agencyId, items: [] };
+    const g = groups.get(n.agencyId) ?? { name: agencyLabel(n.agencyId, n.agencyName), items: [] };
     g.items.push(n);
     groups.set(n.agencyId, g);
   }
-  const ordered = [...groups].sort(([a, ga], [b, gb]) => (a === "global" ? -1 : b === "global" ? 1 : ga.name.localeCompare(gb.name)));
+  const ordered = [...groups].sort(([a, ga], [b, gb]) => (a === GLOBAL_AGENCY ? -1 : b === GLOBAL_AGENCY ? 1 : ga.name.localeCompare(gb.name)));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 980 }}>
@@ -244,7 +246,7 @@ export function Notices() {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text }}>{title}</div>
                     <div style={detailStyle()}>{first.detail}</div>
-                    <div style={seenStyle()}>First seen {first.firstSeenAt ? fmtInAppZone(first.firstSeenAt) : "—"}</div>
+                    <div style={seenStyle()}>First seen {first.firstSeenAt ? fmtStampFull(first.firstSeenAt) : "—"}</div>
                   </div>
                   <div style={actions}>
                     {remedy}
@@ -301,7 +303,7 @@ export function Notices() {
                       <div key={n.id} style={{ display: "flex", gap: 14, alignItems: "flex-start", padding: "8px 10px", borderTop: i === 0 ? "none" : `1px solid ${c.borderLight}` }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ ...detailStyle(), marginTop: 0 }}>{n.detail}</div>
-                          <div style={seenStyle()}>First seen {n.firstSeenAt ? fmtInAppZone(n.firstSeenAt) : "—"}</div>
+                          <div style={seenStyle()}>First seen {n.firstSeenAt ? fmtStampFull(n.firstSeenAt) : "—"}</div>
                         </div>
                         {dismissBtn([n], `Dismiss: ${title}, ${g.name}, ${bi + 1} of ${b.length}`, "Dismiss")}
                       </div>

@@ -3,8 +3,9 @@ import { api, csrfHeader, errMsg } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle } from "../../components/ui";
+import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle, Para } from "../../components/ui";
 import { GLOBAL_AGENCY } from "../../api/access";
+import { byCount, count } from "../../utils/words";
 
 // A runner's SSH certificate grants and source addresses (2.5.8 SC6c; SC-9,
 // SC-15, SC-25): which logins it may be certified for on which scopes of its
@@ -15,11 +16,6 @@ type Grants = components["schemas"]["RunnerCertGrants"];
 type GrantIn = components["schemas"]["CertGrantInput"];
 type Scope = { id?: string; scope?: string; name?: string | null; agencies?: { id: string; name: string }[] };
 
-function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
-  const color =
-    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
-  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
-}
 
 // A sub-heading and, behind its ⓘ, what the thing is (2.7.0). The two
 // explanations were paragraphs above each control, on every expansion of
@@ -65,7 +61,7 @@ export function RunnerCertGrantsSection({
       title="SSH certificates"
       collapseId="runners.certificates"
       keepMounted
-      mark={gone > 0 ? `⚠ ${gone} grant${gone === 1 ? "" : "s"} for a scope that is gone` : undefined}
+      mark={gone > 0 ? `⚠ ${gone} grant${byCount(gone, "", "s")} for a scope that is gone` : undefined}
     >
       <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} onGone={setGone} />
     </Section>
@@ -136,7 +132,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
       setErr(errMsg(error));
       return;
     }
-    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${data?.revoked} unexpired certificate(s) the removed grants covered were revoked.`);
+    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${count(data?.revoked ?? 0, "unexpired certificate")} the removed grants covered ${byCount(data?.revoked ?? 0, "was", "were")} revoked.`);
     else setNote("Saved.");
     setBump((b) => b + 1);
   }
@@ -217,7 +213,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
             {busy ? "Saving…" : "Save grants"}
           </Btn>
         </div>
-        {removing > 0 && <Para tone="warning">Saving removes {removing} grant(s), and revokes the unexpired certificates they covered.</Para>}
+        {removing > 0 && <Para tone="warning">Saving removes {count(removing, "grant")}, and revokes the unexpired certificates they covered.</Para>}
       </div>
 
       <div>

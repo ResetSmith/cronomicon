@@ -37,6 +37,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runcap"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 const (
@@ -739,7 +740,8 @@ func (s *Scheduler) fire(source, jobName, jobUID, runType, scope, policy, concKe
 			JobName: jobName, JobSource: source, JobUID: jobUID, RunType: runType, Scope: scope,
 			TargetHost: jobTargetHost.String, ScheduleName: scheduleName,
 			ConcurrencyKey: effectiveConcKey, Executor: executor,
-		}, skipRecord{Reason: runref.QueuedReasonUnboundReferences, Mode: dedupeEpisode}); err != nil {
+		}, skipRecord{Reason: runref.QueuedReasonUnboundReferences, Mode: dedupeEpisode,
+			Day: calendar.DayOf(time.Now(), s.location()), Loc: s.location()}); err != nil {
 			s.log.Error("scheduler: record unbound-reference skip", "job", jobName, "err", err)
 		}
 		return
@@ -837,73 +839,73 @@ func (s *Scheduler) fire(source, jobName, jobUID, runType, scope, policy, concKe
 			return
 		}
 		if conflict {
-			if policy == cronutil.PolicyQueue {
-				queued, qerr := TryQueue(ctx, s.db, params)
-				if qerr != nil {
-					s.log.Error("scheduler: queue fire", "job", jobName, "err", qerr)
-					return
-				}
-				if queued {
-					s.log.Info("scheduler: queued fire behind an active run",
-						"job", jobName, "concurrency_key", concKey, "depth", QueueDepth(ctx, s.db, concKey))
-					return
-				}
-				// Cap reached — fall back to Forbid's behaviour and SAY so. An
-				// unbounded queue behind a wedged job is the runaway this cap
-				// exists to prevent (the reaction-brake instinct), but a refusal
-				// that leaves no trace is the invisible failure this file keeps
-				// having to fix.
-				// dedupeEpisodeReason, not dedupeEpisode, and the key is dropped
-				// for the same reason the pause and cap paths drop it: keyed
-				// de-dupe cannot tell a queue-full refusal from a Forbid skip, so
-				// whichever landed first would swallow the other — and two jobs
-				// sharing a custom concurrency key would refuse in silence. The
-				// reason text is load-bearing here (see QueueFullReason).
-				capParams := params
-				capParams.ConcurrencyKey = ""
-				if err := s.recordSuppression(ctx, capParams, skipRecord{
-					Reason: QueueFullReason,
-					Mode:   dedupeEpisodeReason,
-				}); err != nil {
-					s.log.Error("scheduler: record queue-full skip", "job", jobName, "err", err)
-				}
-				s.log.Warn("scheduler: skip fire — concurrency queue is full",
-					"job", jobName, "concurrency_key", concKey, "cap", QueueCap)
-				return
-			}
-			// V1.1-12: surface the suppressed fire in History as a terminal
-			// 'skipped' run (best-effort; de-duped per blocking episode).
-			if err := s.recordSuppression(ctx, params, skipRecord{
-				Reason: "Skipped: a run for this job is already active (Forbid policy)",
-				Mode:   dedupeEpisode,
-			}); err != nil {
-				s.log.Error("scheduler: record skipped fire", "job", jobName, "err", err)
-			}
-			s.log.Info("scheduler: skip fire — Forbid concurrency conflict",
-				"job", jobName, "concurrency_key", concKey)
+			s.holdOrSkip(ctx, params, jobName, concKey, policy)
 			return
 		}
 	}
 
 	if err := EnqueueRun(ctx, s.db, params); err != nil {
 		// PP-L8: the partial unique index on runs.concurrency_key catches any
-		// check-then-insert race that slipped past the explicit Forbid check above
-		// (two concurrent fires both reading no active run, then racing to insert).
-		// Treat the constraint violation exactly like a Forbid conflict: record a
-		// skipped run and log, rather than surfacing it as an unexpected error.
+		// check-then-insert race that slipped past the explicit check above (two
+		// producers both reading no active run, then racing to insert). It is the
+		// same conflict and is answered the same way: parked under Queue, a
+		// skipped run under Forbid.
 		if IsForbidConflict(err) {
-			if rerr := s.recordSuppression(ctx, params, skipRecord{
-				Reason: "Skipped: concurrent fire race resolved by DB constraint (Forbid policy)",
-				Mode:   dedupeEpisode,
-			}); rerr != nil {
-				s.log.Error("scheduler: record race-resolved skip", "job", jobName, "err", rerr)
-			}
-			s.log.Info("scheduler: skip fire — Forbid race resolved by constraint",
-				"job", jobName, "concurrency_key", concKey)
+			s.holdOrSkip(ctx, params, jobName, concKey, policy)
 			return
 		}
 		s.log.Error("scheduler: enqueue run", "job", jobName, "err", err)
 	}
+}
+
+// holdOrSkip answers a fire whose job is already active: parked behind the
+// active run under Queue, else recorded as a skipped run.
+func (s *Scheduler) holdOrSkip(ctx context.Context, params EnqueueParams, jobName, concKey, policy string) {
+	if policy == cronutil.PolicyQueue {
+		queued, qerr := TryQueue(ctx, s.db, params)
+		if qerr != nil {
+			s.log.Error("scheduler: queue fire", "job", jobName, "err", qerr)
+			return
+		}
+		if queued {
+			s.log.Info("scheduler: queued fire behind an active run",
+				"job", jobName, "concurrency_key", concKey, "depth", QueueDepth(ctx, s.db, concKey))
+			return
+		}
+		// Cap reached — fall back to Forbid's behaviour and SAY so. An
+		// unbounded queue behind a wedged job is the runaway this cap
+		// exists to prevent (the reaction-brake instinct), but a refusal
+		// that leaves no trace is the invisible failure this file keeps
+		// having to fix.
+		// dedupeEpisodeReason, not dedupeEpisode, and the key is dropped
+		// for the same reason the pause and cap paths drop it: keyed
+		// de-dupe cannot tell a queue-full refusal from a Forbid skip, so
+		// whichever landed first would swallow the other — and two jobs
+		// sharing a custom concurrency key would refuse in silence. The
+		// reason text is load-bearing here (see QueueFullReason).
+		capParams := params
+		capParams.ConcurrencyKey = ""
+		if err := s.recordSuppression(ctx, capParams, skipRecord{
+			Reason: QueueFullReason,
+			Mode:   dedupeEpisodeReason,
+		}); err != nil {
+			s.log.Error("scheduler: record queue-full skip", "job", jobName, "err", err)
+		}
+		s.log.Warn("scheduler: skip fire — concurrency queue is full",
+			"job", jobName, "concurrency_key", concKey, "cap", QueueCap)
+		return
+	}
+	// V1.1-12: surface the suppressed fire in History as a terminal
+	// 'skipped' run (best-effort; de-duped per blocking episode and day).
+	if err := s.recordSuppression(ctx, params, skipRecord{
+		Reason: "Skipped: a run for this job is already active (Forbid policy)",
+		Mode:   dedupeEpisode,
+		Day:    calendar.DayOf(time.Now(), s.location()), Loc: s.location(),
+	}); err != nil {
+		s.log.Error("scheduler: record skipped fire", "job", jobName, "err", err)
+	}
+	s.log.Info("scheduler: skip fire — Forbid concurrency conflict",
+		"job", jobName, "concurrency_key", concKey)
 }
 
 // standingRefusal is the skip record for a fire refused because of how the JOB
@@ -1194,7 +1196,9 @@ const (
 	// dedupeEpisode collapses a storm of suppressions into one record per
 	// blocking episode: a no-op while the most recent non-calendar run for this
 	// concurrency key is already skipped. Correct for Forbid, where the same
-	// blocker suppresses every fire until it clears.
+	// blocker suppresses every fire until it clears. With Day set (every
+	// production caller), one record per schedule entry and day of the episode:
+	// that is what missed-run detection asks for (see skipAlreadyRecorded).
 	dedupeEpisode skipDedupe = iota
 	// dedupeDay collapses to one record per suppressed DAY per schedule entry.
 	// Correct for calendar suppression, where the "episode" rule would record a
@@ -1246,7 +1250,7 @@ type skipRecord struct {
 	// Day is the app-zone day the fire landed on ('YYYY-MM-DD'), used by
 	// dedupeDay. Empty disables day de-duping (every suppression records), which
 	// is the correct degradation for callers that do not use dedupeDay.
-	// Under dedupeEpisodeReason it is optional and bounds the episode by the day.
+	// Under the two episode modes it is optional and bounds the episode by the day.
 	Day string
 	// TriggerKind and TriggeredBy are the start the record stands for, when it
 	// was not the schedule's (2.5.3, CA-32: a service account's trigger, a
@@ -1472,19 +1476,66 @@ func skipAlreadyRecorded(ctx context.Context, database *sql.DB, p EnqueueParams,
 		return true, nil
 
 	default: // dedupeEpisode
-		// Ignore calendar-suppressed rows entirely: they are a different reason
-		// with a different rule, and letting one of them stand in for "the most
-		// recent run" is precisely how the Forbid rule used to leak.
-		var last string
-		err := database.QueryRowContext(ctx, `
-			SELECT status FROM runs
-			 WHERE concurrency_key = ? AND suppressed_by_calendar IS NULL
-			 ORDER BY created_at DESC, rowid DESC LIMIT 1`, p.ConcurrencyKey).Scan(&last)
-		if err != nil {
-			return false, nil // no prior run (or unreadable): record it
+		if p.ConcurrencyKey == "" && rec.Day == "" {
+			return false, nil // nothing to tell an episode by: record it
 		}
-		return last == "skipped", nil
+		if p.ConcurrencyKey != "" {
+			// Ignore calendar-suppressed rows entirely: they are a different reason
+			// with a different rule, and letting one of them stand in for "the most
+			// recent run" is precisely how the Forbid rule used to leak.
+			var last string
+			err := database.QueryRowContext(ctx, `
+				SELECT status FROM runs
+				 WHERE concurrency_key = ? AND suppressed_by_calendar IS NULL
+				 ORDER BY created_at DESC, rowid DESC LIMIT 1`, p.ConcurrencyKey).Scan(&last)
+			if err != nil {
+				return false, nil // no prior run (or unreadable): record it
+			}
+			if last != "skipped" || rec.Day == "" {
+				return last == "skipped", nil
+			}
+		}
+		// 2.7.2: that skip may be another job's that shares the custom key, or
+		// yesterday's for a job that has run past midnight. Missed-run detection
+		// takes neither for this fire (fireExplained, check 3) and alerted it as
+		// missed: the episode is recorded once per entry and day. A run with no key
+		// (an Allow job refused for its credentials) has the day alone.
+		query, args, err := skipOfTheDaySQL(p, rec)
+		if err != nil {
+			return false, err
+		}
+		var found bool
+		if err := database.QueryRowContext(ctx, query, args...).Scan(&found); err != nil {
+			return false, fmt.Errorf("check recorded skips: %w", err)
+		}
+		return found, nil
 	}
+}
+
+// skipOfTheDaySQL asks whether this entry has a skip for this reason and key on
+// rec.Day. It runs at every fire a long run holds back, so it seeks the job's
+// rows of that day (idx_runs_job_uid_created, idx_runs_job_created): by status, or
+// with the two ways to know a job in one OR, it read every skip or every run of
+// the job. A record written with a uid is found by it.
+func skipOfTheDaySQL(p EnqueueParams, rec skipRecord) (string, []any, error) {
+	loc := rec.Loc
+	if loc == nil {
+		loc = time.Local
+	}
+	day, err := time.ParseInLocation(time.DateOnly, rec.Day, loc)
+	if err != nil {
+		return "", nil, fmt.Errorf("the day of a skipped run: %w", err)
+	}
+	stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	whose, args := `job_uid = ?`, []any{p.JobUID}
+	if p.JobUID == "" {
+		whose, args = `job_name = ? AND job_source = ?`, []any{p.JobName, p.jobSourceOrDefault()}
+	}
+	return `SELECT EXISTS (SELECT 1 FROM runs
+		 WHERE ` + whose + ` AND created_at >= ? AND created_at < ?
+		   AND COALESCE(schedule_name,'') = ? AND COALESCE(concurrency_key,'') = ?
+		   AND status = 'skipped' AND queued_reason = ? AND suppressed_by_calendar IS NULL)`,
+		append(args, stamp(day), stamp(day.AddDate(0, 0, 1)), p.ScheduleName, p.ConcurrencyKey, rec.Reason), nil
 }
 
 // recordSkippedWorkflowFire is the workflow half of the audit trail (CAL-32).
@@ -1525,7 +1576,7 @@ func recordSkippedWorkflowFire(ctx context.Context, database *sql.DB, uid, sourc
 	// re-alerted for — every enumerated fire instead of one per episode.
 	now := rec.At
 	if now == "" {
-		now = time.Now().UTC().Format(time.RFC3339)
+		now = timetext.Now()
 	}
 	// workflow_id is left NULL: it is a nullable convenience join (migration 030)
 	// and a suppressed fire has no run to correlate. workflow_name + source is the
@@ -1648,7 +1699,7 @@ func EnqueueRowWithID(ctx context.Context, database *sql.DB, row RunRow) (string
 		// The row is committed and its agencies are not: no runner would ever
 		// claim it, and it counted toward the cap until retention (2.4.2,
 		// present defect 66). It is closed, failed, with the reason.
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		if _, uerr := database.ExecContext(ctx,
 			`UPDATE runs SET status = 'failure', queued_reason = ?, started_at = COALESCE(started_at, ?), completed_at = ?
 			  WHERE id = ? AND status = 'queued'`, ReasonRunAgenciesUnwritten, now, now, traceID); uerr != nil {
@@ -1666,8 +1717,11 @@ const ReasonRunAgenciesUnwritten = "Refused: the agencies this run runs for coul
 // IsForbidConflict reports whether err is a UNIQUE constraint violation on the
 // runs.concurrency_key partial index (uq_runs_active_concurrency), indicating a
 // concurrent Forbid-policy race was caught at the DB level (PP-L8).
+//
+// SQLite names the COLUMN of such an index, not the index (2.7.2: this looked
+// for the index's name, so it was never true).
 func IsForbidConflict(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "uq_runs_active_concurrency")
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: runs.concurrency_key")
 }
 
 // CheckForbid returns true (conflict) if the job's Forbid policy would block

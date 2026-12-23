@@ -24,6 +24,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/knownhostsline"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Host-key scan & approve (runner-install-update-2.md Phase 5, D4: 4A).
@@ -159,7 +160,7 @@ func (s *Service) HandleKeyscan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ts := now()
+	ts := timetext.Now()
 	actor := sessionActor(r)
 	if len(hosts) > 0 {
 		// Rows nobody answered (an unreachable host never uploads a key; a runner
@@ -297,7 +298,7 @@ func (s *Service) HandleUploadHostKeys(w http.ResponseWriter, r *http.Request) {
 // rendered for the one host the key was scanned as. A re-scan of the same
 // (host, key type) replaces the pending row. Returns how many were recorded.
 func (s *Service) ingestScannedKeys(ctx context.Context, runnerID string, entries []scannedHostKey) int {
-	ts := now()
+	ts := timetext.Now()
 	inserted := 0
 	for _, e := range entries {
 		target := strings.TrimSpace(e.Host)

@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // ErrGlobalHasNoGroups is returned when a group list is set for Global. No
@@ -90,7 +90,7 @@ func SetAgencyGroups(ctx context.Context, database *sql.DB, agencyID string, gro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agency_groups WHERE agency_id = ?`, agencyID); err != nil {
 		return nil, fmt.Errorf("set agency groups: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	for _, g := range keep {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO agency_groups (agency_id, ad_group, created_by, created_at) VALUES (?, ?, ?, ?)`,
@@ -148,7 +148,7 @@ func SetAgencyAdmins(ctx context.Context, database *sql.DB, agencyID, group, act
 		return ErrUnknownAgency
 	}
 	defer auth.GrantsChanged()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("set agency administrators: %w", err)

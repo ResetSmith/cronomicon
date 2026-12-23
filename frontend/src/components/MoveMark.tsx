@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../api/client";
 import type { components } from "../api/schema";
 import { c } from "../theme";
-import { fmtInAppZone } from "../utils/datetime";
 import { DownloadFilesButton, type DownloadTarget } from "./DownloadFiles";
 import { type DefinitionKind, useAgencyWord } from "./ManagedInGit";
 import { AlertBanner, Btn, InlineLoading, Modal } from "./ui";
+import { fmtStampFull } from "../utils/datetime";
 
 // A definition changes owner and stays itself (2.6.1, HO; the screens are HO5).
 //
@@ -102,7 +102,7 @@ function MarkedBy({ mark }: { mark: NonNullable<MoveView["mark"]> }) {
   return (
     <>
       {" "}
-      (by {mark.markedBy}, {fmtInAppZone(mark.markedAt)})
+      (by {mark.markedBy}, {fmtStampFull(mark.markedAt)})
     </>
   );
 }

@@ -442,6 +442,14 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 -- and the same reason for bringing the triggers along: without them the prune
 -- test would silently prove the wrong thing about what a deleted git job takes
 -- with it. Keyed on OLD.uid with no name arm, exactly as 1060 defines them.
+-- 2.7.2 (B1): a reaction with a minimum interval reads the runs retention
+-- window (Settings → Audit & Compliance) from here; no row is the defaults.
+CREATE TABLE IF NOT EXISTS settings (
+    key              TEXT PRIMARY KEY,
+    value            TEXT NOT NULL,
+    last_modified_by TEXT,
+    last_modified_at TEXT
+);
 CREATE TABLE IF NOT EXISTS annotations (
     owner_kind TEXT NOT NULL CHECK (owner_kind IN ('job','workflow')),
     owner_uid  TEXT NOT NULL,

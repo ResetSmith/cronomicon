@@ -35,6 +35,7 @@ import {
 } from "./canvasEdit";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { ambiguousNames, disambiguate, type NamedRef } from "../../utils/disambiguate";
+import { byCount } from "../../utils/words";
 
 export interface JobOption {
   name: string;
@@ -444,7 +445,7 @@ export function WorkflowCanvasEditor({
       <Lane nodes={value} lane={{ containerId: null, which: "root" }} tree={value} onChange={onChange} jobs={jobs} errByNode={errByNode} />
 
       <div style={{ fontSize: c.fontSm, color: errors.length ? c.danger : c.success }}>
-        {errors.length === 0 ? "✓ Valid graph" : `${errors.length} issue${errors.length === 1 ? "" : "s"} — see the highlighted steps above`}
+        {errors.length === 0 ? "✓ Valid graph" : `${errors.length} issue${byCount(errors.length, "", "s")} — see the highlighted steps above`}
       </div>
 
       {value.length > 0 && (

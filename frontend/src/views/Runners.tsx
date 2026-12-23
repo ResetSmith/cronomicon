@@ -8,7 +8,7 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../compone
 import { RefreshScope } from "../components/RefreshScope";
 import { repoLabel, useRepoConnections } from "../components/RepoPicker";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, type RepairBody } from "../components/RepairDialog";
-import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
+import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager, When } from "../components/ui";
 import { RecentRuns, DurationTrend } from "../components/RecentRuns";
 import { useSectionOpen } from "../components/sectionChoices";
 import { TraceId } from "./history/shared";
@@ -21,7 +21,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
 import { type SortColumn } from "../utils/sort";
-import { fmtInAppZone, fmtDuration } from "../utils/datetime";
+import { fmtDuration, fmtStampFull } from "../utils/datetime";
 import { scrollIntoViewRespectingMotion } from "../utils/motion";
 import {
   RUNNER_INSTALL_SCRIPT_PATH,
@@ -48,6 +48,9 @@ import {
 } from "./runner-provision";
 import { globalAgencyName } from "../globalName";
 import { useInCentral } from "../components/CentralRunsNothing";
+import { agencyLabel } from "../globalName";
+import { byCount } from "../utils/words";
+import { isReachable, runnerStatusColor, runnerStatusLabel } from "./runners/status";
 
 // Ported from the prototype's RunnersSection (cronomicon-settings.jsx).
 // GET /runners, GET|POST /runners/registration-tokens (single-use, Phase 7),
@@ -167,6 +170,8 @@ type RunTypeName = (typeof RUN_TYPES)[number];
 // degraded. The floor is the server's own hold on a poll (below).
 export const POLL_INTERVAL_MIN_SECONDS = 30;
 export const POLL_INTERVAL_MAX_SECONDS = 90;
+/** A registration token's label limit, in characters (the server's and the spec's). */
+export const TOKEN_LABEL_MAX = 120;
 // How long the server holds a poll waiting for work (runner.pollTimeout). The
 // interval is how often a poll STARTS, so an idle agent with a free slot is
 // connected for this much of every interval: at this value, all the time. A
@@ -216,7 +221,7 @@ function toolchainSummary(tc: Runner["toolchains"]): string {
   const parts: string[] = [];
   if (tc.ansibleCore) parts.push(`ansible-core ${tc.ansibleCore}`);
   const n = tc.collections ? Object.keys(tc.collections).length : 0;
-  if (n > 0) parts.push(`${n} collection${n === 1 ? "" : "s"}`);
+  if (n > 0) parts.push(`${n} collection${byCount(n, "", "s")}`);
   if (tc.checkout) parts.push("checkout");
   if (tc.legacyVaultFile) parts.push("vault password file ignored (a job names its password)");
   if (tc.checkout) parts.push(tc.sandboxed ? "sandboxed" : "unsandboxed");
@@ -235,7 +240,7 @@ type Run = components["schemas"]["Run"];
 // Chip shape, not the round status pill (VU-17): three of its four uses carry a
 // measurement (heartbeat, load, sandbox mode), and the runner's actual status
 // pill is the one in the table row.
-function HealthPill({ label, value, tone }: { label: string; value: string; tone: string }) {
+function HealthPill({ label, value, tone }: { label: string; value: React.ReactNode; tone: string }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontWeight: 600, background: `${tone}1f`, color: tone }}>
       <span style={{ color: c.textMuted, fontFamily: c.sansCond, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.7, fontSize: c.fontXs }}>{label}</span>
@@ -291,7 +296,7 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
     onSaved();
   };
 
-  const when = sugg.deregisteredAt ? fmtInAppZone(sugg.deregisteredAt) : "";
+  const when = sugg.deregisteredAt ? fmtStampFull(sugg.deregisteredAt) : "";
   return (
     <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: 12, marginBottom: 10 }}>
       <div style={{ fontFamily: c.sansCond, textTransform: "uppercase", fontSize: c.fontXs, letterSpacing: 0.5, color: c.textSec, marginBottom: 6 }}>
@@ -309,25 +314,25 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
           the sentence above. */}
       {(sugg.scopes ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          {(sugg.scopes ?? []).length === 1 ? "Scope " : "Scopes "}
-          <strong>{(sugg.scopes ?? []).join(", ")}</strong> {(sugg.scopes ?? []).length === 1 ? "is" : "are"} still bound to it,
-          so {(sugg.scopes ?? []).length === 1 ? "its" : "their"} runs are waiting. Restoring re-points{" "}
-          {(sugg.scopes ?? []).length === 1 ? "it" : "them"} at this runner.
+          {byCount((sugg.scopes ?? []).length, "Scope ", "Scopes ")}
+          <strong>{(sugg.scopes ?? []).join(", ")}</strong> {byCount((sugg.scopes ?? []).length, "is", "are")} still bound to it,
+          so {byCount((sugg.scopes ?? []).length, "its", "their")} runs are waiting. Restoring re-points{" "}
+          {byCount((sugg.scopes ?? []).length, "it", "them")} at this runner.
         </p>
       )}
       {(sugg.keys ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          {(sugg.keys ?? []).length === 1 ? "SSH key " : "SSH keys "}
-          <strong>{(sugg.keys ?? []).join(", ")}</strong> {(sugg.keys ?? []).length === 1 ? "is" : "are"} still assigned to it,
-          so this runner is not handed {(sugg.keys ?? []).length === 1 ? "it" : "them"}. Restoring moves{" "}
-          {(sugg.keys ?? []).length === 1 ? "the assignment" : "the assignments"} here.
+          {byCount((sugg.keys ?? []).length, "SSH key ", "SSH keys ")}
+          <strong>{(sugg.keys ?? []).join(", ")}</strong> {byCount((sugg.keys ?? []).length, "is", "are")} still assigned to it,
+          so this runner is not handed {byCount((sugg.keys ?? []).length, "it", "them")}. Restoring moves{" "}
+          {byCount((sugg.keys ?? []).length, "the assignment", "the assignments")} here.
         </p>
       )}
       {(sugg.grants ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          SSH certificate {(sugg.grants ?? []).length === 1 ? "grant" : "grants"} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
-          {(sugg.grants ?? []).length === 1 ? "is" : "are"} still the previous runner's. Restoring moves{" "}
-          {(sugg.grants ?? []).length === 1 ? "it" : "them"} here.
+          SSH certificate {byCount((sugg.grants ?? []).length, "grant", "grants")} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
+          {byCount((sugg.grants ?? []).length, "is", "are")} still the previous runner's. Restoring moves{" "}
+          {byCount((sugg.grants ?? []).length, "it", "them")} here.
         </p>
       )}
       {sugg.carriesLocalKeys && (
@@ -486,7 +491,7 @@ function ScopesServed({
         )}
       </div>
       <div style={{ marginTop: 6, fontSize: c.fontXs, color: c.textSec }}>
-        If this runner goes offline or is removed, {scopes.length === 1 ? "this scope's" : "these scopes'"} runs wait —
+        If this runner goes offline or is removed, {byCount(scopes.length, "this scope's", "these scopes'")} runs wait —
         they do not move to another runner by themselves.
       </div>
       {replacing && (
@@ -812,7 +817,7 @@ function SecretInjectionEditor({ runner, canConfig, onSaved }: { runner: Runner;
     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <div
         onClick={toggle}
-        title={canConfig ? undefined : notOwnerWhy(runner) || "Requires the Configure App permission"}
+        title={canConfig ? undefined : notOwnerWhy(runner) || "Requires the Configure permission"}
         style={{
           width: 36,
           height: 20,
@@ -919,7 +924,7 @@ function RunnerDetail({
   const tc = runner.toolchains;
   const load = runner.load ?? 0;
   const max = runner.maxConcurrent ?? 0;
-  const sc = statusColor(runner.status);
+  const sc = runnerStatusColor(runner.status);
   const sandboxed = tc == null || tc.sandboxed == null ? null : tc.sandboxed;
   const local = isLocal(runner);
   const ms = runner.managedSettings ?? null;
@@ -989,7 +994,8 @@ function RunnerDetail({
           bar on the right — one consistent home for every action. */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <HealthPill label="Status" value={runner.status === "draining" ? `Draining (${load} active)` : (runner.status ?? "unknown")} tone={sc} />
-        <HealthPill label="Heartbeat" value={timeAgo(runner.lastHeartbeatAt)} tone={runner.status === "offline" ? c.danger : c.textSec} />
+        {/* Liveness stays relative and ticks (2.7.2 UN-Q12), the stamp in its title. */}
+        <HealthPill label="Heartbeat" value={<When iso={runner.lastHeartbeatAt} relative empty="never" />} tone={runner.status === "offline" ? c.danger : c.textSec} />
         <HealthPill label="Load" value={`${load}/${max}`} tone={max > 0 && load >= max ? c.danger : c.textSec} />
         <HealthPill
           label="Sandbox"
@@ -1031,7 +1037,7 @@ function RunnerDetail({
           {/* Registration provenance */}
           <Section title="Registration" collapseId="runners.registration">
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              <Field label="Registered at" value={runner.registeredAt ? fmtDate(runner.registeredAt) : "—"} mono />
+              <Field label="Registered at" value={fmtStampFull(runner.registeredAt)} mono />
               <Field label="Protocol version" value={runner.protocolVersion != null ? `v${runner.protocolVersion}` : "—"} mono />
               <Field
                 label="Created by token"
@@ -1098,7 +1104,7 @@ function RunnerDetail({
                 <Field label="Keys kept on runner" value={ms.localKeys === false ? "not used" : "allowed"} />
                 <Field
                   label="Checkout policy"
-                  value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${ms.checkoutRepos.length === 1 ? "" : "s"})` : "allowed") : "denied"}
+                  value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${byCount(ms.checkoutRepos.length, "", "s")})` : "allowed") : "denied"}
                 />
               </div>
             )}
@@ -1222,7 +1228,7 @@ function RunnerDetail({
                       <TraceId id={r.traceId} color={c.accent} />
                       {r.status && <Badge status={r.status} label={statusLabel(r.status)} />}
                       <span style={{ color: c.textSec }}>{r.jobName ?? "—"}</span>
-                      <span style={{ color: c.textMuted, marginLeft: "auto" }}>started {timeAgo(r.startedAt)}</span>
+                      <span style={{ color: c.textMuted, marginLeft: "auto" }}>started <When iso={r.startedAt} relative /></span>
                     </div>
                   </Fragment>
                 ))}
@@ -1363,7 +1369,7 @@ const TOK_SORT_COLS: SortColumn<RegTokenInfo>[] = [
   { key: "status", get: (tk) => tk.status, type: "rank", rank: TOK_STATUS_RANK },
   { key: "usedBy", get: (tk) => tk.usedByRunnerName ?? tk.usedByRunnerId, type: "text" },
   { key: "label", get: (tk) => tk.label, type: "text" },
-  { key: "owner", get: (tk) => tk.agencyName || tk.agencyId, type: "text" },
+  { key: "owner", get: (tk) => agencyLabel(tk.agencyId, tk.agencyName), type: "text" },
   { key: "createdAt", get: (tk) => tk.createdAt, type: "date" },
   { key: "expiresAt", get: (tk) => tk.expiresAt, type: "date" },
 ];
@@ -1398,44 +1404,7 @@ const RUNNER_SORT_COLS: SortColumn<Runner>[] = [
   { key: "lastSeen", get: (r) => r.lastHeartbeatAt, type: "date" },
 ];
 
-const statusColor = (status?: string): string => {
-  switch (status) {
-    case "online":
-      return c.success;
-    case "draining":
-    case "degraded":
-      return c.warning;
-    default:
-      return c.textSec; // offline / unknown — grey
-  }
-};
 
-// FX-7 — "is there an agent on the other end to answer?", which is the actual
-// precondition for Resync / Scan keys / Drain. `degraded` still heartbeats and
-// still holds work, so it belongs here; `draining` is already on its way out and
-// `offline` has nobody to ask, so for both of them these actions are irrelevant
-// rather than merely unavailable — and irrelevance is the one case that hides.
-const isReachable = (status?: string): boolean => status === "online" || status === "degraded";
-
-function timeAgo(iso?: string | null): string {
-  if (!iso) return "never";
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms)) return iso;
-  const s = Math.floor(ms / 1000);
-  if (s < 10) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
-
-// Absolute app-zone datetime for registration-token expiry/issue stamps (§5.2).
-// Distinct from the relative timeAgo above, which stays zone-agnostic.
-function fmtDate(iso?: string): string {
-  return fmtInAppZone(iso);
-}
 
 // RU1 — the upgrade command targets THIS server (the host already trusts it for
 // registration and polling, and it is what publishes /agents/). A function, not a
@@ -1509,7 +1478,7 @@ export function Runners() {
       width: COL_W.status,
       fixed: true,
       cell: (r) => {
-        const sc = statusColor(r.status);
+        const sc = runnerStatusColor(r.status);
         return (
           <span
             style={{
@@ -1525,7 +1494,7 @@ export function Runners() {
             }}
           >
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: sc }} />
-            {r.status === "draining" ? `Draining (${r.load ?? 0} active)` : statusLabel(r.status)}
+            {r.status === "draining" ? `Draining (${r.load ?? 0} active)` : runnerStatusLabel(r.status)}
           </span>
         );
       },
@@ -1621,12 +1590,8 @@ export function Runners() {
       fixed: true,
       tdStyle: { fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
       cell: (r) => (
-        <span
-          title={r.lastHeartbeatAt ? timeAgo(r.lastHeartbeatAt) : "never"}
-          style={{ color: r.status === "offline" ? c.danger : c.textSec }}
-        >
-          {r.lastHeartbeatAt ? fmtDate(r.lastHeartbeatAt) : "never"}
-        </span>
+        // Liveness: relative and ticking (UN-Q12), the full stamp in the title.
+        <When iso={r.lastHeartbeatAt} relative empty="never" style={{ color: r.status === "offline" ? c.danger : c.textSec }} />
       ),
     },
     {
@@ -1761,7 +1726,7 @@ export function Runners() {
     ? ""
     : regTokens.length === 0
       ? "No tokens yet"
-      : `${regTokens.length} token${regTokens.length === 1 ? "" : "s"}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
+      : `${regTokens.length} token${byCount(regTokens.length, "", "s")}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
 
   const [drainTarget, setDrainTarget] = useState<Runner | null>(null);
   const [resyncTarget, setResyncTarget] = useState<Runner | null>(null);
@@ -2270,7 +2235,7 @@ export function Runners() {
                 value={mintLabel}
                 onChange={(e) => setMintLabel(e.target.value)}
                 placeholder="Label (optional — e.g. the intended runner name)"
-                maxLength={120}
+                maxLength={TOKEN_LABEL_MAX}
                 style={{
                   flex: 1,
                   padding: "7px 10px",
@@ -2316,7 +2281,7 @@ export function Runners() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
                   <div style={fieldLabel()}>Expires</div>
-                  <span>{fmtDate(minted.expiresAt)}</span>
+                  <When iso={minted.expiresAt} full />
                   {minted.label && (
                     <span style={{ fontSize: c.fontXs }}>
                       Label: <strong>{minted.label}</strong>
@@ -2495,8 +2460,8 @@ export function Runners() {
                               </span>
                             )}
                           </td>
-                          <td style={tdStyle}>{fmtDate(tk.createdAt)}</td>
-                          <td style={tdStyle}>{fmtDate(tk.expiresAt)}</td>
+                          <td style={tdStyle}><When iso={tk.createdAt} /></td>
+                          <td style={tdStyle}><When iso={tk.expiresAt} /></td>
                           <td style={{ ...tdStyle, textAlign: "right" }}>
                             {tk.status === "pending" && (
                               <Btn
@@ -2601,7 +2566,7 @@ export function Runners() {
                   value={mintLabel}
                   onChange={(e) => setMintLabel(e.target.value)}
                   placeholder="Label (optional — e.g. the intended runner name)"
-                  maxLength={120}
+                  maxLength={TOKEN_LABEL_MAX}
                   style={{ flex: 1, padding: "7px 10px", background: c.panel2, border: `1px solid ${c.borderStrong}`, borderRadius: c.radiusChip, fontSize: c.fontSm, color: c.text }}
                 />
                 {tokenOwnerSelect}
@@ -2664,7 +2629,7 @@ export function Runners() {
           title={`Drain ${drainTarget.name}`}
           message={
             (drainTarget.load ?? 0) > 0
-              ? `${drainTarget.name} will finish ${drainTarget.load} active job${(drainTarget.load ?? 0) !== 1 ? "s" : ""} then stop accepting new jobs. When the active count reaches 0 it goes offline.`
+              ? `${drainTarget.name} will finish ${drainTarget.load} active job${byCount((drainTarget.load ?? 0), "", "s")} then stop accepting new jobs. When the active count reaches 0 it goes offline.`
               : `${drainTarget.name} will stop accepting new jobs immediately and go offline.`
           }
           confirmLabel="Drain Runner"
@@ -2691,7 +2656,7 @@ export function Runners() {
           message={
             deregTarget.status === "offline"
               ? `${deregTarget.name} will be permanently removed from the runner registry and its API key revoked.`
-              : `${deregTarget.name} is currently ${deregTarget.status} with ${deregTarget.load ?? 0} active job${(deregTarget.load ?? 0) !== 1 ? "s" : ""}. Force-deregistering revokes its API key immediately and cannot be undone.`
+              : `${deregTarget.name} is currently ${deregTarget.status} with ${deregTarget.load ?? 0} active job${byCount((deregTarget.load ?? 0), "", "s")}. Force-deregistering revokes its API key immediately and cannot be undone.`
           }
           confirmLabel="Deregister"
           danger

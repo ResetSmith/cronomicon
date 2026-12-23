@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"net"
 	"strings"
 	"sync"
@@ -101,7 +102,7 @@ func result(status, msg string, start time.Time) ProbeResult {
 		Status:    status,
 		Message:   msg,
 		LatencyMs: time.Since(start).Milliseconds(),
-		CheckedAt: time.Now().UTC().Format(time.RFC3339),
+		CheckedAt: timetext.Now(),
 	}
 }
 

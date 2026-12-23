@@ -5,8 +5,9 @@ import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { AlertBanner, ConfirmDialog, InlineLoading, Modal } from "../../components/ui";
 import { globalOnly } from "../../api/globalAdmin";
-import { fmtInAppZone } from "../../utils/datetime";
 import { Btn, Card, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
+import { fmtStampFull } from "../../utils/datetime";
+import { byCount, count } from "../../utils/words";
 
 type BackupSettings = components["schemas"]["BackupSettings"];
 
@@ -92,11 +93,11 @@ export function BackupsSection({ canWrite }: { canWrite: boolean }) {
             {last ? (
               <span>
                 <code style={{ fontFamily: c.mono }}>{last.file}</code>
-                {last.at ? <> at {fmtInAppZone(last.at)}</> : null} —{" "}
-                {last.recipients.length > 0 ? `encrypted to ${last.recipients.length === 1 ? "1 key" : `${last.recipients.length} keys`} (${last.recipients.join(", ")})` : "not encrypted"}
+                {last.at ? <> at {fmtStampFull(last.at)}</> : null} —{" "}
+                {last.recipients.length > 0 ? `encrypted to ${count(last.recipients.length, "key")} (${last.recipients.join(", ")})` : "not encrypted"}
               </span>
             ) : s.lastSuccessAt ? (
-              <span>{fmtInAppZone(s.lastSuccessAt)}</span>
+              <span>{fmtStampFull(s.lastSuccessAt)}</span>
             ) : (
               <span style={{ color: c.textSec }}>None yet</span>
             )}
@@ -122,7 +123,7 @@ export function BackupsSection({ canWrite }: { canWrite: boolean }) {
             )}
             <div style={{ color: c.textSec, fontSize: c.fontSm, marginBottom: 8 }}>
               Each backup is encrypted to every key below; any one of their private keys opens it.
-              {s.lastModifiedBy ? ` Last changed by ${s.lastModifiedBy}${s.lastModifiedAt ? ` at ${fmtInAppZone(s.lastModifiedAt)}` : ""}.` : ""}
+              {s.lastModifiedBy ? ` Last changed by ${s.lastModifiedBy}${s.lastModifiedAt ? ` at ${fmtStampFull(s.lastModifiedAt)}` : ""}.` : ""}
             </div>
             {keys.map((k) => (
               <SettingRow key={k.key} label={k.fingerprint} hint={k.key}>
@@ -230,9 +231,9 @@ export function BackupsSection({ canWrite }: { canWrite: boolean }) {
       )}
       {pending?.kind === "remove" && (
         <ConfirmDialog
-          title={keys.length === 1 ? "Turn off encrypted backups" : "Remove a backup key"}
+          title={byCount(keys.length, "Turn off encrypted backups", "Remove a backup key")}
           busy={saving}
-          confirmLabel={keys.length === 1 ? "Remove the last key" : "Remove key"}
+          confirmLabel={byCount(keys.length, "Remove the last key", "Remove key")}
           message={
             <>
               {keys.length === 1 ? (

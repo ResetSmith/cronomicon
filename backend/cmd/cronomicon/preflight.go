@@ -12,6 +12,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/preflight"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // runPreflight implements `cronomicon preflight` (GC-19): a read-only report of
@@ -247,8 +248,8 @@ func logAcceptsReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
 	defer func() {
 		if _, err := pool.ExecContext(ctx, `
 			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
-			VALUES (?, 'logged', 'upgrade', datetime('now'))
-			ON CONFLICT(key) DO NOTHING`, acceptsReportMarker); err != nil {
+			VALUES (?, 'logged', 'upgrade', ?)
+			ON CONFLICT(key) DO NOTHING`, acceptsReportMarker, timetext.Now()); err != nil {
 			// The next start would read again, from what 2.6.1's own syncs
 			// stored, which the report's patterns do not describe: disregard
 			// what it logs then.
@@ -303,8 +304,8 @@ func logFreezeReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
 	mark := func() {
 		_, _ = pool.ExecContext(ctx, `
 			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
-			VALUES (?, 'logged', 'upgrade', datetime('now'))
-			ON CONFLICT(key) DO NOTHING`, freezeReportMarker)
+			VALUES (?, 'logged', 'upgrade', ?)
+			ON CONFLICT(key) DO NOTHING`, freezeReportMarker, timetext.Now())
 	}
 	var grants int
 	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_grants`).Scan(&grants); err != nil {
@@ -348,8 +349,8 @@ func logUpgradeReport(ctx context.Context, pool *sql.DB, logger *slog.Logger) {
 	defer func() {
 		_, _ = pool.ExecContext(ctx, `
 			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
-			VALUES (?, 'logged', 'upgrade', datetime('now'))
-			ON CONFLICT(key) DO NOTHING`, upgradeReportMarker)
+			VALUES (?, 'logged', 'upgrade', ?)
+			ON CONFLICT(key) DO NOTHING`, upgradeReportMarker, timetext.Now())
 	}()
 	var grants int
 	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_grants`).Scan(&grants); err != nil || grants == 0 {
@@ -395,8 +396,8 @@ func logHostKeyReport(ctx context.Context, pool *sql.DB, logger *slog.Logger, ss
 	defer func() {
 		_, _ = pool.ExecContext(ctx, `
 			INSERT INTO settings (key, value, last_modified_by, last_modified_at)
-			VALUES (?, 'logged', 'upgrade', datetime('now'))
-			ON CONFLICT(key) DO NOTHING`, hostKeyReportMarker)
+			VALUES (?, 'logged', 'upgrade', ?)
+			ON CONFLICT(key) DO NOTHING`, hostKeyReportMarker, timetext.Now())
 	}()
 	rep, err := preflight.Build(ctx, pool)
 	if err != nil {

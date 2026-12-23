@@ -48,27 +48,3 @@ func CurrentGlobalName(ctx context.Context, q Queryer) string {
 	}
 	return name
 }
-
-// IsGlobalName reports whether name is "Global", in any letter case: the name
-// migration 1220 gave the built-in agency. Until 2.5.2 it was the reservation
-// check; since GR the name is not reserved and may change, so a comparison
-// with the agency's name now uses CurrentGlobalName.
-func IsGlobalName(name string) bool {
-	if len(name) != len(GlobalName) {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		g := GlobalName[i]
-		if g >= 'A' && g <= 'Z' {
-			g += 'a' - 'A'
-		}
-		if c != g {
-			return false
-		}
-	}
-	return true
-}

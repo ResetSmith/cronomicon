@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, statusLabel, type PagerState } from "./ui";
+import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, When, statusLabel, statusTone, type PagerState } from "./ui";
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
+import { TRIGGERED_BY, runTrigger } from "./runVocabulary";
+import { Reason } from "./Reason";
 
 // Shared run-history UI extracted from Jobs.tsx (v0.47.21) so the Runners view
 // can reuse it for per-runner job history. Both callers fetch GET /runs with
@@ -16,30 +18,17 @@ type Run = components["schemas"]["Run"];
 const RECENT_RUNS_MAX_H = 340;
 
 // 2.7.0 — a list with a Job column (a runner's) in a narrow column: Trace,
-// Result, Started and Duration are fixed at 410px and By at 104, so under
-// about 600px the Job column, which takes what is left, had nothing left and
+// Result, Started and Duration are fixed at 462px and By at 104, so under
+// about 650px the Job column, which takes what is left, had nothing left and
 // vanished. By gives way first: below this width it is not drawn, and who
 // started the run is the Job cell's tooltip. Unknown width (no measurement
-// yet, or no ResizeObserver) keeps By, as before.
-const BY_MIN_W = 600;
+// yet, or no ResizeObserver) keeps By, as before. (2.7.2: Started is a date
+// and time now, up to "Dec 31, 2026, 12:22 PM", so 170px, not 118.)
+const BY_MIN_W = 652;
 export function showsBy(showJob: boolean, width: number | null): boolean {
   return !showJob || width == null || width >= BY_MIN_W;
 }
 
-// Relative "3m ago" / "just now" formatter — a copy of the Jobs.tsx local helper
-// (kept private here so the component stays self-contained).
-function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const dMin = Math.round((Date.now() - t) / 60000);
-  const abs = Math.abs(dMin);
-  const suf = dMin >= 0 ? "ago" : "from now";
-  if (abs < 1) return "just now";
-  if (abs < 60) return `${abs}m ${suf}`;
-  if (abs < 48 * 60) return `${Math.round(abs / 60)}h ${suf}`;
-  return `${Math.round(abs / 1440)}d ${suf}`;
-}
 
 // A function, not a module-level const, so a theme toggle re-reads the active
 // palette (theme.ts: never capture token values in module-level constants).
@@ -49,10 +38,10 @@ function fmtWhen(iso?: string | null): string {
 const runTh = (sticky: boolean): React.CSSProperties => ({ textAlign: "left", padding: "7px 12px", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, whiteSpace: "nowrap", ...(sticky ? { position: "sticky" as const, top: 0, zIndex: 1 } : null), background: c.panel2 });
 const runTdBase: React.CSSProperties = { padding: "7px 12px", whiteSpace: "nowrap" };
 
+// 2.7.2 (F5): the badge's tone (statusTone), so a successful run's dot is the
+// green of its badge, not the primary blue.
 function runDotColor(status?: Run["status"]): string {
-  if (status === "danger") return c.danger;
-  if (status === "warning") return c.warning;
-  return c.primary;
+  return statusTone(status).color;
 }
 
 // Sparkline of recent run durations (oldest→newest, left→right). Dots are tinted
@@ -255,10 +244,10 @@ export function RecentRuns({
               <colgroup>
                 <col style={{ width: 138 }} />
                 <col />
-                <col style={{ width: 118 }} />
+                <col style={{ width: 170 }} />
                 <col style={{ width: 74 }} />
                 <col style={{ width: 80 }} />
-                {withBy && <col style={{ width: 104 }} />}
+                {withBy && <col style={{ width: 116 }} />}
               </colgroup>
             )}
             <thead>
@@ -270,7 +259,7 @@ export function RecentRuns({
                 <th style={runTh(!expanded)}>Duration</th>
                 {!showJob && <th style={runTh(!expanded)}>Exit</th>}
                 {withRunner && <th style={runTh(!expanded)}>Runner</th>}
-                {withBy && <th style={runTh(!expanded)}>By</th>}
+                {withBy && <th style={runTh(!expanded)}>{TRIGGERED_BY}</th>}
               </tr>
             </thead>
             <tbody>
@@ -285,7 +274,7 @@ export function RecentRuns({
                     >
                       <td style={runTd}><TraceId id={r.traceId} color={c.accent} /></td>
                       {showJob && (
-                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · by ${r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}`}>
+                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · ${runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName })}`}>
                           {r.jobName ?? "—"}
                           {r.jobNameNow && <span style={{ color: c.textSec }}> (now {r.jobNameNow})</span>}
                         </td>
@@ -298,7 +287,8 @@ export function RecentRuns({
                           </span>
                         )}
                       </td>
-                      <td style={{ ...runTd, color: c.textSec }}>{fmtWhen(r.startedAt)}</td>
+                      {/* 2.7.2 (item 2): the date and time, the relative words in the title. */}
+                      <td style={{ ...runTd, color: c.textSec }}><When iso={r.startedAt} /></td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
                       {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
                       {withRunner && (
@@ -307,8 +297,8 @@ export function RecentRuns({
                         </td>
                       )}
                       {withBy && (
-                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
-                          {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
+                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob ? runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName }) : undefined}>
+                          {runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName })}
                         </td>
                       )}
                     </HoverTr>
@@ -323,7 +313,7 @@ export function RecentRuns({
                               the operator is actually reading. */}
                           <div style={{ width: 0, minWidth: "100%" }}>
                             {r.statusReason && (
-                              <div style={{ fontSize: c.fontXs, color: c.warning, marginBottom: 8 }}>Reason: {r.statusReason.replace(/_/g, " ")}</div>
+                              <div style={{ fontSize: c.fontXs, color: c.warning, marginBottom: 8 }}>Reason: <Reason stored={r.statusReason} text={r.statusReasonText} /></div>
                             )}
                             {/* EP-8b — this is the drill-in an operator opens right
                                 after pressing Run, so it is the surface tailing

@@ -36,6 +36,19 @@ func ScopeIn(alias, nameExpr, agencyExpr string) string {
 	return `(` + alias + `.name = ` + nameExpr + ` AND ` + alias + `.owner_agency = ` + agencyExpr + `)`
 }
 
+// ScopeInOrGlobal is ScopeIn with one fallback: the scope named nameExpr in
+// the agency agencyExpr, else, when that agency holds none of the name, the
+// built-in agency's (which owns a scope several agencies shared before 2.3.0,
+// 1410). Never another agency's scope of the name. For a row that records a
+// scope by name and its agency apart (a job, an activity row) and wants the
+// scope's facts to show (2.7.2 B3: the badges joined by name alone and listed
+// every agency holding the name).
+func ScopeInOrGlobal(alias, nameExpr, agencyExpr string) string {
+	return `(` + alias + `.name = ` + nameExpr + ` AND (` + alias + `.owner_agency = ` + agencyExpr +
+		` OR (` + alias + `.owner_agency = '` + Global + `' AND NOT EXISTS (SELECT 1 FROM scopes own_sc WHERE own_sc.name = ` +
+		nameExpr + ` AND own_sc.owner_agency = ` + agencyExpr + `))))`
+}
+
 // RunScopeOwnerSQL is the agency a run's scope is looked for in, from the run's
 // agency snapshot (agenciesJSONExpr, a JSON list of agency names): its one
 // agency, Global's for a run of several (a run on a scope several share, which
@@ -65,10 +78,22 @@ func RunScopeOwnerStampedSQL(agenciesJSONExpr, ownerExpr string) string {
 }
 
 // Owner is the no-owner rule of the agency switcher (2.4.4): a row with no
-// owner is Global's. The tables spell "no owner" three ways (NULL in jobs and
-// in a grant or service account that reaches every agency, the empty string in secrets,
-// variables and SSH keys, 'global' elsewhere), and the switcher, the overview
-// and the badges must read them alike.
+// owner is the built-in agency's (id Global). "No owner" is NULL (a column or
+// expression that may hold it: jobs.owner_agency until its AFTER INSERT
+// trigger fills it, a definition that is gone, a grant or service account
+// that reaches every agency) or the empty string, which the owned tables
+// refuse or rewrite by trigger (1220 and its siblings for secrets, variables,
+// keys, runners and host records; 1460 for jobs, workflows, schedules,
+// calendars and scopes) and NULLIF keeps reading as no owner for every other
+// column and expression it is given. The switcher, the overview and the
+// badges must read them alike.
+//
+// 2.7.2 (B6): the readers that wrote this rule out by hand call it now. Kept
+// as text on purpose: preflight and db/name_guard.go, which read older
+// schemas. Two readers of runs.owner_agency (the claim's freeze rule,
+// execspec.FreezeRuleSQL, and the freeze tick) say COALESCE(…, 'global')
+// without NULLIF: the column is stamped by trigger and never empty, and they
+// sit in the claim's hot path, so they are left as they are.
 func Owner(expr string) string {
 	return `COALESCE(NULLIF(` + expr + `, ''), '` + Global + `')`
 }
@@ -87,6 +112,16 @@ var WorkflowOwnerSQL = Owner(WorkflowSQL)
 func WorkflowRunSQL(alias string) string {
 	return `COALESCE((SELECT ` + WorkflowSQL + ` FROM workflows w WHERE w.uid = ` + alias + `.workflow_uid),` +
 		` (SELECT ` + WorkflowSQL + ` FROM workflows w WHERE w.source = COALESCE(` + alias + `.workflow_source, 'git') AND w.name = ` + alias + `.workflow_name ORDER BY w.rowid LIMIT 1))`
+}
+
+// StepWorkflowNameSQL is the name of the workflow whose step the row `alias` of
+// `runs` was (2.7.2), as the workflow was called when it ran; NULL for a run on
+// its own. A run from before 2.4.2 may be the step of ANOTHER agency's
+// workflow, and that one is not named: whoever reads the run reads its agency,
+// not the other.
+func StepWorkflowNameSQL(alias string) string {
+	return `(SELECT wr.workflow_name FROM workflow_runs wr WHERE wr.id = ` + alias + `.workflow_run_id` +
+		` AND ` + Owner("wr.agency_id") + ` = ` + Owner(alias+".owner_agency") + `)`
 }
 
 // ScriptOwnerSQL is the owner of the row `alias` of `scripts`: its

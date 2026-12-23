@@ -20,9 +20,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The kinds this release writes. A kind is a stable identifier: it is stored,
@@ -115,8 +115,6 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func now() string { return time.Now().UTC().Format(time.RFC3339) }
-
 // Upsert records that a condition holds. First sight inserts the row. A later
 // sight refreshes the detail, the agency and last_seen_at and leaves first
 // sight and a dismissal alone — unless the notice had been RESOLVED, in which
@@ -126,7 +124,7 @@ func Upsert(ctx context.Context, x execer, kind string, f Finding) error {
 	if kind == "" || f.Subject == "" || f.AgencyID == "" {
 		return errors.New("notices: kind, subject and agency are required")
 	}
-	ts := now()
+	ts := timetext.Now()
 	_, err := x.ExecContext(ctx, `
 		INSERT INTO notices (id, kind, agency_id, subject, detail, first_seen_at, last_seen_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -150,7 +148,7 @@ func Upsert(ctx context.Context, x execer, kind string, f Finding) error {
 func Resolve(ctx context.Context, x execer, kind, subject string) error {
 	_, err := x.ExecContext(ctx,
 		`UPDATE notices SET resolved_at = ? WHERE kind = ? AND subject = ? AND resolved_at IS NULL`,
-		now(), kind, subject)
+		timetext.Now(), kind, subject)
 	if err != nil {
 		return fmt.Errorf("notices: resolve %s %s: %w", kind, subject, err)
 	}
@@ -265,7 +263,7 @@ func Get(ctx context.Context, database *sql.DB, id string) (*Notice, error) {
 func Dismiss(ctx context.Context, database *sql.DB, id, by string) (bool, error) {
 	res, err := database.ExecContext(ctx, `
 		UPDATE notices SET dismissed_at = ?, dismissed_by = ?
-		 WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL`, now(), by, id)
+		 WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL`, timetext.Now(), by, id)
 	if err != nil {
 		return false, fmt.Errorf("notices: dismiss %s: %w", id, err)
 	}

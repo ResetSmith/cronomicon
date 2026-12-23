@@ -2,11 +2,12 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { CappedList, InlineLoading } from "../../components/ui";
+import { CappedList, InlineLoading, SubLabel } from "../../components/ui";
 import { JobKeyField, KEY_NEEDS_AGENT, ReferenceRow, refKey, useReferenceValidation } from "../../components/ReferenceBindings";
 import { KindTag, ScheduleValueRow, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import { isRunnerOnly } from "../../runtypes";
 import type { components } from "../../api/schema";
+import { byCount } from "../../utils/words";
 
 // The job's expanded panel: "What the script receives" (2.7.0), read-only, as
 // the composer's part of that name and the Run dialog's section list it. It
@@ -28,9 +29,6 @@ import type { components } from "../../api/schema";
 type ReferenceBinding = components["schemas"]["ReferenceBinding"];
 type Job = components["schemas"]["Job"];
 
-function SubLabel({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
-}
 
 /** The required inputs of a SCHEDULED job that nothing answers when a schedule
  *  fires (no default, no non-empty fixed value, no schedule value): every
@@ -119,7 +117,7 @@ export function JobReceives({
   const keysNeedAgent = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript) && !isRunnerOnly(job.type);
   const mark = [
     unresolved ? `${unresolved} will not resolve` : "",
-    unanswered ? `${unanswered} input${unanswered === 1 ? "" : "s"} no schedule can answer` : "",
+    unanswered ? `${unanswered} input${byCount(unanswered, "", "s")} no schedule can answer` : "",
     keysNeedAgent ? "key files need an agent" : "",
   ]
     .filter(Boolean)

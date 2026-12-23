@@ -5,8 +5,11 @@ import { useAgencyOptional } from "../../agency";
 import { useClientPager, useGet } from "../../hooks";
 import { c } from "../../theme";
 import { Btn, Pager, SectionLabel } from "../../components/ui";
-import { fmtTime } from "./shared";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
+import { fmtStamp } from "../../utils/datetime";
+import { isFailed } from "../../components/runVocabulary";
+import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 
 // The run's acknowledgement and notes (2.5.2 OP4; OP-8 to OP-19). What a shift
 // knew about a run, for the next one: an append-only thread shared by the
@@ -28,6 +31,8 @@ const PAGE_SIZE = 10;
 
 /** The thread's box: five one-line notes (about 53px each) and the top of a sixth, so it reads as scrollable. */
 const LIST_MAX_HEIGHT = 280;
+/** A note's limit, in characters (the server's and the spec's). */
+export const RUN_NOTE_MAX = 1000;
 
 /**
  * The author's label (OP-14), from how they stood to the run's agency when
@@ -48,7 +53,8 @@ export function relationLabel(relation: string, agencyName: string, centralName:
 }
 
 /** A failed, stopped or lost run: the runs a "Not acknowledged" marker is for. */
-export const needsAck = (status?: string | null) => status === "danger" || status === "failure" || status === "killed";
+// Fed by mapped statuses only (runs and workflow runs), hence isFailed.
+export const needsAck = (status?: string | null) => isFailed(status);
 
 /**
  * RunNotesCell — History's Notes column (OP-18, mockup board 3): a tick and the
@@ -58,7 +64,7 @@ export const needsAck = (status?: string | null) => status === "danger" || statu
  */
 export function RunNotesCell({ notes, status }: { notes?: { acknowledged: boolean; count: number } | null; status?: string | null }) {
   const count = notes?.count ?? 0;
-  const noun = `${count} note${count === 1 ? "" : "s"}`;
+  const noun = `${count} note${byCount(count, "", "s")}`;
   if (notes?.acknowledged) {
     return (
       <span data-testid="run-notes-cell" title={count ? `Acknowledged · ${noun}` : "Acknowledged"} style={{ display: "inline-flex", alignItems: "center", gap: 6, color: c.success }}>
@@ -104,8 +110,8 @@ export function RunNotesPanel({
   offerAck: boolean;
 }) {
   const ag = useAgencyOptional();
-  const agencyName = agencyId ? (ag?.nameOf(agencyId) ?? agencyId) : "this agency";
-  const central = ag?.nameOf("global") ?? globalAgencyName();
+  const agencyName = agencyId ? (ag?.nameOf(agencyId) ?? agencyLabel(agencyId)) : "this agency";
+  const central = ag?.nameOf(GLOBAL_AGENCY) ?? globalAgencyName();
   const q = useGet<RunNotes>(
     () =>
       kind === "workflow"
@@ -154,7 +160,7 @@ export function RunNotesPanel({
       </svg>
       Acknowledged by {acked.by}
       {label(acked.relation) && <span style={{ color: c.textMuted, fontWeight: 400 }}> · {label(acked.relation)}</span>}
-      <span style={{ color: c.textMuted, fontWeight: 400 }}>, {fmtTime(acked.at)}</span>
+      <span style={{ color: c.textMuted, fontWeight: 400 }}>, {fmtStamp(acked.at)}</span>
     </span>
   ) : null;
 
@@ -195,7 +201,7 @@ export function RunNotesPanel({
             {pageItems.map((n) => (
               <li key={n.id} data-testid="run-note" style={{ display: "flex", gap: 14, padding: "8px 0", borderBottom: `1px solid ${c.borderLight}` }}>
                 <div style={{ width: 140, flexShrink: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                  <span style={{ fontSize: c.fontSm, fontFamily: c.mono, color: c.textSec, fontVariantNumeric: "tabular-nums" }}>{fmtTime(n.at)}</span>
+                  <span style={{ fontSize: c.fontSm, fontFamily: c.mono, color: c.textSec, fontVariantNumeric: "tabular-nums" }}>{fmtStamp(n.at)}</span>
                   {n.kind !== "note" && (
                     <span style={{ fontSize: c.fontXs, color: n.kind === "acknowledged" ? c.success : c.textMuted }}>
                       {n.kind === "acknowledged" ? "acknowledged" : "acknowledgement removed"}
@@ -223,7 +229,7 @@ export function RunNotesPanel({
         id={`run-note-${traceId}`}
         rows={2}
         value={draft}
-        maxLength={1000}
+        maxLength={RUN_NOTE_MAX}
         placeholder="What changed, who you spoke to, what the next shift should do"
         onChange={(e) => setDraft(e.target.value)}
         style={{

@@ -12,6 +12,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Deregistration reasons recorded on a placement snapshot. The distinction
@@ -641,7 +642,7 @@ func (s *Service) ApplyPlacement(ctx context.Context, runnerID string, historyID
 	// The bindings, scope by scope. OR IGNORE then delete, as ReplaceScopeRunner
 	// does: a scope an operator has already bound to this runner by hand would
 	// collide on the primary key, and the old row is then simply dropped.
-	ts := now()
+	ts := timetext.Now()
 	scopeNames := make([]string, 0, len(restore))
 	for _, b := range restore {
 		if _, err := tx.ExecContext(ctx, `
@@ -779,7 +780,7 @@ func (s *Service) DismissPlacement(ctx context.Context, runnerID string, history
 	if held > restorable {
 		return ErrPlacementShared
 	}
-	ts := now()
+	ts := timetext.Now()
 	// Guarded on dismissed_at IS NULL so a double-click is a clean 409, not a
 	// second audit row.
 	res, err := tx.ExecContext(ctx,

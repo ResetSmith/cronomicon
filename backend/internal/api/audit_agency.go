@@ -101,11 +101,6 @@ func (s *Server) workflowAgency(ctx context.Context, uid string) string {
 	return s.ownerBy(ctx, `SELECT `+agencyid.WorkflowOwnerSQL+` FROM workflows w WHERE w.uid = ?`, uid)
 }
 
-// runAgency is the owner of the run traceID (1480).
-func (s *Server) runAgency(ctx context.Context, traceID string) string {
-	return settings.RowAgency(ctx, s.db, "runs", "owner_agency", traceID)
-}
-
 // workflowRunAgency is the agency of the workflow run traceID (1520).
 func (s *Server) workflowRunAgency(ctx context.Context, traceID string) string {
 	return settings.RowAgency(ctx, s.db, "workflow_runs", "agency_id", traceID)

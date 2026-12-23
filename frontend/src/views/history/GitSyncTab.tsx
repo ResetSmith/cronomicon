@@ -1,27 +1,16 @@
 import { Fragment, useState } from "react";
-import { api, csrfHeader } from "../../api/client";
+import { api, csrfHeader, errMsg } from "../../api/client";
 import { RepoSelect, useRepoAdmin, useRepos } from "../../components/RepoPicker";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_AGENCY, GLOBAL_REPO } from "../../globalName";
 import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import {
-  EmptyRow,
-  ErrorMsg,
-  Field,
-  FilterSelect,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  filterBar,
-  fmtTime,
-  mono,
-  td,
-  th,
-  usePager,
-} from "./shared";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, DetailCell, DetailPanel, SkeletonRows, TableSurface } from "../../components/ui";
+import { fmtStamp } from "../../utils/datetime";
+import { statusLabel } from "../../components/ui";
+import { agencyLabel } from "../../globalName";
 
 interface GitSyncEvent {
   id?: number;
@@ -40,7 +29,7 @@ interface GitSyncEvent {
 // at intrinsic widths; the shared header needs a default per column, and having
 // one is also what lets these columns be resized at all.
 const COL_W: Record<string, number> = {
-  timestamp: 150,
+  timestamp: 180,
   action: 110,
   files: 180,
   status: 110,
@@ -48,7 +37,10 @@ const COL_W: Record<string, number> = {
 };
 
 const ACTIONS = ["All", "Pulled", "Pushed"];
-const STATUSES = ["All", "success", "warning", "failure"];
+// 2.7.2 (F4): the badge's words, not the wire's ("failure" beside a "Failed"
+// badge); the filter matches through statusLabel.
+const STATUS_WIRE = ["success", "warning", "failure"] as const;
+const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];
 
 // Sortable columns (TS-23, the sorting-update plan). serverSide: the keys go
 // to GET /git/history as ?sort=&order= and the DATABASE orders the whole log
@@ -71,13 +63,13 @@ export function GitSyncTab() {
   // reason for a caller the server would refuse.
   const { repos } = useRepos();
   const [repoRaw, setRepoRaw] = useState("");
-  const repo = repoRaw || repos[0]?.id || "global";
+  const repo = repoRaw || repos[0]?.id || GLOBAL_REPO;
   const current = repos.find((r) => r.id === repo);
   const administers = useRepoAdmin();
-  const syncWhy = administers(current?.agencyId ?? "global")
+  const syncWhy = administers(current?.agencyId ?? GLOBAL_AGENCY)
     ? ""
-    : current && current.agencyId !== "global"
-      ? `Only ${current.agencyName ?? current.agencyId}'s administrators (or a global administrator) can sync its repository.`
+    : current && current.agencyId !== GLOBAL_AGENCY
+      ? `Only ${agencyLabel(current.agencyId, current.agencyName)}'s administrators (or a global administrator) can sync its repository.`
       : `${globalAgencyName()} has no repository to sync: choose an agency's repository.`;
   const [search, setSearchRaw] = useState("");
   const [action, setActionRaw] = useState("All");
@@ -157,7 +149,7 @@ export function GitSyncTab() {
         (g.author ?? "").toLowerCase().includes(q) ||
         (g.action ?? "").toLowerCase().includes(q)) &&
       (action === "All" || g.action === action) &&
-      (status === "All" || g.status === status),
+      (status === "All" || statusLabel(g.status) === status),
   );
 
   const pageRows = filtered;
@@ -167,7 +159,7 @@ export function GitSyncTab() {
     setSyncErr(null);
     const { error: err } = await api.POST("/git/sync", { params: { header: csrfHeader, query: { repo } } });
     setSyncing(false);
-    if (err) setSyncErr((err as { message?: string })?.message ?? "sync failed");
+    if (err) setSyncErr(errMsg(err, "sync failed"));
     else setBump((b) => b + 1);
   }
 
@@ -184,7 +176,7 @@ export function GitSyncTab() {
       fixed: true,
       pin: "first",
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (g) => fmtTime(g.timestamp),
+      cell: (g) => fmtStamp(g.timestamp),
     },
     {
       key: "action",

@@ -7,15 +7,18 @@ import { Score } from "../../components/Score";
 import { buildScoreMarks, scoreTruncatedAt, type ScoreRun, type ScoreUpcoming } from "../../components/score-feed";
 import { ScoreCutNote, fetchScoreRuns } from "../../components/score-runs";
 import { excludeSuppressed } from "../scheduling/calendars";
-import { appZoneParts, fmtInAppZone } from "../../utils/datetime";
+import { appZoneParts, fmtInAppZone, fmtStamp } from "../../utils/datetime";
 import { useAgency } from "../../agency";
 import { Btn, InlineLoading, StatTile } from "../../components/ui";
 import { CriticalChip } from "../../components/Annotation";
 import { RunContact } from "../history/shared";
-import { relationLabel } from "../history/RunNotes";
+import { RUN_NOTE_MAX, relationLabel } from "../history/RunNotes";
 import { c } from "../../theme";
 import { CreateFirstAgencyCard } from "./FirstAgency";
 import { CentralHoldsBanner } from "../../components/CentralRunsNothing";
+import { GLOBAL_AGENCY } from "../../globalName";
+import { inWorkflow } from "../../components/runVocabulary";
+import { byCount } from "../../utils/words";
 
 // The Dashboard with All agencies chosen (2.5.2 OP5, OP-21 to OP-26; the
 // Operations overview of 2.4.4 F3 until then). One page across every agency,
@@ -48,6 +51,10 @@ type AttentionItem = {
   name: string;
   id?: string;
   traceId?: string;
+  /** The workflow whose step a job's run was (2.7.2). */
+  workflowName?: string;
+  /** Why the run failed, in words, where it recorded it (P12-5). */
+  reason?: string;
   // Who to call (2.5.2 OP-1): the job's or workflow's annotation.
   contact?: string;
   critical?: boolean;
@@ -93,7 +100,7 @@ function AttentionAck({
   const notesLink =
     count > 0 ? (
       <Link to={attentionHref(item)} style={{ color: c.primary, textDecoration: "none", fontSize: c.fontXs }}>
-        {count} note{count === 1 ? "" : "s"}
+        {count} note{byCount(count, "", "s")}
       </Link>
     ) : null;
 
@@ -150,7 +157,7 @@ function AttentionAck({
         id={`ack-${traceId}`}
         rows={2}
         value={draft}
-        maxLength={1000}
+        maxLength={RUN_NOTE_MAX}
         onChange={(e) => setDraft(e.target.value)}
         style={{ resize: "vertical", background: c.panel, color: c.text, border: `1px solid ${c.borderStrong}`, borderRadius: c.radiusChip, padding: "6px 8px", fontFamily: c.sans, fontSize: c.fontSm }}
       />
@@ -207,13 +214,12 @@ export function hitHref(h: Hit): string {
   return h.kind === "job" ? `/runs?jobUid=${encodeURIComponent(h.id)}&${a}` : `/workflows?${a}`;
 }
 
+// 2.7.2 (F18): the app zone and the person's clock; it was the browser's.
 function when(at?: string | null): string {
-  if (!at) return "—";
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? at : d.toLocaleString();
+  return fmtStamp(at);
 }
 
-function Chip({ n, colour, title }: { n: number; colour: string; title: string }) {
+function CountPill({ n, colour, title }: { n: number; colour: string; title: string }) {
   if (!n) return null;
   return (
     <span
@@ -284,14 +290,15 @@ function OverviewScore() {
       buildScoreMarks(runs, upcoming, runnerNames, {
         run: (r) => r.jobName ?? "—",
         upcoming: (u) => u.ownerName ?? "—",
-        runAgency: (r) => ag.nameOf(r.ownerAgency || "global"),
-        upcomingAgency: (u) => u.ownerAgencies?.[0] ?? ag.nameOf("global"),
+        runAgency: (r) => ag.nameOf(r.ownerAgency || GLOBAL_AGENCY),
+        upcomingAgency: (u) => u.ownerAgencies?.[0] ?? ag.nameOf(GLOBAL_AGENCY),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [runsQ.data, upcomingQ.data, runnerNames],
   );
   const now = Math.floor(Date.now() / 60_000) * 60_000;
-  const zone = (opts: Intl.DateTimeFormatOptions) => (at: number) => fmtInAppZone(new Date(at).toISOString(), { ...opts, hour12: false });
+  // 2.7.2 (UN-Q8): the person's clock, as the agency Dashboard's Score.
+  const zone = (opts: Intl.DateTimeFormatOptions) => (at: number) => fmtInAppZone(new Date(at).toISOString(), opts);
   return (
     <div data-testid="overview-score" style={{ marginBottom: 20 }}>
       <ScoreCutNote shown={runs.length} total={runsPage.totalItems} where=", one agency at a time" />
@@ -299,9 +306,9 @@ function OverviewScore() {
         marks={marks}
         now={now}
         hourInZone={(at) => appZoneParts(new Date(at)).hour}
-        labelInZone={zone({ hour: "2-digit", minute: "2-digit" })}
-        timeInZone={zone({ hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-        stampInZone={zone({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+        labelInZone={zone({ hour: "numeric", minute: "2-digit" })}
+        timeInZone={zone({ hour: "numeric", minute: "2-digit", second: "2-digit" })}
+        stampInZone={zone({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
         runHref={(t) => `/runs?trace=${encodeURIComponent(t)}`}
         onOpenRun={(t) => navigate(`/runs?trace=${encodeURIComponent(t)}`)}
         truncatedAt={scoreTruncatedAt(upcomingAll)}
@@ -365,7 +372,7 @@ function AllAgenciesStrip({
         style={{ flex: 1, display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", background: "transparent", border: "none", padding: 0, textAlign: "left", font: "inherit", fontSize: c.fontBody, cursor: "pointer" }}
       >
         <span style={{ fontWeight: 600, color: c.danger }}>
-          {total} item{total === 1 ? "" : "s"} need{total === 1 ? "s" : ""} attention, {unacked} not yet acknowledged.
+          {total} item{byCount(total, "", "s")} need{byCount(total, "s", "")} attention, {unacked} not yet acknowledged.
         </span>
         {parts.length > 0 && <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>}
       </button>
@@ -488,7 +495,7 @@ export function AllAgenciesDashboard() {
             setAckFor(null);
             q.refetch();
           }}
-          central={ag.nameOf("global")}
+          central={ag.nameOf(GLOBAL_AGENCY)}
           th={th}
           td={td}
           link={link}
@@ -559,11 +566,11 @@ export function AllAgenciesDashboard() {
                     {a.pausedWorkflows > 0 && <span style={{ color: c.textMuted }}> ({a.pausedWorkflows} paused)</span>}
                   </td>
                   <td style={td}>
-                    <Chip n={r.success ?? 0} colour={c.success} title="succeeded" />
-                    <Chip n={failed} colour={c.danger} title="failed or stopped" />
-                    <Chip n={r.lost ?? 0} colour={c.danger} title="lost: the agent went away" />
-                    <Chip n={r.warning ?? 0} colour={c.warning} title="warning" />
-                    <Chip n={(r.running ?? 0) + (r.queued ?? 0)} colour={c.info} title="running or queued" />
+                    <CountPill n={r.success ?? 0} colour={c.success} title="succeeded" />
+                    <CountPill n={failed} colour={c.danger} title="failed or stopped" />
+                    <CountPill n={r.lost ?? 0} colour={c.danger} title="lost: the agent went away" />
+                    <CountPill n={r.warning ?? 0} colour={c.warning} title="warning" />
+                    <CountPill n={(r.running ?? 0) + (r.queued ?? 0)} colour={c.info} title="running or queued" />
                     {!Object.values(r).some(Boolean) && <span style={{ color: c.textMuted }}>none</span>}
                   </td>
                   <td style={td}>{when(a.nextRunAt)}</td>
@@ -577,7 +584,7 @@ export function AllAgenciesDashboard() {
                       <span style={{ color: c.textMuted }}>none</span>
                     )}
                   </td>
-                  <td style={td}>{a.openNotices > 0 ? <Chip n={a.openNotices} colour={c.warning} title="open notices" /> : <span style={{ color: c.textMuted }}>0</span>}</td>
+                  <td style={td}>{a.openNotices > 0 ? <CountPill n={a.openNotices} colour={c.warning} title="open notices" /> : <span style={{ color: c.textMuted }}>0</span>}</td>
                 </tr>
               );
             })}
@@ -657,11 +664,13 @@ function NeedsAttention({
                   <Link to={attentionHref(it)} style={link} title={`Open in ${it.agencyName}`}>
                     {it.name}
                   </Link>
+                  {it.workflowName && <span style={{ color: c.textSec }}> · {inWorkflow([it])}</span>}
                   {it.critical && (
                     <span style={{ marginLeft: 8, display: "inline-flex", verticalAlign: "middle" }}>
                       <CriticalChip />
                     </span>
                   )}
+                  {it.reason && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}>{it.reason}</div>}
                   {/* OP-11 — a new failure is a new item; say it has history. */}
                   {it.previousAck && (
                     <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 3 }}>

@@ -33,9 +33,6 @@ const (
 // Actions lists every action.
 var Actions = []string{ActionPrepare, ActionPrepareNew, ActionRetire, ActionBreakGlass, ActionPublishNext}
 
-// Playbook is the published playbook, its input empty.
-func Playbook() string { return playbook }
-
 // CALine is one line the hosts are to trust (settings.TrustedSSHCA).
 type CALine struct {
 	Line        string `json:"line"`

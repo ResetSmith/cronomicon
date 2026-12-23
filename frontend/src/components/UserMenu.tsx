@@ -5,6 +5,11 @@ import { api, csrfHeader, errMsg, fetchCapabilities, logout } from "../api/clien
 import { fetchMyAccess, type MyAccess } from "../api/access";
 import { ConfirmDialog, InlineLoading, Modal } from "./ui";
 import { OVERVIEW, useAgencyOptional } from "../agency";
+import { useTime } from "../timezone-context";
+import type { Clock } from "../utils/datetime";
+import { permissionLabel } from "../api/permissions";
+import { agencyLabelOr } from "../globalName";
+import { byCount } from "../utils/words";
 
 // The user menu (LR-86, LR-87; v2.3.0) — the sidebar footer's identity block,
 // made into a menu on the HelpMenu pattern.
@@ -15,15 +20,6 @@ import { OVERVIEW, useAgencyOptional } from "../agency";
 // they resolve to, the role, the agency and the permissions it carries. Grants
 // are resolved per request since 2.3.0, so what it shows is what is in force.
 
-const PERMISSION_LABELS: Record<string, string> = {
-  triggerJobs: "Run jobs",
-  killJobs: "Stop and pause",
-  manageEnvVars: "Manage variables & secrets",
-  configureApp: "Configure",
-  manageRoles: "Manage access",
-  compose: "Create jobs & workflows",
-  manageFreezes: "Manage freezes",
-};
 
 /**
  * accessChip is the one-line answer to "who am I here": "Global admin" for a
@@ -37,7 +33,7 @@ export function accessChip(access: MyAccess | null): string {
   if (global) return "Global admin";
   if (grants.length === 1) {
     const g = grants[0];
-    return `${g.role} · ${g.allScopes ? "every agency" : g.agencyName || g.agencyId || "—"}`;
+    return `${g.role} · ${g.allScopes ? "every agency" : agencyLabelOr(g.agencyId, g.agencyName, "—")}`;
   }
   return `${grants.length} grants`;
 }
@@ -94,6 +90,21 @@ export function UserMenu({
   const chip = accessChip(access);
   const ag = useAgencyOptional();
   const here = ag ? (ag.onOverview ? OVERVIEW : ag.agency) : "";
+  // 2.7.2 (UN-3, UN-Q17): the person's clock, beside where they start. Applied
+  // at once and saved; a failed save puts the clock back and says why.
+  const time = useTime();
+  const [clockErr, setClockErr] = useState<string | null>(null);
+  const chooseClock = async (want: Clock) => {
+    if (want === time.clock) return;
+    const before = time.clock;
+    setClockErr(null);
+    time.setClock(want);
+    const { error } = await api.PUT("/me/preferences", { params: { header: csrfHeader }, body: { clock: want } });
+    if (error) {
+      time.setClock(before);
+      setClockErr(`Your clock could not be saved: ${errMsg(error)}`);
+    }
+  };
   const item = (label: string, onClick: () => void, extra?: { danger?: boolean; title?: string }) => (
     <button
       type="button"
@@ -210,6 +221,35 @@ export function UserMenu({
             item("Clear my default", () => void ag.setDefault(null), {
               title: "Start where your access says",
             })}
+          <div role="group" aria-label="Clock" style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 10px" }}>
+            <span style={{ fontSize: c.fontSm, color: c.textSec, marginRight: "auto" }}>Clock</span>
+            {(["24h", "12h"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={time.clock === v}
+                title={v === "24h" ? "Show times as 14:22" : "Show times as 2:22 PM"}
+                onClick={() => void chooseClock(v)}
+                style={{
+                  padding: "3px 8px",
+                  borderRadius: c.radiusChip,
+                  border: `1px solid ${time.clock === v ? c.primary : c.borderStrong}`,
+                  background: time.clock === v ? c.primaryBg : "transparent",
+                  color: time.clock === v ? c.primary : c.text,
+                  fontSize: c.fontXs,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {v === "24h" ? "24-hour" : "12-hour"}
+              </button>
+            ))}
+          </div>
+          {clockErr && (
+            <div role="alert" style={{ padding: "0 10px 6px", fontSize: c.fontXs, color: c.danger }}>
+              {clockErr}
+            </div>
+          )}
           {canRevoke &&
             item("Sign out everyone else…", () => setConfirmRevoke(true), {
               title: "End every other signed-in session. Yours stays.",
@@ -292,17 +332,17 @@ export function MyAccessDialog({ onClose }: { onClose: () => void }) {
                         "Every agency"
                       ) : (
                         <>
-                          {g.agencyName || g.agencyId}
+                          {agencyLabelOr(g.agencyId, g.agencyName, "—")}
                           <div style={{ fontSize: c.fontXs, color: g.scopes.length === 0 ? c.warning : c.textSec, marginTop: 2 }}>
                             {g.scopes.length === 0
                               ? "This agency has no scopes yet, so the grant reaches nothing."
-                              : `${g.scopes.length} scope${g.scopes.length === 1 ? "" : "s"}: ${g.scopes.join(", ")}`}
+                              : `${g.scopes.length} scope${byCount(g.scopes.length, "", "s")}: ${g.scopes.join(", ")}`}
                           </div>
                         </>
                       )}
                     </td>
                     <td style={td}>
-                      {g.permissions.length === 0 ? "View only" : g.permissions.map((p) => PERMISSION_LABELS[p] ?? p).join(", ")}
+                      {g.permissions.length === 0 ? "View only" : g.permissions.map((p) => permissionLabel(p)).join(", ")}
                     </td>
                     <td style={{ ...td, color: c.textSec }}>
                       {g.origin === "dev" ? "the developer login" : g.origin === "bootstrap" ? `${g.groups.join(", ")} (bootstrap administrator)` : g.groups.join(", ")}

@@ -263,7 +263,7 @@ func rewriteGraphs(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Rep
 	// Found by the uid alone: the engine reads a key in any letter case
 	// ("JobUid"), and a graph that spells it so must be found, then refused by
 	// the read-back, not passed over and left disagreeing with its job.
-	rows, err := tx.QueryContext(ctx, `SELECT uid, name, COALESCE(NULLIF(owner_agency, ''), 'global'), steps, deleted_at IS NOT NULL
+	rows, err := tx.QueryContext(ctx, `SELECT uid, name, `+agencyid.Owner("owner_agency")+`, steps, deleted_at IS NOT NULL
 		  FROM workflows
 		 WHERE source = 'cronomicon' AND instr(steps, ?) > 0`, req.UID)
 	if err != nil {
@@ -359,12 +359,12 @@ func findOutside(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Repor
 	}
 
 	// Git definitions of the agency with a reaction watching the old name.
-	ownerOf := agencyid.DefinitionOf("r.owner_uid", "r.owner_kind")
-	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT r.owner_uid, r.owner_name, COALESCE(NULLIF(`+ownerOf+`, ''), 'global'),
+	ownerOf := agencyid.Owner(agencyid.DefinitionOf("r.owner_uid", "r.owner_kind"))
+	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT r.owner_uid, r.owner_name, `+ownerOf+`,
 		       COALESCE((SELECT source_path FROM jobs WHERE uid = r.owner_uid), (SELECT source_path FROM workflows WHERE uid = r.owner_uid), '')
 		  FROM reactions r
 		 WHERE r.owner_source = 'git' AND r.on_kind = ? AND r.on_name = ?
-		   AND COALESCE(NULLIF(`+ownerOf+`, ''), 'global') = ?`, req.Kind, d.name, d.owner)
+		   AND `+ownerOf+` = ?`, req.Kind, d.name, d.owner)
 	if err != nil {
 		return err
 	}
@@ -462,7 +462,7 @@ func findOutside(ctx context.Context, tx *sql.Tx, req Request, d def, rep *Repor
 	}
 	return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM reactions r
 		 WHERE r.on_kind = ? AND r.on_name = ? AND COALESCE(r.on_uid, '') = ''
-		   AND COALESCE(NULLIF(`+ownerOf+`, ''), 'global') = ?`, req.Kind, req.NewName, d.owner).Scan(&rep.UnpinnedWatchers)
+		   AND `+ownerOf+` = ?`, req.Kind, req.NewName, d.owner).Scan(&rep.UnpinnedWatchers)
 }
 
 // graphNames reports whether a Git graph has a step that names name: a job

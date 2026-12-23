@@ -1,4 +1,5 @@
 import type { InputState } from "./RunInputs";
+import { byCount } from "../../utils/words";
 
 // ── buildRunSummary (RS-2, the run-summary plan) ───────────────────
 //
@@ -301,7 +302,7 @@ export function buildRunSummary(i: RunSummaryInput): SummaryGroup[] {
   if (vp.length > 0) {
     where.push({
       key: "vaultPassword",
-      label: vp.length === 1 ? "Vault password" : "Vault passwords",
+      label: byCount(vp.length, "Vault password", "Vault passwords"),
       value: truncate(vp.map((p) => (p.id ? `${p.id}: ${p.secret}` : p.secret)).join(", ")),
       note: "the job's; given for this run only",
     });

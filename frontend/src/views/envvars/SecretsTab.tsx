@@ -12,42 +12,12 @@ import { CreationAgencyPicker, useCreationAgencies } from "../../components/Crea
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  DetailGrid,
-  DetailLabel,
-  DetailRow,
-  Modal,
-  NamespaceHelp,
-  Notice,
-  ReferenceField,
-  ScopeFilterSelect,
-  SearchBar,
-  UsageCell,
-  csrfHeader,
-  detailBoxStyle,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  ALL_SCOPE_OPTION,
-  matchesScope,
-  scopeCell,
-  scopeForWrite,
-  AmbiguityBadge,
-  OwnerChip,
-  ShadowBadge,
-  useAmbiguityWarnings,
-  useReferenceUsage,
-  useShadowWarnings,
-  valueBoxStyle,
-} from "./ui";
+import { Btn, Chevron, ConfirmDialog, DetailGrid, DetailLabel, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueBoxStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { agencyWideLabel, pickedAgencyName, useAgencyWide } from "./scopeOption";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { fmtStampFull } from "../../utils/datetime";
 
 type SecretSource = "stored" | "vault";
 
@@ -489,7 +459,7 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                                 action={
                                   !isVault && v.revealLocked ? (
                                     <span
-                                      title={`Made unrevealable${v.revealLockedBy ? ` by ${v.revealLockedBy}` : ""}${v.revealLockedAt ? ` on ${fmtDate(v.revealLockedAt)}` : ""}: runs still use it, and nobody reveals it.`}
+                                      title={`Made unrevealable${v.revealLockedBy ? ` by ${v.revealLockedBy}` : ""}${v.revealLockedAt ? ` on ${fmtStampFull(v.revealLockedAt)}` : ""}: runs still use it, and nobody reveals it.`}
                                       style={{ color: c.textMuted, fontSize: c.fontSm, whiteSpace: "nowrap", flexShrink: 0 }}
                                     >
                                       Not revealable
@@ -543,7 +513,7 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                                     </span>
                                   }
                                 />
-                                <DetailRow label={isVault ? "Last Resolved" : "Last Rotated"} value={fmtDate(v.lastModifiedAt)} />
+                                <DetailRow label={isVault ? "Last Resolved" : "Last Rotated"} value={fmtStampFull(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
                                 {!isVault && canEdit && !v.revealLocked && (
                                   <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${c.borderLight}`, display: "flex", alignItems: "center", gap: 10 }}>

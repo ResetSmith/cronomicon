@@ -16,6 +16,14 @@ vi.mock("../../api/client", async (importOriginal) => {
   return { ...actual, api: { GET, POST } as unknown as typeof actual.api };
 });
 
+// The panel names agencies through the agency context, as on every page
+// (2.7.2: without one, an id is never shown as a name).
+vi.mock("../../agency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../agency")>();
+  const names: Record<string, string> = { Payroll: "Payroll", global: "Global" };
+  return { ...actual, useAgencyOptional: () => ({ nameOf: (id: string) => names[id] ?? id }) };
+});
+
 import { RunNotesCell, RunNotesPanel, relationLabel } from "./RunNotes";
 
 function state() {
@@ -53,8 +61,9 @@ describe("History's Notes column (2.5.2 OP-18)", () => {
     expect(cell({ acknowledged: false, count: 1 }, "danger")).toBe("1 note");
   });
   it("Not acknowledged on a failed, stopped or lost run nobody has taken up", () => {
+    // A stopped or lost run reaches the cell as "danger" too: the API maps
+    // every failure and kill to it (mapRunStatus), and sends nothing raw.
     expect(cell(undefined, "danger")).toBe("Not acknowledged");
-    expect(cell(undefined, "killed")).toBe("Not acknowledged");
   });
   it("nothing on a run that needs nothing", () => {
     expect(cell(undefined, "success")).toBe("");

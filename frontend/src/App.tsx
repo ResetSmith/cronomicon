@@ -16,9 +16,10 @@ import { EnvVars } from "./views/EnvVars";
 import { Scopes } from "./views/Scopes";
 import { Settings } from "./views/Settings";
 import { Runners } from "./views/Runners";
+import { NotFound } from "./views/NotFound";
 import { Notices } from "./views/Notices";
 import { CentralGate } from "./components/CentralRunsNothing";
-import { TimezoneProvider } from "./timezone-context";
+import { ZoneLoader, useTime } from "./timezone-context";
 import { AgencyProvider } from "./agency";
 import { useTheme } from "./theme-context";
 import { c } from "./theme";
@@ -38,6 +39,8 @@ export function App() {
   // preserving each view's local state (active tab, search, pagination, expanded
   // rows); a remount would reset all of it.
   useTheme();
+  // 2.7.2: a change of the zone or the clock redraws every view (as the theme).
+  useTime();
 
   if (loading) {
     return <div style={{ height: "100vh", display: "grid", placeItems: "center", background: c.bg, color: c.textSec }}>Loading…</div>;
@@ -45,7 +48,7 @@ export function App() {
   if (!me) return <Login />;
 
   return (
-    <TimezoneProvider>
+    <ZoneLoader>
       {/* 2.4.4: one agency at a time; nothing below renders before it is known. */}
       <AgencyProvider>
       <Routes>
@@ -84,9 +87,10 @@ export function App() {
         {/* 2.5.2 OP-25 — the Operations overview is the Dashboard with All
             agencies chosen; old links and bookmarks land there. */}
         <Route path="overview" element={<Navigate to="/?agency=overview" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Route>
       </Routes>
       </AgencyProvider>
-    </TimezoneProvider>
+    </ZoneLoader>
   );
 }

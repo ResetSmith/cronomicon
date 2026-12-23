@@ -4,23 +4,13 @@ import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import {
-  EmptyRow,
-  ErrorMsg,
-  FilterSelect,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  filterBar,
-  fmtTime,
-  mono,
-  td,
-  th,
-  usePager,
-} from "./shared";
+import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { RepoSelect, repoLabel, useRepos } from "../../components/RepoPicker";
-import { globalAgencyName } from "../../globalName";
+import { globalAgencyName, GLOBAL_REPO } from "../../globalName";
+import { fmtStamp } from "../../utils/datetime";
+import { statusLabel } from "../../components/ui";
+import { shortHash } from "../../utils/ids";
 
 interface SchedulePush {
   id?: string;
@@ -35,7 +25,10 @@ interface SchedulePush {
   repoId?: string; // 2.4.0 — the repository published to; `global` for Global's
 }
 
-const STATUSES = ["All", "success", "failed"];
+// 2.7.2 (F4): the badge's words, mapped back to the wire value for the query.
+const STATUS_WIRE = ["success", "failed"] as const;
+const STATUSES = ["All", ...STATUS_WIRE.map((s) => statusLabel(s))];
+const wireFor = (label: string) => STATUS_WIRE.find((s) => statusLabel(s) === label);
 
 // Sortable columns (TS-23, the sorting-update plan). serverSide: the keys go
 // to GET /schedule-pushes as ?sort=&order= and the DATABASE orders the whole
@@ -52,7 +45,7 @@ const SORT_COLS: SortColumn<SchedulePush>[] = [
 // CO-6 — introduced at adoption, like the Git Sync twin: this tab predates
 // useColumnWidths and rendered at intrinsic widths.
 const COL_W: Record<string, number> = {
-  timestamp: 150,
+  timestamp: 180,
   repo: 130,
   user: 170,
   file: 200,
@@ -93,7 +86,7 @@ export function SchedulePushesTab() {
             page: pager.page + 1,
             pageSize: pager.pageSize,
             ...(repo ? { repo } : {}),
-            ...(status !== "All" ? { status: status as "success" | "failed" } : {}),
+            ...(status !== "All" && wireFor(status) ? { status: wireFor(status) } : {}),
             ...(sort.sortKey
               ? {
                   sort: sort.sortKey as "timestamp" | "user" | "file" | "status",
@@ -151,7 +144,7 @@ export function SchedulePushesTab() {
       fixed: true,
       pin: "first",
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (r) => fmtTime(r.timestamp),
+      cell: (r) => fmtStamp(r.timestamp),
     },
     {
       key: "repo",
@@ -159,7 +152,7 @@ export function SchedulePushesTab() {
       width: COL_W.repo,
       tdStyle: { color: c.textSec, fontSize: c.fontSm },
       cell: (r) => {
-        const row = repos.find((x) => x.id === (r.repoId || "global"));
+        const row = repos.find((x) => x.id === (r.repoId || GLOBAL_REPO));
         return row ? repoLabel(row) : r.repoId || globalAgencyName();
       },
     },
@@ -179,7 +172,7 @@ export function SchedulePushesTab() {
       width: COL_W.commit,
       fixed: true,
       tdStyle: mono(),
-      cell: (r) => <span title={r.commitSha ?? undefined}>{r.commitSha ? r.commitSha.slice(0, 8) : "—"}</span>,
+      cell: (r) => <span title={r.commitSha ?? undefined}>{shortHash(r.commitSha, 8)}</span>,
     },
     {
       key: "status",

@@ -11,6 +11,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/secretstore"
 	_ "github.com/ResetSmith/cronomicon/internal/secretstore/all"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The checks below find conditions the database can be in but the application
@@ -65,6 +66,8 @@ func RunChecks(ctx context.Context, database *sql.DB) error {
 		{KindHandoverWaiting, checkHandoverWaiting}, // 2.6.1 HO-10
 		{KindReturnedToCheck, checkReturnedToCheck}, // 2.6.1 HO5
 		{KindVaultPasswordUnnamed, checkVaultPasswordUnnamed},
+		// 2.7.2 B1
+		{KindReactionIntervalUnanchored, checkReactionIntervalUnanchored},
 		{KindKeyBindingUnused, checkKeyBindingUnused}, // 2.5.8 SC-23
 		{KindGrantGroupUnlisted, checkGrantGroupUnlisted},
 		{KindKeyUnrestricted, checkKeyUnrestricted},
@@ -130,7 +133,7 @@ func checkAgencyRenamed(ctx context.Context, database *sql.DB) error {
 		 WHERE kind = ? AND resolved_at IS NULL
 		   AND NOT EXISTS (SELECT 1 FROM agencies a
 		                    WHERE a.id = notices.subject AND a.name LIKE '% (renamed)')`,
-		now(), KindAgencyRenamed)
+		timetext.Now(), KindAgencyRenamed)
 	return err
 }
 

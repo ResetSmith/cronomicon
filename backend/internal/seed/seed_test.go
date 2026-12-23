@@ -32,7 +32,7 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 	for _, tbl := range []string{
 		"scopes", "scope_hosts", "access_grants",
 		"recent_logins", "jobs", "workflows", "runs", "workflow_runs",
-		"activity", "change_log", "schedule_pushes", "git_sync_events",
+		"activity", "change_log", "git_sync_events",
 		"runners", "env_vars", "secrets", "ssh_hosts", "ssh_credentials",
 		"alert_destinations", "alert_config", "settings",
 	} {
@@ -43,6 +43,13 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 		if n == 0 {
 			t.Errorf("table %s is empty after seed", tbl)
 		}
+	}
+
+	// 2.7.2 (item 16): no schedule pushes are seeded, so History offers no tab
+	// for them on a demo installation either.
+	var pushes int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM schedule_pushes").Scan(&pushes); err != nil || pushes != 0 {
+		t.Errorf("schedule_pushes after seed = %d (%v), want 0", pushes, err)
 	}
 
 	// Singletons present.
@@ -153,6 +160,14 @@ func TestSeedPopulatesEveryView(t *testing.T) {
 			continue
 		}
 		t.Errorf("the seed raises a %s notice: %s", n.Kind, n.Detail)
+	}
+
+	// A workflow run is its workflow's agency's (2.7.2): the lists go by the
+	// agency it records, and the demo agency's was empty.
+	var astray int
+	if err := pool.QueryRow(`SELECT COUNT(*) FROM workflow_runs wr JOIN workflows w ON w.uid = wr.workflow_uid
+	                          WHERE wr.agency_id IS NOT w.owner_agency`).Scan(&astray); err != nil || astray != 0 {
+		t.Errorf("%d workflow runs are not their workflow's agency's (%v)", astray, err)
 	}
 
 	// Re-seeding is a no-op (idempotent guard).

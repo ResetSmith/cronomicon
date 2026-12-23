@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useState, type ComponentType } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../api/access";
 import { useGet, rows, useClientPager, useInlineTags, useTableSort, useColumnWidths } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
+import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -15,13 +16,15 @@ import { UpcomingTab } from "./scheduling/UpcomingTab";
 import { ReactionsTab } from "./scheduling/ReactionsTab";
 import { CalendarsTab } from "./scheduling/CalendarsTab";
 import { GlobalCalendarBanner } from "./scheduling/GlobalCalendarBanner";
-import { fmtInAppZone } from "../utils/datetime";
 import { RefreshScope } from "../components/RefreshScope";
-import { globalAgencyName } from "../globalName";
 import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { MovePanel } from "../components/MoveMark";
+import { fmtStamp, fmtStampFull } from "../utils/datetime";
+import { useAgencyNames } from "../components/useAgencyNames";
+import { shortHash } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -192,9 +195,8 @@ function CatalogTab() {
   const [composeAdmin, setComposeAdmin] = useState(false);
   const access = useMyAccess();
   const composesOn = new Set(agenciesFor(access ?? null, "compose").map((a) => a.id));
-  const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
-  const agencyName = (id?: string | null) =>
-    !id || id === GLOBAL_AGENCY ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
+  // 2.7.2 (F10): one rule for an agency's name; never an id.
+  const agencyName = useAgencyNames();
   const whyFor = (sched: Schedule): string => {
     const owner = sched.ownerAgency || GLOBAL_AGENCY;
     // 2.4.2 (question 55): the row says what the caller may do; what follows is
@@ -203,8 +205,8 @@ function CatalogTab() {
     if (flagged === true || (flagged === undefined && (composeAdmin || access == null || composesOn.has(owner)))) return "";
     if (sched.source !== "cronomicon") return "";
     return owner === GLOBAL_AGENCY
-      ? `This schedule is ${agencyName(GLOBAL_AGENCY)}'s — only a global composer (Compose on every agency) can change it.`
-      : `This schedule belongs to ${agencyName(owner)} — only that agency's composers can change it.`;
+      ? `This schedule is ${agencyName(GLOBAL_AGENCY)}'s — only someone with ${PERMISSIONS.compose.label} on every agency can change it.`
+      : `This schedule belongs to ${agencyName(owner)} — only someone with ${PERMISSIONS.compose.label} on it can change it.`;
   };
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
@@ -300,7 +302,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.usedBy,
       fixed: true,
       tdStyle: { color: c.textSec },
-      cell: ({ sched: s }) => `${s.usedByCount ?? 0} ref${(s.usedByCount ?? 0) !== 1 ? "s" : ""}`,
+      cell: ({ sched: s }) => `${s.usedByCount ?? 0} ref${byCount((s.usedByCount ?? 0), "", "s")}`,
     },
     {
       key: "tags",
@@ -316,7 +318,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.createdAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ sched: s }) => fmtWhen(s.createdAt),
+      cell: ({ sched: s }) => fmtStamp(s.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -325,7 +327,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.lastModifiedAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ sched: s }) => fmtWhen(s.lastModifiedAt),
+      cell: ({ sched: s }) => fmtStamp(s.lastModifiedAt),
     },
     {
       key: "expand",
@@ -518,12 +520,12 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
     setDeleting(false);
     if (response.status === 409 && !force) {
       // Block-by-default: surface the in-use message and offer a force-detach.
-      setDelErr(errMessage(error) || "This schedule is referenced by other definitions.");
+      setDelErr(errMsg(error, "") || "This schedule is referenced by other definitions.");
       setPendingForce(true);
       return;
     }
     if (error || !response.ok) {
-      setDelErr(errMessage(error) || `Delete failed (${response.status}).`);
+      setDelErr(errMsg(error, "") || `Delete failed (${response.status}).`);
       setPendingForce(false);
       return;
     }
@@ -562,7 +564,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
               {pendingForce ? (
                 <>
                   <Btn small danger disabled={deleting} onClick={() => del(true)}>
-                    Force delete ({usedBy.length} ref{usedBy.length !== 1 ? "s" : ""})
+                    Force delete ({usedBy.length} ref{byCount(usedBy.length, "", "s")})
                   </Btn>
                   <Btn small disabled={deleting} onClick={() => { setPendingForce(false); setDelErr(null); }}>
                     Cancel
@@ -584,16 +586,16 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         <Field label="Owner" value={ownerName} />
         <Field label="Source file" value={s.sourcePath ?? "—"} mono />
         <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtWhen(s.syncedAt)} />
+        <Field label="Synced" value={fmtStampFull(s.syncedAt)} />
       </div>
 
       {envKeys.length > 0 && (
         <Section title={`Values handed to its runs (${envKeys.length})`} collapseId="schedules.values">
-          <pre style={codeBlock()}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
+          <pre style={codeBlock(320)}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
         </Section>
       )}
 
-      <Section title={`Used by ${usedBy.length} definition${usedBy.length !== 1 ? "s" : ""}`} collapseId="schedules.usedBy">
+      <Section title={`Used by ${usedBy.length} definition${byCount(usedBy.length, "", "s")}`} collapseId="schedules.usedBy">
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job or workflow references this schedule yet — it is an orphan.
@@ -637,7 +639,7 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             canCompose && authorWhy ? (
               <span role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>{authorWhy}</span>
             ) : canCompose ? null : (
-              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
+              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the {PERMISSIONS.compose.label} permission on its agency.</span>
             )
           ) : (
             <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
@@ -660,22 +662,8 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
   );
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message?: unknown }).message ?? "");
-  }
-  return "";
-}
 
-function shortHash(h?: string | null): string {
-  if (!h) return "—";
-  const hex = h.replace(/^sha256:/, "");
-  return hex.length > 12 ? hex.slice(0, 12) : hex;
-}
 
-function fmtWhen(v?: string | null): string {
-  return fmtInAppZone(v);
-}
 
 // A function, not a module-level const: the column head now reads c.* tokens, and
 // capturing those at module load would freeze the load-time theme (see codeBlock).
@@ -685,17 +673,3 @@ const td: React.CSSProperties = { padding: "10px 16px", verticalAlign: "top" };
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  whiteSpace: "pre-wrap",
-  maxHeight: 320,
-});

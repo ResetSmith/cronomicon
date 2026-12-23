@@ -16,12 +16,12 @@ import shellIconLight from "../assets/shell-tips-light.webp";
 import shellIconDark from "../assets/shell-tips-dark.webp";
 import { globalAgencyName } from "../globalName";
 import { useSectionOpen } from "./sectionChoices";
+// 2.7.2: the one way a moment is drawn (its own module, as sectionChoices is).
+export { When } from "./When";
 
 // ── Status → color/tint ──────────────────────────────────────────────────────
 // Maps semantic run/job statuses onto the palette. `bg` uses the prototype's
 // tinted background tokens so badges/banners match exactly.
-export type Status = "success" | "warning" | "danger" | "running" | "info" | "paused" | "idle";
-
 export function statusTone(status?: string | null): { color: string; bg: string } {
   switch (status) {
     case "success":
@@ -51,7 +51,9 @@ export function statusTone(status?: string | null): { color: string; bg: string 
 
 // statusLabel is the canonical display vocabulary (V1.1-4). One labelled set
 // across the app — Success · Failed · Warn · Skipped · Running · Paused — with
-// the raw wire/DB aliases folded in (killed→Failed, queued→Running, ok→Success).
+// the raw wire/DB aliases folded in (killed→Failed, ok→Success). 2.7.2 (P12-6): queued is
+// its own word, for a run as for a job: a run nobody has taken said "Running"
+// beside a log that said it was waiting to start.
 // `idle` is a job state (never a run result). Unknown values are title-cased.
 export function statusLabel(status?: string | null): string {
   switch (status) {
@@ -72,8 +74,9 @@ export function statusLabel(status?: string | null): string {
     case "cancelled":
       return "Cancelled";
     case "running":
-    case "queued":
       return "Running";
+    case "queued":
+      return "Queued";
     case "paused":
       return "Paused";
     case "idle":
@@ -98,29 +101,8 @@ export const KILL_OUTCOMES: { value: KillOutcome; label: string; hint: string }[
   { value: "killed", label: "Stopped", hint: "Unclassified — a human ended it, nothing asserted about the work. Counts as a failure in health and History filters, exactly as today." },
   { value: "failure", label: "Failed", hint: "The work was going wrong. Same status a genuine failure would record." },
   { value: "success", label: "Success", hint: "The work was effectively done. In a workflow this lets the remaining steps proceed." },
-  { value: "warning", label: "Warning", hint: "Completed, but not cleanly." },
+  { value: "warning", label: "Warn", hint: "Completed, but not cleanly." },
 ];
-
-// jobStatusLabel is statusLabel's sibling for *job* states specifically. It
-// differs in one place: it does NOT fold queued→Running. A job whose next run
-// is merely queued should read "Queued" — the Dashboard can simultaneously show
-// "Running Now: 0", so collapsing the two would be wrong. Idle · Queued ·
-// Paused · Running for job states; anything else (a job surfacing a terminal
-// last-result) delegates to statusLabel.
-export function jobStatusLabel(status?: string | null): string {
-  switch (status) {
-    case "idle":
-      return "Idle";
-    case "queued":
-      return "Queued";
-    case "paused":
-      return "Paused";
-    case "running":
-      return "Running";
-    default:
-      return statusLabel(status);
-  }
-}
 
 // matchesStatus is the canonical *filter* predicate, and the reason there is no
 // second alias table anywhere (VF-9/F-3). A status filter shows the operator a
@@ -357,6 +339,83 @@ export function StatTile({ label, value, color, tint }: { label: string; value: 
       <div style={{ fontSize: c.fontTitle, fontWeight: 700, color: color || c.primary, lineHeight: 1.1 }}>{value}</div>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.6, color: c.textMuted, marginTop: 5 }}>{label}</div>
     </div>
+  );
+}
+
+// ── Para, Mono, SubLabel (2.7.2 F17) ─────────────────────────────────────────
+// A paragraph of explanation in a panel, in a tone; an id or a key in mono;
+// a sub-heading. Two or three screens each had a copy.
+export function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
+  const color =
+    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
+  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
+}
+
+export function Mono({ children }: { children: ReactNode }) {
+  return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
+}
+
+export function SubLabel({ children }: { children: ReactNode }) {
+  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
+}
+
+// ── codeBlock (2.7.2 F17) ────────────────────────────────────────────────────
+// A block of code or values: a job's script, a script's body, a schedule's
+// values. Three copies, one without a height limit. With a limit it scrolls
+// both ways (overflowY stated: a browser computes it from overflowX anyway,
+// but saying so is what the next reader needs). Read at render (c.* tokens).
+export const codeBlock = (maxHeight?: number): CSSProperties => ({
+  margin: 0,
+  padding: "12px 14px",
+  background: c.panel2,
+  border: `1px solid ${c.border}`,
+  borderRadius: c.radiusSurface,
+  fontFamily: c.mono,
+  fontSize: c.fontXs,
+  lineHeight: 1.7,
+  color: c.textSec,
+  overflowX: "auto",
+  whiteSpace: "pre-wrap",
+  ...(maxHeight ? { overflowY: "auto" as const, maxHeight } : {}),
+});
+
+// ── ToggleChip (2.7.2 F12) ───────────────────────────────────────────────────
+// A filter toggle: a chip, not a status (B-3/VU-17), that the keyboard can
+// reach and a screen reader can name (role, tabIndex, aria-pressed, Enter and
+// Space). Activity and the settings screens each had one, and the settings
+// one was a bare clickable span. `dot` is the settings look: smaller, with a
+// dot.
+export function ToggleChip({ label, on, onClick, dot }: { label: string; on: boolean; onClick: () => void; dot?: boolean }) {
+  return (
+    <span
+      onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-pressed={on}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 7,
+        padding: dot ? "6px 12px" : "7px 14px",
+        borderRadius: c.radiusChip,
+        cursor: "pointer",
+        userSelect: "none",
+        fontSize: dot ? c.fontXs : c.fontSm,
+        fontWeight: dot ? 500 : 600,
+        border: `1px solid ${on ? c.primary : c.border}`,
+        background: on ? (dot ? `${c.primary}26` : c.primaryBg) : "transparent",
+        color: on ? c.primary : c.textSec,
+      }}
+    >
+      {dot && <span style={{ width: 7, height: 7, borderRadius: "50%", background: on ? c.primary : c.textSec }} />}
+      {label}
+    </span>
   );
 }
 
@@ -2589,6 +2648,39 @@ export const fieldLabelStyle = (margin: string = "12px 0 6px"): CSSProperties =>
   margin,
 });
 
+// LabelledField (2.7.2 F17) — the authoring forms' field: the small uppercase
+// label, an optional ⓘ with what the thing is (education behind the toggle,
+// consequences inline: EP-7), then the control. The Schedule Builder, the
+// Workflow Editor, the Job Composer and the Calendars editor each had a copy
+// that differed only in the gap under the label (4, or 6 in Calendars).
+export function LabelledField({
+  label,
+  info,
+  children,
+  style,
+  labelGap = 4,
+}: {
+  label: string;
+  info?: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+  labelGap?: number;
+}) {
+  const [showInfo, setShowInfo] = useState(false);
+  return (
+    <div style={style}>
+      {/* The spread comes FIRST: fieldLabelStyle carries display: block, which
+          spread after the flex properties would kill the gap. */}
+      <div style={{ ...fieldLabelStyle(`0 0 ${labelGap}px`), display: "flex", alignItems: "center", gap: 6 }}>
+        <span>{label}</span>
+        {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+      </div>
+      {info != null && showInfo && <InfoBody margin="0 0 8px">{info}</InfoBody>}
+      {children}
+    </div>
+  );
+}
+
 // RP-4 — label + control + helper line, the repeating unit of the Run dialog's
 // "Where it runs" fold and the Composer's spec form. `helper` renders in the
 // 11px secondary tone every field-explanation in both surfaces already uses;
@@ -2747,20 +2839,3 @@ export function Field({
     </div>
   );
 }
-
-// ── The column model (CO-2) ──────────────────────────────────────────────────
-// Re-exported so an adopting view keeps ONE import for its table vocabulary,
-// the same way it already gets ResizableTh / SortableLabel / thStyle from here.
-// The implementation lives in ./table to keep this file from growing a second
-// subject; importing either path is equivalent.
-export {
-  TableHead,
-  renderCells,
-  minWidthOf,
-  useTableColumns,
-  mergeOrder,
-  type TableColumn,
-  type TableColumnsApi,
-  type TableSortApi,
-  type ColumnWidthsApi,
-} from "./table";

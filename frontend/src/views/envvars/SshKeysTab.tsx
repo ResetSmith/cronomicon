@@ -11,31 +11,13 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { pubKeyFilename, toOpenSSH, toRFC4716 } from "../../utils/sshpubkey";
 import { CopyButton, CopyText, DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  DetailGrid,
-  DetailLabel,
-  DetailRow,
-  Modal,
-  NamespaceHelp,
-  Notice,
-  ReferenceField,
-  SearchBar,
-  UsageCell,
-  csrfHeader,
-  detailBoxStyle,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  useReferenceUsage,
-  valueBoxStyle,
-} from "./ui";
+import { Btn, Chevron, ConfirmDialog, DetailGrid, DetailLabel, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueBoxStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
+import { fmtStampFull } from "../../utils/datetime";
+import { shortFingerprint } from "../../utils/ids";
+import { count } from "../../utils/words";
 
 type Credential = components["schemas"]["SshCredential"];
 type CredentialInput = components["schemas"]["SshCredentialInput"];
@@ -59,11 +41,6 @@ function copy(text: string, ok: () => void) {
   navigator.clipboard?.writeText(text).then(ok, () => {});
 }
 
-// shortFp trims the SHA256: prefix display so the column doesn't dominate.
-function shortFp(fp?: string | null): string {
-  if (!fp) return "—";
-  return fp.length > 30 ? fp.slice(0, 30) + "…" : fp;
-}
 
 /**
  * PubKeyDownload saves the public key as a file, in either of the two encodings
@@ -210,7 +187,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
       label: "Fingerprint",
       width: COL_W.fingerprint,
       tdStyle: { fontFamily: c.mono, fontSize: c.fontXs, color: c.textSec },
-      cell: (v) => <span title={v.fingerprint || ""}>{shortFp(v.fingerprint)}</span>,
+      cell: (v) => <span title={v.fingerprint || ""}>{shortFingerprint(v.fingerprint)}</span>,
     },
     {
       key: "source",
@@ -466,9 +443,9 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                   }
                                 />
                                 <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Used By" value={`${uses} host record(s)`} />
+                                <DetailRow label="Used By" value={count(uses, "host record")} />
                                 <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
-                                <DetailRow label="Last Rotated" value={fmtDate(v.lastModifiedAt)} />
+                                <DetailRow label="Last Rotated" value={fmtStampFull(v.lastModifiedAt)} />
                                 <DetailRow label="Created By" value={v.createdBy || "—"} last />
                               </div>
                             </div>
@@ -541,7 +518,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
           message={
             usedBy(deleting.id) > 0 ? (
               <>
-                <strong>{deleting.label}</strong> is referenced by <strong>{usedBy(deleting.id)}</strong> host record(s). Deleting it will detach
+                <strong>{deleting.label}</strong> is referenced by <strong>{count(usedBy(deleting.id), "host record")}</strong>. Deleting it will detach
                 it from them (they fall back to no key until reassigned). This cannot be undone.
               </>
             ) : (

@@ -33,6 +33,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/reaction"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 	gogit "github.com/go-git/go-git/v5"
@@ -1179,7 +1180,7 @@ func (s *Service) syncNow(ctx context.Context, triggeredBy string) SyncResult {
 	}
 	defer tx.Rollback()
 
-	nowStr := time.Now().UTC().Format(time.RFC3339)
+	nowStr := timetext.Now()
 	var dbErr error
 
 	if uErr := s.upsertScripts(ctx, tx, resolved, nowStr, sha); uErr != nil {
@@ -3678,7 +3679,7 @@ func (s *Service) upsertJobs(ctx context.Context, tx *sql.Tx, jobs []JobYAML, re
 		if err := s.entityCodeFor(ctx, tx, entitycode.KindJob, name, jobUID); err != nil {
 			return fmt.Errorf("entity code for job %q: %w", name, err)
 		}
-		if err := s.writeDefinitionReactions(ctx, tx, "job", name, jobUID, j.Spec.Reactions); err != nil {
+		if err := s.writeDefinitionReactions(ctx, tx, "job", name, jobUID, j.SourcePath, j.Spec.Reactions); err != nil {
 			return fmt.Errorf("write reactions for job %q: %w", name, err)
 		}
 		if err := s.writeDefinitionSchedules(ctx, tx, "job", name, jobUID, entries); err != nil {
@@ -3819,7 +3820,7 @@ func (s *Service) clearOwnedRows(ctx context.Context, tx *sql.Tx, table, ownerKi
 // Global's came next, GR-16, so a reaction whose own upstream did not sync
 // was pinned to Global's definition of the name). One built in the app: only
 // when one such definition of this agency holds the name (Phase R4's rule).
-func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, ownerKind, ownerName, ownerUID string, entries []ReactionEntry) error {
+func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, ownerKind, ownerName, ownerUID, sourcePath string, entries []ReactionEntry) error {
 	const ownerSource = "git"
 	// Read before the rows go: when each entry began watching is carried
 	// across this rewrite, which every sync makes (reactions.watch_from).
@@ -3831,11 +3832,35 @@ func (s *Service) writeDefinitionReactions(ctx context.Context, tx *sql.Tx, owne
 	if err := s.clearOwnedRows(ctx, tx, "reactions", ownerKind, ownerName, ownerUID); err != nil {
 		return err
 	}
+	// 2.7.2 (B1): a minimum interval longer than the STORED runs window
+	// disarms itself once the anchor delivery is pruned. A file cannot know
+	// the window (`cronomicon validate` has no database), and a retention
+	// change must not drop a reaction, so this is a warning in the
+	// repository's problems and the reaction is stored as written; the notice
+	// reaction_interval_unanchored keeps listing it while it holds.
+	// Read only when an entry sets an interval: most reactions have none.
+	ceiling, bounded := 0, false
+	for _, e := range entries {
+		if e.MinIntervalSeconds > 0 {
+			ac, err := settings.GetAuditCompliance(ctx, tx)
+			if err != nil {
+				return fmt.Errorf("read the runs retention window: %w", err)
+			}
+			ceiling, bounded = reaction.IntervalCeiling(ac.RetentionDays.Runs)
+			break
+		}
+	}
 	// Normalised again here rather than trusting the caller: this function is the
 	// only writer, and a defaulted onSource that reached the column raw would
 	// violate its CHECK.
 	norm, _ := NormalizeReactions(entries)
 	for i, e := range norm {
+		if bounded && e.MinIntervalSeconds > ceiling {
+			s.logWarn(fmt.Sprintf("git sync: reaction %s: minIntervalSeconds %d is longer than the runs retention "+
+				"window of %d seconds (Settings → Audit & Compliance), so its brake disarms once its anchor is "+
+				"pruned; stored as written", e.Name, e.MinIntervalSeconds, ceiling),
+				ownerKind, ownerName, "source_path", sourcePath)
+		}
 		// What an omitted onSource means (2.6.1 HO4, question 287): this
 		// repository's definition of the name, else the agency's built in the
 		// app, asked here, in the transaction, of what the sync has written:
@@ -4048,7 +4073,7 @@ func (s *Service) upsertWorkflows(ctx context.Context, tx *sql.Tx, wfs []Workflo
 		if err := s.entityCodeFor(ctx, tx, entitycode.KindWorkflow, name, wfUID); err != nil {
 			return fmt.Errorf("entity code for workflow %q: %w", name, err)
 		}
-		if err := s.writeDefinitionReactions(ctx, tx, "workflow", name, wfUID, wf.Spec.Reactions); err != nil {
+		if err := s.writeDefinitionReactions(ctx, tx, "workflow", name, wfUID, wf.SourcePath, wf.Spec.Reactions); err != nil {
 			return fmt.Errorf("write reactions for workflow %q: %w", name, err)
 		}
 		if err := s.writeDefinitionSchedules(ctx, tx, "workflow", name, wfUID, entries); err != nil {
@@ -4411,7 +4436,7 @@ func (s *Service) recordSyncEvent(ctx context.Context, triggeredBy string, res S
 		summary = fmt.Sprintf("Synced with warnings: %s", res.ErrorMessage)
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	_ = auditlog.WriteActivity(ctx, s.db, auditlog.ActivityParams{
 		At:         now,
 		Kind:       "gitsync",

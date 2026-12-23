@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 )
 
 // localRunTypes are the run-types executed by a local toolchain ON the agent
@@ -205,6 +206,9 @@ func (e *executor) run(ctx context.Context, m *runnerproto.ManifestResponse, buf
 		emit(fmt.Sprintf("cronomicon: run timed out after %ds; process killed", m.TimeoutSeconds))
 		if exitCode == 0 {
 			exitCode = -1
+		}
+		if reason == "" { // a host key or a refused key names what to fix
+			reason = runreason.TimedOut
 		}
 	}
 	// A run the agent itself ended, because it was told to stop a second time

@@ -144,7 +144,7 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     expect(bindingsPut()).toBeUndefined();
   });
 
-  it("withholds the picker's controls without the Manage Env Vars permission", async () => {
+  it("withholds the picker's controls without the Manage variables & secrets permission", async () => {
     manageEnvVars = false;
     const q = renderComposer("/compose?id=7");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
@@ -157,7 +157,7 @@ describe("JobComposer — secrets & variables (JP-4a)", () => {
     for (const kind of [/^Stored secret/, /^Stored variable/, /^SSH key file/]) {
       const opt = add.getByRole("option", { name: kind }) as HTMLOptionElement;
       expect(opt.disabled).toBe(true);
-      expect(opt.textContent).toMatch(/needs the Manage Env Vars permission/);
+      expect(opt.textContent).toMatch(/needs the Manage variables & secrets permission/);
     }
     // What needs only the permission to build jobs is still offered.
     expect((add.getByRole("option", { name: /^Fixed value/ }) as HTMLOptionElement).disabled).toBe(false);

@@ -13,6 +13,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Running during a freeze (2.5.9 FO-1 to FO-9): a person's start of one job,
@@ -144,7 +145,7 @@ func (s *Server) freezesFor(ctx context.Context, agency string) []calendar.Freez
 // every freeze overridden.
 func newFreezeOverride(ctx context.Context, id auth.Identity, reason, agency string, overrode []calendar.FreezeInForce) scheduler.FreezeOverride {
 	return scheduler.FreezeOverride{
-		By: id.Email, Reason: reason, At: time.Now().UTC().Format(time.RFC3339),
+		By: id.Email, Reason: reason, At: timetext.Now(),
 		Relation: auditlog.ActorRelation(ctx, agency), Freezes: overrode,
 	}
 }

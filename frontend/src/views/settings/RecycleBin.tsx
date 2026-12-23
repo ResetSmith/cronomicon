@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, csrfHeader } from "../../api/client";
 import { c } from "../../theme";
-import { Btn, Card, errMsg, fmtDateTime, tdStyle, thStyle } from "./ui";
+import { Btn, Card, errMsg, tdStyle, thStyle } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
 
 // Recycle Bin (RH-F, the prod-features plan §4).
 //
@@ -144,7 +145,7 @@ function RecycleBinList() {
                   <tr key={it.kind + "/" + it.name}>
                     <td style={tdStyle()}>{KIND_LABEL[it.kind] ?? it.kind}</td>
                     <td style={{ ...tdStyle(), fontWeight: 600 }}>{it.name}</td>
-                    <td style={tdStyle()}>{fmtDateTime(it.deletedAt)}</td>
+                    <td style={tdStyle()}>{fmtStamp(it.deletedAt)}</td>
                     <td style={tdStyle()}>{it.deletedBy || "—"}</td>
                     <td style={tdStyle()}>
                       <span title={it.purgeAt ?? undefined}>{daysUntil(it.purgeAt)}</span>

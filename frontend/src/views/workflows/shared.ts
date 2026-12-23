@@ -1,5 +1,4 @@
 import { c } from "../../theme";
-import { fmtInAppZone } from "../../utils/datetime";
 
 // ── Local row interfaces (generated list types are loose) ──
 
@@ -56,19 +55,6 @@ export interface Workflow {
   steps?: WfStep[];
 }
 
-export interface WfRun {
-  traceId: string;
-  workflowId?: number;
-  workflowName?: string;
-  status?: string;
-  scope?: string;
-  triggeredBy?: string | null;
-  startedAt?: string | null;
-  completedAt?: string | null;
-  durationMs?: number | null;
-  jobTraceIds?: string[];
-}
-
 export interface WfRunStep {
   id?: string;
   stepIndex?: number;
@@ -91,10 +77,6 @@ export interface WfRunStep {
 
 // ── Formatting ──
 
-// Compact app-zone time (no year) for workflow run tables (§5.2).
-export function fmtTime(iso?: string | null): string {
-  return fmtInAppZone(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
 
 // fmtDuration re-exported from the shared datetime utils (CC.19).
 export { fmtDuration } from "../../utils/datetime";
@@ -102,7 +84,7 @@ export { fmtDuration } from "../../utils/datetime";
 // ── Tiny shared atoms ──
 
 // Pill badge matching the prototype (cronomicon-core.jsx Badge): rounded, tinted
-// fill, no border. Pass the status color from runStatusColor/outcomeColor.
+// fill, no border. Pass the status color from runStatusColor/statusTone.
 export function badgeStyle(color: string): React.CSSProperties {
   return {
     display: "inline-flex",

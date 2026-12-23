@@ -12,6 +12,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Ad-hoc run scheduling (AR) — promotion of pending_runs into real runs.
@@ -149,6 +150,12 @@ type pendingRow struct {
 // /schedules/upcoming adHoc label (FX2-D3, via the SQL twin in
 // schedules_api.go pendingRunItems) — which is why it is a method rather than
 // two hand-copies that can drift.
+// OriginKindToken is pending_runs.origin_kind for a WORKFLOW a service account
+// deferred (2.7.2, item 18): it is promoted with trigger_kind 'webhook', as the
+// token's immediate start is. A job needs none: its frozen params carry the
+// kind. Like any kind but 'reaction', it is an ad-hoc deferral (isAdHoc).
+const OriginKindToken = "token"
+
 func (p pendingRow) isAdHoc() bool {
 	return p.originKind.String != "reaction" && p.gateKind.String != gateConcurrency
 }
@@ -341,6 +348,9 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 			TriggeredBy: p.scheduledBy,
 			TriggerKind: "manual",
 		}
+		if p.originKind.String == OriginKindToken {
+			fire.TriggerKind = "webhook"
+		}
 		if p.originKind.String == "reaction" {
 			fire.TriggerKind = "reaction"
 			fire.EnvJSON = p.originEnvJSON.String
@@ -456,10 +466,20 @@ func (s *Scheduler) promoteOne(ctx context.Context, p pendingRow, now time.Time)
 			parked.Freezes = g.Overrode
 			params.FreezeOverride = parked.JSON()
 		}
-		if !s.deletePending(ctx, p.id) {
+		putBack, ok := s.takePending(ctx, p.id)
+		if !ok {
 			return // raced with a cancel
 		}
 		traceID, err := EnqueueRunWithID(ctx, s.db, params)
+		if IsForbidConflict(err) {
+			// 2.7.2: another producer took the job between the check above and
+			// here. The row waits on, as it does when the check sees it; it used
+			// to be gone, with a line in the log.
+			putBack()
+			s.log.Info("pending: deferred by a run that started first; will retry",
+				"job", p.name, "key", params.ConcurrencyKey, "policy", params.Policy)
+			return
+		}
 		if err != nil {
 			s.log.Error("pending: enqueue failed", "job", p.name, "err", err)
 			return
@@ -598,6 +618,45 @@ func (s *Scheduler) deletePending(ctx context.Context, id string) bool {
 	}
 	n, _ := res.RowsAffected()
 	return n == 1
+}
+
+// takePending is deletePending for a caller that may have to give the row back:
+// putBack writes it again exactly as it was, whatever columns the table has.
+func (s *Scheduler) takePending(ctx context.Context, id string) (putBack func(), ok bool) {
+	rows, err := s.db.QueryContext(ctx, `DELETE FROM pending_runs WHERE id = ? AND status = 'pending' RETURNING *`, id)
+	if err != nil {
+		s.log.Error("pending: take row", "id", id, "err", err)
+		return nil, false
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		s.log.Error("pending: take row", "id", id, "err", err)
+		return nil, false
+	}
+	vals := make([]any, len(cols))
+	into := make([]any, len(cols))
+	for i := range vals {
+		into[i] = &vals[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(into...); err != nil {
+			s.log.Error("pending: take row", "id", id, "err", err)
+			return nil, false
+		}
+		ok = true
+	}
+	if err := rows.Err(); err != nil {
+		s.log.Error("pending: take row", "id", id, "err", err)
+		return nil, false
+	}
+	return func() {
+		// Whatever has happened to ctx: a stop now would lose the parked run.
+		if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO pending_runs (`+strings.Join(cols, ", ")+`) VALUES (?`+
+			strings.Repeat(", ?", len(cols)-1)+`)`, vals...); err != nil {
+			s.log.Error("pending: put a row back", "id", id, "err", err)
+		}
+	}, ok
 }
 
 func (s *Scheduler) markPendingMissed(ctx context.Context, p pendingRow, reason string) {
@@ -753,7 +812,7 @@ func InsertReactionPendingRun(ctx context.Context, database *sql.DB, p pendingRe
 			  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?)
 			END))`,
 		id, p.Kind, p.Name, p.Source, scopeVal, p.RunAt,
-		time.Now().UTC().Format(time.RFC3339), paramsJSON,
+		timetext.Now(), paramsJSON,
 		p.OriginRef, p.Depth, envVal,
 		p.OwnerUID, p.Kind, p.Name, p.Source, p.Name, p.Source)
 	if err != nil {
@@ -797,7 +856,7 @@ func InsertPendingRun(ctx context.Context, database *sql.DB, kind, name, source,
 			  WHEN 'workflow' THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(uid) END FROM workflows WHERE name = ? AND source = ?)
 			END))`,
 		id, kind, name, source, scopeVal, runAt, scheduledBy,
-		time.Now().UTC().Format(time.RFC3339), paramsJSON,
+		timetext.Now(), paramsJSON,
 		ownUID, kind, name, source, name, source)
 	if err != nil {
 		return "", err

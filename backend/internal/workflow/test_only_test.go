@@ -72,35 +72,10 @@ func (e *Engine) ownJobScopes(ctx context.Context, steps []Step, wfSource, home 
 	return out, nil
 }
 
-// SubWorkflowJobScopes returns the scopes of every job reachable THROUGH the
-// sub-workflow steps of a graph — the jobs the engine will run on the caller's
-// behalf that the graph itself never names (GC-10). An unscoped job yields ""
-// here exactly as it does in JobScopes, and for the same reason.
-//
-// Each child is resolved by loadChildWorkflow, the function the engine itself
-// calls when the step runs, so the walk authorizes the workflow that would
-// actually run and nothing else. Authorizing against every workflow that merely
-// SHARES the name would be wrong in the other direction: names are per-agency,
-// so another department could veto this one's trigger, pause and cancel by
-// creating a workflow of the same name. A child that does not resolve
-// contributes nothing — it will not run either.
-//
-// The answer is true at the moment it is given. A child that is disabled now
-// and enabled before its step is reached runs on an authorization that did not
-// see it; closing that window needs the run to carry the resolution it was
-// authorized on, which it does not yet.
-//
-// Descent stops at MaxWorkflowDepth, the engine's own ceiling. A workflow is
-// walked again when it is reached at a SHALLOWER depth than before: its
-// subtree was cut off earlier at the ceiling, and from nearer the root more of
-// it is reachable — the engine would run that part.
-func (e *Engine) SubWorkflowJobScopes(ctx context.Context, steps []Step, wfSource string) ([]string, error) {
-	return e.SubWorkflowJobScopesAt(ctx, steps, wfSource, "")
-}
-
-// SubWorkflowJobScopesAt is SubWorkflowJobScopes for a workflow whose home is
-// known (see Home). Each child is walked from ITS OWN home: a Git child's
-// steps resolve in the child's repository.
+// SubWorkflowJobScopesAt returns the scopes of every job reachable THROUGH the
+// sub-workflow steps of a graph (walkSubWorkflowJobs, which says what the walk
+// covers and why). An unscoped job yields "" here exactly as it does in
+// JobScopes, and for the same reason.
 func (e *Engine) SubWorkflowJobScopesAt(ctx context.Context, steps []Step, wfSource, home string) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
@@ -111,23 +86,4 @@ func (e *Engine) SubWorkflowJobScopesAt(ctx context.Context, steps []Step, wfSou
 		}
 	})
 	return out, err
-}
-
-// DescendantRunScopes returns the distinct scopes of the job runs that belong to
-// the sub-workflow runs UNDER a workflow run — everything CancelTree would stop
-// beyond the addressed run's own children (GC-10). An unbound run yields "".
-func (e *Engine) DescendantRunScopes(ctx context.Context, wfTraceID string) ([]string, error) {
-	pairs, err := e.DescendantRunAgencyScopes(ctx, wfTraceID)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range pairs {
-		if !seen[p.Scope] {
-			seen[p.Scope] = true
-			out = append(out, p.Scope)
-		}
-	}
-	return out, nil
 }

@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ResetSmith/cronomicon/internal/sshca"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // A CA's life after it is made (2.5.8 SC-3, SC-16): a rotation or a change of
@@ -70,7 +71,7 @@ func SwitchSSHIssuer(ctx context.Context, database *sql.DB, agency, actor string
 	} else if err != nil {
 		return nil, fmt.Errorf("switch SSH issuer: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	// Wiped first: CAs retired by an earlier switch (SC-3).
 	wiped, err := wipeSSHCAs(ctx, tx, `agency_id = ? AND state = 'retired'`, now, agency)
 	if err != nil {
@@ -124,7 +125,7 @@ func DropSSHNext(ctx context.Context, database *sql.DB, agency, actor string) er
 	} else if err != nil {
 		return fmt.Errorf("drop next SSH issuer: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agency_ssh_issuers WHERE agency_id = ? AND slot = 'next'`, agency); err != nil {
 		return fmt.Errorf("drop next SSH issuer: %w", err)
 	}
@@ -165,7 +166,7 @@ func ReturnSSHCA(ctx context.Context, database *sql.DB, agency, caID, actor stri
 	if err := sshSlotFree(ctx, tx, agency, sshca.SlotNext); err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := tx.ExecContext(ctx, `UPDATE agency_ssh_cas SET state = 'next', retired_by = NULL, retired_at = NULL WHERE id = ?`, caID); err != nil {
 		return fmt.Errorf("return SSH CA: %w", err)
 	}
@@ -203,7 +204,7 @@ func EmergencyRetireSSHCA(ctx context.Context, database *sql.DB, agency, caID, a
 	} else if err != nil {
 		return fmt.Errorf("retire SSH CA: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	switch state {
 	case "active":
 		var next int
@@ -365,7 +366,7 @@ func TrustedUserCAKeysFile(ctx context.Context, database *sql.DB, agency string)
 // off (the review of 2.5.8, item 9, brought into SC7f by its review, finding
 // 5: a renewal signed while certificates were turned off).
 func RevokedSSHKeysFile(ctx context.Context, database *sql.DB, agency string) (string, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	rows, err := database.QueryContext(ctx, `
 		SELECT DISTINCT public_key FROM ssh_cert_issuances
 		 WHERE agency_id = ? AND revoked_at IS NOT NULL AND valid_before > ?

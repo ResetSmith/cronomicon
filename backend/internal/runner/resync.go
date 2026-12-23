@@ -11,6 +11,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // HandleResync flags a runner for re-declaration (Phase 4, D2 stage 1).
@@ -47,7 +48,7 @@ func (s *Service) HandleResync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Audit entry (same shape as drain).
-	ts := now()
+	ts := timetext.Now()
 	_ = auditlog.WriteActivity(r.Context(), s.db, auditlog.ActivityParams{
 		AgencyID:   runnerAgency(r.Context(), s.db, runnerID),
 		At:         ts,
@@ -163,7 +164,7 @@ func (s *Service) HandleRedeclare(w http.ResponseWriter, r *http.Request) {
 		toolchainsVal = string(req.Toolchains)
 	}
 	storage, features := reportColumns(req.Toolchains) // RK-9
-	ts := now()
+	ts := timetext.Now()
 
 	// The refreshed declared-config digest (Phase 5) — stored alongside the
 	// declared values so the drift check converges on the next poll.

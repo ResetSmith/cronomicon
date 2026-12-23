@@ -126,15 +126,6 @@ func Lookup(id string) (Provider, error) {
 	return nil, fmt.Errorf("%w: %q", ErrUnknownProvider, id)
 }
 
-// MustLookup is Lookup for an id the code itself names (Default).
-func MustLookup(id string) Provider {
-	p, err := Lookup(id)
-	if err != nil {
-		panic(err)
-	}
-	return p
-}
-
 // All returns every registered provider, ordered by id.
 func All() []Provider {
 	out := make([]Provider, 0, len(registry))

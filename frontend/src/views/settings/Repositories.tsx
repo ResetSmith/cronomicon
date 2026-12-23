@@ -3,11 +3,15 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { agenciesFor, useMyAccess } from "../../api/access";
 import { c } from "../../theme";
-import { Btn, Card, SettingRow, Toggle, csrfHeader, errMsg, fmtDateTime, inputStyle } from "./ui";
+import { Btn, Card, SettingRow, Toggle, csrfHeader, errMsg, inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { RepairDialog, type RepairBody } from "../../components/RepairDialog";
 import { useAgencyOptional } from "../../agency";
+import { fmtStamp } from "../../utils/datetime";
+import { agencyLabel } from "../../globalName";
+import { GLOBAL_AGENCY } from "../../api/access";
+import { byCount } from "../../utils/words";
 
 type GitRepo = components["schemas"]["GitRepo"];
 type GitlabConfig = components["schemas"]["GitlabConfig"];
@@ -73,7 +77,7 @@ export function RepositoriesSection({ isGlobal }: { isGlobal: boolean }) {
   const here = useAgencyOptional();
   const inAgency = here && !here.onOverview ? here.agency : null;
   const mine = (isGlobal ? agencies : agenciesFor(access ?? null, "configureApp")).filter(
-    (a) => a.id !== "global" && (!inAgency || a.id === inAgency),
+    (a) => a.id !== GLOBAL_AGENCY && (!inAgency || a.id === inAgency),
   );
   // An agency with a row (Global's has one even unconfigured) is edited on
   // that row's card; only one with none gets a Connect card (from R8's review).
@@ -152,7 +156,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
   const [problems, setProblems] = useState<{ path: string; kind: string; severity: string; message: string; firstSeen?: string }[] | null>(null);
   const patch = (p: Partial<GitlabConfig>) => setForm((f) => ({ ...f, ...p }));
   const agencyId = repo.agencyId;
-  const label = repo.agencyId === "global" ? globalAgencyName() : (repo.agencyName ?? repo.agencyId);
+  const label = repo.agencyId === GLOBAL_AGENCY ? globalAgencyName() : agencyLabel(repo.agencyId, repo.agencyName);
 
   useEffect(() => {
     if (!repo.id) return;
@@ -251,7 +255,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
               <code style={{ fontFamily: c.mono }}>{repo.repoUrl || "(no URL)"}</code> · branch <strong>{repo.writeBranch || "main"}</strong>
             </div>
             <div>
-              Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtDateTime(repo.lastSyncedAt)}` : ""}` : "never"} · supplies{" "}
+              Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtStamp(repo.lastSyncedAt)}` : ""}` : "never"} · supplies{" "}
               {repo.supplies.jobs} jobs, {repo.supplies.workflows} workflows, {repo.supplies.scripts} scripts, {repo.supplies.schedules} schedules,{" "}
               {repo.supplies.scopes} scopes
             </div>
@@ -264,13 +268,13 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
             {problems && problems.length > 0 && (
               <details>
                 <summary style={{ cursor: "pointer", color: errors > 0 ? c.danger : c.warning }}>
-                  {problems.length} problem{problems.length === 1 ? "" : "s"} at its last sync ({errors} error{errors === 1 ? "" : "s"})
+                  {problems.length} problem{byCount(problems.length, "", "s")} at its last sync ({errors} error{byCount(errors, "", "s")})
                 </summary>
                 <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
                   {problems.map((p, i) => (
                     <li key={i}>
                       <code style={{ fontFamily: c.mono }}>{p.path || "(the repository)"}</code> — {p.severity} ({p.kind}): {p.message}
-                      {p.firstSeen ? ` · since ${fmtDateTime(p.firstSeen)}` : ""}
+                      {p.firstSeen ? ` · since ${fmtStamp(p.firstSeen)}` : ""}
                     </li>
                   ))}
                 </ul>
@@ -281,7 +285,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
       </div>
       {open && (
         <div style={{ fontSize: c.fontSm, marginTop: 10 }}>
-          <SettingRow label="Repository URL" hint={repo.agencyId === "global" ? undefined : hostsHint(hosts)}>
+          <SettingRow label="Repository URL" hint={repo.agencyId === GLOBAL_AGENCY ? undefined : hostsHint(hosts)}>
             <input
               aria-label="Repository URL"
               value={form.repoUrl ?? ""}
@@ -403,7 +407,7 @@ function RepoCard({ repo, onSaved, unconnected, hosts = null }: { repo: GitRepo;
             </div>
           )}
           {msg && <div role={msg.ok ? "status" : "alert"} style={{ marginTop: 8, color: msg.ok ? c.success : c.danger }}>{msg.text}</div>}
-          {repo.agencyId !== "global" && !unconnected && (
+          {repo.agencyId !== GLOBAL_AGENCY && !unconnected && (
             // A repository is not disconnected (IN-2): it goes with its agency,
             // when the agency is empty (IN-13). One place deletes, and names
             // what keeps it (2.4.2, question 54).
@@ -433,7 +437,7 @@ function LeftoverRepoCard() {
   const [err, setErr] = useState<string | undefined>(undefined);
   const [removed, setRemoved] = useState(false);
   useEffect(() => {
-    api.GET("/agencies/{agencyId}/git-repo", { params: { path: { agencyId: "global" } } }).then(({ data }) => {
+    api.GET("/agencies/{agencyId}/git-repo", { params: { path: { agencyId: GLOBAL_AGENCY } } }).then(({ data }) => {
       const r = data as (GitRepo & { leftover?: boolean }) | undefined;
       setRepo(r?.leftover ? r : null);
     });
@@ -442,7 +446,7 @@ function LeftoverRepoCard() {
     setBusy(true);
     setErr(undefined);
     const { error } = await api.DELETE("/agencies/{agencyId}/git-repo", {
-      params: { path: { agencyId: "global" }, header: csrfHeader },
+      params: { path: { agencyId: GLOBAL_AGENCY }, header: csrfHeader },
       body: rep as never,
     });
     setBusy(false);
@@ -472,7 +476,7 @@ function LeftoverRepoCard() {
           <code style={{ fontFamily: c.mono }}>{repo.repoUrl || "(no URL)"}</code> · branch <strong>{repo.writeBranch || "main"}</strong>
         </div>
         <div>
-          Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtDateTime(repo.lastSyncedAt)}` : ""}` : "never"} · supplied{" "}
+          Last sync: {repo.lastStatus ? `${repo.lastStatus}${repo.lastSyncedAt ? `, ${fmtStamp(repo.lastSyncedAt)}` : ""}` : "never"} · supplied{" "}
           {s.jobs} jobs, {s.workflows} workflows, {s.scripts} scripts, {s.schedules} schedules, {s.scopes} scopes
         </div>
         <div role="note" style={{ color: c.warning, marginTop: 6 }}>
@@ -582,7 +586,7 @@ function AllowedHostsCard() {
       />
       {enforced && outside.length > 0 && (
         <div role="note" style={{ fontSize: c.fontSm, color: c.warning, marginTop: 8, maxWidth: 640 }}>
-          Saving this stops {outside.length === 1 ? "this repository" : "these repositories"} from syncing until {outside.length === 1 ? "its host is" : "their hosts are"} listed:{" "}
+          Saving this stops {byCount(outside.length, "this repository", "these repositories")} from syncing until {byCount(outside.length, "its host is", "their hosts are")} listed:{" "}
           {outside.map((o) => `${o.agencyName}'s (${o.host})`).join(", ")}.
         </div>
       )}

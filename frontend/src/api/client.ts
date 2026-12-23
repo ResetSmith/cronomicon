@@ -85,12 +85,16 @@ export const csrfHeader = { "X-CSRF-Token": "" };
 // errMsg extracts a human-readable message from an unknown API error (the
 // openapi-fetch error union or a thrown Error), for toast/inline display. Falls
 // back to a generic string when no message is present (CC.21).
-export function errMsg(error: unknown): string {
+// 2.7.2 (F13): the one reader of an error's message. `fallback` is the
+// caller's words for none; an empty message takes it too. Four views had a
+// private copy (falling back to ""), and about a dozen places cast the error
+// by hand.
+export function errMsg(error: unknown, fallback = "request failed"): string {
   if (error && typeof error === "object" && "message" in error) {
     const m = (error as { message?: unknown }).message;
     if (typeof m === "string" && m) return m;
   }
-  return "request failed";
+  return fallback;
 }
 
 // Redirect the browser into the identity provider's OIDC flow.

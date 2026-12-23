@@ -243,7 +243,7 @@ func (s *Service) returnDef(ctx context.Context, tx *sql.Tx, kind, uid, name, no
 		// while the row was still Git). It means this definition (DS-3).
 		{"the reactions that watch it by name", `UPDATE reactions SET on_source = 'cronomicon', on_uid = ?
 		   WHERE on_kind = ? AND on_name = ? AND COALESCE(on_uid, '') = ''
-		     AND COALESCE(NULLIF(` + agencyid.DefinitionOf("reactions.owner_uid", "reactions.owner_kind") + `, ''), 'global') = ?`,
+		     AND ` + agencyid.Owner(agencyid.DefinitionOf("reactions.owner_uid", "reactions.owner_kind")) + ` = ?`,
 			[]any{uid, kind, name, s.agency()}},
 		{"its reference bindings", `UPDATE reference_bindings SET owner_source = 'cronomicon' WHERE owner_kind = ? AND owner_uid = ?`, []any{kind, uid}},
 		{"its deferred and parked runs", `UPDATE pending_runs SET source = 'cronomicon',

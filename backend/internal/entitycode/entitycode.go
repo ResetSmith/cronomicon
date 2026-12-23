@@ -50,7 +50,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // DB is the subset of *sql.DB / *sql.Tx these functions need. Every allocation
@@ -138,7 +139,7 @@ func Allocate(ctx context.Context, db DB, kind, source, name, uid string) (strin
 		INSERT INTO entity_codes (kind, source, name, created_at, uid)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT DO NOTHING`,
-		kind, source, name, nowRFC3339(), uid)
+		kind, source, name, timetext.Now(), uid)
 	if err != nil {
 		return "", fmt.Errorf("allocate entity code: %w", err)
 	}
@@ -171,7 +172,7 @@ func MarkDeleted(ctx context.Context, db DB, kind, uid string) error {
 	_, err := db.ExecContext(ctx, `
 		UPDATE entity_codes SET deleted_at = ?
 		WHERE kind = ? AND uid = ? AND deleted_at IS NULL`,
-		nowRFC3339(), kind, uid)
+		timetext.Now(), kind, uid)
 	if err != nil {
 		return fmt.Errorf("mark entity code deleted: %w", err)
 	}
@@ -217,6 +218,3 @@ func Describe(ctx context.Context, db DB, code string) (*Entity, error) {
 	}
 	return &e, nil
 }
-
-// nowRFC3339 is a seam for tests.
-var nowRFC3339 = func() string { return time.Now().UTC().Format(time.RFC3339) }

@@ -7,7 +7,7 @@ import { VaultPasswordsField, vaultPasswordsToWire, type VaultPassword } from ".
 // 2.5.6 VP-1 — the composer's Ansible Vault password control. What is worth
 // pinning: one password with no vault id is a single select (the one-entry form,
 // what most jobs need), several are rows of id and secret, the control is
-// disabled with its reason without Manage Env Vars, and what is sent is the
+// disabled with its reason without Manage variables & secrets, and what is sent is the
 // trimmed list with blank rows dropped.
 
 afterEach(cleanup);
@@ -25,7 +25,7 @@ function Harness({ initial, enabled = true, seen }: { initial: VaultPassword[]; 
       }}
       secretKeys={SECRETS}
       enabled={enabled}
-      disabledReason="needs Manage Env Vars"
+      disabledReason="needs Manage variables & secrets"
     />
   );
 }
@@ -80,11 +80,11 @@ describe("VaultPasswordsField", () => {
     expect((q.getByLabelText("Vault id 2") as HTMLInputElement).value).toBe("prod");
   });
 
-  it("is disabled, with the reason, without Manage Env Vars", () => {
+  it("is disabled, with the reason, without Manage variables & secrets", () => {
     const { q } = renderField([{ id: "", secret: "VAULT_DEV" }], false);
     const sel = q.getByLabelText("Ansible Vault password") as HTMLSelectElement;
     expect(sel.disabled).toBe(true);
-    expect(sel.title).toBe("needs Manage Env Vars");
+    expect(sel.title).toBe("needs Manage variables & secrets");
     expect((q.getByRole("button", { name: "Several vault ids…" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

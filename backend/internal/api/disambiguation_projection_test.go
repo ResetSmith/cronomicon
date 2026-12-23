@@ -28,8 +28,10 @@ func TestActivityProjectsIdentityAndAgencies(t *testing.T) {
 	exec(`INSERT INTO agencies (id,name,created_at) VALUES ('ag-fin','FIN','2026-01-01T00:00:00Z')`)
 	exec(`INSERT OR IGNORE INTO scopes (id,name,source,created_at) VALUES ('sc-fin','fin-prod','cronomicon','t')`)
 	exec(`INSERT INTO scope_agencies (scope_id,agency_id) VALUES ('sc-fin','ag-fin')`)
-	exec(`INSERT INTO activity (kind, actor, job_name, job_uid, scope, at, created_at)
-	      VALUES ('run-end','ops@x','deploy','uid-deploy-fin','fin-prod','2026-08-14T00:00:00Z','2026-08-14T00:00:00Z')`)
+	// The row records its agency (1510/1520), as every writer does: since 2.7.2
+	// (B3) the badge finds the scope in the row's agency, not by name alone.
+	exec(`INSERT INTO activity (kind, actor, job_name, job_uid, scope, agency_id, at, created_at)
+	      VALUES ('run-end','ops@x','deploy','uid-deploy-fin','fin-prod','ag-fin','2026-08-14T00:00:00Z','2026-08-14T00:00:00Z')`)
 	// A pre-backfill row: the 1010 migration could not attribute it, so it has no
 	// uid. It must still be SERVED — it simply never badges.
 	exec(`INSERT INTO activity (kind, actor, job_name, scope, at, created_at)
@@ -64,6 +66,11 @@ func TestActivityProjectsIdentityAndAgencies(t *testing.T) {
 			seenLegacy = true
 			if it.JobUID != "" {
 				t.Errorf("unattributable row invented a uid: %q", it.JobUID)
+			}
+			// It records no agency either (1520 could not attribute it): its
+			// scope is the one of the name, which is FIN's (2.7.2 B3).
+			if len(it.Agencies) != 1 || it.Agencies[0] != "FIN" {
+				t.Errorf("unattributed row's agencies = %v, want [FIN], the one scope of its name", it.Agencies)
 			}
 		}
 	}

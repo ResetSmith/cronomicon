@@ -33,9 +33,12 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/envmerge"
 	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/scheduler"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // ─── Step types (mirrors prototype's workflow steps) ─────────────────────────
@@ -153,11 +156,26 @@ type Engine struct {
 	mu         sync.Mutex
 	cancels    map[string]context.CancelFunc
 	shutdownWG *sync.WaitGroup
+
+	// notifier takes the one alert the engine raises: a workflow that failed
+	// with no step's own alert to say so (alertStopped). Nil raises none.
+	notifier notify.Notifier
+
+	// waitGrace is how long past a job's timeout the walk waits for its step to
+	// end (runJob). A field only so that a test need not wait it out.
+	waitGrace time.Duration
 }
 
 // New creates an Engine.
 func New(database *sql.DB, log *slog.Logger) *Engine {
-	return &Engine{db: database, log: log, cancels: map[string]context.CancelFunc{}}
+	return &Engine{db: database, log: log, cancels: map[string]context.CancelFunc{}, waitGrace: 60 * time.Second}
+}
+
+// WithNotifier gives the engine where to raise its alert. Every engine that
+// walks a run needs it: the API's, and the one each firer makes (firers.go).
+func (e *Engine) WithNotifier(n notify.Notifier) *Engine {
+	e.notifier = n
+	return e
 }
 
 // TriggerParams holds the inputs for starting a workflow run.
@@ -242,7 +260,20 @@ type TriggerResult struct {
 //  5. Launches a monitor goroutine that advances the workflow as child runs complete.
 func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, error) {
 	wfTraceID := db.NewTraceID()
-	now := time.Now().UTC().Format(time.RFC3339)
+	// Before the row exists, so the startup sweep never sees it without its walk.
+	// The walk runs on a context of its own (not the request's), cancellable so
+	// that the cancel endpoint (WB-S2) can stop in-flight waits and further
+	// dispatch, and the 24-hour reaper with it (reconcileWorkflowOrphan).
+	bgCtx, cancel := context.WithCancel(context.Background())
+	liveWalks.Store(wfTraceID, cancel)
+	walking := false
+	defer func() {
+		if !walking {
+			cancel()
+			liveWalks.Delete(wfTraceID)
+		}
+	}()
+	now := timetext.Now()
 	wfSource := p.WorkflowSource
 	if wfSource == "" {
 		wfSource = "git"
@@ -316,12 +347,11 @@ func (e *Engine) Trigger(ctx context.Context, p TriggerParams) (*TriggerResult, 
 		return nil, fmt.Errorf("look up job defs: %w", err)
 	}
 
-	// Start the walk in a goroutine — the trigger returns immediately. The walk
-	// runs on a cancellable context (not context.Background()) so the cancel
-	// endpoint (WB-S2) can stop in-flight waits and further dispatch; the cancel
+	// Start the walk in a goroutine — the trigger returns immediately. The cancel
 	// func is registered for the run's lifetime and cleaned up when it ends.
+	walking = true
 	go func() {
-		bgCtx, cancel := context.WithCancel(context.Background())
+		defer liveWalks.Delete(wfTraceID)
 		e.registerCancel(wfTraceID, cancel)
 		defer e.unregisterCancel(wfTraceID)
 		defer cancel()
@@ -392,6 +422,7 @@ func (e *Engine) walkSteps(
 			// WB-R1: a still-failing step halts the walk unless it is a branch ref
 			// or its effective continue-on-error is set.
 			if status == "danger" && !branchRefs[step.Name] && !effectiveContinueOnError(step, jobDefs[StepKey(step)]) {
+				e.noteHalt(ctx, wfTraceID, step.Name, traceID)
 				return "danger"
 			}
 
@@ -405,6 +436,7 @@ func (e *Engine) walkSteps(
 			status, childID, outputs := e.runWorkflowStep(ctx, wfTraceID, wfName, step, actor, inputEnv)
 			results[step.Name] = &JobResult{Status: status, TraceID: childID, Outputs: outputs}
 			if status == "danger" && !branchRefs[step.Name] && !effectiveContinueOnError(step, jobDefs[StepKey(step)]) {
+				e.noteHalt(ctx, wfTraceID, step.Name, childID)
 				return "danger"
 			}
 
@@ -487,6 +519,7 @@ func (e *Engine) walkSteps(
 				}
 				results[o.name] = &JobResult{Status: o.status, TraceID: o.traceID, Outputs: e.loadOutputs(ctx, o.traceID)}
 				if o.status == "danger" && !branchRefs[o.name] && !o.continueOn {
+					e.noteHalt(ctx, wfTraceID, o.name, o.traceID)
 					fatal = true
 				}
 			}
@@ -518,6 +551,11 @@ func (e *Engine) walkSteps(
 				return "danger"
 			}
 		}
+	}
+	// A cancel that came while the last step waited (2.7.2): its run was closed as
+	// skipped, which is not a workflow that succeeded.
+	if ctx.Err() != nil || e.runCancelled(ctx, wfTraceID) {
+		return "danger"
 	}
 	return "success"
 }
@@ -574,9 +612,9 @@ func (e *Engine) runStep(
 
 // runJob enqueues a child run with the given trace id and polls until it reaches a
 // terminal state. refused reports that the engine itself decided the step must
-// not run and inserted its child row already failed — as opposed to a step that
-// ran and failed, or could not be enqueued at all — which runStep reads as "do
-// not retry".
+// not run and inserted its child row already failed, or that its run goes on
+// past the walk's wait (asLeft) — as opposed to a step that ran and failed,
+// or could not be enqueued at all — which runStep reads as "do not retry".
 func (e *Engine) runJob(
 	ctx context.Context,
 	wfTraceID, wfName string,
@@ -835,12 +873,30 @@ func (e *Engine) runJob(
 		QueuedReason: stepQueuedReason,
 		NoDefinition: refusal != "",
 	}); err != nil {
+		if scheduler.IsForbidConflict(err) {
+			// 2.7.2: the job is active already (another workflow's step, a cron
+			// fire), so this step cannot start. It used to leave no child run at
+			// all, and the workflow read Failed with no jobs and no reason. The row
+			// is `skipped`, as a suppressed cron fire's is: the job did not fail.
+			// Not "refused": the next attempt may find the job free.
+			e.log.Info("workflow: step not started, its job is already active", "job", step.Name, "concurrency_key", concKey)
+			step.NodeID = traceID // each attempt's own
+			e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, reasonStepJobActive)
+			return "danger", false
+		}
 		e.log.Error("workflow: insert child run", "job", step.Name, "err", err)
 		return "danger", false
 	}
 	if err := execspec.SyncRunAgencies(ctx, e.db, traceID, stepAgenciesJSON); err != nil {
 		// Fail the step rather than enqueue a run the claim predicate would mis-route.
+		// The row is closed as scheduler.EnqueueRowWithID closes one: no runner
+		// would ever claim it, and it would hold its job's concurrency key.
 		e.log.Error("workflow: materialize child run agencies", "job", step.Name, "err", err)
+		if _, uerr := e.db.ExecContext(context.WithoutCancel(ctx),
+			`UPDATE runs SET status = 'failure', queued_reason = ?, completed_at = ? WHERE id = ? AND status = 'queued'`,
+			scheduler.ReasonRunAgenciesUnwritten, timetext.Now(), traceID); uerr != nil {
+			e.log.Error("workflow: close child run", "job", step.Name, "trace", traceID, "err", uerr)
+		}
 		return "danger", false
 	}
 	// RA-20(b) — same advisory hint the scheduler/trigger paths get from
@@ -861,9 +917,51 @@ func (e *Engine) runJob(
 	// non-emitting step can't pin the walk goroutine forever (A12/§13.2).
 	var maxWait time.Duration
 	if jd.timeout > 0 {
-		maxWait = time.Duration(jd.timeout)*time.Second + 60*time.Second
+		maxWait = time.Duration(jd.timeout)*time.Second + e.waitGrace
 	}
-	return e.waitForRun(ctx, traceID, maxWait), stepStatus != "queued"
+	status = e.waitForRun(ctx, traceID, maxWait)
+	goesOn := false
+	if status == "danger" && ctx.Err() == nil { // a walk that was ended retries nothing
+		status, goesOn = e.asLeft(ctx, traceID)
+	}
+	return status, stepStatus != "queued" || goesOn
+}
+
+// asLeft is a step's status once the walk has stopped waiting for its run, and
+// whether that run goes on. A step whose run goes on is not retried: the next
+// attempt would be refused as already active (a step holds its job's key), or,
+// once this one had ended, run the job again. One that succeeded just as the
+// walk gave up has succeeded. A skipped one is a failed step still: the walk
+// closed it itself, since no runner took it (waitMore); one still queued could not
+// be closed, and goes on as a running one does. A run that cannot be read is
+// taken to go on; one that is gone does not.
+func (e *Engine) asLeft(ctx context.Context, traceID string) (status string, goesOn bool) {
+	var stored string
+	err := e.db.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, traceID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "danger", false
+	}
+	if err != nil {
+		e.log.Error("workflow: read a step the walk stopped waiting for", "trace", traceID, "err", err)
+		return "danger", true
+	}
+	if stepOutcome(stored) == "success" {
+		return "success", false
+	}
+	return "danger", stored == "running" || stored == "queued"
+}
+
+// stepOutcome is a run's stored status as its step's, "" while it has not ended.
+func stepOutcome(stored string) string {
+	switch stored {
+	case "success", "warning":
+		return "success"
+	case "failure", "killed", "danger":
+		return "danger"
+	case "skipped":
+		return "skipped"
+	}
+	return ""
 }
 
 // effectiveRetry resolves a step's retry config (WB-R1, D3): the per-step value
@@ -937,7 +1035,7 @@ func (e *Engine) runCancelled(ctx context.Context, wfTraceID string) bool {
 // Idempotent. Returns true when a running run was actually transitioned (so the
 // endpoint can 404/409 a finished or unknown run).
 func (e *Engine) Cancel(ctx context.Context, wfTraceID string) bool {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	// Only a still-running, not-yet-cancelled run transitions (status stays a
 	// CHECK-legal terminal; the serializers map cancelled=1 to display 'cancelled').
 	res, err := e.db.ExecContext(ctx,
@@ -1039,12 +1137,19 @@ func (e *Engine) parentEnvJSON(ctx context.Context, wfTraceID string) sql.NullSt
 // waitForRun polls the runs table until the run reaches a terminal status, or
 // until maxWait elapses (0 ⇒ no engine-side bound; the executor enforces the job
 // timeout). The bound is a backstop against a hung/non-emitting step (A12/§13.2).
+//
+// It is for the wait in the queue, and then again for the run (2.7.2): counted
+// once from the enqueue, a step a runner took late was given up on while it ran,
+// and the workflow failed with nothing to say why. A run still waiting at the
+// bound is closed, or a runner would take it after the workflow had said that it
+// did not start.
 func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Duration) string {
+	var bound *time.Timer
 	var deadline <-chan time.Time
 	if maxWait > 0 {
-		t := time.NewTimer(maxWait)
-		defer t.Stop()
-		deadline = t.C
+		bound = time.NewTimer(maxWait)
+		defer bound.Stop()
+		deadline = bound.C
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -1053,8 +1158,12 @@ func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Du
 		case <-ctx.Done():
 			return "danger"
 		case <-deadline:
-			e.log.Warn("workflow: step exceeded engine wait bound", "trace", traceID)
-			return "danger"
+			more := e.waitMore(ctx, traceID, maxWait)
+			if more <= 0 {
+				e.log.Warn("workflow: step exceeded engine wait bound", "trace", traceID)
+				return "danger"
+			}
+			bound.Reset(more)
 		case <-ticker.C:
 			var status string
 			err := e.db.QueryRowContext(ctx,
@@ -1067,17 +1176,43 @@ func (e *Engine) waitForRun(ctx context.Context, traceID string, maxWait time.Du
 				e.log.Error("workflow: poll run status", "trace", traceID, "err", err)
 				continue
 			}
-			switch status {
-			case "success", "warning":
-				return "success"
-			case "failure", "killed", "danger":
-				return "danger"
-			case "skipped":
-				return "skipped"
+			if ended := stepOutcome(status); ended != "" {
+				return ended
 			}
 			// queued or running — keep waiting.
 		}
 	}
+}
+
+// waitMore is how much longer to wait for a run once the bound has passed, 0 to
+// give up. One that no runner has taken is closed, with no concurrency key, as a
+// step's skipped run has none.
+func (e *Engine) waitMore(ctx context.Context, traceID string, maxWait time.Duration) time.Duration {
+	res, err := e.db.ExecContext(ctx, `UPDATE runs SET status = 'skipped', completed_at = ?2, concurrency_key = NULL,
+		       -- With the hint of why it waited, where it was given one.
+		       queued_reason = ?1 || CASE WHEN COALESCE(queued_reason, '') = '' THEN '' ELSE ' (' || queued_reason || ')' END
+		WHERE id = ?3 AND status = 'queued'`, "Skipped: "+haltNotTaken, timetext.Now(), traceID)
+	if err != nil {
+		e.log.Error("workflow: close a step no runner took", "trace", traceID, "err", err)
+		return 0
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return 0
+	}
+	var status, startedAt string
+	if err := e.db.QueryRowContext(ctx, `SELECT status, COALESCE(started_at, '') FROM runs WHERE id = ?`,
+		traceID).Scan(&status, &startedAt); err != nil {
+		e.log.Error("workflow: read a step at its wait bound", "trace", traceID, "err", err)
+		return 0
+	}
+	if status != "running" {
+		return maxWait // it has just ended: the next look reads how
+	}
+	started, err := time.Parse(time.RFC3339, startedAt)
+	if err != nil {
+		return 0
+	}
+	return time.Until(started.Add(maxWait))
 }
 
 // markSkipped records a skipped child run row, keyed by the node's pre-minted
@@ -1088,6 +1223,124 @@ func (e *Engine) markSkipped(
 	step Step,
 	actor string,
 	jobDefs map[string]jobDef,
+) {
+	// FX-D1 — a reason, for the same argument as the cancel path: this row is
+	// surfaced as the job's most recent suppression, and one with no reason
+	// renders as a blank next to a timestamp.
+	e.recordSkippedStep(ctx, wfTraceID, step, actor, jobDefs, runreason.UntakenArm)
+}
+
+// noteHalt records on the workflow run why it stopped, when the step that
+// stopped it never ran (2.7.2): its job was already active, is disabled, binds
+// what nothing delivers, or no runner took it in time. A step that ran and
+// failed has its own log and exit code to say it, and its own alert, and leaves
+// the workflow's reason empty. The step's child is a run, or a workflow run for
+// a sub-workflow step. The first halt is kept.
+func (e *Engine) noteHalt(ctx context.Context, wfTraceID, stepName, childID string) {
+	ctx = context.WithoutCancel(ctx)
+	why, err := e.haltReason(ctx, stepName, childID)
+	if err == nil && why == "" {
+		return
+	}
+	if err == nil {
+		_, err = e.db.ExecContext(ctx, `UPDATE workflow_runs SET queued_reason = ?
+			WHERE id = ? AND status = 'running' AND cancelled = 0 AND queued_reason IS NULL`, why, wfTraceID)
+	}
+	if err != nil {
+		e.log.Error("workflow: record why the run stopped", "trace", wfTraceID, "step", stepName, "err", err)
+	}
+}
+
+const (
+	haltNotRecorded = "its run could not be recorded (the server's log says why)"
+	haltNotTaken    = "no runner took it before the workflow stopped waiting"
+	haltStillRuns   = " was still running when the workflow stopped waiting for it"
+)
+
+// haltReason is noteHalt's sentence, "" for a step that ran to its end or that a
+// person stopped.
+func (e *Engine) haltReason(ctx context.Context, stepName, childID string) (string, error) {
+	var status string
+	var reason sql.NullString
+	var taken, stopped, isWorkflow bool
+	err := e.db.QueryRowContext(ctx, `
+		SELECT status, queued_reason, runner_id IS NOT NULL OR runner_name IS NOT NULL, COALESCE(killed_by, '') <> '', 0 FROM runs WHERE id = ?1
+		UNION ALL
+		SELECT status, queued_reason, 0, 0, 1 FROM workflow_runs WHERE id = ?1`, childID).Scan(&status, &reason, &taken, &stopped, &isWorkflow)
+	why := strings.TrimPrefix(strings.TrimPrefix(reason.String, "Skipped: "), "Refused: ")
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		why = haltNotRecorded
+	case err != nil:
+		return "", err
+	case stopped:
+		// Its queued_reason may still hold the hint of why it waited.
+		return "", nil
+	case status == "running" && !isWorkflow:
+		return stepName + haltStillRuns, nil // past the wait's bound (waitForRun)
+	case taken:
+		return "", nil
+	case status == "queued" && !isWorkflow:
+		why = haltNotTaken // and it could not be closed (waitMore)
+	case (status != "skipped" && status != "failure") || why == "":
+		return "", nil
+	}
+	why = runreason.Words(why)             // a bare code (unbound_references) in words
+	if isWorkflow && status == "failure" { // it ran, and itself stopped at such a step
+		return stepName + ": " + why, nil
+	}
+	return stepName + " did not start: " + why, nil
+}
+
+// StoppedSQL is true of the row of workflow_runs that failed with a reason of
+// its own (2.7.2): no job's run says why, so it is the workflow's to say. The
+// one alert a workflow has (alertStopped) and the Dashboard's list (GET
+// /workflow-runs?ownFailure=true) are both of these runs and no others. A
+// sub-workflow's reason is carried up to the run that started it, and a
+// cancelled run is a person's doing.
+const StoppedSQL = `(status = 'failure' AND cancelled = 0
+	AND parent_workflow_run_id IS NULL AND COALESCE(queued_reason, '') <> '')`
+
+// alertStopped raises the one alert a workflow has (2.7.2): it failed
+// because a step never started (noteHalt), so no job run failed, or because
+// Cronomicon stopped following it (reconcileWorkflowOrphan), which ends its
+// job runs without a word; nothing else tells anyone. A step that ran and
+// failed has its job's own alert.
+//
+// A restart may send two: a job the local runner was running has its own alert
+// (executor_lost, at the stop or at the next start), which says nothing of the
+// steps that will not follow. A sub-workflow raises none: the run that started it carries its reason up (noteHalt) and
+// raises it once, or went on past it. A cancelled run is a person's doing.
+func (e *Engine) alertStopped(ctx context.Context, wfTraceID, wfName string) {
+	if e.notifier == nil {
+		return
+	}
+	var reason string
+	err := e.db.QueryRowContext(ctx, `SELECT queued_reason FROM workflow_runs WHERE id = ? AND `+StoppedSQL, wfTraceID).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		e.log.Error("workflow: read why the run stopped, for its alert", "trace", wfTraceID, "err", err)
+		return
+	}
+	e.notifier.RunEnded(notify.RunEvent{
+		TraceID: wfTraceID, JobName: wfName, OwnerKind: "workflow", Status: "failure", Reason: reason,
+	})
+}
+
+// reasonStepJobActive is the reason of a step whose job was already queued or
+// running when the walk reached it.
+const reasonStepJobActive = "Skipped: a run for this job is already active"
+
+// recordSkippedStep writes the terminal row of a step that did not run.
+func (e *Engine) recordSkippedStep(
+	ctx context.Context,
+	wfTraceID string,
+	step Step,
+	actor string,
+	jobDefs map[string]jobDef,
+	reason string,
 ) {
 	jobName := step.Name
 	traceID := step.NodeID
@@ -1107,7 +1360,6 @@ func (e *Engine) markSkipped(
 	if jobSrc == "" {
 		jobSrc = "git"
 	}
-	concKey := cronutil.ConcurrencyKey(jd.concurrencyKey, jd.agency, jd.uid, jobSrc, jobName)
 	// TG-2: target_host is carried here purely so a skipped row DISPLAYS the pin the
 	// step would have run against — a skipped run never executes, so this has no
 	// blast-radius meaning.
@@ -1116,23 +1368,23 @@ func (e *Engine) markSkipped(
 	// always has on this path, and Terminal takes no dispatch snapshot.
 	if _, err := scheduler.InsertRun(ctx, e.db, scheduler.RunRow{
 		EnqueueParams: scheduler.EnqueueParams{
-			JobName:        jobName,
-			JobSource:      jobSrc,
-			JobUID:         jd.uid,
-			RunType:        jd.runType,
-			TargetHost:     jd.targetHost,
-			TriggerKind:    "workflow",
-			TriggeredBy:    actor,
-			ConcurrencyKey: concKey,
-			WorkflowRunID:  wfTraceID,
+			JobName:     jobName,
+			JobSource:   jobSrc,
+			JobUID:      jd.uid,
+			RunType:     jd.runType,
+			TargetHost:  jd.targetHost,
+			TriggerKind: "workflow",
+			TriggeredBy: actor,
+			// No ConcurrencyKey, for standingRefusal's reason (scheduler.go): with
+			// one, this row would be the latest of its key, the next cron fire's own
+			// Forbid skip would be taken as recorded already, and that fire would be
+			// reported as a missed run. The row holds nothing: it is over.
+			WorkflowRunID: wfTraceID,
 		},
-		TraceID:  traceID,
-		Status:   "skipped",
-		Terminal: true,
-		// FX-D1 — a reason, for the same argument as the cancel path: this row
-		// is surfaced as the job's most recent suppression, and one with no
-		// reason renders as a blank next to a timestamp.
-		QueuedReason: "Skipped: an earlier step in the workflow failed",
+		TraceID:      traceID,
+		Status:       "skipped",
+		Terminal:     true,
+		QueuedReason: reason,
 	}); err != nil {
 		e.log.Error("workflow: insert skipped run", "job", jobName, "err", err)
 	}
@@ -1146,7 +1398,7 @@ func (e *Engine) finishWorkflow(
 	finalStatus string, // "success" | "danger"
 	actor string,
 ) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// Compute duration_ms.
 	var startedAt sql.NullString
@@ -1193,6 +1445,9 @@ func (e *Engine) finishWorkflow(
 		DurationMs:   durationMs,
 	}); err != nil {
 		e.log.Error("workflow: emit workflow-end", "err", err)
+	}
+	if finalStatus == "danger" {
+		e.alertStopped(ctx, wfTraceID, wfName)
 	}
 }
 
@@ -1293,8 +1548,8 @@ func StepKey(s Step) string { return StepRefOf(s).Key() }
 func (e *Engine) Home(ctx context.Context, workflowID int64) string {
 	var source, repo, owner string
 	if err := e.db.QueryRowContext(ctx,
-		`SELECT source, COALESCE(repo_id, ?), COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE rowid = ?`,
-		repoid.Global, agencyid.Global, workflowID).Scan(&source, &repo, &owner); err != nil {
+		`SELECT source, COALESCE(repo_id, ?), `+agencyid.Owner("owner_agency")+` FROM workflows WHERE rowid = ?`,
+		repoid.Global, workflowID).Scan(&source, &repo, &owner); err != nil {
 		return ""
 	}
 	if source == "git" {
@@ -1488,9 +1743,10 @@ func (e *Engine) JobAgencyScopesAt(ctx context.Context, steps []Step, wfSource, 
 	return out, nil
 }
 
-// SubWorkflowJobAgencyScopesAt is SubWorkflowJobScopesAt with each scope's
-// agency (the job's owner, agencyid.JobSQL), for a caller that asks a grant of
-// it (I2).
+// SubWorkflowJobAgencyScopesAt returns the scope of every job reachable THROUGH
+// the sub-workflow steps of a graph (walkSubWorkflowJobs), each with its agency
+// (the job's owner, agencyid.JobSQL), for a caller that asks a grant of it
+// (I2). An unscoped job yields an empty scope.
 func (e *Engine) SubWorkflowJobAgencyScopesAt(ctx context.Context, steps []Step, wfSource, home string) ([]AgencyScope, error) {
 	seen := map[AgencyScope]bool{}
 	var out []AgencyScope
@@ -1505,8 +1761,28 @@ func (e *Engine) SubWorkflowJobAgencyScopesAt(ctx context.Context, steps []Step,
 }
 
 // walkSubWorkflowJobs visits the job definitions of every workflow reachable
-// through the sub-workflow steps of a graph, as SubWorkflowJobScopes
-// describes.
+// through the sub-workflow steps of a graph: the jobs the engine will run on
+// the caller's behalf that the graph itself never names (GC-10). home is the
+// graph's own (see Home); each child is walked from ITS OWN home, so a Git
+// child's steps resolve in the child's repository.
+//
+// Each child is resolved by loadChildWorkflow, the function the engine itself
+// calls when the step runs, so the walk authorizes the workflow that would
+// actually run and nothing else. Authorizing against every workflow that merely
+// SHARES the name would be wrong in the other direction: names are per-agency,
+// so another department could veto this one's trigger, pause and cancel by
+// creating a workflow of the same name. A child that does not resolve
+// contributes nothing: it will not run either.
+//
+// The answer is true at the moment it is given. A child that is disabled now
+// and enabled before its step is reached runs on an authorization that did not
+// see it; closing that window needs the run to carry the resolution it was
+// authorized on, which it does not yet.
+//
+// Descent stops at MaxWorkflowDepth, the engine's own ceiling. A workflow is
+// walked again when it is reached at a SHALLOWER depth than before: its
+// subtree was cut off earlier at the ceiling, and from nearer the root more of
+// it is reachable, and the engine would run that part.
 func (e *Engine) walkSubWorkflowJobs(ctx context.Context, steps []Step, wfSource, home string, visit func(jobDef)) error {
 	walkedAt := map[int64]int{} // workflow rowid → shallowest depth walked from
 	var walk func(steps []Step, source, home string, depth int) error
@@ -2314,7 +2590,23 @@ func (e *Engine) Start(ctx context.Context) {
 	}()
 }
 
-// sweepOrphansOnStartup reconciles EVERY workflow run still 'running' at process start.
+// liveWalks holds the workflow runs this process is walking, whichever engine
+// started them, each with its walk's cancel func. The scheduler starts before the API's engine, and promotes the
+// deferred starts that came due while the server was down at once, so a run that
+// is 'running' at the startup sweep may be this process's own (2.7.2): it was
+// marked failed under its walk.
+var liveWalks sync.Map
+
+// Why the orphan reaper ended a workflow run, as its page and its alert say it.
+// The child runs it ends with it keep the code orchestrator_lost.
+const (
+	orphanedByRestart = "Cronomicon restarted while the workflow was running, and a workflow does not resume"
+	orphanedByAge     = "it had been running for more than 24 hours, the longest a workflow is followed"
+	orphanedWithIts   = "the workflow that started it had been running for more than 24 hours, the longest one is followed"
+)
+
+// sweepOrphansOnStartup reconciles every workflow run still 'running' at process
+// start that this process is not walking itself.
 func (e *Engine) sweepOrphansOnStartup(ctx context.Context) {
 	// Query all workflow runs still 'running'
 	rows, err := e.db.QueryContext(ctx, `
@@ -2341,12 +2633,15 @@ func (e *Engine) sweepOrphansOnStartup(ctx context.Context) {
 			e.log.Error("workflow: scan running workflow row failed", "error", err)
 			continue
 		}
+		if _, live := liveWalks.Load(o.id); live {
+			continue
+		}
 		orphans = append(orphans, o)
 	}
 
 	n := 0
 	for _, o := range orphans {
-		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost")
+		e.reconcileWorkflowOrphan(ctx, o, runreason.OrchestratorLost, orphanedByRestart)
 		n++
 	}
 	if n > 0 {
@@ -2401,21 +2696,27 @@ func (e *Engine) reapOrphansOnce(ctx context.Context, staleAfter time.Duration) 
 
 	n := 0
 	for _, o := range orphans {
-		e.reconcileWorkflowOrphan(ctx, o, "orchestrator_lost")
+		e.reconcileWorkflowOrphan(ctx, o, runreason.OrchestratorLost, orphanedByAge)
 		n++
 	}
 	return n
 }
 
-// reconcileWorkflowOrphan transition a workflow run and its child runs to failure status.
+// reconcileWorkflowOrphan transitions a workflow run and its child runs to
+// failure: reason is the code its child runs carry, why the words on the
+// workflow's own page. It raises the workflow's one alert (2.7.2, the owner):
+// the child runs it ends raise none, and a run ended here told nobody. The
+// 24-hour reaper may end a run whose walk is alive, here: it is stopped, and
+// the sub-workflows under it are ended with it, or they would go on starting
+// jobs for a workflow that had said it was over.
 func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	id           string
 	workflowName string
 	workflowID   int64
 	startedAt    string
 	triggeredBy  string
-}, reason string) {
-	now := time.Now().UTC().Format(time.RFC3339)
+}, reason, why string) {
+	now := timetext.Now()
 	var durationMs int64
 	if o.startedAt != "" {
 		if t, err := time.Parse(time.RFC3339, o.startedAt); err == nil {
@@ -2425,9 +2726,13 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 
 	// Idempotently update status to failure.
 	res, err := e.db.ExecContext(ctx, `
-		UPDATE workflow_runs SET status = 'failure', completed_at = ?, duration_ms = ?
+		UPDATE workflow_runs SET status = 'failure', completed_at = ?, duration_ms = ?,
+		       -- After what noteHalt had already recorded; a cancelled run says it was cancelled.
+		       queued_reason = CASE WHEN cancelled = 1 THEN queued_reason
+		                            WHEN COALESCE(queued_reason, '') = '' THEN ?
+		                            ELSE queued_reason || '; ' || ? END
 		WHERE id = ? AND status = 'running'
-	`, now, durationMs, o.id)
+	`, now, durationMs, why, why, o.id)
 	if err != nil {
 		e.log.Error("workflow: reconcile update failed", "id", o.id, "error", err)
 		return
@@ -2437,6 +2742,9 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 		return // already reconciled or finished
 	}
 
+	if walk, live := liveWalks.Load(o.id); live {
+		walk.(context.CancelFunc)()
+	}
 	e.log.Warn("workflow: reconciled orphaned workflow run", "id", o.id, "name", o.workflowName)
 
 	// Emit workflow-end activity.
@@ -2463,21 +2771,24 @@ func (e *Engine) reconcileWorkflowOrphan(ctx context.Context, o struct {
 	if err != nil {
 		e.log.Error("workflow: reconcile child runs failed", "workflow_run_id", o.id, "error", err)
 	}
-}
-
-// ─── SW: sub-workflow reference validation ───────────────────────────────────
-
-// WorkflowRefs returns every (workflow) step's referenced workflow name, so the
-// write path can check existence and cycles without re-walking the graph.
-func WorkflowRefs(steps []Step) []string {
-	var out []string
-	for _, n := range flattenWorkflowNodes(steps) {
-		if w := strings.TrimSpace(n.Workflow); w != "" {
-			out = append(out, w)
+	if why == orphanedByAge {
+		why = orphanedWithIts
+	}
+	for _, id := range e.childWorkflowRuns(ctx, o.id) {
+		child := o
+		child.id = id
+		err := e.db.QueryRowContext(ctx, `SELECT workflow_name, COALESCE(workflow_id, 0), COALESCE(started_at, ''), triggered_by
+			FROM workflow_runs WHERE id = ? AND status = 'running'`, id).Scan(&child.workflowName, &child.workflowID, &child.startedAt, &child.triggeredBy)
+		if err == nil {
+			e.reconcileWorkflowOrphan(ctx, child, reason, why)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			e.log.Error("workflow: read a sub-workflow of an orphan", "id", id, "error", err)
 		}
 	}
-	return out
+	e.alertStopped(ctx, o.id, o.workflowName)
 }
+
+// ─── SW: the sub-workflow nesting ceiling ───────────────────────────────────
 
 // MaxWorkflowDepth is the nesting ceiling (PF-Q13).
 //

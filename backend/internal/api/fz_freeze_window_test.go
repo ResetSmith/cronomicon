@@ -163,3 +163,22 @@ func TestFZ_ARunIsRefusedOnlyWhileTheWindowIsInEffect(t *testing.T) {
 		t.Errorf("a run after the window = %d, want it to start", code)
 	}
 }
+
+// 2.7.2 (item 21) — the installation freeze's reason is 500 CHARACTERS, as
+// its message says and the browser counts: 500 two-byte characters are taken
+// (they were refused, being counted in bytes), 501 are not.
+func TestFZ_TheReasonIsCountedInCharacters(t *testing.T) {
+	h, pool := gateServer(t)
+	seedSwitcher(t, pool)
+	put := func(reason string) int {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"on": true, "reason": reason})
+		return gateReq(t, h, http.MethodPut, "/api/v1/settings/freeze", gRoot, string(b)).Code
+	}
+	if got := put(strings.Repeat("é", 500)); got != http.StatusOK {
+		t.Errorf("a reason of 500 two-byte characters = %d, want 200", got)
+	}
+	if got := put(strings.Repeat("é", 501)); got != http.StatusUnprocessableEntity {
+		t.Errorf("a reason of 501 characters = %d, want 422", got)
+	}
+}

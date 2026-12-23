@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
-import { fmtInAppZone } from "../../utils/datetime";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { useGet, rows } from "../../hooks";
 
@@ -25,11 +24,6 @@ export function rowFlagWhy(flag: boolean | undefined, owner: string | null | und
 // useInlineTags moved to the shared hooks module (CC.18) — the Env Vars tabs now
 // import it from ../../hooks alongside the catalog views.
 
-// Routes through the app-zone formatter (timezone-update §5.2) so envvar
-// timestamps render in the application timezone, not the browser's.
-export function fmtDate(s?: string | null): string {
-  return fmtInAppZone(s);
-}
 
 // inputStyle/thStyle/tdStyle are the canonical shared field + table-cell styles
 // (CC.16), re-exported here (they were exact duplicates). labelStyle stays local
@@ -188,6 +182,8 @@ export { Notice, Modal, ConfirmDialog } from "../../components/ui";
 // is exactly the fact an operator needs before editing one. Shared with the
 // reference chips so both surfaces say the same word.
 import { GLOBAL_SCOPE_LABEL } from "../../components/ReferenceBindings";
+import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 export { GLOBAL_SCOPE_LABEL };
 
 // scopeCell renders a row's scope for a table cell: the agency-wide word, or the name.
@@ -290,8 +286,8 @@ export function useReferenceUsage(dep: unknown) {
 export function UsageCell({ jobs, scripts }: { jobs: number; scripts: number }) {
   const total = jobs + scripts;
   const parts = [
-    jobs > 0 ? `${jobs} job${jobs === 1 ? "" : "s"}` : "",
-    scripts > 0 ? `${scripts} script${scripts === 1 ? "" : "s"}` : "",
+    jobs > 0 ? `${jobs} job${byCount(jobs, "", "s")}` : "",
+    scripts > 0 ? `${scripts} script${byCount(scripts, "", "s")}` : "",
   ].filter(Boolean);
   return (
     <span
@@ -492,14 +488,14 @@ export function useEntityAgencies(kind: "secret" | "env-var" | "ssh-credential",
   return useMemo(() => {
     const nameOf: Record<string, string> = {};
     for (const a of rows<{ id?: string; name?: string }>(agencyData)) {
-      if (a.id) nameOf[a.id] = a.name ?? a.id;
+      if (a.id) nameOf[a.id] = agencyLabel(a.id, a.name);
     }
     const out: Record<string, string[]> = {};
     for (const m of rows<{ id?: string; agencyIds?: string[] }>(memberData)) {
       if (!m.id) continue;
       // A deleted agency cannot leave a dangling row (ON DELETE CASCADE), so the
-      // id fallback here is defence, not behavior.
-      out[m.id] = (m.agencyIds ?? []).map((aid) => nameOf[aid] ?? aid);
+      // fallback here is defence, not behavior; it never shows the id (2.7.2).
+      out[m.id] = (m.agencyIds ?? []).map((aid) => nameOf[aid] ?? agencyLabel(aid));
     }
     return out;
   }, [agencyData, memberData]);

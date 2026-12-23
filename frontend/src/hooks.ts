@@ -4,6 +4,7 @@ import { usePager, type PagerState } from "./components/ui";
 import { clampPage, sliceForPage } from "./utils/pager";
 import { defaultDirFor, sortRows, type SortColumn, type SortDir } from "./utils/sort";
 import { errMsg } from "./api/client";
+import { clearChoice, readChoice, readJSONChoice, writeChoice, writeJSONChoice } from "./utils/storage";
 
 // Minimal data-fetching hook over the typed client. Callers pass a thunk that
 // runs an api.GET and returns { data, error }. Re-renders on load/error.
@@ -89,7 +90,7 @@ export function useGet<T>(
             // On a failed refresh the last good data stays (the ?? falls back to
             // it); an initial failure clears to null exactly as before.
             data: (data as T) ?? (mode === "refresh" ? s.data : null),
-            error: error ? String((error as { message?: string })?.message ?? "request failed") : null,
+            error: error ? errMsg(error) : null,
             loading: false,
             refreshing: false,
           }));
@@ -103,7 +104,7 @@ export function useGet<T>(
           if (cancelled || mode === "poll") return;
           setState((s) => ({
             data: mode === "refresh" ? s.data : null,
-            error: String((e as { message?: string })?.message ?? "request failed"),
+            error: errMsg(e),
             loading: false,
             refreshing: false,
           }));
@@ -156,32 +157,29 @@ export function useLiveGet<T>(
 // under `colw:<tableId>`. Pair with the <ResizableTh> component (components/ui).
 export function useColumnWidths(tableId: string) {
   const key = `colw:${tableId}`;
-  const [widths, setWidths] = useState<Record<string, number>>(() => {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
-    } catch {
-      return {};
-    }
-  });
+  // 2.7.2 (F15): the stored widths are checked, not trusted: only numbers.
+  const [widths, setWidths] = useState<Record<string, number>>(() =>
+    readJSONChoice<Record<string, number>>(
+      key,
+      (v) => {
+        if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+        const out: Record<string, number> = {};
+        for (const [k, w] of Object.entries(v as Record<string, unknown>)) if (typeof w === "number" && Number.isFinite(w) && w > 0) out[k] = w;
+        return out;
+      },
+      {},
+    ),
+  );
   const setWidth = (col: string, w: number) => {
     setWidths((prev) => {
       const next = { ...prev, [col]: w };
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        /* private browsing — keep in-memory only */
-      }
+      writeJSONChoice(key, next);
       return next;
     });
   };
   const reset = () => {
     setWidths({});
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      /* ignore */
-    }
+    clearChoice(key);
   };
   return { widths, setWidth, reset };
 }
@@ -193,21 +191,11 @@ export function useColumnWidths(tableId: string) {
 export const SIDEBAR_COLLAPSED_KEY = "am_sidebar_collapsed";
 
 export function useSidebarCollapsed(): [boolean, () => void] {
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [collapsed, setCollapsed] = useState<boolean>(() => readChoice(SIDEBAR_COLLAPSED_KEY) === "1");
   const toggle = () => {
     setCollapsed((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
-      } catch {
-        /* private browsing — keep in-memory only */
-      }
+      writeChoice(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
       return next;
     });
   };
@@ -217,7 +205,7 @@ export function useSidebarCollapsed(): [boolean, () => void] {
 // Pure response-shape helpers live in utils/paging (no React/DOM/theme imports so
 // they're unit-testable in node); re-exported here so existing
 // `import { rows, paged } from "../hooks"` call sites are unchanged.
-export { rows, paged, type Paged } from "./utils/paging";
+export { rows, paged } from "./utils/paging";
 
 // useClientPager is the client-side analogue of the server `paged()` path: it
 // pages an already-resident, already-filtered array in the browser (no extra
@@ -385,15 +373,14 @@ export function useTableSort<T>(
   };
   const [sort, setSort] = useState<{ key: string; dir: SortDir } | null>(() => {
     if (storageKey) {
-      try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw) as { key?: string; dir?: string };
-          const restored = resolve({ key: parsed.key ?? "", dir: parsed.dir === "desc" ? "desc" : "asc" });
-          if (restored) return restored;
-        }
-      } catch {
-        /* unreadable stored value — fall through to the default */
+      const parsed = readJSONChoice<{ key?: string; dir?: string } | null>(
+        storageKey,
+        (v) => (v && typeof v === "object" && !Array.isArray(v) ? (v as { key?: string; dir?: string }) : undefined),
+        null,
+      );
+      if (parsed) {
+        const restored = resolve({ key: typeof parsed.key === "string" ? parsed.key : "", dir: parsed.dir === "desc" ? "desc" : "asc" });
+        if (restored) return restored;
       }
     }
     return resolve(defaultSort);
@@ -405,13 +392,7 @@ export function useTableSort<T>(
     const next: { key: string; dir: SortDir } =
       sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: defaultDirFor(col) };
     setSort(next);
-    if (storageKey) {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        /* private browsing — keep in-memory only */
-      }
-    }
+    if (storageKey) writeJSONChoice(storageKey, next);
     opts?.onChange?.();
   };
 

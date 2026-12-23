@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // AuditCompliance maps the openapi AuditComplianceSettings schema: the A4
@@ -215,7 +215,7 @@ func SeedAuditComplianceFromEnv(ctx context.Context, db *sql.DB, runsDays, chang
 	if err != nil {
 		return false, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
 		VALUES (?, ?, ?, ?)
@@ -232,7 +232,8 @@ func SeedAuditComplianceFromEnv(ctx context.Context, db *sql.DB, runsDays, chang
 }
 
 // GetAuditCompliance returns the stored settings, or A4 defaults if unset.
-func GetAuditCompliance(ctx context.Context, db *sql.DB) (*AuditCompliance, error) {
+// db is a *sql.DB or a *sql.Tx (a sync reads it inside its transaction).
+func GetAuditCompliance(ctx context.Context, db rowQuerier) (*AuditCompliance, error) {
 	ac := defaultAuditCompliance()
 	var raw string
 	err := db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, auditComplianceKey).Scan(&raw)
@@ -257,7 +258,7 @@ func UpdateAuditCompliance(ctx context.Context, db *sql.DB, inp AuditCompliance,
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
 		VALUES (?, ?, ?, ?)

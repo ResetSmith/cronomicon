@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchCapabilities } from "../../api/client";
+import { PERMISSIONS } from "../../api/permissions";
 import { c } from "../../theme";
-import { Input, type EnvKV } from "../../components/ui";
+import { Input, type EnvKV, SubLabel } from "../../components/ui";
 import { ReferencePreflightPanel, type RunReferencePreflight } from "../../components/ReferenceBindings";
 import type { components } from "../../api/schema";
 import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../components/receivesParts";
@@ -25,11 +26,8 @@ import { KindTag, RemoveBtn, cell, dot, refKindTag, rowStyle } from "../../compo
 type ReferenceBinding = components["schemas"]["ReferenceBinding"];
 type AddKind = "value" | "secret" | "var" | "key";
 
-const NEEDS_MANAGE = "needs the Manage Env Vars permission";
+const NEEDS_MANAGE = `needs the ${PERMISSIONS.manageEnvVars.label} permission`;
 
-function SubLabel({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
-}
 
 export function RunReceives({
   inputs,
@@ -167,7 +165,7 @@ export function RunReceives({
         )}
       </div>
 
-      {/* One Add, for this run only. The stored kinds need Manage Env Vars and
+      {/* One Add, for this run only. The stored kinds need Manage variables & secrets and
           are offered disabled with the reason without it (FX-7). */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <select

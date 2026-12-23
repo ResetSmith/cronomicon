@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/rename"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -199,7 +200,7 @@ func snapshotRevision(ctx context.Context, tx *sql.Tx, kind, source, name, uid, 
 			 uid)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		db.NewID(), kind, source, name, lastNo+1, action, actor,
-		time.Now().UTC().Format(time.RFC3339), string(blob), digest, uid)
+		timetext.Now(), string(blob), digest, uid)
 	if err != nil {
 		return fmt.Errorf("snapshotRevision: insert: %w", err)
 	}

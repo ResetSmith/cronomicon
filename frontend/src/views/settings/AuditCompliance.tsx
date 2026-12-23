@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 import { c } from "../../theme";
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, Chip, ReadOnlyFields, SaveBtn, SettingRow, Status, errMsg, inputStyle, lblStyle, useSettingForm } from "./ui";
+import { fmtClock } from "../../utils/datetime";
 
 type AuditComplianceSettings = components["schemas"]["AuditComplianceSettings"];
 type RetentionDays = NonNullable<AuditComplianceSettings["retentionDays"]>;
@@ -286,7 +287,8 @@ function AuditExportCard({ everything }: { everything: boolean }) {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    setExportedAt(new Date().toLocaleTimeString());
+    // 2.7.2 (F18): the app zone and the person's clock; it was the browser's.
+    setExportedAt(fmtClock(new Date().toISOString(), true));
   }
 
   return (

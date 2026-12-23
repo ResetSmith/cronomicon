@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { c } from "../theme";
 import { Btn, Section, inputStyle } from "./ui";
-import { fmtWhen } from "../views/scheduling/ui";
+import { fmtStamp } from "../utils/datetime";
 
 // AN-3 (the annotations plan) — the operator annotation surface,
 // shared by the Jobs and Workflows catalogs.
@@ -27,8 +27,8 @@ export type Annotation = {
 
 // AN-Q3 — mirrors of the server-side caps. The server is the enforcement (it
 // answers 400 `invalid_annotation`); these only stop the typing earlier.
-const MAX_NOTES = 4096;
-const MAX_CONTACT = 256;
+export const MAX_NOTES = 4096;
+export const MAX_CONTACT = 256;
 
 /** annotationOf extracts the annotation fields from a job or workflow row. */
 // NotesBody renders the note itself: five lines, scrolling past that.
@@ -299,7 +299,7 @@ export function AnnotationSection({
             // "who and when" is what tells you whether to trust it.
             <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
               Updated{value.notesBy ? ` by ${value.notesBy}` : ""}
-              {value.notesAt ? `, ${fmtWhen(value.notesAt)}` : ""}
+              {value.notesAt ? `, ${fmtStamp(value.notesAt)}` : ""}
             </div>
           )}
           {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}

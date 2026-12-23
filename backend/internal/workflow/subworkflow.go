@@ -14,6 +14,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Sub-workflows: a workflow as a step of another workflow (SW,
@@ -165,9 +166,8 @@ func (e *Engine) runChildWorkflowOnce(
 		// after its parent was validated reaches exactly here.
 		e.log.Error("workflow: sub-workflow nesting ceiling reached; refusing to descend",
 			"parent", parentName, "child", childName, "depth", childDepth, "max", MaxWorkflowDepth)
-		e.recordRefusedChild(ctx, parentTraceID, nodeID, childName, actor, parentSource, childDepth,
+		return "danger", e.recordRefusedChild(ctx, parentTraceID, nodeID, childName, actor, parentSource, childDepth,
 			fmt.Sprintf("Refused: sub-workflow nesting would reach depth %d (max %d)", childDepth, MaxWorkflowDepth), true)
-		return "danger", ""
 	}
 
 	// The parent's home (GR-16): where a Git parent's sub-workflow is looked
@@ -178,9 +178,8 @@ func (e *Engine) runChildWorkflowOnce(
 		parentSource, e.Home(ctx, parentWorkflow))
 	if !ok {
 		e.log.Error("workflow: sub-workflow not found", "parent", parentName, "child", childName)
-		e.recordRefusedChild(ctx, parentTraceID, nodeID, childName, actor, parentSource, childDepth,
+		return "danger", e.recordRefusedChild(ctx, parentTraceID, nodeID, childName, actor, parentSource, childDepth,
 			"Refused: the referenced workflow does not exist or is disabled", true)
-		return "danger", ""
 	}
 	// A workflow's sub-workflows are its agency's (§0a, IN-8). What spans at
 	// an upgrade (a parent built in the app before §0a) fails this step here.
@@ -192,8 +191,7 @@ func (e *Engine) runChildWorkflowOnce(
 		}
 		if !same {
 			e.log.Warn("workflow: sub-workflow is another agency's", "parent", parentName, "child", childName)
-			e.recordRefusedChild(ctx, parentTraceID, nodeID, childName, actor, parentSource, childDepth, ReasonChildOtherAgency, false)
-			return "danger", ""
+			return "danger", e.recordRefusedChild(ctx, parentTraceID, nodeID, childName, actor, parentSource, childDepth, ReasonChildOtherAgency, false)
 		}
 	}
 
@@ -288,8 +286,8 @@ func (e *Engine) loadChildWorkflow(ctx context.Context, ref WorkflowRef, parentS
 		var off bool
 		if err := e.db.QueryRowContext(ctx, `
 			SELECT rowid, steps, source, repo_id, enabled = 0 OR deleted_at IS NOT NULL,
-			       COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE uid = ?`,
-			agencyid.Global, ref.UID).Scan(&rowid, &raw, &src, &repo, &off, &owner); err != nil || off {
+			       `+agencyid.Owner("owner_agency")+` FROM workflows WHERE uid = ?`,
+			ref.UID).Scan(&rowid, &raw, &src, &repo, &off, &owner); err != nil || off {
 			return "", nil, 0, "", false
 		}
 		parsed, perr := ParseSteps(raw)
@@ -424,8 +422,8 @@ func (e *Engine) childFound(ctx context.Context, name, src, raw string, rowid in
 		}
 	} else {
 		owner := agencyid.Global
-		_ = e.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(owner_agency, ''), ?) FROM workflows WHERE rowid = ?`,
-			agencyid.Global, rowid).Scan(&owner)
+		_ = e.db.QueryRowContext(ctx, `SELECT `+agencyid.Owner("owner_agency")+` FROM workflows WHERE rowid = ?`,
+			rowid).Scan(&owner)
 		childHome = AgencyHome(owner)
 	}
 	return src, parsed, rowid, childHome, true
@@ -479,15 +477,19 @@ func (e *Engine) waitForWorkflowRun(ctx context.Context, traceID string) string 
 // A child refused for being ANOTHER agency's is recorded by its name only
 // (identified false): no workflow of that agency is stamped on the parent's
 // run (2.4.2, present defect 58; it was its uid by the name).
-func (e *Engine) recordRefusedChild(ctx context.Context, parentTraceID, nodeID, childName, actor, source string, depth int, reason string, identified bool) {
+//
+// It answers the row's id, by which the walk says on the parent why it stopped
+// (noteHalt).
+func (e *Engine) recordRefusedChild(ctx context.Context, parentTraceID, nodeID, childName, actor, source string, depth int, reason string, identified bool) string {
 	if childName == "" {
-		return
+		return ""
 	}
+	id := nodeIDOrNew(nodeID)
 	lookup := childName
 	if !identified {
 		lookup = ""
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := e.db.ExecContext(ctx, `
 		INSERT INTO workflow_runs
 			(id, workflow_name, workflow_source, status, queued_reason, triggered_by, trigger_kind,
@@ -500,11 +502,12 @@ func (e *Engine) recordRefusedChild(ctx context.Context, parentTraceID, nodeID, 
 			-- Its parent's agency (C1, CF-6): it may be another agency's on
 			-- purpose, and is recorded by name only (present defect 58).
 			(SELECT p.agency_id FROM workflow_runs p WHERE p.id = ?))`,
-		nodeIDOrNew(nodeID), childName, source, reason, actor,
+		id, childName, source, reason, actor,
 		nullStr(parentTraceID), nullStr(nodeID), depth, now, now, now,
 		lookup, source, nullStr(parentTraceID)); err != nil {
 		e.log.Error("workflow: record refused sub-workflow", "child", childName, "err", err)
 	}
+	return id
 }
 
 // CancelTree soft-cancels a workflow run and every descendant.
@@ -525,8 +528,11 @@ func (e *Engine) CancelTree(ctx context.Context, wfTraceID string) bool {
 	return cancelled
 }
 
-// DescendantRunAgencyScopes is DescendantRunScopes with each run's scope
-// owner, the agency its scope is looked for in (I2), from the run's snapshot.
+// DescendantRunAgencyScopes returns the distinct scopes of the job runs that
+// belong to the sub-workflow runs UNDER a workflow run, everything CancelTree
+// would stop beyond the addressed run's own children (GC-10), each with its
+// owner, the agency the scope is looked for in (I2), from the run's snapshot.
+// An unbound run yields an empty scope.
 func (e *Engine) DescendantRunAgencyScopes(ctx context.Context, wfTraceID string) ([]AgencyScope, error) {
 	rows, err := e.db.QueryContext(ctx, `
 		WITH RECURSIVE tree(id) AS (

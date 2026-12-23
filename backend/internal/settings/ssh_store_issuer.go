@@ -19,6 +19,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/secretstore/hashicorp"
 	"github.com/ResetSmith/cronomicon/internal/sshca"
 	sshcahc "github.com/ResetSmith/cronomicon/internal/sshca/hashicorp"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The Vault / OpenBao issuer (2.5.8 SC-5, SC-6, SC2): an agency's own
@@ -411,7 +412,7 @@ func SaveStoreSSHIssuer(ctx context.Context, database *sql.DB, cfg *config.Confi
 	if err != nil {
 		return nil, nil, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("save SSH issuer: %w", err)
@@ -578,7 +579,7 @@ func SetSSHMaxValidity(ctx context.Context, database *sql.DB, cfg *config.Config
 			}
 		}
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx, `UPDATE agency_ssh_issuers SET max_validity_seconds = ?, last_modified_by = ?, last_modified_at = ?
 		WHERE agency_id = ? AND slot = 'active'`, int64(maxValidity/time.Second), actor, now, agency); err != nil {
 		return nil, fmt.Errorf("set the maximum validity: %w", err)
