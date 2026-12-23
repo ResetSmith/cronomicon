@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
+import { globalAdminOnly } from "../api/globalAdmin";
 import { PERMISSIONS } from "../api/permissions";
+import { GLOBAL_AGENCY } from "../globalName";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
 import { Btn, InfoBody, InfoToggle, InlineLoading, fieldLabelStyle, smallControl } from "./ui";
@@ -534,7 +536,10 @@ export function ReferenceBindingsEditor({
   const canManage = isJob ? managesVars : !!mayEdit;
   const scriptWhy =
     !isJob && managesVars && !mayEdit
-      ? `Read-only. A script's references are inherited by every job that runs it. Changing them takes ${PERMISSIONS.manageEnvVars.label} on the script's agency.`
+      ? `Read-only. A script's references are inherited by every job that runs it. ${
+          // No grant names the built-in agency: its repository's scripts are a global administrator's.
+          (owner as { repo?: string }).repo === GLOBAL_AGENCY ? globalAdminOnly("change them") : `Changing them takes ${PERMISSIONS.manageEnvVars.label} on the script's agency.`
+        }`
       : "";
 
   const bindingsQ = useGet<{ bindings?: ReferenceBinding[] }>(

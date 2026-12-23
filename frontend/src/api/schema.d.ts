@@ -860,9 +860,8 @@ export interface paths {
          *     declare a binding to it (agencies plan T1.9), so an admin can see what an
          *     Env Vars row is actually wired into before editing its scope. Counts only
          *     — never values, and never WHICH job. Job counts are scope-filtered to the
-         *     caller's grants; script bindings carry no scope (scripts are a single
-         *     shared catalog) and are counted for every session, matching the existing
-         *     `GET /script-reference-bindings` read gate. References nothing binds are
+         *     caller's grants, and a script's binding is counted for who reads the
+         *     script's agency. References nothing binds are
          *     absent from the list rather than reported as zero.
          */
         get: operations["getReferenceUsage"];
@@ -11072,7 +11071,7 @@ export interface components {
             name: string;
             /** @description Jobs declaring a binding to this reference, filtered to the scopes the caller may read. */
             jobs: number;
-            /** @description Scripts declaring a binding to this reference (scripts are a single shared catalog, so unfiltered). */
+            /** @description Scripts declaring a binding to this reference, of the agencies the caller reads. */
             scripts: number;
         };
         ReferenceUsageList: {
@@ -11136,7 +11135,7 @@ export interface components {
             configureAppGlobal?: boolean;
             /** @description Global administrator for manageRoles — may edit role templates and write all-agencies grants and service accounts. */
             manageRolesGlobal?: boolean;
-            /** @description Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and edit script reference bindings. */
+            /** @description Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and change what a script of the built-in agency's repository declares (another script's is its agency's, since v2.7.2). */
             manageEnvVarsGlobal?: boolean;
             /** @description v2.5.9 — union: the caller may manage freezes SOMEWHERE. Never a route gate: a calendar row's canManage and a refusal's overridable are the per-object answers. */
             manageFreezes: boolean;

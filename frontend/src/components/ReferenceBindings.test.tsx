@@ -18,8 +18,6 @@ let getResponses: Record<string, unknown> = {};
 /** Reads that fail, by path. */
 let getErrors: Record<string, unknown> = {};
 let manageEnvVars = false;
-// GC-3 (v2.2.2) — the SCRIPT editor asks for a global administrator for
-// manageEnvVars, reported separately from the flat flag the job editor reads.
 // Every /references/validate body the component posted, in order.
 const postedBodies: { scope?: string; references?: { kind: string; name: string }[] }[] = [];
 // Every binding-set PUT, in order — the promoted key field and the secrets/variables
@@ -620,6 +618,13 @@ describe("a script's references are its agency's to change", () => {
     expect(q.queryByRole("button", { name: /^Remove reference/ })).toBeNull();
     expect(q.queryByRole("button", { name: "Add" })).toBeNull();
     expect(q.queryByRole("button", { name: "Suggest from body" })).toBeNull();
+  });
+
+  it("names a global administrator for a script of the built-in agency's repository", async () => {
+    manageEnvVars = true;
+    stub();
+    const { container } = render(<ReferenceBindingsEditor owner={{ script: "tools/backup.sh", repo: "global" }} scope="" />);
+    await waitFor(() => expect(within(container).getByRole("note").textContent).toMatch(/Only a global administrator/));
   });
 
   it("is editable where the script's row says so, with no note", async () => {

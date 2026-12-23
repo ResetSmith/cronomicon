@@ -230,9 +230,10 @@ const maxValidateReferences = 200
 // getReferenceUsage returns, per reference (kind + bare name), how many jobs and
 // scripts declare a binding to it (T1.9). Job counts are SCOPE-FILTERED to the
 // caller's grants — an unfiltered count would let a restricted actor infer that an
-// out-of-scope job binds a given name. Script bindings carry no scope (scripts are
-// a single shared catalog) and are counted for every session, matching the existing
-// GET /script-reference-bindings read gate.
+// out-of-scope job binds a given name. Every binding is its owner's agency's
+// (CF-1), a script's included. The job is found by its uid: by name, a binding of
+// one agency's job was told to whoever reads another agency's job of that name
+// (2.7.2).
 func (s *Server) getReferenceUsage(w http.ResponseWriter, r *http.Request) {
 	actor, ok := auth.IdentityFrom(r.Context())
 	if !ok {
@@ -247,7 +248,7 @@ func (s *Server) getReferenceUsage(w http.ResponseWriter, r *http.Request) {
 		                ELSE (SELECT `+agencyid.ScriptOwnerSQL("sx")+` FROM scripts sx WHERE sx.uid = rb.owner_uid) END, '')
 		FROM reference_bindings rb
 		LEFT JOIN jobs j
-		  ON rb.owner_kind = 'job' AND j.source = rb.owner_source AND j.name = rb.owner_name`)
+		  ON rb.owner_kind = 'job' AND j.uid = rb.owner_uid`)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return

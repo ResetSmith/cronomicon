@@ -138,8 +138,8 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	}
 	table, nameCol, scoped, _ := refTable(kind)
 
-	// An agency the caller does not read is not looked in: nothing found there,
-	// not even two rows of one name, may answer otherwise than nothing.
+	// What an agency the caller does not read holds is not told: nothing found
+	// there, not even two rows of one name, may answer otherwise than nothing.
 	reads := readsAgency(agency)
 
 	// Keys have no scope axis at all (resolve.go's resolveKey documents why): the

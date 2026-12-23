@@ -191,7 +191,8 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   one agency could ask whether another agency holds a secret, variable or SSH
   key of a given name, though never see its value. An agency one does not read
   now answers as if it held nothing, and the scan of a script names only its
-  own agency's secrets, variables and keys.
+  own agency's secrets, variables and keys. `GET /reference-usage` also counted
+  what another agency's job declares where both agencies have a job of one name.
 - **A job whose last run warned read Failed.** It is Warn, on the list, in its
   panel and on the API (`status: "warning"`, was `danger`), so
   `GET /jobs?status=danger` no longer lists it.

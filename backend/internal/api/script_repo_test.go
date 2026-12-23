@@ -343,7 +343,8 @@ func TestAScriptsReferencesAreItsAgencysToChange(t *testing.T) {
 		if c.want == 404 {
 			continue
 		}
-		// The flag the screen reads is the same answer, on the row and the list.
+		// The flag the screen reads is the same answer, on the row, the list and
+		// a tag save's.
 		type row struct {
 			RepoID string `json:"repoId"`
 			May    bool   `json:"canManageReferences"`
@@ -358,6 +359,43 @@ func TestAScriptsReferencesAreItsAgencysToChange(t *testing.T) {
 		}
 		if may := c.want == 200; one.May != may || list.Items[0].May != may {
 			t.Errorf("%s on %s: the row says %v, the list %v, want %v", c.who, c.repo, one.May, list.Items[0].May, may)
+		}
+		var tagged row
+		if rec := gateReq(t, h, "PUT", "/api/v1/script-tags/refs?repo="+c.repo, c.who, `{"tags":["a"]}`); json.Unmarshal(rec.Body.Bytes(), &tagged) != nil || rec.Code != 200 || tagged.May != (c.want == 200) {
+			t.Errorf("%s on %s: a tag save answers %d %v, want %v", c.who, c.repo, rec.Code, tagged.May, c.want == 200)
+		}
+	}
+}
+
+// 2.7.2 — the usage counts find a binding's job by its identity: by name, one
+// agency's people were told what another agency's job of the same name declares.
+func TestReferenceUsageTellsNoOtherAgencysJob(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	const at = "2026-01-01T00:00:00Z"
+	for _, a := range []string{"FIN", "TAX"} {
+		exec(`INSERT INTO scopes (id,name,source,created_at) VALUES (?,?,'cronomicon',?)`, "sc:u-"+a, "u-"+a, at)
+		exec(`INSERT INTO scope_agencies (scope_id,agency_id) VALUES (?,?)`, "sc:u-"+a, "ag:"+a)
+		exec(`INSERT INTO jobs (uid, name, source, run_type, scope, owner_agency, created_at) VALUES (?,'backup','cronomicon','bash',?,?,?)`, "j-"+a, "u-"+a, "ag:"+a, at)
+		exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, created_at) VALUES ('job','cronomicon','backup',?,'secret',?,?)`, "j-"+a, "OF_"+a, at)
+	}
+	for who, want := range map[string]string{gFinAdmin: "OF_FIN 1", gTaxAdmin: "OF_TAX 1", gRoot: "OF_FIN 1, OF_TAX 1"} {
+		var out struct {
+			Usage []struct {
+				Name string `json:"name"`
+				Jobs int    `json:"jobs"`
+			} `json:"usage"`
+		}
+		rec := gateReq(t, h, "GET", "/api/v1/reference-usage", who, "")
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, u := range out.Usage {
+			got = append(got, fmt.Sprintf("%s %d", u.Name, u.Jobs))
+		}
+		if s := strings.Join(got, ", "); s != want {
+			t.Errorf("%s is told %q, want %q", who, s, want)
 		}
 	}
 }

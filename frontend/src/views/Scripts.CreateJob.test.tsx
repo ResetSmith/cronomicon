@@ -183,3 +183,22 @@ describe("Scripts — Git Pull needs a global administrator (GC)", () => {
     expect(empty.title).toBe("");
   });
 });
+
+// 2.7.2 — the row says whether the caller may change what the script declares,
+// and the panel must hand it on: without it the editor is read-only for everyone.
+describe("what the script receives is edited where its row says so", () => {
+  for (const may of [true, false]) {
+    it(may ? "offers the editor" : "offers none", async () => {
+      const item = SCRIPTS.items[0] as { canManageReferences?: boolean };
+      item.canManageReferences = may;
+      try {
+        const q = await renderAndExpand();
+        fireEvent.click(await waitFor(() => q.getByText(/^What this script receives/)));
+        await waitFor(() => expect(q.getByText(/Nothing declared: jobs that run this script/)).toBeTruthy());
+        expect(!!q.queryByPlaceholderText("reference name…")).toBe(may);
+      } finally {
+        delete item.canManageReferences;
+      }
+    });
+  }
+});
