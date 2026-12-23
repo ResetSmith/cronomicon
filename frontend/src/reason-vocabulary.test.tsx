@@ -53,5 +53,13 @@ describe("a run's reason is drawn by <Reason>", () => {
     expect(plain.container.textContent).toBe("Skipped: paused on ops_nightly");
     cleanup();
     expect(render(<Reason stored={null} />).container.textContent).toBe("");
+    cleanup();
+    // The untrue sentence stored before 2.7.2 is reworded, and not left as hover text.
+    render(<Reason stored="Skipped: an earlier step in the workflow failed" text="Skipped: the workflow's branch took its other arm" />);
+    expect(screen.getByText(/took its other arm/).title).toBe("");
+    cleanup();
+    const long = "connection refused ".repeat(40);
+    render(<Reason stored={long} text="connection refused…" />);
+    expect(screen.getByText("connection refused…").title).toBe(long);
   });
 });

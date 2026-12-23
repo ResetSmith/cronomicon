@@ -190,6 +190,37 @@ func TestAWorkflowCancelledAtItsLastStepIsNoSuccess(t *testing.T) {
 	}
 }
 
+// A run no runner took that cannot be closed either stays queued, with its key:
+// the step is not retried, and its workflow says no runner took it.
+func TestAStepThatCannotBeClosedIsNotRetried(t *testing.T) {
+	e := identityPool(t)
+	e.waitGrace = 0
+	for _, q := range []string{
+		`INSERT INTO jobs (uid, name, run_type, timeout_seconds, synced_at) VALUES ('uid-load', 'load', 'bash', 1, 't')`,
+		`CREATE TRIGGER no_close BEFORE UPDATE OF status ON runs WHEN NEW.status = 'skipped' BEGIN SELECT RAISE(ABORT, 'busy'); END`,
+	} {
+		if _, err := e.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := 1
+	res, err := e.Trigger(context.Background(), TriggerParams{WorkflowName: "nightly", WorkflowID: 1, TriggeredBy: "t@example.com",
+		Steps: []Step{{Type: "job", Name: "load", Retries: &one}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, reason, rows := "running", "", 0
+	for end := time.Now().Add(20 * time.Second); status == "running" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if err := e.db.QueryRow(`SELECT status, COALESCE(queued_reason, ''), (SELECT COUNT(*) FROM runs WHERE workflow_run_id = w.id) FROM workflow_runs w WHERE id = ?`,
+			res.TraceID).Scan(&status, &reason, &rows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status != "failure" || !strings.Contains(reason, haltNotTaken) || rows != 1 {
+		t.Errorf("the workflow is %s (%q), %d attempts; want failure, %q and 1", status, reason, rows, haltNotTaken)
+	}
+}
+
 // lockedBuffer is a log written by the walk and read by the test.
 type lockedBuffer struct {
 	mu sync.Mutex
