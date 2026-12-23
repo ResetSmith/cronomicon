@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inWorkflow, runTrigger, TRIGGER_WORDS } from "./runVocabulary";
+import { actorLabel, inWorkflow, runTrigger, TRIGGER_WORDS } from "./runVocabulary";
 
 describe("runTrigger (2.7.2)", () => {
   it("names how each kind of run was started", () => {
@@ -20,6 +20,14 @@ describe("runTrigger (2.7.2)", () => {
 
   it("the filter's words are the six, setup included", () => {
     expect(Object.values(TRIGGER_WORDS)).toEqual(["Schedule", "Manual", "Reaction", "Workflow step", "Token or file", "Setup run"]);
+  });
+});
+
+describe("actorLabel (2.7.2)", () => {
+  it("names a service account and a file watch as History does, and leaves anyone else", () => {
+    expect(actorLabel("svc:ci")).toBe("Token ci");
+    expect(actorLabel("watcher:0198")).toBe("File arrival");
+    for (const a of ["ops@example.com", "scheduler", "system"]) expect(actorLabel(a)).toBe(a);
   });
 });
 

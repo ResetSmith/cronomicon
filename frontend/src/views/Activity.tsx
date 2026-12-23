@@ -5,7 +5,7 @@ import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import { c } from "../theme";
 import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, ToggleChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
-import { inWorkflow } from "../components/runVocabulary";
+import { actorLabel, inWorkflow } from "../components/runVocabulary";
 import { fmtInAppZone, fmtStamp, appZoneName } from "../utils/datetime";
 import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { readChoice, writeChoice } from "../utils/storage";
@@ -161,6 +161,12 @@ const KINDS: { value: string; label: string }[] = [
   { value: "push", label: "Push" },
 ];
 
+// The stored actor, as a tooltip where the label says something else.
+const rawActor = (actor: string) => (actorLabel(actor) === actor ? undefined : actor);
+// In the filter two runners' file watches would read alike.
+const systemActor = (actor: string) =>
+  actor.startsWith("watcher:") ? `${actorLabel(actor)} (${actor.slice("watcher:".length)})` : actorLabel(actor);
+
 // The actor filter is ONE choice across three groups, so it is one piece of
 // state rather than a user-picker plus a runner-picker (AA-Q3). Which group the
 // choice came from decides which query param carries it — `?actor=` matches the
@@ -308,7 +314,7 @@ export function Activity() {
   const items = pg.items;
   const anyFilter = !!search || kind !== "All" || mineOnly || !!actorSel;
   // What the empty state should call the thing it found nothing for.
-  const actorLabel = mineOnly ? "you" : actorSel?.value;
+  const chosenActor = mineOnly ? "you" : actorSel && (actorSel.group === "system" ? systemActor(actorSel.value) : actorSel.value);
 
   // Grouped per PAGE: filtering and paging both change which events are
   // adjacent, and the collapsed row must describe what the operator is
@@ -389,7 +395,7 @@ export function Activity() {
             {!!facets?.system?.length && (
               <optgroup label="System">
                 {facets.system.map((sa) => (
-                  <option key={sa} value={actorOptionValue("system", sa)}>{sa}</option>
+                  <option key={sa} value={actorOptionValue("system", sa)}>{systemActor(sa)}</option>
                 ))}
               </optgroup>
             )}
@@ -454,8 +460,8 @@ export function Activity() {
           ) : (
             <>
               <div style={{ color: c.textSec }}>
-                {actorLabel
-                  ? `No activity by ${actorLabel} in the ${rangeLabel}.`
+                {chosenActor
+                  ? `No activity by ${chosenActor} in the ${rangeLabel}.`
                   : `No activity matches your filters in the ${rangeLabel}.`}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
@@ -510,7 +516,7 @@ export function Activity() {
                     </span>
                   )}
                   {compact && e.actor && !(e.runnerName && e.actor.startsWith("runner:")) && (
-                    <span style={{ color: c.textMuted, fontSize: c.fontXs, whiteSpace: "nowrap", flexShrink: 0 }}>{e.actor}</span>
+                    <span style={{ color: c.textMuted, fontSize: c.fontXs, whiteSpace: "nowrap", flexShrink: 0 }} title={rawActor(e.actor)}>{actorLabel(e.actor)}</span>
                   )}
                 </span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
@@ -563,7 +569,7 @@ export function Activity() {
                     </span>
                   )}
                   {e.actor && !(e.runnerName && e.actor.startsWith("runner:")) && (
-                    <span style={{ color: c.textSec, fontSize: c.fontXs }}>{e.actor}</span>
+                    <span style={{ color: c.textSec, fontSize: c.fontXs }} title={rawActor(e.actor)}>{actorLabel(e.actor)}</span>
                   )}
                 </div>
               )}

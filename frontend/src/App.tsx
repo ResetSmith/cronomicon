@@ -16,6 +16,7 @@ import { EnvVars } from "./views/EnvVars";
 import { Scopes } from "./views/Scopes";
 import { Settings } from "./views/Settings";
 import { Runners } from "./views/Runners";
+import { NotFound } from "./views/NotFound";
 import { Notices } from "./views/Notices";
 import { CentralGate } from "./components/CentralRunsNothing";
 import { ZoneLoader, useTime } from "./timezone-context";
@@ -86,6 +87,7 @@ export function App() {
         {/* 2.5.2 OP-25 — the Operations overview is the Dashboard with All
             agencies chosen; old links and bookmarks land there. */}
         <Route path="overview" element={<Navigate to="/?agency=overview" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Route>
       </Routes>
       </AgencyProvider>

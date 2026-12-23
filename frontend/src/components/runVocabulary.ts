@@ -36,6 +36,18 @@ const WATCHER = "watcher:";
 export const TRIGGERED_BY = "Triggered By";
 
 /**
+ * actorLabel is who did something, where the record holds the server's own name
+ * for it: a service account's "svc:ci" is "Token ci", a file watch's
+ * "watcher:<runner>" is "File arrival". Anyone else is as written. The stored
+ * value is what filters and exports use.
+ */
+export function actorLabel(actor: string): string {
+  if (actor.startsWith(SVC)) return `Token ${actor.slice(SVC.length)}`;
+  if (actor.startsWith(WATCHER)) return "File arrival";
+  return actor;
+}
+
+/**
  * runTrigger is how ONE run was started, in words: the kind and, where there
  * is one, who or what. "ops@example.com" (a person), "Schedule nightly",
  * "Reaction", "Workflow step of nightly-load", "Token ci", "File arrival",
@@ -58,9 +70,8 @@ export function runTrigger(r: {
   if (kind === "reaction") return "Reaction";
   if (kind === "workflow") return r.workflow ? `Workflow step of ${r.workflow}` : "Workflow step";
   if (kind === "webhook") {
-    if (by.startsWith(SVC)) return `Token ${by.slice(SVC.length)}`;
-    if (by.startsWith(WATCHER)) return "File arrival";
-    return TRIGGER_WORDS.webhook;
+    const who = actorLabel(by);
+    return who !== by ? who : TRIGGER_WORDS.webhook;
   }
   return kind || "—";
 }

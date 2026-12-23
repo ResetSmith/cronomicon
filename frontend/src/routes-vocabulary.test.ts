@@ -27,6 +27,8 @@ describe("in-app addresses", () => {
   it("reads the routes and the links", () => {
     expect(mounted.has("/runs")).toBe(true);
     expect(mounted.has("/history")).toBe(false);
+    // The catch-all draws "no page at this address": it mounts no link's target.
+    expect([...mounted].filter((p) => p.includes("*"))).toEqual([]);
     expect(targets('<Link to={`/history?trace=${x}`}>')).toEqual(["/history"]);
     expect(targets('navigate("/jobs?job=1")')).toEqual(["/jobs"]);
   });
