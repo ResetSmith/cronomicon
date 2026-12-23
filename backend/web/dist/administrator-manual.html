@@ -3080,7 +3080,8 @@
                             class="pill fail"><span class="dot"></span>failure</span> with reason
                         <code>executor_lost</code>. This releases the concurrency slot that they would block. Both
                         sweeps operate when the local runner is on and when it is off, because a run that it
-                        started can continue after you turn it off. <code>executor_lost</code> shows a plain
+                        started can continue after you turn it off. Since 2.7.2, a run that a normal stop of the
+                        server ends has the same reason. <code>executor_lost</code> shows a plain
                         Failed badge, with the reason in words in the Status field. This is not the same as
                         <code>runner_lost</code>, which is an agent that stopped its heartbeat and which shows
                         the amber &ldquo;Lost&rdquo; badge.</p>
@@ -14234,8 +14235,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     between screens. Wire values are the API enum; only the printed text is mapped.</p>
                 <p id="status-reasons"><strong>Status reasons.</strong> Cronomicon records why a run ended when it
                     knows, as a code in <code>statusReason</code>. Since 2.7.2 every screen, a job's alert
-                    (<code>Reason:</code>) and a workflow's own reason say it in words; in History and on a job's page the
-                    code is the words' tooltip. The API returns both (<code>statusReason</code> as before,
+                    (<code>Reason:</code>) and a workflow's own reason say it in words; in most places the code is the
+                    words' tooltip. The API returns both (<code>statusReason</code> as before,
                     <code>statusReasonText</code> the words, present where they differ). A script that failed by
                     itself has no code: its log says why. An operator's stop is <code>killed</code>, with who
                     under <strong>Killed By</strong>.</p>
@@ -14437,7 +14438,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                 </div>
                 <p class="muted" style="font-size:13.5px"><code>runner_lost</code> shows the amber
                     &ldquo;Lost&rdquo; badge; every other reason a plain Failed badge. <code>executor_lost</code>
-                    is set by the start-up sweep and the stale-run reaper (&sect;4.2), <code>orchestrator_lost</code>
+                    is set when the server stops under the run (since 2.7.2), by the start-up sweep and by the stale-run
+                    reaper (&sect;4.2), <code>orchestrator_lost</code>
                     by the workflow orphan reaper on the queued and running runs of a workflow it reclaims.
                     <code>log_stream_lost</code> is a final, non-partial log upload without a readable envelope;
                     chunks marked <code>X-Log-Partial: 1</code> are exempt by design (&sect;7.5).
