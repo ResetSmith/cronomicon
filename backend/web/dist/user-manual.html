@@ -2808,8 +2808,9 @@
                         why, where it used to read Failed with no run to open. That failure also sends an alert of
                         its own to the rules for all jobs, since no job run failed to send one. A step whose job
                         has a timeout waits for a runner that long and a minute more; if none takes it, it is
-                        <em>skipped</em>, which counts as a failed attempt. A step whose job has no timeout waits for
-                        as long as it takes.
+                        <em>skipped</em>, which counts as a failed attempt. A step still running a minute past its
+                        job's timeout is given up on: it counts as failed, is not retried (since 2.7.2), and its job
+                        is left to finish. A step whose job has no timeout waits for as long as it takes.
                     </li>
                 </ul>
             </section>
@@ -7575,7 +7576,9 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     summary cut short with the whole of it on hover. The choice is remembered in this browser.
                 </p>
                 <p>Cards that involve a runner carry a chip with the runner's <strong>name</strong>; on a run an
-                    operator stopped, both the person and the runner show. Drain, key-scan and resync events name the
+                    operator stopped, both the person and the runner show. A service account shows as <em>Token
+                    &lt;name&gt;</em> and a file watch as <em>File arrival</em>, as in History; the search box and the
+                    hover text have the stored name, <code>svc:&lt;name&gt;</code>. Drain, key-scan and resync events name the
                     operator who requested them.</p>
                 <p>Since 2.7.2 the card of a run that was a workflow's step names the workflow (<em>load-customers
                         &middot; in nightly-load</em>), and a search for the workflow finds it. The card of a failed
@@ -11852,7 +11855,7 @@ workflow step: job-level env → parent-workflow env → step inputs</pre>
                     <strong>not</strong> the amber Lost badge), <code>drain_timeout</code> (force-killed at drain
                     deadline), <code>vault_unreachable</code>, <code>log_stream_lost</code>, <code>log_not_redactable</code>
                     (the run's outcome is kept and the end of its output is not: it could not be redacted),
-                    <code>cronomicon: job timed out</code>, and <code>unbound_references</code> (a scheduled run that
+                    <code>timed_out</code> (it ran past its timeout, and was ended), and <code>unbound_references</code> (a scheduled run that
                     had no scope and bound a credential its agency cannot use — see below). In a shell run's log, a host
                     that failed with <code>host_key_unverified</code> had no host key approved for the runner that took
                     the run (<a href="#runner-host-keys">§13.5</a>).

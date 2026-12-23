@@ -54,6 +54,11 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 - **A job's alert says why the run ended** where Cronomicon knows it: a
   `Reason:` line in the body, and a `Note:` where the end of the log was not
   kept. A script that failed by itself has none. The subject is unchanged.
+- **A run ended by its timeout says so** (`timed_out`), on its page, in its
+  alert and in Activity; only its log did. A run on an agent says it once the
+  agent is 2.7.2.
+- **An address the app has no page for says so** and links to the Dashboard. It
+  was blank.
 - **Activity names a step's workflow and says why a run or a workflow
   failed**, on older entries too; its search finds a step by its workflow
   (`workflowName`, `reason`, `note`). Needs attention, on the all-agencies
@@ -153,7 +158,19 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   before the workflow stopped waiting, for one still running then, and for one
   whose run could not be recorded. Each step that did not run states its own reason (`detail`). A
   step in the arm a branch did not take no longer says that an earlier step
-  failed.
+  failed, on its own run and in older ones too.
+- **A false "did not run" alert.** A workflow that skipped a job, because its
+  branch took the other arm, left a record that hid the next *skipped* row of
+  the job's own schedule. So where that schedule came due while the job was
+  still running, and was rightly skipped, it was reported as a missed run.
+- **A workflow retried a step whose job was still running.** Once it gave up on
+  a step past its timeout, a step with retries was started again: refused as
+  "already active", which then stood as the reason, or, where the first run
+  ended in between, run a second time. It is not retried; the job is left to
+  finish, and the reason is that it was still running.
+- **Activity showed a service account as `svc:name`** and a file watch by its
+  runner's id. They read *Token name* and *File arrival*, as in History; hover
+  for the stored name.
 - **Two people running one Forbid or Queue job in the same moment**: the second
   was answered 500, and a scheduled fire that lost such a race left only an
   error in the log. Under Forbid they are now the 409 `concurrency_conflict`

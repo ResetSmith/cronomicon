@@ -3052,7 +3052,8 @@
                         the run goes to all member hosts of the scope (&sect;4.3).</li>
                     <li><strong>Apply the timeout.</strong> The job's <code>timeout_seconds</code> limits the full run.
                         On overrun, the server kills the run and sets it to failed with
-                        <code>cronomicon: job timed out</code>.</li>
+                        <code>cronomicon: job timed out</code> in its log and the reason
+                        <code>timed_out</code>.</li>
                     <li><strong>Fan out.</strong> The run occurs on each host, with a maximum of <strong>4 hosts in
                             parallel</strong>. Each host's output streams line by line. When there is more than one
                         host, each line has the prefix <code>[hostname]</code>.</li>
@@ -3069,7 +3070,8 @@
                         also carries a <strong>disposition</strong> &mdash; the run takes the outcome the operator
                         chose, while <code>killed_by</code> separately records that a person ended it. A per-host
                         watcher then sends <code>SIGKILL</code> and closes the SSH session. This really stops a command
-                        that hangs and sends no output. A timed-out run logs <code>cronomicon: job timed out</code>.</p>
+                        that hangs and sends no output. A timed-out run logs <code>cronomicon: job timed out</code>
+                        and has the reason <code>timed_out</code>.</p>
                     <p>The local runner lives in the server process, and there is one server. Thus a run that the
                         local runner claimed cannot continue through a crash or a restart. At startup, the server
                         finds each such run that was left <code>running</code>. A <strong>stale-run reaper</strong>
@@ -9698,7 +9700,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                 <p>2.7.2 makes the app say each thing one way: one form for a time, one set of words for how a run
                     was started, one name for each permission. It is a change of image with two migrations that apply
                     at the first start (schema v2030). <code>cronomicon preflight</code> has no section for 2.7.2,
-                    and the runner protocol stays <strong>15</strong>, so agents need no upgrade.</p>
+                    and the runner protocol stays <strong>15</strong>, so agents need no upgrade. An agent that is not
+                    upgraded gives no reason for a run that its timeout ended.</p>
                 <ul>
                     <li><strong><code>2020_user_clock</code></strong> adds a person's choice of clock. Its down
                         migration drops the choices.</li>
@@ -14254,6 +14257,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                                 <td>Its runner stopped answering, restarted or was removed while the job was running</td>
                             </tr>
                             <tr>
+                                <td><code>timed_out</code></td>
+                                <td>It ran past its timeout, and was ended (since 2.7.2; on an agent, once the agent
+                                    is 2.7.2)</td>
+                            </tr>
+                            <tr>
                                 <td><code>executor_lost</code></td>
                                 <td>Cronomicon restarted, or lost track of the run, while the local runner was running it</td>
                             </tr>
@@ -14444,7 +14452,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <code>log_stream_lost</code> is a final, non-partial log upload without a readable envelope;
                     chunks marked <code>X-Log-Partial: 1</code> are exempt by design (&sect;7.5).
                     <code>log_not_redactable</code> is a note and not a cause: the run's own result is kept.
-                    <code>cronomicon: job timed out</code> is written in the log.</p>
+                    <code>timed_out</code> gives way to a host key that was not approved, where both hold; the log
+                    of a run on the local runner says <code>cronomicon: job timed out</code> either way.</p>
                 <p><strong>Trigger kinds</strong> (<code>runs.trigger_kind</code> /
                     <code>workflow_runs.trigger_kind</code>): <code>manual</code> (a click),
                     <code>scheduled</code> (a cron/interval/one-shot fire), <code>workflow</code> (a workflow step,

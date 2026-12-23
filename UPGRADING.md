@@ -38,7 +38,7 @@ After an upgrade, a global administrator should read the **Notices** page, which
 
 ### To 2.7.2 from 2.7.1
 
-A change of image with two migrations (schema v2030), which apply themselves at the first start; no `preflight` section, and the runner protocol stays 15, so agents need no upgrade. See the administrator manual's [From 2.7.1 to 2.7.2](documentation/administrator-manual.html#upgrade-2-7-2).
+A change of image with two migrations (schema v2030), which apply themselves at the first start; no `preflight` section, and the runner protocol stays 15, so agents need no upgrade; one that is not upgraded goes on without a reason for a run its timeout ended (below). See the administrator manual's [From 2.7.1 to 2.7.2](documentation/administrator-manual.html#upgrade-2-7-2).
 
 2.7.2 makes the app say each thing one way. Nothing a job does changes. What people will notice first:
 
@@ -49,7 +49,7 @@ A change of image with two migrations (schema v2030), which apply themselves at 
 - **A job whose last run warned reads Warn**, under its own tab on Jobs, and no longer counts as Failed.
 - **How a run was started has one set of words**: *Schedule*, *Manual*, *Reaction*, *Workflow step*, *Token or file* (was *Webhook*) and *Setup run*.
 - **A failed job says which workflow it is part of**, on the Dashboard, in History and in its alert, whose body has a new `Workflow:` line. Subjects are unchanged, so mail filters keep working.
-- **Reasons are said in words**, not as codes, on every screen; in most places, hover one for the code. **A job's alert has a new `Reason:` line** in its body where Cronomicon knows why the run ended (its runner was lost, a restart cut it off, it was refused what it needed). Subjects are unchanged.
+- **Reasons are said in words**, not as codes, on every screen; in most places, hover one for the code. **A job's alert has a new `Reason:` line** in its body where Cronomicon knows why the run ended (its runner was lost, a restart cut it off, it ran past its timeout, it was refused what it needed). For a timeout on an agent, upgrade the agent. Subjects are unchanged.
 - **The Dashboard may ask for attention where it said all was healthy.** It lists a workflow that failed with no failed job to show for it, the same ones the new alert below is sent for.
 - **A waiting run reads Queued in History**, not Running, and is a choice of its own in the Result filter.
 - **The columns and the filter named User, By and Trigger are Triggered By.**
