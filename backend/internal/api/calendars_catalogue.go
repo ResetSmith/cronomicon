@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyctx"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
@@ -19,6 +18,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/notify"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Central's calendar catalogue and the agencies' copies (2.5.3 CA4a, CA-25 to
@@ -663,7 +663,7 @@ func (s *Server) addCalendarFromCentral(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	hash := calendar.ContentHash(contentOf(cat))
 	for _, a := range targets {
 		if _, err := tx.ExecContext(r.Context(), `
@@ -780,7 +780,7 @@ func (s *Server) updateCalendarFromCentral(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer tx.Rollback()
-	if applied, err := applyFrom(r.Context(), tx, c, cat, id.Email, time.Now().UTC().Format(time.RFC3339)); err != nil {
+	if applied, err := applyFrom(r.Context(), tx, c, cat, id.Email, timetext.Now()); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	} else if !applied {
@@ -835,7 +835,7 @@ func (s *Server) setCalendarUpdateMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if res, err := tx.ExecContext(r.Context(), `UPDATE calendars SET update_mode = ?, last_modified_by = ?, last_modified_at = ?
 	                                            WHERE owner_agency = ? AND name = ? AND uid = ? AND origin_uid IS NOT NULL`,
 		body.UpdateMode, id.Email, now, c.OwnerAgency, c.Name, c.UID); err != nil {
@@ -877,7 +877,7 @@ func (s *Server) detachCalendar(w http.ResponseWriter, r *http.Request) {
 	if c == nil || !s.requireCalendarWrite(w, r, c.OwnerAgency, c.Global, c.Global) {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	// Conditioned on the kind judged (the review of FO1, finding 4).
 	if res, err := s.db.ExecContext(r.Context(), `
 		UPDATE calendars SET origin_uid = NULL, origin_hash = NULL, update_mode = NULL, origin_gone = 0,
@@ -977,7 +977,7 @@ func (s *Server) pushCatalogueCalendar(w http.ResponseWriter, r *http.Request) {
 		return ks
 	}()...) {
 		if perm := calendarKindPerm(kind); !id.GlobalAdmin(perm) {
-			why := " writes ordinary calendars, which takes compose on every agency"
+			why := " writes ordinary calendars, which takes Create jobs & workflows on every agency"
 			if kind {
 				why = " sets, changes or lifts a freeze, which takes Manage freezes on every agency"
 			}
@@ -992,7 +992,7 @@ func (s *Server) pushCatalogueCalendar(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback()
-		now := time.Now().UTC().Format(time.RFC3339)
+		now := timetext.Now()
 		var done []*calendarRow
 		for _, cp := range apply {
 			applied, err := applyFrom(r.Context(), tx, cp, cat, id.Email, now)

@@ -7,9 +7,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
+	"unicode/utf8"
 
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -142,11 +143,14 @@ func decodeAnnotationBody(w http.ResponseWriter, r *http.Request) (annotationInp
 	// Notes keep their internal newlines (the UI renders pre-wrap, AN-Q2) — only
 	// the surrounding whitespace goes.
 	in.Notes = strings.TrimSpace(in.Notes)
-	if len(in.Contact) > maxAnnotationContact {
+	// 2.7.2 (item 21): a limit is in CHARACTERS, as the field's maxLength in
+	// the browser is and as the message says; it was counted in bytes, so a
+	// non-ASCII text the field accepted could be refused.
+	if utf8.RuneCountInString(in.Contact) > maxAnnotationContact {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_annotation", "contact is too long")
 		return in, false
 	}
-	if len(in.Notes) > maxAnnotationNotes {
+	if utf8.RuneCountInString(in.Notes) > maxAnnotationNotes {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_annotation", "notes are too long")
 		return in, false
 	}
@@ -223,7 +227,7 @@ func (s *Server) writeAnnotation(w http.ResponseWriter, r *http.Request, kind, t
 		  notes      = excluded.notes,
 		  updated_by = excluded.updated_by,
 		  updated_at = excluded.updated_at`,
-		kind, uid, crit, in.Contact, in.Notes, actor, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		kind, uid, crit, in.Contact, in.Notes, actor, timetext.Now()); err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return false
 	}

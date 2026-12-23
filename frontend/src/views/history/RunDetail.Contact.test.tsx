@@ -44,10 +44,10 @@ describe("the run detail: who to call, and its job (2.5.2 OP-2)", () => {
     expect(screen.getByRole("link", { name: "Open job" }).getAttribute("href")).toBe("/jobs?job=u-1&agency=ag-a");
   });
 
-  it("says None set for a job with no contact, without a Critical mark", async () => {
+  it("says there is no contact on the line of what is empty, without a Critical mark", async () => {
     RUN = { ...RUN, annotation: { contact: "", critical: false } };
     renderIn(<RunDetail traceId="t-1" />);
-    expect(await screen.findByText("None set")).toBeTruthy();
+    expect(await screen.findByText(/^None: .*Contact/)).toBeTruthy();
     expect(screen.queryByText("Critical")).toBeNull();
   });
 
@@ -56,7 +56,7 @@ describe("the run detail: who to call, and its job (2.5.2 OP-2)", () => {
     renderIn(<RunDetail traceId="t-1" />);
     expect(await screen.findByText(/Payroll desk/)).toBeTruthy();
     expect(screen.getByText("(agency)")).toBeTruthy();
-    expect(screen.queryByText("None set")).toBeNull();
+    expect(screen.queryByText(/^None: .*Contact/)).toBeNull();
   });
 
   it("shows neither for a run with no job", async () => {

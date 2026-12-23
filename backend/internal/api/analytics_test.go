@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 )
 
 // SL-E — run analytics.
@@ -312,5 +314,29 @@ func TestAnalyticsCountsMissedRunsSeparately(t *testing.T) {
 	}
 	if out.MissedRuns != 1 {
 		t.Errorf("missedRuns = %d, want 1 — a silent miss is not the same event as a holiday", out.MissedRuns)
+	}
+}
+
+// 2.7.2 P12-1: a reason stored as a code is listed with its words beside it.
+func TestAnalyticsSaysAFailuresReasonInWords(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, _ := devLoginWithCSRF(t, ts)
+	seedAnalyticsRun(t, pool, "l", "billing", "failure", 5, time.Hour, runreason.RunnerLost)
+	seedAnalyticsRun(t, pool, "p1", "billing", "failure", 5, time.Hour, "exit status 1")
+	seedAnalyticsRun(t, pool, "p2", "billing", "failure", 5, time.Hour, "exit status 1")
+	resp, err := client.Get(ts.URL + "/api/v1/analytics/runs?job=billing&window=30d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Failures []struct{ Reason, Text string }
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Failures) != 2 || out.Failures[0].Reason != "exit status 1" || out.Failures[0].Text != "" ||
+		out.Failures[1].Reason != runreason.RunnerLost || out.Failures[1].Text != runreason.Words(runreason.RunnerLost) {
+		t.Errorf("failures = %+v", out.Failures)
 	}
 }

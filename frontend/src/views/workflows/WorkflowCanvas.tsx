@@ -24,6 +24,7 @@ import { c } from "../../theme";
 import { statusTone } from "../../components/ui";
 import { toCanvasTree, type DefStep, type LayoutMap } from "./canvasModel";
 import { treeToFlow, isStructuralEdge, type FlowEdgeKind, type FlowNodeKind } from "./canvasFlow";
+import { byCount } from "../../utils/words";
 
 // Node footprints (used by dagre AND the node components, so they stay in sync).
 const SIZE: Record<FlowNodeKind, { w: number; h: number }> = {
@@ -320,7 +321,7 @@ export function WorkflowCanvas({
   return (
     <div
       role="img"
-      aria-label={`Workflow graph — ${jobCount} job step${jobCount === 1 ? "" : "s"}, top to bottom`}
+      aria-label={`Workflow graph — ${jobCount} job step${byCount(jobCount, "", "s")}, top to bottom`}
       style={{ height, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, background: c.panel2, overflow: "hidden" }}
     >
       <ReactFlow

@@ -62,8 +62,8 @@ describe("WorkflowRunsTable status filter (F-1/F-2)", () => {
     for (const raw of ["danger", "queued", "warning", "running", "success", "skipped"]) {
       expect(options).not.toContain(raw);
     }
-    // Running appears once, not twice — statusLabel folds queued into it.
-    expect(options.filter((o) => o === "Running").length).toBe(1);
+    // No Queued: a workflow's run is never stored so.
+    expect(options).not.toContain("Queued");
   });
 
   it("sends the wire value behind the chosen label", async () => {

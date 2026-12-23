@@ -55,7 +55,11 @@ const openAgency = async (globalAdmin: boolean) => {
 describe("an agency's concurrency cap (QT-1)", () => {
   it("says when the agency has none of its own", async () => {
     await openAgency(true);
-    expect(screen.getByText(/None of its own: the installation's cap alone/)).toBeTruthy();
+    // At its default: compact, the consequence in the words beside the heading,
+    // and Edit still in reach.
+    expect(screen.getByRole("button", { name: /^Concurrency cap/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("None: the installation's cap alone")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit cap" })).toBeTruthy();
   });
 
   it("is set by a global administrator, and shown as set", async () => {

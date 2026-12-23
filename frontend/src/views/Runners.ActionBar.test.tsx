@@ -94,8 +94,8 @@ describe("Runners — expanded row action bar", () => {
 
     await screen.findByText("Protocol version");
     expect(screen.queryByText("Protocol")).toBeNull();
-    expect(screen.queryByText("Registered")).toBeNull();
-    expect(screen.getByText("Registered at")).toBeTruthy();
+    expect(screen.queryAllByText("Registered")).toHaveLength(0);
+    expect(screen.getAllByText(/Registered at/)).toHaveLength(1);
   });
 });
 

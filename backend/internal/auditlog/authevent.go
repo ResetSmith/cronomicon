@@ -4,7 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Auth event kinds (LU-9). Free-form in the schema by design — migration 720
@@ -56,7 +57,7 @@ type AuthEventParams struct {
 // error is logged and dropped. The returned error exists so a caller that wants
 // to log it can; nobody should branch on it.
 func WriteAuthEvent(ctx context.Context, db *sql.DB, p AuthEventParams) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if p.Outcome == "" {
 		p.Outcome = OutcomeFailure // fail-safe: an unspecified outcome is not a success
 	}

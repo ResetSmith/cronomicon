@@ -23,6 +23,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/sshca"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Certificate connection tests (2.5.8 SC-14): an agent logs in to every host
@@ -214,7 +215,7 @@ func (s *Service) queueCertificateTest(ctx context.Context, idn auth.Identity, r
 		SELECT ?, ?, ?, ?, 'certificate', ?, ?, ?, ?, ?, ?, 'queued', ?, ?
 		 WHERE NOT EXISTS (SELECT 1 FROM runner_tests WHERE runner_id = ? AND status IN ('queued', 'delivered', 'handed'))`,
 		testID, runnerID, name, owner, req.Scope, slot, caFP, string(loginsJSON), certTestWindow(len(hosts)*len(logins), maxValidity),
-		relation, idn.Email, now(), runnerID)
+		relation, idn.Email, timetext.Now(), runnerID)
 	if err != nil {
 		return nil, &testRefusal{status: http.StatusInternalServerError, code: "db_error", err: err}
 	}
@@ -237,7 +238,7 @@ func (s *Service) handCertificateTest(w http.ResponseWriter, r *http.Request, ru
 	refuse := func(code, why string) {
 		if _, err := s.db.ExecContext(ctx,
 			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND runner_id = ? AND status = 'delivered'`,
-			why, now(), testID, runnerID); err != nil {
+			why, timetext.Now(), testID, runnerID); err != nil {
 			httpx.Fail500(w, s.log, "db_error", err)
 			return
 		}
@@ -330,7 +331,7 @@ func (s *Service) handCertificateTest(w http.ResponseWriter, r *http.Request, ru
 	if hostsOut == nil || string(hostsOut) == "null" {
 		hostsOut = []byte("[]")
 	}
-	ts := now()
+	ts := timetext.Now()
 	res, err := tx.ExecContext(ctx, `
 		UPDATE runner_tests SET status = 'handed', handed_at = ?, login_names = ?, hosts_json = ?, answer_window_seconds = ?
 		 WHERE id = ? AND runner_id = ? AND status = 'delivered' AND `+inWindowSQL,
@@ -404,7 +405,7 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 		       requested_by, actor_relation, hosts_json
 		  FROM runner_tests
 		 WHERE id = ? AND runner_id = ? AND auth = 'certificate' AND status = 'handed' AND cert_issued_at IS NULL
-		   AND `+inWindowSQL, testID, runnerID, now()).
+		   AND `+inWindowSQL, testID, runnerID, timetext.Now()).
 		Scan(&owner, &scope, &slot, &caFP, &loginsJSON, &deliveredAt, &window, &runnerName, &requestedBy, &relation, &handedHosts)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusConflict, "test_not_available",
@@ -434,7 +435,7 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 	closeTest := func(why string) {
 		if _, err := s.db.ExecContext(context.WithoutCancel(ctx),
 			`UPDATE runner_tests SET status = 'refused', detail = ?, finished_at = ? WHERE id = ? AND status = 'handed'`,
-			why, now(), testID); err != nil {
+			why, timetext.Now(), testID); err != nil {
 			s.log.Error("connection test: close it", "test_id", testID, "error", err)
 		}
 	}
@@ -492,7 +493,7 @@ func (s *Service) HandleConnectionTestCertificate(w http.ResponseWriter, r *http
 	// One certificate per test: claimed before the signature, so two requests
 	// cannot both be signed.
 	claim, err := s.db.ExecContext(ctx, `
-		UPDATE runner_tests SET cert_issued_at = ? WHERE id = ? AND status = 'handed' AND cert_issued_at IS NULL`, now(), testID)
+		UPDATE runner_tests SET cert_issued_at = ? WHERE id = ? AND status = 'handed' AND cert_issued_at IS NULL`, timetext.Now(), testID)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -645,7 +646,7 @@ func (s *Service) narrowTestLogins(ctx context.Context, testID, runnerID string,
 	if n, _ := upd.RowsAffected(); n != 1 {
 		return nil // answered, timed out or closed meanwhile: its record stands
 	}
-	ts := now()
+	ts := timetext.Now()
 	for _, h := range hosts {
 		for _, l := range dropped {
 			// ON CONFLICT, never OR IGNORE: a CHECK's refusal must be an error.
@@ -685,7 +686,7 @@ func (s *Service) takeCertificateTestResult(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit, and what a refusal below undoes
-	ts := now()
+	ts := timetext.Now()
 	// Taken first: a second answer arriving at once finds the test taken and
 	// is told so (M6). A refusal below rolls the taking back.
 	taken, err := tx.ExecContext(ctx, `

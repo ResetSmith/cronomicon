@@ -9,7 +9,8 @@ import { useAgencyOptional } from "../../agency";
 import { Btn, Card, Chip, csrfHeader, errMsg, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
 import { AgencyContactCard } from "./AgencyContact";
 import { ConfirmDialog, SkeletonRows, SortableLabel, statusLabel } from "../../components/ui";
-import { globalAgencyName } from "../../globalName";
+import { agencyLabel } from "../../globalName";
+import { byCount, count } from "../../utils/words";
 
 type AlertRule = components["schemas"]["AlertRule"];
 type AlertRuleInput = components["schemas"]["AlertRuleInput"];
@@ -41,7 +42,7 @@ export function AlertsSection({ isGlobal }: { isGlobal: boolean }) {
   // cannot be told, and then the server decides.
   const agency = ag?.agency ?? (isGlobal ? GLOBAL_AGENCY : mine.length === 1 ? mine[0].id : "");
   const agencyName =
-    ag?.agencyName ?? (agency === GLOBAL_AGENCY ? globalAgencyName() : mine.find((a) => a.id === agency)?.name ?? agency);
+    ag?.agencyName ?? (agency ? agencyLabel(agency, mine.find((a) => a.id === agency)?.name) : "");
   // While /me/access loads, or if it cannot be read, nothing here claims the
   // agency is somebody else's: the controls stay live and the server decides.
   const known = isGlobal || access != null;
@@ -346,7 +347,7 @@ function PushTargetsCard(props: {
                 ) : (
                   <>
                     {" "}
-                    is named by {n === 1 ? "one rule" : `${n} rules`}: {n === 1 ? "it stops" : "they stop"} pushing to it.
+                    is named by {n === 1 ? "one rule" : `${n} rules`}: {byCount(n, "it stops", "they stop")} pushing to it.
                   </>
                 )}{" "}
                 Deleting is permanent.
@@ -585,6 +586,14 @@ function RuleFormFields(props: {
             <option value={form.trigger}>{triggerLabel(form.trigger)}</option>
           )}
         </select>
+        {/* 2.7.2 — no job run failed then, so a rule about one job stays quiet. */}
+        {form.trigger === "failure" && (
+          <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
+            {form.targetMode === "job"
+              ? "A workflow that fails because this job never started, or that was cut off (by a restart, say), alerts the All Jobs rules, not this one."
+              : "Also sent when a workflow fails because one of its steps never started, or was cut off (by a restart, say)."}
+          </div>
+        )}
       </div>
 
       <div>
@@ -719,7 +728,7 @@ function PushToCell({ r, targets }: { r: AlertRule; targets: AlertTarget[] | nul
       </span>
     );
   }
-  if (targets == null) return <>{ids.length === 1 ? "1 target" : `${ids.length} targets`}</>;
+  if (targets == null) return <>{count(ids.length, "target")}</>;
   return <>{ids.map((id) => targets.find((t) => t.id === id)).map((t, i) => t?.label || t?.service || ids[i]).join(", ")}</>;
 }
 

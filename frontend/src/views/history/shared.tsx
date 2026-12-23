@@ -1,23 +1,13 @@
 import { type CSSProperties, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { c } from "../../theme";
-import { CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel, statusTone } from "../../components/ui";
+import { Badge, CopyText, EmptyCell, Field as UIField, InlineLoading, statusLabel } from "../../components/ui";
 import { runnerLabel } from "../../components/score-model";
 import { CriticalChip } from "../../components/Annotation";
-import { fmtInAppZone } from "../../utils/datetime";
+import { isFailed } from "../../components/runVocabulary";
+import { shortId } from "../../utils/ids";
 
 // ── formatting ──────────────────────────────────────────────────────────────
-
-/** ISO timestamp → "Jun 9, 2026, 14:22" in the application timezone (§5.2). */
-export function fmtTime(iso?: string | null): string {
-  return fmtInAppZone(iso, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
 
 /** durationMs → "3m 24s" / "12s". */
 // fmtDuration re-exported from the shared datetime utils (CC.19).
@@ -58,22 +48,8 @@ export const mono = (): CSSProperties => ({
   fontVariantNumeric: "tabular-nums",
 });
 
-// shortTrace renders a UUIDv7 trace id as a compact, *visually distinct* token
-// (LB6). A UUIDv7 packs the 48-bit millisecond timestamp into its leading bytes,
-// so two runs minted in the same ~minute share an identical leading block — the
-// old `traceId.slice(0, 8)` showed only that shared timestamp prefix, making
-// distinct runs look like they share a trace id. Instead we drop the high
-// timestamp block (already conveyed by the adjacent time column) and show the
-// discriminating low-timestamp/sequence head plus the random tail, middle-ellipsis
-// style: `019ec1a6-3c4d-74f7-8bbc-86dfd09d5474` → `3c4d-74f7…d5474`. Callers keep
-// the full id in the cell's `title=` tooltip. Falls back to a raw middle-ellipsis
-// for any non-UUID id (e.g. legacy/manual ids).
-export function shortTrace(id?: string | null): string {
-  if (!id) return "—";
-  const p = id.split("-");
-  if (p.length === 5 && p[4].length >= 5) return `${p[1]}-${p[2]}…${p[4].slice(-5)}`;
-  return id.length > 14 ? `${id.slice(0, 6)}…${id.slice(-5)}` : id;
-}
+// shortTrace is utils/ids' shortId (2.7.2 F8), kept under its name here.
+export const shortTrace = shortId;
 
 // TraceId renders shortTrace on a single non-wrapping line with a click-to-copy
 // affordance (VC.9). The row it sits in is usually clickable, so copy stops
@@ -96,47 +72,16 @@ export function TraceId({ id, color }: { id?: string | null; color?: string }) {
 
 // ── small components ─────────────────────────────────────────────────────────
 
-export function Card({ children }: { children: ReactNode }) {
-  return (
-    <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, overflow: "hidden" }}>
-      {children}
-    </div>
-  );
-}
-
 // History result/status badge — renders the canonical six-state vocabulary
 // (V1.1-4): Success · Failed · Warn · Skipped · Running · Paused. Colour + label
 // come from the single shared source (components/ui) so every status surface
-// reads the same. `queued` shows as Running; `running` keeps the pulsing dot.
+// reads the same. `running` keeps the pulsing dot.
+// 2.7.2 (F3): History's badge IS the kit's Badge (a border for the quiet
+// states, the 7px dot, the glow while running), so a Skipped run looks the
+// same on Jobs, Recent runs and History. It drew its own: a tinted fill, a
+// 6px dot, no glow.
 export function StatusBadge({ status }: { status?: string | null }) {
-  const { color, bg } = statusTone(status);
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        padding: "3px 10px",
-        borderRadius: c.radiusPill,
-        fontSize: c.fontXs,
-        fontWeight: 600,
-        color,
-        background: bg === "transparent" ? `${color}1a` : bg,
-        whiteSpace: "nowrap",
-      }}
-    >
-      <span
-        style={{
-          width: 6,
-          height: 6,
-          borderRadius: "50%",
-          background: color,
-          animation: status === "running" ? "pulse 2s infinite" : undefined,
-        }}
-      />
-      {status ? statusLabel(status) : "—"}
-    </span>
-  );
+  return <Badge status={status} label={status ? statusLabel(status) : "—"} />;
 }
 
 // Runner cell — which runner took a run (LR-50). It stands where the Executor
@@ -154,7 +99,7 @@ export function RunnerCell({ executor, runnerName }: { executor?: string | null;
     <span
       title={old ? "Ran from the server, by the in-app SSH executor (before v2.3.0)" : `Taken by runner ${label}`}
       style={{
-        fontSize: c.fontSm,
+        fontSize: "inherit",
         color: old ? c.textSec : c.text,
         whiteSpace: "nowrap",
         overflow: "hidden",
@@ -200,7 +145,7 @@ export function LostBadge() {
 
 /** True when a run is a runner-loss failure (D6). */
 export function isRunnerLost(status?: string | null, statusReason?: string | null): boolean {
-  return (status === "failure" || status === "danger" || status === "killed") && statusReason === "runner_lost";
+  return isFailed(status) && statusReason === "runner_lost";
 }
 
 // "Stopped" indicator (RX-23) — a human ended this run, whatever status it now
@@ -312,7 +257,7 @@ export function EmptyRow({ colSpan, title, hint, action }: { colSpan: number; ti
 // breakAll because these fields carry trace ids and hashes, which must wrap
 // anywhere rather than at word boundaries.
 export function Field({ label, isMono, children }: { label: string; isMono?: boolean; children: ReactNode }) {
-  return <UIField label={label} value={children} mono={isMono} breakAll />;
+  return <UIField label={label} value={children} mono={isMono} breakAll={isMono} />;
 }
 
 /**
@@ -332,21 +277,20 @@ export function definitionHref(kind: "job" | "workflow", uid: string, agency?: s
  */
 export function RunContact({ contact, critical, agencyContact }: { contact: string; critical: boolean; agencyContact?: string }) {
   return (
-    <>
-      {contact ||
-        (agencyContact ? (
-          <>
-            {agencyContact} <span style={{ color: c.textMuted }}>(agency)</span>
-          </>
-        ) : (
-          <span style={{ color: c.textMuted }}>None set</span>
-        ))}
-      {critical && (
-        <span style={{ marginLeft: 8, display: "inline-flex", verticalAlign: "middle" }}>
-          <CriticalChip />
-        </span>
-      )}
-    </>
+    // A wrapping row: in a narrow cell the chip goes under the name, flush with it.
+    <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px" }}>
+      <span>
+        {contact ||
+          (agencyContact ? (
+            <>
+              {agencyContact} <span style={{ color: c.textMuted }}>(agency)</span>
+            </>
+          ) : (
+            <span style={{ color: c.textMuted }}>None set</span>
+          ))}
+      </span>
+      {critical && <CriticalChip />}
+    </span>
   );
 }
 
@@ -355,7 +299,6 @@ export function RunContact({ contact, critical, agencyContact }: { contact: stri
 // namespace for a pager. Re-exported here unchanged so the History/Workflows tabs'
 // existing `from "./shared"` imports keep compiling with no edits.
 export { usePager, Pager } from "../../components/ui";
-export type { PagerState } from "../../components/ui";
 
 export const filterBar: CSSProperties = {
   display: "flex",
@@ -364,3 +307,46 @@ export const filterBar: CSSProperties = {
   alignItems: "center",
   flexWrap: "wrap",
 };
+
+/**
+ * RunPivotChip — the list is of one run, or of what one run set off, because a
+ * link was followed: said, and taken away here (RX-17; on both run tabs since
+ * 2.7.2). A filter nobody chose on the page must be visible and reversible.
+ */
+export function RunPivotChip({ reactedTo, trace, onClear }: { reactedTo?: string; trace?: string; onClear?: () => void }) {
+  const [params, setParams] = useSearchParams();
+  return (
+    <span
+      data-testid="reacted-to-chip"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "5px 8px 5px 10px",
+        borderRadius: c.radiusChip,
+        border: `1px solid ${c.border}`,
+        background: c.accentBg,
+        color: c.text,
+        fontSize: c.fontSm,
+        whiteSpace: "nowrap",
+      }}
+    >
+      <span style={{ color: c.textSec }}>{reactedTo ? "Triggered by run:" : "Run:"}</span>
+      <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{shortId(reactedTo || trace || "")}</strong>
+      <button
+        onClick={() => {
+          const next = new URLSearchParams(params);
+          next.delete("reactedTo");
+          next.delete("trace");
+          setParams(next, { replace: true });
+          onClear?.();
+        }}
+        aria-label="Clear the run pivot"
+        title="Show runs from every cause"
+        style={{ background: "none", border: "none", color: c.textSec, cursor: "pointer", fontSize: c.fontSm, padding: 0, lineHeight: 1 }}
+      >
+        ✕
+      </button>
+    </span>
+  );
+}

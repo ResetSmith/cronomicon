@@ -20,9 +20,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // Execer is the subset of *sql.DB / *sql.Tx these writers need.
@@ -281,7 +281,7 @@ func stampOr(at string) string {
 	if at != "" {
 		return at
 	}
-	return time.Now().UTC().Format(time.RFC3339)
+	return timetext.Now()
 }
 
 func nullStr(s string) any {

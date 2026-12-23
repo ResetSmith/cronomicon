@@ -8,31 +8,9 @@ import { useNameDisambiguator } from "../../utils/disambiguate";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
-import {
-  EmptyRow,
-  ErrorMsg,
-  Field,
-  FilterSelect,
-  Loading,
-  Pager,
-  SearchInput,
-  StatusBadge,
-  RunnerCell,
-  LostBadge,
-  StoppedBadge,
-  isRunnerLost,
-  filterBar,
-  fmtDuration,
-  fmtTime,
-  mono,
-  RunContact,
-  definitionHref,
-  TraceId,
-  td,
-  th,
-  usePager,
-} from "./shared";
-import { Btn, CappedList, DetailCell, DetailPanel, Section, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel } from "../../components/ui";
+import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, td, th, usePager } from "./shared";
+import { Btn, BtnLink, CappedList, CopyText, fieldLabelStyle, DetailCell, Section, When, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel, statusTone } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
@@ -41,7 +19,11 @@ import { RunNotesCell, RunNotesPanel } from "./RunNotes";
 import { RefreshScope } from "../../components/RefreshScope";
 import { setupActionWords } from "../scopes/setupWords";
 import { freezesWords, type FreezeOverrideRecord } from "../freezes/freezeWords";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtStamp, fmtStampFull } from "../../utils/datetime";
+import { TRIGGERED_BY, TRIGGER_WORDS, inWorkflow, isFailed, runTrigger, type TriggerFilter } from "../../components/runVocabulary";
+import { Reason } from "../../components/Reason";
+import { shortId } from "../../utils/ids";
+import { byCount } from "../../utils/words";
 
 interface Run {
   /** 2.7.0 — the job's own target groups this run was limited to; absent on a run with none. */
@@ -92,6 +74,7 @@ interface Run {
   runnerTag?: string | null;
   status?: string;
   statusReason?: string | null;
+  statusReasonText?: string;
   // CAL — the STRUCTURED provenance of a calendar suppression. The ?calendar=
   // filter matches on this column, never on statusReason's wording, so a copy
   // edit to the message can never break the audit query.
@@ -110,6 +93,8 @@ interface Run {
   /** The name of the runner that took the run — the run's own copy, kept after the runner is gone. */
   runnerName?: string | null;
   workflowTraceId?: string | null;
+  /** 2.7.2 — the workflow whose step it was, by the name it ran under. */
+  workflowName?: string | null;
   queuedAt?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
@@ -150,6 +135,17 @@ interface Run {
   } | null;
 }
 
+/** 2.7.2 — the workflow run a step's run belongs to, opened on its own tab in its agency. */
+export function WorkflowRunLink({ run }: { run: Pick<Run, "workflowTraceId" | "workflowName" | "ownerAgency"> }) {
+  const q = new URLSearchParams({ tab: "workflow-runs", trace: run.workflowTraceId ?? "" });
+  if (run.ownerAgency) q.set("agency", run.ownerAgency);
+  return (
+    <Link to={`/runs?${q.toString()}`} style={{ color: c.primary, textDecoration: "none" }} title="Open the workflow's run">
+      {run.workflowName || "a workflow"}
+    </Link>
+  );
+}
+
 // RX-17 — the forward because-of link. A reaction-fired run names its cause, and
 // the link pivots History to that run rather than describing it: an operator
 // following a cascade backwards wants the upstream's own row, with its log.
@@ -166,7 +162,7 @@ export function ReactionCauseLink({ runId, depth }: { runId: string; depth: numb
         style={{ fontFamily: c.mono, color: c.primary, textDecoration: "none" }}
         title="Open the JOB run whose completion caused this one"
       >
-        {runId.slice(0, 8)}
+        {shortId(runId)}
       </Link>
       <Link
         to={`/runs?tab=workflow-runs&trace=${q}`}
@@ -200,18 +196,17 @@ export function TriggeredRunsLink({ runId }: { runId: string }) {
   const link = { color: c.primary, textDecoration: "none" } as const;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <Link to={`/runs?reactedTo=${q}`} style={link} title="Jobs this run set off through a reaction">
-        jobs →
+      <Link to={`/runs?reactedTo=${q}`} style={link} title="Jobs this run set off through a reaction (none unless one watches it)">
+        Jobs
       </Link>
       <span style={{ color: c.textMuted }}>·</span>
       <Link
         to={`/runs?tab=workflow-runs&reactedTo=${q}`}
         style={link}
-        title="Workflows this run set off through a reaction"
+        title="Workflows this run set off through a reaction (none unless one watches it)"
       >
-        workflows →
+        Workflows
       </Link>
-      <span style={{ fontSize: c.fontXs, color: c.textMuted }}>(none unless a reaction watches this run)</span>
     </span>
   );
 }
@@ -228,7 +223,7 @@ const TYPES = ["All", ...RUN_TYPES];
 // is a *workflow-run* display status — the runs.status CHECK has no such value
 // (migration 260) — so an option for it on this tab could never match a row.
 // The Workflow Runs filter is where it belongs, and F-1 gave it one.
-const RESULTS = ["All", ...["success", "warning", "danger", "skipped", "running"].map((s) => statusLabel(s))];
+const RESULTS = ["All", ...["success", "warning", "danger", "skipped", "queued", "running"].map((s) => statusLabel(s))];
 
 // RX-22 — the "stopped by a human" filter's two-way label/wire mapping. The wire
 // values are the ?stopped= booleans the server reads (killedBy IS NOT NULL / IS
@@ -249,14 +244,8 @@ const STOPPED_WIRE: Record<string, string> = Object.fromEntries(
 // ?triggerKind=nonsense reads as unfiltered rather than silently returning
 // nothing while the control claims "All".
 const TRIGGER_ALL = "All";
-const TRIGGER_LABELS: Record<string, string> = {
-  "": TRIGGER_ALL,
-  reaction: "Reaction",
-  scheduled: "Schedule",
-  manual: "Manual",
-  workflow: "Workflow step",
-  webhook: "Webhook",
-};
+// 2.7.2 (F2): the shared words (runVocabulary), Setup run among them.
+const TRIGGER_LABELS: Record<string, string> = { "": TRIGGER_ALL, ...TRIGGER_WORDS };
 const TRIGGER_WIRE: Record<string, string> = Object.fromEntries(
   Object.entries(TRIGGER_LABELS).map(([wire, label]) => [label, wire]),
 );
@@ -299,18 +288,21 @@ function RunChip({ title, label, tone = "info" }: { title: string; label: string
   );
 }
 
+// 2.7.2: the shortened trace ID with its copy icon needs 130 (at 110 the icon
+// lay on the Type icon) and "Not acknowledged" needs 150; Type is an icon.
+// The defaults add up to 1340, what a 1600px window gives the table.
 const COL_W: Record<string, number> = {
-  job: 220,
-  trace: 110,
-  type: 110,
-  runner: 150,
-  schedule: 150,
-  started: 150,
-  completed: 150,
+  job: 210,
+  trace: 130,
+  type: 70,
+  runner: 130,
+  schedule: 120,
+  started: 180,
+  completed: 180,
   user: 140,
   duration: 100,
   status: 110,
-  notes: 130,
+  notes: 150,
 };
 
 // Sortable columns (TS-5/TS-23, the sorting-update plan). serverSide: the
@@ -376,7 +368,8 @@ export function ExecutionsTab() {
   // and mirroring it through state would let the two disagree after a Back.
   const reactedTo = searchParams.get("reactedTo") ?? "";
   // RX-17 — the forward pivot's landing spot: one run, by trace id.
-  const traceFocus = searchParams.get("trace") ?? "";
+  // Not a workflow run's: this tab stays mounted while Workflow Runs is shown.
+  const traceFocus = (searchParams.get("tab") ?? "executions") === "executions" ? (searchParams.get("trace") ?? "") : "";
   // 2.4.4 (SW-8) — the list is the agency in use's; a link to another agency's
   // run (an alert, a notice, a colleague) switches to its agency. Reading the
   // one run is not narrowed, and says whose it is.
@@ -436,7 +429,7 @@ export function ExecutionsTab() {
             // RX-22 — killedBy IS NOT NULL / IS NULL, server-side so the pager
             // and totals describe the filtered set.
             ...(stoppedFilter ? { stopped: stoppedFilter === "true" } : {}),
-            ...(triggerFilter ? { triggerKind: triggerFilter as "manual" | "scheduled" | "workflow" | "webhook" | "reaction" } : {}),
+            ...(triggerFilter ? { triggerKind: triggerFilter as TriggerFilter } : {}),
             // RX-17, the reverse link — "what did this run trigger?". Set only
             // by following a because-of link, never by a control: it is a
             // pivot, not a filter an operator composes.
@@ -604,7 +597,7 @@ export function ExecutionsTab() {
           {r.jobNameNow && (
             <RunChip title={`Ran as ${r.jobName ?? "—"}; the job is called ${r.jobNameNow} now`} label={`now ${r.jobNameNow}`} />
           )}
-          {r.workflowTraceId && <RunChip title={`Part of workflow run ${r.workflowTraceId}`} label="workflow" />}
+          {r.workflowTraceId && <RunChip title={`${r.workflowName ? `A step of the workflow ${r.workflowName}` : "A step of a workflow"} (run ${r.workflowTraceId})`} label={inWorkflow([r])} />}
           {/* 2.5.9 FO-6: started through a freeze, by a person, with a reason. */}
           {r.freezeOverride && (
             <RunChip
@@ -625,7 +618,7 @@ export function ExecutionsTab() {
           {unfilledInputs(r).length > 0 && (
             <RunChip
               tone="warning"
-              title={`Ran with ${unfilledInputs(r).length} required input${unfilledInputs(r).length === 1 ? "" : "s"} unfilled: ${unfilledInputs(r).join(", ")}`}
+              title={`Ran with ${unfilledInputs(r).length} required input${byCount(unfilledInputs(r).length, "", "s")} unfilled: ${unfilledInputs(r).join(", ")}`}
               label={`⚠ ${unfilledInputs(r).length} unfilled`}
             />
           )}
@@ -654,16 +647,21 @@ export function ExecutionsTab() {
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
       cell: (r) => r.scheduleName || <EmptyCell />,
     },
-    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.startedAt) },
+    { key: "started", label: "Started", sortKey: "started", width: COL_W.started, fixed: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.startedAt) },
     // 2.6.2 — hidden until asked for: Started and Duration say the same.
-    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtTime(r.completedAt) },
+    { key: "completed", label: "Completed", sortKey: "completed", width: COL_W.completed, fixed: true, defaultHidden: true, tdStyle: { color: c.textSec, fontSize: c.fontSm }, cell: (r) => fmtStamp(r.completedAt) },
     {
       key: "user",
-      label: "User",
+      label: TRIGGERED_BY,
       sortKey: "user",
       width: COL_W.user,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, overflow: "hidden", textOverflow: "ellipsis" },
-      cell: (r) => (r.manual ? (r.triggeredBy ?? <EmptyCell />) : "Cronomicon"),
+      // 2.7.2 (F2): how the run was started, in the shared words (it said
+      // "Cronomicon" for every run a person did not start).
+      cell: (r) => {
+        const by = runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName });
+        return <span title={by}>{by}</span>;
+      },
     },
     {
       key: "duration",
@@ -715,7 +713,7 @@ export function ExecutionsTab() {
             can produce a run of any result and "why did this run?" is the
             question the implicit reaction graph otherwise leaves unanswerable. */}
         <FilterSelect
-          label="Trigger"
+          label={TRIGGERED_BY}
           value={TRIGGER_LABELS[triggerFilter] ?? TRIGGER_ALL}
           options={Object.values(TRIGGER_LABELS)}
           onChange={(v) => setTriggerFilter(TRIGGER_WIRE[v] ?? "")}
@@ -732,38 +730,7 @@ export function ExecutionsTab() {
             the operator did not choose on this page must be visible and
             reversible, or the short table has no stated reason. */}
         {(reactedTo || traceFocus) && (
-          <span
-            data-testid="reacted-to-chip"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "5px 8px 5px 10px",
-              borderRadius: c.radiusChip,
-              border: `1px solid ${c.border}`,
-              background: c.accentBg,
-              color: c.text,
-              fontSize: c.fontSm,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span style={{ color: c.textSec }}>{reactedTo ? "Triggered by run:" : "Run:"}</span>
-            <strong style={{ fontWeight: 600, fontFamily: c.mono }}>{(reactedTo || traceFocus).slice(0, 8)}</strong>
-            <button
-              onClick={() => {
-                const next = new URLSearchParams(searchParams);
-                next.delete("reactedTo");
-                next.delete("trace");
-                setSearchParams(next, { replace: true });
-                pager.setPage(0);
-              }}
-              aria-label="Clear the run pivot"
-              title="Show runs from every cause"
-              style={{ background: "none", border: "none", color: c.textSec, cursor: "pointer", fontSize: c.fontSm, padding: 0, lineHeight: 1 }}
-            >
-              ✕
-            </button>
-          </span>
+          <RunPivotChip reactedTo={reactedTo} trace={traceFocus} onClear={() => pager.setPage(0)} />
         )}
         {/* CS-2 — a server-side filter the operator did not set from this page
             must be visible and reversible here. Without the chip, arriving from
@@ -858,7 +825,7 @@ export function ExecutionsTab() {
                   </HoverTr>
                   {expanded === r.traceId && (
                     <tr style={{ borderBottom: `1px solid ${c.border}` }}>
-                      <DetailCell colSpan={cols.visible.length} padding="16px 14px" background={c.bg}>
+                      <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" background={c.primaryBg}>
                         <RefreshScope>
                         <RunDetail traceId={r.traceId} />
                         </RefreshScope>
@@ -890,56 +857,137 @@ export function RunDetail({ traceId }: { traceId: string }) {
   const runRefs = useRunReferences(traceId);
 
   return (
-    // EP-4 Shape A — the drawer's own fetch (and, once EP-8 lands, its log tail).
-    <DetailPanel>
-      {detail.loading && <Loading />}
-      {detail.error && <ErrorMsg msg={detail.error} />}
-      {d && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12, marginBottom: 14 }}>
-          <Field label="Trace ID" isMono>
-            {d.traceId}
-          </Field>
-          {/* E-4: statusLabel, not the wire value. The collapsed row's badge
-              says "Failed"; expanding it used to say "danger", and appended a
-              raw statusReason like `runner_lost` that appears nowhere else in
-              the UI. */}
-          <Field label="Result">
-            {statusLabel(d.status)}
-            {d.statusReason ? ` (${d.statusReason.replace(/_/g, " ")})` : ""}
-            {isRunnerLost(d.status, d.statusReason) && (
-              <span style={{ marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
-                <LostBadge />
+    // 2.7.2: in the job panel's format (panelParts.tsx).
+    <PanelStack>
+      <PanelBar
+        actions={
+          d?.jobUid && (
+            <BtnLink to={definitionHref("job", d.jobUid, d.ownerAgency)}>Open job</BtnLink>
+          )
+        }
+      >
+        {d && (
+          <>
+            {(d.setupAction || d.jobName) && (
+              <strong style={{ color: c.text, marginRight: 10 }}>{d.setupAction ? `Setup: ${setupActionWords(d.setupAction)}` : d.jobName}</strong>
+            )}
+            {d.jobNameNow && (
+              <span style={{ marginRight: 10 }}>
+                called {d.jobNameNow} now; this run was made as {d.jobName}
               </span>
             )}
-            {/* RX-23/RX-5 — killedBy is the provenance half of a disposition:
-                the status says what it was recorded as, this says a human did
-                it. Naming them here is the detail view's job. */}
-            {d.killedBy && (
-              <>
-                <span style={{ marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
-                  <StoppedBadge by={d.killedBy} />
-                </span>
-                <span style={{ color: c.textMuted }}> stopped by {d.killedBy}</span>
-              </>
+            <CopyText text={d.traceId} />
+          </>
+        )}
+      </PanelBar>
+      {detail.loading && <Loading />}
+      {/* On a sheet: danger ink is under 4.5:1 on the row's dark tint. */}
+      {detail.error && <Sheet><ErrorMsg msg={detail.error} /></Sheet>}
+      {d && (
+        <StatusStrip>
+          {/* E-4: statusLabel, not the wire value. The reason in words, a stored
+              code in its tooltip (P12-2). */}
+          <StripState
+            tone={statusTone(d.status).color}
+            title={
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {statusLabel(d.status)}
+                {isRunnerLost(d.status, d.statusReason) && <LostBadge />}
+                {/* RX-23/RX-5 — killedBy is the provenance half of a disposition:
+                    the status says what it was recorded as, this says a human did
+                    it. Naming them here is the detail view's job. */}
+                {d.killedBy && <StoppedBadge by={d.killedBy} />}
+              </span>
+            }
+          >
+            <When iso={d.startedAt ?? d.queuedAt} />
+            {d.durationMs != null && <>, took {fmtDuration(d.durationMs)}</>}
+            {d.killedBy && <div>Stopped by {d.killedBy}</div>}
+            {d.statusReason && (
+              <div style={{ color: c.textSec, marginTop: 3, overflowWrap: "anywhere" }}>
+                <Reason stored={d.statusReason} text={d.statusReasonText} />
+              </div>
             )}
-          </Field>
-          {/* 2.5.2 OP-2 — who to call about this run, and its job one click
-              away: the two things an operator mid-incident looked for here and
-              had to go to the agency's Jobs page to find. */}
+          </StripState>
+          {/* RX-17 — "why did this run?", answered by pointing rather than by
+              prose: the run whose end set it off, or the workflow's run. */}
+          <StripFact
+            label={TRIGGERED_BY}
+            value={
+              d.reactedToRunId ? (
+                <>
+                  Reaction to <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
+                </>
+              ) : d.workflowTraceId ? (
+                <>
+                  Workflow step of <WorkflowRunLink run={d} />
+                </>
+              ) : (
+                runTrigger({ kind: d.triggerKind, by: d.triggeredBy, schedule: d.scheduleName, setup: d.setupAction })
+              )
+            }
+          />
+          {/* Always present, as the Executor field was: "—" is the answer for a
+              run nobody has claimed, and a missing field would read as a
+              missing fact. */}
+          <StripFact label="Runner" value={<RunnerCell executor={d.executor} runnerName={d.runnerName} />}>
+            {d.scope && <>on scope {d.scope}</>}
+          </StripFact>
+          <StripFact flex="1 1 100px" label="Exit code" value={<span style={{ fontFamily: c.mono, color: d.exitCode ? c.danger : undefined }}>{d.exitCode ?? "—"}</span>} />
           {/* 2.5.9 FO-6: who started it during a freeze, why, and which. */}
           {d.freezeOverride && (
-            <Field label="Started during a freeze">
+            <StripRow>
               Started during {freezesWords(d.freezeOverride.freezes)} by <strong>{d.freezeOverride.by}</strong>
-              {d.freezeOverride.at && <> at {fmtInAppZone(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
-            </Field>
+              {d.freezeOverride.at && <> at {fmtStampFull(d.freezeOverride.at)}</>}: {d.freezeOverride.reason}
+            </StripRow>
           )}
+        </StatusStrip>
+      )}
+      {d && (
+      <Sheet columns>
+        <SheetColumn>
+        <Facts
+          items={[
+            { label: "Queued at", value: d.queuedAt && fmtStampFull(d.queuedAt) },
+            // Not "none" on a run that has yet to start or end: not there.
+            ...(d.startedAt ? [{ label: "Started at", value: fmtStampFull(d.startedAt) }] : []),
+            ...(d.completedAt ? [{ label: "Completed at", value: fmtStampFull(d.completedAt) }] : []),
+            // 2.5.2 OP-2 — who to call about this run.
+            ...(d.annotation
+              ? [
+                  {
+                    label: "Contact",
+                    value: (d.annotation.contact || d.annotation.agencyContact || d.annotation.critical) && (
+                      <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />
+                    ),
+                  },
+                ]
+              : []),
+            // RX-17 — the other direction: a reaction's coupling is invisible
+            // everywhere else, and an operator mid-incident needs whichever one
+            // they are standing on.
+            { label: "Set off", value: <TriggeredRunsLink runId={d.traceId} /> },
+            // RT-3 — the pin this run was DISPATCHED with, frozen at trigger time:
+            // one is intent, the runner that took it the outcome.
+            ...(d.runnerTag ? [{ label: "Pinned to runner tag", value: d.runnerTag, mono: true }] : []),
+            ...(d.scheduleName ? [{ label: "Schedule", value: d.scheduleName }] : []),
+            // CAL — the structured provenance of the suppression, named so the
+            // audit answer is legible on the row itself and not only in the filter.
+            ...(d.suppressedByCalendar ? [{ label: "Suppressed by calendar", value: d.suppressedByCalendar }] : []),
+            // SL-3 — the log below may be served from the archive tier once the
+            // local file is reaped; naming the moment it was copied is what lets
+            // an operator trust a log that outlived its disk.
+            ...(d.logArchivedAt ? [{ label: "Log archived to S3", value: fmtStampFull(d.logArchivedAt) }] : []),
+          ]}
+        />
+        {/* What needs the column's width stands under the grid. */}
           {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
               findings are. */}
           {d.setupAction && (
             <Field label="Setup run">
               {setupActionWords(d.setupAction)} on scope {d.scope || "—"}: the published setup playbook, with no job behind
               it. What it found on each host is on{" "}
-              <Link to="/scopes" style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
+              <Link to="/scopes" style={{ color: c.primary }}>
                 Scopes
               </Link>
               , in the scope's readiness table.
@@ -950,8 +998,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
             <Field label="SSH certificates">
               {(d.sshCertificates ?? []).map((cert) => (
                 <div key={cert.serial + cert.at} style={{ fontSize: c.fontSm, marginBottom: 4 }}>
-                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtInAppZone(cert.at)} for{" "}
-                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtInAppZone(cert.validBefore)}
+                  {cert.purpose === "renewal" ? "Renewal" : "Signed"} {fmtStampFull(cert.at)} for{" "}
+                  <strong>{cert.principals.join(", ") || "no login"}</strong>, valid until {fmtStampFull(cert.validBefore)}
                   {cert.sourceAddresses.length > 0 && <> from {cert.sourceAddresses.join(", ")}</>}; serial{" "}
                   <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.serial}</span>, key id{" "}
                   <span style={{ fontFamily: c.mono, fontSize: c.fontXs }}>{cert.keyId}</span>, CA{" "}
@@ -959,7 +1007,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
                   {cert.revokedAt && (
                     <span style={{ color: c.warning }}>
                       {" "}
-                      — revoked {fmtInAppZone(cert.revokedAt)}
+                      — revoked {fmtStampFull(cert.revokedAt)}
                       {cert.revokedBy ? ` (${cert.revokedBy})` : ""}
                     </span>
                   )}
@@ -967,79 +1015,19 @@ export function RunDetail({ traceId }: { traceId: string }) {
               ))}
             </Field>
           )}
-          {d.annotation && (
-            <Field label="Contact">
-              <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />
-            </Field>
-          )}
-          {d.jobUid && (
-            <Field label="Job">
-              <Link to={definitionHref("job", d.jobUid, d.ownerAgency)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
-                Open job
-              </Link>
-              {d.jobNameNow && (
-                <span style={{ color: c.textSec, marginLeft: 8 }}>
-                  called {d.jobNameNow} now; this run was made as {d.jobName}
-                </span>
-              )}
-            </Field>
-          )}
-          {/* RX-17 — "why did this run?", answered by pointing rather than by
-              prose. Both directions live here because a reaction's coupling is
-              invisible everywhere else: the forward link is a field on this row,
-              the reverse is a query, and an operator mid-incident needs whichever
-              one they are standing on. */}
-          {d.reactedToRunId && (
-            <Field label="Triggered by">
-              <ReactionCauseLink runId={d.reactedToRunId} depth={d.reactionDepth ?? 0} />
-            </Field>
-          )}
-          <Field label="Set off">
-            <TriggeredRunsLink runId={d.traceId} />
-          </Field>
-          {/* Always present, as the Executor field was: "—" is the answer for a
-              run nobody has claimed, and a missing field would read as a
-              missing fact. */}
-          <Field label="Runner">
-            <RunnerCell executor={d.executor} runnerName={d.runnerName} />
-          </Field>
-          {/* RT-3 — the pin this run was DISPATCHED with, frozen at trigger time.
-              Deliberately its own field beside the runner that actually took it:
-              one is intent, the other outcome. A run that waited an hour shows
-              WHAT it was waiting for here, which no other field can say. */}
-          {d.runnerTag && <Field label="Pinned to runner tag" isMono>{d.runnerTag}</Field>}
-          <Field label="Exit Code" isMono>
-            {d.exitCode ?? "—"}
-          </Field>
-          <Field label="Duration" isMono>
-            {fmtDuration(d.durationMs)}
-          </Field>
-          <Field label="Queued at">{fmtTime(d.queuedAt)}</Field>
-          <Field label="Started at">{fmtTime(d.startedAt)}</Field>
-          <Field label="Completed at">{fmtTime(d.completedAt)}</Field>
-          <Field label="Triggered By">{d.manual ? (d.triggeredBy ?? "—") : "Cronomicon (scheduled)"}</Field>
-          {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
-          {/* CAL — the structured provenance of the suppression, named so the
-              audit answer is legible on the row itself and not only in the filter. */}
-          {d.suppressedByCalendar && <Field label="Suppressed by calendar">{d.suppressedByCalendar}</Field>}
-          {d.killedBy && <Field label="Killed By">{d.killedBy}</Field>}
-          {d.scope && <Field label="Scope">{d.scope}</Field>}
-          {/* SL-3 — the log below may be served from the archive tier once the
-              local file is reaped; naming the moment it was copied is what lets
-              an operator trust a log that outlived its disk. */}
-          {d.logArchivedAt && <Field label="Log archived to S3">{fmtTime(d.logArchivedAt)}</Field>}
-        </div>
-      )}
-      {/* 2.5.2 OP4 — what a shift knew about this run, between its fields and
-          its log. Acknowledge is offered where it means something: a run that
-          failed, was stopped or lost, or is still running (it may be overdue). */}
-      {d && (
-        <RunNotesPanel
-          kind="run"
-          traceId={d.traceId}
-          agencyId={d.ownerAgency}
-          offerAck={["danger", "failure", "killed", "running"].includes(d.status ?? "")}
-        />
+        </SheetColumn>
+        {/* 2.5.2 OP4 — what a shift knew about this run. Acknowledge is offered
+            where it means something: a run that failed, was stopped or lost, or
+            is still running (it may be overdue). */}
+        <SheetColumn>
+          <RunNotesPanel
+            kind="run"
+            traceId={d.traceId}
+            agencyId={d.ownerAgency}
+            offerAck={isFailed(d.status) || d.status === "running"}
+          />
+        </SheetColumn>
+      </Sheet>
       )}
       {/* 2.7.0 — what the run was handed, where and as whom, under the Run
           dialog's headings in the past tense (.aidata/20261216-2.7.0-vocabulary-
@@ -1052,6 +1040,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
       {/* EP-8b — tail while the run is still going. `d` is the fetched detail,
           so a drawer opened on a queued run starts tailing as soon as it moves. */}
       {/* 2.7.0: folds like the sections above; folded, the log is not fetched. */}
+      <Sheet>
       <Section
         title="Log output (redacted)"
         collapseId="history.log"
@@ -1060,7 +1049,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
       >
         <RunLog traceId={traceId} label="" height="wide" active={d?.status === "running" || d?.status === "queued"} />
       </Section>
-    </DetailPanel>
+      </Sheet>
+    </PanelStack>
   );
 }
 
@@ -1071,9 +1061,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
 function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof RunReferences>[0]["refs"]; refsError?: string | null }) {
   const o = d.overrides ?? {};
   const line = (label: string, value: React.ReactNode, key?: string) => (
-    <div key={key} style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-      <span style={{ color: c.textSec }}>{label}: </span>
-      {value}
+    <div key={key} style={{ marginBottom: 10 }}>
+      <Field label={label}>{value}</Field>
     </div>
   );
   const mono = (v: string) => <code style={{ fontFamily: c.mono }}>{v}</code>;
@@ -1104,27 +1093,27 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
   const extraVars = o.ansibleExtraVars && Object.keys(o.ansibleExtraVars).length > 0 ? o.ansibleExtraVars : null;
   const advanced = flags.length > 0 || !!extraVars;
 
+  if (!o.ansibleCheck && !received && !ranWhere && !loggedIn && !advanced) return null;
   return (
-    <>
+    <Sheet style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {o.ansibleCheck && (
-        <div style={{ fontSize: c.fontSm, color: c.text, background: c.infoBg, border: `1px solid ${c.info}40`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 16 }}>
+        <div style={{ color: c.text }}>
           <strong style={{ color: c.info }}>Check mode (dry run)</strong> — ansible reported what would change and{" "}
           <strong>applied nothing</strong>. The result below records the rehearsal, not a deployment.
         </div>
       )}
-      <div style={{ display: "flex", flexDirection: "column", gap: 16, marginBottom: 16 }}>
       {received && (
         <Section
           title="What the script received"
           collapseId="history.received"
-          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${unfilled.length === 1 ? "" : "s"} unfilled` : undefined}
+          mark={unfilled.length > 0 ? `⚠ ${unfilled.length} required input${byCount(unfilled.length, "", "s")} unfilled` : undefined}
         >
           {/* T2.2 — the run-input audit leads: "this ran without a value someone
               said was required" is the first thing an auditor needs. */}
           {unfilled.length > 0 && (
             <div style={{ marginBottom: 8 }}>
               <div style={{ fontSize: c.fontSm, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}40`, borderRadius: c.radiusSurface, padding: "8px 10px" }}>
-                ⚠ Ran with {unfilled.length} required input{unfilled.length === 1 ? "" : "s"} unfilled: {mono(unfilled.join(", "))}
+                ⚠ Ran with {unfilled.length} required input{byCount(unfilled.length, "", "s")} unfilled: {mono(unfilled.join(", "))}
                 <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 6 }}>
                   {o.promptAcknowledged
                     ? "The operator was shown this in the Run dialog and chose to run without it."
@@ -1141,7 +1130,7 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
           )}
           {given.length > 0 && (
             <div style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 4 }}>Values it was given ({given.length})</div>
+              <div style={fieldLabelStyle("0 0 4px")}>Values it was given ({given.length})</div>
               <CappedList>
                 <ul aria-label="Values the run was given" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
                   {given.map(([k, v]) => (
@@ -1203,7 +1192,6 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
           {extraVars && line("Extra-vars", mono(Object.entries(extraVars).map(([k, v]) => `${k}=${v}`).join("   ")))}
         </Section>
       )}
-      </div>
-    </>
+    </Sheet>
   );
 }

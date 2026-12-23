@@ -14,6 +14,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/sshca"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The issuance ledger (2.5.8 SC-11, ssh_cert_issuances): every certificate an
@@ -91,7 +92,7 @@ func recordSSHIssuance(ctx context.Context, database *sql.DB, sl *SSHIssuerSlot,
 		       principals, extensions, source_addresses, valid_after, valid_before, purpose,
 		       trace_id, runner_id, runner_name, job_uid, job_name, scope_id, scope_name, test_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		db.NewID(), time.Now().UTC().Format(time.RFC3339), sl.AgencyID, sl.Issuer, sl.Slot, ssh.FingerprintSHA256(ca),
+		db.NewID(), timetext.Now(), sl.AgencyID, sl.Issuer, sl.Slot, ssh.FingerprintSHA256(ca),
 		strconv.FormatUint(c.Serial, 10), null(cert.StoreSerial), c.KeyId, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(c.Key))),
 		j(c.ValidPrincipals), j(ext), j(sources),
 		time.Unix(int64(c.ValidAfter), 0).UTC().Format(time.RFC3339), time.Unix(int64(c.ValidBefore), 0).UTC().Format(time.RFC3339),
@@ -120,7 +121,7 @@ func RevokeSSHIssuance(ctx context.Context, database *sql.DB, keyID string, seri
 		                         WHEN revoked_by IS NULL OR revoked_by = '' THEN ?
 		                         ELSE ? || ' [first revoked by: ' || revoked_by || ']' END
 		 WHERE key_id = ? AND serial = ?`,
-		time.Now().UTC().Format(time.RFC3339), SSHNotHandedOut, actor, actor, keyID, strconv.FormatUint(serial, 10))
+		timetext.Now(), SSHNotHandedOut, actor, actor, keyID, strconv.FormatUint(serial, 10))
 	return err
 }
 
@@ -129,7 +130,7 @@ func RevokeSSHIssuance(ctx context.Context, database *sql.DB, keyID string, seri
 // or the reaper as "system") does it in the transaction that deletes the
 // runner. The ledger has no foreign key, so the stamped rows outlive it.
 func StampRunnerCertificatesRevoked(ctx context.Context, tx *sql.Tx, runnerID, actor string) (int64, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := tx.ExecContext(ctx, `
 		UPDATE ssh_cert_issuances SET revoked_at = ?, revoked_by = ?
 		 WHERE runner_id = ? AND revoked_at IS NULL AND valid_before > ?`, now, actor, runnerID, now)

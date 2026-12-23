@@ -128,9 +128,9 @@ func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sou
 	// The row's agency must be this repository's, asked here as well as in
 	// handoverMarks: the takeover is the step that moves a definition, so it
 	// does not rely on its caller to have confined it (the review of HO2).
-	agencyOf := `COALESCE(NULLIF(owner_agency, ''), 'global')`
+	agencyOf := agencyid.Owner("owner_agency")
 	if kind == "job" {
-		agencyOf = `COALESCE(NULLIF(` + jobsAgencySQL + `, ''), 'global')`
+		agencyOf = agencyid.Owner(jobsAgencySQL)
 	}
 	//nolint:gosec // the table is one of three literals
 	res, err := tx.ExecContext(ctx, `
@@ -157,7 +157,7 @@ func (s *Service) takeOver(ctx context.Context, tx *sql.Tx, kind, uid, name, sou
 		// with the new source.
 		{"the reactions that watch it by name", `UPDATE reactions SET on_source = 'git', on_uid = ?
 		   WHERE on_kind = ? AND on_name = ? AND on_source = 'cronomicon' AND COALESCE(on_uid, '') = ''
-		     AND COALESCE(NULLIF(` + agencyid.DefinitionOf("reactions.owner_uid", "reactions.owner_kind") + `, ''), 'global') = ?`,
+		     AND ` + agencyid.Owner(agencyid.DefinitionOf("reactions.owner_uid", "reactions.owner_kind")) + ` = ?`,
 			[]any{uid, kind, name, s.agency()}},
 		{"its reference bindings", `UPDATE reference_bindings SET owner_source = 'git' WHERE owner_kind = ? AND owner_uid = ?`, []any{kind, uid}},
 		{"its deferred and parked runs", `UPDATE pending_runs SET source = 'git',

@@ -61,7 +61,8 @@ const openAgency = async (rolesAdmin: boolean) => {
 describe("an agency's group list (GA-1)", () => {
   it("says what an empty list means", async () => {
     await openAgency(true);
-    await waitFor(() => expect(screen.getByText("Groups (0)")).toBeTruthy());
+    expect(await screen.findByText("None: its administrators can grant access to no group")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Groups/ }));
     expect(screen.getByText(/cannot grant access to any group/)).toBeTruthy();
   });
 

@@ -164,14 +164,14 @@ type Config struct {
 	// client, so prefer a non-loopback Vault address where possible.
 	OutboundAllowLoopback bool
 
-	// GitLab integration (B3). These three (and CRONOMICON_GITLAB_TOKEN, read
-	// from the environment) configured Global's repository. Since 2.5.3 the
-	// built-in agency has no repository (CA-6), so nothing reads them: they are
-	// kept only to be named when set (settings.EnvSettingsIgnored, question 207).
-	GitLabBaseURL string
+	// GitLab integration (B3). These two (and CRONOMICON_GITLAB_TOKEN and
+	// CRONOMICON_GITLAB_BASE_URL, read from the environment where they are
+	// named) configured Global's repository. Since 2.5.3 the built-in agency
+	// has no repository (CA-6), so nothing reads them: they are kept only to be
+	// named when set (settings.EnvSettingsIgnored, question 207). 2.7.2 (B8)
+	// removed GitLabBaseURL, whose one other reader was a dead branch.
 	WebhookSecret string
-	// GitLabWriteBranch was Global's repository's GitOps branch (V1.1-10); see
-	// GitLabBaseURL.
+	// GitLabWriteBranch was Global's repository's GitOps branch (V1.1-10).
 	GitLabWriteBranch string
 	// GitFetchTimeout bounds ONE transfer of a sync: a fetch, a clone, or the
 	// update of one submodule. Every repository's syncs and publishes wait in
@@ -331,7 +331,6 @@ func Load() (*Config, error) {
 		OutboundAllowPrivate:    envBool("CRONOMICON_OUTBOUND_ALLOW_PRIVATE", true),
 		OutboundAllowLoopback:   envBool("CRONOMICON_OUTBOUND_ALLOW_LOOPBACK", false),
 		VaultSecretIDWrapped:    envBool("CRONOMICON_VAULT_SECRET_ID_WRAPPED", false),
-		GitLabBaseURL:           env("CRONOMICON_GITLAB_BASE_URL", ""),
 		WebhookSecret:           env("CRONOMICON_GITLAB_WEBHOOK_SECRET", ""),
 		GitLabWriteBranch:       env("CRONOMICON_GITLAB_WRITE_BRANCH", ""),
 		GitFetchTimeout:         envDuration("CRONOMICON_GIT_FETCH_TIMEOUT", DefaultGitFetchTimeout),

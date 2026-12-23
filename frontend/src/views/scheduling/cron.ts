@@ -1,7 +1,8 @@
 // Cron helpers for the Schedule builder — kept dependency-free on purpose
 // (no cron lib; the prototype's 5-field subset is all we need).
 
-import { appZoneParts, fmtInAppZone } from "../../utils/datetime";
+import { appZoneParts, clock, fmtInAppZone } from "../../utils/datetime";
+import { count as countWords } from "../../utils/words";
 
 export interface CronPreset {
   label: string;
@@ -55,13 +56,22 @@ const dowName = (f: string): string | null => {
   return null;
 };
 
+// clockTime is a cron field's hour and minute as the person reads a time:
+// "02:00" on the 24-hour clock, "2:00 AM" on the 12-hour one.
+function clockTime(hour: number, minute: number): string {
+  const mm = String(minute).padStart(2, "0");
+  if (clock() === "12h") return `${hour % 12 === 0 ? 12 : hour % 12}:${mm} ${hour < 12 ? "AM" : "PM"}`;
+  return `${String(hour).padStart(2, "0")}:${mm}`;
+}
+
 // Best-effort human summary for the common shapes; falls back to the raw expr.
 export function cronToHuman(expr: string): string {
   const p = expr.trim().split(/\s+/);
   if (p.length !== 5) return "Invalid expression — expected 5 fields (min hr dom mon dow)";
   const [min, hr, dom, mon, dow] = p;
-  const pad = (v: string) => v.padStart(2, "0");
-  const time = /^\d+$/.test(min) && /^\d+$/.test(hr) ? `${pad(hr)}:${pad(min)}` : null;
+  // 2.7.2 (UN-Q8): the time of day follows the person's clock ("At 2:00 AM"
+  // on a 12-hour one); the expression itself is untouched.
+  const time = /^\d+$/.test(min) && /^\d+$/.test(hr) ? clockTime(Number(hr), Number(min)) : null;
   const day = dowName(dow);
 
   if (min === "*" && hr === "*" && dom === "*" && mon === "*" && dow === "*") return "Every minute";
@@ -108,19 +118,6 @@ export interface CronPreview {
 export interface ActivationWindow {
   startAt?: string | null;
   endAt?: string | null;
-}
-
-export type WindowState = "pending" | "active" | "expired" | null;
-
-// Classifies a window the same way the backend does, so a badge rendered here
-// matches the windowState the server reports.
-export function windowState(win: ActivationWindow | undefined, now = Date.now()): WindowState {
-  const start = win?.startAt ? Date.parse(win.startAt) : NaN;
-  const end = win?.endAt ? Date.parse(win.endAt) : NaN;
-  if (Number.isNaN(start) && Number.isNaN(end)) return null;
-  if (!Number.isNaN(start) && now < start) return "pending";
-  if (!Number.isNaN(end) && now > end) return "expired";
-  return "active";
 }
 
 // Validates a window pair for the editors: both bounds optional, but a window
@@ -344,7 +341,7 @@ export function validateInterval(raw?: string | null): string | null {
 export function intervalToHuman(raw?: string | null): string {
   const ms = parseIntervalMs(raw);
   if (ms === null) return "";
-  const plural = (n: number, word: string) => `every ${n} ${word}${n === 1 ? "" : "s"}`;
+  const plural = (n: number, word: string) => `every ${countWords(n, word)}`;
   if (ms % 86_400_000 === 0) return plural(ms / 86_400_000, "day");
   if (ms % 3_600_000 === 0) return plural(ms / 3_600_000, "hour");
   if (ms % 60_000 === 0) return plural(ms / 60_000, "minute");

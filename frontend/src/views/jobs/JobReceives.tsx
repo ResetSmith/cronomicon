@@ -2,11 +2,12 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { CappedList, InlineLoading } from "../../components/ui";
+import { CappedList, InlineLoading, SubLabel } from "../../components/ui";
 import { JobKeyField, KEY_NEEDS_AGENT, ReferenceRow, refKey, useReferenceValidation } from "../../components/ReferenceBindings";
 import { KindTag, ScheduleValueRow, dot, refKindTag, replacedByNote, rowStyle, type ScheduleValue } from "../../components/receivesParts";
 import { isRunnerOnly } from "../../runtypes";
 import type { components } from "../../api/schema";
+import { byCount } from "../../utils/words";
 
 // The job's expanded panel: "What the script receives" (2.7.0), read-only, as
 // the composer's part of that name and the Run dialog's section list it. It
@@ -28,9 +29,6 @@ import type { components } from "../../api/schema";
 type ReferenceBinding = components["schemas"]["ReferenceBinding"];
 type Job = components["schemas"]["Job"];
 
-function SubLabel({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, color: c.textMuted, margin: "2px 0 4px" }}>{children}</div>;
-}
 
 /** The required inputs of a SCHEDULED job that nothing answers when a schedule
  *  fires (no default, no non-empty fixed value, no schedule value): every
@@ -100,17 +98,24 @@ export function JobReceives({
     return out;
   }, [jobQ.data, scriptQ.data, fromGit]);
   const refs = useMemo(() => effective.map((e) => e.b), [effective]);
-  const { byKey } = useReferenceValidation(refs, job.scope ?? "");
+  const { byKey } = useReferenceValidation(refs, job.scope ?? "", true);
   const vk = refKey;
 
   const ready = loaded && !jobQ.loading && !scriptQ.loading;
+  // A list that could not be read is not an empty one: it is said, never counted.
+  const unread = [
+    jobQ.error && !jobQ.data ? `the job declares: ${jobQ.error}` : "",
+    scriptQ.error && !scriptQ.data ? `its script ${scriptRef} declares: ${scriptQ.error}` : "",
+  ].filter(Boolean);
   const fixed = Object.entries(job.env ?? {});
   const scheduleValues: ScheduleValue[] = (job.schedules ?? []).flatMap((s) =>
     Object.entries(s.env ?? {}).map(([name, value]) => ({ schedule: s.sourceRef || s.name || "", name, value })),
   );
   const fixedNames = fixed.map(([k]) => k);
   const passthrough = isRunnerOnly(job.type) ? (job.envPassthrough ?? []) : [];
-  const count = ready ? (job.prompts ?? []).length + effective.length + fixed.length + scheduleValues.length + passthrough.length : null;
+  // A Git job's own key files are the editor's below, and are received like the rest.
+  const ownKeys = fromGit ? (jobQ.data?.bindings ?? []).filter((b) => b.kind === "key").length : 0;
+  const count = ready && unread.length === 0 ? ownKeys + (job.prompts ?? []).length + effective.length + fixed.length + scheduleValues.length + passthrough.length : null;
   useEffect(() => {
     onCount?.(count);
   }, [count, onCount]);
@@ -118,8 +123,9 @@ export function JobReceives({
   const unanswered = unschedulableInputs(job).length;
   const keysNeedAgent = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript) && !isRunnerOnly(job.type);
   const mark = [
+    ready && unread.length > 0 ? "could not all be read" : "",
     unresolved ? `${unresolved} will not resolve` : "",
-    unanswered ? `${unanswered} input${unanswered === 1 ? "" : "s"} no schedule can answer` : "",
+    unanswered ? `${unanswered} input${byCount(unanswered, "", "s")} no schedule can answer` : "",
     keysNeedAgent ? "key files need an agent" : "",
   ]
     .filter(Boolean)
@@ -131,10 +137,13 @@ export function JobReceives({
   if (!ready) return <InlineLoading what="what this job's runs receive" />;
 
   const appKeys = !fromGit && effective.some((e) => e.b.kind === "key" && !e.fromScript);
-  const nothing = !inputs && effective.length === 0 && fixed.length === 0 && scheduleValues.length === 0 && passthrough.length === 0 && !fromGit;
+  const nothing = !inputs && effective.length === 0 && fixed.length === 0 && scheduleValues.length === 0 && passthrough.length === 0 && !fromGit && unread.length === 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {unread.map((u) => (
+        <div key={u} style={{ fontSize: c.fontSm, color: c.danger, overflowWrap: "anywhere" }}>Could not read what {u}</div>
+      ))}
       {nothing && (
         <div style={{ fontSize: c.fontSm, color: c.textMuted }}>Nothing declared: this job&rsquo;s runs receive nothing from it.</div>
       )}
@@ -154,6 +163,7 @@ export function JobReceives({
               key={`${fromScript ? "s" : "j"}${vk(b)}`}
               b={b}
               v={byKey[vk(b)]}
+              quiet
               trailing={
                 <>
                   {refKindTag(b.kind)}
@@ -194,7 +204,7 @@ export function JobReceives({
       {appKeys && !isRunnerOnly(job.type) && (
         <div style={{ fontSize: c.fontXs, color: c.warning, maxWidth: "70ch" }}>{KEY_NEEDS_AGENT}</div>
       )}
-      {fromGit && <JobKeyField jobId={jobId} scope={job.scope ?? ""} runType={job.type} />}
+      {fromGit && !(jobQ.error && !jobQ.data) && <JobKeyField jobId={jobId} scope={job.scope ?? ""} runType={job.type} onChanged={jobQ.refetch} />}
     </div>
   );
 }

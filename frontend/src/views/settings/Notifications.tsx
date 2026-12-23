@@ -5,10 +5,11 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { globalOnly } from "../../api/globalAdmin";
-import { globalAgencyName } from "../../globalName";
-import { Btn, Card, Chip, ReadOnlyFields, csrfHeader, errMsg, fmtDateTime, inputStyle, lblStyle } from "./ui";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
+import { Btn, Card, Chip, ReadOnlyFields, csrfHeader, errMsg, inputStyle, lblStyle } from "./ui";
 import { InlineLoading, Rule } from "../../components/ui";
 import { appAddress } from "../../alertLink";
+import { fmtStamp } from "../../utils/datetime";
 
 type NotificationConfig = components["schemas"]["NotificationConfig"];
 type AlertTarget = components["schemas"]["AlertTarget"];
@@ -103,7 +104,7 @@ export function AlertLinkCard({ canWrite }: { canWrite: boolean }) {
             {how && (
               <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
                 {how}
-                {q.data?.at ? `, ${fmtDateTime(q.data.at)}` : ""}
+                {q.data?.at ? `, ${fmtStamp(q.data.at)}` : ""}
               </span>
             )}
             <span style={{ flex: 1 }} />
@@ -159,7 +160,7 @@ function LastSentLine({ lastSent }: { lastSent: NotificationConfig["lastSent"] }
           ) : (
             <span style={{ color: c.success }}>sent</span>
           )}{" "}
-          {fmtDateTime(v!.at)}
+          {fmtStamp(v!.at)}
         </span>
       ))}
     </div>
@@ -445,7 +446,7 @@ function RunNotificationsCard({ canWrite }: { canWrite: boolean }) {
 // whose card this is, reads every agency's, and Global's are kept.
 function GlobalTargets() {
   const q = useGet<AlertTarget[]>(() => api.GET("/alert-targets", { headers: allReadable }), []);
-  const list = (Array.isArray(q.data) ? q.data : []).filter((t) => t.ownerAgency === "global");
+  const list = (Array.isArray(q.data) ? q.data : []).filter((t) => t.ownerAgency === GLOBAL_AGENCY);
   const central = globalAgencyName();
   return (
     <>

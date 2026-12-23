@@ -18,6 +18,9 @@ const isRequired = (v: Variable) => v.default == null;
 // surfaces (Scripts detail, Run dialog, Job Composer); each passes a different
 // `satisfied` set (keys already provided) and an optional `onAdd` to wire a
 // missing variable into that surface's env editor.
+/** Whether a run type's scripts are not read for variables: then none found says nothing. */
+export const variablesNotRead = (runType?: string | null) => !!runType && NOT_ANALYZED.has(runType);
+
 export function ScriptVariablesPanel({
   variables,
   runType,
@@ -27,6 +30,7 @@ export function ScriptVariablesPanel({
   title = "Variables this script uses",
   emptyNote = "No environment variables referenced.",
   capped = false,
+  bare = false,
 }: {
   variables?: Variable[] | null;
   runType?: string | null;
@@ -37,15 +41,17 @@ export function ScriptVariablesPanel({
   emptyNote?: string;
   /** Stop the chips at about five rows and scroll (an expanded panel, 2.7.0); the heading has the count. */
   capped?: boolean;
+  /** No heading of its own: it stands in a Section that has one. */
+  bare?: boolean;
 }) {
   const vars = variables ?? [];
-  const notAnalyzed = !!runType && NOT_ANALYZED.has(runType);
+  const notAnalyzed = variablesNotRead(runType);
   const isSatisfied = (name: string) => satisfied?.has(name) ?? false;
   const missing = vars.filter((v) => !isSatisfied(v.name));
 
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+      {!bare && <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
         <span style={label()}>{title}</span>
         {!notAnalyzed && vars.length > 0 && <span style={{ fontSize: c.fontXs, color: c.textMuted }}>({vars.length})</span>}
         {onAdd && missing.length > 1 && (
@@ -58,7 +64,7 @@ export function ScriptVariablesPanel({
             + {addLabel} all missing ({missing.length})
           </button>
         )}
-      </div>
+      </div>}
 
       {notAnalyzed ? (
         <div style={note()}>Variable detection isn't available for {runType} scripts yet.</div>

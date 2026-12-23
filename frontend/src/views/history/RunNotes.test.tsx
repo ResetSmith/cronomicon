@@ -16,6 +16,14 @@ vi.mock("../../api/client", async (importOriginal) => {
   return { ...actual, api: { GET, POST } as unknown as typeof actual.api };
 });
 
+// The panel names agencies through the agency context, as on every page
+// (2.7.2: without one, an id is never shown as a name).
+vi.mock("../../agency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../agency")>();
+  const names: Record<string, string> = { Payroll: "Payroll", global: "Global" };
+  return { ...actual, useAgencyOptional: () => ({ nameOf: (id: string) => names[id] ?? id }) };
+});
+
 import { RunNotesCell, RunNotesPanel, relationLabel } from "./RunNotes";
 
 function state() {
@@ -53,8 +61,9 @@ describe("History's Notes column (2.5.2 OP-18)", () => {
     expect(cell({ acknowledged: false, count: 1 }, "danger")).toBe("1 note");
   });
   it("Not acknowledged on a failed, stopped or lost run nobody has taken up", () => {
+    // A stopped or lost run reaches the cell as "danger" too: the API maps
+    // every failure and kill to it (mapRunStatus), and sends nothing raw.
     expect(cell(undefined, "danger")).toBe("Not acknowledged");
-    expect(cell(undefined, "killed")).toBe("Not acknowledged");
   });
   it("nothing on a run that needs nothing", () => {
     expect(cell(undefined, "success")).toBe("");
@@ -87,7 +96,9 @@ describe("the run notes panel (2.5.2 OP4)", () => {
 
   it("acknowledges with the draft as its first note, and clears the draft", async () => {
     render(<RunNotesPanel kind="run" traceId="t-1" agencyId="Payroll" offerAck />);
-    await screen.findByText("No notes on this run yet.");
+    // 2.7.2: a run with no notes says nothing of them; the form is behind its button.
+    expect(screen.queryByLabelText("Add a note")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
     const box = screen.getByLabelText("Add a note") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "  Looking at it.  " } });
     fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
@@ -97,13 +108,16 @@ describe("the run notes panel (2.5.2 OP4)", () => {
     expect(opts.params.path.traceId).toBe("t-1");
     expect(opts.body).toEqual({ kind: "acknowledged", body: "Looking at it." });
     await waitFor(() => expect(screen.getByTestId("run-ack-state")).toBeTruthy());
-    expect(box.value).toBe("");
+    // Sent, so the form is away; opened again, it is empty.
+    expect(screen.queryByLabelText("Add a note")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    expect((screen.getByLabelText("Add a note") as HTMLTextAreaElement).value).toBe("");
   });
 
   it("adds a note only when there is text", async () => {
     render(<RunNotesPanel kind="workflow" traceId="wt-1" agencyId="Payroll" offerAck={false} />);
-    await screen.findByText("No notes on this run yet.");
-    const add = screen.getByRole("button", { name: "Add note" }) as HTMLButtonElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
+    const add = screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Add a note"), { target: { value: "Called on-call." } });
     expect(add.disabled).toBe(false);
@@ -116,15 +130,15 @@ describe("the run notes panel (2.5.2 OP4)", () => {
 
   it("offers no Acknowledge where it means nothing (a run that succeeded)", async () => {
     render(<RunNotesPanel kind="run" traceId="t-1" agencyId="Payroll" offerAck={false} />);
-    await screen.findByText("No notes on this run yet.");
+    expect(await screen.findByRole("button", { name: "Add note" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Acknowledge" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Add note" })).toBeTruthy();
   });
 
   it("takes an acknowledgement back, and a draft survives the thread being read again", async () => {
     ENTRIES = [{ id: 1, kind: "acknowledged", body: "", author: "j.ortiz@example.gov", relation: "outside", at: "2026-10-22T02:11:00Z" }];
     render(<RunNotesPanel kind="run" traceId="t-1" agencyId="Payroll" offerAck />);
     await screen.findByTestId("run-ack-state");
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
     fireEvent.change(screen.getByLabelText("Add a note"), { target: { value: "half-written" } });
     fireEvent.click(screen.getByRole("button", { name: "Remove acknowledgement" }));
     await waitFor(() => expect(screen.queryByTestId("run-ack-state")).toBeNull());
@@ -173,8 +187,9 @@ describe("the run notes panel (2.5.2 OP4)", () => {
     await screen.findAllByTestId("run-note");
     fireEvent.click(screen.getByRole("button", { name: "Next →" }));
     expect(screen.getAllByTestId("run-note")).toHaveLength(2);
-    fireEvent.change(screen.getByLabelText("Add a note"), { target: { value: "Rerun at 08:00." } });
     fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    fireEvent.change(screen.getByLabelText("Add a note"), { target: { value: "Rerun at 08:00." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
     await waitFor(() => expect(screen.getAllByTestId("run-note")[0].textContent).toContain("Rerun at 08:00."));
     expect(screen.getAllByTestId("run-note")).toHaveLength(10);
     expect(screen.getByText("1–10 of 13 notes")).toBeTruthy();

@@ -8,8 +8,9 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../compone
 import { RefreshScope } from "../components/RefreshScope";
 import { repoLabel, useRepoConnections } from "../components/RepoPicker";
 import { REPAIR_HINT, RepairDialog, useRepairAllowed, type RepairBody } from "../components/RepairDialog";
-import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, Field, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, RefreshButton, Rule, Section, SkeletonRows, StatTile, TableSurface, TagEditor, Toast, SortableLabel, TypeBadge, statusLabel, usePager } from "../components/ui";
-import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { AlertBanner, Badge, Btn, ConfirmDialog, CopyButton, CopyText, DetailCell, Disclosure, EmptyCell, HoverTr, InfoBody, InfoToggle, InlineLoading, Modal, Rule, Section, SkeletonRows, StatTile, TableSurface, Toast, SortableLabel, TypeBadge, statusLabel, usePager, When } from "../components/ui";
+import { RecentRuns } from "../components/RecentRuns";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripState, TagsSection, TrendCell, type Fact } from "../components/panelParts";
 import { useSectionOpen } from "../components/sectionChoices";
 import { TraceId } from "./history/shared";
 import { ReplaceRunnerDialog, type BindableScope } from "./scopes/ScopeRunners";
@@ -21,7 +22,7 @@ import type { components } from "../api/schema";
 import { c } from "../theme";
 import { clampPage, sliceForPage } from "../utils/pager";
 import { type SortColumn } from "../utils/sort";
-import { fmtInAppZone, fmtDuration } from "../utils/datetime";
+import { fmtStampFull } from "../utils/datetime";
 import { scrollIntoViewRespectingMotion } from "../utils/motion";
 import {
   RUNNER_INSTALL_SCRIPT_PATH,
@@ -48,6 +49,9 @@ import {
 } from "./runner-provision";
 import { globalAgencyName } from "../globalName";
 import { useInCentral } from "../components/CentralRunsNothing";
+import { agencyLabel } from "../globalName";
+import { byCount } from "../utils/words";
+import { isReachable, runnerStatusColor, runnerStatusLabel } from "./runners/status";
 
 // Ported from the prototype's RunnersSection (cronomicon-settings.jsx).
 // GET /runners, GET|POST /runners/registration-tokens (single-use, Phase 7),
@@ -167,6 +171,8 @@ type RunTypeName = (typeof RUN_TYPES)[number];
 // degraded. The floor is the server's own hold on a poll (below).
 export const POLL_INTERVAL_MIN_SECONDS = 30;
 export const POLL_INTERVAL_MAX_SECONDS = 90;
+/** A registration token's label limit, in characters (the server's and the spec's). */
+export const TOKEN_LABEL_MAX = 120;
 // How long the server holds a poll waiting for work (runner.pollTimeout). The
 // interval is how often a poll STARTS, so an idle agent with a free slot is
 // connected for this much of every interval: at this value, all the time. A
@@ -216,7 +222,7 @@ function toolchainSummary(tc: Runner["toolchains"]): string {
   const parts: string[] = [];
   if (tc.ansibleCore) parts.push(`ansible-core ${tc.ansibleCore}`);
   const n = tc.collections ? Object.keys(tc.collections).length : 0;
-  if (n > 0) parts.push(`${n} collection${n === 1 ? "" : "s"}`);
+  if (n > 0) parts.push(`${n} collection${byCount(n, "", "s")}`);
   if (tc.checkout) parts.push("checkout");
   if (tc.legacyVaultFile) parts.push("vault password file ignored (a job names its password)");
   if (tc.checkout) parts.push(tc.sandboxed ? "sandboxed" : "unsandboxed");
@@ -230,19 +236,6 @@ const UNDETERMINED_HOW =
   "This agent's lookup for the toolchain on its own host never returned, so it does not claim the run type and those runs stay queued. On RHEL 8 (systemd 239) its unit needs SystemCallErrorNumber=EPERM: run Copy upgrade command on the host, which adds it. Otherwise a directory on the agent's PATH is on a hung mount. The agent's journal names the lookup.";
 
 type Run = components["schemas"]["Run"];
-
-// A pill for the health-at-a-glance line. `tone` picks the accent colour.
-// Chip shape, not the round status pill (VU-17): three of its four uses carry a
-// measurement (heartbeat, load, sandbox mode), and the runner's actual status
-// pill is the one in the table row.
-function HealthPill({ label, value, tone }: { label: string; value: string; tone: string }) {
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: c.radiusChip, fontSize: c.fontXs, fontWeight: 600, background: `${tone}1f`, color: tone }}>
-      <span style={{ color: c.textMuted, fontFamily: c.sansCond, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.7, fontSize: c.fontXs }}>{label}</span>
-      {value}
-    </span>
-  );
-}
 
 // PlacementOffer surfaces a prior placement for an operator to confirm (DR-7).
 //
@@ -291,7 +284,7 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
     onSaved();
   };
 
-  const when = sugg.deregisteredAt ? fmtInAppZone(sugg.deregisteredAt) : "";
+  const when = sugg.deregisteredAt ? fmtStampFull(sugg.deregisteredAt) : "";
   return (
     <div style={{ background: c.panel, border: `1px solid ${c.border}`, borderRadius: c.radiusSurface, padding: 12, marginBottom: 10 }}>
       <div style={{ fontFamily: c.sansCond, textTransform: "uppercase", fontSize: c.fontXs, letterSpacing: 0.5, color: c.textSec, marginBottom: 6 }}>
@@ -309,25 +302,25 @@ function PlacementOffer({ runner, onSaved }: { runner: Runner; onSaved: () => vo
           the sentence above. */}
       {(sugg.scopes ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          {(sugg.scopes ?? []).length === 1 ? "Scope " : "Scopes "}
-          <strong>{(sugg.scopes ?? []).join(", ")}</strong> {(sugg.scopes ?? []).length === 1 ? "is" : "are"} still bound to it,
-          so {(sugg.scopes ?? []).length === 1 ? "its" : "their"} runs are waiting. Restoring re-points{" "}
-          {(sugg.scopes ?? []).length === 1 ? "it" : "them"} at this runner.
+          {byCount((sugg.scopes ?? []).length, "Scope ", "Scopes ")}
+          <strong>{(sugg.scopes ?? []).join(", ")}</strong> {byCount((sugg.scopes ?? []).length, "is", "are")} still bound to it,
+          so {byCount((sugg.scopes ?? []).length, "its", "their")} runs are waiting. Restoring re-points{" "}
+          {byCount((sugg.scopes ?? []).length, "it", "them")} at this runner.
         </p>
       )}
       {(sugg.keys ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          {(sugg.keys ?? []).length === 1 ? "SSH key " : "SSH keys "}
-          <strong>{(sugg.keys ?? []).join(", ")}</strong> {(sugg.keys ?? []).length === 1 ? "is" : "are"} still assigned to it,
-          so this runner is not handed {(sugg.keys ?? []).length === 1 ? "it" : "them"}. Restoring moves{" "}
-          {(sugg.keys ?? []).length === 1 ? "the assignment" : "the assignments"} here.
+          {byCount((sugg.keys ?? []).length, "SSH key ", "SSH keys ")}
+          <strong>{(sugg.keys ?? []).join(", ")}</strong> {byCount((sugg.keys ?? []).length, "is", "are")} still assigned to it,
+          so this runner is not handed {byCount((sugg.keys ?? []).length, "it", "them")}. Restoring moves{" "}
+          {byCount((sugg.keys ?? []).length, "the assignment", "the assignments")} here.
         </p>
       )}
       {(sugg.grants ?? []).length > 0 && (
         <p style={{ margin: "0 0 8px", fontSize: c.fontSm, color: c.warning }}>
-          SSH certificate {(sugg.grants ?? []).length === 1 ? "grant" : "grants"} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
-          {(sugg.grants ?? []).length === 1 ? "is" : "are"} still the previous runner's. Restoring moves{" "}
-          {(sugg.grants ?? []).length === 1 ? "it" : "them"} here.
+          SSH certificate {byCount((sugg.grants ?? []).length, "grant", "grants")} <strong>{(sugg.grants ?? []).join(", ")}</strong>{" "}
+          {byCount((sugg.grants ?? []).length, "is", "are")} still the previous runner's. Restoring moves{" "}
+          {byCount((sugg.grants ?? []).length, "it", "them")} here.
         </p>
       )}
       {sugg.carriesLocalKeys && (
@@ -390,7 +383,7 @@ function ScopesServed({
   onSaved,
 }: {
   runner: Runner;
-  scopes: string[];
+  scopes: string[] | null;
   /** The caller holds configureApp somewhere. Replace is judged by the server on the
    *  SCOPES this runner is bound to (LR-62), not on who owns the runner, so the
    *  button follows the flat permission and the server decides. */
@@ -456,6 +449,8 @@ function ScopesServed({
       )}
     </div>
   );
+  // Not read yet, or not readable: neither is "none".
+  if (scopes == null) return <span style={{ color: c.textMuted }}>{handover}<Toast message={done} /></span>;
   if (scopes.length === 0) {
     // The confirmation outlives the list it describes: after a hand-over this
     // runner serves nothing, and that is exactly when the message is wanted.
@@ -486,7 +481,7 @@ function ScopesServed({
         )}
       </div>
       <div style={{ marginTop: 6, fontSize: c.fontXs, color: c.textSec }}>
-        If this runner goes offline or is removed, {scopes.length === 1 ? "this scope's" : "these scopes'"} runs wait —
+        If this runner goes offline or is removed, {byCount(scopes.length, "this scope's", "these scopes'")} runs wait —
         they do not move to another runner by themselves.
       </div>
       {replacing && (
@@ -739,7 +734,7 @@ function OwnerAndServes({ runner, onSaved }: { runner: Runner; onSaved: () => vo
 // RunnerTagsEditor edits a runner's operator-authored tags inline (like the Jobs
 // tag editor), committing each change via PUT /runner-tags/{id}. Optimistic;
 // reverts on error (e.g. a server-side cap 422).
-function RunnerTagsEditor({ runner, onSaved }: { runner: Runner; onSaved: () => void }) {
+function RunnerTags({ runner, onSaved }: { runner: Runner; onSaved: () => void }) {
   const [tags, setTags] = useState<string[]>(runner.tags ?? []);
   const [err, setErr] = useState<string | null>(null);
 
@@ -765,13 +760,16 @@ function RunnerTagsEditor({ runner, onSaved }: { runner: Runner; onSaved: () => 
   };
 
   return (
-    <div>
-      {/* Tags are the owner's to edit, like every write on the row (LR-59). */}
-      <div title={notOwnerWhy(runner) || undefined}>
-        <TagEditor tags={tags} onChange={save} disabled={!!notOwnerWhy(runner)} />
-      </div>
-      {err && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 4 }}>Save failed: {err}</div>}
-    </div>
+    // Tags are the owner's to edit, like every write on the row (LR-59).
+    <TagsSection
+      collapseId="runners.tags"
+      tags={tags}
+      onChange={save}
+      disabled={!!notOwnerWhy(runner)}
+      title={notOwnerWhy(runner) || undefined}
+      error={err && `Save failed: ${err}`}
+      info="Tags are labels kept in Cronomicon only, for grouping and filtering runners. Nothing is dispatched on a tag."
+    />
   );
 }
 
@@ -812,7 +810,7 @@ function SecretInjectionEditor({ runner, canConfig, onSaved }: { runner: Runner;
     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <div
         onClick={toggle}
-        title={canConfig ? undefined : notOwnerWhy(runner) || "Requires the Configure App permission"}
+        title={canConfig ? undefined : notOwnerWhy(runner) || "Requires the Configure permission"}
         style={{
           width: 36,
           height: 20,
@@ -859,6 +857,7 @@ function RunnerDetail({
   runner,
   serverVersion,
   servedScopes,
+  servedError,
   successor,
   onSuccessor,
   canConfig,
@@ -872,7 +871,9 @@ function RunnerDetail({
   runner: Runner;
   serverVersion?: string | null;
   /** SB — the scopes bound to this runner, by name. */
-  servedScopes: string[];
+  /** null until the scopes were read (servedError: why they were not). */
+  servedScopes: string[] | null;
+  servedError?: string | null;
   /** SB — the runner this one's scopes were just handed to; see ScopesServed. */
   successor: KeyRunner | null;
   onSuccessor: (to: KeyRunner | null) => void;
@@ -898,7 +899,7 @@ function RunnerDetail({
   );
   const runsPg = paged<Run>(runsQ.data);
   const runs = runsPg.items;
-  // Reliability, the trend and "Currently running" describe the MOST RECENT runs
+  // The trend and "Currently running" describe the MOST RECENT runs
   // — pin them to page 1's rows while the operator browses older pages, rather
   // than silently recomputing "recent" over page N.
   const [recent, setRecent] = useState<Run[]>([]);
@@ -908,18 +909,13 @@ function RunnerDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runsQ.data, runsQ.loading, runsPager.page]);
 
-  // Reliability/throughput over the most recent page of job runs.
-  const terminal = recent.filter((r) => r.status !== "running" && r.status !== "queued");
-  const successes = terminal.filter((r) => r.status === "success").length;
-  const successRate = terminal.length ? Math.round((successes / terminal.length) * 100) : null;
-  const durs = terminal.filter((r) => r.durationMs != null).map((r) => r.durationMs as number);
-  const avgDur = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null;
+  const noJobs = runsQ.error || !runsQ.data ? undefined : runsPg.totalItems === 0;
   const inflight = recent.filter((r) => r.status === "running" || r.status === "queued");
 
   const tc = runner.toolchains;
   const load = runner.load ?? 0;
   const max = runner.maxConcurrent ?? 0;
-  const sc = statusColor(runner.status);
+  const sc = runnerStatusColor(runner.status);
   const sandboxed = tc == null || tc.sandboxed == null ? null : tc.sandboxed;
   const local = isLocal(runner);
   const ms = runner.managedSettings ?? null;
@@ -941,14 +937,12 @@ function RunnerDetail({
   // purpose — the compact row directly above already shows them (R4); the health
   // pills own status/load.
   const upgradeHow = `Run "Copy upgrade command" (top right) as root on ${runner.name}. It downloads this server's agent binary for the host's architecture, verifies it against SHA256SUMS, swaps ${AGENT_BIN_PATH} (keeping the old one at .prev) and restarts the service. Registration, id and config are untouched — a checksum mismatch aborts before anything is replaced.`;
-  const overview: { label: string; value: React.ReactNode; mono?: boolean; wide?: boolean; present: boolean }[] = [
-    { label: "Runner ID", mono: true, wide: true, present: !!runner.id, value: runner.id ? <CopyText text={runner.id} /> : null },
-    { label: "OS", present: !!runner.os, value: runner.os },
-    { label: "Inventory", present: true, value: runner.inventory ?? "cronomicon" },
+  const overview: Fact[] = [
+    { label: "OS", value: runner.os },
+    { label: "Inventory", value: runner.inventory ?? "cronomicon" },
     {
       label: "Version",
-      present: !!runner.version,
-      value: (
+      value: runner.version && (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontFamily: c.mono }}>v{runner.version}</span>
           {behind ? (
@@ -966,8 +960,7 @@ function RunnerDetail({
     },
     {
       label: "Key names",
-      present: keyNames.length > 0,
-      value: (
+      value: keyNames.length > 0 && (
         <span
           title="Local credential names this runner can resolve to a private key (from its key-map / key-dir). Names only — never key material. A host's authKeyEnvVar must match one of these for this runner to authenticate."
           style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", cursor: "help" }}
@@ -981,62 +974,58 @@ function RunnerDetail({
       ),
     },
   ];
-  const missing = overview.filter((f) => !f.present).map((f) => f.label);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20, marginTop: 4, fontSize: c.fontSm }}>
-      {/* Top strip (R6): health at a glance on the left, the per-runner action
-          bar on the right — one consistent home for every action. */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <HealthPill label="Status" value={runner.status === "draining" ? `Draining (${load} active)` : (runner.status ?? "unknown")} tone={sc} />
-        <HealthPill label="Heartbeat" value={timeAgo(runner.lastHeartbeatAt)} tone={runner.status === "offline" ? c.danger : c.textSec} />
-        <HealthPill label="Load" value={`${load}/${max}`} tone={max > 0 && load >= max ? c.danger : c.textSec} />
-        <HealthPill
-          label="Sandbox"
-          value={sandboxed == null ? "unknown" : sandboxed ? "Sandboxed" : "Unsandboxed"}
-          tone={sandboxed == null ? c.textSec : sandboxed ? c.success : c.warning}
-        />
-        {/* EP-4 Shape A — Refresh joins the existing per-runner action bar and
-            leads it, so the non-destructive control is not beside Deregister.
-            The span is unconditional now (Refresh is always offered) where the
-            actions themselves stay gated. */}
-        <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
-          <RefreshButton />
-          {actions}
-        </span>
-      </div>
+    // 2.7.2: in the job panel's format (panelParts.tsx).
+    <PanelStack style={{ marginTop: 4 }}>
+      {/* EP-4 Shape A — Refresh leads the per-runner actions (R6), so the
+          non-destructive control is not beside Deregister. */}
+      <PanelBar actions={actions}>
+        {runner.id && (
+          <>
+            Runner ID <CopyText text={runner.id} />
+          </>
+        )}
+      </PanelBar>
 
-      {/* R2 — two columns at wide viewports: configuration (left), activity
-          (right). Flex-basis wrap collapses this to one column when narrow. */}
-      {/* The columns end level (2026-12-15): they stretch to the taller one, and
-          Recent jobs, last in the activity column, fills what is left of it. */}
-      <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "stretch" }}>
-        <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+      {/* Is it up, is it busy, how have its jobs gone. */}
+      <StatusStrip>
+        <StripState tone={sc} title={runner.status === "draining" ? `Draining (${load} active)` : runnerStatusLabel(runner.status)}>
+          {/* Liveness stays relative and ticks (2.7.2 UN-Q12), the stamp in its title. */}
+          Heartbeat <When iso={runner.lastHeartbeatAt} relative empty="never" />
+        </StripState>
+        <TrendCell runs={recent} />
+        <StripFact flex="1 1 120px" label="Load" value={<span style={{ color: max > 0 && load >= max ? c.danger : undefined }}>{`${load}/${max}`}</span>}>
+          {max > 0 && load >= max ? "Every slot is taken" : undefined}
+        </StripFact>
+        <StripFact
+          flex="1 1 140px"
+          label="Sandbox"
+          value={<span style={{ color: sandboxed === false ? c.warning : undefined }}>{sandboxed == null ? "Unknown" : sandboxed ? "Sandboxed" : "Unsandboxed"}</span>}
+        />
+      </StatusStrip>
+
+      {/* R2 — two sheets side by side at wide viewports: configuration (left),
+          activity (right), one under the other when narrow. They end level
+          (2026-12-15): Recent jobs, last in the activity sheet, fills what is
+          left of it. */}
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: noJobs && inflight.length === 0 ? "flex-start" : "stretch" }}>
+        <Sheet style={{ flex: "1 1 460px", display: "flex", flexDirection: "column", gap: 22 }}>
           {/* Overview facts — populated fields only (R5), in an aligned grid so
               labels form scanning columns. FX-14: Protocol and Registered stay in
               the Registration section, the one place that carries them. */}
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              {overview.filter((f) => f.present).map((f) => (
-                <div key={f.label} style={f.wide ? { gridColumn: "span 2" } : undefined}>
-                  <Field label={f.label} value={f.value} mono={f.mono} />
-                </div>
-              ))}
-            </div>
-            {missing.length > 0 && (
-              <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 10 }}>Not recorded: {missing.join(" · ")}</div>
-            )}
-          </div>
+          <Facts none="Not recorded" items={overview} />
 
           {/* Registration provenance */}
           <Section title="Registration" collapseId="runners.registration">
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              <Field label="Registered at" value={runner.registeredAt ? fmtDate(runner.registeredAt) : "—"} mono />
-              <Field label="Protocol version" value={runner.protocolVersion != null ? `v${runner.protocolVersion}` : "—"} mono />
-              <Field
-                label="Created by token"
-                value={
-                  runner.registrationTokenId ? (
+            <Facts
+              none="Not recorded"
+              items={[
+                { label: "Registered at", value: runner.registeredAt && fmtStampFull(runner.registeredAt) },
+                { label: "Protocol version", value: runner.protocolVersion != null && `v${runner.protocolVersion}`, mono: true },
+                {
+                  label: "Created by token",
+                  value: runner.registrationTokenId && (
                     <button
                       onClick={() => onScrollToToken(runner.registrationTokenId!)}
                       style={{ background: "none", border: "none", padding: 0, color: c.primary, cursor: "pointer", fontSize: c.fontSm, textDecoration: "underline", fontFamily: c.mono }}
@@ -1044,12 +1033,10 @@ function RunnerDetail({
                     >
                       Token #{runner.registrationTokenId}
                     </button>
-                  ) : (
-                    <span style={{ color: c.textMuted }}>— (pre-provenance runner)</span>
-                  )
-                }
-              />
-            </div>
+                  ),
+                },
+              ]}
+            />
           </Section>
 
           {/* Managed settings summary (read-only) + Edit. The former standalone
@@ -1078,34 +1065,38 @@ function RunnerDetail({
             }
             info="Server-managed overrides pushed to the agent: max concurrent jobs, poll interval, sandbox caps, checkout policy and capability mask. When none are set the runner uses its local config."
             actions={
-              <Btn small onClick={onEditSettings} disabled={!!notOwnerWhy(runner)} title={notOwnerWhy(runner) || undefined}>
-                ⚙ Edit
+              <Btn small onClick={onEditSettings} disabled={!!notOwnerWhy(runner)} title={notOwnerWhy(runner) || undefined} ariaLabel="Edit managed settings">
+                Edit
               </Btn>
             }
+            unset={ms == null && "None: the agent's own config"}
           >
             {ms == null ? (
-              <span style={{ color: c.textMuted }}>No server-managed overrides — the runner uses its local config.</span>
+              <span style={{ fontSize: c.fontSm, color: c.textSec }}>Nothing is set here, so the runner uses its own config.</span>
             ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-                <Field label="Max concurrent" value={ms.maxConcurrent != null ? String(ms.maxConcurrent) : "—"} mono />
-                <Field label="Poll interval" value={ms.pollIntervalSeconds != null ? `${ms.pollIntervalSeconds}s` : "—"} mono />
-                <Field label="Capability mask" value={ms.capabilityMask && ms.capabilityMask.length ? ms.capabilityMask.join(", ") : "—"} />
-                <Field
-                  label="Sandbox caps"
-                  value={[ms.sandboxMemoryMax && `mem ${ms.sandboxMemoryMax}`, ms.sandboxCpuQuota && `cpu ${ms.sandboxCpuQuota}`, ms.sandboxTasksMax && `tasks ${ms.sandboxTasksMax}`].filter(Boolean).join(" · ") || "—"}
-                  mono
-                />
-                <Field label="Keys kept on runner" value={ms.localKeys === false ? "not used" : "allowed"} />
-                <Field
-                  label="Checkout policy"
-                  value={ms.allowCheckout == null ? "—" : ms.allowCheckout ? (ms.checkoutRepos && ms.checkoutRepos.length ? `allowed (${ms.checkoutRepos.length} repo${ms.checkoutRepos.length === 1 ? "" : "s"})` : "allowed") : "denied"}
-                />
-              </div>
+              <Facts
+                none="From the agent's own config"
+                items={[
+                  { label: "Max concurrent", value: ms.maxConcurrent != null && String(ms.maxConcurrent), mono: true },
+                  { label: "Poll interval", value: ms.pollIntervalSeconds != null && `${ms.pollIntervalSeconds}s`, mono: true },
+                  { label: "Capability mask", value: ms.capabilityMask?.join(", ") },
+                  {
+                    label: "Sandbox caps",
+                    value: [ms.sandboxMemoryMax && `mem ${ms.sandboxMemoryMax}`, ms.sandboxCpuQuota && `cpu ${ms.sandboxCpuQuota}`, ms.sandboxTasksMax && `tasks ${ms.sandboxTasksMax}`].filter(Boolean).join(" · "),
+                    mono: true,
+                  },
+                  { label: "Keys kept on runner", value: ms.localKeys === false ? "Not used" : "Allowed" },
+                  {
+                    label: "Checkout policy",
+                    value: ms.allowCheckout != null && (ms.allowCheckout ? (ms.checkoutRepos?.length ? `Allowed (${ms.checkoutRepos.length} repo${byCount(ms.checkoutRepos.length, "", "s")})` : "Allowed") : "Denied"),
+                  },
+                ]}
+              />
             )}
           </Section>}
 
           {/* Full capabilities (incl. collection: tokens hidden in the compact row) */}
-          <Section title={`Capabilities (${caps.length})`} collapseId="runners.capabilities">
+          <Section title={`Capabilities (${caps.length})`} collapseId="runners.capabilities" mark={caps.length === 0 ? "⚠ none: it can run nothing" : undefined}>
             {caps.length === 0 ? (
               <span style={{ color: c.textMuted }}>None declared</span>
             ) : (
@@ -1153,8 +1144,9 @@ function RunnerDetail({
             collapseId="runners.scopes"
             // Kept mounted: Replace's dialog and the hand-over notice live here.
             keepMounted
-            mark={successor ? `⚠ host keys to copy to ${successor.name}` : undefined}
-            title={`Scopes served${servedScopes.length ? ` (${servedScopes.length})` : ""}`}
+            mark={successor ? `⚠ host keys to copy to ${successor.name}` : servedError ? "⚠ could not be read" : undefined}
+            unset={servedScopes == null ? undefined : servedScopes.length === 0 && !successor && "None bound to it"}
+            title={`Scopes served${servedScopes?.length ? ` (${servedScopes.length})` : ""}`}
             info={
               <>
                 A scope can be bound to the runners that reach its hosts (Scopes page). Only bound runners run a bound
@@ -1163,17 +1155,14 @@ function RunnerDetail({
               </>
             }
           >
+            {servedError && (
+              <div style={{ fontSize: c.fontSm, color: c.danger, marginBottom: 6 }}>Could not read the scopes bound to it: {servedError}</div>
+            )}
             <ScopesServed runner={runner} scopes={servedScopes} canReplace={canConfigAnywhere} successor={successor} onSuccessor={onSuccessor} onSaved={onSaved} />
           </Section>
 
           {/* Tags — operator-authored, editable inline like other catalog items */}
-          <Section
-            collapseId="runners.tags"
-            title={`Tags${(runner.tags ?? []).length ? ` (${(runner.tags ?? []).length})` : ""}`}
-            info="Tags are operator-authored and stored in Cronomicon only — free-form labels for grouping and filtering runners. Nothing is dispatched on a tag."
-          >
-            <RunnerTagsEditor runner={runner} onSaved={onSaved} />
-          </Section>
+          <RunnerTags runner={runner} onSaved={onSaved} />
 
           {/* Secret injection — operator trust flag (P1.8). A flagged runner may
               claim reference-bearing runs and receives resolved secret VALUES in
@@ -1183,6 +1172,7 @@ function RunnerDetail({
             collapseId="runners.injection"
             mark={!local && !!runner.allowSecretInjection ? "⚠ receives resolved secret values" : undefined}
             title="Secret injection"
+            unset={local ? "Always on" : !runner.allowSecretInjection && "Off"}
             info={
               <>
                 When enabled, this runner may claim runs whose job or script declares reference bindings, receiving
@@ -1206,10 +1196,11 @@ function RunnerDetail({
             )}
           </Section>
 
-        </div>
+        </Sheet>
 
-        {/* Activity column — what has this runner been doing. */}
-        <div style={{ flex: "1 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
+        {/* Activity — what has this runner been doing. */}
+        {/* Wide enough that Recent jobs shows a job's name; under that the two stack. */}
+        <Sheet style={{ flex: "1 1 620px", display: "flex", flexDirection: "column", gap: 22 }}>
           {inflight.length > 0 && (
             <Section title={`Currently running (${inflight.length})`} collapseId="runners.running">
               {/* R7 — hairline rows, the same frameless treatment as every other
@@ -1222,7 +1213,7 @@ function RunnerDetail({
                       <TraceId id={r.traceId} color={c.accent} />
                       {r.status && <Badge status={r.status} label={statusLabel(r.status)} />}
                       <span style={{ color: c.textSec }}>{r.jobName ?? "—"}</span>
-                      <span style={{ color: c.textMuted, marginLeft: "auto" }}>started {timeAgo(r.startedAt)}</span>
+                      <span style={{ color: c.textMuted, marginLeft: "auto" }}>started <When iso={r.startedAt} relative /></span>
                     </div>
                   </Fragment>
                 ))}
@@ -1230,20 +1221,9 @@ function RunnerDetail({
             </Section>
           )}
 
-          {recent.length > 0 && (
-            <Section title="Reliability" collapseId="runners.reliability">
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "14px 24px", marginBottom: 12 }}>
-                <Field label="Recent job runs" value={String(recent.length)} mono />
-                <Field label="Success rate" value={successRate == null ? "—" : `${successRate}% (${successes}/${terminal.length})`} mono />
-                <Field label="Avg duration" value={avgDur == null ? "—" : fmtDuration(avgDur)} mono />
-              </div>
-              <DurationTrend runs={recent} />
-            </Section>
-          )}
-
           {/* 25 a page, fixed: the box is as tall as the column allows, and a
               page's rows scroll inside it when they do not fit. */}
-          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill collapseId="runners.runs">
+          <Section title={`Recent jobs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} fill collapseId="runners.runs" unset={noJobs && "None yet"}>
             <RecentRuns
               runs={runs}
               loading={runsQ.loading}
@@ -1258,28 +1238,24 @@ function RunnerDetail({
               sizes={[RECENT_JOBS_PAGE_SIZE]}
             />
           </Section>
-        </div>
+        </Sheet>
       </div>
 
-      {/* 2.7.0 — keys and certificates, side by side below the two columns.
-          They were the last two sections of the configuration column, which
-          ran a screen longer than the activity column: Recent jobs, which
-          fills what is left of its column, was mostly an empty box. Here the
-          two columns above end about level with a page of 25 runs, and
-          nothing is behind a click (each carries a warning that must show).
-          Keys takes the row when there is no certificates section. */}
-      <div style={{ display: "flex", gap: "22px 36px", flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+      {/* 2.7.0 — keys and certificates, side by side below the two: each
+          carries a warning that must show. Keys takes the row when there is no
+          certificates section. */}
+      <Sheet columns>
+        <SheetColumn>
           {/* 2.5.7 RK6 — keys by runner: storage, assigned keys, keys kept on the host, the test. */}
           <RunnerKeysSection runner={runner} canConfig={canConfig} onTestConnection={onTestConnection} />
-        </div>
+        </SheetColumn>
         {runner.id != null && runnerShowsCertGrants({ kind: runner.kind, ownerAgencyId: runner.ownerAgency?.id, canConfig }) && (
-          <div style={{ flex: "1 1 430px", minWidth: 0 }}>
+          <SheetColumn>
             {/* 2.5.8 SC6c — certificate grants and source addresses (SC-9, SC-25). */}
             <RunnerCertGrantsSection runnerId={runner.id} kind={runner.kind} ownerAgencyId={runner.ownerAgency?.id} canConfig={canConfig} />
-          </div>
+          </SheetColumn>
         )}
-      </div>
+      </Sheet>
 
       {/* SB — what this runner trusts. Two lists that are deliberately not
           one: what was approved here, and what the runner's own file holds.
@@ -1289,6 +1265,7 @@ function RunnerDetail({
           fingerprint that wraps is one nobody compares. */}
       {canConfig && runner.id != null && (
         // Does not fold: a key review is worked through while it is open.
+        <Sheet>
         <Section
           title="Trusted host keys"
           info={
@@ -1323,8 +1300,9 @@ function RunnerDetail({
             onChanged={onSaved}
           />
         </Section>
+        </Sheet>
       )}
-    </div>
+    </PanelStack>
   );
 }
 
@@ -1363,7 +1341,7 @@ const TOK_SORT_COLS: SortColumn<RegTokenInfo>[] = [
   { key: "status", get: (tk) => tk.status, type: "rank", rank: TOK_STATUS_RANK },
   { key: "usedBy", get: (tk) => tk.usedByRunnerName ?? tk.usedByRunnerId, type: "text" },
   { key: "label", get: (tk) => tk.label, type: "text" },
-  { key: "owner", get: (tk) => tk.agencyName || tk.agencyId, type: "text" },
+  { key: "owner", get: (tk) => agencyLabel(tk.agencyId, tk.agencyName), type: "text" },
   { key: "createdAt", get: (tk) => tk.createdAt, type: "date" },
   { key: "expiresAt", get: (tk) => tk.expiresAt, type: "date" },
 ];
@@ -1398,44 +1376,7 @@ const RUNNER_SORT_COLS: SortColumn<Runner>[] = [
   { key: "lastSeen", get: (r) => r.lastHeartbeatAt, type: "date" },
 ];
 
-const statusColor = (status?: string): string => {
-  switch (status) {
-    case "online":
-      return c.success;
-    case "draining":
-    case "degraded":
-      return c.warning;
-    default:
-      return c.textSec; // offline / unknown — grey
-  }
-};
 
-// FX-7 — "is there an agent on the other end to answer?", which is the actual
-// precondition for Resync / Scan keys / Drain. `degraded` still heartbeats and
-// still holds work, so it belongs here; `draining` is already on its way out and
-// `offline` has nobody to ask, so for both of them these actions are irrelevant
-// rather than merely unavailable — and irrelevance is the one case that hides.
-const isReachable = (status?: string): boolean => status === "online" || status === "degraded";
-
-function timeAgo(iso?: string | null): string {
-  if (!iso) return "never";
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms)) return iso;
-  const s = Math.floor(ms / 1000);
-  if (s < 10) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
-
-// Absolute app-zone datetime for registration-token expiry/issue stamps (§5.2).
-// Distinct from the relative timeAgo above, which stays zone-agnostic.
-function fmtDate(iso?: string): string {
-  return fmtInAppZone(iso);
-}
 
 // RU1 — the upgrade command targets THIS server (the host already trusts it for
 // registration and polling, and it is what publishes /agents/). A function, not a
@@ -1509,7 +1450,7 @@ export function Runners() {
       width: COL_W.status,
       fixed: true,
       cell: (r) => {
-        const sc = statusColor(r.status);
+        const sc = runnerStatusColor(r.status);
         return (
           <span
             style={{
@@ -1525,7 +1466,7 @@ export function Runners() {
             }}
           >
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: sc }} />
-            {r.status === "draining" ? `Draining (${r.load ?? 0} active)` : statusLabel(r.status)}
+            {r.status === "draining" ? `Draining (${r.load ?? 0} active)` : runnerStatusLabel(r.status)}
           </span>
         );
       },
@@ -1621,12 +1562,8 @@ export function Runners() {
       fixed: true,
       tdStyle: { fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
       cell: (r) => (
-        <span
-          title={r.lastHeartbeatAt ? timeAgo(r.lastHeartbeatAt) : "never"}
-          style={{ color: r.status === "offline" ? c.danger : c.textSec }}
-        >
-          {r.lastHeartbeatAt ? fmtDate(r.lastHeartbeatAt) : "never"}
-        </span>
+        // Liveness: relative and ticking (UN-Q12), the full stamp in the title.
+        <When iso={r.lastHeartbeatAt} relative empty="never" style={{ color: r.status === "offline" ? c.danger : c.textSec }} />
       ),
     },
     {
@@ -1676,7 +1613,7 @@ export function Runners() {
   const scopesQ = useGet<unknown>(() => api.GET("/scopes"), [refresh]);
   const boundScopes = rows<BindableScope>(scopesQ.data);
   const servedBy = (runnerId?: string) =>
-    boundScopes
+    scopesQ.data == null ? null : boundScopes
       .filter((s) => (s.boundRunners ?? []).some((b) => b.runnerId === String(runnerId)))
       .map((s) => s.scope)
       .sort();
@@ -1761,7 +1698,7 @@ export function Runners() {
     ? ""
     : regTokens.length === 0
       ? "No tokens yet"
-      : `${regTokens.length} token${regTokens.length === 1 ? "" : "s"}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
+      : `${regTokens.length} token${byCount(regTokens.length, "", "s")}${pendingTokens > 0 ? ` · ${pendingTokens} unused` : ""}`;
 
   const [drainTarget, setDrainTarget] = useState<Runner | null>(null);
   const [resyncTarget, setResyncTarget] = useState<Runner | null>(null);
@@ -2101,13 +2038,14 @@ export function Runners() {
                                   Resync, Scan keys, Drain, Copy upgrade — shown only once
                                   the runner is expanded. R6: they render top-right of the
                                   detail's health strip, the one consistent action home.
-                                  ⚙ Settings moved onto the Managed settings section header
+                                  Settings moved onto the Managed settings section header
                                   (the thing it edits), which also carries the pending dot. */}
                               <RefreshScope>
                               <RunnerDetail
                                 runner={r}
                                 serverVersion={serverBuild?.version}
                                 servedScopes={servedBy(r.id)}
+                                servedError={scopesQ.data == null ? scopesQ.error : null}
                                 successor={handover && handover.from === String(r.id) ? handover.to : null}
                                 onSuccessor={(to) => setHandover(to ? { from: String(r.id), to } : null)}
                                 canConfig={canConfig && (r.canManage ?? true)}
@@ -2270,7 +2208,7 @@ export function Runners() {
                 value={mintLabel}
                 onChange={(e) => setMintLabel(e.target.value)}
                 placeholder="Label (optional — e.g. the intended runner name)"
-                maxLength={120}
+                maxLength={TOKEN_LABEL_MAX}
                 style={{
                   flex: 1,
                   padding: "7px 10px",
@@ -2316,7 +2254,7 @@ export function Runners() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.textSec }}>
                   <div style={fieldLabel()}>Expires</div>
-                  <span>{fmtDate(minted.expiresAt)}</span>
+                  <When iso={minted.expiresAt} full />
                   {minted.label && (
                     <span style={{ fontSize: c.fontXs }}>
                       Label: <strong>{minted.label}</strong>
@@ -2495,8 +2433,8 @@ export function Runners() {
                               </span>
                             )}
                           </td>
-                          <td style={tdStyle}>{fmtDate(tk.createdAt)}</td>
-                          <td style={tdStyle}>{fmtDate(tk.expiresAt)}</td>
+                          <td style={tdStyle}><When iso={tk.createdAt} /></td>
+                          <td style={tdStyle}><When iso={tk.expiresAt} /></td>
                           <td style={{ ...tdStyle, textAlign: "right" }}>
                             {tk.status === "pending" && (
                               <Btn
@@ -2601,7 +2539,7 @@ export function Runners() {
                   value={mintLabel}
                   onChange={(e) => setMintLabel(e.target.value)}
                   placeholder="Label (optional — e.g. the intended runner name)"
-                  maxLength={120}
+                  maxLength={TOKEN_LABEL_MAX}
                   style={{ flex: 1, padding: "7px 10px", background: c.panel2, border: `1px solid ${c.borderStrong}`, borderRadius: c.radiusChip, fontSize: c.fontSm, color: c.text }}
                 />
                 {tokenOwnerSelect}
@@ -2664,7 +2602,7 @@ export function Runners() {
           title={`Drain ${drainTarget.name}`}
           message={
             (drainTarget.load ?? 0) > 0
-              ? `${drainTarget.name} will finish ${drainTarget.load} active job${(drainTarget.load ?? 0) !== 1 ? "s" : ""} then stop accepting new jobs. When the active count reaches 0 it goes offline.`
+              ? `${drainTarget.name} will finish ${drainTarget.load} active job${byCount((drainTarget.load ?? 0), "", "s")} then stop accepting new jobs. When the active count reaches 0 it goes offline.`
               : `${drainTarget.name} will stop accepting new jobs immediately and go offline.`
           }
           confirmLabel="Drain Runner"
@@ -2691,7 +2629,7 @@ export function Runners() {
           message={
             deregTarget.status === "offline"
               ? `${deregTarget.name} will be permanently removed from the runner registry and its API key revoked.`
-              : `${deregTarget.name} is currently ${deregTarget.status} with ${deregTarget.load ?? 0} active job${(deregTarget.load ?? 0) !== 1 ? "s" : ""}. Force-deregistering revokes its API key immediately and cannot be undone.`
+              : `${deregTarget.name} is currently ${deregTarget.status} with ${deregTarget.load ?? 0} active job${byCount((deregTarget.load ?? 0), "", "s")}. Force-deregistering revokes its API key immediately and cannot be undone.`
           }
           confirmLabel="Deregister"
           danger
@@ -2798,7 +2736,7 @@ function UnitLimitsFields({ value, onChange, change = false }: { value: UnitLimi
             For this agent and everything it runs, together: the unit's MemoryMax, CPUQuota and TasksMax. Set them when the
             machine runs more than one agent, since an agent that is not root cannot cap its own runs and nothing else keeps one
             agency's run from taking the machine from the next. Empty means no limit. They can be changed later from the runner's
-            ⚙ Edit.
+            Edit.
           </>
         )}
       </div>
@@ -3263,7 +3201,7 @@ function ProvisionPanel({
     keyMapSpec: keyMapSpec.trim() || undefined,
     caCertSrc: caCertSrc.trim() || undefined,
     // Max jobs, sandbox caps, and checkout POLICY (allow + repos) are now
-    // server-managed per-runner (the ⚙ Settings drawer), not set at install.
+    // server-managed per-runner (Managed settings), not set at install.
     // Only the secret-file installs remain here (Phase 3).
     checkout: false,
     checkoutTokenFile: checkoutTokenFile.trim() || undefined,
@@ -3437,7 +3375,7 @@ function ProvisionPanel({
               identity file re-pairs to the same registry row by it). Empty ⇒ the host's hostname, with the
               instance name after it when one is given below.{" "}
               <strong>Max jobs, sandbox caps, and checkout policy are now set per-runner on its row</strong>{" "}
-              (the <strong>⚙ Settings</strong> button) after it registers — and take effect on the next poll, no
+              (<strong>Managed settings → Edit</strong>) after it registers — and take effect on the next poll, no
               reinstall (v0.47.12).
             </div>
             {/* MA-24 — applies to the install command and the env file. The
@@ -3621,7 +3559,7 @@ function ProvisionPanel({
               installer copies to <code>/etc/cronomicon-runner/</code> at <code>0640</code> — the server never ships
               secret bytes. The checkout <strong>policy</strong> (allow-checkout + the repo allowlist), max jobs,
               and sandbox caps are no longer set here: enable and tune them on the runner's row (
-              <strong>⚙ Settings</strong>) once it registers, and they apply on the next poll (v0.47.12). An
+              <strong>Managed settings → Edit</strong>) once it registers, and they apply on the next poll (v0.47.12). An
               Ansible Vault password is not installed on the runner: a job names the secret that holds it, and
               each run is given it (2.5.7).
             </div>

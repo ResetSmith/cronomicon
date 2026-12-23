@@ -24,6 +24,7 @@ import { useEffect, useMemo, useState } from "react";
 import { c } from "../../theme";
 import { Btn, Input, Select } from "../../components/ui";
 import type { components } from "../../api/schema";
+import { byCount, count } from "../../utils/words";
 
 type JobPrompt = components["schemas"]["JobPrompt"];
 
@@ -397,13 +398,13 @@ export function RunInputsPanel({
           }}
         >
           <div style={{ fontWeight: 600, color: c.warning, marginBottom: 4 }}>
-            {unfilled.length === 1 ? "1 answer is still missing" : `${unfilled.length} answers are still missing`}
+            {count(unfilled.length, "answer")} {byCount(unfilled.length, "is", "are")} still missing
           </div>
           <div>
             {unfilled.map((s) => s.p.label || s.p.name).join(", ")}
             {blocking ? (
               <>
-                {" "}— this job can't run without {unfilled.length === 1 ? "it" : "them"}, here or through the API. There
+                {" "}— this job can't run without {byCount(unfilled.length, "it", "them")}, here or through the API. There
                 is no override.
               </>
             ) : (
@@ -415,8 +416,3 @@ export function RunInputsPanel({
     </div>
   );
 }
-
-// ── Disclosure ───────────────────────────────────────────────────────────────
-// RP-4 — promoted to components/ui.tsx so the Composer shares it; re-exported
-// here so the fold's birthplace keeps working as an import site.
-export { Disclosure } from "../../components/ui";

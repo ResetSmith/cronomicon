@@ -4,9 +4,10 @@ import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
 import { InlineLoading, Toast } from "../../components/ui";
-import { setAppZone } from "../../utils/datetime";
+import { useTime } from "../../timezone-context";
 import { globalOnly } from "../../api/globalAdmin";
 import { Btn, Card, ReadOnlyFields, SettingRow, csrfHeader, errMsg, inputStyle } from "./ui";
+import { byCount } from "../../utils/words";
 
 type GeneralSettings = components["schemas"]["GeneralSettings"];
 
@@ -53,9 +54,12 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
   // both on initial load and after a save (the save bumps the fetch). Without this,
   // changing the zone would re-time schedules on the backend but leave every
   // timestamp rendering in the OLD zone until a full reload (timezone-update §2.4).
+  // 2.7.2: through the time context, so every view redraws in the new zone,
+  // not only the ones that happen to render next.
+  const { setZone } = useTime();
   useEffect(() => {
-    if (data?.appTimezone) setAppZone(data.appTimezone);
-  }, [data?.appTimezone]);
+    if (data?.appTimezone) setZone(data.appTimezone);
+  }, [data?.appTimezone, setZone]);
 
   const patch = (p: Partial<GeneralSettings>) => setForm((f) => (f ? { ...f, ...p } : f));
 
@@ -73,7 +77,7 @@ export function GeneralSection({ canWrite }: { canWrite: boolean }) {
         setToast(
           cancelled === 0
             ? "SSH certificates are off: no setup run was waiting for them."
-            : `SSH certificates are off: ${cancelled} setup run${cancelled === 1 ? "" : "s"} waiting to log in with a certificate ${cancelled === 1 ? "was" : "were"} cancelled.`,
+            : `SSH certificates are off: ${cancelled} setup run${byCount(cancelled, "", "s")} waiting to log in with a certificate ${byCount(cancelled, "was", "were")} cancelled.`,
         );
         setTimeout(() => setToast(null), 6000);
       }

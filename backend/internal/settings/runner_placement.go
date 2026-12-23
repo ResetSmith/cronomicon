@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // A runner's placement is two facts: who OWNS it (runners.owner_agency) and
@@ -143,7 +143,7 @@ func SetRunnerOwner(ctx context.Context, database *sql.DB, runnerID, agencyID, a
 	// change of it without its audit row must not exist.
 	if err := auditlog.WriteActivity(ctx, tx, auditlog.ActivityParams{
 		AgencyID:   agencyID, // the agency it was handed to; the summary says it was Global's (D1)
-		At:         time.Now().UTC().Format(time.RFC3339),
+		At:         timetext.Now(),
 		Kind:       "config",
 		Outcome:    "success",
 		Actor:      actor,

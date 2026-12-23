@@ -16,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/logarchive"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // defaultLogDir mirrors runner.DefaultLogDir (and the migration default).
@@ -318,7 +319,7 @@ func computeLogStats(dir string) *LogStorageStats {
 // The stored secret key is used for the probe when the request omits one
 // (omit-to-keep), so an operator can change the schedule without re-typing it.
 func UpdateLogStorageConfig(ctx context.Context, database *sql.DB, appCfg *config.Config, inp LogStorageConfig, actor string) (*LogStorageConfig, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	if inp.Backend != "local" && inp.Backend != "s3" {
 		return nil, &ValidationError{Field: "backend", Message: "backend must be 'local' or 's3'"}

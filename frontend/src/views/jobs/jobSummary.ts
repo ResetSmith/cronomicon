@@ -1,5 +1,6 @@
 import { FIXED_SHOWN, truncate, type SummaryRow } from "./runSummary";
 import type { SummaryGroupView } from "./SummaryRail";
+import { count } from "../../utils/words";
 
 // ── buildJobSummary (2.7.0 deferred item 4) ─────────────────────────
 //
@@ -55,7 +56,6 @@ export type JobSummaryInput = {
   marks: { part: string; items: string[] }[];
 };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function buildJobSummary(i: JobSummaryInput): SummaryGroupView[] {
   const groups: SummaryGroupView[] = [];
@@ -75,10 +75,10 @@ export function buildJobSummary(i: JobSummaryInput): SummaryGroupView[] {
   if (i.scope == null || i.scope === "") {
     where.push(row("scope", "Scope", "—"));
   } else {
-    where.push(row("scope", "Scope", i.scope, i.scopeHosts != null ? { note: plural(i.scopeHosts, "host") } : {}));
+    where.push(row("scope", "Scope", i.scope, i.scopeHosts != null ? { note: count(i.scopeHosts, "host") } : {}));
     where.push(
       i.targetGroups.length
-        ? row("target", "Target", plural(i.targetGroups.length, "group"), { detail: truncate(i.targetGroups.join(", ")) })
+        ? row("target", "Target", count(i.targetGroups.length, "group"), { detail: truncate(i.targetGroups.join(", ")) })
         : row("target", "Target", i.targetHost || "Every host of the scope"),
     );
   }
@@ -98,14 +98,14 @@ export function buildJobSummary(i: JobSummaryInput): SummaryGroupView[] {
       ),
     ];
     if (i.login.become) login.push(row("become", "Become password", "Set"));
-    if (i.login.vaultPasswords) login.push(row("vault", "Ansible Vault", plural(i.login.vaultPasswords, "password")));
+    if (i.login.vaultPasswords) login.push(row("vault", "Ansible Vault", count(i.login.vaultPasswords, "password")));
     groups.push({ key: "login", title: "How it logs in", rows: login });
   }
 
   const r = i.receives;
   const kinds = [
     r.stored ? `${r.stored} stored` : "",
-    r.keyFiles ? plural(r.keyFiles, "key file") : "",
+    r.keyFiles ? count(r.keyFiles, "key file") : "",
     r.fixed.length ? `${r.fixed.length} fixed` : "",
     r.asked ? `${r.asked} asked at run time` : "",
     r.fromSchedules ? `${r.fromSchedules} from schedules` : "",
@@ -115,7 +115,7 @@ export function buildJobSummary(i: JobSummaryInput): SummaryGroupView[] {
   if (r.fixed.length) {
     const shown = r.fixed.slice(0, FIXED_SHOWN).join(", ");
     receives.push(
-      row("fixed", "Fixed values", plural(r.fixed.length, "name"), {
+      row("fixed", "Fixed values", count(r.fixed.length, "name"), {
         detail: truncate(r.fixed.length > FIXED_SHOWN ? `${shown}, +${r.fixed.length - FIXED_SHOWN} more` : shown),
       }),
     );
@@ -124,12 +124,12 @@ export function buildJobSummary(i: JobSummaryInput): SummaryGroupView[] {
 
   const when: SummaryRow[] = [];
   if (i.schedules.length) {
-    when.push(row("schedules", "Schedules", plural(i.schedules.length, "schedule"), { detail: truncate(i.schedules.join(", ")) }));
+    when.push(row("schedules", "Schedules", count(i.schedules.length, "schedule"), { detail: truncate(i.schedules.join(", ")) }));
   }
   if (i.forbidCalendars.length) when.push(row("forbid", "Forbid calendars", truncate(i.forbidCalendars.join(", "))));
   if (i.allowCalendars.length) when.push(row("allow", "Allow calendars", truncate(i.allowCalendars.join(", "))));
-  if (i.reactions) when.push(row("reactions", "Reactions", plural(i.reactions, "reaction")));
-  if (i.fileWatches) when.push(row("files", "File arrivals", plural(i.fileWatches, "path")));
+  if (i.reactions) when.push(row("reactions", "Reactions", count(i.reactions, "reaction")));
+  if (i.fileWatches) when.push(row("files", "File arrivals", count(i.fileWatches, "path")));
   if (i.triggerable) when.push(row("token", "Tokens", "Service-account tokens may start it"));
   if (when.length === 0) when.push(row("manual", "", "Only when someone runs it"));
   groups.push({ key: "when", title: "When it runs", rows: when });

@@ -332,6 +332,11 @@ describe("Jobs — download a job's files", () => {
     const q = await renderJobs();
     await capsLanded();
     expandRow(q, "git-job");
+    // The short form is always in view; the sentence is a fold away.
+    const fold = await waitFor(() => q.getByRole("button", { name: "Where it is managed" }));
+    expect(q.getAllByText("jobs/git-job.yaml").map((n) => n.parentElement!.textContent)).toContain("Managed in Git: jobs/git-job.yaml");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(fold);
     const note = await waitFor(() => q.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
     expect(note.textContent).toBe(
       "This job is managed in Git: read-only here. Change jobs/git-job.yaml in Operations's repository; the next sync brings the change in.",
@@ -340,6 +345,7 @@ describe("Jobs — download a job's files", () => {
     expandRow(q, "cronomicon-job");
     await waitFor(() => expect(q.getByText("Runs on")).toBeTruthy());
     expect(q.queryAllByRole("note").filter((n) => /managed in Git/.test(n.textContent ?? ""))).toHaveLength(0);
+    expect(q.getByText("Built in the app")).toBeTruthy();
   });
 
   it("offers no Publish link any more", async () => {

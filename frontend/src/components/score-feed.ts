@@ -21,7 +21,10 @@ export interface ScoreRun {
   triggeredBy?: string | null;
   kind?: string | null;
   triggerKind?: string | null;
+  /** A setup run's action (it is stored as manual), so the readout says Setup run. */
+  setupAction?: string | null;
   scheduleName?: string | null;
+  workflowName?: string | null;
   executor?: string | null;
   runnerId?: string | null;
   runnerName?: string | null;
@@ -71,6 +74,8 @@ export function buildScoreMarks(
       triggerKind: r.triggerKind,
       triggeredBy: r.triggeredBy,
       scheduleName: r.scheduleName,
+      workflowName: r.workflowName,
+      setupAction: r.setupAction ?? null,
       executor: r.executor,
       runnerName: r.runnerName ?? (r.runnerId ? (runnerNames.get(r.runnerId) ?? null) : null),
       ...(name.runAgency ? { agency: name.runAgency(r) } : {}),

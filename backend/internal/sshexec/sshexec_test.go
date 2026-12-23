@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/gittest"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"golang.org/x/crypto/ssh"
 )
@@ -534,8 +536,10 @@ func setupBlockingRun(t *testing.T, timeoutSeconds int) (*Service, *sql.DB) {
 
 // runExecuteWithDeadline runs execute in a goroutine and fails if it does not
 // return within d — proving the blocking session.Run was interrupted (and the
-// worker goroutine + concurrency slot were released, not leaked).
-func runExecuteWithDeadline(t *testing.T, svc *Service, r claimedRun, d time.Duration) {
+// worker goroutine + concurrency slot were released, not leaked). A timeout and
+// a kill are not a restart, so the run must not say it was cut off by one: the
+// first says it timed out (2.7.2), the second nothing, since a person did it.
+func runExecuteWithDeadline(t *testing.T, svc *Service, r claimedRun, d time.Duration, wantReason string) {
 	t.Helper()
 	doneCh := make(chan struct{})
 	go func() { svc.execute(context.Background(), r); close(doneCh) }()
@@ -543,6 +547,58 @@ func runExecuteWithDeadline(t *testing.T, svc *Service, r claimedRun, d time.Dur
 	case <-doneCh:
 	case <-time.After(d):
 		t.Fatalf("execute did not return within %v — session.Run was not interrupted (goroutine + slot leaked)", d)
+	}
+	var reason string
+	if err := svc.db.QueryRow(`SELECT COALESCE(queued_reason, '') FROM runs WHERE id = ?`, r.traceID).Scan(&reason); err != nil || reason != wantReason {
+		t.Errorf("reason = %q (%v), want %q", reason, err, wantReason)
+	}
+}
+
+// A host whose key is not approved is the reason even where another host hung
+// until the timeout: it is the one with something to fix.
+func TestFailureReasonPrefersTheHostKeyToTheTimeout(t *testing.T) {
+	hung := hostResult{host: "web-1", err: context.DeadlineExceeded}
+	refused := hostResult{host: "web-2", err: errors.New(HostKeyUnverified + ": web-2")}
+	for _, c := range []struct {
+		results  []hostResult
+		timedOut bool
+		want     string
+	}{
+		{[]hostResult{hung, refused}, true, HostKeyUnverified + ": web-2"},
+		{[]hostResult{hung}, true, runreason.TimedOut},
+		{[]hostResult{{host: "web-1", err: errors.New("exit 3")}}, false, ""},
+	} {
+		if got := failureReason(c.results, c.timedOut); got != c.want {
+			t.Errorf("failureReason(%v, %v) = %q, want %q", c.results, c.timedOut, got, c.want)
+		}
+	}
+}
+
+// 2.7.2: a run the server cuts off by stopping says so, as one a crash left
+// behind does at the next start. An upgrade stops the server this way, and the
+// job's alert said only that it had failed.
+func TestARunCutOffByAStopOfTheServerSaysSo(t *testing.T) {
+	svc, pool := setupBlockingRun(t, 0)
+	claimed, err := claimAsLocal(t, svc, pool)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: run=%v err=%v", claimed, err)
+	}
+	process, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { svc.execute(process, *claimed); close(done) }()
+	time.Sleep(300 * time.Millisecond)
+	stop()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run did not end with the server")
+	}
+	var status, reason string
+	if err := pool.QueryRow(`SELECT status, COALESCE(queued_reason, '') FROM runs WHERE id='run-1'`).Scan(&status, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failure" || reason != runreason.ExecutorLost {
+		t.Errorf("status = %q, reason = %q", status, reason)
 	}
 }
 
@@ -554,7 +610,7 @@ func TestSSHExecutorTimeoutInterruptsRun(t *testing.T) {
 	if err != nil || claimed == nil {
 		t.Fatalf("claim: run=%v err=%v", claimed, err)
 	}
-	runExecuteWithDeadline(t, svc, *claimed, 10*time.Second)
+	runExecuteWithDeadline(t, svc, *claimed, 10*time.Second, runreason.TimedOut)
 
 	var status string
 	if err := pool.QueryRow(`SELECT status FROM runs WHERE id='run-1'`).Scan(&status); err != nil {
@@ -583,7 +639,7 @@ func TestSSHExecutorKillInterruptsRun(t *testing.T) {
 		time.Now().UTC().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
-	runExecuteWithDeadline(t, svc, *claimed, 15*time.Second)
+	runExecuteWithDeadline(t, svc, *claimed, 15*time.Second, "")
 
 	var status string
 	if err := pool.QueryRow(`SELECT status FROM runs WHERE id='run-1'`).Scan(&status); err != nil {

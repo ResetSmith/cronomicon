@@ -9,7 +9,7 @@ import { c } from "../../theme";
 import { DetailCell, ExpandChevron, SkeletonRows } from "../../components/ui";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess, type AgencyRef } from "../../api/access";
 import { useAgencyOptional } from "../../agency";
-import { Btn, Card, StatusBadge, csrfHeader, errMsg, fmtDateTime, inputStyle } from "./ui";
+import { Btn, Card, StatusBadge, csrfHeader, errMsg, inputStyle } from "./ui";
 import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { MoveAgency } from "../envvars/MoveAgency";
@@ -26,6 +26,11 @@ import {
   type OriginFilter,
   type StatusBucket,
 } from "./sshTargets/organize";
+import { fmtStamp } from "../../utils/datetime";
+import { agencyLabel } from "../../globalName";
+import { shortFingerprint } from "../../utils/ids";
+import { byCount } from "../../utils/words";
+import { readChoice, writeChoice } from "../../utils/storage";
 
 type SshHost = components["schemas"]["SshHost"];
 type SshHostInput = components["schemas"]["SshHostInput"];
@@ -76,13 +81,6 @@ function hostToInput(f: HostForm, withOwner = false): SshHostInput {
 
 const smallInput = (extra?: React.CSSProperties): React.CSSProperties => ({ ...inputStyle(), fontSize: c.fontSm, padding: "5px 8px", ...extra });
 
-// shortFp trims a SHA256:… fingerprint to a compact tail for the table cell; the
-// full value stays in the title for out-of-band comparison.
-function shortFp(fp?: string): string {
-  if (!fp) return "";
-  const body = fp.replace(/^SHA256:/, "");
-  return body.length > 12 ? "…" + body.slice(-12) : body;
-}
 
 // HostKeyBadge shows the host key the LOCAL RUNNER trusts for a target's
 // address (FU-1; 2.3.0). The server connects only to a host with a
@@ -100,7 +98,7 @@ function HostKeyBadge({ pinned, fingerprint, keyType }: { pinned?: boolean; fing
         style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: c.fontXs, color: c.success, fontFamily: c.mono }}
       >
         <span aria-hidden>🔒</span>
-        {fingerprint ? shortFp(fingerprint) : "approved"}
+        {fingerprint ? shortFingerprint(fingerprint) : "approved"}
       </span>
     );
   }
@@ -192,18 +190,10 @@ const HOST_COL_W: Record<string, number> = {
 type HostView = "list" | "scope";
 export const SSH_TARGETS_VIEW_KEY = "am_ssh_targets_view";
 function readHostView(): HostView {
-  try {
-    return localStorage.getItem(SSH_TARGETS_VIEW_KEY) === "list" ? "list" : "scope";
-  } catch {
-    return "scope";
-  }
+  return readChoice(SSH_TARGETS_VIEW_KEY) === "list" ? "list" : "scope";
 }
 function storeHostView(v: HostView) {
-  try {
-    localStorage.setItem(SSH_TARGETS_VIEW_KEY, v);
-  } catch {
-    /* the choice holds for this page */
-  }
+  writeChoice(SSH_TARGETS_VIEW_KEY, v);
 }
 
 // Status rank (the sorting-update plan §3.2): worst first when ascending, per
@@ -252,7 +242,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
   // server decides, as it does on the Runners page.
   const known = canWrite || access != null;
   const ownerName = (id?: string | null, name?: string | null) =>
-    name || owners.find((a) => a.id === id)?.name || catalog.find((a) => a.id === id)?.name || (id === GLOBAL_AGENCY || !id ? globalAgencyName() : id);
+    agencyLabel(id, name || owners.find((a) => a.id === id)?.name || catalog.find((a) => a.id === id)?.name);
   // Why "+ Add" is disabled: the caller administers no agency to create one for.
   const addWhy =
     known && owners.length === 0
@@ -506,7 +496,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
       width: HOST_COL_W.lastChecked,
       fixed: true,
       tdStyle: { color: c.textSec, fontSize: c.fontSm, whiteSpace: "nowrap" },
-      cell: (h) => fmtDateTime(h.lastCheckedAt),
+      cell: (h) => fmtStamp(h.lastCheckedAt),
     },
     {
       key: "actions",
@@ -871,7 +861,7 @@ export function SshTargetsSection({ canWrite }: { canWrite: boolean }) {
                               <span style={{ fontSize: c.fontSm, fontWeight: 600 }}>{g.title}</span>
                             </button>
                             <span style={{ fontSize: c.fontXs, color: c.textSec }}>
-                              {g.hosts.length} host{g.hosts.length === 1 ? "" : "s"}
+                              {g.hosts.length} host{byCount(g.hosts.length, "", "s")}
                             </span>
                             {g.errors > 0 && (
                               <span style={{ fontSize: c.fontXs, color: c.danger, fontWeight: 600 }}>

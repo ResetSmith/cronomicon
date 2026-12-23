@@ -34,6 +34,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agent"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/runnerproto"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -292,6 +293,22 @@ func TestRunnerAgentE2EStopSignalDrains(t *testing.T) {
 	}
 	if st, _ := h.run(later); st != "queued" {
 		t.Errorf("the run queued during the drain: status %q, want queued", st)
+	}
+}
+
+// TestRunnerAgentE2ETimeoutSaysSo: a run its timeout ended is stored with that
+// reason (2.7.2); only its log said so.
+func TestRunnerAgentE2ETimeoutSaysSo(t *testing.T) {
+	h := newStopHarness(t, "timeout-runner")
+	if _, err := h.svc.db.Exec(`UPDATE jobs SET timeout_seconds = 1 WHERE name = 'long-job'`); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	if !waitFor(t, 15*time.Second, func() bool { st, _ := h.run(h.traceID); return st != "running" }) {
+		t.Fatal("the run outlived its timeout")
+	}
+	if st, reason := h.run(h.traceID); st != "failure" || reason != runreason.TimedOut {
+		t.Errorf("status %q, reason %q; want failure, %q", st, reason, runreason.TimedOut)
 	}
 }
 

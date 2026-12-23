@@ -167,7 +167,7 @@ func TestValidateTruthTable(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			v, err := Validate(ctx, pool, tc.kind, tc.ref, scopeOwner(t, pool, tc.scope), tc.scope, tc.canRead)
+			v, err := Validate(ctx, pool, tc.kind, tc.ref, scopeOwner(t, pool, tc.scope), tc.scope, tc.canRead, everyAgency)
 			if err != nil {
 				t.Fatalf("Validate: %v", err)
 			}
@@ -226,7 +226,7 @@ func TestValidateAgreesWithDispatch(t *testing.T) {
 	for _, scope := range []string{"", "dev", "prod"} {
 		for _, name := range []string{"GLOBAL_PW", "PROD_PW", "ABSENT"} {
 			b := Binding{Kind: KindSecret, Name: name}
-			v, err := Validate(ctx, pool, b.Kind, b.Name, scopeOwner(t, pool, scope), scope, allScopes())
+			v, err := Validate(ctx, pool, b.Kind, b.Name, scopeOwner(t, pool, scope), scope, allScopes(), everyAgency)
 			if err != nil {
 				t.Fatalf("Validate(%s,%s): %v", scope, name, err)
 			}
@@ -249,7 +249,7 @@ func TestValidateAllPreservesOrder(t *testing.T) {
 		{Kind: KindSecret, Name: "A"},
 		{Kind: KindKey, Name: "C"},
 	}
-	out, err := ValidateAll(ctx, pool, in, "", "", allScopes())
+	out, err := ValidateAll(ctx, pool, in, "", "", allScopes(), everyAgency)
 	if err != nil {
 		t.Fatalf("ValidateAll: %v", err)
 	}
@@ -401,3 +401,5 @@ func TestKeyTighteningAG_Q5(t *testing.T) {
 		t.Error("a general-pool run received an agency-bound key")
 	}
 }
+
+func everyAgency(string) bool { return true }

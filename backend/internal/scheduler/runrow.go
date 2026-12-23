@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // RunRow is the ONE shape a `runs` row is written from (RR-2,
@@ -188,7 +188,7 @@ func InsertRun(ctx context.Context, database *sql.DB, r RunRow) (string, error) 
 	}
 	now := r.CreatedAt
 	if now == "" {
-		now = time.Now().UTC().Format(time.RFC3339)
+		now = timetext.Now()
 	}
 	// Terminal rows are complete the instant they exist.
 	var startedAt, completedAt any

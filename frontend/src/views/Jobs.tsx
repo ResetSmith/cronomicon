@@ -1,21 +1,26 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { ManagedInGit } from "../components/ManagedInGit";
+import { Reason } from "../components/Reason";
 import { MovePanel, RenameButton } from "../components/MoveMark";
 import { useGet, rows, paged, useClientPager, useColumnWidths, useInlineAnnotation, useInlineTags, useTableSort, useToast } from "../hooks";
 import { AnnotationBanner, AnnotationSection, CriticalChip, annotationOf, type Annotation } from "../components/Annotation";
 import { c } from "../theme";
-import { RunsOn, useBoundRunners } from "./scopes/ScopeRunners";
+import { RunsOn, runsAnywhereWords, useBoundRunners } from "./scopes/ScopeRunners";
 import { DOC_LINKS } from "../components/docLinks";
 import { agencySuffix, ambiguousNames } from "../utils/disambiguate";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { Badge, Btn, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, RefreshButton, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section, SkeletonRows, SourceBadge, TabBar, TableSurface, TagEditor, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, jobStatusLabel, matchesTags, usePager,
+import { Badge, Btn, BtnLink, CappedList, ConfirmDialog, DerivedAgencies, DetailCell, Disclosure, EmptyCell, EnvRowsEditor, Field, FormField, HoverTr, InlineLoading, InlineTags, KILL_OUTCOMES, Modal, Pager, Rule, SearchBar, Section,
+  SkeletonRows, SourceBadge, TabBar, TableSurface, TagFilterSelect, Toast, TypeBadge, type KillOutcome, agencySortKey, inputStyle, statusLabel, matchesTags, usePager,
   DocLink,
+  When,
+  codeBlock,
+  fieldLabelStyle,
 } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
@@ -26,13 +31,16 @@ import { useRunReferencePreflight } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { isIdentityCapable, isRunnerOnly } from "../runtypes";
-import { RecentRuns, DurationTrend } from "../components/RecentRuns";
+import { RecentRuns } from "../components/RecentRuns";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
+import { JobStatusStrip } from "./jobs/JobStatusStrip";
 import { RunReceives } from "./jobs/RunReceives";
 import { JobReceives, unschedulableInputs } from "./jobs/JobReceives";
 import { RunInputsPanel, type InputState, type Provenance } from "./jobs/RunInputs";
 import { buildRunSummary, type SummaryAccent } from "./jobs/runSummary";
 import { SummaryGroups } from "./jobs/SummaryRail";
-import { fmtDuration, fmtInAppZone } from "../utils/datetime";
+import { fmtInAppZone, nextHourInAppZone } from "../utils/datetime";
+import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { RunCalendarNote } from "./scheduling/RunCalendarNote";
 import { FreezeNote } from "./freezes/FreezeNote";
 import { freezesWords, type FreezeInForceView } from "./freezes/freezeWords";
@@ -45,6 +53,8 @@ import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactio
 import { ReactionPanels } from "./scheduling/ReactionPanels";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { VaultPasswordsValue } from "./jobs/VaultPasswords";
+import { byCount, count } from "../utils/words";
+import { isScheduled } from "../utils/jobs";
 
 type Job = components["schemas"]["Job"];
 type Scope = components["schemas"]["Scope"];
@@ -59,13 +69,14 @@ type ReferenceBinding = components["schemas"]["ReferenceBinding"];
 // Workflows, for one status, on two catalogs of the same shape.
 const TABS = [
   { key: "all", label: "All" },
-  { key: "running", label: jobStatusLabel("running") },
-  { key: "success", label: jobStatusLabel("success") },
-  { key: "danger", label: jobStatusLabel("danger") },
-  { key: "paused", label: jobStatusLabel("paused") },
+  { key: "running", label: statusLabel("running") },
+  { key: "success", label: statusLabel("success") },
+  // 2.7.2 (item 25, UN-Q18): a job whose last run warned is Warn, not Failed.
+  { key: "warning", label: statusLabel("warning") },
+  { key: "danger", label: statusLabel("danger") },
+  { key: "paused", label: statusLabel("paused") },
 ] as const;
 
-const isScheduled = (j: Job) => !!j.schedule && j.schedule.toLowerCase() !== "manual";
 
 // Cap how many tags render inline in the table so every row is a uniform height
 // regardless of tag count (wrapping tags is what made rows grow). Overflow tags
@@ -143,7 +154,8 @@ export type JobRow = { job: Job; displayName: string };
 // able from a sort bug. The other columns read straight off the row and are
 // unaffected. useTableSort re-creates its column array each render by design, so
 // building this in-render costs nothing.
-const JOB_STATUS_RANK: Record<string, number> = { danger: 0, paused: 1, queued: 2, running: 3, success: 4 };
+// 2.7.2 (item 25): a warned job sorts after a failed one and before a paused one.
+const JOB_STATUS_RANK: Record<string, number> = { danger: 0, warning: 1, paused: 2, queued: 3, running: 4, success: 5 };
 const jobSortCols = (resolveCritical: (j: Job) => boolean): SortColumn<Job>[] => [
   { key: "name", get: (j) => j.name, type: "text" },
   { key: "type", get: (j) => j.type, type: "text" },
@@ -358,7 +370,7 @@ export function Jobs() {
   );
 
   const counts = useMemo(() => {
-    const m: Record<string, number> = { all: items.length, running: 0, success: 0, danger: 0, paused: 0 };
+    const m: Record<string, number> = { all: items.length, running: 0, success: 0, warning: 0, danger: 0, paused: 0 };
     for (const j of items) if (j.status && j.status in m) m[j.status]++;
     return m;
   }, [items]);
@@ -517,7 +529,7 @@ export function Jobs() {
     setBusyId(null);
     if (err) {
       const e = err as { code?: string; message?: string; freezes?: FreezeInForceView[]; overridable?: boolean };
-      setActionError(`${verb} failed for ${job.name}: ${e?.message ?? "request failed"}`);
+      setActionError(`${verb} failed for ${job.name}: ${errMsg(e)}`);
       // 2.5.9 FO-4: a freeze's refusal carries the freezes in force and
       // whether the caller may walk through them (top level, beside code).
       return { ok: false, code: e?.code, message: e?.message, freezes: e?.freezes, overridable: e?.overridable };
@@ -631,8 +643,8 @@ export function Jobs() {
         j.host ? (
           j.host
         ) : (j.targetGroups ?? []).length > 0 ? (
-          <span title={`Inventory group${(j.targetGroups ?? []).length === 1 ? "" : "s"} of ${j.scope ?? "the scope"}: every run is limited to ${(j.targetGroups ?? []).length === 1 ? "it" : "them"}`}>
-            <span style={{ color: c.textSec }}>{(j.targetGroups ?? []).length === 1 ? "group " : "groups "}</span>
+          <span title={`Inventory group${byCount((j.targetGroups ?? []).length, "", "s")} of ${j.scope ?? "the scope"}: every run is limited to ${byCount((j.targetGroups ?? []).length, "it", "them")}`}>
+            <span style={{ color: c.textSec }}>{byCount((j.targetGroups ?? []).length, "group ", "groups ")}</span>
             {(j.targetGroups ?? []).join(", ")}
           </span>
         ) : (
@@ -647,7 +659,7 @@ export function Jobs() {
       tdStyle: { fontFamily: c.mono, color: c.textSec, whiteSpace: "nowrap" },
       cell: ({ job: j }) => (
         <>
-          {j.status === "paused" ? `⏸ ${jobStatusLabel("paused")}` : j.schedule ?? "manual"}
+          {j.status === "paused" ? `⏸ ${statusLabel("paused")}` : j.schedule ?? "manual"}
           {(j.scheduleCount ?? 0) > 1 && (
             <span
               title={`${j.scheduleCount} schedule entries`}
@@ -697,7 +709,7 @@ export function Jobs() {
       sortKey: "status",
       width: JOB_COL_W.status,
       fixed: true,
-      cell: ({ job: j }) => (j.status ? <Badge status={j.status} label={jobStatusLabel(j.status)} /> : <EmptyCell />),
+      cell: ({ job: j }) => (j.status ? <Badge status={j.status} label={statusLabel(j.status)} /> : <EmptyCell />),
     },
     { key: "source", label: "Source", sortKey: "source", width: JOB_COL_W.source, fixed: true, cell: ({ job: j }) => <SourceBadge source={j.source} /> },
     {
@@ -706,7 +718,7 @@ export function Jobs() {
       sortKey: "lastRun",
       width: JOB_COL_W.lastRun,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ job: j }) => (j.lastRunAt ? fmtDateTime(j.lastRunAt) : <EmptyCell />),
+      cell: ({ job: j }) => (j.lastRunAt ? <When iso={j.lastRunAt} /> : <EmptyCell />),
     },
   ];
 
@@ -800,17 +812,13 @@ export function Jobs() {
                       editor-only (D4); it is now also a row action here, behind the
                       same confirm. */}
                   {canComposeHere && j.source === "cronomicon" && (
-                    <Link to={`/compose?id=${j.id}`} style={{ textDecoration: "none" }}>
-                      <Btn small>Edit</Btn>
-                    </Link>
+                    <BtnLink to={`/compose?id=${j.id}`}>Edit</BtnLink>
                   )}
                   {/* Clone: the composer prefilled from this job, in create mode —
                       for "same settings, different purpose" (same gate as Edit:
                       the result is an cronomicon-source job). */}
                   {canComposeHere && j.source === "cronomicon" && (
-                    <Link to={`/compose?cloneFrom=${j.id}`} style={{ textDecoration: "none" }}>
-                      <Btn small>Clone</Btn>
-                    </Link>
+                    <BtnLink to={`/compose?cloneFrom=${j.id}`}>Clone</BtnLink>
                   )}
                   {/* 2.7.1 NM: a job built in the app is renamed and stays itself. */}
                   {canComposeHere && j.source === "cronomicon" && j.id != null && (
@@ -869,7 +877,7 @@ export function Jobs() {
     if (cleared === 0) {
       setActionError(`Clear failed for ${job.name}: no active runs to kill`);
     } else {
-      fireToast(`Cleared ${cleared} active run${cleared === 1 ? "" : "s"}: ${job.name}`);
+      fireToast(`Cleared ${cleared} active run${byCount(cleared, "", "s")}: ${job.name}`);
     }
     setBump((n) => n + 1);
   }
@@ -956,9 +964,7 @@ export function Jobs() {
                 <div>No jobs yet. Jobs are synced from the jobs/ directory of the definitions repo, or authored in Compose.</div>
                 {canComposeHere && (
                   <div style={{ marginTop: 12 }}>
-                    <Link to="/compose" style={{ textDecoration: "none" }}>
-                      <Btn small>Create a job</Btn>
-                    </Link>
+                    <BtnLink to="/compose">Create a job</BtnLink>
                   </div>
                 )}
               </>
@@ -1126,13 +1132,13 @@ export function Jobs() {
 // stay in sync); onTagsSaved propagates an edit back up for the optimistic table
 // update. Tags are operator-owned and SQLite-only (tags-support.md D6).
 function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit, resolveAnnotation, onSaveAnnotation, annotationErr }: { jobId?: number; fallback: Job; tags: string[]; onSaveTags: (tags: string[]) => void; tagErr?: string; actions?: React.ReactNode; canEdit?: boolean; resolveAnnotation?: (base: Annotation) => Annotation; onSaveAnnotation?: (next: Annotation) => void; annotationErr?: string }) {
-  const { data, error: detailErr } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
+  const { data, error: detailErr, refetch: rereadJob } = useGet<Job>(() => api.GET("/jobs/{jobId}", { params: { path: { jobId: jobId! } } }), [jobId]);
   const j = data ?? fallback;
   const name = j.name ?? fallback.name ?? "";
   // SB — which runners this job's scope is bound to. The job says nothing about
   // it (that was the runner-tag pin, retired): where it runs is the scope's fact,
   // shown here because "where will this run" is asked of the job.
-  const { bound: boundRunners, certificate: certScopeOfJob } = useBoundRunners(j.scope);
+  const { bound: boundRunners, certificate: certScopeOfJob, known: scopesKnown, error: scopesError } = useBoundRunners(j.scope);
   // RX-16 — the whole edge list in one fetch; both directions are derived from
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
@@ -1163,143 +1169,121 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   );
   const runsPg = paged<Run>(runsQ.data);
   const runs = runsPg.items;
-  // The duration trend depicts the MOST RECENT runs. Pin it to page 1's rows
-  // while the operator browses older pages — recomputing it over page N would
-  // silently turn "recent" into "wherever you happen to be".
-  const [trendRuns, setTrendRuns] = useState<Run[]>([]);
+  // The strip depicts the MOST RECENT runs, whatever page of them the table
+  // shows, so it reads its own (as WorkflowStatusStrip does).
+  const newestQ = useGet<unknown>(
+    () => api.GET("/runs", { params: { query: { ...(runsUid ? { jobUid: runsUid } : { job: name }), page: 1, pageSize: 25 } } }),
+    [name, runsUid],
+  );
+  // The row above is polled and this panel is not: when the row moves (a run
+  // began or ended, a pause, a new next run), read the panel again, or its strip
+  // says "succeeded" under a row that says Failed. As a refresh, so nothing that
+  // is open closes.
+  const rowNow = [fallback.status, fallback.lastRunAt, fallback.nextRunAt, fallback.pendingRunAt, fallback.lastSkippedAt].join("|");
+  const rowRead = useRef(rowNow);
   useEffect(() => {
-    if (runsPager.page === 0 && !runsQ.loading) setTrendRuns(runs);
-    // runs is derived from runsQ.data; the data object is its stable identity.
+    if (rowRead.current === rowNow) return;
+    rowRead.current = rowNow;
+    rereadJob();
+    runsQ.refetch();
+    newestQ.refetch();
+    // The refetches are remade each render; the row's change is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runsQ.data, runsQ.loading, runsPager.page]);
+  }, [rowNow]);
   // Tag edits go through the parent's shared useInlineTags hook (CC.18).
 
-  // EV-2 — populated fields only, with the absent ones collected into one muted
-  // tail line instead of ~6 labelled "—" cells. Scope, Host, Schedule and Last
-  // run are deliberately ABSENT from this grid: the collapsed row directly above
-  // already carries all four, and repeating them was the single largest source
-  // of noise here.
-  // VU2-5 — `runFact` marks the fields that exist only once a job has RUN. A
-  // job that has never run is missing all of them at once, and enumerating the
-  // absence of four run facts is a noisy way to say "this has not run yet";
-  // the tail line below collapses exactly that case. Definition facts (Created,
-  // Last edited, Working calendars…) are NOT run facts: they are absent for
-  // unrelated reasons and keep the enumeration, which is where it earns its keep.
-  const overview: { label: string; value: React.ReactNode; mono?: boolean; present: boolean; runFact?: boolean }[] = [
-    // "Run on" leads: it is the whole answer to where this job runs. There is no
-    // executor to name beside it any more (2.3.0, LR-50) — a run is taken by
-    // whichever runner may serve its scope. Always present, because "any runner
-    // that serves the scope" is a real and useful answer, not a missing value.
-    { label: "Next run", value: j.status === "paused" ? "—" : fmtWhen(j.nextRunAt), present: j.status !== "paused" && j.nextRunAt != null, runFact: true },
-    // AR — a parked ad-hoc run someone scheduled from the Run dialog; distinct
-    // from Next run (the standing-schedule projection). Cancel lives on
-    // Schedules → Upcoming.
-    { label: "Scheduled ad-hoc run", value: fmtWhen(j.pendingRunAt), present: j.pendingRunAt != null, runFact: true },
-    { label: "Last duration", value: j.lastDurationMs != null ? fmtDuration(j.lastDurationMs) : "—", mono: true, present: j.lastDurationMs != null, runFact: true },
-    // FX-D1 — the newest SUPPRESSED fire, apart from the last run so neither
-    // impersonates the other. The reason is the value: "when" without "why"
-    // would just be an alarming timestamp.
-    {
-      label: "Last fire suppressed",
-      value: j.lastSkippedAt ? `${fmtWhen(j.lastSkippedAt)} — ${j.lastSkipReason ?? "no reason recorded"}` : "—",
-      present: j.lastSkippedAt != null,
-      runFact: true,
-    },
-    { label: "Last changed", value: fmtWhen(j.lastChangedAt), present: j.lastChangedAt != null },
-    { label: "Created", value: fmtDateTime(j.createdAt), mono: true, present: j.createdAt != null },
-    { label: "Last edited", value: fmtDateTime(j.lastModifiedAt), mono: true, present: j.lastModifiedAt != null },
-    // CAL-12 — "does this job run on holidays?" answered in one place. Computed
-    // from the entries the detail already carries rather than fetching the whole
-    // schedules inventory to look one definition up.
-    // 2.5.6 VP-1, VP-2 — the Ansible Vault password(s) the job names. Shown
-    // when it names one, or when it uses Vault and names none (what the notice
-    // vault_password_unnamed counts); absent otherwise, so a job that has no
-    // use for one is not told it is "not recorded".
-    // 2.7.0 — the groups the job's runs are limited to. Present-only: a job
-    // with a host or none says so on its row.
-    { label: "Workflow step", value: `#${j.workflowId}`, mono: true, present: j.workflowId != null },
-    { label: "Waiting because", value: (j.queuedReason ?? "").replace(/_/g, " "), present: !!j.queuedReason },
-  ];
-  // VU2-5 — the tail splits in two. A job with no runs at all says so once, in
-  // words that name the action that fixes it; anything else absent keeps the
-  // EV-2 enumeration. `totalItems` is the authoritative "has this ever run"
-  // signal — the run feed this panel already fetched — rather than an inference
-  // from which fields happen to be null.
-  const neverRan = !runsQ.loading && runsPg.totalItems === 0;
-  const missingAll = overview.filter((f) => !f.present);
-  const missing = missingAll.filter((f) => !(neverRan && f.runFact)).map((f) => f.label);
-  const noRunsYet = neverRan && missingAll.some((f) => f.runFact);
+  // Scope, Host, Schedule and Last run are deliberately ABSENT below: the
+  // collapsed row directly above already carries all four (EV-2). `totalItems`
+  // is the authoritative "has this ever run" signal (VU2-5).
+  const neverRan = !newestQ.loading && !newestQ.error && paged<Run>(newestQ.data).totalItems === 0;
+  // What a folded "Where it is managed" would otherwise hide.
+  const [moveState, setMoveState] = useState<string | null>(null);
+  // FX-D1 — the newest SUPPRESSED fire, apart from the last run so neither
+  // impersonates the other. The reason is the value: "when" without "why"
+  // would just be an alarming timestamp.
+  const facts = [
+    j.lastSkippedAt != null && (
+      <Field
+        key="skip"
+        label="Last fire suppressed"
+        value={
+          <>
+            <When iso={j.lastSkippedAt} /> — {j.lastSkipReason ? <Reason stored={j.lastSkipReason} text={j.lastSkipReasonText} /> : "no reason recorded"}
+          </>
+        }
+      />
+    ),
+    j.queuedReason && <Field key="wait" label="Waiting because" value={j.queuedReason} />,
+  ].filter(Boolean);
+  const dates = [
+    { label: "Created", at: j.createdAt },
+    { label: "Last edited", at: j.lastModifiedAt },
+    { label: "Last changed", at: j.lastChangedAt },
+  ].filter((d) => d.at != null);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20, marginTop: 4, fontSize: c.fontSm }}>
-      {/* EV-4 — actions get ONE home: top-right of the detail's header strip,
-          matching Runners. They used to sit in a lone strip above the detail.
-          EP-4 — the strip now renders unconditionally, because Refresh is always
-          available even on a job this operator may not run or edit; Refresh
-          leads so the non-destructive control is not beside Delete. */}
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
-        <RefreshButton />
-        {actions}
-      </div>
+    // 2.7.2 — the panel is three white sheets: how the job is doing (the strip),
+    // how it is set up (quiet, two columns), and its recent runs. Their headings
+    // are plain (SectionLook), since the sheet already groups them.
+    <PanelStack style={{ marginTop: 4 }}>
+      {/* EV-4 — actions get ONE home: the top right. EP-4 — Refresh is always
+          there, even on a job this operator may not run or edit, and leads so the
+          non-destructive control is not beside Delete. The left says who owns the
+          job (DS-2), which is why a Git-owned one has no Edit; the whole sentence
+          is under Where it is managed. */}
+      <PanelBar actions={actions}>
+        <OwnerWords source={j.source} sourcePath={j.sourcePath} />
+      </PanelBar>
 
-      {/* AN-3 — the annotation leads the panel. It answers "what am I looking at
-          and who owns it", which is the question you have BEFORE the overview
-          grid's fields mean anything; below the fold as a footnote it would be
-          read after the decision it exists to inform. */}
-      {onSaveAnnotation && (
-        <AnnotationSection
-          kind="job"
-          value={(resolveAnnotation ?? ((b) => b))(annotationOf(j))}
-          onSave={onSaveAnnotation}
-          error={annotationErr}
-        />
-      )}
+      {/* AN-3 — the notes stay at the top: they answer "what am I looking at and
+          who owns it" before the setup means anything. */}
+      <JobStatusStrip
+        // Paused or not, and the next run, as the row says them now.
+        job={{ ...j, status: fallback.status, nextRunAt: fallback.nextRunAt }}
+        runs={paged<Run>(newestQ.data).items}
+        loading={newestQ.loading}
+        error={newestQ.error}
+        neverRan={neverRan}
+        facts={facts.length > 0 ? <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 32px" }}>{facts}</div> : undefined}
+      >
+        {onSaveAnnotation && (
+          <AnnotationSection
+            kind="job"
+            value={(resolveAnnotation ?? ((b) => b))(annotationOf(j))}
+            onSave={onSaveAnnotation}
+            error={annotationErr}
+          />
+        )}
+      </JobStatusStrip>
 
-      {/* 2.6.0 DS5 — a Git-owned job says where it is changed, which is why
-          the strip above offers no Edit (DS-2: one owner per definition). */}
-      {/* The list row carries no ownerAgency (the detail does), so the
-          notice waits for the detail rather than change its words when it
-          arrives; a failed detail read leaves the words without the agency. */}
-      {j.source === "git" && (data || detailErr) && (
-        <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
-      )}
-      {/* 2.6.1 HO5 — the job changes owner and stays itself: handed over to
-          its repository, or kept in the app when its file is removed. Read
-          when the panel opens (the read runs the editor's checks for a Git
-          job), never per row. */}
-      {j.uid && j.id != null && (
-        <MovePanel kind="job" uid={j.uid} name={j.name ?? "job"} source={j.source} download={{ kind: "job", id: j.id, name: j.name ?? "job" }} />
-      )}
-
-      {/* EV-2 — two columns at wide viewports: configuration (left), activity
-          (right). The flex-basis wrap collapses to one column when narrow.
-          2.7.0: the right column is the trend, Analytics and the script; the
-          runs are below both, full width. */}
-      <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-              {overview.filter((f) => f.present).map((f) => (
-                <Field key={f.label} label={f.label} value={f.value} mono={f.mono} />
-              ))}
-            </div>
-            {noRunsYet && (
-              <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 10 }}>No runs yet — Run it to start recording history.</div>
-            )}
-            {missing.length > 0 && (
-              <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 10 }}>Not recorded: {missing.join(" · ")}</div>
-            )}
-          </div>
-
-          {/* 2.7.0 — the composer's four parts, in its order and with its words,
-              read-only (.aidata/20261216-2.7.0-vocabulary-alignment.md, item 1).
-              The facts that need the detail (identity, fixed values, inputs)
-              wait for it: the list row carries none of them, and "none" while
-              it loads would be untrue. */}
-          <Section title="Where it runs" collapseId="jobs.where">
+      {/* The setup, in two columns that wrap to one when narrow (EV-2). The
+          composer's parts, with its words, read-only (2.7.0). The facts that need
+          the detail (identity, fixed values, inputs) wait for it: the list row
+          carries none of them, and "none" while it loads would be untrue. */}
+      <Sheet columns>
+        <SheetColumn>
+          {/* 2.7.2 — bound to no runner, to no certificate and to no group is the
+              default, and says itself on the folded heading. */}
+          <Section
+            title="Where it runs"
+            collapseId="jobs.where"
+            mark={scopesError ? "⚠ could not be read" : undefined}
+            unset={
+              !scopesKnown ? undefined : boundRunners.length === 0 && !certScopeOfJob && (j.targetGroups ?? []).length === 0
+                ? runsAnywhereWords(j.scope, j.type)
+                : false
+            }
+          >
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <div style={{ gridColumn: "1 / -1" }}>
-                <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
+                <Field label="Runs on" value={
+                    scopesError ? (
+                      <span style={{ color: c.danger }}>Could not read which runners its scope is bound to: {scopesError}</span>
+                    ) : (
+                      <RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />
+                    )
+                  }
+                />
               </div>
               {(j.targetGroups ?? []).length > 0 && (
                 // The whole row: up to 32 names, wrapped across the column, past
@@ -1328,7 +1312,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           </Section>
 
           {isIdentityCapable(j.type) && (
-            <Section title="How it logs in" collapseId="jobs.login">
+            <Section title="How it logs in" collapseId="jobs.login" unset={data ? !jobLoginSet(j) && defaultLoginWords(j) : undefined}>
               {!data ? (
                 <InlineLoading what="how this job logs in" />
               ) : (
@@ -1336,58 +1320,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
               )}
             </Section>
           )}
-
-          {jobId != null && (
-            <Section
-              title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
-              collapseId="jobs.receives"
-              // Kept mounted: the list counts itself for the title, and its
-              // checks are what a folded heading would otherwise lose.
-              keepMounted
-              mark={receivesProblems ?? undefined}
-              info={
-                <>
-                  What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
-                  secrets, variables and key files (names only; values are resolved at dispatch and never shown), its fixed
-                  values, and names from the runner&rsquo;s environment. Each reference is checked against this job&rsquo;s
-                  scope; the Run dialog checks again against the scope a run targets and can add more for one run. Change
-                  the job&rsquo;s own in the composer; one marked <em>from the script</em> is declared on the Scripts page.
-                </>
-              }
-              actions={
-                // JP-Q8 — the editor is the composer; the section says where it is.
-                canEdit ? (
-                  <Link to={`/compose?id=${jobId}`} style={{ textDecoration: "none" }}>
-                    <Btn small>Edit in Composer</Btn>
-                  </Link>
-                ) : undefined
-              }
-            >
-              <JobReceives
-                job={j}
-                jobId={jobId}
-                loaded={!!data}
-                inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
-                onCount={setReceivesCount}
-                onProblems={setReceivesProblems}
-              />
-            </Section>
-          )}
-
-          {/* The pin is READ-ONLY here — "Runs on" above states the resolved
-              answer and attributes it. Placement is authored in two places and
-              two only: the Composer (the job's declared pin) and the Run dialog
-              (this run, this once). An editor on the detail panel was a third
-              home for the same idea, and a persistent one for a decision that
-              is usually a one-run decision. */}
-          <Section
-            title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
-            collapseId="jobs.tags"
-            info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
-          >
-            <TagEditor tags={tags} onChange={onSaveTags} />
-            {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-          </Section>
 
           {/* 2.7.0 — When it runs, as the composer's part: what starts the job,
               and the calendars that hold it back. */}
@@ -1397,10 +1329,6 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             </Section>
           )}
 
-          {jobId != null && (j.watch?.length ?? 0) > 0 && (
-            <FileArrivalsSection jobId={jobId} />
-          )}
-
           {j.schedules && j.schedules.length > 0 && (
             <Section title={`Schedules (${j.schedules.length})`} collapseId="jobs.schedules">
               {/* B-1/VU-5 — these were bordered mini-cards inside an already-framed
@@ -1408,6 +1336,12 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                   without the middle frame. 2.7.0: past about ten rows it scrolls. */}
               <CappedList>
               <div style={{ display: "flex", flexDirection: "column" }}>
+                {/* 2.7.2 (item 3): each schedule's next run is a column with a
+                    head, a date and time, not "next 24h from now". */}
+                <div style={{ ...fieldLabelStyle("0"), display: "flex", padding: "0 2px 4px" }}>
+                  <span style={{ flex: 1 }}>Schedule</span>
+                  <span style={{ minWidth: 150, textAlign: "right" }}>Next run</span>
+                </div>
                 {j.schedules.map((s, i) => {
                   const envCount = s.env ? Object.keys(s.env).length : 0;
                   return (
@@ -1424,9 +1358,9 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
                       >
                         <span style={{ fontFamily: c.mono, fontWeight: 600, color: c.text }}>{s.name}</span>
                         <span style={{ fontFamily: c.mono, color: c.textSec }}>{s.cron}</span>
-                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{envCount === 1 ? "" : "s"} for its runs</span>}
-                        <span style={{ color: c.textSec, marginLeft: "auto" }}>
-                          next {j.status === "paused" ? "—" : fmtWhen(s.nextRunAt)}
+                        {envCount > 0 && <span style={{ color: c.textMuted }}>· {envCount} value{byCount(envCount, "", "s")} for its runs</span>}
+                        <span style={{ color: c.textSec, marginLeft: "auto", minWidth: 150, textAlign: "right", whiteSpace: "nowrap" }}>
+                          {j.status === "paused" ? <span title="The job is paused">—</span> : <When iso={s.nextRunAt} />}
                         </span>
                       </div>
                     </Fragment>
@@ -1437,43 +1371,132 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
             </Section>
           )}
 
+          {jobId != null && (j.watch?.length ?? 0) > 0 && (
+            <FileArrivalsSection jobId={jobId} />
+          )}
+
           {/* RX-16 — reactions are the fourth trigger kind, so they sit beside
               Schedules and above the definition body. Both directions: the
               "reacted on by" half is the one nothing else on this page could
               show, because a reaction lives on the OTHER definition. */}
           <ReactionPanels edges={reactionEdges} kind="job" source={j.source} name={name} />
-        </div>
 
-        {/* Activity column — what has this job been doing. */}
-        <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-          <DurationTrend runs={trendRuns} />
-          {/* SL-E — the windowed view. DurationTrend answers "what did the last
-              twenty runs do"; this answers "is this getting worse". */}
-          <Section title="Analytics" collapseId="jobs.analytics">
+          {/* The pin is READ-ONLY here — "Runs on" above states the resolved
+              answer and attributes it. Placement is authored in two places and
+              two only: the Composer (the job's declared pin) and the Run dialog
+              (this run, this once). An editor on the detail panel was a third
+              home for the same idea, and a persistent one for a decision that
+              is usually a one-run decision. */}
+          <TagsSection collapseId="jobs.tags" tags={tags} onChange={onSaveTags} error={tagErr} />
+
+          {/* SL-E — the windowed view: "is this getting worse". Folded until
+              someone opens it, since the strip answers "is it healthy"; folded,
+              it asks the server for nothing. */}
+          <Section title="Analytics" collapseId="jobs.analytics" defaultOpen={false}>
             <RunAnalytics job={j.name} source={j.source === "cronomicon" ? "cronomicon" : "git"} jobUid={j.uid || undefined} />
           </Section>
-          {/* 2.7.0 — the script or command sits here, where Recent runs was:
-              a link or a capped code block, short beside the configuration. */}
-          <JobSource job={j} />
-        </div>
-      </div>
 
-      {/* 2.7.0 — Recent runs below both columns, at the panel's full width:
-          every column fits, and there is room for the runner that took each
-          run. It keeps its ten-row cap and its pager. */}
-      <Section title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`} collapseId="jobs.runs">
-        <RecentRuns
-          runs={runs}
-          loading={runsQ.loading}
-          error={runsQ.error}
-          emptyText="No runs recorded for this job yet."
-          pager={runsPager}
-          page={runsPager.page}
-          total={runsPg.totalItems}
-          showRunner
-        />
-      </Section>
-    </div>
+          {dates.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 18px", fontSize: c.fontXs, color: c.textMuted }}>
+              {dates.map((d) => (
+                <span key={d.label}>
+                  {d.label} <When iso={d.at} full />
+                </span>
+              ))}
+            </div>
+          )}
+        </SheetColumn>
+
+        <SheetColumn>
+          {jobId != null && (
+            <Section
+              title={`What the script receives${receivesCount ? ` (${receivesCount})` : ""}`}
+              collapseId="jobs.receives"
+              // Kept mounted: the list counts itself for the title, and its
+              // checks are what a folded heading would otherwise lose.
+              keepMounted
+              mark={receivesProblems ?? undefined}
+              unset={receivesCount == null ? undefined : receivesCount === 0 && "Nothing"}
+              info={
+                <>
+                  What this job&rsquo;s runs are handed: the inputs asked at run time, its own and its script&rsquo;s stored
+                  secrets, variables and key files (names only; values are resolved at dispatch and never shown), its fixed
+                  values, and names from the runner&rsquo;s environment. Each reference is checked against this job&rsquo;s
+                  scope; the Run dialog checks again against the scope a run targets and can add more for one run. Change
+                  the job&rsquo;s own in the composer; one marked <em>from the script</em> is declared on the Scripts page.
+                </>
+              }
+              actions={
+                // JP-Q8 — the editor is the composer; the section says where it is.
+                canEdit ? (
+                  <BtnLink to={`/compose?id=${jobId}`} ariaLabel="Edit what the script receives">
+                    Edit
+                  </BtnLink>
+                ) : undefined
+              }
+            >
+              <JobReceives
+                job={j}
+                jobId={jobId}
+                loaded={!!data}
+                inputs={(j.prompts ?? []).length > 0 ? <JobPrompts job={j} /> : null}
+                onCount={setReceivesCount}
+                onProblems={setReceivesProblems}
+              />
+            </Section>
+          )}
+
+          <JobSource job={j} />
+
+          {/* 2.6.0 DS5, 2.6.1 HO5 — whose file it is, and the job's move between
+              its repository and the app. Folded: it is read once, not every
+              time. It stays mounted, so a mark or something to check shows on
+              the folded heading. The Git notice waits for the detail (the list
+              row carries no ownerAgency) rather than change its words when it
+              arrives; a failed detail read leaves the words without the agency. */}
+          {(j.source === "git" || (j.uid && j.id != null)) && (
+            <Section title="Where it is managed" collapseId="jobs.managed" defaultOpen={false} keepMounted mark={moveState ?? undefined}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {j.source === "git" && (data || detailErr) && (
+                  <ManagedInGit kind="job" sourcePath={j.sourcePath} agencyId={(data as { ownerAgency?: string } | null)?.ownerAgency} />
+                )}
+                {j.uid && j.id != null && (
+                  <MovePanel
+                    kind="job"
+                    uid={j.uid}
+                    name={j.name ?? "job"}
+                    source={j.source}
+                    download={{ kind: "job", id: j.id, name: j.name ?? "job" }}
+                    onState={setMoveState}
+                  />
+                )}
+              </div>
+            </Section>
+          )}
+        </SheetColumn>
+      </Sheet>
+
+      {/* 2.7.0 — Recent runs at the panel's full width: every column fits, with
+          the runner that took each run. Its ten-row cap and its pager are its own. */}
+      <Sheet>
+        <Section
+          title={`Recent runs${runsPg.totalItems ? ` (${runsPg.totalItems})` : ""}`}
+          collapseId="jobs.runs"
+          unset={runsQ.error || !runsQ.data ? undefined : runsPg.totalItems === 0 && "None yet"}
+        >
+          <RecentRuns
+            runs={runs}
+            loading={runsQ.loading}
+            error={runsQ.error}
+            emptyText="No runs recorded for this job yet."
+            pager={runsPager}
+            page={runsPager.page}
+            total={runsPg.totalItems}
+            showRunner
+          />
+        </Section>
+      </Sheet>
+    </PanelStack>
   );
 }
 
@@ -1505,19 +1528,6 @@ function vaultPasswordEntry(j: Job): { label: string; value: React.ReactNode; pr
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  whiteSpace: "pre-wrap",
-});
 
 // The job's executable source. When the job references a first-class Script
 // (B-Git), the body lives on the Script — link there instead of re-rendering it.
@@ -1525,16 +1535,22 @@ const codeBlock = (): React.CSSProperties => ({
 // How a job's runs log in (2.7.0), read-only, as the composer's part of that
 // name: Connect as, Log in with key, and for an Ansible job the become password
 // and the Ansible Vault password. One line when nothing is set.
+/** Whether the job names anything of its own to log in with (a missing Vault password it needs counts). */
+function jobLoginSet(job: Job): boolean {
+  return !!(job.sshUser ?? "").trim() || !!(job.sshCredential ?? "").trim() || (job.type === "ansible" && !!(job.becomePasswordSecret ?? "").trim()) || vaultPasswordEntry(job).length > 0;
+}
+
+const defaultLoginWords = (job: Job) => (job.type === "ansible" ? "The inventory's user and key" : "Each host's own user and key");
+
 function JobLogin({ job }: { job: Job }) {
   const user = (job.sshUser ?? "").trim();
   const key = (job.sshCredential ?? "").trim();
   const become = job.type === "ansible" ? (job.becomePasswordSecret ?? "").trim() : "";
   const vault = vaultPasswordEntry(job);
-  if (!user && !key && !become && vault.length === 0) {
+  if (!jobLoginSet(job)) {
     return (
       <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-        {job.type === "ansible" ? "The inventory's user and key, on every host." : "Each host's own user and key."} The Run dialog can
-        change either for one run.
+        {defaultLoginWords(job)}. The Run dialog can change either for one run.
       </div>
     );
   }
@@ -1559,21 +1575,9 @@ function JobSource({ job }: { job: Job }) {
       <Section title="Script" collapseId="jobs.script">
         <Link
           to={`/scripts?focus=${encodeURIComponent(job.scriptRef)}`}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "9px 13px",
-            background: c.panel2,
-            border: `1px solid ${c.border}`,
-            borderRadius: c.radiusChip,
-            fontFamily: c.mono,
-            fontSize: c.fontSm,
-            color: c.primary,
-            textDecoration: "none",
-          }}
+          style={{ fontFamily: c.mono, fontSize: c.fontSm, color: c.primary, textDecoration: "none", overflowWrap: "anywhere" }}
         >
-          {job.scriptRef} <span aria-hidden>→</span>
+          {job.scriptRef}
         </Link>
       </Section>
     );
@@ -1621,14 +1625,14 @@ function JobPrompts({ job }: { job: Job }) {
     // its "Asked at run time" label; the counts are this line.
     <div>
       <div style={{ fontSize: c.fontXs, color: c.textSec, marginBottom: 4 }}>
-        {`${prompts.length} input${prompts.length === 1 ? "" : "s"}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""}`} · supplied when you run the job (▶ Run fills them in or confirms their defaults)
+        {`${prompts.length} input${byCount(prompts.length, "", "s")}${requiredCount ? `, ${requiredCount} required` : ""}${blocking ? ", enforced" : ""}`} · supplied when you run the job (▶ Run fills them in or confirms their defaults)
       </div>
       {unschedulable.length > 0 && (
         <div style={{ fontSize: c.fontXs, color: c.warning, background: c.warningBg, border: `1px solid ${c.warning}30`, borderRadius: c.radiusSurface, padding: "8px 10px", marginBottom: 8 }}>
           ⚠ This job is scheduled, but <code>{unschedulable.join(", ")}</code>{" "}
-          {unschedulable.length === 1 ? "is required and has" : "are required and have"} no default and nothing supplies{" "}
-          {unschedulable.length === 1 ? "it" : "them"}. No one is present to answer when a schedule fires, so every
-          scheduled run records {unschedulable.length === 1 ? "it" : "them"} as unfilled.
+          {byCount(unschedulable.length, "is required and has", "are required and have")} no default and nothing supplies{" "}
+          {byCount(unschedulable.length, "it", "them")}. No one is present to answer when a schedule fires, so every
+          scheduled run records {byCount(unschedulable.length, "it", "them")} as unfilled.
         </div>
       )}
       {/* B-1/VU-5 — same de-boxing as the Schedules list above: one hairline
@@ -2027,9 +2031,9 @@ export function RunDialog({
     jobTargetApplies && (jobGroups.length > 0 ? canPickGroups && jobGroupsOutside.length > 0 : canPickHosts && !scopeHosts.includes(jobTarget));
   const jobTargetOutsideWhy =
     jobGroups.length > 0
-      ? `This job targets the group${jobGroupsOutside.length === 1 ? "" : "s"} ${jobGroupsOutside.join(", ")}, and ${effScope}'s inventory has no group of that name: the run is refused. Tick to choose hosts or groups for this run, or change the job's target groups.`
+      ? `This job targets the group${byCount(jobGroupsOutside.length, "", "s")} ${jobGroupsOutside.join(", ")}, and ${effScope}'s inventory has no group of that name: the run is refused. Tick to choose hosts or groups for this run, or change the job's target groups.`
       : `This job names ${jobTarget} as its target, and ${effScope} lists no host of that name: the run is refused. Tick to choose hosts for this run, or change the job's target.`;
-  const jobTargetNoun = jobGroups.length > 1 ? "the groups this job names" : jobGroups.length === 1 ? "the group this job names" : "the target this job names";
+  const jobTargetNoun = jobGroups.length > 1 ? "the groups this job names" : byCount(jobGroups.length, "the group this job names", "the target this job names");
   const replacesJobTarget =
     jobTarget !== "" && job.type !== "terraform" ? ` — replaces the job's own target, ${jobTarget}, for this run` : "";
   const chipsActive = limitHosts || limitGroups;
@@ -2274,13 +2278,13 @@ export function RunDialog({
   const targetsSummary = [
     effScope || "no scope",
     canPickGroups && limitGroups && pickedGroups.length > 0
-      ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"}`
+      ? `${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")}`
       : canPickHosts && limitHosts && pickedHosts.length > 0
-        ? `${pickedHosts.length} host${pickedHosts.length === 1 ? "" : "s"}`
+        ? `${pickedHosts.length} host${byCount(pickedHosts.length, "", "s")}`
         : jobTargetApplies
           ? `${jobTarget} (the job's target)`
           : scopeHosts.length > 0
-            ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}`
+            ? `all ${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")}`
             : "",
     // The collapsed line names who takes the run — the bound runners when the
     // scope names them: the facts which decide where a run goes stay visible
@@ -2316,7 +2320,7 @@ export function RunDialog({
       ansVerbosity > 0 ? `-${"v".repeat(ansVerbosity)}` : "",
       ansBecome || ansBecomeUser.trim() ? `become${ansBecomeUser.trim() ? ` ${ansBecomeUser.trim()}` : ""}` : "",
       Object.keys(ansExtraVarMap).length > 0
-        ? `${Object.keys(ansExtraVarMap).length} extra-var${Object.keys(ansExtraVarMap).length === 1 ? "" : "s"}`
+        ? `${Object.keys(ansExtraVarMap).length} extra-var${byCount(Object.keys(ansExtraVarMap).length, "", "s")}`
         : "",
     ]
       .filter(Boolean)
@@ -2326,14 +2330,21 @@ export function RunDialog({
   // RU-5 — and now also counts the per-run env overrides that moved in with it,
   // since the collapsed bar is the only thing on screen saying they exist.
   const outstandingCount = inputStates.filter((st) => st.unfilled || st.unconfirmed).length;
+  // 2.7.2 — and what the job and its script hand the run anyway, as the rail
+  // lists it: "none declared" stood beside a list of them. A fixed value that
+  // answers a question is counted with the questions.
+  const asked = new Set((jobDetail.prompts ?? []).map((p) => p.name));
+  const handed = preflight.declared.length + Object.keys(jobDetail.env ?? {}).filter((k) => !asked.has(k)).length;
   const varsSummary =
     [
+      handed > 0 ? `${handed} declared` : "",
+      preflight.unread ? "some could not be read" : "",
       inputStates.length > 0 ? `${inputStates.length - outstandingCount} of ${inputStates.length} ready` : "",
-      namedOverrides > 0 ? `${namedOverrides} override${namedOverrides === 1 ? "" : "s"}` : "",
+      namedOverrides > 0 ? `${namedOverrides} override${byCount(namedOverrides, "", "s")}` : "",
       // RD5 — references moved in here from "Where it runs": they are things the
       // run RECEIVES, and an unresolved one still has to show while collapsed.
-      addedRefs.length > 0 ? `${addedRefs.length} reference${addedRefs.length === 1 ? "" : "s"} added` : "",
-      unresolvedRefs > 0 ? `${unresolvedRefs} reference${unresolvedRefs === 1 ? "" : "s"} unresolved` : "",
+      addedRefs.length > 0 ? `${addedRefs.length} reference${byCount(addedRefs.length, "", "s")} added` : "",
+      unresolvedRefs > 0 ? `${unresolvedRefs} reference${byCount(unresolvedRefs, "", "s")} unresolved` : "",
     ]
       .filter(Boolean)
       .join(" · ") || "none declared";
@@ -2426,13 +2437,13 @@ export function RunDialog({
     rawLimitActive && job.type === "ansible"
       ? `--limit ${ansibleLimit.trim()} in ${effScope || "no scope"}`
       : canPickHosts && limitHosts && pickedHosts.length > 0
-        ? `${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} in ${effScope}`
+        ? `${pickedHosts.length} selected host${byCount(pickedHosts.length, "", "s")} in ${effScope}`
         : canPickGroups && limitGroups && pickedGroups.length > 0
-          ? `${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} in ${effScope}`
+          ? `${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")} in ${effScope}`
           : jobTargetApplies
             ? `${jobTarget}${effScope ? ` in ${effScope}` : ""} (the job's own target)`
             : scopeHosts.length > 0
-              ? `all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}`
+              ? `all ${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")} in ${effScope}`
               : effScope
                 ? `its targets in ${effScope}`
                 : "its targets";
@@ -2557,7 +2568,7 @@ export function RunDialog({
         <>
           <span style={{ color: c.textMuted }}>·</span>
           <span style={{ color: c.warning, fontWeight: 600 }}>
-            {unfilledCount === 1 ? "1 answer missing" : `${unfilledCount} answers missing`}
+            {count(unfilledCount, "answer")} missing
           </span>
         </>
       )}
@@ -2574,7 +2585,7 @@ export function RunDialog({
   const escapeLine = unfilledCount > 0 && !blocking && (
     <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: c.fontSm, fontWeight: 600, color: c.warning, marginBottom: 10 }}>
       <input type="checkbox" checked={runAnyway} onChange={(e) => setRunAnyway(e.target.checked)} />
-      Run without {unfilledCount === 1 ? "it" : "them"}
+      Run without {byCount(unfilledCount, "it", "them")}
     </label>
   );
 
@@ -2591,12 +2602,12 @@ export function RunDialog({
               ? "Choose a scope to run against"
               : unfilledCount > 0 && inputsBlock
               ? blocking
-                ? `${unfilledCount} answer${unfilledCount === 1 ? "" : "s"} still needed`
-                : `Run without ${unfilledCount} answer${unfilledCount === 1 ? "" : "s"}`
+                ? `${unfilledCount} answer${byCount(unfilledCount, "", "s")} still needed`
+                : `Run without ${unfilledCount} answer${byCount(unfilledCount, "", "s")}`
               : reviewGate
                 ? "Review where it runs"
                 : unfilledCount > 0
-                  ? `Run without ${unfilledCount} answer${unfilledCount === 1 ? "" : "s"}`
+                  ? `Run without ${unfilledCount} answer${byCount(unfilledCount, "", "s")}`
                   : "Run now"}
       </Btn>
     </div>
@@ -2955,17 +2966,17 @@ export function RunDialog({
                         ? `Runs on the hosts of ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
                         : `Runs on ${jobTarget} only: ${jobTargetNoun}. Tick to choose other hosts for this run instead.`
                 : job.type === "ansible"
-                  ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"}); the playbook's hosts pattern applies.`
-                  : `Runs on all ${scopeHosts.length} host${scopeHosts.length === 1 ? "" : "s"} in ${effScope}.`
+                  ? `Targets the whole ${effScope} inventory (${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")}); the playbook's hosts pattern applies.`
+                  : `Runs on all ${scopeHosts.length} host${byCount(scopeHosts.length, "", "s")} in ${effScope}.`
               : subsetInvalid
                 ? jobTarget !== "" && job.type !== "terraform"
                   ? `Select at least one host, or untick to run on ${jobTarget}, the job's own target.`
                   : "Select at least one host, or untick to run on the whole scope."
                 : job.type === "ansible"
-                  ? `Ansible: passes the ${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} as --limit.`
+                  ? `Ansible: passes the ${pickedHosts.length} selected host${byCount(pickedHosts.length, "", "s")} as --limit.`
                   : job.type === "terraform"
                     ? "Recorded on the run for audit — terraform does not consume host targeting."
-                    : `Connects to the ${pickedHosts.length} selected host${pickedHosts.length === 1 ? "" : "s"} only (honored by the local runner and by agents that use the Cronomicon inventory).`
+                    : `Connects to the ${pickedHosts.length} selected host${byCount(pickedHosts.length, "", "s")} only (honored by the local runner and by agents that use the Cronomicon inventory).`
           }
         >
           <label
@@ -3009,10 +3020,10 @@ export function RunDialog({
                   ? `Select at least one group, or untick to run on ${jobTarget}, the job's own target.`
                   : "Select at least one group, or untick to run on the whole scope."
                 : job.type === "ansible"
-                  ? `Ansible: passes ${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} as --limit.`
+                  ? `Ansible: passes ${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")} as --limit.`
                   : job.type === "terraform"
                     ? "Recorded on the run for audit — terraform does not consume group targeting."
-                    : `Expands ${pickedGroups.length} group${pickedGroups.length === 1 ? "" : "s"} to ${pickedGroups.length === 1 ? "its" : "their"} member hosts.`
+                    : `Expands ${pickedGroups.length} group${byCount(pickedGroups.length, "", "s")} to ${byCount(pickedGroups.length, "its", "their")} member hosts.`
           }
         >
           <label
@@ -3059,7 +3070,7 @@ export function RunDialog({
             </>
           ) : scopeBound ? (
             <>
-              Scope <strong>{scope}</strong> is bound to {boundRunners.length === 1 ? "this runner" : "these runners"}, so
+              Scope <strong>{scope}</strong> is bound to {byCount(boundRunners.length, "this runner", "these runners")}, so
               no other runner takes the run.
               {/* The binding narrows; it does not make a runner able. A scope
                   bound only to the local runner cannot run what needs an agent,
@@ -3233,7 +3244,7 @@ export function RunDialog({
               value={sshCredential}
               onChange={(e) => setSshCredential(e.target.value)}
               disabled={!canPickKey}
-              title={canPickKey ? undefined : "Choosing the key a run logs in with requires the Manage Env Vars permission."}
+              title={canPickKey ? undefined : "Choosing the key a run logs in with requires the Manage variables & secrets permission."}
               style={{ ...inputStyle(), flex: 1, cursor: canPickKey ? "pointer" : "not-allowed", opacity: canPickKey ? 1 : 0.6 }}
             >
               <option value="">
@@ -3292,7 +3303,7 @@ export function RunDialog({
               Now — enqueue immediately
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text, cursor: "pointer" }}>
-              <input type="radio" checked={runAt !== null} onChange={() => setRunAt(defaultRunAtISO())} />
+              <input type="radio" checked={runAt !== null} onChange={() => setRunAt(nextHourInAppZone())} />
               At a specific time
             </label>
             {/* CAL-14/CAL-15 — the same note answers both: whether the chosen
@@ -3306,17 +3317,16 @@ export function RunDialog({
             />
             {runAt !== null && (
               <div style={{ marginLeft: 24, display: "flex", flexDirection: "column", gap: 4 }}>
-                <input
-                  type="datetime-local"
-                  value={isoToLocalInput(runAt)}
-                  onChange={(e) => {
-                    const iso = localInputToISO(e.target.value);
+                {/* 2.7.2 (F7): typed in the app zone, which the field names. */}
+                <ZoneDateTimeInput
+                  value={runAt}
+                  ariaLabel="Run at"
+                  onChange={(iso) => {
                     if (iso) setRunAt(iso);
                   }}
-                  style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "6px 8px", fontSize: c.fontSm, width: 220 }}
                 />
                 <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-                  Entered in your timezone · fires {fmtInAppZone(runAt, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} (app zone).
+                  Fires {fmtInAppZone(runAt, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.
                   Settings are frozen now; the run appears under Schedules → Upcoming until it fires, where it can be cancelled.
                 </span>
               </div>
@@ -3497,26 +3507,6 @@ export function RunDialog({
   );
 }
 
-// AR helpers — datetime-local speaks the browser's wall clock; the API speaks
-// absolute ISO instants.
-function defaultRunAtISO(): string {
-  // Default the picker one hour out, on the hour — a sane, obviously-editable start.
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  d.setMinutes(0, 0, 0);
-  return d.toISOString();
-}
-function isoToLocalInput(iso: string): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
-  const d = new Date(t);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-function localInputToISO(v: string): string | null {
-  if (!v.trim()) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
 
 // RX-4 — the Stop dialog. The operator picks what the stop MEANT; the run's
 // status becomes that, and killedBy records them either way. The default is
@@ -3618,7 +3608,7 @@ function FileArrivalsSection({ jobId }: { jobId: number }) {
           {items.map((sg) => (
             <div key={sg.id} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", fontSize: c.fontXs }}>
               <span style={{ fontFamily: c.mono, color: c.text, wordBreak: "break-all" }}>{sg.path}</span>
-              <span style={{ color: c.textMuted, whiteSpace: "nowrap" }}>{fmtWhen(sg.seenAt)}</span>
+              <span style={{ color: c.textMuted, whiteSpace: "nowrap" }}><When iso={sg.seenAt} /></span>
               {sg.runId ? (
                 <span style={{ color: c.success }}>ran</span>
               ) : sg.refusedReason ? (
@@ -3640,24 +3630,3 @@ function FileArrivalsSection({ jobId }: { jobId: number }) {
   );
 }
 
-function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const dMin = Math.round((Date.now() - t) / 60000);
-  const abs = Math.abs(dMin);
-  const suf = dMin >= 0 ? "ago" : "from now";
-  if (abs < 1) return "just now";
-  if (abs < 60) return `${abs}m ${suf}`;
-  if (abs < 48 * 60) return `${Math.round(abs / 60)}h ${suf}`;
-  return `${Math.round(abs / 1440)}d ${suf}`;
-}
-
-
-// Absolute app-zone datetime for the Created / Last edited fields in the expanded
-// row detail (V1.1-17; the columns were dropped in VC.10). `—` when null (git
-// rows). Routes through the shared app-zone formatter (§5.2). Distinct from the
-// relative fmtWhen above.
-function fmtDateTime(v?: string | null): string {
-  return fmtInAppZone(v);
-}

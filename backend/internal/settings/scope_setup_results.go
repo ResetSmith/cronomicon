@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/sshsetup"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // What a finished setup run found (2.5.8 SC-19 to SC-21), read from its log
@@ -39,7 +39,7 @@ func RecordSetupFindings(ctx context.Context, database *sql.DB, scopeID, runID, 
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -195,7 +195,7 @@ func RecordSetupRunUnreported(ctx context.Context, database *sql.DB, scopeID, ru
 	if len(hosts) == 0 {
 		return nil
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return err

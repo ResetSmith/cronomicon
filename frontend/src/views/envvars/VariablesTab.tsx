@@ -6,42 +6,13 @@ import { CreationAgencyPicker, useCreationAgencies } from "../../components/Crea
 import { MoveAgency } from "./MoveAgency";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  DetailGrid,
-  DetailLabel,
-  DetailRow,
-  Modal,
-  NamespaceHelp,
-  Notice,
-  ReferenceField,
-  ScopeFilterSelect,
-  SearchBar,
-  UsageCell,
-  csrfHeader,
-  detailBoxStyle,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  ALL_SCOPE_OPTION,
-  matchesScope,
-  scopeCell,
-  scopeForWrite,
-  AmbiguityBadge,
-  OwnerChip,
-  ShadowBadge,
-  useAmbiguityWarnings,
-  useReferenceUsage,
-  useShadowWarnings,
-  valueBoxStyle,
-} from "./ui";
+import { DetailCell, EmptyCell, InlineTags, SkeletonRows, TagFilterSelect, matchesTags, Section } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../../components/panelParts";
+import { Btn, Chevron, ConfirmDialog, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, usageFact, csrfHeader, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { agencyWideLabel, pickedAgencyName, useAgencyWide } from "./scopeOption";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { fmtStampFull } from "../../utils/datetime";
 
 interface EnvVarRow {
   // UUIDv7 (K-3) — this said `number` on the strength of an openapi.yaml
@@ -318,14 +289,16 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                     </tr>
                     {isExp && (
                       <tr style={{ background: rowBg, borderBottom: `1px solid ${c.border}` }}>
-                        <td style={{ borderBottom: "none" }} />
-                        <DetailCell colSpan={cols.visible.length - 1} padding="2px 16px 16px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
+                        <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
                           {/* EP-4 Shape B — this panel renders the LIST ROW, so
                               "refresh this panel" means reload the list. Uses
                               reloadList, not refetch: refetch also collapses the
                               expansion, which would close the panel the button
                               was asked to refresh. */}
-                          <DetailPanel
+                          {/* 2.7.2: in the job panel's format (panelParts.tsx). No strip:
+                              nothing here has a state of its own to colour. */}
+                          <PanelStack>
+                          <PanelBar
                             also={reloadList}
                             // 2.6.2 — every action on the item, in one strip at the top of its
                             // panel, as a job's are: the row carries none (the owner).
@@ -368,36 +341,31 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                               )
                             }
                           >
-                          <DetailGrid>
-                            <div>
-                              <DetailLabel>Value</DetailLabel>
-                              <div style={{ ...valueBoxStyle(), fontFamily: c.mono, fontSize: c.fontSm, color: v.value ? c.text : c.textMuted }}>
-                                {v.value || "—"}
-                              </div>
-                            </div>
-                            <div>
-                              <DetailLabel>Details</DetailLabel>
-                              <div style={detailBoxStyle()}>
-                                <DetailRow label="Scope" value={v.scope || agencyWideLabel(v.ownerAgency)} />
-                                <DetailRow
-                                  label="Used by"
-                                  value={<UsageCell {...usage.usageFor("var", v.key)} />}
-                                />
-                                <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Last Modified" value={fmtDate(v.lastModifiedAt)} />
-                                <DetailRow label="Created By" value={v.createdBy || "—"} last />
-                              </div>
-                            </div>
-                          </DetailGrid>
-                          </DetailPanel>
-                          <ReferenceField reference={v.reference} semantics="Resolves to the variable's plaintext value at run time (log-safe)." />
-                          <div style={{ marginTop: 12 }}>
-                            <DetailLabel>Tags</DetailLabel>
-                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
-                            {tagState.errors[String(v.id)] && (
-                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(v.id)]}</div>
-                            )}
-                          </div>
+                            {v.ownerAgency ? <>Belongs to {v.ownerAgency}</> : null}
+                          </PanelBar>
+                          <Sheet columns>
+                          <SheetColumn>
+                            <Section title="Value" collapseId="variables.value" unset={!v.value && "Empty"}>
+                              <div style={{ ...valueStyle(), color: v.value ? c.text : c.textMuted }}>{v.value || "Empty"}</div>
+                            </Section>
+                          <ReferenceField page="variables" reference={v.reference} semantics="Resolves to the variable's plaintext value at run time (log-safe)." />
+                          <TagsSection collapseId="variables.tags" tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} error={tagState.errors[String(v.id)]} />
+                          </SheetColumn>
+                          <SheetColumn>
+                            <Section title="Details" collapseId="variables.details">
+                              <Facts
+                                items={[
+                                  { label: "Scope", value: v.scope || agencyWideLabel(v.ownerAgency) },
+                                  { label: "Used by", value: usageFact(usage.usageFor("var", v.key)) },
+                                  { label: "Last modified", value: v.lastModifiedAt && fmtStampFull(v.lastModifiedAt) },
+                                  { label: "Created by", value: v.createdBy },
+                                  { label: "Description", value: v.description, wide: true },
+                                ]}
+                              />
+                            </Section>
+                          </SheetColumn>
+                          </Sheet>
+                          </PanelStack>
                         </DetailCell>
                       </tr>
                     )}

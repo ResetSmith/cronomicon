@@ -30,11 +30,11 @@ func checkReturnedToCheck(ctx context.Context, database *sql.DB) error {
 		      FROM definition_return_checks c JOIN jobs j ON j.uid = c.uid
 		     WHERE c.kind = 'job' AND j.source = 'cronomicon' AND j.deleted_at IS NULL
 		    UNION ALL
-		    SELECT COALESCE(NULLIF(f.owner_agency, ''), 'global'), 'workflow', f.name, c.notes
+		    SELECT `+agencyid.Owner("f.owner_agency")+`, 'workflow', f.name, c.notes
 		      FROM definition_return_checks c JOIN workflows f ON f.uid = c.uid
 		     WHERE c.kind = 'workflow' AND f.source = 'cronomicon' AND f.deleted_at IS NULL
 		    UNION ALL
-		    SELECT COALESCE(NULLIF(s.owner_agency, ''), 'global'), 'schedule', s.name, c.notes
+		    SELECT `+agencyid.Owner("s.owner_agency")+`, 'schedule', s.name, c.notes
 		      FROM definition_return_checks c JOIN schedules s ON s.uid = c.uid
 		     WHERE c.kind = 'schedule' AND s.source = 'cronomicon' AND s.deleted_at IS NULL
 		) w LEFT JOIN agencies a ON a.id = w.agency

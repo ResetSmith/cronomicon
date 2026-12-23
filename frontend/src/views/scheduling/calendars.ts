@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useGet, rows } from "../../hooks";
 import { DEFAULT_EXPIRY_WARNING_DAYS, type Calendar, type DaysByCalendar } from "./calendar-model";
+import { GLOBAL_AGENCY } from "../../globalName";
 
 export * from "./calendar-model";
 
@@ -115,7 +116,7 @@ export function useAgencyCalendars(
   /** Whether the days are wanted at all (false: only the list). */
   withDays = true,
 ): { relevant: Calendar[]; globals: string[]; daysByName: DaysByCalendar } {
-  const ownerOf = (cal: Calendar) => cal.ownerAgency || "global";
+  const ownerOf = (cal: Calendar) => cal.ownerAgency || GLOBAL_AGENCY;
   const relevant = agency ? calendars.filter((cal) => ownerOf(cal) === agency) : calendars;
   const globals = relevant.filter((cal) => cal.global).map((cal) => cal.name ?? "").filter(Boolean);
   const wanted = withDays ? [...new Set([...names, ...globals])].filter(Boolean) : [];

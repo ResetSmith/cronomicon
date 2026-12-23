@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/rename"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // mountItemRename owns the rename of a scope built in the app and of an SSH
@@ -99,7 +99,7 @@ func (s *Server) applyScopeRename(w http.ResponseWriter, r *http.Request, id aut
 		return nil, false
 	}
 	rep, err := rename.ApplyScope(ctx, tx, rename.ScopeRequest{
-		ScopeID: scopeID, NewName: name, Actor: id.Email, At: time.Now().UTC().Format(time.RFC3339)})
+		ScopeID: scopeID, NewName: name, Actor: id.Email, At: timetext.Now()})
 	if err != nil {
 		s.failItemRename(w, id, err)
 		return nil, false
@@ -160,7 +160,7 @@ func (s *Server) applyKeyRename(w http.ResponseWriter, r *http.Request, id auth.
 		return nil, false
 	}
 	rep, err := rename.ApplyKey(ctx, tx, rename.KeyRequest{
-		KeyID: keyID, NewName: strings.TrimSpace(name), Actor: id.Email, At: time.Now().UTC().Format(time.RFC3339)})
+		KeyID: keyID, NewName: strings.TrimSpace(name), Actor: id.Email, At: timetext.Now()})
 	if err != nil {
 		s.failItemRename(w, id, err)
 		return nil, false

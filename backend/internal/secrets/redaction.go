@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/config"
 )
 
@@ -249,7 +250,7 @@ func redactionNamed(ctx context.Context, database *sql.DB, cfg *config.Config, o
 			nameCol, kind = "label", NamedKey
 		}
 		rows, qerr := database.QueryContext(ctx,
-			`SELECT id, ciphertext, nonce, wrapped_dek, COALESCE(kek_version, 1), COALESCE(NULLIF(owner_agency, ''), 'global'), seal_format, COALESCE(`+nameCol+`, '') FROM `+table+
+			`SELECT id, ciphertext, nonce, wrapped_dek, COALESCE(kek_version, 1), `+agencyid.Owner("owner_agency")+`, seal_format, COALESCE(`+nameCol+`, '') FROM `+table+
 				` WHERE source='stored' AND ciphertext IS NOT NULL`)
 		if qerr != nil {
 			if table == "secrets" {

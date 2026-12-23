@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, fetchCapabilities } from "../api/client";
+import { api, fetchCapabilities, errMsg } from "../api/client";
 import { useEnsureAgency } from "../agency";
 import { CreationAgencyPicker, useCreationAgencies } from "../components/CreationAgencyPicker";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import type { components } from "../api/schema";
 import {
@@ -16,9 +17,10 @@ import {
   type ScheduleSpec,
 } from "./scheduling/cron";
 import { WindowEditor } from "./scheduling/WindowEditor";
+import { useTime } from "../timezone-context";
 import { CalendarPicker, EMPTY_BINDING, bindingError, type CalendarBinding } from "./scheduling/CalendarPicker";
 import { IntervalField, ModePicker } from "./scheduling/ModePicker";
-import { EnvRowsEditor } from "../components/ui";
+import { Btn, EnvRowsEditor, Input, LabelledField, Select } from "../components/ui";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { MoveEditorNote } from "../components/MoveMark";
 
@@ -130,8 +132,11 @@ export function ScheduleBuilder() {
   const mode = modeOf(spec);
   // The preview is clamped to the activation window (AW-12) so a deferred
   // schedule previews its real first fire rather than one it will not perform.
-  const preview = useMemo(() => cronPreview(cron, 3, window), [cron, window]);
-  const nexts = useMemo(() => nextSpecTimes(spec), [spec]);
+  // 2.7.2: both draw times, so they are made again when the zone or the
+  // person's clock changes, not only when the expression does.
+  const { zone, clock } = useTime();
+  const preview = useMemo(() => cronPreview(cron, 3, window), [cron, window, zone, clock]);
+  const nexts = useMemo(() => nextSpecTimes(spec), [spec, zone, clock]);
 
   async function submit() {
     setErr(null);
@@ -173,7 +178,7 @@ export function ScheduleBuilder() {
     }
     setBusy(false);
     if (error || !resp.ok) {
-      setErr(errMessage(error) || `${isEdit ? "Save" : "Create"} failed (${resp.status}).`);
+      setErr(errMsg(error, "") || `${isEdit ? "Save" : "Create"} failed (${resp.status}).`);
       return;
     }
     navigate("/schedules");
@@ -188,7 +193,7 @@ export function ScheduleBuilder() {
   if (canCompose === false) {
     return (
       <div role="note" style={{ color: c.textSec, maxWidth: 560 }}>
-        Building a schedule in the app requires the <strong>Compose</strong> permission on the agency the schedule belongs to.
+        Building a schedule in the app requires the <strong>{PERMISSIONS.compose.label}</strong> permission on the agency the schedule belongs to.
         A schedule that is a file of a repository is managed in Git: it is changed there.
       </div>
     );
@@ -230,9 +235,9 @@ export function ScheduleBuilder() {
         )}
       </div>
 
-      <Field label="Name">
-        <input
-          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+      <LabelledField label="Name">
+        <Input
+          style={{ opacity: isEdit ? 0.6 : 1 }}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="nightly-window"
@@ -240,9 +245,9 @@ export function ScheduleBuilder() {
         />
         {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit.</div>}
         <CreationAgencyPicker label="schedule" pick={ownerPick} />
-      </Field>
+      </LabelledField>
 
-      <Field label="How it runs">
+      <LabelledField label="How it runs">
         <ModePicker
           value={spec}
           onChange={(patch) => {
@@ -250,14 +255,14 @@ export function ScheduleBuilder() {
             if (patch.interval !== undefined) setInterval(patch.interval ?? null);
           }}
         />
-      </Field>
+      </LabelledField>
 
       {mode === "cron" && (
-        <Field label="Cron">
+        <LabelledField label="Cron">
           <div style={{ display: "flex", gap: 8 }}>
-            <input style={{ ...input(), flex: 1, fontFamily: c.mono }} value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 2 * * *" />
-            <select
-              style={{ ...input(), width: 180 }}
+            <Input style={{ flex: 1, fontFamily: c.mono }} value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 2 * * *" />
+            <Select
+              style={{ width: 180 }}
               value=""
               onChange={(e) => {
                 if (e.target.value) setCron(e.target.value);
@@ -269,7 +274,7 @@ export function ScheduleBuilder() {
                   {p.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           {preview.raw && !preview.valid && (
             <div style={{ marginTop: 6, fontSize: c.fontSm, color: c.textMuted }}>
@@ -279,13 +284,13 @@ export function ScheduleBuilder() {
           {preview.raw && preview.valid && preview.sixField && (
             <div style={{ marginTop: 6, fontSize: c.fontSm, color: c.textMuted }}>seconds shown at minute resolution</div>
           )}
-        </Field>
+        </LabelledField>
       )}
 
       {mode === "interval" && (
-        <Field label="Interval">
+        <LabelledField label="Interval">
           <IntervalField value={interval} onChange={setInterval} hasAnchor={!!window.startAt} />
-        </Field>
+        </LabelledField>
       )}
 
       {mode === "once" && (
@@ -310,88 +315,43 @@ export function ScheduleBuilder() {
         )}
       </div>
 
-      <Field label="Active period (optional)">
+      <LabelledField label="Active period (optional)">
         <WindowEditor value={window} onChange={setWindow} startIsFireInstant={mode === "once"} />
-      </Field>
+      </LabelledField>
 
-      <Field label="Working calendars (optional)">
+      <LabelledField label="Working calendars (optional)">
         <CalendarPicker value={calendarBinding} onChange={setCalendarBinding} spec={spec} agency={editAgency ?? (ownerPick.selected || undefined)} />
-      </Field>
+      </LabelledField>
 
-      <Field label="Values handed to each run (optional)">
+      <LabelledField label="Values handed to each run (optional)">
         <div style={{ fontSize: c.fontXs, color: c.textMuted, marginBottom: 8 }}>
           Every run this schedule starts is given these. They replace the job&rsquo;s fixed value of the same name.
           Plaintext, and not masked in logs: a secret belongs in Env Vars.
         </div>
         <EnvRowsEditor rows={env} onChange={setEnv} addLabel="+ Add a value" />
-      </Field>
+      </LabelledField>
 
-      <Field label="Description (optional)">
-        <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </Field>
+      <LabelledField label="Description (optional)">
+        <Input value={description} onChange={(e) => setDescription(e.target.value)} />
+      </LabelledField>
 
       {err && <div style={{ color: c.danger, fontSize: c.fontSm }}>{err}</div>}
 
       <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={submit} disabled={busy} style={btn()}>
+        <Btn primary onClick={submit} disabled={busy}>
           {busy ? "Saving…" : isEdit ? "Save schedule" : "Create schedule"}
-        </button>
-        <button onClick={() => navigate("/schedules")} disabled={busy} style={btnGhost()}>
+        </Btn>
+        <Btn onClick={() => navigate("/schedules")} disabled={busy}>
           Cancel
-        </button>
+        </Btn>
       </div>
     </div>
   );
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message?: unknown }).message ?? "");
-  }
-  return "";
-}
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 4 }}>
-        {label}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 // Functions, not module-level consts, so a theme toggle re-reads the active
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const input = (): React.CSSProperties => ({
-  width: "100%",
-  padding: "8px 10px",
-  background: c.panel2,
-  border: `1px solid ${c.borderStrong}`,
-  borderRadius: c.radiusChip,
-  color: c.text,
-  fontSize: c.fontSm,
-  fontFamily: c.sans,
-});
-const btn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.primary,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
-});
-const btnGhost = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: "transparent",
-  color: c.text,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  cursor: "pointer",
-});

@@ -1,13 +1,15 @@
 import { Fragment, useEffect, useState, type ComponentType } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../api/access";
 import { useGet, rows, useClientPager, useInlineTags, useTableSort, useColumnWidths } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
+import { PERMISSIONS } from "../api/permissions";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
 import type { components } from "../api/schema";
-import { Btn, CHIPS_MAX_H, DetailCell, DetailPanel, ExpandChevron, Field, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagEditor, TagFilterSelect, matchesTags } from "../components/ui";
+import { Btn, BtnLink, CHIPS_MAX_H, DetailCell, ExpandChevron, HoverTr, InlineTags, Pager, SearchBar, Section, SkeletonRows, SourceBadge, TagFilterSelect, matchesTags, codeBlock } from "../components/ui";
+import { Facts, OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
 import { type SortColumn } from "../utils/sort";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { InventoryTab } from "./scheduling/InventoryTab";
@@ -15,13 +17,15 @@ import { UpcomingTab } from "./scheduling/UpcomingTab";
 import { ReactionsTab } from "./scheduling/ReactionsTab";
 import { CalendarsTab } from "./scheduling/CalendarsTab";
 import { GlobalCalendarBanner } from "./scheduling/GlobalCalendarBanner";
-import { fmtInAppZone } from "../utils/datetime";
 import { RefreshScope } from "../components/RefreshScope";
-import { globalAgencyName } from "../globalName";
 import { CentralGate, useCentralHolds, useInCentral } from "../components/CentralRunsNothing";
 import { ManagedInGit } from "../components/ManagedInGit";
 import { DownloadFilesButton } from "../components/DownloadFiles";
 import { MovePanel } from "../components/MoveMark";
+import { fmtStamp, fmtStampFull } from "../utils/datetime";
+import { useAgencyNames } from "../components/useAgencyNames";
+import { shortHash } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 type Schedule = components["schemas"]["Schedule"];
 // CO-4 — the table row: the schedule plus its per-render-mode display name.
@@ -192,9 +196,8 @@ function CatalogTab() {
   const [composeAdmin, setComposeAdmin] = useState(false);
   const access = useMyAccess();
   const composesOn = new Set(agenciesFor(access ?? null, "compose").map((a) => a.id));
-  const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
-  const agencyName = (id?: string | null) =>
-    !id || id === GLOBAL_AGENCY ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
+  // 2.7.2 (F10): one rule for an agency's name; never an id.
+  const agencyName = useAgencyNames();
   const whyFor = (sched: Schedule): string => {
     const owner = sched.ownerAgency || GLOBAL_AGENCY;
     // 2.4.2 (question 55): the row says what the caller may do; what follows is
@@ -203,8 +206,8 @@ function CatalogTab() {
     if (flagged === true || (flagged === undefined && (composeAdmin || access == null || composesOn.has(owner)))) return "";
     if (sched.source !== "cronomicon") return "";
     return owner === GLOBAL_AGENCY
-      ? `This schedule is ${agencyName(GLOBAL_AGENCY)}'s — only a global composer (Compose on every agency) can change it.`
-      : `This schedule belongs to ${agencyName(owner)} — only that agency's composers can change it.`;
+      ? `This schedule is ${agencyName(GLOBAL_AGENCY)}'s — only someone with ${PERMISSIONS.compose.label} on every agency can change it.`
+      : `This schedule belongs to ${agencyName(owner)} — only someone with ${PERMISSIONS.compose.label} on it can change it.`;
   };
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
@@ -300,7 +303,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.usedBy,
       fixed: true,
       tdStyle: { color: c.textSec },
-      cell: ({ sched: s }) => `${s.usedByCount ?? 0} ref${(s.usedByCount ?? 0) !== 1 ? "s" : ""}`,
+      cell: ({ sched: s }) => `${s.usedByCount ?? 0} ref${byCount((s.usedByCount ?? 0), "", "s")}`,
     },
     {
       key: "tags",
@@ -316,7 +319,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.createdAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ sched: s }) => fmtWhen(s.createdAt),
+      cell: ({ sched: s }) => fmtStamp(s.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -325,7 +328,7 @@ function CatalogTab() {
       width: SCHEDULE_COL_W.lastModifiedAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ sched: s }) => fmtWhen(s.lastModifiedAt),
+      cell: ({ sched: s }) => fmtStamp(s.lastModifiedAt),
     },
     {
       key: "expand",
@@ -425,9 +428,7 @@ function CatalogTab() {
           <div>No schedules yet. Schedules are synced from the schedules/ directory of the definitions repo, or authored in the Schedule Builder.</div>
           {canCompose && (
             <div style={{ marginTop: 12 }}>
-              <Link to="/schedule-builder" style={{ textDecoration: "none" }}>
-                <Btn small>New schedule</Btn>
-              </Link>
+              <BtnLink to="/schedule-builder">New schedule</BtnLink>
             </div>
           )}
         </div>
@@ -518,12 +519,12 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
     setDeleting(false);
     if (response.status === 409 && !force) {
       // Block-by-default: surface the in-use message and offer a force-detach.
-      setDelErr(errMessage(error) || "This schedule is referenced by other definitions.");
+      setDelErr(errMsg(error, "") || "This schedule is referenced by other definitions.");
       setPendingForce(true);
       return;
     }
     if (error || !response.ok) {
-      setDelErr(errMessage(error) || `Delete failed (${response.status}).`);
+      setDelErr(errMsg(error, "") || `Delete failed (${response.status}).`);
       setPendingForce(false);
       return;
     }
@@ -532,8 +533,10 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
 
   return (
     // EP-4 Shape A — the schedule's own detail fetch.
-    <DetailPanel
-      style={{ display: "flex", flexDirection: "column", gap: 14 }}
+    // 2.7.2: in the job panel's format (panelParts.tsx). No strip: a schedule
+    // has no state of its own.
+    <PanelStack>
+    <PanelBar
       // 2.6.2 — every action on the schedule, in one strip at the top of its
       // panel, as a job's are (the owner). They were a row at its foot.
       actions={
@@ -556,13 +559,11 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
             </>
           ) : isCronomicon && canCompose ? (
             <>
-              <Link to={`/schedule-builder?name=${encodeURIComponent(name)}${agencyId ? `&agencyId=${encodeURIComponent(agencyId)}` : ""}`} style={{ textDecoration: "none" }}>
-                <Btn small>Edit</Btn>
-              </Link>
+              <BtnLink to={`/schedule-builder?name=${encodeURIComponent(name)}${agencyId ? `&agencyId=${encodeURIComponent(agencyId)}` : ""}`}>Edit</BtnLink>
               {pendingForce ? (
                 <>
                   <Btn small danger disabled={deleting} onClick={() => del(true)}>
-                    Force delete ({usedBy.length} ref{usedBy.length !== 1 ? "s" : ""})
+                    Force delete ({usedBy.length} ref{byCount(usedBy.length, "", "s")})
                   </Btn>
                   <Btn small disabled={deleting} onClick={() => { setPendingForce(false); setDelErr(null); }}>
                     Cancel
@@ -578,22 +579,44 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         </>
       }
     >
-      <div style={{ display: "flex", gap: 28, flexWrap: "wrap", fontSize: c.fontSm }}>
-        <Field label="Cron" value={s.cron ?? "—"} mono />
-        <Field label="Source" value={s.source ?? "—"} />
-        <Field label="Owner" value={ownerName} />
-        <Field label="Source file" value={s.sourcePath ?? "—"} mono />
-        <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtWhen(s.syncedAt)} />
-      </div>
+      <OwnerWords source={s.source ?? listRow.source} sourcePath={s.sourcePath} />
+    </PanelBar>
+    {/* What the bar's buttons cannot say for themselves: why they are off, and
+        what a refused delete answered. */}
+    {isCronomicon && canCompose && authorWhy && <div role="note" style={{ color: c.textSec }}>{authorWhy}</div>}
+    {isCronomicon && !canCompose && (
+      <div style={{ color: c.textSec }}>Built in the app: changing it requires the {PERMISSIONS.compose.label} permission on its agency.</div>
+    )}
+    {delErr && <div role="alert" style={{ color: pendingForce ? c.warning : c.danger }}>{delErr}</div>}
+    <Sheet columns>
+    <SheetColumn>
+      <Facts
+        items={[
+          { label: "Cron", value: s.cron, mono: true },
+          { label: "Owner", value: ownerName },
+          // A schedule built in the app has no file: these are not "not set" on it.
+          ...(s.contentHash ? [{ label: "Content hash", value: shortHash(s.contentHash), mono: true, title: s.contentHash }] : []),
+          ...(s.syncedAt ? [{ label: "Synced", value: fmtStampFull(s.syncedAt) }] : []),
+        ]}
+      />
 
       {envKeys.length > 0 && (
         <Section title={`Values handed to its runs (${envKeys.length})`} collapseId="schedules.values">
-          <pre style={codeBlock()}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
+          <pre style={codeBlock(320)}>{envKeys.map((k) => `${k}=${env[k]}`).join("\n")}</pre>
         </Section>
       )}
 
-      <Section title={`Used by ${usedBy.length} definition${usedBy.length !== 1 ? "s" : ""}`} collapseId="schedules.usedBy">
+      {/* 2.6.1 HO5 — a schedule moves too: handed over to its repository, or
+          kept in the app when its file is removed, staying itself. */}
+      <ScheduleManaged s={s} isCronomicon={isCronomicon} />
+    </SheetColumn>
+    <SheetColumn>
+      <Section
+        title={usedBy.length ? `Used by ${usedBy.length} definition${byCount(usedBy.length, "", "s")}` : "Used by"}
+        collapseId="schedules.usedBy"
+        // The list row does not carry it: unknown until the detail is read.
+        unset={data ? usedBy.length === 0 && "No job or workflow yet" : undefined}
+      >
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job or workflow references this schedule yet — it is an orphan.
@@ -621,61 +644,35 @@ function ScheduleDetail({ listRow, canCompose, authorWhy, ownerName, onChanged, 
         )}
       </Section>
 
-      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="schedules.tags">
-        <TagEditor tags={tags} onChange={onSaveTags} />
-        {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
-        </div>
-      </Section>
+      <TagsSection collapseId="schedules.tags" tags={tags} onChange={onSaveTags} error={tagErr} />
+    </SheetColumn>
+    </Sheet>
+    </PanelStack>
+  );
+}
 
-      {/* What the strip's buttons cannot say for themselves: why they are
-          off, whose the schedule is, what a refused delete answered. */}
-      {(isCronomicon ? (canCompose ? !!authorWhy : true) : true) || delErr ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${c.border}`, paddingTop: 12 }}>
-          {isCronomicon ? (
-            canCompose && authorWhy ? (
-              <span role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>{authorWhy}</span>
-            ) : canCompose ? null : (
-              <span style={{ fontSize: c.fontSm, color: c.textMuted }}>Built in the app — changing it requires the Compose permission on its agency.</span>
-            )
-          ) : (
-            <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />
-          )}
-          {delErr && <span style={{ fontSize: c.fontSm, color: pendingForce ? c.warning : c.danger }}>{delErr}</span>}
-        </div>
-      ) : null}
-      {/* 2.6.1 HO5 — a schedule moves too: handed over to its repository, or
-          kept in the app when its file is removed, staying itself. */}
+/** Where the schedule is made, and moving it: folded, as on a job's panel; its heading says when a move needs a look. */
+function ScheduleManaged({ s, isCronomicon }: { s: Schedule; isCronomicon: boolean }) {
+  const [mark, setMark] = useState<string | null>(null);
+  return (
+    <Section title="Where it is managed" collapseId="schedules.managed" defaultOpen={false} keepMounted mark={mark ?? undefined}>
+      {!isCronomicon && <ManagedInGit kind="schedule" sourcePath={s.sourcePath} agencyId={s.ownerAgency} />}
       {s.uid && s.name && (
         <MovePanel
           kind="schedule"
           uid={s.uid}
           name={s.name}
           source={s.source}
+          onState={setMark}
           download={{ kind: "schedule", name: s.name, source: isCronomicon ? "cronomicon" : "git", agencyId: s.ownerAgency || undefined }}
         />
       )}
-    </DetailPanel>
+    </Section>
   );
 }
 
-function errMessage(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message?: unknown }).message ?? "");
-  }
-  return "";
-}
 
-function shortHash(h?: string | null): string {
-  if (!h) return "—";
-  const hex = h.replace(/^sha256:/, "");
-  return hex.length > 12 ? hex.slice(0, 12) : hex;
-}
 
-function fmtWhen(v?: string | null): string {
-  return fmtInAppZone(v);
-}
 
 // A function, not a module-level const: the column head now reads c.* tokens, and
 // capturing those at module load would freeze the load-time theme (see codeBlock).
@@ -685,17 +682,3 @@ const td: React.CSSProperties = { padding: "10px 16px", verticalAlign: "top" };
 // palette. Capturing c.* tokens at module load freezes the load-time theme
 // (default: dark). See theme.ts: "never capture token values in module-level
 // constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  whiteSpace: "pre-wrap",
-  maxHeight: 320,
-});

@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ItemRenameDialog } from "../../components/ItemRenameDialog";
-import { sectionChoice, setSectionChoice, useSectionChoices } from "../../components/sectionChoices";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState, TagsSection } from "../../components/panelParts";
 import { api } from "../../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../../components/RepoPicker";
 import { GLOBAL_AGENCY, type AgencyRef } from "../../api/access";
@@ -11,24 +11,14 @@ import { useColumnWidths, useGet, useInlineTags, rows, useTableSort } from "../.
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, DetailPanel, Disclosure, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  ConfirmDialog,
-  Modal,
-  Notice,
-  SearchBar,
-  csrfHeader,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  tdStyle,
-  } from "../envvars/ui";
-import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
+import { BtnLink, DetailCell, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagFilterSelect, fieldLabelStyle, matchesTags, smallControl } from "../../components/ui";
+import { Btn, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle } from "../envvars/ui";
+import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, boundRunnerState, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
 import { ScopeCertificatesField } from "./ScopeCertificates";
 import { ScopeKeyCoverage } from "../runners/HostKeys";
 import { useInCentral } from "../../components/CentralRunsNothing";
+import { When } from "../../components/When";
+import { byCount } from "../../utils/words";
 
 
 export interface ScopeRow {
@@ -163,16 +153,20 @@ export function ScopesTab({
   const [busy, setBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
-  // The expanded panel's sections a person opened or closed (key
-  // "<scope id>:<section>"), and the scope whose runners are being bound from
-  // its summary.
-  const [sectionsOpen, setSectionsOpen] = useState<Record<string, boolean>>({});
-  useSectionChoices();
+  // Whether a scope has an inventory, where its panel read (or saved) it after the list did.
+  const [inventoryOf, setInventoryOf] = useState<Record<string, boolean>>({});
+  // The scopes whose every host is shown, and the scope whose runners are being
+  // bound from its panel's strip.
+  const [hostsOpen, setHostsOpen] = useState<Record<string, boolean>>({});
   const [binding, setBinding] = useState<ScopeRow | null>(null);
   // The scope a link asked for (ST-O, Q5): once the list is read, clear the
   // search and tag filter that could hide it, expand it and bring it into
   // view; a scope not in this agency's list says so.
   const [focusShown, setFocusShown] = useState<string | null>(null);
+  useEffect(() => setInventoryOf({}), [dep]);
+  // The scope whose inventory is being edited: its section stays open, since
+  // folding it would drop the text.
+  const [inventoryEdit, setInventoryEdit] = useState<string | null>(null);
   useEffect(() => {
     if (!focusId || loading) return;
     if (scopes.some((x) => x.id === focusId)) {
@@ -309,7 +303,7 @@ export function ScopesTab({
         return (
           <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
             {row.scope}
-            <span title={`${n} pragma parse error${n === 1 ? "" : "s"}`} aria-label={`${n} pragma parse error${n === 1 ? "" : "s"}`} style={{ color: c.warning, fontSize: c.fontSm }}>
+            <span title={`${n} pragma parse error${byCount(n, "", "s")}`} aria-label={`${n} pragma parse error${byCount(n, "", "s")}`} style={{ color: c.warning, fontSize: c.fontSm }}>
               ⚠
             </span>
           </span>
@@ -391,7 +385,7 @@ export function ScopesTab({
       width: COL_W.updated,
       fixed: true,
       tdStyle: { textAlign: "right", color: c.textSec, fontSize: c.fontSm, fontFamily: c.mono, whiteSpace: "nowrap" },
-      cell: (row) => fmtDate(row.lastChangedAt),
+      cell: (row) => <When iso={row.lastChangedAt} />,
     },
   ]);
 
@@ -510,12 +504,12 @@ export function ScopesTab({
                     </HoverTr>
                     {isExp && (
                       <tr id={`scope-detail-${s.id}`} style={{ borderBottom: `1px solid ${c.border}`, background: c.primaryBg }}>
-                        <td style={tdStyle()}></td>
-                        <DetailCell colSpan={cols.visible.length - 1} padding="10px 16px 18px" cellStyle={tdStyle()}>
+                        <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" cellStyle={tdStyle()}>
                           {/* EP-4 Shape B — the panel renders list-row data, so its
                               Refresh drives the view's list reload. `refetch` here is a
                               pure dep bump in Scopes.tsx (it does not collapse the row). */}
-                          <DetailPanel
+                          <PanelStack>
+                          <PanelBar
                             also={refetch}
                             // 2.6.2 — every action on the scope, in one strip at the top of its
                             // panel (the owner); the row carries none. Edit is the row's own
@@ -527,27 +521,13 @@ export function ScopesTab({
                                 {isLocal ? (
                                   (s.canEdit ?? canEdit) ? <Btn small onClick={() => setEditing(s)}>Edit</Btn> : null
                                 ) : s.gitlabUrl ? (
-                                <a
-                                href={s.gitlabUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
-                                style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                padding: "5px 12px",
-                                    lineHeight: "16px",
-                                border: `1px solid ${c.border}`,
-                                borderRadius: c.radiusChip,
-                                background: "transparent",
-                                color: c.text,
-                                fontSize: c.fontXs,
-                                fontWeight: 400,
-                                textDecoration: "none",
-                                }}
-                                >
-                                Edit in GitLab ↗
-                                </a>
+                                  <BtnLink
+                                    external
+                                    to={s.gitlabUrl}
+                                    title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
+                                  >
+                                    Edit in GitLab ↗
+                                  </BtnLink>
                                 ) : null}
                                 {/* 2.7.1 SR: a scope built in the app is renamed and moves what names it. */}
                                 {isLocal && s.id != null && (s.canEdit ?? canEdit) && (
@@ -564,34 +544,14 @@ export function ScopesTab({
                               </>
                             }
                           >
-                          {pragmaErrors.length > 0 && (
-                            <div
-                              style={{
-                                marginBottom: 12,
-                                padding: "8px 12px",
-                                border: `1px solid ${c.warning}40`,
-                                borderLeft: `3px solid ${c.warning}`,
-                                borderRadius: c.radiusSurface,
-                                fontSize: c.fontSm,
-                                color: c.warning,
-                              }}
-                            >
-                              <strong>Pragma error{pragmaErrors.length === 1 ? "" : "s"}:</strong>{" "}
-                              {pragmaErrors.map((err, i) => (
-                                <span key={i} style={{ marginRight: 12 }}>
-                                  {err.line != null && <code style={{ fontFamily: c.mono, fontSize: c.fontXs }}>line {err.line}</code>}{" "}
-                                  {err.message}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {/* The panel in three bands (2026-12-15; it had grown
-                              into one long stack of labelled paragraphs with the
-                              scope's own content at the bottom): a summary of
-                              the facts, the hosts and inventory, then the
-                              settings as sections that open on demand, each
-                              header saying its state. A consequence is never
-                              behind a closed section: one with a problem opens. */}
+                            {isLocal ? "Built in the app" : <>Managed in Git{s.name && <>: <span style={{ fontFamily: c.mono, color: c.text }}>{s.name}</span></>}</>}
+                          </PanelBar>
+                          {/* The panel in the job panel's format (2.7.2,
+                              panelParts.tsx): who can take its jobs, in colour;
+                              its hosts and facts; then its settings, which open on
+                              demand, each folded heading saying its state. A
+                              consequence is never behind a closed section: one
+                              with a problem opens. */}
                           {(() => {
                             const current = s.agencies ?? [];
                             const bound = s.boundRunners ?? [];
@@ -614,99 +574,82 @@ export function ScopesTab({
                                     ? "Not bound to named runners"
                                     : serving === 0
                                       ? `${bound.length} bound, none can claim work`
-                                      : `${bound.length} bound runner${bound.length === 1 ? "" : "s"}`;
-                            const sectionKey = (name: string) => `${s.id ?? s.scope}:${name}`;
-                            // 2.7.0: the three sections are remembered in this
-                            // browser per page (scopes.<name>), as every panel's
-                            // sections are; they still start closed, and
-                            // Placement still opens itself on a problem until
-                            // someone has chosen. "Show all hosts" stays per scope
-                            // and per visit: it is a list's length, not a section.
-                            const REMEMBERED = new Set(["inventory", "placement", "ssh"]);
-                            const sectionIsOpen = (name: string, fallback: boolean) =>
-                              REMEMBERED.has(name) ? (sectionChoice(`scopes.${name}`) ?? fallback) : (sectionsOpen[sectionKey(name)] ?? fallback);
-                            const toggleSection = (name: string, fallback: boolean) =>
-                              REMEMBERED.has(name)
-                                ? setSectionChoice(`scopes.${name}`, !sectionIsOpen(name, fallback))
-                                : setSectionsOpen((m) => ({ ...m, [sectionKey(name)]: !(m[sectionKey(name)] ?? fallback) }));
+                                      : `${bound.length} bound runner${byCount(bound.length, "", "s")}`;
+                            // The state is what the row knows: its bound runners, and
+                            // whether each is connected. Whether one can take a job is
+                            // decided at the claim (its run type, a certificate scope's
+                            // grant), so only that it CANNOT is ever said here.
+                            // Unbound, which runners are up is not in it, so no
+                            // colour is claimed.
+                            const names = bound.map((b) => (boundRunnerState(b) ? `${b.name} (${boundRunnerState(b)})` : b.name)).join(", ");
+                            const state =
+                              current.length > 1
+                                ? { tone: c.warning, title: "Still in several agencies", why: "A global administrator settles its one agency." }
+                                : current.length === 0
+                                  ? { tone: c.warning, title: "In no agency", why: "No runner can take its jobs." }
+                                  : bound.length === 0
+                                    ? null
+                                    : serving === 0
+                                      ? { tone: c.warning, title: "No bound runner can take its jobs", why: names }
+                                      : serving < bound.length
+                                        ? { tone: c.warning, title: `${bound.length - serving} of its ${bound.length} runners cannot take its jobs`, why: names }
+                                        : { tone: c.success, title: bound.length === 1 ? "Its runner is connected" : `All ${bound.length} of its runners are connected`, why: names };
+                            const bindButton = mayConfigure && s.id != null && (
+                              <div style={{ marginTop: 8 }}>
+                                <Btn small onClick={() => setBinding(s)}>
+                                  {bound.length === 0 ? "Bind runners…" : "Change…"}
+                                </Btn>
+                              </div>
+                            );
+                            // "Show all hosts" is per scope and per visit: a list's
+                            // length, not a section.
+                            const hostsKey = String(s.id ?? s.scope);
+                            const allHosts = !!hostsOpen[hostsKey];
                             const showHosts = isLocal && (s.hosts?.length ?? 0) > 0;
                             const showInventory = mayConfigure && s.id != null;
                             return (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                                {/* Summary: what this scope is, at a glance. */}
-                                <div
-                                  style={{
-                                    display: "grid",
-                                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                                    gap: "14px 24px",
-                                    padding: "12px 14px",
-                                    background: c.bg,
-                                    border: `1px solid ${c.border}`,
-                                    borderRadius: c.radiusSurface,
-                                  }}
-                                >
-                                  <Field
-                                    label={current.length > 1 ? "Agencies" : "Agency"}
-                                    value={
-                                      current.length === 0 ? (
-                                        <span style={{ color: c.warning }}>none</span>
-                                      ) : (
-                                        <span style={{ color: current.length > 1 ? c.warning : c.text }}>{current.map((a) => a.name).join(", ")}</span>
-                                      )
-                                    }
-                                  />
-                                  <Field
-                                    label={`Runners${bound.length ? ` (${bound.length})` : ""}`}
-                                    value={
-                                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                        {bound.length === 0 ? <span>Any runner of {pool}</span> : <BoundRunnersCell bound={bound} />}
-                                        {mayConfigure && s.id != null && (
-                                          <Btn small onClick={() => setBinding(s)}>
-                                            {bound.length === 0 ? "Bind runners…" : "Change…"}
-                                          </Btn>
-                                        )}
-                                      </span>
-                                    }
-                                  />
-                                  <Field label="SSH logins" value={certificate ? "Certificates" : "Keys"} />
-                                  <Field label="Hosts" value={hostTotal ?? "—"} />
-                                  {s.owner && <Field label="Owner" value={s.owner} />}
-                                  {s.name && <Field label="Inventory file" value={s.name} mono breakAll />}
-                                  {s.sidecarPath && <Field label="Sidecar" value={s.sidecarPath} mono breakAll />}
-                                  {/* Tags are shown to everyone who can see the scope and
-                                      edited only with ConfigureApp, like every other scope
-                                      write. A missing permission is not a precondition the
-                                      reader can fix, so the editor goes read-only rather
-                                      than disabled-with-a-reason. */}
-                                  {s.id != null && (
-                                    <div style={{ gridColumn: "1 / -1" }}>
-                                      <Field
-                                        label={`Tags${tags.length ? ` (${tags.length})` : ""}`}
-                                        value={
-                                          <>
-                                            {mayConfigure || tags.length > 0 ? (
-                                              <TagEditor tags={tags} onChange={(next) => tagState.save(s, next)} disabled={!mayConfigure} />
-                                            ) : (
-                                              <span style={{ color: c.textSec, fontStyle: "italic" }}>No tags</span>
-                                            )}
-                                            {tagState.errors[String(s.id)] && (
-                                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(s.id)]}</div>
-                                            )}
-                                          </>
-                                        }
-                                      />
-                                    </div>
+                              <>
+                                <StatusStrip>
+                                  {state ? (
+                                    <StripState tone={state.tone} title={state.title}>
+                                      {state.why}
+                                      {bindButton}
+                                    </StripState>
+                                  ) : (
+                                    <StripFact flex="1.1 1 240px" label="Runners" value={`Any runner of ${pool}`}>
+                                      {bindButton}
+                                    </StripFact>
                                   )}
-                                </div>
+                                  <StripFact flex="1 1 130px" label="Hosts" value={hostTotal ?? "—"} />
+                                  <StripFact flex="1 1 130px" label="SSH logins" value={certificate ? "Certificates" : "Keys"} />
+                                  <StripFact
+                                    flex="1 1 170px"
+                                    label={current.length > 1 ? "Agencies" : "Agency"}
+                                    value={current.length === 0 ? <span style={{ color: c.warning }}>none</span> : current.map((a) => a.name).join(", ")}
+                                  />
+                                  {pragmaErrors.length > 0 && (
+                                    <StripRow>
+                                      <div style={{ color: c.warning }}>
+                                        <strong>Pragma error{byCount(pragmaErrors.length, "", "s")}:</strong>{" "}
+                                        {pragmaErrors.map((err, i) => (
+                                          <span key={i} style={{ marginRight: 12 }}>
+                                            {err.line != null && <code style={{ fontFamily: c.mono, fontSize: c.fontXs }}>line {err.line}</code>}{" "}
+                                            {err.message}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </StripRow>
+                                  )}
+                                </StatusStrip>
 
-                                {/* The scope's own content. */}
-                                {showHosts && (
-                                  <Section title={`Hosts (${s.hosts!.length})`}>
-                                    {(
-                                      <div>
+                                {(showHosts || s.id != null || s.owner || s.name || s.sidecarPath) && (
+                                <Sheet columns>
+                                  {showHosts && (
+                                    <SheetColumn>
+                                      <Section title={`Hosts (${s.hosts!.length})`}>
                                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                                           {/* 2.6.2 — a scope of hundreds of hosts showed every one. */}
-                                          {(sectionIsOpen("allhosts", false) ? s.hosts! : s.hosts!.slice(0, HOSTS_SHOWN)).map((h) => (
+                                          {(allHosts ? s.hosts! : s.hosts!.slice(0, HOSTS_SHOWN)).map((h) => (
                                             <code
                                               key={h}
                                               style={{
@@ -723,31 +666,62 @@ export function ScopesTab({
                                             </code>
                                           ))}
                                           {s.hosts!.length > HOSTS_SHOWN && (
-                                            <Btn small onClick={() => toggleSection("allhosts", false)} ariaExpanded={sectionIsOpen("allhosts", false)}>
-                                              {sectionIsOpen("allhosts", false) ? `Show the first ${HOSTS_SHOWN}` : `Show all ${s.hosts!.length}`}
+                                            <Btn small onClick={() => setHostsOpen((m) => ({ ...m, [hostsKey]: !m[hostsKey] }))} ariaExpanded={allHosts}>
+                                              {allHosts ? `Show the first ${HOSTS_SHOWN}` : `Show all ${s.hosts!.length}`}
                                             </Btn>
                                           )}
                                         </div>
+                                      </Section>
+                                    </SheetColumn>
+                                  )}
+                                  <SheetColumn>
+                                    {/* Tags are shown to everyone who can see the scope and
+                                        edited only with ConfigureApp, like every other scope
+                                        write. A missing permission is not a precondition the
+                                        reader can fix, so the editor goes read-only rather
+                                        than disabled-with-a-reason. */}
+                                    {s.id != null && (
+                                      <TagsSection
+                                        collapseId="scopes.tags"
+                                        tags={tags}
+                                        onChange={(next) => tagState.save(s, next)}
+                                        disabled={!mayConfigure}
+                                        error={tagState.errors[String(s.id)]}
+                                      />
+                                    )}
+                                    {(s.owner || s.name || s.sidecarPath) && (
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 32px" }}>
+                                        {s.owner && <Field label="Owner" value={s.owner} />}
+                                        {s.name && <Field label="Inventory file" value={s.name} mono breakAll />}
+                                        {s.sidecarPath && <Field label="Sidecar" value={s.sidecarPath} mono breakAll />}
                                       </div>
                                     )}
-                                  </Section>
+                                  </SheetColumn>
+                                </Sheet>
                                 )}
 
+                                {(showInventory || s.id != null) && (
+                                <Sheet style={{ display: "flex", flexDirection: "column", gap: 18 }}>
                                 {/* 2.6.2 — what opens or runs long comes last in a panel
                                     (the owner): the inventory's groups and host variables
                                     are a section that opens on demand, with the two below.
                                     It is read (one request) only when it is opened. */}
                                 {showInventory && (
-                                  <Disclosure
+                                  <Section
                                     title="Inventory"
+                                    collapseId="scopes.inventory"
+                                    defaultOpen={false}
+                                    unset={!(inventoryOf[String(s.id)] ?? s.hasInventory) && "None"}
                                     summary="Groups and host variables"
-                                    open={sectionIsOpen("inventory", false)}
-                                    onToggle={() => toggleSection("inventory", false)}
+                                    editing={inventoryEdit === String(s.id)}
                                   >
-                                    <div style={{ padding: "10px 12px 4px" }}>
-                                      <InventoryPanel scopeId={s.id as string} sayEmpty />
-                                    </div>
-                                  </Disclosure>
+                                    <InventoryPanel
+                                      scopeId={s.id as string}
+                                      sayEmpty
+                                      onEditing={(on) => setInventoryEdit((cur) => (on ? String(s.id) : cur === String(s.id) ? null : cur))}
+                                      onRead={(has) => setInventoryOf((cur) => (cur[String(s.id)] === has ? cur : { ...cur, [String(s.id)]: has }))}
+                                    />
+                                  </Section>
                                 )}
 
                                 {/* Where it runs. A scope belongs to ONE agency
@@ -758,13 +732,14 @@ export function ScopesTab({
                                     2.3.0 on its one agency. Anyone else reads its
                                     agency. */}
                                 {s.id != null && (
-                                  <Disclosure
+                                  <Section
                                     title="Placement & host keys"
-                                    summary={placementSummary}
-                                    open={sectionIsOpen("placement", placementProblem)}
-                                    onToggle={() => toggleSection("placement", placementProblem)}
+                                    collapseId="scopes.placement"
+                                    defaultOpen={placementProblem}
+                                    mark={placementProblem ? placementSummary : undefined}
+                                    summary={placementProblem ? undefined : placementSummary}
                                   >
-                                    <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: "10px 12px 4px" }}>
+                                    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                                       {current.length > 1 && (
                                         <div style={{ color: c.warning, fontSize: c.fontSm }}>
                                           This scope is still in several agencies, from before 2.3.0. It runs for each of them until a
@@ -773,8 +748,8 @@ export function ScopesTab({
                                       )}
                                       {!mayRepair(s) ? (
                                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                          <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
-                                          <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
+                                          <span style={fieldLabelStyle("0")}>Agency</span>
+                                          <span style={{ fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
                                           <span style={{ color: c.textSec, fontSize: c.fontSm }}>
                                             {effect} {REPAIR_HINT}
                                           </span>
@@ -784,7 +759,7 @@ export function ScopesTab({
                                           const options = agencyOptionsFor(current);
                                           return (
                                             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                              <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
+                                              <span style={fieldLabelStyle("0")}>Agency</span>
                                               <select
                                                 aria-label={`Agency for ${s.scope}`}
                                                 value={single}
@@ -795,7 +770,7 @@ export function ScopesTab({
                                                   setRepairError("");
                                                   setScopeRepair({ scope: s, target });
                                                 }}
-                                                style={{ ...inputStyle(), cursor: "pointer", maxWidth: 260 }}
+                                                style={{ ...smallControl(), cursor: "pointer", maxWidth: 260 }}
                                               >
                                                 {current.length !== 1 && <option value="">Choose its one agency…</option>}
                                                 {options.map((a) => (
@@ -834,7 +809,7 @@ export function ScopesTab({
                                           agency's (2.5.9 FOa: the row's flag). */}
                                       {canEdit && bound.length > 0 && (
                                         <div>
-                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys on the bound runners</div>
+                                          <div style={fieldLabelStyle("0 0 6px")}>Host keys on the bound runners</div>
                                           <ScopeKeyCoverage scopeId={String(s.id)} bound={bound.length} canConfig={mayConfigure} />
                                         </div>
                                       )}
@@ -844,12 +819,12 @@ export function ScopesTab({
                                           reader who needs it is the one who cannot act. */}
                                       {bound.length === 0 && (
                                         <div>
-                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys</div>
+                                          <div style={fieldLabelStyle("0 0 6px")}>Host keys</div>
                                           <UnboundHostKeysNote />
                                         </div>
                                       )}
                                     </div>
-                                  </Disclosure>
+                                  </Section>
                                 )}
 
                                 {/* 2.5.8 SC6b: keys or certificates, the readiness
@@ -863,25 +838,25 @@ export function ScopesTab({
                                     reads which it is in the summary; the section's
                                     controls are not theirs. */}
                                 {s.id != null && mayConfigure && (
-                                  <Disclosure
+                                  <Section
                                     title="SSH logins & certificates"
+                                    collapseId="scopes.ssh"
+                                    defaultOpen={false}
                                     summary={
                                       certificate
                                         ? "Certificates: each run logs in with one the agency's CA signs"
                                         : "Keys: runs log in with the keys their jobs and host records name"
                                     }
-                                    open={sectionIsOpen("ssh", false)}
-                                    onToggle={() => toggleSection("ssh", false)}
                                   >
-                                    <div style={{ padding: "6px 12px 4px" }}>
-                                      <ScopeCertificatesField scope={s} canEdit={mayConfigure} onChanged={refetch} heading={false} />
-                                    </div>
-                                  </Disclosure>
+                                    <ScopeCertificatesField scope={s} canEdit={mayConfigure} onChanged={refetch} heading={false} />
+                                  </Section>
                                 )}
-                              </div>
+                                </Sheet>
+                                )}
+                              </>
                             );
                           })()}
-                          </DetailPanel>
+                          </PanelStack>
                         </DetailCell>
                       </tr>
                     )}
@@ -1002,17 +977,37 @@ const HOSTS_SHOWN = 50;
 // to a height and scrolls within it: a reference view that is scanned, not paged.
 const scrollBox = (maxHeight: number): React.CSSProperties => ({ maxHeight, overflowY: "auto", paddingRight: 4 });
 
-function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boolean }) {
+function InventoryPanel({
+  scopeId,
+  sayEmpty,
+  onRead,
+  onEditing,
+}: {
+  scopeId: string;
+  sayEmpty?: boolean;
+  /** Whether the scope has an inventory, as last read here: newer than the list's row after a save. */
+  onRead?: (has: boolean) => void;
+  /** Whether its text is being edited here; false again when this goes away. */
+  onEditing?: (on: boolean) => void;
+}) {
   const [doc, setDoc] = useState<InventoryDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // M5 authoring state (cronomicon scopes).
   const [editing, setEditing] = useState(false);
+  const sayEditing = useRef(onEditing);
+  sayEditing.current = onEditing;
+  useEffect(() => {
+    if (!editing) return;
+    sayEditing.current?.(true);
+    return () => sayEditing.current?.(false);
+  }, [editing]);
   const [rawText, setRawText] = useState("");
   const [busy, setBusy] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [lineErrs, setLineErrs] = useState<{ line?: number; message?: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const load = () =>
     api.GET("/scopes/{scopeId}/inventory", { params: { path: { scopeId } } }).then(({ data, error: e }) => {
@@ -1034,6 +1029,10 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
       live = false;
     };
   }, [scopeId]);
+  const has = doc ? !!doc.hasInventory : null;
+  useEffect(() => {
+    if (has != null) onRead?.(has);
+  }, [has, onRead]);
 
   if (loading) return <InlineLoading what="inventory" />;
   if (err) return <div style={{ marginTop: 14, color: c.danger, fontSize: c.fontSm }}>Inventory: {err}</div>;
@@ -1126,8 +1125,8 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
 
   return (
     <div style={{ marginTop: 14 }}>
-      <div style={{ ...labelStyle(), marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        Ansible inventory
+      <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={fieldLabelStyle("0")}>Ansible inventory</span>
         {doc.hasInventory && (
           <span
             title="The parsed view is a navigational aid. Execution always uses the raw inventory file via ansible -i."
@@ -1139,6 +1138,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
         {editable && !editing && (
           <div style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
             <Btn
+              small
               onClick={() => {
                 setRawText(doc.raw ?? "");
                 setEditing(true);
@@ -1148,15 +1148,20 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             >
               {doc.hasInventory ? "Edit" : "Add inventory"}
             </Btn>
-            <label
-              style={{ fontSize: c.fontSm, padding: "6px 12px", border: `1px solid ${c.border}`, borderRadius: c.radiusChip, color: c.textSec, cursor: "pointer", background: c.panel2 }}
-            >
-              Upload
-              <input type="file" accept=".ini,.txt" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
-            </label>
+            <Btn small onClick={() => fileInput.current?.click()}>
+              Upload…
+            </Btn>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".ini,.txt"
+              aria-label="Inventory file to upload"
+              style={{ display: "none" }}
+              onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
+            />
             {doc.hasInventory && doc.parseStatus !== "unavailable" && (
-              <Btn onClick={importHosts} disabled={busy}>
-                Import hosts → SSH
+              <Btn small onClick={importHosts} disabled={busy} title="Makes a record on Settings → SSH Targets for each host of the inventory">
+                Import as SSH targets
               </Btn>
             )}
           </div>
@@ -1188,10 +1193,11 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </div>
           )}
           <div style={{ display: "flex", gap: 6 }}>
-            <Btn primary onClick={save} disabled={busy}>
+            <Btn small primary onClick={save} disabled={busy}>
               {busy ? "Saving…" : "Save inventory"}
             </Btn>
             <Btn
+              small
               onClick={() => {
                 setEditing(false);
                 setLineErrs([]);
@@ -1202,7 +1208,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </Btn>
           </div>
           <div style={{ fontSize: c.fontXs, color: c.textSec }}>
-            INI format only. Secret <em>values</em> are rejected — reference keys by env-var NAME. After saving, “Import hosts → SSH” materializes dialable hosts.
+            INI format only. Secret <em>values</em> are rejected — reference keys by env-var NAME. After saving, “Import as SSH targets” makes a record for each of its hosts.
           </div>
         </div>
       ) : !doc.hasInventory ? (
@@ -1268,7 +1274,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
           </div>
           {hostsWithVars.length > 0 && (
             <div>
-              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host vars ({hostsWithVars.length})</div>
+              <div style={fieldLabelStyle("0 0 6px")}>Host variables ({hostsWithVars.length})</div>
               {/* Host and its variables in two aligned columns. */}
               <div role="region" aria-label="Host variables" tabIndex={0} style={{ ...scrollBox(260), display: "grid", gridTemplateColumns: "max-content 1fr", gap: "3px 16px", fontSize: c.fontXs, fontFamily: c.mono }}>
                 {hostsWithVars.map((h) => (

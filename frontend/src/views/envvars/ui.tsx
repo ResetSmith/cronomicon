@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { c } from "../../theme";
 import { CopyButton } from "../../components/ui";
-import { fmtInAppZone } from "../../utils/datetime";
 import { api, csrfHeader, errMsg } from "../../api/client";
 import { useGet, rows } from "../../hooks";
 
@@ -25,11 +24,6 @@ export function rowFlagWhy(flag: boolean | undefined, owner: string | null | und
 // useInlineTags moved to the shared hooks module (CC.18) — the Env Vars tabs now
 // import it from ../../hooks alongside the catalog views.
 
-// Routes through the app-zone formatter (timezone-update §5.2) so envvar
-// timestamps render in the application timezone, not the browser's.
-export function fmtDate(s?: string | null): string {
-  return fmtInAppZone(s);
-}
 
 // inputStyle/thStyle/tdStyle are the canonical shared field + table-cell styles
 // (CC.16), re-exported here (they were exact duplicates). labelStyle stays local
@@ -74,26 +68,18 @@ export const detailBoxStyle = (): React.CSSProperties => ({
   fontSize: c.fontSm,
 });
 
-// valueBoxStyle is the left-column value/secret/key display in an expanded row.
-// It gives the box a comfortable height (roughly the size of the Details box on
-// the right) instead of a single cramped line, and scrolls when the content
-// runs past the frame — long/multi-line values (PEM keys, big blobs) stay inside
-// a fixed box instead of ballooning the row. overflowWrap breaks long unbroken
-// mono tokens; pre-wrap preserves newlines in multi-line values.
-export const valueBoxStyle = (): React.CSSProperties => ({
-  ...detailBoxStyle(),
-  minHeight: 140,
+// valueStyle is a value, secret or key on its panel's sheet (2.7.2: no box of
+// its own). A long or multi-line one (a PEM key, a big blob) scrolls instead of
+// ballooning the row. overflowWrap breaks long unbroken mono tokens; pre-wrap
+// preserves newlines.
+export const valueStyle = (): React.CSSProperties => ({
   maxHeight: 220,
   overflow: "auto",
   whiteSpace: "pre-wrap",
   overflowWrap: "anywhere",
+  fontFamily: c.mono,
+  fontSize: c.fontSm,
 });
-
-// Two-column layout used inside an expanded row: value/secret on the left,
-// metadata on the right. Collapses to one column on narrow viewports.
-export function DetailGrid({ children }: { children: ReactNode }) {
-  return <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 16, padding: "4px 0 6px" }}>{children}</div>;
-}
 
 // DetailLabel is the env-var tabs' name for the shared SectionLabel (EV-1). It
 // was the closest existing relative of the shared component — same uppercase
@@ -101,27 +87,9 @@ export function DetailGrid({ children }: { children: ReactNode }) {
 // controls that must stay put while the value box below scrolls — so folding it
 // in was a rename, not a rewrite. Re-exported under the old name so the three
 // tabs' imports keep working.
-import { SectionLabel } from "../../components/ui";
+import { Section, SectionLabel } from "../../components/ui";
 import { administrationLabel, globalAgencyName } from "../../globalName";
 export { SectionLabel as DetailLabel };
-
-export function DetailRow({ label, value, last }: { label: string; value: ReactNode; last?: boolean }) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        gap: 12,
-        padding: "5px 0",
-        borderBottom: last ? "none" : `1px solid ${c.borderLight}`,
-      }}
-    >
-      <span style={{ color: c.textMuted, whiteSpace: "nowrap" }}>{label}</span>
-      <span style={{ color: c.textSec, textAlign: "right", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{value}</span>
-    </div>
-  );
-}
 
 // NamespaceHelp is the per-tab explainer (namespace contract, W5): how to
 // reference a row's value in a run — the reserved CRONOMICON_ prefix plus the
@@ -151,22 +119,13 @@ export function NamespaceHelp({ children }: { children: ReactNode }) {
 // read-only — the row keeps its bare name; this is only the injectable form an
 // operator copies into a script or inventory. Renders nothing when the API did
 // not supply a reference (older server).
-export function ReferenceField({ reference, semantics }: { reference?: string | null; semantics: string }) {
+export function ReferenceField({ page, reference, semantics }: { page: "variables" | "secrets" | "keys"; reference?: string | null; semantics: string }) {
   if (!reference) return null;
   return (
-    <div style={{ marginTop: 12 }}>
-      <SectionLabel>Reference</SectionLabel>
-      <div style={{ ...detailBoxStyle(), display: "flex", alignItems: "center", gap: 10 }}>
-        <code style={{ flex: 1, fontFamily: c.mono, fontSize: c.fontSm, color: c.text, wordBreak: "break-all" }}>{reference}</code>
-        <CopyButton
-          text={reference}
-          variant="text"
-          ariaLabel="Copy reference to clipboard"
-          style={{ fontSize: c.fontSm, flexShrink: 0 }}
-        />
-      </div>
+    <Section title="Reference" collapseId={`${page}.reference`} actions={<CopyButton text={reference} ariaLabel="Copy reference to clipboard" />}>
+      <code style={{ display: "block", fontFamily: c.mono, fontSize: c.fontSm, color: c.text, wordBreak: "break-all" }}>{reference}</code>
       <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>{semantics}</div>
-    </div>
+    </Section>
   );
 }
 
@@ -188,6 +147,8 @@ export { Notice, Modal, ConfirmDialog } from "../../components/ui";
 // is exactly the fact an operator needs before editing one. Shared with the
 // reference chips so both surfaces say the same word.
 import { GLOBAL_SCOPE_LABEL } from "../../components/ReferenceBindings";
+import { agencyLabel } from "../../globalName";
+import { byCount } from "../../utils/words";
 export { GLOBAL_SCOPE_LABEL };
 
 // scopeCell renders a row's scope for a table cell: the agency-wide word, or the name.
@@ -287,11 +248,14 @@ export function useReferenceUsage(dep: unknown) {
 // UsageCell renders one row's binding count. Zero is stated rather than blanked:
 // "nothing binds this" is a real, actionable answer (it means editing the scope is
 // free), and a blank cell reads as missing data.
+/** The same count as a fact of an expanded row: null (named on the "None" line) at zero. */
+export const usageFact = (u: { jobs: number; scripts: number }) => (u.jobs + u.scripts > 0 ? <UsageCell {...u} /> : null);
+
 export function UsageCell({ jobs, scripts }: { jobs: number; scripts: number }) {
   const total = jobs + scripts;
   const parts = [
-    jobs > 0 ? `${jobs} job${jobs === 1 ? "" : "s"}` : "",
-    scripts > 0 ? `${scripts} script${scripts === 1 ? "" : "s"}` : "",
+    jobs > 0 ? `${jobs} job${byCount(jobs, "", "s")}` : "",
+    scripts > 0 ? `${scripts} script${byCount(scripts, "", "s")}` : "",
   ].filter(Boolean);
   return (
     <span
@@ -492,14 +456,14 @@ export function useEntityAgencies(kind: "secret" | "env-var" | "ssh-credential",
   return useMemo(() => {
     const nameOf: Record<string, string> = {};
     for (const a of rows<{ id?: string; name?: string }>(agencyData)) {
-      if (a.id) nameOf[a.id] = a.name ?? a.id;
+      if (a.id) nameOf[a.id] = agencyLabel(a.id, a.name);
     }
     const out: Record<string, string[]> = {};
     for (const m of rows<{ id?: string; agencyIds?: string[] }>(memberData)) {
       if (!m.id) continue;
       // A deleted agency cannot leave a dangling row (ON DELETE CASCADE), so the
-      // id fallback here is defence, not behavior.
-      out[m.id] = (m.agencyIds ?? []).map((aid) => nameOf[aid] ?? aid);
+      // fallback here is defence, not behavior; it never shows the id (2.7.2).
+      out[m.id] = (m.agencyIds ?? []).map((aid) => nameOf[aid] ?? agencyLabel(aid));
     }
     return out;
   }, [agencyData, memberData]);

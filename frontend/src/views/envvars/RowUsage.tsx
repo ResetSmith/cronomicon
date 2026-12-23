@@ -6,8 +6,10 @@ import { globalAgencyName } from "../../globalName";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, usePager, type PagerState } from "../../components/ui";
-import { detailBoxStyle, fmtDate } from "./ui";
+import { Btn, ExpandChevron, InlineLoading, Pager, SectionLabel, fieldLabelStyle, usePager, type PagerState, Section } from "../../components/ui";
+import { detailBoxStyle } from "./ui";
+import { fmtStampFull } from "../../utils/datetime";
+import { count } from "../../utils/words";
 
 type RowUsage = components["schemas"]["RowUsage"];
 
@@ -148,17 +150,21 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
   const changes = pageOf(u.changes, changesPager);
 
   return (
-    <div style={{ marginTop: 12 }} aria-label="Usage">
-      <SectionLabel>Usage</SectionLabel>
-      <div style={{ ...detailBoxStyle(), display: "grid", gap: 14 }}>
+    <div role="group" aria-label="Usage">
+      <Section
+        title="Usage"
+        collapseId={`${kind}s.usage`}
+        unset={u.references.length === 0 && u.others === 0 && u.recent.length === 0 && u.uses.days90 === 0 && "Nothing uses it"}
+      >
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", gap: "18px 40px" }}>
         <div>
-          <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>Referred to by</div>
+          <div style={fieldLabelStyle("0 0 4px")}>Referred to by</div>
           {u.references.length === 0 && u.others === 0 && <div style={muted}>Nothing refers to it.</div>}
           {u.references.length > 0 && (
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
               {refs.rows.map((r) => (
                 <li key={`${r.via}:${r.ownerKind}:${r.ownerId}`}>
-                  {r.ownerKind === "job" ? <Link to={`/runs?jobUid=${encodeURIComponent(r.ownerId)}`} title="Its runs in History">{r.name}</Link> : r.name}{" "}
+                  {r.ownerKind === "job" ? <Link style={{ color: c.primary }} to={`/runs?jobUid=${encodeURIComponent(r.ownerId)}`} title="Its runs in History">{r.name}</Link> : r.name}{" "}
                   <span style={{ color: c.textMuted }}>
                     ({r.ownerKind}
                     {r.scope ? `, scope ${r.scope}` : ""}, {VIA[r.via] ?? r.via}
@@ -171,15 +177,15 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
           {u.references.length > USAGE_PAGE && <Pager pager={refsPager} page={refs.page} total={u.references.length} noun="references" sizes={[USAGE_PAGE]} />}
           {u.others > 0 && (
             <div style={muted}>
-              {u.others === 1 ? "1 host record" : `${u.others} host records`} of other agencies, not named here.
+              {count(u.others, "host record")} of other agencies, not named here.
             </div>
           )}
         </div>
 
         <div>
-          <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>
+          <div style={fieldLabelStyle("0 0 4px")}>
             Used by runs{" "}
-            <span style={{ ...muted, fontWeight: 400, fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ marginLeft: 6, fontWeight: 400, letterSpacing: 0, textTransform: "none", fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
               {u.uses.days7} in 7 days · {u.uses.days30} in 30 · {u.uses.days90} in 90
             </span>
           </div>
@@ -189,15 +195,15 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: c.fontSm }}>
               {u.recent.map((r) => (
                 <li key={`${r.traceId}:${r.via}`}>
-                  <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtDate(r.at)}</span>{" "}
+                  <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtStampFull(r.at)}</span>{" "}
                   {r.via === "test" ? (
                     // 2.5.7 RK-8: a connection test, not a run — History knows no such trace.
                     <span>
-                      Connection test{r.testedBy ? ` by ${r.testedBy}` : ""} on <Link to="/runners">{r.runnerName || "a runner"}</Link>
+                      Connection test{r.testedBy ? ` by ${r.testedBy}` : ""} on <Link style={{ color: c.primary }} to="/runners">{r.runnerName || "a runner"}</Link>
                       {r.testResult ? ` — ${r.testResult.replace(/_/g, " ")}` : ""}
                     </span>
                   ) : (
-                    <Link to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName || r.traceId}</Link>
+                    <Link style={{ color: c.primary }} to={`/runs?trace=${encodeURIComponent(r.traceId)}`}>{r.jobName || r.traceId}</Link>
                   )}
                   <span style={{ color: c.textMuted }}>
                     {" "}
@@ -212,7 +218,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
         </div>
 
         <div>
-          <div style={{ fontWeight: 600, fontSize: c.fontSm, marginBottom: 4 }}>Changes</div>
+          <div style={fieldLabelStyle("0 0 4px")}>Changes</div>
           {u.changes.length === 0 ? (
             <div style={muted}>No change recorded.</div>
           ) : (
@@ -221,14 +227,12 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
                 const mark = ch.actorRelation ? RELATION[ch.actorRelation] : undefined;
                 return (
                   <li key={`${ch.at}:${i}`}>
-                    <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtDate(ch.at)}</span> {ch.action} by{" "}
+                    <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", color: c.textSec }}>{fmtStampFull(ch.at)}</span> {ch.action} by{" "}
                     {ch.actor}
                     {mark && (
                       <span
                         style={{
                           marginLeft: 6,
-                          fontFamily: c.sansCond,
-                          textTransform: "uppercase",
                           fontSize: c.fontXs,
                           color: c.warning,
                           border: `1px solid ${c.warning}`,
@@ -254,6 +258,7 @@ export function RowUsagePanel({ kind, id }: { kind: "secret" | "key"; id: string
           )}
         </div>
       </div>
+      </Section>
     </div>
   );
 }

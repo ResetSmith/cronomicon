@@ -8,7 +8,6 @@ import { resolve } from "node:path";
 // share an id fold together. This pins the list, so a rename is deliberate.
 const FILES = [
   "views/Jobs.tsx",
-  "components/Annotation.tsx",
   "views/scheduling/ReactionPanels.tsx",
   "views/Workflows.tsx",
   "views/Runners.tsx",
@@ -16,6 +15,17 @@ const FILES = [
   "views/runners/RunnerKeys.tsx",
   "views/Scripts.tsx",
   "views/Schedules.tsx",
+  "components/panelParts.tsx",
+  "views/scopes/ScopesTab.tsx",
+  "views/scopes/AgenciesTab.tsx",
+  "views/envvars/VariablesTab.tsx",
+  "views/envvars/SecretsTab.tsx",
+  "views/envvars/SshKeysTab.tsx",
+  "views/envvars/KeyRunners.tsx",
+  "views/envvars/RowUsage.tsx",
+  "views/envvars/ui.tsx",
+  "views/history/GitSyncTab.tsx",
+  "views/workflows/WorkflowRunDetail.tsx",
   "views/history/ExecutionsTab.tsx",
   "views/JobComposer.tsx",
   "views/WorkflowEditor.tsx",
@@ -31,14 +41,22 @@ describe("foldable section ids (2.7.0)", () => {
     const all = FILES.flatMap(idsIn);
     expect([...new Set(all)].sort()).toEqual(
       [
-        "${kind}s.notes",
         "${kind}s.reactedOnBy",
         "${kind}s.reactsTo",
+        "${kind}s.usage",
+        "${page}.reference",
+        "agencies.concurrency",
+        "agencies.elsewhere",
+        "agencies.groups",
+        "agencies.members",
+        "agencies.vaultPaths",
         "compose.login",
         "compose.receives",
         "compose.what",
         "compose.when",
         "compose.where",
+        "gitsync.files",
+        "gitsync.message",
         "history.advanced",
         "history.log",
         "history.login",
@@ -47,6 +65,7 @@ describe("foldable section ids (2.7.0)", () => {
         "jobs.analytics",
         "jobs.fileArrivals",
         "jobs.login",
+        "jobs.managed",
         "jobs.receives",
         "jobs.runs",
         "jobs.schedules",
@@ -54,41 +73,59 @@ describe("foldable section ids (2.7.0)", () => {
         "jobs.tags",
         "jobs.when",
         "jobs.where",
+        "keys.details",
+        "keys.publicKey",
+        "keys.runners",
+        "keys.tags",
         "runners.agency",
         "runners.capabilities",
         "runners.certificates",
         "runners.injection",
         "runners.registration",
-        "runners.reliability",
-        "runners.runs",
         "runners.running",
+        "runners.runs",
         "runners.scopes",
         "runners.settings",
         "runners.sshKeys",
         "runners.tags",
+        "schedules.managed",
         "schedules.tags",
         "schedules.usedBy",
         "schedules.values",
+        "scopes.inventory",
+        "scopes.placement",
+        "scopes.ssh",
+        "scopes.tags",
         "scripts.lint",
         "scripts.receives",
         "scripts.source",
         "scripts.tags",
         "scripts.usedBy",
-        "workflows.calendars",
-        "workflows.runs",
-        "workflows.steps",
-        "workflows.tags",
+        "scripts.variables",
+        "secrets.details",
+        "secrets.tags",
+        "secrets.value",
+        "variables.details",
+        "variables.tags",
+        "variables.value",
         "workfloweditor.steps",
         "workfloweditor.what",
         "workfloweditor.when",
         "workflowgraph.what",
         "workflowgraph.when",
+        "workflowrun.graph",
+        "workflowrun.timeline",
+        "workflows.calendars",
+        "workflows.managed",
+        "workflows.runs",
+        "workflows.steps",
+        "workflows.tags",
       ].sort(),
     );
   });
 
   it("follow <page>.<section>", () => {
-    for (const id of FILES.flatMap(idsIn)) expect(id).toMatch(/^(\$\{kind\}s|[a-z]+)\.[a-zA-Z]+$/);
+    for (const id of FILES.flatMap(idsIn)) expect(id).toMatch(/^(\$\{kind\}s|\$\{page\}|[a-z]+)\.[a-zA-Z]+$/);
   });
 
   // Folds that are not a Section (a Disclosure with useSectionOpen) name
@@ -97,14 +134,5 @@ describe("foldable section ids (2.7.0)", () => {
     const src = (f: string) => readFileSync(resolve(__dirname, "..", f), "latin1");
     expect(src("views/Runners.tsx")).toContain(`useSectionOpen("runners.registrationTokens"`);
     expect(src("views/settings/SshCertificates.tsx")).toContain(`useSectionOpen("settings.sshCertFiles"`);
-  });
-
-  // Scopes keeps its three sections' choices through sectionChoice with ids
-  // built from a fixed list, which the pattern above cannot see.
-  it("Scopes remembers inventory, placement and ssh under scopes.<name>", () => {
-    const src = readFileSync(resolve(__dirname, "..", "views/scopes/ScopesTab.tsx"), "latin1");
-    expect(src).toMatch(/const REMEMBERED = new Set\(\["inventory", "placement", "ssh"\]\)/);
-    expect(src).toContain("sectionChoice(`scopes.${name}`)");
-    expect(src).toContain("setSectionChoice(`scopes.${name}`");
   });
 });

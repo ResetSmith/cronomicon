@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // ErrGlobalHasNoVaultPrefixes is returned when prefixes are set for Global. Its
@@ -100,7 +100,7 @@ func SetVaultPrefixes(ctx context.Context, database *sql.DB, agencyID string, pr
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agency_vault_prefixes WHERE agency_id = ?`, agencyID); err != nil {
 		return nil, fmt.Errorf("set vault prefixes: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	for _, p := range keep {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO agency_vault_prefixes (agency_id, prefix, created_by, created_at) VALUES (?, ?, ?, ?)`,

@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/cronutil"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The Queue concurrency policy (QP, the prod-features plan §5).
@@ -87,7 +87,7 @@ func TryQueue(ctx context.Context, database *sql.DB, p EnqueueParams) (queued bo
 	if err != nil {
 		return false, fmt.Errorf("queue: marshal params: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO pending_runs
 			(id, kind, name, source, scope, run_at, scheduled_by, created_at,

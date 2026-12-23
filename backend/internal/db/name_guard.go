@@ -73,6 +73,11 @@ func NameCollisions(ctx context.Context, pool *sql.DB) ([]NameCollision, error) 
 		return nil, nil
 	}
 	agencyName := `COALESCE((SELECT a.name FROM agencies a WHERE a.id = %s), %s)`
+	// The owner rule is written out here, not agencyid.Owner and its
+	// siblings (2.7.2 B6): the guard reads every schema from nameGuardFloor up,
+	// where today's helpers (agencyid.JobSQL reads git_repos) may not fit. It
+	// can import agencyid; it does not, on purpose.
+	//
 	// An empty owner is the built-in agency's, as execspec.NameConflicts and
 	// migration 1460 (which rewrites it, AFTER this asks) read it (the review
 	// of DS2, finding 1: at 1400 to 1450 an empty owner passed the guard and

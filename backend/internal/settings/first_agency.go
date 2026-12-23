@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // The first start's working agency (2.5.3 CA-16, question 213). Central runs
@@ -63,7 +63,7 @@ func EnsureFirstAgency(ctx context.Context, database *sql.DB) (id, why string, e
 	}
 	// Recorded after the agency, not before: a start stopped in between finds
 	// the agency on the next and records the step then, so it never makes two.
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at)
 		VALUES (?, ?, ?, ?)

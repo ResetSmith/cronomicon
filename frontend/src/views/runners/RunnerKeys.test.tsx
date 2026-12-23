@@ -54,7 +54,7 @@ describe("RunnerKeysSection", () => {
     expect(screen.getByText(/Allow keys kept on this runner: on/)).toBeTruthy();
     // The switch's one limit is said beside it (RK-18 as amended).
     expect(screen.getByText(/default keys in ~\/\.ssh/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Test a connection…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Test a connection" }));
     expect(onTest).toHaveBeenCalledWith({ id: "rn-1", name: "fin-1" }, [
       { id: "k-a", label: "assigned_key" },
       { id: "k-o", label: "open_key" },
@@ -64,9 +64,9 @@ describe("RunnerKeysSection", () => {
   it("offers no test to an agent without the feature, or to someone who does not manage it", async () => {
     const { rerender } = render(<RunnerKeysSection runner={{ ...RUNNER, features: [] }} canConfig onTestConnection={() => {}} />);
     await screen.findByText(/Kept on this runner/);
-    expect(screen.queryByRole("button", { name: "Test a connection…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Test a connection" })).toBeNull();
     rerender(<RunnerKeysSection runner={RUNNER} canConfig={false} onTestConnection={() => {}} />);
-    expect(screen.queryByRole("button", { name: "Test a connection…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Test a connection" })).toBeNull();
   });
 
   it("calls an unreported storage disk", async () => {

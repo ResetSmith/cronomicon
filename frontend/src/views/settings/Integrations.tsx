@@ -3,9 +3,9 @@ import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { c } from "../../theme";
 import { GLOBAL_ADMIN_VIEW_ONLY, globalOnly } from "../../api/globalAdmin";
-import { Btn, Card, ReadOnlyFields, SaveBtn, SettingRow, Status, Toggle, csrfHeader, errMsg, fmtDateTime, inputStyle, useSettingForm } from "./ui";
-import { Rule } from "../../components/ui";
-import { fmtInAppZone } from "../../utils/datetime";
+import { Btn, Card, ReadOnlyFields, SaveBtn, SettingRow, Status, Toggle, csrfHeader, errMsg, inputStyle, useSettingForm } from "./ui";
+import { AlertBanner, Rule } from "../../components/ui";
+import { fmtInAppZone, fmtStamp } from "../../utils/datetime";
 
 type VaultConfig = components["schemas"]["VaultConfig"];
 type LogStorageConfig = components["schemas"]["LogStorageConfig"];
@@ -100,7 +100,8 @@ function VaultForm() {
   const [newSecretId, setNewSecretId] = useState("");
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { form, patch } = s;
-  // 2.5.1 SG3: an authenticated login with the STORED connection (save first).
+  // 2.5.1 SG3: an authenticated login with the connection IN FORCE (the
+  // stored one, save first; the environment's while it is in force, 2.7.2).
   async function test() {
     setTestMsg(null);
     const { data, error } = await api.POST("/settings/vault/test", { params: { header: csrfHeader } });
@@ -108,17 +109,43 @@ function VaultForm() {
     else setTestMsg(data?.ok ? { ok: true, text: "The Vault accepted the login." } : { ok: false, text: `The login failed: ${data?.problem ?? "no answer"}` });
   }
   const statusColor = form?.status === "ok" ? c.success : form?.status === "degraded" ? c.warning : c.textMuted;
+  // 2.7.2 (B2): the fields are always the STORED connection. The environment's
+  // is in force only with the address AND an AppRole; then this card cannot
+  // change what runs use, so it is read-only and says why (FX-7).
+  const fromEnv = form?.source === "environment";
+  const envAddrIgnored = form?.source === "stored" && !!form?.environmentAddr;
+  const envReason = fromEnv ? "The environment's connection is in force; the stored one cannot be changed here while it is" : undefined;
+  // CRONOMICON_VAULT_NAMESPACE is in force on its own, whichever connection is.
+  const envNamespace = form?.environmentNamespace || "";
 
   return (
     <Card
       title="Vault"
       action={
         <div style={{ display: "flex", gap: 8 }}>
-          <Btn small onClick={test} disabled={!form} title="Logs in with the saved connection">Test</Btn>
-          <SaveBtn onClick={() => s.save({ ...form!, ...(newSecretId ? { secretId: newSecretId } : {}) })} saving={s.saving} saved={s.saved} disabled={!form} />
+          <Btn small onClick={test} disabled={!form} title={fromEnv ? "Logs in with the connection in force: the environment's" : "Logs in with the saved connection"}>Test</Btn>
+          <SaveBtn onClick={() => s.save({ ...form!, ...(newSecretId ? { secretId: newSecretId } : {}) })} saving={s.saving} saved={s.saved} disabled={!form} reason={envReason} />
         </div>
       }
     >
+      {fromEnv && (
+        <div style={{ marginBottom: 10 }}>
+          <AlertBanner type="info">
+            The connection in force comes from the environment: <code>{form?.environmentAddr}</code> with the AppRole in
+            CRONOMICON_VAULT_ROLE_ID and CRONOMICON_VAULT_SECRET_ID. The status is that connection&apos;s. The values below are
+            the stored connection, used only if the environment&apos;s is removed.
+          </AlertBanner>
+        </div>
+      )}
+      {envAddrIgnored && (
+        <div style={{ marginBottom: 10 }}>
+          <AlertBanner type="warning">
+            CRONOMICON_VAULT_ADDR is set (<code>{form?.environmentAddr}</code>) without an AppRole, so it is ignored: the
+            connection below is the one in use{envNamespace ? ", in the environment's namespace (below)" : ""}. Set
+            CRONOMICON_VAULT_ROLE_ID and CRONOMICON_VAULT_SECRET_ID beside it to use the environment&apos;s, or remove it.
+          </AlertBanner>
+        </div>
+      )}
       {testMsg && (
         <div role={testMsg.ok ? "status" : "alert"} style={{ marginBottom: 10, fontSize: c.fontSm, color: testMsg.ok ? c.success : c.danger }}>
           {testMsg.text}
@@ -126,6 +153,7 @@ function VaultForm() {
       )}
       <Status loading={s.loading} error={s.error} saveErr={s.saveErr} />
       {form && (
+        <ReadOnlyFields readOnly={fromEnv}>
         <div style={{ fontSize: c.fontSm }}>
           <SettingRow label="Status">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontSm, fontWeight: 600, color: statusColor }}>
@@ -157,10 +185,19 @@ function VaultForm() {
           >
             <input type="password" value={newSecretId} onChange={(e) => setNewSecretId(e.target.value)} placeholder={form.secretIdSet ? "•••• (set)" : "not set"} style={wide()} />
           </SettingRow>
-          <SettingRow label="Namespace" hint="Vault Enterprise namespace (optional)" last>
-            <input value={form.namespace ?? ""} onChange={(e) => patch({ namespace: e.target.value || null })} style={wide()} />
+          <SettingRow
+            label="Namespace"
+            hint={
+              envNamespace
+                ? `In force: ${envNamespace}, from CRONOMICON_VAULT_NAMESPACE, whichever connection is in use. The stored namespace here is not used while it is set.`
+                : "Vault Enterprise namespace (optional)"
+            }
+            last
+          >
+            <input value={form.namespace ?? ""} onChange={(e) => patch({ namespace: e.target.value || null })} disabled={!!envNamespace} style={wide()} />
           </SettingRow>
         </div>
+        </ReadOnlyFields>
       )}
     </Card>
   );
@@ -370,9 +407,9 @@ function LogArchiveStatusLine({
   message: string | null;
 }) {
   const last = archive?.lastSyncFinishedAt
-    ? `Last sync ${fmtDateTime(archive.lastSyncFinishedAt)}`
+    ? `Last sync ${fmtStamp(archive.lastSyncFinishedAt)}`
     : archive?.lastSyncStartedAt
-      ? `Sync started ${fmtDateTime(archive.lastSyncStartedAt)}`
+      ? `Sync started ${fmtStamp(archive.lastSyncStartedAt)}`
       : "Never synced";
   const pending = archive?.pending ?? 0;
   return (

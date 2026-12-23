@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { c } from "../theme";
-import { Btn, Section, inputStyle } from "./ui";
-import { fmtWhen } from "../views/scheduling/ui";
+import { Btn, InfoBody, fieldLabelStyle, inputStyle } from "./ui";
+import { fmtStamp } from "../utils/datetime";
 
 // AN-3 (the annotations plan) — the operator annotation surface,
 // shared by the Jobs and Workflows catalogs.
@@ -27,8 +27,8 @@ export type Annotation = {
 
 // AN-Q3 — mirrors of the server-side caps. The server is the enforcement (it
 // answers 400 `invalid_annotation`); these only stop the typing earlier.
-const MAX_NOTES = 4096;
-const MAX_CONTACT = 256;
+export const MAX_NOTES = 4096;
+export const MAX_CONTACT = 256;
 
 /** annotationOf extracts the annotation fields from a job or workflow row. */
 // NotesBody renders the note itself: five lines, scrolling past that.
@@ -165,10 +165,10 @@ export function CriticalChip({ title }: { title?: string }) {
 }
 
 /**
- * AnnotationSection — the display/edit block at the top of an expanded row.
+ * AnnotationSection — the notes' line in a panel's status strip (2.7.2; a
+ * section with a card of its own before).
  *
- * It sits ABOVE the overview grid and the step graph rather than below the
- * tags, because it answers "what am I looking at and who owns it" — the
+ * It sits ABOVE the setup and the step graph rather than below the tags, because it answers "what am I looking at and who owns it" — the
  * question you have before any of the fields underneath mean anything.
  *
  * Editing is open to any logged-in user (AN-Q1), matching the Tags section
@@ -221,138 +221,91 @@ export function AnnotationSection({
     "Notes, criticality and a contact are stored in Cronomicon only — never written back to Git, and kept across syncs. " +
     "They are separate from the description, which Git owns and overwrites on every sync.";
 
-  if (!editing && !annotated) {
-    // Empty state: one quiet affordance, not a labelled empty box. Every logged-in
-    // user can write, so there is no read-only branch that renders nothing.
-    return (
-      <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
-        <button
-          onClick={start}
-          style={{
-            background: "none",
-            border: `1px dashed ${c.border}`,
-            borderRadius: c.radiusChip,
-            color: c.textMuted,
-            fontSize: c.fontXs,
-            fontFamily: c.sans,
-            padding: "4px 10px",
-            cursor: "pointer",
-          }}
-        >
-          + Add a note
-        </button>
-        {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
-      </Section>
-    );
-  }
+  const form = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text }}>
+        <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />
+        Critical
+        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
+          — shown as a chip and named in failure notifications. It does not change scheduling or who is paged.
+        </span>
+      </label>
 
-  if (!editing) {
-    return (
-      <Section
-        title="Notes"
-        info={info}
-        collapseId={`${kind}s.notes`}
-        actions={
-          <Btn small onClick={start}>
-            Edit
-          </Btn>
-        }
-      >
-        {/* EP-1 (20260818-expanded-panels.md) — the read view sits on an opaque
-            card. The expanded row behind it is a translucent primaryBg tint over
-            the table, and free-text prose was the one thing in the panel that a
-            weak background genuinely hurt. c.panel deliberately: it inverts
-            against the tint in both themes, and c.text on c.panel is the app's
-            primary body pair — already in the WCAG matrix, so no new contrast
-            pair. The surface lives on THIS wrapper, never on NotesBody's scroll
-            container — padding there would pull the mask fade's
-            calc(100% - 1.5em) into the padding instead of over the last line.
-            Border, not shadow (house rule: a surface gets one or the other).
-            The empty state and the edit form stay card-less: one dashed button
-            on a card is a box around nothing, and the form's inputs already
-            carry their own panelInput surfaces. */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            background: c.panel,
-            border: `1px solid ${c.border}`,
-            borderRadius: c.radiusSurface,
-            padding: "10px 12px",
-          }}
-        >
-          {value.critical && (
-            <div>
-              <CriticalChip title={`This ${kind} is marked critical`} />
-            </div>
-          )}
-          {value.contact && (
-            <div style={{ fontSize: c.fontSm, color: c.text }}>
-              <span style={{ color: c.textMuted }}>Contact: </span>
-              {value.contact}
-            </div>
-          )}
-          {value.notes && <NotesBody notes={value.notes} />}
-          {(value.notesBy || value.notesAt) && (
-            // Attribution makes staleness visible: a note is last-writer-wins, so
-            // "who and when" is what tells you whether to trust it.
-            <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
-              Updated{value.notesBy ? ` by ${value.notesBy}` : ""}
-              {value.notesAt ? `, ${fmtWhen(value.notesAt)}` : ""}
-            </div>
-          )}
-          {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
-        </div>
-      </Section>
-    );
-  }
+      <label>
+        <span style={fieldLabelStyle("0 0 4px")}>Contact</span>
+        <input
+          value={contact}
+          maxLength={MAX_CONTACT}
+          placeholder="Who to contact when this breaks — a rota or distribution list is fine"
+          onChange={(e) => setContact(e.target.value)}
+          style={inputStyle()}
+        />
+      </label>
 
-  return (
-    <Section title="Notes" info={info} collapseId={`${kind}s.notes`}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: c.fontSm, color: c.text }}>
-          <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />
-          Critical
-          <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-            — shown as a chip and named in failure notifications. It does not change scheduling or who is paged.
-          </span>
-        </label>
+      <label>
+        <span style={fieldLabelStyle("0 0 4px")}>Notes</span>
+        <textarea
+          value={notes}
+          maxLength={MAX_NOTES}
+          rows={5}
+          placeholder="What this is for, what to check before re-running…"
+          onChange={(e) => setNotes(e.target.value)}
+          style={{ ...inputStyle(), resize: "vertical", fontFamily: c.sans, lineHeight: 1.5 }}
+        />
+      </label>
 
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
-          Contact
-          <input
-            value={contact}
-            maxLength={MAX_CONTACT}
-            placeholder="Who to contact when this breaks — a rota or distribution list is fine"
-            onChange={(e) => setContact(e.target.value)}
-            style={inputStyle()}
-          />
-        </label>
-
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
-          Notes
-          <textarea
-            value={notes}
-            maxLength={MAX_NOTES}
-            rows={5}
-            placeholder="What this is for, what to check before re-running…"
-            onChange={(e) => setNotes(e.target.value)}
-            style={{ ...inputStyle(), resize: "vertical", fontFamily: c.sans, lineHeight: 1.5 }}
-          />
-        </label>
-
-        <div style={{ display: "flex", gap: 8 }}>
-          <Btn small primary onClick={commit}>
-            Save
-          </Btn>
-          <Btn small onClick={() => setEditing(false)}>
-            Cancel
-          </Btn>
-        </div>
-        {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <Btn small primary onClick={commit}>
+          Save
+        </Btn>
+        <Btn small onClick={() => setEditing(false)}>
+          Cancel
+        </Btn>
       </div>
-    </Section>
+      {error && <div style={{ fontSize: c.fontXs, color: c.danger }}>{error}</div>}
+    </div>
+  );
+  const addNote = (
+    <Btn small onClick={start}>
+      Add note
+    </Btn>
+  );
+  const byline =
+    value.notesBy || value.notesAt ? (
+      // Attribution makes staleness visible: a note is last-writer-wins, so
+      // "who and when" is what tells you whether to trust it.
+      <div style={{ fontSize: c.fontXs, color: c.textMuted }}>
+        Updated{value.notesBy ? ` by ${value.notesBy}` : ""}
+        {value.notesAt ? `, ${fmtStamp(value.notesAt)}` : ""}
+      </div>
+    ) : null;
+
+  if (editing) return <div><InfoBody>{info}</InfoBody>{form}</div>;
+  if (!annotated)
+    return (
+      <div>
+        {addNote}
+        {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
+      </div>
+    );
+  return (
+    <div role="group" aria-label="Notes" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      {value.critical && <CriticalChip title={`This ${kind} is marked critical`} />}
+      {value.contact && (
+        <span style={{ color: c.text }}>
+          <span style={{ color: c.textMuted }}>Contact: </span>
+          <strong>{value.contact}</strong>
+        </span>
+      )}
+      <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+        {value.notes && <NotesBody notes={value.notes} />}
+        {byline}
+      </div>
+      <Btn small onClick={start}>
+        Edit
+      </Btn>
+      {error && <div style={{ fontSize: c.fontXs, color: c.danger, flexBasis: "100%" }}>{error}</div>}
+    </div>
   );
 }
 

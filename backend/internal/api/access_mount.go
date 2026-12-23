@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // mountAccess registers the Users & Roles surface (LB3): the roles CRUD (RB-8)
@@ -91,6 +91,12 @@ func permManageRoles(p rolePermissions) bool   { return p.ManageRoles }
 func permConfigureApp(p rolePermissions) bool  { return p.ConfigureApp }
 func permManageEnvVars(p rolePermissions) bool { return p.ManageEnvVars }
 
+// permComposeOrManageFreezes is the outer gate of a calendar write (2.5.9
+// FO-11): a freeze calendar is manageFreezes's, an ordinary one compose's, and
+// only the handler knows which (before and after the change); a viewer of
+// everything holds neither and is refused here.
+func permComposeOrManageFreezes(p rolePermissions) bool { return p.Compose || p.ManageFreezes }
+
 // requirePerm gates a route behind a permission predicate evaluated against the
 // caller's matrix permissions (PP-B1). It chains RequireSession → RequireCSRF →
 // permission check, mirroring requireCompose. Unlike RequireRole (single role),
@@ -103,15 +109,6 @@ func permManageEnvVars(p rolePermissions) bool { return p.ManageEnvVars }
 // was required and the audit row (LU-9) would have had an empty target. Keeping
 // it in sync with the struct tag is what lets an auditor join a denial against
 // the capability set the operator was actually shown.
-// permManageFreezes: the permission predicate for requirePerm (2.5.9 FO-11).
-func permManageFreezes(p rolePermissions) bool { return p.ManageFreezes }
-
-// permComposeOrManageFreezes is the outer gate of a calendar write (2.5.9
-// FO-11): a freeze calendar is manageFreezes's, an ordinary one compose's, and
-// only the handler knows which (before and after the change); a viewer of
-// everything holds neither and is refused here.
-func permComposeOrManageFreezes(p rolePermissions) bool { return p.Compose || p.ManageFreezes }
-
 func (s *Server) requirePerm(name string, has func(rolePermissions) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return s.auth.RequireSession(s.auth.RequireCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +160,7 @@ type roleInput struct {
 // writeRole upserts a role row and refreshes the process cache. Shared by create
 // and update so the column list exists once.
 func (s *Server) writeRole(ctx context.Context, name string, in roleInput, builtin bool, actor string, create bool) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	p := in.Permissions
 	b := 0
 	if builtin {

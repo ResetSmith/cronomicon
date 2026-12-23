@@ -3,9 +3,12 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useGet, paged, useDebounced } from "../hooks";
 import { useNameDisambiguator } from "../utils/disambiguate";
-import { c, outcomeColor } from "../theme";
-import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, inputStyle, statusLabel, usePager } from "../components/ui";
-import { fmtInAppZone } from "../utils/datetime";
+import { c } from "../theme";
+import { Badge, Btn, Pager, Select, SkeletonRows, TagChip, ToggleChip, inputStyle, statusLabel, statusTone, usePager } from "../components/ui";
+import { actorLabel, inWorkflow } from "../components/runVocabulary";
+import { fmtInAppZone, fmtStamp, appZoneName } from "../utils/datetime";
+import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
+import { readChoice, writeChoice } from "../utils/storage";
 
 export interface Entry {
   id?: number;
@@ -25,6 +28,10 @@ export interface Entry {
   runnerName?: string | null;
   workflowName?: string;
   summary?: string;
+  // 2.7.2 P12-4: why it did not succeed, or a note on its log; in words, from
+  // the run itself.
+  reason?: string;
+  note?: string;
   at?: string;
 }
 
@@ -51,10 +58,10 @@ export interface ActivityGroup {
   latestAt?: string;
 }
 
-// An activity row's identity is WHAT IT SAYS, not when it said it. These six
+// An activity row's identity is WHAT IT SAYS, not when it said it. These
 // fields are exactly the ones the row renders — title (job/workflow/kind), the
-// kind chip, the outcome badge, the summary and the actor. Two entries matching
-// on all six are indistinguishable to a reader, so the only information a second
+// kind chip, the outcome badge, the summary, the reason and the actor. Two entries
+// matching on all of them are indistinguishable to a reader, so the only information a second
 // copy carries is its instant, which the collapsed row reports as a range.
 // Deliberately excludes `id` and `at`, and excludes wire fields the row does not
 // display (traceId, target, details): folding on them would split visually
@@ -67,6 +74,9 @@ export function activityKey(e: Entry): string {
     e.jobName ?? "",
     e.workflowName ?? "",
     e.summary ?? "",
+    // Two failures for two reasons are two things that happened.
+    e.reason ?? "",
+    e.note ?? "",
   ]);
 }
 
@@ -109,23 +119,17 @@ function instantSpan(members: Entry[]): { earliest?: string; latest?: string } {
 
 // Every absolute time in this view goes through the app-zone helpers, so a
 // collapsed range means the same wall clock as the single rows around it.
-const AT_FMT: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-};
+// 2.7.2: a moment is fmtStamp's, as everywhere: the year only when it is not
+// this one, the hours by the person's clock.
 const DAY_FMT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
-const TIME_FMT: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hour12: false };
+const TIME_FMT: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
 
-/** "Jul 27, 2026, 14:02 – 14:37" within one app-zone day, both dates across a boundary. */
+/** "Jul 27, 14:02 – 14:37" within one app-zone day, both dates across a boundary. */
 export function fmtSpan(earliest?: string, latest?: string): string {
-  if (!earliest || !latest) return fmtInAppZone(latest ?? earliest, AT_FMT);
-  if (earliest === latest) return fmtInAppZone(latest, AT_FMT);
+  if (!earliest || !latest) return fmtStamp(latest ?? earliest);
+  if (earliest === latest) return fmtStamp(latest);
   const sameDay = fmtInAppZone(earliest, DAY_FMT) === fmtInAppZone(latest, DAY_FMT);
-  return `${fmtInAppZone(earliest, AT_FMT)} – ${fmtInAppZone(latest, sameDay ? TIME_FMT : AT_FMT)}`;
+  return `${fmtStamp(earliest)} – ${sameDay ? fmtInAppZone(latest, TIME_FMT) : fmtStamp(latest)}`;
 }
 
 // ── Retention windows (AS-1) ─────────────────────────────────────────────────
@@ -143,24 +147,6 @@ export const WINDOWS = [
 type WindowKey = (typeof WINDOWS)[number]["key"];
 type RangeKey = WindowKey | "custom";
 
-// datetime-local speaks the BROWSER's wall clock while the API speaks absolute
-// instants — the same seam the AR run-scheduler picker documents, and these
-// convert the same way rather than inventing a second convention. Note the app
-// can be configured to DISPLAY a different zone; where it is, the picker's
-// clock and the feed's timestamps differ, so the control names the zone it is
-// taking input in instead of leaving the operator to discover the offset.
-export function localInputToISO(v: string): string | null {
-  if (!v.trim()) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-function browserZoneLabel(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
-  } catch {
-    return "local time";
-  }
-}
 
 // The seven wire kinds (ActivityKind). Start/end pairs stay separate here on
 // purpose: "which runs FAILED" is a run-end question and the outcome badge only
@@ -174,6 +160,9 @@ const KINDS: { value: string; label: string }[] = [
   { value: "gitsync", label: "Git sync" },
   { value: "push", label: "Push" },
 ];
+
+// The stored actor, as a tooltip where the label says something else.
+const rawActor = (actor: string) => (actorLabel(actor) === actor ? undefined : actor);
 
 // The actor filter is ONE choice across three groups, so it is one piece of
 // state rather than a user-picker plus a runner-picker (AA-Q3). Which group the
@@ -205,22 +194,14 @@ interface ActorFacets {
 type Density = "comfortable" | "compact";
 const DENSITY_KEY = "am_activity_density";
 function readDensity(): Density {
-  try {
-    return localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
-  } catch {
-    return "comfortable";
-  }
+  return readChoice(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
 }
 
 export function Activity() {
   const [density, setDensityRaw] = useState<Density>(readDensity);
   const setDensity = (d: Density) => {
     setDensityRaw(d);
-    try {
-      localStorage.setItem(DENSITY_KEY, d);
-    } catch {
-      /* refused: this visit only */
-    }
+    writeChoice(DENSITY_KEY, d);
   };
   const compact = density === "compact";
   const navigate = useNavigate();
@@ -232,8 +213,11 @@ export function Activity() {
   const [mineOnly, setMineOnlyRaw] = useState(false);
   const [actorSel, setActorSelRaw] = useState<ActorSel | null>(null);
   const [windowKey, setWindowKeyRaw] = useState<RangeKey>("72h");
-  const [customFrom, setCustomFromRaw] = useState("");
-  const [customTo, setCustomToRaw] = useState("");
+  // 2.7.2 (F7): instants, typed in the app zone (ZoneDateTimeInput). Before,
+  // the range read the browser's wall clock while every row is drawn in the
+  // app zone.
+  const [customFrom, setCustomFromRaw] = useState<string | null>(null);
+  const [customTo, setCustomToRaw] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const pager = usePager();
   // A burst of keystrokes is one query, not one per character.
@@ -249,8 +233,8 @@ export function Activity() {
   const setMineOnly = (v: boolean) => { setMineOnlyRaw(v); if (v) setActorSelRaw(null); pager.setPage(0); };
   const setActorSel = (sel: ActorSel | null) => { setActorSelRaw(sel); if (sel) setMineOnlyRaw(false); pager.setPage(0); };
   const setWindowKey = (k: RangeKey) => { setWindowKeyRaw(k); pager.setPage(0); };
-  const setCustomFrom = (v: string) => { setCustomFromRaw(v); pager.setPage(0); };
-  const setCustomTo = (v: string) => { setCustomToRaw(v); pager.setPage(0); };
+  const setCustomFrom = (v: string | null) => { setCustomFromRaw(v); pager.setPage(0); };
+  const setCustomTo = (v: string | null) => { setCustomToRaw(v); pager.setPage(0); };
 
   const isCustom = windowKey === "custom";
   const window_ = WINDOWS.find((w) => w.key === windowKey);
@@ -260,24 +244,24 @@ export function Activity() {
   // feed that has not changed. A custom range moves only when its inputs do.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const from = useMemo(
-    () => (isCustom ? localInputToISO(customFrom) : new Date(Date.now() - (window_?.hours ?? 72) * 3600 * 1000).toISOString()),
+    () => (isCustom ? customFrom : new Date(Date.now() - (window_?.hours ?? 72) * 3600 * 1000).toISOString()),
     [windowKey, customFrom],
   );
   // `to` is only ever sent by a custom range. The relative windows are all
   // "…until now", and sending an explicit now() would freeze the feed's upper
   // edge at page-load time — events arriving after it would silently never show.
-  const to = isCustom ? localInputToISO(customTo) : null;
+  const to = isCustom ? customTo : null;
 
   // What the empty-state copy calls the range it searched. A half-open custom
   // range is described honestly rather than pretending it has both ends.
   const rangeLabel = !isCustom
     ? window_?.label ?? "selected range"
     : from && to
-      ? `range ${fmtInAppZone(from, AT_FMT)} – ${fmtInAppZone(to, AT_FMT)}`
+      ? `range ${fmtStamp(from)} – ${fmtStamp(to)}`
       : from
-        ? `range since ${fmtInAppZone(from, AT_FMT)}`
+        ? `range since ${fmtStamp(from)}`
         : to
-          ? `range before ${fmtInAppZone(to, AT_FMT)}`
+          ? `range before ${fmtStamp(to)}`
           : "full retained history";
 
   // AS-1 — every filter is a server param. The endpoint has carried q/kind/
@@ -327,7 +311,7 @@ export function Activity() {
   const items = pg.items;
   const anyFilter = !!search || kind !== "All" || mineOnly || !!actorSel;
   // What the empty state should call the thing it found nothing for.
-  const actorLabel = mineOnly ? "you" : actorSel?.value;
+  const chosenActor = mineOnly ? "you" : actorSel && actorLabel(actorSel.value);
 
   // Grouped per PAGE: filtering and paging both change which events are
   // adjacent, and the collapsed row must describe what the operator is
@@ -394,7 +378,7 @@ export function Activity() {
             {!!facets?.users?.length && (
               <optgroup label="Users">
                 {facets.users.map((u) => (
-                  <option key={u} value={actorOptionValue("user", u)}>{u}</option>
+                  <option key={u} value={actorOptionValue("user", u)}>{actorLabel(u)}</option>
                 ))}
               </optgroup>
             )}
@@ -408,14 +392,14 @@ export function Activity() {
             {!!facets?.system?.length && (
               <optgroup label="System">
                 {facets.system.map((sa) => (
-                  <option key={sa} value={actorOptionValue("system", sa)}>{sa}</option>
+                  <option key={sa} value={actorOptionValue("system", sa)}>{actorLabel(sa)}</option>
                 ))}
               </optgroup>
             )}
           </Select>
         </label>
-        <Chip label="All" on={!mineOnly && !actorSel} onClick={() => { setMineOnlyRaw(false); setActorSel(null); }} />
-        <Chip label="My triggers" on={mineOnly} onClick={() => setMineOnly(true)} />
+        <ToggleChip label="All" on={!mineOnly && !actorSel} onClick={() => { setMineOnlyRaw(false); setActorSel(null); }} />
+        <ToggleChip label="My triggers" on={mineOnly} onClick={() => setMineOnly(true)} />
         <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontXs, color: c.textSec }}>
           Range
           <Select value={windowKey} onChange={(e) => setWindowKey(e.target.value as RangeKey)} aria-label="Time range">
@@ -426,8 +410,8 @@ export function Activity() {
           </Select>
         </label>
         <span role="group" aria-label="Row density" style={{ display: "inline-flex", marginLeft: "auto", gap: 4 }}>
-          <Chip label="Comfortable" on={!compact} onClick={() => setDensity("comfortable")} />
-          <Chip label="Compact" on={compact} onClick={() => setDensity("compact")} />
+          <ToggleChip label="Comfortable" on={!compact} onClick={() => setDensity("comfortable")} />
+          <ToggleChip label="Compact" on={compact} onClick={() => setDensity("compact")} />
         </span>
       </div>
       {/* Revealed by the Range select rather than living permanently in the
@@ -440,16 +424,14 @@ export function Activity() {
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: -6, marginBottom: 16 }}>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontXs, color: c.textSec }}>
             From
-            <input type="datetime-local" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)}
-              aria-label="Range start" style={{ ...inputStyle(), width: 210 }} />
+            <ZoneDateTimeInput value={customFrom} onChange={setCustomFrom} ariaLabel="Range start" showZone={false} />
           </label>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: c.fontXs, color: c.textSec }}>
             To
-            <input type="datetime-local" value={customTo} onChange={(e) => setCustomTo(e.target.value)}
-              aria-label="Range end" style={{ ...inputStyle(), width: 210 }} />
+            <ZoneDateTimeInput value={customTo} onChange={setCustomTo} ariaLabel="Range end" showZone={false} />
           </label>
           <span style={{ color: c.textMuted, fontSize: c.fontXs }}>
-            Times are {browserZoneLabel()}. Leave either end blank for an open range.
+            Times are {appZoneName()}, as the feed shows them. Leave either end blank for an open range.
           </span>
         </div>
       )}
@@ -475,8 +457,8 @@ export function Activity() {
           ) : (
             <>
               <div style={{ color: c.textSec }}>
-                {actorLabel
-                  ? `No activity by ${actorLabel} in the ${rangeLabel}.`
+                {chosenActor
+                  ? `No activity by ${chosenActor} in the ${rangeLabel}.`
                   : `No activity matches your filters in the ${rangeLabel}.`}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
@@ -492,13 +474,18 @@ export function Activity() {
           const e = g.head;
           const count = g.members.length;
           const open = expanded[g.id] ?? false;
+          // What the row says besides its name: the summary, then why it ended
+          // as it did.
+          const says = [e.summary, e.reason && `Reason: ${e.reason}`, e.note && `Note: ${e.note}`].filter((x): x is string => !!x);
           return (
             <div
               key={g.id}
               style={{
                 background: c.panel,
                 border: `1px solid ${c.border}`,
-                borderLeft: `3px solid ${outcomeColor(e.outcome)}`,
+                // 2.7.2 (F5): the run vocabulary's tones (statusTone); a row with
+                // no outcome (a config change) keeps the info colour.
+                borderLeft: `3px solid ${e.outcome ? statusTone(e.outcome).color : c.info}`,
                 borderRadius: c.radiusSurface,
                 padding: compact ? "4px 12px" : "10px 14px",
               }}
@@ -506,13 +493,18 @@ export function Activity() {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, flex: compact ? 1 : undefined }}>
                   <span style={{ fontWeight: 600, whiteSpace: compact ? "nowrap" : undefined }}>{entryLabel(e) || e.kind}</span>
+                  {/* 2.7.2 P12-4: a step says which workflow it belongs to, as
+                      History and the Dashboard do. */}
+                  {e.jobName && e.workflowName && (
+                    <span style={{ color: c.textSec, fontSize: c.fontSm, whiteSpace: compact ? "nowrap" : undefined }}>· {inWorkflow([e])}</span>
+                  )}
                   <TagChip label={e.kind} />
-                  {compact && e.summary && (
+                  {compact && says.length > 0 && (
                     <span
-                      title={e.summary}
+                      title={says.join(" · ")}
                       style={{ color: c.textSec, fontSize: c.fontSm, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     >
-                      {e.summary}
+                      {says.join(" · ")}
                     </span>
                   )}
                   {compact && e.runnerName && (
@@ -521,7 +513,7 @@ export function Activity() {
                     </span>
                   )}
                   {compact && e.actor && !(e.runnerName && e.actor.startsWith("runner:")) && (
-                    <span style={{ color: c.textMuted, fontSize: c.fontXs, whiteSpace: "nowrap", flexShrink: 0 }}>{e.actor}</span>
+                    <span style={{ color: c.textMuted, fontSize: c.fontXs, whiteSpace: "nowrap", flexShrink: 0 }} title={rawActor(e.actor)}>{actorLabel(e.actor)}</span>
                   )}
                 </span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
@@ -555,11 +547,13 @@ export function Activity() {
                     </button>
                   )}
                   <span style={{ color: c.textMuted, fontSize: c.fontXs, fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
-                    {count > 1 ? fmtSpan(g.earliestAt, g.latestAt) : fmtInAppZone(e.at, AT_FMT)}
+                    {count > 1 ? fmtSpan(g.earliestAt, g.latestAt) : fmtStamp(e.at)}
                   </span>
                 </span>
               </div>
-              {!compact && e.summary && <div style={{ color: c.textSec, fontSize: c.fontSm, marginTop: 2 }}>{e.summary}</div>}
+              {!compact && says.map((line) => (
+                <div key={line} style={{ color: c.textSec, fontSize: c.fontSm, marginTop: 2, overflowWrap: "anywhere" }}>{line}</div>
+              ))}
               {/* AA-3 — the readable half of what a runner sort would have
                   bought: the eye can scan for "which runner" without sorting.
                   A `runner:<id>` actor is redundant beside the name, so it
@@ -572,7 +566,7 @@ export function Activity() {
                     </span>
                   )}
                   {e.actor && !(e.runnerName && e.actor.startsWith("runner:")) && (
-                    <span style={{ color: c.textSec, fontSize: c.fontXs }}>{e.actor}</span>
+                    <span style={{ color: c.textSec, fontSize: c.fontXs }} title={rawActor(e.actor)}>{actorLabel(e.actor)}</span>
                   )}
                 </div>
               )}
@@ -583,7 +577,7 @@ export function Activity() {
                 <div style={{ marginTop: 8, paddingTop: 6, borderTop: `1px solid ${c.borderLight}`, display: "flex", flexDirection: "column", gap: 2 }}>
                   {g.members.map((m, j) => (
                     <span key={m.id ?? j} style={{ color: c.textMuted, fontSize: c.fontXs, fontFamily: c.mono, fontVariantNumeric: "tabular-nums" }}>
-                      {fmtInAppZone(m.at, AT_FMT)}
+                      {fmtStamp(m.at)}
                     </span>
                   ))}
                 </div>
@@ -600,38 +594,5 @@ export function Activity() {
         </div>
       )}
     </div>
-  );
-}
-
-function Chip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
-  return (
-    <span
-      onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      // A toggle the keyboard can reach and a screen reader can name — this
-      // was a bare clickable span.
-      role="button"
-      tabIndex={0}
-      aria-pressed={on}
-      style={{
-        padding: "7px 14px",
-        // A filter toggle, not a status — chip shape (B-3/VU-17).
-        borderRadius: c.radiusChip,
-        cursor: "pointer",
-        userSelect: "none",
-        fontSize: c.fontSm,
-        fontWeight: 600,
-        border: `1px solid ${on ? c.primary : c.border}`,
-        background: on ? c.primaryBg : "transparent",
-        color: on ? c.primary : c.textSec,
-      }}
-    >
-      {label}
-    </span>
   );
 }

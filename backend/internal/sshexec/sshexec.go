@@ -31,9 +31,11 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/notify"
 	"github.com/ResetSmith/cronomicon/internal/remotecmd"
 	"github.com/ResetSmith/cronomicon/internal/runner"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -327,7 +329,7 @@ var ErrStoppedStatusUnwritten = errors.New("the local runner stopped claiming, a
 // The write is not tied to the caller's context: a request that ends while
 // the local runner is turned off must not leave its row saying online.
 func (s *Service) setLocalStatus(ctx context.Context, status string) error {
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	if _, err := s.db.ExecContext(context.WithoutCancel(ctx),
 		`UPDATE runners SET status = ?, last_seen_at = CASE WHEN ? = 'online' THEN ? ELSE last_seen_at END WHERE id = ?`,
 		status, status, ts, s.localID); err != nil {
@@ -787,27 +789,37 @@ func (s *Service) execute(ctx context.Context, r claimedRun) {
 	s.writeOutputs(ctx, r.traceID, capturedOutputs)
 
 	status, exit := aggregate(results)
-	if execCtx.Err() == context.DeadlineExceeded {
+	timedOut := execCtx.Err() == context.DeadlineExceeded
+	if timedOut {
 		sink.line("", "cronomicon: job timed out")
 		status = "failure"
 	}
-	// A run that failed because the local runner has no approved key for a
-	// host says so where History shows it, as an agent's run does, and not
-	// only in its log: it is the one failure with a fixed remedy, and since
-	// 2.3.0 it is what a host the server has never connected to produces.
 	reason := ""
 	if status != "success" {
-		var unverified []string
-		for _, hr := range results {
-			if hr.err != nil && strings.Contains(hr.err.Error(), HostKeyUnverified) {
-				unverified = append(unverified, hr.host)
-			}
-		}
-		if len(unverified) > 0 {
-			reason = HostKeyUnverified + ": " + strings.Join(unverified, ", ")
-		}
+		reason = failureReason(results, timedOut)
 	}
 	s.finalizeReason(ctx, r, status, exit, reason)
+}
+
+// failureReason is what a failed run records beside its status, as an agent's
+// run does, or "" where the exit code and the log say it. A host the local
+// runner has no approved key for comes first: it is the one failure with a fixed
+// remedy, and since 2.3.0 it is what a host the server has never connected to
+// produces. Then the job's timeout (2.7.2), which only the log told.
+func failureReason(results []hostResult, timedOut bool) string {
+	var unverified []string
+	for _, hr := range results {
+		if hr.err != nil && strings.Contains(hr.err.Error(), HostKeyUnverified) {
+			unverified = append(unverified, hr.host)
+		}
+	}
+	switch {
+	case len(unverified) > 0:
+		return HostKeyUnverified + ": " + strings.Join(unverified, ", ")
+	case timedOut:
+		return runreason.TimedOut
+	}
+	return ""
 }
 
 // resolveReferences loads the run's declared reference bindings (from its job and,
@@ -1115,6 +1127,14 @@ func (s *Service) finalizeReason(ctx context.Context, r claimedRun, status strin
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 
+	// ctx is the PROCESS's: cancelled, the server is stopping and cut this run
+	// off. It says so, as a run found at the next start after a crash does
+	// (reconcileOrphan). A person's Stop and a timeout cancel the run's own
+	// context and leave this one, so they record nothing here (2.7.2).
+	if reason == "" && status != "success" && ctx.Err() != nil {
+		reason = runreason.ExecutorLost
+	}
+
 	now := time.Now().UTC()
 	ts := now.Format(time.RFC3339)
 	var exitVal any
@@ -1160,9 +1180,9 @@ func (s *Service) releaseLoad(ctx context.Context) {
 // emitRunTerminal; both finalize() and the orphan reaper call it so the
 // run-end side effects can't drift between the normal and reconcile paths.
 // Callers own the runs terminal-status UPDATE (it differs: finalize records
-// duration/exit, the reaper records queued_reason='executor_lost').
+// duration/exit, and the reaper queued_reason='executor_lost').
 func (s *Service) emitTerminal(ctx context.Context, traceID, jobName, scope, status string, exit *int) {
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := timetext.Now()
 	_ = auditlog.WriteActivity(ctx, s.db, auditlog.ActivityParams{
 		At:      ts,
 		Kind:    "run-end",
@@ -1348,7 +1368,7 @@ func (s *Service) watchKill(ctx context.Context, cancel context.CancelFunc, trac
 			if n > 0 {
 				_, _ = s.db.ExecContext(ctx, `
 					UPDATE action_queue SET consumed_at = ?
-					WHERE run_id = ? AND op = 'kill'`, time.Now().UTC().Format(time.RFC3339), traceID)
+					WHERE run_id = ? AND op = 'kill'`, timetext.Now(), traceID)
 				s.log.Info("ssh executor: kill signal received", "trace_id", traceID)
 				cancel()
 				return

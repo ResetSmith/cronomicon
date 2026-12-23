@@ -4,10 +4,11 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, ConfirmDialog, InlineLoading, Modal, inputStyle } from "../../components/ui";
+import { Btn, ConfirmDialog, InlineLoading, Modal, fieldLabelStyle, inputStyle, smallControl, Para, Mono } from "../../components/ui";
 import { SETUP_ACTION_WORDS, setupActionWords, type SetupAction } from "./setupWords";
 import { FreezeNote } from "../freezes/FreezeNote";
 import type { FreezeInForceView } from "../freezes/freezeWords";
+import { byCount, count } from "../../utils/words";
 
 // A scope's SSH certificates (2.5.8 SC6b; SC-8, SC-19 to SC-21): how its
 // hosts are reached, its readiness table with the setup runs' readings and
@@ -189,18 +190,10 @@ export function certTestAgents(scope: Scope, runners: Runner[]): Runner[] {
 }
 
 function Label({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted, marginBottom: 6 }}>{children}</div>;
+  return <div style={fieldLabelStyle("0 0 6px")}>{children}</div>;
 }
 
-function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
-  const color =
-    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
-  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
-}
 
-function Mono({ children }: { children: ReactNode }) {
-  return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
-}
 
 export function ScopeCertificatesField({
   scope,
@@ -362,7 +355,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             {activeRun.triggeredBy ? `, started by ${activeRun.triggeredBy}` : ""}. It holds the scope's one setup run: no other setup run,
             and no switch between keys and certificates, starts until it ends.
             {activeRun.status === "queued" && activeRun.queuedReason ? ` Waiting: ${activeRun.queuedReason}` : ""}{" "}
-            <Link to={`/history?trace=${encodeURIComponent(activeRun.traceId)}`}>Open the run in History</Link>
+            <Link style={{ color: c.primary }} to={`/runs?trace=${encodeURIComponent(activeRun.traceId)}`}>Open the run in History</Link>
           </Para>
           <div>
             <Btn small dangerQuiet onClick={() => setStopping(activeRun)}>
@@ -382,7 +375,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             </Para>
           ) : (
             <Para tone="muted">
-              The agency has retired CAs, and {unrecorded} host(s) of this scope have no record of which CA lines they hold (set up
+              The agency has retired CAs, and {count(unrecorded, "host")} of this scope {byCount(unrecorded, "has", "have")} no record of which CA lines they hold (set up
               before 2.5.8, or by your own tools): they may still trust one.
             </Para>
           )}
@@ -422,7 +415,7 @@ function CertificatesPanel({ scope, mode, onChanged }: { scope: Scope; mode: "ke
             Refresh
           </Btn>
           {hasNext && (
-            <select aria-label="Readiness for which CA" value={slot} onChange={(e) => setSlot(e.target.value as "active" | "next")} style={{ ...inputStyle(), width: 160 }}>
+            <select aria-label="Readiness for which CA" value={slot} onChange={(e) => setSlot(e.target.value as "active" | "next")} style={{ ...smallControl(), width: 160 }}>
               <option value="active">The active CA</option>
               <option value="next">The next CA</option>
             </select>
@@ -704,13 +697,13 @@ function SetupRunDialog({
   // A key's owner is its agency's NAME (RA-15), not its id (the review of SC6, finding 2).
   const ownerName = scope.agencies?.[0]?.name ?? "";
   const agencyKeys = (Array.isArray(keys.data) ? keys.data : []).filter((k) => !ownerName || !k.ownerAgency || k.ownerAgency === ownerName);
-  // A key, or a become secret, is the person's to name with Manage Env Vars
+  // A key, or a become secret, is the person's to name with Manage variables & secrets
   // (the route's 403 otherwise).
   const [canKeys, setCanKeys] = useState<boolean | null>(null);
   useEffect(() => {
     fetchCapabilities().then((caps) => setCanKeys(!!caps.manageEnvVars));
   }, []);
-  const keysWhy = canKeys === false ? "Naming a key or a become secret for a run needs the Manage Env Vars permission" : "";
+  const keysWhy = canKeys === false ? "Naming a key or a become secret for a run needs the Manage variables & secrets permission" : "";
   const retirable = agencyKeys.filter((k) => !!k.publicKey && k.fingerprint !== breakGlass?.fingerprint);
   const [login, setLogin] = useState("");
   const [logins, setLogins] = useState("");
@@ -774,9 +767,9 @@ function SetupRunDialog({
     const skipped = data?.skipped ?? [];
     onStarted(
       <Para tone="success">
-        {words} queued for {(data?.hosts ?? []).length} host(s)
+        {words} queued for {count((data?.hosts ?? []).length, "host")}
         {skipped.length > 0 && `; skipped ${skipped.map((s) => `${s.host} (${s.reason})`).join(", ")}`}.{" "}
-        {data?.traceId && <Link to={`/history?trace=${encodeURIComponent(data.traceId)}`}>Open the run in History</Link>}
+        {data?.traceId && <Link style={{ color: c.primary }} to={`/runs?trace=${encodeURIComponent(data.traceId)}`}>Open the run in History</Link>}
       </Para>,
     );
   }
@@ -1000,7 +993,7 @@ function SwitchDialog({
           ` Retire revoked ${retiredKeys
             .filter((k) => k.revoked)
             .map((k) => k.credentialLabel || k.fingerprint)
-            .join(", ")} (nothing else used ${retiredKeys.filter((k) => k.revoked).length === 1 ? "it" : "them"}): a revoked key reaches no runner, so assign or replace it before the scope's key runs work.`}
+            .join(", ")} (nothing else used ${byCount(retiredKeys.filter((k) => k.revoked).length, "it", "them")}): a revoked key reaches no runner, so assign or replace it before the scope's key runs work.`}
       </>
     );
 

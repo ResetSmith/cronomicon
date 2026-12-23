@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 // the EFFECTIVE set (the job's own bindings ∪ the referenced script's), hidden
 // entirely when that set is empty. What is worth pinning: no add/remove controls
 // survive here, script-declared references are shown and labelled, the section
-// disappears for a job that uses none, and the "Edit in Composer" affordance
+// disappears for a job that uses none, and the "Edit" affordance
 // follows the same gate as the row's Edit button.
 
 let composeOn = true;
@@ -74,6 +74,9 @@ const DETAILS: Record<number, object> = {
   },
 };
 
+// Paths that answer an error, and the words it carries.
+let failing: Record<string, string> = {};
+
 const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -82,6 +85,7 @@ vi.mock("../api/client", async (importOriginal) => {
     ...actual,
     api: {
       GET: vi.fn(async (path: string, opts?: { params?: { path?: { jobId?: number; name?: string } } }) => {
+        if (failing[path]) return { error: { code: "x", message: failing[path] } };
         if (path === "/jobs") {
           await laterTick();
           return { data: JOBS };
@@ -115,6 +119,7 @@ import { Jobs } from "./Jobs";
 
 beforeEach(() => {
   composeOn = true;
+  failing = {};
 });
 afterEach(cleanup);
 
@@ -164,26 +169,47 @@ describe("Jobs — effective references (JP-4b)", () => {
     expect(q.getByText("from the script")).toBeTruthy();
   });
 
-  it("offers Edit in Composer only for an cronomicon row the caller may compose", async () => {
+  // 2.7.2 — a read that failed is not "nothing", folded or open.
+  it.each([
+    ["/job-reference-bindings/{jobId}", "job-no-refs"],
+    ["/script-reference-bindings/{name}", "job-script-refs"],
+  ])("never says Nothing when %s could not be read", async (path, name) => {
+    failing = { [path]: "boom" };
+    const q = await renderJobs(name);
+    expandRow(q, name);
+    expect(await q.findByText(/Could not read what .*boom/)).toBeTruthy();
+    expect(q.queryByText("Nothing")).toBeNull();
+    expect(q.queryByText(/Nothing declared/)).toBeNull();
+  });
+
+  it("does not say any runner may take a job when its scope could not be read", async () => {
+    failing = { "/scopes": "boom" };
+    const q = await renderJobs("job-no-refs");
+    expandRow(q, "job-no-refs");
+    expect(await q.findByText(/Could not read which runners its scope is bound to: boom/)).toBeTruthy();
+    expect(q.queryByText(/Any runner that serves/i)).toBeNull();
+  });
+
+  it("offers Edit only for an cronomicon row the caller may compose", async () => {
     const q = await renderJobs("job-with-refs");
     expandRow(q, "job-with-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
-    expect(q.getByRole("button", { name: "Edit in Composer" })).toBeTruthy();
+    expect(q.getByRole("link", { name: "Edit what the script receives" })).toBeTruthy();
   });
 
-  it("withholds Edit in Composer on a git-source row", async () => {
+  it("withholds Edit on a git-source row", async () => {
     const q = await renderJobs("job-script-refs");
     expandRow(q, "job-script-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_VAR_REGION")).toBeTruthy());
-    expect(q.queryByRole("button", { name: "Edit in Composer" })).toBeNull();
+    expect(q.queryByRole("link", { name: "Edit what the script receives" })).toBeNull();
   });
 
-  it("withholds Edit in Composer when the caller cannot compose", async () => {
+  it("withholds Edit when the caller cannot compose", async () => {
     composeOn = false;
     const q = await renderJobs("job-with-refs");
     expandRow(q, "job-with-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_SECRET_DB_PASSWORD")).toBeTruthy());
-    expect(q.queryByRole("button", { name: "Edit in Composer" })).toBeNull();
+    expect(q.queryByRole("link", { name: "Edit what the script receives" })).toBeNull();
   });
 });
 

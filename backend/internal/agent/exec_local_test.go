@@ -914,8 +914,12 @@ func TestExecutorRunTimeout(t *testing.T) {
 	if code == 0 {
 		t.Errorf("timed-out run must not exit 0")
 	}
-	if out := string(buf.pending()); !strings.Contains(out, "timed out after 1s") {
+	out := string(buf.pending())
+	if !strings.Contains(out, "timed out after 1s") {
 		t.Errorf("expected a timeout line in the log, got:\n%s", out)
+	}
+	if !strings.Contains(out, `"reason":"timed_out"`) {
+		t.Errorf("the envelope does not say the run timed out:\n%s", out)
 	}
 	assertNoRunDirs(t, stateDir)
 }

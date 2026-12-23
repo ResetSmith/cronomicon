@@ -12,6 +12,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // ErrValidation marks a settings update rejected for a bad input value (as
@@ -88,7 +89,7 @@ func GetGlobalSettings(ctx context.Context, database *sql.DB) (*GlobalSettings, 
 
 // UpdateGlobalSettings persists the settings and writes audit rows.
 func UpdateGlobalSettings(ctx context.Context, database *sql.DB, inp GlobalSettings, actor string) (*GlobalSettings, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	// (`defaultExecutor` was a field here until 2.3.0. It is no longer part of
 	// the settings and is not written; the stored row, where there is one, is
@@ -336,7 +337,7 @@ func transportSend(at, status sql.NullString) *TransportSend {
 // SMTP password is envelope-encrypted (KEK) before storage; a blank password
 // preserves the stored one (write-only field).
 func UpdateNotificationConfig(ctx context.Context, database *sql.DB, appCfg *config.Config, inp NotificationConfig, actor string) (*NotificationConfig, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	var smtpHost, smtpFrom, fromName, username, encryption *string
 	var smtpPort *int

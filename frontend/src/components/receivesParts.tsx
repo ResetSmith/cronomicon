@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { c } from "../theme";
 import { inputStyle } from "./ui";
+import { byCount } from "../utils/words";
 
 // The pieces the lists of what a script receives share (2.7.0): the
 // composer's (views/jobs/ScriptReceives.tsx), the Run dialog's
@@ -85,7 +86,7 @@ export function replacedByNote(name: string, values: ScheduleValue[]): ReactNode
   if (by.length === 0) return null;
   return (
     <span style={{ fontSize: c.fontXs, color: c.textSec }}>
-      replaced by {by.length === 1 ? "schedule" : "schedules"} {by.join(", ")} on {by.length === 1 ? "its" : "their"} runs
+      replaced by {byCount(by.length, "schedule", "schedules")} {by.join(", ")} on {byCount(by.length, "its", "their")} runs
     </span>
   );
 }

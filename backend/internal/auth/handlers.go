@@ -12,6 +12,7 @@ import (
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 const (
@@ -276,7 +277,7 @@ func (s *Service) RecentLogins(w http.ResponseWriter, r *http.Request) {
 // recordLogin upserts the Honest-View row (A3.2): first_seen_at is preserved,
 // last_login_at + groups + display_name refreshed on every login.
 func (s *Service) recordLogin(ctx context.Context, id Identity) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	groupsJSON, _ := json.Marshal(id.Groups)
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO recent_logins (email, display_name, groups, first_seen_at, last_login_at)

@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { api, csrfHeader } from "../../api/client";
 import { c } from "../../theme";
 import { useAgencyOptional } from "../../agency";
-import { globalAgencyName } from "../../globalName";
-import { Btn, Card, SettingRow, StatusBadge, errMsg, fmtDateTime, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
+import { globalAgencyName, GLOBAL_AGENCY } from "../../globalName";
+import { Btn, Card, SettingRow, StatusBadge, errMsg, inputStyle, lblStyle, tdStyle, thStyle } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
+import { ZoneDateTimeInput } from "../../components/ZoneDateTimeInput";
+import { agencyLabelOr } from "../../globalName";
 
 // Service Accounts (ET-A/ET-C, the prod-features plan §1).
 //
@@ -67,10 +70,11 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
   // server now refuses it. In Global, "" is every agency's, for a global
   // administrator; elsewhere the agency in use.
   const ag = useAgencyOptional();
-  const fixedWhere: string | null = ag ? (ag.agency === "global" ? "" : ag.agency) : null;
+  const fixedWhere: string | null = ag ? (ag.agency === GLOBAL_AGENCY ? "" : ag.agency) : null;
   const where = fixedWhere ?? wherePick;
   const needsAgency = !canGrantEverywhere && where === "";
-  const [expiresAt, setExpiresAt] = useState("");
+  // 2.7.2 (F7): an instant, typed in the app zone (ZoneDateTimeInput).
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error: e } = await api.GET("/service-accounts");
@@ -86,7 +90,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
     load();
     // LR-9 — Global is not separately grantable: a grant that reaches Global's
     // rows is one on every agency. So it is not offered as an agency here.
-    api.GET("/agencies").then(({ data }) => setAgencies(((data as Agency[]) ?? []).filter((a) => a.id !== "global")));
+    api.GET("/agencies").then(({ data }) => setAgencies(((data as Agency[]) ?? []).filter((a) => a.id !== GLOBAL_AGENCY)));
     api.GET("/roles").then(({ data }) => setRoles((data as Role[]) ?? []));
   }, [load]);
 
@@ -98,7 +102,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
       if (where !== "") body.agencyId = where;
       else if (canGrantEverywhere) body.allScopes = true;
       else return; // a delegate with no agency chosen — the button is disabled for it
-      if (expiresAt) body.expiresAt = new Date(expiresAt).toISOString();
+      if (expiresAt) body.expiresAt = expiresAt;
       const { data, error: e } = await api.POST("/service-accounts", {
         params: { header: csrfHeader },
         body: body as never,
@@ -111,7 +115,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
       setCopied(false);
       setName("");
       setDescription("");
-      setExpiresAt("");
+      setExpiresAt(null);
       await load();
     } finally {
       setBusy(false);
@@ -250,12 +254,7 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
           hint="Optional. Leaving it empty means the token never expires — convenient, and the reason dead credentials survive for years."
           last
         >
-          <input
-            type="datetime-local"
-            style={inputStyle()}
-            value={expiresAt}
-            onChange={(e) => setExpiresAt(e.target.value)}
-          />
+          <ZoneDateTimeInput value={expiresAt} onChange={setExpiresAt} ariaLabel="Expires" />
         </SettingRow>
 
         <div style={{ display: "flex", gap: 10, alignItems: "center", paddingTop: 12 }}>
@@ -295,18 +294,18 @@ export function ServiceAccountsSection({ canGrantEverywhere }: { canGrantEverywh
                       )}
                     </td>
                     <td style={tdStyle()}>{a.role}</td>
-                    <td style={tdStyle()}>{a.allScopes ? "All scopes (*)" : a.agencyName || a.agencyId || "—"}</td>
+                    <td style={tdStyle()}>{a.allScopes ? "All scopes (*)" : agencyLabelOr(a.agencyId, a.agencyName, "—")}</td>
                     <td style={tdStyle()}>
                       <StatusBadge status={a.status} />
                     </td>
                     <td style={tdStyle()}>
                       {a.lastUsedAt ? (
-                        fmtDateTime(a.lastUsedAt)
+                        fmtStamp(a.lastUsedAt)
                       ) : (
                         <span style={{ color: c.textMuted }}>never</span>
                       )}
                     </td>
-                    <td style={tdStyle()}>{a.expiresAt ? fmtDateTime(a.expiresAt) : "—"}</td>
+                    <td style={tdStyle()}>{a.expiresAt ? fmtStamp(a.expiresAt) : "—"}</td>
                     <td style={{ ...tdStyle(), textAlign: "right" }}>
                       {a.status !== "revoked" && <Btn onClick={() => revoke(a)}>Revoke</Btn>}
                     </td>

@@ -319,9 +319,11 @@ func TestStopOfANeverStartedRunLeavesDurationNull(t *testing.T) {
 // TestDispositionFlowsIntoTheJobHealthRollup — RX-8's rollup half.
 //
 // The job list derives a display status from the latest run, folding
-// failure/killed/danger/warning into 'danger'. That fold reads `status`, so a
-// disposition moves the rollup for free — a job whose last run was stopped and
-// recorded as a success reads healthy, and one stopped without a disposition
+// failure/killed into 'danger' (and, since 2.7.2, item 25, keeping warning as
+// 'warning': the owner's decision, so a warned job reads Warn as its run does).
+// That fold reads `status`, so a disposition moves the rollup for free — a job
+// whose last run was stopped and recorded as a success reads healthy, one
+// recorded as a warning reads Warn, and one stopped without a disposition
 // still reads danger.
 //
 // Pinned because this is the most visible consequence of dispositions outside
@@ -331,7 +333,7 @@ func TestStopOfANeverStartedRunLeavesDurationNull(t *testing.T) {
 func TestDispositionFlowsIntoTheJobHealthRollup(t *testing.T) {
 	for _, tc := range []struct{ disposition, wantRollup string }{
 		{"success", "success"},
-		{"warning", "danger"},
+		{"warning", "warning"},
 		{"failure", "danger"},
 		{"killed", "danger"},
 	} {

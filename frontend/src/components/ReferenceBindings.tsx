@@ -1,12 +1,15 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
 import { globalAdminOnly } from "../api/globalAdmin";
+import { PERMISSIONS } from "../api/permissions";
+import { GLOBAL_AGENCY } from "../globalName";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
-import { Btn, InlineLoading } from "./ui";
+import { Btn, InfoBody, InfoToggle, InlineLoading, fieldLabelStyle, smallControl } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
 import { refKindTag } from "./receivesParts";
+import { byCount } from "../utils/words";
 
 // Who can deliver a bound SSH key (LR-47). A key is delivered as a FILE on the
 // machine that runs the job. An agent does that. The local runner — the server
@@ -70,18 +73,23 @@ const SR_ONLY: CSSProperties = {
 
 // useReferenceValidation resolves a binding set against `scope` ("" = global).
 // Pass scope=null to skip validation entirely (nothing to resolve against).
-export function useReferenceValidation(refs: { kind: string; name: string; as?: string }[], scope: string | null) {
+// `declared`: true where the refs are a job's or a script's own list, saved or
+// being edited: only whether they resolve is asked. The Run dialog gives how many
+// of the first are declared; the rest, added to the one run, are also asked
+// whether the caller may attach them, as the trigger does (2.7.2).
+export function useReferenceValidation(refs: { kind: string; name: string; as?: string }[], scope: string | null, declared: number | boolean) {
+  const isDeclared = (i: number) => (typeof declared === "number" ? i < declared : declared);
   // The refs array is a fresh object every render; its sorted key list is the
   // stable identity, so the POST re-fires only when the SET or the scope changes
   // — which is exactly what the Run dialog needs when its override moves.
-  const sig = refs.map(bkey).sort().join("|");
+  const sig = refs.map((r, i) => `${bkey(r)}${isDeclared(i) ? "+" : ""}`).sort().join("|");
   const enabled = scope !== null && refs.length > 0;
   const q = useGet<{ results?: ReferenceValidation[] }>(
     () =>
       enabled
         ? api.POST("/references/validate", {
             params: { header: csrfHeader },
-            body: { scope: scope ?? "", references: refs.map((r) => ({ kind: r.kind as Kind, name: r.name, as: r.as || undefined })) },
+            body: { scope: scope ?? "", references: refs.map((r, i) => ({ kind: r.kind as Kind, name: r.name, as: r.as || undefined, declared: isDeclared(i) || undefined })) },
           })
         : Promise.resolve({ data: { results: [] } }),
     [sig, enabled ? `s:${scope}` : "off"],
@@ -219,6 +227,7 @@ export function ReferenceRow({
   onRemove,
   unsavedUnknown,
   trailing,
+  quiet,
 }: {
   b: ReferenceBinding;
   v?: ReferenceValidation;
@@ -229,6 +238,9 @@ export function ReferenceRow({
    *  one inside another list item is invalid and wrapped the chip onto its own
    *  line. */
   trailing?: React.ReactNode;
+  /** A read-only list: a reference that resolves says so by its tick and its
+   *  scope; the sentence is for screen readers and the tooltip. */
+  quiet?: boolean;
 }) {
   const col = kindColor(b.kind);
   const st = statusOf(v);
@@ -241,6 +253,7 @@ export function ReferenceRow({
   return (
     <li
       aria-describedby={reason ? reasonId : undefined}
+      title={quiet && v?.ok && reason ? reason : undefined}
       style={{
         display: "flex",
         alignItems: "center",
@@ -326,7 +339,7 @@ export function ReferenceRow({
           next row rather than this one. */}
       {trailing}
       {reason && (
-        <span id={reasonId} style={{ flex: "1 1 auto", minWidth: 0, fontSize: c.fontXs, color: c.textSec }}>
+        <span id={reasonId} style={quiet && v?.ok ? SR_ONLY : { flex: "1 1 auto", minWidth: 0, fontSize: c.fontXs, color: c.textSec }}>
           {reason}
         </span>
       )}
@@ -393,7 +406,7 @@ function DeliverAs({ kind, runType, value, onChange }: { kind: string; runType?:
       onChange={(e) => onChange(e.target.value as "env" | "file")}
       aria-label="Deliver as"
       title="An environment variable holds the value. A file is written on the runner for the run, and removed when it ends; the variable holds its path."
-      style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
+      style={smallControl()}
     >
       <option value="env">as a variable</option>
       <option value="file">as a file</option>
@@ -402,7 +415,10 @@ function DeliverAs({ kind, runType, value, onChange }: { kind: string; runType?:
 }
 
 // Owner discriminates the endpoint: a job (by numeric id) or a script (by name).
-type Owner = { job: number } | { script: string };
+// A script's name is one per repository: `repo` says whose. Without it the server
+// means the repository of the agency in use (2.7.2), which is a job's own script's.
+type Owner = { job: number } | { script: string; repo?: string };
+const scriptParams = (o: { script: string; repo?: string }) => ({ path: { name: o.script }, query: o.repo ? { repo: o.repo } : {} });
 
 const derived = (kind: Kind, name: string) =>
   `CRONOMICON_${kind === "secret" ? "SECRET" : kind === "key" ? "KEY" : "VAR"}_${name}`;
@@ -426,7 +442,7 @@ async function fetchBindings(owner: Owner): Promise<{ bindings: ReferenceBinding
   const r =
     "job" in owner
       ? await api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job } } })
-      : await api.GET("/script-reference-bindings/{name}", { params: { path: { name: owner.script } } });
+      : await api.GET("/script-reference-bindings/{name}", { params: scriptParams(owner) });
   if (r.error) return { bindings: [], error: errMsg(r.error) };
   return { bindings: (r.data as { bindings?: ReferenceBinding[] })?.bindings ?? [] };
 }
@@ -452,7 +468,7 @@ export async function putBindings(
   const { error } =
     "job" in owner
       ? await api.PUT("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job }, header: csrfHeader }, body })
-      : await api.PUT("/script-reference-bindings/{name}", { params: { path: { name: owner.script }, header: csrfHeader }, body });
+      : await api.PUT("/script-reference-bindings/{name}", { params: { ...scriptParams(owner), header: csrfHeader }, body });
   return error ? errMsg(error) : null;
 }
 
@@ -492,8 +508,14 @@ export function ReferenceBindingsEditor({
   scope,
   kinds = KINDS,
   runType,
+  onCount,
+  mayEdit,
 }: {
   owner: Owner;
+  /** A script's row's canManageReferences; a job's editor asks the flat flag. */
+  mayEdit?: boolean;
+  /** How many are declared, for the section's heading; null while loading. */
+  onCount?: (n: number | null) => void;
   scope?: string | null;
   kinds?: Kind[];
   /** The owner's run type, for "Deliver as" (2.5.7 RK-12). */
@@ -502,33 +524,30 @@ export function ReferenceBindingsEditor({
   const isJob = "job" in owner;
   const ownsKind = (k: string) => kinds.includes(k as Kind);
   const [refresh, setRefresh] = useState(0);
-  // GC-3 (v2.2.2) — a JOB's bindings are judged against the job's scope, so the
-  // flat manageEnvVars flag is the right question there. A SCRIPT has no scope:
-  // its bindings are inherited by every job that runs it, in every agency, so
-  // the server takes that write only from a global administrator for
-  // manageEnvVars (one grant covering every agency AND carrying the verb — the
-  // permission-blind `unrestricted` it used to ask let a viewer-everywhere who
-  // manages one agency through). `scriptWhy` is the read-only explanation for a
-  // departmental manager, who would otherwise see the controls simply missing.
-  const [canManage, setCanManage] = useState(false);
-  const [scriptWhy, setScriptWhy] = useState("");
+  // A JOB's bindings are judged against the job's scope, and the flat flag
+  // stands for it here. A SCRIPT's are judged on its agency (2.7.2; a global
+  // administrator's until then), which its row answers (`mayEdit`). `scriptWhy`
+  // is said to one who manages variables somewhere else and would otherwise see
+  // the controls simply missing.
+  const [managesVars, setManagesVars] = useState(false);
   useEffect(() => {
-    fetchCapabilities().then((caps) => {
-      setCanManage(isJob ? caps.manageEnvVars : !!caps.manageEnvVarsGlobal);
-      setScriptWhy(
-        !isJob && caps.manageEnvVars && !caps.manageEnvVarsGlobal
-          ? `Read-only. A script's references are inherited by every job that runs it, in every agency. ${globalAdminOnly("change them")}`
-          : "",
-      );
-    });
-  }, [isJob]);
+    fetchCapabilities().then((caps) => setManagesVars(caps.manageEnvVars));
+  }, []);
+  const canManage = isJob ? managesVars : !!mayEdit;
+  const scriptWhy =
+    !isJob && managesVars && !mayEdit
+      ? `Read-only. A script's references are inherited by every job that runs it. ${
+          // No grant names the built-in agency: its repository's scripts are a global administrator's.
+          (owner as { repo?: string }).repo === GLOBAL_AGENCY ? globalAdminOnly("change them") : `Changing them takes ${PERMISSIONS.manageEnvVars.label} on the script's agency.`
+        }`
+      : "";
 
   const bindingsQ = useGet<{ bindings?: ReferenceBinding[] }>(
     () =>
       isJob
         ? api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job } } })
-        : api.GET("/script-reference-bindings/{name}", { params: { path: { name: owner.script } } }),
-    [isJob ? owner.job : owner.script, refresh],
+        : api.GET("/script-reference-bindings/{name}", { params: scriptParams(owner) }),
+    [isJob ? owner.job : owner.script, isJob ? "" : owner.repo, refresh],
   );
   // Only the kinds this instance owns reach the draft, the rows and the verdict
   // POST; the rest are preserved by putBindings from a fresh read at save time.
@@ -562,6 +581,13 @@ export function ReferenceBindingsEditor({
   useEffect(() => {
     setDraft(serverBindings.map((b) => ({ ...b })));
   }, [serverBindings]);
+
+  // The draft is a render behind the server's on load: the larger of the two
+  // never reads as "nothing" when something is declared.
+  const declared = bindingsQ.data ? Math.max(draft.length, serverBindings.length) : null;
+  useEffect(() => {
+    onCount?.(declared);
+  }, [declared, onCount]);
 
   // bkey carries the alias, so changing ONLY a destination reads as dirty — which it
   // is: the value lands on a different key.
@@ -599,7 +625,7 @@ export function ReferenceBindingsEditor({
   const scan = async () => {
     if (isJob) return;
     setErr(null);
-    const { data, error } = await api.GET("/script-reference-scan/{name}", { params: { path: { name: owner.script } } });
+    const { data, error } = await api.GET("/script-reference-scan/{name}", { params: scriptParams(owner) });
     if (error) {
       setErr(errMsg(error));
       return;
@@ -616,7 +642,7 @@ export function ReferenceBindingsEditor({
   // T1.4/T1.5 — resolve the SERVER-stored set, not the draft: an unsaved chip has
   // no dispatch meaning yet, and validating each keystroke would POST per character.
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts, error: verdictErr } = useReferenceValidation(serverBindings, effScope);
+  const { byKey: verdicts, error: verdictErr } = useReferenceValidation(serverBindings, effScope, true);
   const saved = useMemo(() => new Set(serverBindings.map(bkey)), [serverBindings]);
 
   // Keys are no longer exempt: useKnownKeys gives them the same name list the other
@@ -624,6 +650,9 @@ export function ReferenceBindingsEditor({
   const unknown = (b: ReferenceBinding): boolean => !(known[b.kind as Kind] ?? []).includes(b.name);
 
   if (bindingsQ.loading) return <InlineLoading what="references" />;
+  // Unread is not "nothing declared", and a save replaces the whole set: no form.
+  if (bindingsQ.error && !bindingsQ.data)
+    return <span style={{ fontSize: c.fontSm, color: c.danger }}>Could not read what is declared: {bindingsQ.error}</span>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -666,7 +695,7 @@ export function ReferenceBindingsEditor({
             value={addKind}
             aria-label="Kind to add"
             onChange={(e) => setAddKind(e.target.value as Kind)}
-            style={{ fontSize: c.fontSm, padding: "4px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}` }}
+            style={{ ...smallControl() }}
           >
             {/* 2.7.0: the kinds by the lists' words. */}
             {kinds.map((k) => (
@@ -686,7 +715,7 @@ export function ReferenceBindingsEditor({
                 addBinding(addKind, addName);
               }
             }}
-            style={{ fontSize: c.fontSm, padding: "4px 8px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}`, fontFamily: c.mono, minWidth: 180 }}
+            style={{ ...smallControl(), fontFamily: c.mono, minWidth: 180 }}
           />
           <datalist id={`known-${addKind}`}>
             {(known[addKind] ?? []).map((n) => (
@@ -712,7 +741,7 @@ export function ReferenceBindingsEditor({
                 addBinding(addKind, addName, addAs);
               }
             }}
-            style={{ fontSize: c.fontSm, padding: "4px 8px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.border}`, fontFamily: c.mono, minWidth: 150 }}
+            style={{ ...smallControl(), fontFamily: c.mono, minWidth: 150 }}
           />
           {addAs.trim() && (
             <span style={{ fontSize: c.fontXs, color: c.textSec, fontFamily: c.mono }}>
@@ -790,8 +819,11 @@ export function JobKeyField({
   jobId,
   scope,
   runType,
+  onChanged,
 }: {
   jobId: number;
+  /** After a key is assigned or removed: the list above counts them. */
+  onChanged?: () => void;
   scope?: string | null;
   // The job's run type, for the delivery caveat: it applies to the shell types,
   // which the local runner could otherwise take.
@@ -801,6 +833,7 @@ export function JobKeyField({
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [showInfo, setShowInfo] = useState(false);
   const [canManage, setCanManage] = useState(false);
   useEffect(() => {
     fetchCapabilities().then((caps) => setCanManage(caps.manageEnvVars));
@@ -816,7 +849,7 @@ export function JobKeyField({
   );
   const labels = useKnownKeys();
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(keys, effScope);
+  const { byKey: verdicts } = useReferenceValidation(keys, effScope, true);
 
   const write = async (next: ReferenceBinding[]) => {
     setBusy(true);
@@ -824,7 +857,10 @@ export function JobKeyField({
     const error = await putBindings(owner, next, (b) => b.kind === "key");
     setBusy(false);
     if (error) setErr(error);
-    else setRefresh((n) => n + 1);
+    else {
+      setRefresh((n) => n + 1);
+      onChanged?.();
+    }
   };
   const assign = (name: string) => {
     if (!name || keys.some((k) => k.name === name)) return;
@@ -832,21 +868,26 @@ export function JobKeyField({
   };
 
   const unbound = labels.filter((l) => !keys.some((k) => k.name === l));
-  if (q.loading) return null;
+  if (q.loading && !q.data) return null;
 
   return (
     <div style={{ gridColumn: "span 2", minWidth: 0 }}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>
+      <div style={{ ...fieldLabelStyle("0 0 3px"), display: "flex", alignItems: "center", gap: 6 }}>
         {/* 2.7.0: "SSH key files", as the composer calls this kind. "SSH key"
             read as the key the run logs in with, which is another field. */}
         SSH key files
+        <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />
       </div>
+      {showInfo && (
+        <InfoBody>
+          For a playbook or script that reads <span style={{ fontFamily: c.mono }}>CRONOMICON_KEY_&lt;label&gt;</span>. The
+          connection to a host uses the host record&rsquo;s own key, not one declared here.
+        </InfoBody>
+      )}
       {keys.length === 0 ? (
-        <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
-          None declared — for a playbook or script that reads{" "}
-          <span style={{ fontFamily: c.mono }}>CRONOMICON_KEY_&lt;label&gt;</span>. The connection to a host uses the
-          host record&rsquo;s own key, not one declared here.
-        </div>
+        // 2.7.2: with the picker below, that says it; what they are for is
+        // behind the label's toggle.
+        !canManage && <div style={{ fontSize: c.fontSm, color: c.textMuted }}>None</div>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {keys.map((b) => (
@@ -889,7 +930,7 @@ export function JobKeyField({
                 disabled={busy}
                 aria-label="Assign an SSH key"
                 onChange={(e) => assign(e.target.value)}
-                style={{ fontSize: c.fontSm, padding: "3px 6px", borderRadius: c.radiusChip, background: c.panel2, color: c.text, border: `1px solid ${c.borderStrong}`, maxWidth: 260 }}
+                style={{ ...smallControl(), maxWidth: 260 }}
               >
                 <option value="">Assign a key…</option>
                 {unbound.map((l) => (
@@ -953,7 +994,9 @@ export function ComposeKeyPicker({
     [sig],
   );
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(bindings, effScope);
+  // A job's save asks nothing of the row (putJobBindings judges the job's scope):
+  // only whether it resolves is a question here.
+  const { byKey: verdicts } = useReferenceValidation(bindings, effScope, true);
   const unbound = labels.filter((l) => !keys.includes(l));
   if (part === "rows" && keys.length === 0) return null;
 
@@ -1075,7 +1118,7 @@ export function ComposeReferencePicker({
 
   const effScope = scope === undefined ? null : (scope ?? "");
   // The "add" half draws no rows, so it validates none.
-  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope);
+  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope, true);
   const unresolvedCount = part === "add" ? 0 : bindings.filter((b) => verdicts[bkey(b)] && !verdicts[bkey(b)].ok).length;
   useEffect(() => {
     onUnresolved?.(unresolvedCount);
@@ -1262,7 +1305,7 @@ export function useRunReferencePreflight({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [declared, addedList.map(bkey).sort().join("|")]);
 
-  const { byKey, loading, error } = useReferenceValidation(refs, scope);
+  const { byKey, loading, error } = useReferenceValidation(refs, scope, declared.length);
   const verdicts = refs.map((b) => byKey[bkey(b)]).filter(Boolean) as ReferenceValidation[];
   return {
     refs,
@@ -1271,6 +1314,9 @@ export function useRunReferencePreflight({
     verdicts,
     loading,
     error,
+    // 2.7.2 — why the declared list is not whole, when it could not be read: the
+    // run receives what the server holds, so the dialog must not say "nothing".
+    unread: (!jobQ.data && jobQ.error) || (!scriptQ.data && scriptQ.error) || null,
     // The count the dialog folds into its collapsed summary and uses to spring the
     // fold open, so a collapsed fold can never hide a run that will fail closed
     // at dispatch.
@@ -1380,7 +1426,7 @@ export function ReferencePreflightPanel({
             : error
               ? `Could not check references: ${error}`
               : unresolved > 0
-                ? `${unresolved} reference${unresolved === 1 ? "" : "s"} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
+                ? `${unresolved} reference${byCount(unresolved, "", "s")} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
                 : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
         </div>
         {keyCaveat && (
@@ -1479,7 +1525,7 @@ export function ReferencePreflightPanel({
             : error
               ? `Could not check references: ${error}`
               : unresolved > 0
-                ? `${unresolved} reference${unresolved === 1 ? "" : "s"} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
+                ? `${unresolved} reference${byCount(unresolved, "", "s")} will not resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`} — the run will fail closed at dispatch.`
                 : `All references resolve ${scope ? `in ${scope}` : `from ${GLOBAL_SCOPE_LABEL} rows`}.`}
         </div>
       )}

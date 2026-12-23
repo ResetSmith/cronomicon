@@ -17,7 +17,7 @@ export function rows<T = Record<string, unknown>>(data: unknown): T[] {
 // page, pageSize }) for true server-side pagination (PP-H7). totalItems falls
 // back to items.length when the envelope omits counts (bare-array endpoints), so
 // callers can rely on it for the "x–y of N" label without a separate count.
-export interface Paged<T> {
+interface Paged<T> {
   items: T[];
   totalItems: number;
   totalPages: number;

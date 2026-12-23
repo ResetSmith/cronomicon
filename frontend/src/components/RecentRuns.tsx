@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { c } from "../theme";
 import type { components } from "../api/schema";
-import { Badge, DetailCell, HoverTr, InlineLoading, Pager, SectionLabel, statusLabel, type PagerState } from "./ui";
+import { Badge, DetailCell, HoverTr, InlineLoading, Pager, When, statusLabel, statusTone, type PagerState } from "./ui";
 import { RunnerCell, TraceId } from "../views/history/shared";
 import { RunLog } from "../views/history/RunLog";
 import { fmtDuration } from "../utils/datetime";
+import { TRIGGERED_BY, runTrigger } from "./runVocabulary";
+import { Reason } from "./Reason";
 
 // Shared run-history UI extracted from Jobs.tsx (v0.47.21) so the Runners view
 // can reuse it for per-runner job history. Both callers fetch GET /runs with
@@ -16,30 +18,18 @@ type Run = components["schemas"]["Run"];
 const RECENT_RUNS_MAX_H = 340;
 
 // 2.7.0 — a list with a Job column (a runner's) in a narrow column: Trace,
-// Result, Started and Duration are fixed at 410px and By at 104, so under
-// about 600px the Job column, which takes what is left, had nothing left and
-// vanished. By gives way first: below this width it is not drawn, and who
+// Result, Started and Duration are fixed at 476px and By at 116, so under
+// about 760px the Job column, which takes what is left, could not hold a job's
+// name. By gives way first: below this width it is not drawn, and who
 // started the run is the Job cell's tooltip. Unknown width (no measurement
-// yet, or no ResizeObserver) keeps By, as before.
-const BY_MIN_W = 600;
+// yet, or no ResizeObserver) keeps By, as before. (2.7.2: Started is a date
+// and time now, so 140px, not 74; one with its year too is cut, whole in its
+// tooltip.)
+const BY_MIN_W = 760;
 export function showsBy(showJob: boolean, width: number | null): boolean {
   return !showJob || width == null || width >= BY_MIN_W;
 }
 
-// Relative "3m ago" / "just now" formatter — a copy of the Jobs.tsx local helper
-// (kept private here so the component stays self-contained).
-function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const dMin = Math.round((Date.now() - t) / 60000);
-  const abs = Math.abs(dMin);
-  const suf = dMin >= 0 ? "ago" : "from now";
-  if (abs < 1) return "just now";
-  if (abs < 60) return `${abs}m ${suf}`;
-  if (abs < 48 * 60) return `${Math.round(abs / 60)}h ${suf}`;
-  return `${Math.round(abs / 1440)}d ${suf}`;
-}
 
 // A function, not a module-level const, so a theme toggle re-reads the active
 // palette (theme.ts: never capture token values in module-level constants).
@@ -49,88 +39,92 @@ function fmtWhen(iso?: string | null): string {
 const runTh = (sticky: boolean): React.CSSProperties => ({ textAlign: "left", padding: "7px 12px", fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, whiteSpace: "nowrap", ...(sticky ? { position: "sticky" as const, top: 0, zIndex: 1 } : null), background: c.panel2 });
 const runTdBase: React.CSSProperties = { padding: "7px 12px", whiteSpace: "nowrap" };
 
+// 2.7.2 (F5): the badge's tone (statusTone), so a successful run's dot is the
+// green of its badge, not the primary blue.
 function runDotColor(status?: Run["status"]): string {
-  if (status === "danger") return c.danger;
-  if (status === "warning") return c.warning;
-  return c.primary;
+  return statusTone(status).color;
 }
 
-// Sparkline of recent run durations (oldest→newest, left→right). Dots are tinted
-// by run result so a failing tail is visible at a glance. Pure SVG, no deps.
-export function DurationTrend({ runs }: { runs: Run[] }) {
+/** What a trend reads of a run: a job's run or a workflow's. */
+export type TrendRun = { status?: Run["status"]; durationMs?: number | null };
+
+/** The newest 20 finished runs, newest first: what a trend counts, and draws where there is a duration. */
+export function finishedRuns<R extends TrendRun>(runs: R[]): R[] {
+  return runs.filter((r) => r.status !== "running" && r.status !== "queued" && r.status !== "skipped").slice(0, 20);
+}
+
+export type TrendForm = "bars" | "line";
+
+// Recent run durations, oldest to newest, as a spark line or as bars (the job
+// panel's strip offers both). Each run wears its result's colour, so a failing
+// tail is visible at a glance. Pure SVG, no deps. The two forms share a size,
+// so changing one for the other moves nothing around it.
+export function DurationChart({ pts, form = "line", width: W = 280, label, tip = "above" }: { pts: TrendRun[]; form?: TrendForm; width?: number; label?: string; /** Where a run's hover label goes: below, in a box that clips its top edge. */ tip?: "above" | "below" }) {
   const [hover, setHover] = useState<number | null>(null);
-  const pts = runs
-    .filter((r) => r.durationMs != null && r.status !== "running" && r.status !== "queued")
-    .slice(0, 20)
-    .reverse();
-  if (pts.length < 2) return null;
   const vals = pts.map((r) => r.durationMs as number);
   const max = Math.max(...vals);
   const min = Math.min(...vals);
   const span = max - min || 1;
-  const W = 280, H = 46, pad = 5;
-  const coords = vals.map((v, i) => ({
-    x: pad + (i / (vals.length - 1)) * (W - pad * 2),
-    y: pad + (1 - (v - min) / span) * (H - pad * 2),
-    status: pts[i].status,
-    durationMs: v,
-  }));
-  const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  const H = 46, pad = 5;
+  const step = Math.min(18, W / Math.max(1, vals.length));
+  const at = vals.map((v, i) => {
+    if (form === "bars") {
+      // From zero, so a bar twice as tall took twice as long; never too short to see.
+      const h = Math.max(4, max > 0 ? (v / max) * (H - 2) : 4);
+      return { x: i * step + step / 2, y: H - h, h };
+    }
+    return { x: vals.length > 1 ? pad + (i / (vals.length - 1)) * (W - pad * 2) : W / 2, y: pad + (1 - (v - min) / span) * (H - pad * 2), h: 0 };
+  });
+  const on = (i: number) => ({
+    onMouseEnter: () => setHover(i),
+    onMouseLeave: () => setHover((h) => (h === i ? null : h)),
+  });
   return (
-    // EV-2/R7 — frameless. This was a tinted, bordered card sitting beside a bare
-    // table in the same column, so two lists of equal standing were contained
-    // differently for no reason. The column split does the grouping now.
-    <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-      <div>
-        <SectionLabel>Duration trend</SectionLabel>
-        <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          Last {pts.length} runs · avg <strong style={{ color: c.text }}>{fmtDuration(avg)}</strong>
-        </div>
-      </div>
-      <div style={{ position: "relative", flexShrink: 0 }}>
-        <svg width={W} height={H} style={{ display: "block" }}>
-          <polyline points={coords.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={c.primary} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
-          {coords.map((p, i) => (
+    <div style={{ position: "relative", flexShrink: 0, width: W, maxWidth: "100%" }}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role={label ? "img" : undefined} aria-label={label} data-form={form} style={{ display: "block", maxWidth: "100%" }}>
+        {form === "line" && (
+          <polyline points={at.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={c.primary} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+        )}
+        {at.map((p, i) =>
+          form === "bars" ? (
+            <g key={i}>
+              {/* A run that went well is the quiet one. */}
+              <rect x={p.x - step / 2} y={p.y} width={step - 4} height={p.h} rx={2} fill={runDotColor(pts[i].status)} opacity={pts[i].status === "success" ? 0.75 : 1} style={{ pointerEvents: "none" }} />
+              <rect x={p.x - step / 2} y={0} width={step} height={H} fill="transparent" style={{ cursor: "pointer" }} {...on(i)} />
+            </g>
+          ) : (
             <g key={i}>
               {/* The visible dot is non-interactive so the larger transparent hit
                   circle layered on top catches the hover across its whole area. */}
-              <circle cx={p.x} cy={p.y} r={2.5} fill={runDotColor(p.status)} style={{ pointerEvents: "none" }} />
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={8}
-                fill="transparent"
-                style={{ cursor: "pointer" }}
-                onMouseEnter={() => setHover(i)}
-                onMouseLeave={() => setHover((h) => (h === i ? null : h))}
-              />
+              <circle cx={p.x} cy={p.y} r={2.5} fill={runDotColor(pts[i].status)} style={{ pointerEvents: "none" }} />
+              <circle cx={p.x} cy={p.y} r={8} fill="transparent" style={{ cursor: "pointer" }} {...on(i)} />
             </g>
-          ))}
-        </svg>
-        {hover != null && coords[hover] && (
-          <div
-            style={{
-              position: "absolute",
-              left: coords[hover].x,
-              top: coords[hover].y - 8,
-              transform: "translate(-50%, -100%)",
-              padding: "3px 7px",
-              background: c.panel,
-              border: `1px solid ${c.border}`,
-              borderRadius: c.radiusChip,
-              fontSize: c.fontXs,
-              fontWeight: 600,
-              color: c.text,
-              whiteSpace: "nowrap",
-              pointerEvents: "none",
-              boxShadow: "0 2px 10px rgba(0,0,0,0.35)",
-              zIndex: 5,
-            }}
-          >
-            {fmtDuration(coords[hover].durationMs)}
-          </div>
+          ),
         )}
-      </div>
+      </svg>
+      {hover != null && at[hover] && (
+        <div
+          style={{
+            position: "absolute",
+            left: Math.min(Math.max(at[hover].x, 50), W - 50),
+            top: tip === "below" ? H + 4 : at[hover].y - 8,
+            transform: tip === "below" ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+            padding: "3px 7px",
+            background: c.panel,
+            border: `1px solid ${c.border}`,
+            borderRadius: c.radiusChip,
+            fontSize: c.fontXs,
+            fontWeight: 600,
+            color: c.text,
+            whiteSpace: "nowrap",
+            pointerEvents: "none",
+            boxShadow: "0 2px 10px rgba(0,0,0,0.35)",
+            zIndex: 5,
+          }}
+        >
+          {statusLabel(pts[hover].status)}, {fmtDuration(pts[hover].durationMs)}
+        </div>
+      )}
     </div>
   );
 }
@@ -256,9 +250,9 @@ export function RecentRuns({
                 <col style={{ width: 138 }} />
                 <col />
                 <col style={{ width: 118 }} />
-                <col style={{ width: 74 }} />
+                <col style={{ width: 140 }} />
                 <col style={{ width: 80 }} />
-                {withBy && <col style={{ width: 104 }} />}
+                {withBy && <col style={{ width: 116 }} />}
               </colgroup>
             )}
             <thead>
@@ -270,7 +264,7 @@ export function RecentRuns({
                 <th style={runTh(!expanded)}>Duration</th>
                 {!showJob && <th style={runTh(!expanded)}>Exit</th>}
                 {withRunner && <th style={runTh(!expanded)}>Runner</th>}
-                {withBy && <th style={runTh(!expanded)}>By</th>}
+                {withBy && <th style={runTh(!expanded)}>{TRIGGERED_BY}</th>}
               </tr>
             </thead>
             <tbody>
@@ -285,7 +279,7 @@ export function RecentRuns({
                     >
                       <td style={runTd}><TraceId id={r.traceId} color={c.accent} /></td>
                       {showJob && (
-                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · by ${r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}`}>
+                        <td style={{ ...runTd, ...clip }} title={withBy ? (r.jobName ?? undefined) : `${r.jobName ?? "—"} · ${runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName })}`}>
                           {r.jobName ?? "—"}
                           {r.jobNameNow && <span style={{ color: c.textSec }}> (now {r.jobNameNow})</span>}
                         </td>
@@ -298,7 +292,8 @@ export function RecentRuns({
                           </span>
                         )}
                       </td>
-                      <td style={{ ...runTd, color: c.textSec }}>{fmtWhen(r.startedAt)}</td>
+                      {/* 2.7.2 (item 2): the date and time, the relative words in the title. */}
+                      <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }}><When iso={r.startedAt} /></td>
                       <td style={{ ...runTd, fontFamily: c.mono }}>{r.durationMs != null ? fmtDuration(r.durationMs) : "—"}</td>
                       {!showJob && <td style={{ ...runTd, fontFamily: c.mono, color: r.exitCode ? c.danger : c.textSec }}>{r.exitCode ?? "—"}</td>}
                       {withRunner && (
@@ -307,8 +302,8 @@ export function RecentRuns({
                         </td>
                       )}
                       {withBy && (
-                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob && r.manual ? (r.triggeredBy ?? undefined) : undefined}>
-                          {r.manual ? (r.triggeredBy ?? "—") : "Cronomicon"}
+                        <td style={{ ...runTd, color: c.textSec, ...(showJob ? clip : null) }} title={showJob ? runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName }) : undefined}>
+                          {runTrigger({ kind: r.triggerKind, by: r.triggeredBy, schedule: r.scheduleName, setup: r.setupAction, workflow: r.workflowName })}
                         </td>
                       )}
                     </HoverTr>
@@ -323,7 +318,7 @@ export function RecentRuns({
                               the operator is actually reading. */}
                           <div style={{ width: 0, minWidth: "100%" }}>
                             {r.statusReason && (
-                              <div style={{ fontSize: c.fontXs, color: c.warning, marginBottom: 8 }}>Reason: {r.statusReason.replace(/_/g, " ")}</div>
+                              <div style={{ fontSize: c.fontXs, color: c.warning, marginBottom: 8 }}>Reason: <Reason stored={r.statusReason} text={r.statusReasonText} /></div>
                             )}
                             {/* EP-8b — this is the drill-in an operator opens right
                                 after pressing Run, so it is the surface tailing

@@ -7,7 +7,9 @@ import { c } from "../../theme";
 import { Btn, SkeletonRows, TableSurface } from "../../components/ui";
 import { describeSpec } from "./cron";
 import { useCalendars } from "./calendars";
-import { OwnerBadge, StateBadge, WindowNote, fmtWhen, th, td } from "./ui";
+import { OwnerBadge, StateBadge, WindowNote, th, td } from "./ui";
+import { fmtStamp } from "../../utils/datetime";
+import { byCount } from "../../utils/words";
 
 // One row of GET /schedules — the schedule inventory across jobs + workflows.
 interface ScheduleEntryStatus {
@@ -189,7 +191,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
       width: COL_W.env,
       cell: (e) => {
         const n = e.env ? Object.keys(e.env).length : 0;
-        return <span style={{ color: n ? c.text : c.textMuted }}>{n ? `${n} var${n === 1 ? "" : "s"}` : "—"}</span>;
+        return <span style={{ color: n ? c.text : c.textMuted }}>{n ? `${n} var${byCount(n, "", "s")}` : "—"}</span>;
       },
     },
     {
@@ -212,7 +214,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
       width: COL_W.next,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: (e) => fmtWhen(e.nextRunAt),
+      cell: (e) => fmtStamp(e.nextRunAt),
     },
     {
       key: "last",
@@ -221,7 +223,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
       width: COL_W.last,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: (e) => fmtWhen(e.lastRunAt),
+      cell: (e) => fmtStamp(e.lastRunAt),
     },
   ]);
 
@@ -266,7 +268,7 @@ export function InventoryTab({ onGoToTab }: { onGoToTab?: (i: number) => void })
           ))}
         </div>
         <span style={{ color: c.textSec, fontSize: c.fontXs, marginLeft: "auto" }}>
-          {items.length} {items.length === 1 ? "entry" : "entries"}
+          {items.length} {byCount(items.length, "entry", "entries")}
         </span>
         <ColumnsMenu cols={cols} cw={cw} />
       </div>

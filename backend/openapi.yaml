@@ -1144,8 +1144,9 @@ paths:
           in: query
           description: |
             v2.4.0 — which repository's script of this name (see
-            `GET /git-repos`); omitted, Global's. A name is a script in each
-            repository that has one. 404 when the caller does not read that
+            `GET /git-repos`); omitted, that of the agency in use
+            (`X-Cronomicon-Agency`, since v2.7.2), else the built-in agency's.
+            A name is a script in each repository that has one. 404 when the caller does not read that
             repository, as when it is not there (GR-26).
           schema: { type: string }
       responses:
@@ -1177,8 +1178,9 @@ paths:
           in: query
           description: |
             v2.4.0 — which repository's script of this name (see
-            `GET /git-repos`); omitted, Global's. A name is a script in each
-            repository that has one. 404 when the caller does not read that
+            `GET /git-repos`); omitted, that of the agency in use
+            (`X-Cronomicon-Agency`, since v2.7.2), else the built-in agency's.
+            A name is a script in each repository that has one. 404 when the caller does not read that
             repository, as when it is not there (GR-26).
           schema: { type: string }
       responses:
@@ -1206,6 +1208,14 @@ paths:
         and capped (≤30 tags, ≤64 chars each) — a violation is 422.
       parameters:
         - { $ref: '#/components/parameters/scriptName' }
+        - name: repo
+          in: query
+          description: |
+            v2.7.2 — which repository's script of this name (see
+            `GET /git-repos`); omitted, that of the agency in use
+            (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+            caller does not read that repository, as when it is not there.
+          schema: { type: string }
         - { $ref: '#/components/parameters/csrf' }
       requestBody:
         required: true
@@ -1368,9 +1378,18 @@ paths:
       summary: List a script's reference bindings
       description: |
         Returns the Env Vars references a script declares it consumes
-        (vault-integration.md P1.1). Scripts are keyed by name only. Same shape as
+        (vault-integration.md P1.1). A name is a script in each repository that has one. Same shape as
         the job bindings endpoint.
-      parameters: [{ $ref: '#/components/parameters/scriptName' }]
+      parameters:
+        - { $ref: '#/components/parameters/scriptName' }
+        - name: repo
+          in: query
+          description: |
+            v2.7.2 — which repository's script of this name (see
+            `GET /git-repos`); omitted, that of the agency in use
+            (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+            caller does not read that repository, as when it is not there.
+          schema: { type: string }
       responses:
         '200':
           description: The script's declared reference bindings.
@@ -1385,9 +1404,19 @@ paths:
       summary: Set a script's reference bindings (full replace)
       description: |
         Replaces the script's declared reference-binding set. Gated ManageEnvVars
-        (+ CSRF); validation as for the job endpoint.
+        on the script's agency (v2.7.2; a global administrator's until then, and
+        still for a script of the built-in agency's repository) (+ CSRF);
+        validation as for the job endpoint.
       parameters:
         - { $ref: '#/components/parameters/scriptName' }
+        - name: repo
+          in: query
+          description: |
+            v2.7.2 — which repository's script of this name (see
+            `GET /git-repos`); omitted, that of the agency in use
+            (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+            caller does not read that repository, as when it is not there.
+          schema: { type: string }
         - { $ref: '#/components/parameters/csrf' }
       requestBody:
         required: true
@@ -1417,7 +1446,16 @@ paths:
         which an operator should migrate to the derived CRONOMICON_<SECTION>_<name>
         form. The reserved prefix is what makes discovery precise (namespace plan
         W5 → this plan's D2). Suggestions prefill a script's binding set.
-      parameters: [{ $ref: '#/components/parameters/scriptName' }]
+      parameters:
+        - { $ref: '#/components/parameters/scriptName' }
+        - name: repo
+          in: query
+          description: |
+            v2.7.2 — which repository's script of this name (see
+            `GET /git-repos`); omitted, that of the agency in use
+            (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+            caller does not read that repository, as when it is not there.
+          schema: { type: string }
       responses:
         '200':
           description: Suggested bindings and bare-name lint findings.
@@ -1496,8 +1534,12 @@ paths:
         because the payload is a binding SET — a job resolves every chip in one
         round-trip and the Run dialog re-resolves the set on every scope override.
 
-        Values are NEVER returned; SSH keys carry no scope column, so a key verdict
-        is pure existence and `resolvedScope` is always null for them.
+        Values are NEVER returned; SSH keys carry no scope column, so
+        `resolvedScope` is always null for them.
+
+        v2.7.2 — an agency the caller does not read holds nothing for them: its
+        rows and keys answer `not_found`, as a name nobody holds, and a key's
+        verdict names only agencies the caller reads.
       parameters: [{ $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: true
@@ -1524,9 +1566,8 @@ paths:
         declare a binding to it (agencies plan T1.9), so an admin can see what an
         Env Vars row is actually wired into before editing its scope. Counts only
         — never values, and never WHICH job. Job counts are scope-filtered to the
-        caller's grants; script bindings carry no scope (scripts are a single
-        shared catalog) and are counted for every session, matching the existing
-        `GET /script-reference-bindings` read gate. References nothing binds are
+        caller's grants, and a script's binding is counted for who reads the
+        script's agency. References nothing binds are
         absent from the list rather than reported as zero.
       responses:
         '200':
@@ -2340,7 +2381,16 @@ paths:
         - { name: workflowId, in: query, schema: { type: integer }, description: "Filter by the workflow rowid (legacy; prefer workflowUid)." }
         - { name: workflowName, in: query, schema: { type: string }, description: "WB-D2 — filter by name; pair with workflowSource to disambiguate. Since 2.7.1 it finds the runs made under the name and every run of a workflow called it now or before a rename." }
         - { name: workflowSource, in: query, schema: { type: string, enum: [git, cronomicon] }, description: "WB-D2 — narrows workflowName to one source." }
-        - { name: status, in: query, schema: { $ref: '#/components/schemas/RunStatus' }, description: "Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued, matching the console's one-word fold." }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/RunStatus' }, description: "Filters on the DISPLAY status each item carries, not the raw column: 'cancelled' selects soft-cancelled runs (the flag from migration 260) and every other value excludes them; 'danger' covers failure/killed; 'running' also returns queued (none is stored)." }
+        - name: ownFailure
+          in: query
+          schema: { type: boolean }
+          description: >-
+            v2.7.2: true lists only the runs that failed with a reason of their own (statusReason) and
+            no failed job to say it: a step never started, or Cronomicon stopped following the run. A
+            sub-workflow's run is not listed (the run that started it carries the reason), nor a
+            cancelled one. The runs an alert is sent for.
+        - { name: endedFrom, in: query, schema: { type: string, format: date-time }, description: "v2.7.2: only runs that ended at or after this moment (from and to read when a run was made)." }
         - name: calendar
           in: query
           description: |
@@ -2352,8 +2402,8 @@ paths:
           schema: { type: string }
         - name: triggerKind
           in: query
-          description: RX — filter by how the workflow run was caused.
-          schema: { type: string, enum: [manual, scheduled, webhook, reaction] }
+          description: RX — filter by how the workflow run was caused (v2.7.2 TriggerKind; `workflow` is a sub-workflow's run).
+          schema: { $ref: '#/components/schemas/TriggerKind' }
         - name: reactedTo
           in: query
           description: |
@@ -3097,8 +3147,11 @@ paths:
             RX — filter by how the run was caused. `reaction` is History's answer
             to "show me everything a cascade produced". v2.5.8 (SC-19): `setup`
             is a scope's setup runs (Prepare hosts, Retire the static key, …),
-            and `manual` leaves them out.
-          schema: { type: string, enum: [manual, scheduled, workflow, webhook, reaction, setup] }
+            and `manual` leaves them out. v2.7.2: a TriggerKind, or `setup`.
+          schema:
+            anyOf:
+              - { $ref: '#/components/schemas/TriggerKind' }
+              - { type: string, enum: [setup] }
         - name: reactedTo
           in: query
           description: |
@@ -3647,7 +3700,12 @@ paths:
         Records of Cronomicon→GitLab pushes. 1-year retention per A4. Since
         v2.4.0 (GR-26) a publish to an agency's repository is listed for that
         agency's people and for those whose grant reaches every agency;
-        publishes to Global's, for every session.
+        publishes to the built-in agency's repository only for those whose
+        grant reaches every agency (the reading rule, v2.5.0 C2; this text said
+        "for every session" until v2.7.2, which the code has not done since).
+        v2.7.2: History offers this tab only while there is a record to show
+        (it asks `pageSize=1` for the count), and a new installation's demo
+        data has none.
 
         **History since v2.6.0.** Cronomicon no longer pushes to a repository
         (`POST /schedules/publish` and assignment by commit are removed), so
@@ -5024,7 +5082,7 @@ paths:
 
         How it connects follows where the scope stands (question 254): on a
         `key` scope, and for `prepare_new`, `login` with `sshCredential` (a
-        key the scope's agency may use; Manage Env Vars on its agency; 422
+        key the scope's agency may use; Manage variables & secrets on its agency; 422
         `key_not_assigned` for a key restricted to no runner); on a
         `certificate` scope, `login` alone, which a runner's grant must cover
         (422 `login_not_granted`). A run that logs in with a certificate
@@ -5057,7 +5115,7 @@ paths:
         (`skipped`, with the reason). 409 `no_host_to_set_up` when none is
         left. The run is of the hosts judged here (always recorded), never of
         a host a sync adds while it waits. A secret named for `becomeSecret`
-        needs Manage Env Vars on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
+        needs Manage variables & secrets on the secret's own agency. Logged as `setup-run`. `configureApp` on the scope's agency.
         CSRF required.
       parameters:
         - { name: scopeId, in: path, required: true, schema: { type: string } }
@@ -7326,7 +7384,7 @@ paths:
               required: [on]
               properties:
                 on: { type: boolean }
-                reason: { type: string }
+                reason: { type: string, maxLength: 500, description: 'Required to turn it on. Counted in characters (v2.7.2; stated in the spec from v2.7.2, enforced before).' }
                 from: { type: string, format: date-time }
                 until: { type: string, format: date-time }
       responses:
@@ -10971,12 +11029,20 @@ paths:
     put:
       tags: [Access]
       operationId: putMyPreferences
-      summary: Store the caller's own default agency (v2.4.4)
+      summary: Store the caller's own choices (v2.4.4; the clock v2.7.2)
       description: >-
-        The caller's own choice of where a visit starts: an agency they may read, `global`, or
-        `overview` for one whose grant reaches every agency; `null` clears it. Anything else is
-        422 `invalid_default_agency`, whether or not the agency exists. A default the caller later
-        loses access to is ignored, not removed. CSRF required. Answers as GET /me/context.
+        The caller's own choices, each saved on its own: a field left out is KEPT, a field sent as
+        `null` is cleared, and a body that names neither field is 422 `validation_failed` (before
+        v2.7.2 a body without `defaultAgencyId`, `{}` included, cleared the default; send `null`).
+        `defaultAgencyId` is where a visit starts: an agency they may read, `global`, or `overview`
+        for one whose grant reaches every agency. Anything else is 422 `invalid_default_agency`,
+        whether or not the agency exists. A default the caller later loses access to is ignored,
+        not removed; an empty string clears it as `null` does. `clock` (v2.7.2) is how the app
+        shows them times, `24h` or `12h`; `null` is the default, 24-hour; anything else, the empty
+        string included, is 422 `invalid_clock`. A field that is not a string or null, or a body
+        that is not an object, is 422 `invalid_json`. Field names are matched exactly (since
+        v2.7.2: `defaultagencyid` is not `defaultAgencyId`); other fields are ignored. Nothing is
+        written unless every named field is valid. CSRF required. Answers as GET /me/context.
       parameters: [{ $ref: '#/components/parameters/csrf' }]
       requestBody:
         required: true
@@ -10984,9 +11050,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [defaultAgencyId]
+              minProperties: 1
               properties:
                 defaultAgencyId: { type: [string, 'null'] }
+                clock:
+                  type: [string, 'null']
+                  enum: ['24h', '12h', null]
       responses:
         '200':
           description: Stored; the caller's choices and defaults.
@@ -10995,7 +11064,10 @@ paths:
               schema: { $ref: '#/components/schemas/MyAgencyContext' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422':
-          description: Not an agency the caller may start in.
+          description: >-
+            Names neither field (`validation_failed`), not an agency the caller may start in
+            (`invalid_default_agency`), not a clock (`invalid_clock`), or not a string or null
+            (`invalid_json`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11958,8 +12030,13 @@ components:
 
     JobStatus:
       type: string
-      description: Aggregate job state shown in the Jobs table.
-      enum: [running, success, danger, paused, idle, queued]
+      description: >-
+        Aggregate job state shown in the Jobs table: paused, else the newest
+        run that ran (running, queued, success, warning; a failed or killed
+        one is danger), else idle. v2.7.2: a job whose last run warned is
+        `warning`; before, it was `danger`, so `GET /jobs?status=danger` no
+        longer lists it and `?status=warning` does.
+      enum: [running, success, warning, danger, paused, idle, queued]
 
     RunStatus:
       type: string
@@ -12225,6 +12302,10 @@ components:
           type: [string, 'null']
           readOnly: true
           description: Why that fire was suppressed, in the same wording History records.
+        lastSkipReasonText:
+          type: string
+          readOnly: true
+          description: "v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code."
         nextRunAt: { type: [string, 'null'], format: date-time, readOnly: true }
         pendingRunAt:
           type: [string, 'null']
@@ -12750,6 +12831,12 @@ components:
           description: |
             v2.4.0 — the repository the script is of; `global` for Global's. A
             name is a script in each repository that has one.
+        canManageReferences:
+          type: boolean
+          readOnly: true
+          description: |
+            v2.7.2 — the caller may change what the script declares
+            (`PUT /script-reference-bindings/{name}`): ManageEnvVars on its agency.
         description: { type: [string, 'null'], readOnly: true }
         runType: { $ref: '#/components/schemas/RunType' }
         command:
@@ -13277,6 +13364,10 @@ components:
           type: [string, 'null']
           readOnly: true
           description: Why that fire was suppressed.
+        lastSkipReasonText:
+          type: string
+          readOnly: true
+          description: "v2.7.2: lastSkipReason in words. Present only where lastSkipReason is a code."
         nextRunAt: { type: [string, 'null'], format: date-time, readOnly: true }
         createdAt: { type: [string, 'null'], format: date-time, readOnly: true }
         lastModifiedAt: { type: [string, 'null'], format: date-time, readOnly: true }
@@ -13419,7 +13510,7 @@ components:
 
         A schedule built in the app belongs to one agency (v2.4.0), named by
         `ownerAgency` on create (Global's when absent). Creating, editing or
-        deleting one takes compose on that agency (403 otherwise); until v2.4.0
+        deleting one takes `compose` on that agency (403 otherwise); until v2.4.0
         every one was Global's and only an administrator holding compose and
         configureApp on every agency wrote them. A job or workflow binds its own
         agency's schedules only. The name is unique within the agency (409 when
@@ -13513,8 +13604,11 @@ components:
       properties:
         name:
           type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
           description: >-
-            Slug form: lowercase letters, digits, hyphen or underscore.
+            Slug form: lowercase letters, digits, hyphen or underscore, starting
+            with a letter or digit, at most 64 (the pattern stated from v2.7.2,
+            enforced before).
         onKind: { type: string, enum: [job, workflow] }
         onName: { type: string }
         onSource:
@@ -13585,7 +13679,7 @@ components:
         A named set of wall-clock dates. Bound to schedule entries in two
         polarities; see ScheduleInput.skipCalendars / onlyCalendars.
 
-        A calendar belongs to one agency (v2.4.0). Writing it takes compose on
+        A calendar belongs to one agency (v2.4.0). Writing it takes `compose` on
         that agency (403 otherwise), and since v2.5.9 (FO-11) a freeze
         calendar (`global`) takes manageFreezes there instead: every write
         needs the permission of the calendar's kind before AND after the
@@ -14157,9 +14251,25 @@ components:
           type: array
           description: Definitions of its agency that had the new name before a rename; a trigger still calling one of them by it will reach this one.
           items: { $ref: '#/components/schemas/RenameRef' }
+    TriggerKind:
+      type: string
+      description: >-
+        v2.7.2 — how a run or a workflow run was started, as stored: `manual` (a person; a setup
+        run is `manual` with a `setupAction`), `scheduled`, `reaction`, `workflow` (a workflow's
+        step, or a sub-workflow's run) and `webhook` (a service account's token, `triggeredBy`
+        `svc:<name>`, or a file arrival, `watcher:<runner>`). Since v2.7.2 a service account's
+        workflow start is `webhook` too (it was `manual`; migration 2030 relabels past ones).
+      enum: [manual, scheduled, workflow, webhook, reaction]
+
     Run:
       type: object
       properties:
+        triggerKind:
+          readOnly: true
+          description: How the run was started (v2.7.2; sent since before, now declared).
+          anyOf:
+            - { $ref: '#/components/schemas/TriggerKind' }
+            - { type: 'null' }
         ownerAgency:
           type: string
           readOnly: true
@@ -14414,7 +14524,15 @@ components:
         statusReason:
           type: [string, 'null']
           readOnly: true
-          description: e.g. log_stream_lost, drain_timeout, vault_unreachable, killed.
+          description: >-
+            Why the run is in its state: a sentence, or a short code (runner_lost, drain_timeout,
+            log_stream_lost, ...). The codes are stable; statusReasonText says one in words.
+        statusReasonText:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.2: statusReason in words, on one line. Present only where statusReason is a code;
+            absent where it is a sentence already, or null.
         manual: { type: boolean, readOnly: true }
         triggeredBy:
           type: [string, 'null']
@@ -14449,6 +14567,13 @@ components:
           format: uuid
           readOnly: true
           description: FK to the owning workflow run, if any (S3 — real FK, not string convention).
+        workflowName:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.2. The workflow whose step this run was, by the name the
+            workflow ran under. Absent on a run that is no workflow's step, and
+            on a step of another agency's workflow (possible before 2.4.2).
         scheduleName:
           type: [string, 'null']
           readOnly: true
@@ -14510,8 +14635,14 @@ components:
         scope: { type: string }
         triggeredBy: { type: [string, 'null'], readOnly: true }
         scheduleName: { type: [string, 'null'], readOnly: true, description: Schedule entry that fired this workflow run; null for manual. }
-        statusReason: { type: [string, 'null'], readOnly: true, description: Why a run is in its current state — carries the suppression message on a calendar-skipped fire. }
-        triggerKind: { type: [string, 'null'], readOnly: true, description: 'manual | scheduled | webhook | reaction.' }
+        statusReason: { type: [string, 'null'], readOnly: true, description: "Why a run is in its current state: the suppression message on a calendar-skipped fire, and since v2.7.2, on a failed run that stopped at a step that never ran, which step and why. Null when the step ran and failed." }
+        statusReasonText: { type: string, readOnly: true, description: "v2.7.2: statusReason in words, on one line. Present only where statusReason is a code; absent where it is a sentence already, or null." }
+        triggerKind:
+          readOnly: true
+          description: How the workflow run was started (v2.7.2 TriggerKind); null on none.
+          anyOf:
+            - { $ref: '#/components/schemas/TriggerKind' }
+            - { type: 'null' }
         reactedToRunId:
           type: [string, 'null']
           readOnly: true
@@ -14551,6 +14682,12 @@ components:
           type: boolean
           readOnly: true
           description: True when the run was soft-cancelled (WB-S2); the status then displays as 'cancelled'.
+        endedRuns:
+          type: array
+          items: { type: string }
+          description: >-
+            v2.7.2 — with `ownFailure=true`: the job runs that were ended only because this run was cut
+            off, its sub-workflows' included (statusReason orchestrator_lost). Absent when there are none.
         jobTraceIds:
           type: array
           readOnly: true
@@ -14640,7 +14777,7 @@ components:
         startedAt: { type: [string, 'null'], format: date-time }
         finishedAt: { type: [string, 'null'], format: date-time }
         durationMs: { type: [integer, 'null'] }
-        detail: { type: [string, 'null'] }
+        detail: { type: [string, 'null'], description: "Why the step waits, was skipped or was refused (v2.7.2; always null before); null when there is nothing to explain." }
         logFilePath: { type: [string, 'null'], readOnly: true }
         contextSnapshot:
           type: [object, 'null']
@@ -14696,7 +14833,21 @@ components:
         workflowUid:
           type: [string, 'null']
           description: R2-1 — the permanent identity of the workflow this entry concerns; NULL on unattributable backfill rows (see `jobUid`).
-        workflowName: { type: [string, 'null'] }
+        workflowName:
+          type: [string, 'null']
+          description: On a run entry, the workflow the run was a step of (since v2.7.2).
+        # run-end / workflow-end
+        reason:
+          type: string
+          readOnly: true
+          description: >-
+            v2.7.2: why the run or workflow did not succeed, in words, where it recorded a reason
+            that `summary` does not already give. Absent otherwise, on a run a person stopped, and
+            once the run is past its retention.
+        note:
+          type: string
+          readOnly: true
+          description: "v2.7.2: something about the run that is not why it ended as it did (the end of its log was not kept)."
         # config
         category: { type: [string, 'null'] }
         action: { type: [string, 'null'] }
@@ -15209,8 +15360,8 @@ components:
               imported for the scope, or no scope of its lists the host.
             - `agency_no_repository` — an agency has no repository connected
               (v2.4.0): one created without it (v2.5.1, SG-40), one from before
-              v2.4.0, or Global's repository with no URL in its connection and
-              none in CRONOMICON_GITLAB_BASE_URL. A connected repository is
+              v2.4.0, or Global's repository with no URL in its connection
+              (CRONOMICON_GITLAB_BASE_URL is not read since v2.5.3). A connected repository is
               never disconnected. Nothing is refused; the agency has no
               files to sync. Its administrator
               (`configureApp` on it) connects it. Subject: the agency's id.
@@ -15332,6 +15483,18 @@ components:
               detail names the jobs (the first ten, and how many more). Subject:
               the agency's id. Filed under that agency. It clears when the
               agency has none.
+            - `reaction_interval_unanchored` — v2.7.2: an agency's reactions
+              whose minimum interval is longer than the runs retention window
+              (Settings → Audit & Compliance). The interval is measured from the
+              last delivery that fired, which is pruned with runs, so after that
+              it no longer holds. A reaction saved in the app is refused such an
+              interval; one in a file is stored as written (sync warns), and one
+              saved before the window was lowered is listed too. Not listed: a
+              disabled reaction, one of a definition in the recycle bin, and
+              anything while runs are kept forever (a window of 0). The detail
+              names each reaction with its definition and interval (the first
+              ten, and how many more). Subject: the agency's id. Filed under the
+              reacting definition's agency. It clears when the agency has none.
             - `handover_waiting` — v2.6.1: an agency's definitions built in the
               app that were marked to be handed over to its repository 14 days
               ago or more and whose files no sync has taken up. A reminder: a
@@ -15795,11 +15958,18 @@ components:
       description: |
         A set of references to validate against one scope. `scope` is the run scope
         to resolve from — the job's own scope, or the Run dialog's effective scope
-        when an override is in play. Omit or send "" for the global scope.
+        when an override is in play. Omit or send "" for a run with no scope.
+
+        v2.7.2 — whose run it is: `agencyId`, else the agency in use
+        (`X-Cronomicon-Agency`) for no scope, a scope of its own or a scope
+        nobody holds, else the agency of the one scope of that name.
       properties:
         scope:
           type: string
-          description: 'The run scope to resolve from; "" (or omitted) is the global scope.'
+          description: 'The run scope to resolve from; "" (or omitted) is no scope.'
+        agencyId:
+          type: string
+          description: The agency whose run is previewed; see above when omitted.
         references:
           type: array
           maxItems: 200
@@ -15817,6 +15987,13 @@ components:
                   `outcome: invalid`, and two different rows aliased to one
                   destination come back as `invalid` on BOTH participants, so the
                   dialog shows the clash before the trigger refuses it.
+              declared:
+                type: boolean
+                description: |
+                  v2.7.2 — the job or its script declares it already, so only
+                  whether it resolves is asked. Otherwise the caller is taken to
+                  be attaching it, and one they may not attach (ManageEnvVars on
+                  its agency) answers `out_of_scope`.
     ReferenceValidation:
       type: object
       required: [kind, name, reference, injectReference, ok, outcome, reason]
@@ -15880,7 +16057,7 @@ components:
           description: 'Jobs declaring a binding to this reference, filtered to the scopes the caller may read.'
         scripts:
           type: integer
-          description: 'Scripts declaring a binding to this reference (scripts are a single shared catalog, so unfiltered).'
+          description: 'Scripts declaring a binding to this reference, of the agencies the caller reads.'
     ReferenceUsageList:
       type: object
       required: [usage]
@@ -15974,7 +16151,7 @@ components:
           description: Global administrator for manageRoles — may edit role templates and write all-agencies grants and service accounts.
         manageEnvVarsGlobal:
           type: boolean
-          description: Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and edit script reference bindings.
+          description: Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and change what a script of the built-in agency's repository declares (another script's is its agency's, since v2.7.2).
         manageFreezes:
           type: boolean
           description: 'v2.5.9 — union: the caller may manage freezes SOMEWHERE. Never a route gate: a calendar row''s canManage and a refusal''s overridable are the per-object answers.'
@@ -16075,6 +16252,7 @@ components:
             type: object
             properties:
               reason: { type: string }
+              text: { type: string, description: v2.7.2 — the reason in words, where it is stored as a code. }
               count: { type: integer }
 
     DefinitionRevision:
@@ -18034,6 +18212,37 @@ components:
               type: string
               enum: [ok, degraded, unconfigured]
               readOnly: true
+              description: >-
+                The health of the connection IN FORCE (see source), not
+                necessarily of the stored one.
+            source:
+              type: string
+              enum: [environment, stored]
+              readOnly: true
+              description: >-
+                v2.7.2: which connection is in force. `environment` when
+                CRONOMICON_VAULT_ADDR and an AppRole (CRONOMICON_VAULT_ROLE_ID
+                and CRONOMICON_VAULT_SECRET_ID, or their _FILE forms) are both
+                set; `stored` otherwise. Every other field is the STORED
+                connection's, whichever is in force, so saving what was read
+                changes nothing (before 2.7.2 the read overlaid the
+                environment's values, and saving them stored the environment's
+                address).
+            environmentAddr:
+              type: string
+              readOnly: true
+              description: >-
+                v2.7.2: CRONOMICON_VAULT_ADDR, when it is set. In force when
+                source is `environment`; ignored (no AppRole beside it) when
+                `stored`.
+            environmentNamespace:
+              type: string
+              readOnly: true
+              description: >-
+                v2.7.2: CRONOMICON_VAULT_NAMESPACE, when it is set. Unlike the
+                address it is in force on its own, whichever connection is:
+                every request carries it, and `namespace` (the stored one) is
+                not used while it is set.
         - $ref: '#/components/schemas/AuditFields'
 
     NotificationConfig:
@@ -18396,6 +18605,16 @@ components:
             Matched case-insensitively against the run's terminal status;
             `any` matches every run. `n-failures-window` was removed in
             v0.52.23 — nothing implemented the window.
+
+
+            v2.7.2: a WORKFLOW's failure is an outcome too when it failed
+            because a step never started (its job was already active, is
+            disabled, no runner took it in time): no job run failed then, so a
+            `failure` or `any` rule whose target is `all` hears of the workflow
+            once, with the reason. Where a step ran and failed, its job's own
+            alert is the only one. The same is sent for a workflow that a
+            restart of the server cut off, that ran past 24 hours, or that gave
+            up on a step still running past its timeout.
 
 
             `sla-breach` and `missed-run` (SL) are NOT run outcomes: one fires
@@ -19154,6 +19373,10 @@ components:
         workingAgency: { type: string, description: The agency the lists use; on the overview, the rule without it. }
         canOverview: { type: boolean, description: True when the caller's grant reaches every agency. }
         globalName: { type: string, description: '2.5.2 (GR) — the built-in agency''s name now (id `global`): Administration on a new installation (2.5.3; Central on one made with 2.5.2, Global before), until renamed.' }
+        clock:
+          type: string
+          enum: ['24h', '12h']
+          description: v2.7.2 — how the caller reads times, as they chose it (PUT /me/preferences); `24h` until they choose.
     OperationsOverview:
       type: object
       description: The Operations overview (v2.4.4; GET /overview).
@@ -19195,6 +19418,14 @@ components:
               name: { type: string }
               id: { type: string, description: The job's or workflow's uid, or the run's job's. }
               traceId: { type: string, description: The run (or workflow run) to open. }
+              workflowName:
+                type: string
+                description: >-
+                  2.7.2 — on a job's item, the workflow whose step the run was; absent when the
+                  job ran on its own.
+              reason:
+                type: string
+                description: 2.7.2 — why the run failed, in words, where it recorded a reason.
               contact:
                 type: string
                 description: >-

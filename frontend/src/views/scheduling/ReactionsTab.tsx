@@ -22,6 +22,8 @@ import { c } from "../../theme";
 import { DocLink, FilterSelect, SearchBar, SkeletonRows, TableSurface } from "../../components/ui";
 import { DOC_LINKS } from "../../components/docLinks";
 import { OwnerBadge, banner, td, th } from "./ui";
+import { reactionOutcomeTone, secondsLabel } from "./reactions";
+import { byCount } from "../../utils/words";
 
 export type Reaction = {
   ownerKind: string;
@@ -48,11 +50,7 @@ export type Reaction = {
 // colouring it as a failure would re-assert exactly the conflation the outcome
 // exists to avoid.
 function OutcomeBadge({ outcome }: { outcome: string }) {
-  const tone =
-    outcome === "success" ? c.success
-      : outcome === "failure" ? c.danger
-        : outcome === "stopped" ? c.textSec
-          : c.info; // any
+  const tone = reactionOutcomeTone(outcome);
   const title =
     outcome === "success" ? "Fires when the upstream succeeds. A run that exited with warnings counts as a success — it ran and it finished."
       : outcome === "failure" ? "Fires when the upstream fails, including system failures like a lost executor."
@@ -103,12 +101,6 @@ const MissingBadge = () => (
 const OFF_BADGE_TITLE =
   "Switched off. It stays authored and keeps its place, but observes nothing until re-enabled — which is the point: pausing the whole definition would also take its schedules down.";
 
-function secs(n: number): string {
-  if (n <= 0) return "—";
-  if (n % 3600 === 0) return `${n / 3600}h`;
-  if (n % 60 === 0) return `${n / 60}m`;
-  return `${n}s`;
-}
 
 const KINDS = ["All", "Jobs", "Workflows"];
 
@@ -180,8 +172,8 @@ export function ReactionsTab() {
               ? "1 reaction watches a definition that no longer exists"
               : `${danglingCount} reactions watch definitions that no longer exist`}
           </strong>{" "}
-          and can never fire. {danglingCount === 1 ? "It was" : "They were"} kept rather than deleted — repoint or
-          remove {danglingCount === 1 ? "it" : "them"}.
+          and can never fire. {byCount(danglingCount, "It was", "They were")} kept rather than deleted — repoint or
+          remove {byCount(danglingCount, "it", "them")}.
         </div>
       )}
 
@@ -264,8 +256,8 @@ export function ReactionsTab() {
                     </div>
                   </td>
                   <td style={td}><OutcomeBadge outcome={r.onOutcome} /></td>
-                  <td style={{ ...td, color: c.textSec }}>{secs(r.delaySeconds)}</td>
-                  <td style={{ ...td, color: c.textSec }}>{secs(r.minIntervalSeconds)}</td>
+                  <td style={{ ...td, color: c.textSec }}>{secondsLabel(r.delaySeconds)}</td>
+                  <td style={{ ...td, color: c.textSec }}>{secondsLabel(r.minIntervalSeconds)}</td>
                   <td style={{ ...td, fontFamily: c.mono, color: c.textMuted, fontSize: c.fontXs }}>{r.name}</td>
                 </tr>
               ))}
@@ -288,7 +280,7 @@ export function ReactionsTab() {
                   <span style={{ fontFamily: c.mono, fontWeight: 600, color: first.missing ? c.textMuted : c.text }}>{first.onName}</span>
                   {first.missing && <MissingBadge />}
                   <span style={{ fontSize: c.fontXs, color: c.textMuted }}>
-                    finishes → {list.length} reaction{list.length === 1 ? "" : "s"}
+                    finishes → {list.length} reaction{byCount(list.length, "", "s")}
                   </span>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -302,7 +294,7 @@ export function ReactionsTab() {
                       <OwnerBadge kind={r.ownerKind} />
                       <span style={{ fontFamily: c.mono, color: c.text }}>{r.ownerName}</span>
                       {r.delaySeconds > 0 && (
-                        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>after {secs(r.delaySeconds)}</span>
+                        <span style={{ fontSize: c.fontXs, color: c.textMuted }}>after {secondsLabel(r.delaySeconds)}</span>
                       )}
                       {!r.enabled && (
                         <span title={OFF_BADGE_TITLE} style={{ fontSize: c.fontXs, color: c.textMuted, fontWeight: 600 }}>off</span>

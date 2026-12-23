@@ -6,6 +6,9 @@ import { useToast } from "./hooks";
 import { Toast } from "./components/ui";
 import { c } from "./theme";
 import { setGlobalAgencyName } from "./globalName";
+import { useTime } from "./timezone-context";
+import { agencyLabel } from "./globalName";
+import { GLOBAL_AGENCY } from "./globalName";
 
 // The agency switcher (2.4.4; plan-2.4.4 §3, SW-1 to SW-19).
 //
@@ -23,8 +26,6 @@ import { setGlobalAgencyName } from "./globalName";
 
 export const OVERVIEW = "overview";
 export const AGENCY_PARAM = "agency";
-/** The built-in agency's id: fixed, whatever it is called (2.5.2 GR). */
-const GLOBAL_AGENCY_ID = "global";
 
 /**
  * VIEW_PARAMS are the query parameters that say how a page is shown, and are
@@ -50,6 +51,8 @@ type MeContext = {
   canOverview: boolean;
   /** 2.5.2 GR — the built-in agency's name now (id "global"); absent from an older server. */
   globalName?: string;
+  /** 2.7.2 — the person's clock; "24h" until they choose. */
+  clock?: "24h" | "12h";
 };
 
 type AgencyCtx = {
@@ -59,7 +62,8 @@ type AgencyCtx = {
   onOverview: boolean;
   choices: AgencyChoice[];
   canOverview: boolean;
-  /** The built-in agency's name now (2.5.2 GR); read it with useGlobalName. */
+  /** The built-in agency's name now (2.5.2 GR). Outside this context read
+   * globalAgencyName(); never write the literal, which a rename makes wrong. */
   globalName: string;
   /** The person's own default, as stored (null when none). */
   storedDefault: string | null;
@@ -88,17 +92,6 @@ export function useAgency(): AgencyCtx {
  * provider (a test, the login screen): null there. */
 export function useAgencyOptional(): AgencyCtx | null {
   return useContext(Ctx);
-}
-
-/**
- * useGlobalName — the built-in agency's name now (2.5.2 GR): "Central" on a new
- * installation, "Global" on an older one until a global administrator renames
- * it. Read it here, never write the literal: an owner name compared with
- * "Global" stops matching the day the agency is renamed. "Global" outside the
- * provider (a test) or from a server that does not say.
- */
-export function useGlobalName(): string {
-  return useContext(Ctx)?.globalName ?? "Global";
 }
 
 /**
@@ -131,6 +124,8 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
   // the address is changed first, and the effect below takes the agency from
   // it, without the "Switched to" notice a link's switch gets.
   const quietSwitch = useRef<string | null>(null);
+  const { setClock, zoneReady } = useTime();
+  const clockSet = useRef(false);
 
   const load = useCallback(async () => {
     const { data, error } = await api.GET("/me/context");
@@ -138,9 +133,18 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
       setFailed(errMsg(error));
       return null;
     }
+    // 2.7.2 (UN-3): the person's clock, before the gate below opens, so no
+    // view is first drawn on the wrong clock. On the FIRST load only: after
+    // it the user menu is the one writer, and a later reload (a refresh event,
+    // a default saved) that read /me/context before the menu's save landed
+    // would put the old clock back.
+    if (!clockSet.current) {
+      clockSet.current = true;
+      setClock((data as MeContext).clock ?? "24h");
+    }
     setMe(data as MeContext);
     return data as MeContext;
-  }, []);
+  }, [setClock]);
 
   useEffect(() => {
     void load();
@@ -157,7 +161,9 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
     (id: string) =>
       id === OVERVIEW
         ? "All agencies"
-        : me?.choices.find((ch) => ch.id === id)?.name ?? (id === GLOBAL_AGENCY_ID ? (me?.globalName ?? "Global") : id),
+        : id === GLOBAL_AGENCY
+          ? (me?.choices.find((ch) => ch.id === id)?.name ?? me?.globalName ?? "Global")
+          : agencyLabel(id, me?.choices.find((ch) => ch.id === id)?.name), // 2.7.2 (F10): never the id
     [me],
   );
 
@@ -292,7 +298,10 @@ export function AgencyProvider({ children }: { children: ReactNode }) {
   }
   // No list is rendered, so none is fetched, before the agency is known (F1):
   // a fetch without the header would show every agency's rows for a moment.
-  if (!value) {
+  // 2.7.2 (item 20): nor before the application timezone is known (or waited
+  // for), so no view is first drawn in the browser's zone. Its request runs
+  // beside /me/context (ZoneLoader), not before it.
+  if (!value || !zoneReady) {
     return <div style={{ height: "100vh", display: "grid", placeItems: "center", background: c.bg, color: c.textSec }}>Loading…</div>;
   }
   // Set during render, before any child's effect fetches, so a list never

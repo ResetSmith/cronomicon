@@ -19,11 +19,12 @@ import { useEffect, useState } from "react";
 import { api, csrfHeader, errMsg, fetchCapabilities } from "../../api/client";
 import { GLOBAL_AGENCY, agenciesFor, useMyAccess } from "../../api/access";
 import { CreationAgencyPicker, useCreationAgencies } from "../../components/CreationAgencyPicker";
-import { useGet, rows } from "../../hooks";
+import { PERMISSIONS } from "../../api/permissions";
 import { c } from "../../theme";
 import { DOC_LINKS } from "../../components/docLinks";
-import { Btn, SkeletonRows, TableSurface,
+import { Btn, Input, SkeletonRows, TableSurface, inputStyle,
   DocLink,
+  LabelledField,
 } from "../../components/ui";
 import {
   calendarExpiry,
@@ -40,6 +41,8 @@ import { globalAgencyName } from "../../globalName";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { useAgencyOptional } from "../../agency";
 import { AddFromCentralDialog, CentralCopyDialog, CopiesSummary, CopyActions, CopyState } from "./CalendarCatalogue";
+import { useAgencyNames } from "../../components/useAgencyNames";
+import { byCount } from "../../utils/words";
 
 // ExpiryBadge (CAL-16) — the only warning surface this feature has, since there
 // is no server-side Doctor to hang an operator-facing check on.
@@ -108,9 +111,8 @@ export function CalendarsTab() {
   const freezesOn = new Set(agenciesFor(access ?? null, "manageFreezes").map((a) => a.id));
   const composesHere = (owner?: string | null) => composeAdmin || access == null || composesOn.has(owner || GLOBAL_AGENCY);
   const freezesHere = (owner?: string | null) => freezeGlobal || freezesOn.has(owner || GLOBAL_AGENCY);
-  const catalogQ = useGet<unknown>(() => api.GET("/agencies"), []);
-  const agencyName = (id?: string | null) =>
-    !id || id === GLOBAL_AGENCY ? globalAgencyName() : (rows<{ id: string; name: string }>(catalogQ.data).find((a) => a.id === id)?.name ?? id);
+  // 2.7.2 (F10): one rule for an agency's name; never an id.
+  const agencyName = useAgencyNames();
   // 2.4.2 (question 55): a row says canEdit; this is for a server that does not.
   const mayWrite = (owner?: string | null) => composeAdmin || access == null || composesOn.has(owner || GLOBAL_AGENCY);
   // The calendar open in the editor: its name and owner, or "" for a new one.
@@ -209,7 +211,7 @@ export function CalendarsTab() {
           mayTake={(freeze) =>
             freeze
               ? freezesHere(agencyInUse) || "Copying a freeze calendar takes Manage freezes on this agency."
-              : composesHere(agencyInUse) || "Copying a calendar takes compose on this agency."
+              : composesHere(agencyInUse) || `Copying a calendar takes ${PERMISSIONS.compose.label} on this agency.`
           }
           onClose={() => setAddingFromCentral(false)}
           onAdded={() => {
@@ -331,8 +333,8 @@ export function CalendarsTab() {
               const defs = usedBy.filter((b) => b.level === "definition").length;
               const entries = usedBy.length - defs;
               const bound = [
-                entries > 0 ? `${entries} ${entries === 1 ? "entry" : "entries"}` : "",
-                defs > 0 ? `${defs} ${defs === 1 ? "job or workflow" : "jobs or workflows"}` : "",
+                entries > 0 ? `${entries} ${byCount(entries, "entry", "entries")}` : "",
+                defs > 0 ? `${defs} ${byCount(defs, "job or workflow", "jobs or workflows")}` : "",
               ].filter(Boolean);
               const open = () =>
                 setEditing({
@@ -499,8 +501,8 @@ function CalendarEditor({
     ? ""
     : mayFreeze
       ? isEdit
-        ? "Lifting a freeze calendar into an ordinary one takes compose on its agency as well as Manage freezes."
-        : "You may create freeze calendars here (Manage freezes), not ordinary ones (compose)."
+        ? `Lifting a freeze calendar into an ordinary one takes ${PERMISSIONS.compose.label} on its agency as well as Manage freezes.`
+        : `You may create freeze calendars here (Manage freezes), not ordinary ones (${PERMISSIONS.compose.label}).`
       : isEdit
         ? "Making a calendar a freeze takes Manage freezes on its agency as well as compose."
         : "Making a freeze calendar takes Manage freezes on its agency.";
@@ -533,7 +535,7 @@ function CalendarEditor({
     const nm = slug.trim();
     if (!NAME_RE.test(nm)) return setErr("Name must be a slug (a-z, 0-9, _-, ≤64 chars).");
     if (global && boundAsOnly.length > 0) {
-      return setErr(`"${nm}" is named as an Allow calendar ${boundAsOnly.length} time${boundAsOnly.length === 1 ? "" : "s"} — a freeze calendar may only ever forbid.`);
+      return setErr(`"${nm}" is named as an Allow calendar ${boundAsOnly.length} time${byCount(boundAsOnly.length, "", "s")} — a freeze calendar may only ever forbid.`);
     }
     if (!isEdit && ownerPick.blockedReason) return setErr(`${ownerPick.blockedReason}.`);
     setBusy(true);
@@ -615,14 +617,14 @@ function CalendarEditor({
       )}
       {readOnly && !origin && (
         <div role="note" style={{ fontSize: c.fontSm, color: c.textMuted }}>
-          Read-only. This calendar is {ownerName === globalAgencyName() ? `${ownerName}'s — only a global composer (Compose on every agency)` : `${ownerName}'s — only that agency's composers`} can
+          Read-only. This calendar is {ownerName === globalAgencyName() ? `${ownerName}'s — only someone with ${PERMISSIONS.compose.label} on every agency` : `${ownerName}'s — only someone with ${PERMISSIONS.compose.label} on it`} can
           change it.
         </div>
       )}
 
-      <Field label="Name">
-        <input
-          style={{ ...input(), opacity: isEdit ? 0.6 : 1 }}
+      <LabelledField labelGap={6} label="Name">
+        <Input
+          style={{ opacity: isEdit ? 0.6 : 1 }}
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           placeholder="company-holidays"
@@ -630,11 +632,11 @@ function CalendarEditor({
         />
         {isEdit && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>Name is the identity — immutable on edit. Owner: {ownerName}.</div>}
         <CreationAgencyPicker label="calendar" pick={ownerPick} />
-      </Field>
+      </LabelledField>
 
-      <Field label="Description (optional)">
-        <input style={input()} value={description} onChange={(e) => setDescription(e.target.value)} disabled={readOnly} placeholder="Observed US federal holidays" />
-      </Field>
+      <LabelledField labelGap={6} label="Description (optional)">
+        <Input value={description} onChange={(e) => setDescription(e.target.value)} disabled={readOnly} placeholder="Observed US federal holidays" />
+      </LabelledField>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: c.fontSm, color: c.text }}>
@@ -655,7 +657,7 @@ function CalendarEditor({
               {kindLocked && !readOnly && <span style={{ color: c.textSec }}> {kindWhy}</span>}
               {boundAsOnly.length > 0 && (
                 <span style={{ color: c.warning }}>
-                  {" "}Unavailable — it is named as an Allow calendar {boundAsOnly.length} time{boundAsOnly.length === 1 ? "" : "s"}.
+                  {" "}Unavailable — it is named as an Allow calendar {boundAsOnly.length} time{byCount(boundAsOnly.length, "", "s")}.
                 </span>
               )}
             </div>
@@ -678,7 +680,7 @@ function CalendarEditor({
 
       {usedBy.length > 0 && (
         <div>
-          <div style={sectionLabel()}>Bound {usedBy.length} {usedBy.length === 1 ? "time" : "times"}</div>
+          <div style={sectionLabel()}>Bound {usedBy.length} {byCount(usedBy.length, "time", "times")}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {usedBy.map((b, i) => (
               <span
@@ -697,24 +699,24 @@ function CalendarEditor({
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         {!readOnly && (
-          <button onClick={save} disabled={busy} style={btn()}>
+          <Btn primary onClick={save} disabled={busy}>
             {busy ? "Saving…" : isEdit ? "Save calendar" : "Create calendar"}
-          </button>
+          </Btn>
         )}
-        <button onClick={onClose} disabled={busy} style={btnGhost()}>
+        <Btn onClick={onClose} disabled={busy}>
           {readOnly ? "← Back to calendars" : "Cancel"}
-        </button>
+        </Btn>
         {isEdit && (canDelete ?? !readOnly) && (
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8, alignItems: "center" }}>
             {pendingForce ? (
               <>
-                <button onClick={() => del(true)} disabled={busy} style={dangerBtn()}>
-                  Delete anyway ({usedBy.length} binding{usedBy.length === 1 ? "" : "s"})
-                </button>
-                <button onClick={() => { setPendingForce(false); setErr(null); }} disabled={busy} style={btnGhost()}>Cancel</button>
+                <Btn danger onClick={() => del(true)} disabled={busy}>
+                  Delete anyway ({usedBy.length} binding{byCount(usedBy.length, "", "s")})
+                </Btn>
+                <Btn onClick={() => { setPendingForce(false); setErr(null); }} disabled={busy}>Cancel</Btn>
               </>
             ) : (
-              <button onClick={() => del(false)} disabled={busy} style={dangerBtn()}>Delete calendar</button>
+              <Btn danger onClick={() => del(false)} disabled={busy}>Delete calendar</Btn>
             )}
           </span>
         )}
@@ -755,7 +757,7 @@ function DayEditor({
   const applyParsed = (parsed: { days: CalendarDay[]; errors: string[] }, source: string) => {
     if (parsed.days.length > 0) onMerge(parsed.days);
     const msgs: string[] = [];
-    msgs.push(`${source}: added ${parsed.days.length} date${parsed.days.length === 1 ? "" : "s"}.`);
+    msgs.push(`${source}: added ${parsed.days.length} date${byCount(parsed.days.length, "", "s")}.`);
     msgs.push(...parsed.errors.slice(0, 5));
     if (parsed.errors.length > 5) msgs.push(`…and ${parsed.errors.length - 5} more problems.`);
     setNotes(msgs);
@@ -803,7 +805,7 @@ function DayEditor({
             onChange={(e) => setPaste(e.target.value)}
             rows={6}
             placeholder={"2026-01-01,New Year's Day\n2026-07-03,Independence Day (observed)\n2026-12-25,Christmas Day"}
-            style={{ ...input(), fontFamily: c.mono, resize: "vertical" }}
+            style={{ ...inputStyle(), fontFamily: c.mono, resize: "vertical" }}
           />
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
             <Btn
@@ -841,19 +843,19 @@ function DayEditor({
             const past = d.day < today;
             return (
               <div key={`${d.day}:${i}`} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <input
+                <Input
                   type="date"
                   value={d.day}
                   disabled={readOnly}
                   onChange={(e) => onSetDay(i, { day: e.target.value })}
-                  style={{ ...input(), width: 170, fontFamily: c.mono, opacity: past ? 0.6 : 1 }}
+                  style={{ width: 170, fontFamily: c.mono, opacity: past ? 0.6 : 1 }}
                 />
-                <input
+                <Input
                   value={d.label ?? ""}
                   disabled={readOnly}
                   placeholder="label (shown as the suppression reason)"
                   onChange={(e) => onSetDay(i, { label: e.target.value })}
-                  style={{ ...input(), flex: 1 }}
+                  style={{ flex: 1 }}
                 />
                 {!readOnly && <Btn small onClick={() => onRemoveDay(i)} title="Remove this day">✕</Btn>}
               </div>
@@ -868,14 +870,6 @@ function DayEditor({
 // ── local styles (functions, never module consts: a module-level style object
 // freezes the load-time palette and breaks the theme toggle — see theme.ts) ──
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div style={sectionLabel()}>{label}</div>
-      {children}
-    </div>
-  );
-}
 
 const sectionLabel = (): React.CSSProperties => ({
   fontSize: c.fontXs,
@@ -895,44 +889,4 @@ const chipLabel = (): React.CSSProperties => ({
   background: "transparent",
   color: c.text,
   fontFamily: "inherit",
-});
-const input = (): React.CSSProperties => ({
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "8px 10px",
-  background: c.panel2,
-  border: `1px solid ${c.borderStrong}`,
-  borderRadius: c.radiusChip,
-  color: c.text,
-  fontSize: c.fontSm,
-  fontFamily: c.sans,
-});
-const btn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.primary,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
-});
-const btnGhost = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: "transparent",
-  color: c.text,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  cursor: "pointer",
-});
-const dangerBtn = (): React.CSSProperties => ({
-  padding: "9px 18px",
-  background: c.danger,
-  color: c.onSolid,
-  border: "none",
-  borderRadius: c.radiusChip,
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  cursor: "pointer",
 });

@@ -361,7 +361,7 @@ guidance: the administrator manual's Vault section.
 
 | Var | Default | Notes |
 |---|---|---|
-| `CRONOMICON_VAULT_ADDR` | _(empty)_ | Vault base URL, e.g. `https://vault.internal:8200`. Empty ⇒ Vault disabled. |
+| `CRONOMICON_VAULT_ADDR` | _(empty)_ | Vault base URL, e.g. `https://vault.internal:8200`. In force only with an AppRole beside it (the rows below); alone it is ignored, with a start-up warning, and the connection stored under Settings → Installation secret store is used. Empty ⇒ the stored connection, if any. |
 | `CRONOMICON_VAULT_ROLE_ID` | _(empty)_ | AppRole role id. |
 | `CRONOMICON_VAULT_ROLE_ID_FILE` | _(empty)_ | Mounted file with the role id (preferred; overrides the inline value). |
 | `CRONOMICON_VAULT_SECRET_ID` | _(empty)_ | AppRole secret id. Secret. |
@@ -371,7 +371,7 @@ guidance: the administrator manual's Vault section.
 
 | Var | Default | Notes |
 |---|---|---|
-| `CRONOMICON_VAULT_NAMESPACE` | _(empty; DB `vault_config.namespace`)_ | Sent as `X-Vault-Namespace` on every request (Vault Enterprise / HCP). Env overrides the DB value. |
+| `CRONOMICON_VAULT_NAMESPACE` | _(empty; DB `vault_config.namespace`)_ | Sent as `X-Vault-Namespace` on every request (Vault Enterprise / HCP). Env overrides the DB value, whichever connection is in force. |
 | `CRONOMICON_VAULT_CA_FILE` | _(empty)_ | PEM CA bundle; pins the client transport instead of system roots. Missing/invalid ⇒ **fails loud** (Vault stays disabled), never a silent system-root fall-back. |
 | `CRONOMICON_VAULT_SECRET_ID_WRAPPED` | `false` | When true, the secret id is a single-use response-wrapping token, unwrapped once via `sys/wrapping/unwrap` and cached. Static long-lived secret id is the default. |
 

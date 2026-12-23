@@ -3141,8 +3141,11 @@ func (s *Server) handleUpdateVaultSettings(w http.ResponseWriter, r *http.Reques
 		httpx.Fail500(w, s.log, "update_failed", err)
 		return
 	}
-	// The vault client is wired once at startup (E.5).
-	s.log.Warn("vault settings updated — connection changes take effect on restart", "actor", id.Email)
+	// The client re-resolves the connection on every Vault operation
+	// (settings.ResolveVaultRuntime), so a change is in force at the next one;
+	// while the environment's connection is in force, the stored one waits.
+	s.log.Info("vault settings updated: in force from the next Vault operation unless the environment's connection is",
+		"actor", id.Email, "source", cfg.Source)
 	httpx.JSON(w, http.StatusOK, cfg)
 }
 

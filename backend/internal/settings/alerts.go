@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/db"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // alertJobUIDSubquery resolves a rule's target name to a job uid at write time
@@ -166,7 +166,7 @@ func scanAlertRule(rows *sql.Rows) (*AlertRule, error) {
 
 // CreateAlertRule inserts a new alert rule.
 func CreateAlertRule(ctx context.Context, database *sql.DB, inp AlertRuleInput, actor string) (*AlertRule, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 	channelsJSON, _ := json.Marshal(nullSlice(inp.Channels))
 	owner := ownerOrGlobalAgency(inp.OwnerAgency)
@@ -198,7 +198,7 @@ func CreateAlertRule(ctx context.Context, database *sql.DB, inp AlertRuleInput, 
 
 // UpdateAlertRule replaces an alert rule.
 func UpdateAlertRule(ctx context.Context, database *sql.DB, id string, inp AlertRuleInput, actor string) (*AlertRule, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	channelsJSON, _ := json.Marshal(nullSlice(inp.Channels))
 	// The rule keeps its agency; its job is resolved in it.
 	owner := RowAgency(ctx, database, "alert_config", "owner_agency", id)

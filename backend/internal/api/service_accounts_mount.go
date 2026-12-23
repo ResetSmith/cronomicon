@@ -20,6 +20,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
 
@@ -287,7 +288,7 @@ func (s *Server) createServiceAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rowID := db.NewID()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	allScopes := 0
 	if in.AllScopes {
 		allScopes = 1
@@ -371,7 +372,7 @@ func (s *Server) revokeServiceAccount(w http.ResponseWriter, r *http.Request) {
 	// the registration-token precedent (token.go), for the same reason.
 	res, err := s.db.ExecContext(r.Context(),
 		`UPDATE service_accounts SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
-		time.Now().UTC().Format(time.RFC3339), rowID)
+		timetext.Now(), rowID)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return

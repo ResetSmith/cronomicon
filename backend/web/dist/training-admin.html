@@ -3448,13 +3448,13 @@
 <h3>The seven permissions</h3>
 
 <ol class="tr-legend">
-    <li><strong>Trigger jobs</strong> — start a run.</li>
-    <li><strong>Kill jobs</strong> — stop, pause and resume.</li>
+    <li><strong>Run jobs</strong> — start a run.</li>
+    <li><strong>Stop and pause</strong> — stop, pause and resume.</li>
     <li><strong>Manage variables &amp; secrets</strong> — variables, secrets and their bindings.</li>
-    <li><strong>Configure application</strong> — on an agency: its scopes, its repository, its host
+    <li><strong>Configure</strong> — on an agency: its scopes, its repository, its host
         records, its alerts and its agents. On every agency: the installation's settings as well, except
         the installation freeze.</li>
-    <li><strong>Manage roles &amp; access</strong> — roles and grants. The one that can grant itself
+    <li><strong>Manage access</strong> — roles and grants. The one that can grant itself
         away.</li>
     <li><strong>Create jobs &amp; workflows</strong> — author jobs and workflows in the app, and the
         agency's ordinary calendars, within the agencies the grant reaches.</li>
@@ -3464,8 +3464,8 @@
         run during a freeze, with a reason, recorded and announced. New in 2.5.9.</li>
 </ol>
 
-<p>Three roles come built in — <strong>admin</strong> (all seven), <strong>operator</strong> (trigger,
-    kill) and <strong>viewer</strong> (none, read-only) — and a global administrator can define more from
+<p>Three roles come built in — <strong>admin</strong> (all seven), <strong>operator</strong> (Run jobs,
+    Stop and pause) and <strong>viewer</strong> (none, read-only) — and a global administrator can define more from
     the same seven.</p>
 
 <p>Until 2.6.0 there was an eighth permission, to publish to the repository, and a fourth built-in role,
@@ -3477,7 +3477,7 @@
     of <code>cronomicon preflight</code>, run before the upgrade, is the record of which it was.</p>
 
 <p>Manage freezes came in 2.5.9, and the upgrade gave it to the built-in <strong>admin</strong> role
-    only. Until then Create jobs &amp; workflows set an agency's freeze calendars and Configure application on
+    only. Until then Create jobs &amp; workflows set an agency's freeze calendars and <em>Configure</em> on
     every agency set the installation freeze; any other role that relied on that has lost it until you
     tick Manage freezes on it. <code>cronomicon preflight</code> lists those grants before the upgrade.</p>
 
@@ -3536,7 +3536,7 @@
 <details class="tr-reveal">
     <summary>The four rules an agency administrator grants access under</summary>
     <div class="tr-body">
-        <p>An agency administrator who holds <em>Manage roles &amp; access</em> can grant and revoke
+        <p>An agency administrator who holds <em>Manage access</em> can grant and revoke
             access for their own agency, and mint its service accounts, under four rules:</p>
         <ul>
             <li><strong>Own agencies only.</strong> A grant on another department is not theirs to
@@ -3547,7 +3547,7 @@
                 hold on that agency.</li>
             <li><strong>Listed groups only.</strong> A grant names a directory group that a global
                 administrator has listed for the agency (Scopes &rarr; Agencies, the agency's panel,
-                <em>Edit groups</em>). The list starts empty.</li>
+                <em>Groups</em>). The list starts empty.</li>
         </ul>
         <p>The role definitions themselves are shared by every agency, so editing one is a global
             administrator's job.</p>
@@ -3659,7 +3659,7 @@
     </details>
 
     <details class="tr-opt" data-verdict="wrong">
-        <summary>Make a custom role holding only "trigger jobs" and grant it everywhere</summary>
+        <summary>Make a custom role holding only "Run jobs" and grant it everywhere</summary>
         <div class="tr-body">
             <p>Better than the first option, and still wrong on the territory: "everywhere" means every
                 scope including ones that do not exist yet. The custom role is a good instinct — pair it
@@ -3674,7 +3674,7 @@
 <div class="tr-scenario">
     <h4>Scenario A5</h4>
     <p class="tr-setup">Tidying up the role definitions, you open the built-in <strong>admin</strong> role
-        and untick <strong>Manage roles &amp; access</strong>.</p>
+        and untick <strong>Manage access</strong>.</p>
     <p class="tr-ask">What happens?</p>
 
     <details class="tr-opt" data-verdict="right">
@@ -3999,8 +3999,8 @@
                 layout survive every sync</strong>, because they are yours rather than the repository's.</p>
         <p>The Git Sync tab in History is where you look when a definition is not what you expected —
             before assuming the app is wrong. A file that sync could not bring in is listed with the
-            repository's problems, under Settings &rarr; Repositories. The Schedule Pushes tab lists the
-            pushes made before 2.6.0; Cronomicon makes none now.</p>
+            repository's problems, under Settings &rarr; Repositories. If there is a Schedule Pushes tab, it
+            lists the pushes made before 2.6.0; Cronomicon makes none now.</p>
     </div>
 </details>
 

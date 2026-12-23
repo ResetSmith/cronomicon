@@ -14,7 +14,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
-	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -75,22 +74,49 @@ type scriptContent struct {
 	RunType    string  `json:"runType"`
 }
 
-// scriptUID resolves a script's NAME to its uid, in Global's repository.
+// scriptRepo is the repository a script route means, which the caller may read
+// (GR-26; readableRepo answers 404 otherwise). A script is addressed by name,
+// and since migration 1290 a name is unique per repository: ?repo= names it,
+// else it is the repository of the agency the request works in, else (a
+// request that names neither, as scripts and service accounts send) Global's.
 //
-// The script routes address a script by name, and since migration 1290 a name
-// is unique per repository, not per installation. Until a route can say which
-// repository it means (2.4.0, Phase R6) it means Global's, which is the only
-// one an installation has. Every statement after this lookup keys on the uid,
-// so that none of them can come to mean "every repository's script of this
-// name" when a second repository arrives.
-func (s *Server) scriptUID(r *http.Request, name string) (string, bool) {
-	return s.scriptUIDIn(r, repoid.Global, name)
+// Until 2.7.2 the routes for a script's tags, references and scan meant
+// Global's whatever was asked, and since 2.5.3 (CA-6) Global's repository is
+// never synced: they answered 404 for every script there is.
+func (s *Server) scriptRepo(w http.ResponseWriter, r *http.Request) (string, bool) {
+	repo := r.URL.Query().Get("repo")
+	if repo == "" {
+		if agency, named := agencyctx.From(r); named {
+			if !agencyctx.Readable(agency) {
+				httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+				return "", false
+			}
+			if repo = s.agencyRepo(r.Context(), agency); repo == "" { // no repository, no scripts
+				httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+				return "", false
+			}
+		}
+	}
+	return s.readableRepo(w, r, repo)
 }
 
-// scriptUIDIn is scriptUID for a named repository: the two routes that READ a
-// script, body and all, say which repository they mean (?repo=, GR-26), and
-// the caller has decided who may read it. The routes that WRITE a script's
-// tags and bindings still mean Global's.
+// namedScript resolves the script a route names (scriptRepo) to its uid, or
+// answers 404. Every statement after it keys on the uid, so that none can mean
+// "every repository's script of this name".
+func (s *Server) namedScript(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	repo, ok := s.scriptRepo(w, r)
+	if !ok {
+		return "", false
+	}
+	uid, found := s.scriptUIDIn(r, repo, name)
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+		return "", false
+	}
+	return uid, true
+}
+
+// scriptUIDIn is the uid of a repository's script of a name.
 func (s *Server) scriptUIDIn(r *http.Request, repoID, name string) (string, bool) {
 	var uid string
 	err := s.db.QueryRowContext(r.Context(),
@@ -100,9 +126,8 @@ func (s *Server) scriptUIDIn(r *http.Request, repoID, name string) (string, bool
 
 func (s *Server) getScriptContent(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	// Which repository's script of the name (?repo=; none is Global's), and
-	// whether the caller reads it (GR-26).
-	repo, ok := s.readableRepo(w, r, r.URL.Query().Get("repo"))
+	// Which repository's script of the name, and whether the caller reads it.
+	repo, ok := s.scriptRepo(w, r)
 	if !ok {
 		return
 	}
@@ -219,6 +244,17 @@ type scriptRow struct {
 	// Unlike every other field they are WRITABLE (PUT /script-tags) and are NOT
 	// derived from Git — they persist across syncs. Always serialized ([] when none).
 	Tags []string `json:"tags"`
+	// CanManageReferences (2.7.2): the caller may change what the script
+	// declares, manageEnvVars on its agency (putScriptBindings' own question).
+	CanManageReferences bool `json:"canManageReferences"`
+	ownerAgency         string
+}
+
+// flagged sets the row's per-caller flag.
+func (sr scriptRow) flagged(r *http.Request) scriptRow {
+	id, ok := auth.IdentityFrom(r.Context())
+	sr.CanManageReferences = ok && id.CanAgency(auth.PermManageEnvVars, sr.ownerAgency)
+	return sr
 }
 
 // scriptVariable is the wire shape of one referenced env variable, mirroring
@@ -344,7 +380,7 @@ func (s *Server) listScripts(w http.ResponseWriter, r *http.Request) {
 		           ELSE ''
 		       END AS source_kind,
 		       (SELECT COUNT(*) FROM jobs j WHERE j.script_uid = s.uid) AS used_by,
-		       s.repo_id
+		       s.repo_id, `+agencyid.ScriptOwnerSQL("s")+`
 		FROM scripts s`+where+`
 		ORDER BY s.name, s.repo_id LIMIT ? OFFSET ?`, pageArgs...)
 	if err != nil {
@@ -359,7 +395,7 @@ func (s *Server) listScripts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		items = append(items, sr)
+		items = append(items, sr.flagged(r))
 	}
 
 	httpx.JSON(w, http.StatusOK, pageEnvelope(page, pageSize, total, items))
@@ -367,20 +403,15 @@ func (s *Server) listScripts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	// Which repository's script of the name (?repo=; none is Global's), and
-	// whether the caller reads it (GR-26): this answer carries the body.
-	repo, ok := s.readableRepo(w, r, r.URL.Query().Get("repo"))
+	// Which repository's script of the name, and whether the caller reads it:
+	// this answer carries the body.
+	uid, ok := s.namedScript(w, r, name)
 	if !ok {
-		return
-	}
-	uid, found := s.scriptUIDIn(r, repo, name)
-	if !found {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
 		return
 	}
 	row := s.db.QueryRowContext(r.Context(), `
 		SELECT name, description, run_type, command, script, script_path,
-		       executor, content_hash, source_path, synced_at, warnings, variables, tags, prompts_json, 0, repo_id
+		       executor, content_hash, source_path, synced_at, warnings, variables, tags, prompts_json, 0, repo_id, `+agencyid.ScriptOwnerSQL("scripts")+`
 		FROM scripts WHERE uid = ?`, uid)
 	sr, err := scanScript(row)
 	if err != nil {
@@ -400,11 +431,11 @@ func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	total := 0
 	jrows, err := s.db.QueryContext(r.Context(),
 		`SELECT name, COALESCE(uid,''), source,
-		        (SELECT GROUP_CONCAT(a.name, '\x1f')
+		        (SELECT GROUP_CONCAT(a.name, char(31))
 		           FROM scope_agencies sa
 		           JOIN agencies a ON a.id = sa.agency_id
 		           JOIN scopes   sc ON sc.id = sa.scope_id
-		          WHERE sc.name = jobs.scope) AS agencies,
+		          WHERE `+agencyid.ScopeInOrGlobal("sc", "jobs.scope", agencyid.JobOwnerSQL("jobs"))+`) AS agencies,
 		        `+agencyid.JobOwnerSQL("jobs")+`
 		   FROM jobs WHERE script_uid = ? ORDER BY name`, uid)
 	if err == nil {
@@ -426,7 +457,7 @@ func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	}
 	sr.UsedByCount = total
 
-	httpx.JSON(w, http.StatusOK, sr)
+	httpx.JSON(w, http.StatusOK, sr.flagged(r))
 }
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows so list and detail share
@@ -443,7 +474,7 @@ func scanScript(sc rowScanner) (scriptRow, error) {
 		tags, prompts                             sql.NullString
 	)
 	if err := sc.Scan(&sr.Name, &description, &sr.RunType, &command, &script, &scriptPath,
-		&executor, &sr.ContentHash, &sourcePath, &sr.SyncedAt, &warnings, &variables, &tags, &prompts, &sr.UsedByCount, &sr.RepoID); err != nil {
+		&executor, &sr.ContentHash, &sourcePath, &sr.SyncedAt, &warnings, &variables, &tags, &prompts, &sr.UsedByCount, &sr.RepoID, &sr.ownerAgency); err != nil {
 		return scriptRow{}, err
 	}
 	sr.Warnings = parseWarnings(warnings.String)
@@ -483,7 +514,7 @@ func scanScriptListRow(sc rowScanner) (scriptRow, error) {
 	)
 	if err := sc.Scan(&sr.Name, &description, &sr.RunType, &scriptPath,
 		&executor, &sr.ContentHash, &sourcePath, &sr.SyncedAt, &warnings, &variables, &tags,
-		&prompts, &sourceKind, &sr.UsedByCount, &sr.RepoID); err != nil {
+		&prompts, &sourceKind, &sr.UsedByCount, &sr.RepoID, &sr.ownerAgency); err != nil {
 		return scriptRow{}, err
 	}
 	sr.Warnings = parseWarnings(warnings.String)
@@ -532,9 +563,8 @@ func deriveSourceKind(command, script, scriptPath *string) string {
 // 200 with the body).
 func (s *Server) updateScriptTags(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	uid, found := s.scriptUID(r, name)
-	if !found || !readsAgency(r, s.ownerBy(r.Context(), `SELECT `+agencyid.ScriptOwnerSQL("sx")+` FROM scripts sx WHERE sx.uid = ?`, uid)) {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+	uid, ok := s.namedScript(w, r, name)
+	if !ok {
 		return
 	}
 
@@ -562,7 +592,7 @@ func (s *Server) updateScriptTags(w http.ResponseWriter, r *http.Request) {
 		       s.executor, s.content_hash, s.source_path, s.synced_at, s.warnings, s.variables, s.tags,
 		       s.prompts_json,
 		       (SELECT COUNT(*) FROM jobs j WHERE j.script_uid = s.uid) AS used_by,
-		       s.repo_id
+		       s.repo_id, `+agencyid.ScriptOwnerSQL("s")+`
 		FROM scripts s WHERE s.uid = ?`, uid)
 	sr, err := scanScript(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -574,5 +604,5 @@ func (s *Server) updateScriptTags(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, sr)
+	httpx.JSON(w, http.StatusOK, sr.flagged(r))
 }

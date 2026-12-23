@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // A scope's way to certificates (2.5.8 SC-19 to SC-21): its break-glass key,
@@ -81,7 +81,7 @@ func RecordScopeBreakGlass(ctx context.Context, database *sql.DB, scopeID, line,
 	_ = comment
 	clean := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 	fp := ssh.FingerprintSHA256(pub)
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -189,7 +189,7 @@ func RecordCertTestReadiness(ctx context.Context, tx *sql.Tx, testID string) err
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	for _, host := range order {
 		a := per[host]
 		state := ReadyUnreachable

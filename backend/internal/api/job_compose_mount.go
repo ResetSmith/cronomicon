@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
@@ -23,6 +22,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/httpx"
 	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 	"github.com/ResetSmith/cronomicon/internal/watchspec"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -477,7 +477,7 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := tx.ExecContext(r.Context(),
 		`UPDATE jobs SET deleted_at=?, deleted_by=?
 		  WHERE (uid = ? OR (? = '' AND source='cronomicon' AND name = ?)) AND deleted_at IS NULL`,
@@ -761,10 +761,10 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 			if !id.CanAnywhere(auth.PermManageEnvVars) {
 				if s.auth != nil {
 					s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-						auditDetails(r, "binding an SSH credential to a job needs the Manage Env Vars permission"))
+						auditDetails(r, "binding an SSH credential to a job needs the Manage variables & secrets permission"))
 				}
 				httpx.Fail(w, http.StatusForbidden, "forbidden",
-					"binding an SSH credential to a job requires the Manage Env Vars permission")
+					"binding an SSH credential to a job requires the Manage variables & secrets permission")
 				return
 			}
 			// RB-32 (RF-4): departmental half — the key's owning agency (RB-Q14 for
@@ -847,10 +847,10 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 			if !id.CanAnywhere(auth.PermManageEnvVars) {
 				if s.auth != nil {
 					s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-						auditDetails(r, "binding a become password to a job needs the Manage Env Vars permission"))
+						auditDetails(r, "binding a become password to a job needs the Manage variables & secrets permission"))
 				}
 				httpx.Fail(w, http.StatusForbidden, "forbidden",
-					"binding a become password to a job requires the Manage Env Vars permission")
+					"binding a become password to a job requires the Manage variables & secrets permission")
 				return
 			}
 			// RB-32 (RF-4): the departmental half, against the OWNING agency of the
@@ -928,7 +928,7 @@ func (s *Server) writeComposedJob(w http.ResponseWriter, r *http.Request, in job
 	if in.ContinueOnError {
 		continueOnErr = 1
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	if composeDryRun(r.Context()) {
 		w.WriteHeader(http.StatusNoContent) // every check of the input passed; nothing is written
 		return
@@ -1368,10 +1368,10 @@ func (s *Server) composeVaultPasswords(w http.ResponseWriter, r *http.Request, i
 	if !id.CanAnywhere(auth.PermManageEnvVars) {
 		if s.auth != nil {
 			s.auth.AuditDenied(r, id.Email, "insufficient_permission", "manageEnvVars",
-				auditDetails(r, "naming an Ansible Vault password on a job needs the Manage Env Vars permission"))
+				auditDetails(r, "naming an Ansible Vault password on a job needs the Manage variables & secrets permission"))
 		}
 		httpx.Fail(w, http.StatusForbidden, "forbidden",
-			"naming an Ansible Vault password on a job requires the Manage Env Vars permission")
+			"naming an Ansible Vault password on a job requires the Manage variables & secrets permission")
 		return nil, false
 	}
 	for _, secretID := range ids {

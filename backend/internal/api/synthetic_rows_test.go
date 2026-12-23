@@ -3,6 +3,7 @@ package api_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -269,5 +270,80 @@ func TestWorkflowSuppressionDoesNotImpersonateTheLastRun(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("workflow 'release' missing from the list")
+	}
+}
+
+// 2.7.2 (item 25) — a job's status on the list (SQL) and on its detail (Go)
+// are one rule written twice: held equal here for every kind of last run.
+// A last run that warned is `warning` (it was `danger`, so the Jobs list
+// called a warned job Failed while the run itself read Warn), and the status
+// filter follows: ?status=danger no longer lists it, ?status=warning does.
+func TestTheJobListAndDetailAgreeOnStatus(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, csrf := devLoginWithCSRF(t, ts)
+	workInAgency(t, pool, client)
+	seedRHScript(t, pool)
+	want := map[string]string{
+		"j-success": "success", "j-warning": "warning", "j-failure": "danger", "j-killed": "danger",
+		"j-running": "running", "j-queued": "queued", "j-idle": "idle", "j-off": "paused",
+	}
+	ids := map[string]int64{}
+	for name := range want {
+		ids[name] = createRHJob(t, ts, client, csrf, name)
+	}
+	minute := 0
+	for name, status := range map[string]string{
+		"j-success": "success", "j-warning": "warning", "j-failure": "failure", "j-killed": "killed",
+		"j-running": "running", "j-queued": "queued", "j-off": "success",
+	} {
+		minute++ // the helper's run id is its time
+		seedExecutedRun(t, pool, "cronomicon", name, fmt.Sprintf("2026-08-10T02:%02d:00Z", minute), status)
+	}
+	if _, err := pool.Exec(`UPDATE jobs SET enabled = 0 WHERE name = 'j-off'`); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(query string) map[string]string {
+		t.Helper()
+		code, body := rhDo(t, client, http.MethodGet, ts.URL+"/api/v1/jobs?pageSize=200"+query, csrf, nil)
+		if code != http.StatusOK {
+			t.Fatalf("list%s = %d: %s", query, code, body)
+		}
+		var page struct {
+			Items []struct {
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, it := range page.Items {
+			if _, ours := want[it.Name]; ours {
+				out[it.Name] = it.Status
+			}
+		}
+		return out
+	}
+	onList := list("")
+	for name, w := range want {
+		code, body := rhDo(t, client, http.MethodGet, ts.URL+"/api/v1/jobs/"+itoa(ids[name]), csrf, nil)
+		if code != http.StatusOK {
+			t.Fatalf("get %s = %d: %s", name, code, body)
+		}
+		var jv jobView
+		if err := json.Unmarshal(body, &jv); err != nil {
+			t.Fatal(err)
+		}
+		if jv.Status != w || onList[name] != w {
+			t.Errorf("%s: detail %q, list %q, want %q on both", name, jv.Status, onList[name], w)
+		}
+	}
+	if got := list("&status=danger"); len(got) != 2 || got["j-failure"] == "" || got["j-killed"] == "" {
+		t.Errorf("?status=danger = %v, want the failed and the killed job only", got)
+	}
+	if got := list("&status=warning"); len(got) != 1 || got["j-warning"] != "warning" {
+		t.Errorf("?status=warning = %v, want the warned job only", got)
 	}
 }

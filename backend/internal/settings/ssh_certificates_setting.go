@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // SSH certificates on or off for the installation (2.5.8 SC-18): a global
@@ -77,7 +77,7 @@ func writeSSHCertificatesEnabled(ctx context.Context, database *sql.DB, on bool,
 func EnableSSHCertificatesOnNewInstallation(ctx context.Context, database *sql.DB) error {
 	_, err := database.ExecContext(ctx, `
 		INSERT INTO settings (key, value, last_modified_by, last_modified_at) VALUES (?, 'true', 'system (new installation)', ?)
-		ON CONFLICT(key) DO NOTHING`, sshCertificatesEnabledKey, time.Now().UTC().Format(time.RFC3339))
+		ON CONFLICT(key) DO NOTHING`, sshCertificatesEnabledKey, timetext.Now())
 	return err
 }
 

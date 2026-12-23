@@ -62,7 +62,7 @@ var errIdentityNotReady = errors.New("identity provider not ready")
 // tags); a release build still overrides all three via -ldflags. Kept in sync with
 // the top CHANGELOG.md entry.
 var (
-	version   = "2.7.1"
+	version   = "2.7.2"
 	commit    = "none"
 	buildDate = "unknown"
 )
@@ -259,6 +259,13 @@ func run() error {
 	if len(ignoredEnv) > 0 {
 		logger.Warn("environment settings that this version no longer reads are set: the built-in agency has no "+
 			"repository and enrols no agents; remove them", "settings", strings.Join(ignoredEnv, ", "))
+	}
+	// 2.7.2 (B2): the environment's Vault connection is in force only with the
+	// address AND an AppRole; the address alone is ignored.
+	if settings.VaultEnvironmentAddrIgnored(cfg) {
+		logger.Warn("CRONOMICON_VAULT_ADDR is set without an AppRole (CRONOMICON_VAULT_ROLE_ID and "+
+			"CRONOMICON_VAULT_SECRET_ID, or their _FILE forms) and is ignored: the connection stored under "+
+			"Settings → Installation secret store is used", "addr", cfg.VaultAddr)
 	}
 	if err := notices.RunChecks(context.Background(), pool); err != nil {
 		logger.Warn("notices: boot checks failed", "err", err)
@@ -523,11 +530,14 @@ func run() error {
 	// breaches and missed fires reach the same transports, rules and
 	// per-transport delivery stamps as a terminal-run notification.
 	sched.SetNotifier(notifier)
-	sched.SetWorkflowFirer(workflow.ScheduledFirer(pool, logger))
+	// A walk outlives the call that starts it and is not in bg, so its alerts
+	// go through a notifier that is not either (an Add during bg's Wait).
+	walkNotifier := notify.New(pool, cfg, logger)
+	sched.SetWorkflowFirer(workflow.ScheduledFirer(pool, logger, walkNotifier))
 	// AR — deferred ad-hoc WORKFLOW runs promoted by the pending loop fire
 	// through the same engine seam as the cron firer, but keep the scheduling
 	// operator as triggered_by so the run's audit trail names a person.
-	sched.SetPendingWorkflowFirer(workflow.PendingFirer(pool, logger))
+	sched.SetPendingWorkflowFirer(workflow.PendingFirer(pool, logger, walkNotifier))
 	bg.Go(func() {
 		if err := sched.Start(ctx0); err != nil {
 			logger.Error("scheduler stopped with error", "error", err)

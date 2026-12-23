@@ -17,6 +17,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/knownhostsline"
 	"github.com/ResetSmith/cronomicon/internal/notices"
 	"github.com/ResetSmith/cronomicon/internal/settings"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // What a parked key's note says when it was not carried. The conflict note is
@@ -104,7 +105,7 @@ func CarryServerHostKeys(ctx context.Context, database *sql.DB, log *slog.Logger
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	ts := now()
+	ts := timetext.Now()
 	batchID := db.NewID()
 	skipped := 0
 	for _, p := range todo {

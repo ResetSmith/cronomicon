@@ -1,21 +1,25 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { useSearchParams } from "react-router-dom";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../components/RepoPicker";
 import { useGet, rows, useClientPager, useColumnWidths, useInlineTags, useTableSort } from "../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
+import { PERMISSIONS } from "../api/permissions";
 import type { components } from "../api/schema";
 import { RefreshScope } from "../components/RefreshScope";
-import { AlertBanner, Btn, CHIPS_MAX_H, CopyButton, DetailCell, RefreshButton, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagEditor, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle } from "../components/ui";
-import { ScriptVariablesPanel } from "../components/ScriptVariables";
+import { AlertBanner, Btn, BtnLink, CHIPS_MAX_H, CopyButton, DetailCell, ExpandChevron, HoverTr, InlineLoading, InlineTags, Pager, SearchBar, Section, SkeletonRows, TableSurface, TagFilterSelect, TypeBadge, WarningChip, WarningSummaryChip, matchesTags, tdStyle, codeBlock } from "../components/ui";
+import { Facts, OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
+import { ScriptVariablesPanel, variablesNotRead } from "../components/ScriptVariables";
 import { ReferenceBindingsEditor } from "../components/ReferenceBindings";
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
 import { useAllScripts, scriptDisplayPath } from "../utils/scripts";
-import { fmtInAppZone } from "../utils/datetime";
 import { type SortColumn } from "../utils/sort";
+import { fmtStamp, fmtStampFull } from "../utils/datetime";
+import { shortHash } from "../utils/ids";
+import { byCount } from "../utils/words";
 
 type Script = components["schemas"]["Script"];
 // CO-4 — the table row: the script plus the per-render-mode display name.
@@ -111,7 +115,7 @@ export function Scripts() {
     (s) => s.name ?? "",
     (s) => s.tags,
     (s, next) =>
-      api.PUT("/script-tags/{name}", { params: { path: { name: s.name ?? "" }, header: csrfHeader }, body: { tags: next } }),
+      api.PUT("/script-tags/{name}", { params: { path: { name: s.name ?? "" }, query: s.repoId ? { repo: s.repoId } : {}, header: csrfHeader }, body: { tags: next } }),
   );
 
   const { items, total, capped, loading, error } = useAllScripts(search, bump, tagFilter, tagMatch);
@@ -147,7 +151,7 @@ export function Scripts() {
     const { error: err } = await api.POST("/git/sync", { params: { header: csrfHeader, query: { repo: pullRepo.id } } });
     setPulling(false);
     if (err) {
-      setNotice({ kind: "error", text: (err as { message?: string })?.message ?? "git pull failed" });
+      setNotice({ kind: "error", text: errMsg(err, "git pull failed") });
     } else {
       setNotice({ kind: "info", text: `Pull of ${repoLabel(pullRepo)} repository started — list will refresh.` });
       setBump((b) => b + 1);
@@ -256,7 +260,7 @@ export function Scripts() {
       sortKey: "usedBy",
       width: SCRIPT_COL_W.usedBy,
       tdStyle: { color: c.textSec },
-      cell: ({ s }) => `${s.usedByCount ?? 0} job${(s.usedByCount ?? 0) !== 1 ? "s" : ""}`,
+      cell: ({ s }) => `${s.usedByCount ?? 0} job${byCount((s.usedByCount ?? 0), "", "s")}`,
     },
     {
       key: "createdAt",
@@ -264,7 +268,7 @@ export function Scripts() {
       sortKey: "createdAt",
       width: SCRIPT_COL_W.createdAt,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ s }) => fmtWhen(s.createdAt),
+      cell: ({ s }) => fmtStamp(s.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -272,7 +276,7 @@ export function Scripts() {
       sortKey: "lastModifiedAt",
       width: SCRIPT_COL_W.lastModifiedAt,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ s }) => fmtWhen(s.lastModifiedAt),
+      cell: ({ s }) => fmtStamp(s.lastModifiedAt),
     },
     {
       key: "expand",
@@ -460,6 +464,7 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
     [name, repo],
   );
   const s = data ?? listRow;
+  const [declared, setDeclared] = useState<number | null>(null);
   // Tag edits go through the parent's shared useInlineTags hook (CC.18): optimistic
   // override + per-row stale-guard + revert-on-error all live there now.
   const usedBy = s.usedBy ?? [];
@@ -494,79 +499,54 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, fontFamily: c.mono }}>Scripts / {scriptDisplayPath(s)}</div>
-        <RefreshButton />
-        {/* Hand-off into the composer with this script preselected (?script= is
-            consumed by JobComposer / ScriptPicker, which resolves by name). */}
-        {canCompose && (
-          <Link to={`/compose?script=${encodeURIComponent(name)}`} style={{ textDecoration: "none" }}>
-            <Btn small primary>+ Create Job</Btn>
-          </Link>
-        )}
-      </div>
-      <div style={{ display: "flex", gap: 28, flexWrap: "wrap", fontSize: c.fontSm }}>
-        <Field label="Run type" value={s.runType ?? "—"} mono />
-        <Field label="Source file" value={s.sourcePath ?? "—"} mono />
-        <Field label="Content hash" value={shortHash(s.contentHash)} mono title={s.contentHash ?? undefined} />
-        <Field label="Synced" value={fmtWhen(s.syncedAt)} />
-      </div>
-
-      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`} collapseId="scripts.tags">
-        <TagEditor tags={tags} onChange={onSaveTags} />
-        {tagErr && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagErr}</div>}
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs.
-        </div>
-      </Section>
-
-      {warnings.length > 0 && (
-        <Section
-          title={`Lint (${warnings.length})`}
-          collapseId="scripts.lint"
-          mark={dangers.length > 0 ? `⚠ ${dangers.length} serious` : undefined}
-        >
-          {dangers.length > 0 && (
-            <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
-          )}
-          {/* 2.7.0: a wrap of chips stops at about five rows and scrolls. */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
-            {warnings.map((w, i) => (
-              <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />
-            ))}
-          </div>
-        </Section>
-      )}
-
-      <ScriptBody script={s} />
-
-      <div>
-        <ScriptVariablesPanel variables={s.variables} runType={s.runType} satisfied={definedKeys} capped />
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          ✓ already defined as an Env Var or Secret · ● required · ○ optional (the script supplies a default).
-          A job gives them a value as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for
-          one run.
-        </div>
-      </div>
-
+    // 2.7.2: in the job panel's format (panelParts.tsx). No strip: a script has
+    // no state of its own.
+    <PanelStack>
+      <PanelBar
+        actions={
+          // Hand-off into the composer with this script preselected (?script= is
+          // consumed by JobComposer / ScriptPicker, which resolves by name).
+          canCompose && (
+            <BtnLink to={`/compose?script=${encodeURIComponent(name)}`} primary>Create job</BtnLink>
+          )
+        }
+      >
+        <OwnerWords source="git" sourcePath={s.sourcePath ?? scriptDisplayPath(s)} />
+      </PanelBar>
+      <Sheet columns>
+        <SheetColumn>
+          <Facts
+            items={[
+              { label: "Run type", value: s.runType, mono: true },
+              { label: "Content hash", value: s.contentHash && shortHash(s.contentHash), mono: true, title: s.contentHash ?? undefined },
+              { label: "Synced", value: s.syncedAt && fmtStampFull(s.syncedAt) },
+            ]}
+          />
       {/* Kept mounted while folded: the editor holds a draft until Save. */}
-      <Section title="What this script receives" collapseId="scripts.receives" keepMounted>
-        <ReferenceBindingsEditor owner={{ script: name }} scope="" runType={s.runType} />
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
-          such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
-          run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the Manage Env
-          Vars permission.
-        </div>
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
-          A script has no scope of its own, so each reference is checked against the <strong>agency-wide</strong> rows
-          (those with no scope) — the answer that holds for every job. A reference marked as living only in a named scope still resolves for
-          jobs in that scope.
-        </div>
+      <Section
+        title={`What this script receives${declared ? ` (${declared})` : ""}`}
+        collapseId="scripts.receives"
+        keepMounted
+        unset={declared == null ? undefined : declared === 0 && "Nothing"}
+        info={
+          <>
+            Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
+            such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
+            run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the{" "}
+            {PERMISSIONS.manageEnvVars.label} permission on the script&apos;s agency. A script has no scope of its own, so each reference is checked
+            against the <strong>agency-wide</strong> rows (those with no scope): the answer that holds for every job. A
+            reference marked as living only in a named scope still resolves for jobs in that scope.
+          </>
+        }
+      >
+        <ReferenceBindingsEditor owner={{ script: name, repo }} scope="" runType={s.runType} onCount={setDeclared} mayEdit={s.canManageReferences} />
       </Section>
 
-      <Section title={`Used by ${usedBy.length} job${usedBy.length !== 1 ? "s" : ""}`} collapseId="scripts.usedBy">
+      <Section
+        title={usedBy.length ? `Used by ${usedBy.length} job${byCount(usedBy.length, "", "s")}` : "Used by"}
+        collapseId="scripts.usedBy"
+        unset={data ? usedBy.length === 0 && "No job yet" : undefined}
+      >
         {usedBy.length === 0 ? (
           <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
             No job references this script yet — it is an orphan.
@@ -592,7 +572,49 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
           </div>
         )}
       </Section>
-    </div>
+        </SheetColumn>
+        <SheetColumn>
+      {warnings.length > 0 && (
+        <Section
+          title={`Lint (${warnings.length})`}
+          collapseId="scripts.lint"
+          mark={dangers.length > 0 ? `⚠ ${dangers.length} serious` : undefined}
+        >
+          {dangers.length > 0 && (
+            <AlertBanner type="danger">{dangers.map((w) => w.message).join(" ")}</AlertBanner>
+          )}
+          {/* 2.7.0: a wrap of chips stops at about five rows and scrolls. */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: CHIPS_MAX_H, overflowY: "auto" }}>
+            {warnings.map((w, i) => (
+              <WarningChip key={`${w.rule}-${i}`} severity={w.severity} rule={w.rule ?? "issue"} message={w.message ?? undefined} />
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Section
+        title={`Variables this script uses${s.variables?.length ? ` (${s.variables.length})` : ""}`}
+        collapseId="scripts.variables"
+        unset={(s.variables ?? []).length === 0 && (variablesNotRead(s.runType) ? `Not detected for ${s.runType} scripts` : "None")}
+        info={
+          <>
+            ✓ already defined as an Env Var or Secret, ● required, ○ optional (the script supplies a default). A job gives them a value
+            as a fixed value, a value asked at run time, a schedule&apos;s env, or a value for one run.
+          </>
+        }
+      >
+        <ScriptVariablesPanel bare variables={s.variables} runType={s.runType} satisfied={definedKeys} capped />
+      </Section>
+
+      <TagsSection collapseId="scripts.tags" tags={tags} onChange={onSaveTags} error={tagErr} />
+        </SheetColumn>
+      </Sheet>
+      {s.sourceKind && (
+        <Sheet>
+          <ScriptBody script={s} />
+        </Sheet>
+      )}
+    </PanelStack>
   );
 }
 
@@ -659,7 +681,7 @@ function CodeBlockWithCopy({ text }: { text: string }) {
   return (
     <div style={{ position: "relative" }}>
       <CopyButton text={text} overlay variant="btn" ariaLabel="Copy script to clipboard" />
-      <pre style={codeBlock()}>{text}</pre>
+      <pre style={codeBlock(320)}>{text}</pre>
     </div>
   );
 }
@@ -670,31 +692,8 @@ function sourceKind(s: Script): string {
   return s.sourceKind || "—";
 }
 
-function shortHash(h?: string | null): string {
-  if (!h) return "—";
-  const hex = h.replace(/^sha256:/, "");
-  return hex.length > 12 ? hex.slice(0, 12) : hex;
-}
 
-function fmtWhen(v?: string | null): string {
-  return fmtInAppZone(v);
-}
 
 // Computed at call time (not a module-level const) so a theme toggle re-reads
 // the active palette — module-level token capture freezes the load-time theme.
 // See theme.ts: "never capture token values in module-level constants."
-const codeBlock = (): React.CSSProperties => ({
-  margin: 0,
-  padding: "12px 14px",
-  background: c.panel2,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontFamily: c.mono,
-  fontSize: c.fontXs,
-  lineHeight: 1.7,
-  color: c.textSec,
-  overflowX: "auto",
-  overflowY: "auto",
-  whiteSpace: "pre-wrap",
-  maxHeight: 320,
-});

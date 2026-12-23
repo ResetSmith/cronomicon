@@ -10,32 +10,15 @@ import { HeldByGlobal, RowUsagePanel, SecretsReportButton } from "./RowUsage";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { pubKeyFilename, toOpenSSH, toRFC4716 } from "../../utils/sshpubkey";
-import { CopyButton, CopyText, DetailCell, DetailPanel, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
-import {
-  Btn,
-  Chevron,
-  ConfirmDialog,
-  DetailGrid,
-  DetailLabel,
-  DetailRow,
-  Modal,
-  NamespaceHelp,
-  Notice,
-  ReferenceField,
-  SearchBar,
-  UsageCell,
-  csrfHeader,
-  detailBoxStyle,
-  errMsg,
-  fmtDate,
-  inputStyle,
-  labelStyle,
-  useReferenceUsage,
-  valueBoxStyle,
-} from "./ui";
+import { CopyButton, CopyText, DetailCell, EmptyCell, InlineTags, SkeletonRows, TagFilterSelect, matchesTags, Section } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../../components/panelParts";
+import { Btn, Chevron, ConfirmDialog, Modal, NamespaceHelp, Notice, ReferenceField, SearchBar, UsageCell, usageFact, csrfHeader, detailBoxStyle, errMsg, inputStyle, labelStyle, useReferenceUsage, valueStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { useInCentral } from "../../components/CentralRunsNothing";
 import { KeyRunnersCell, KeyRunnersPanel, NewKeyRunnersPicker } from "./KeyRunners";
+import { fmtStampFull } from "../../utils/datetime";
+import { shortFingerprint } from "../../utils/ids";
+import { count } from "../../utils/words";
 
 type Credential = components["schemas"]["SshCredential"];
 type CredentialInput = components["schemas"]["SshCredentialInput"];
@@ -59,11 +42,6 @@ function copy(text: string, ok: () => void) {
   navigator.clipboard?.writeText(text).then(ok, () => {});
 }
 
-// shortFp trims the SHA256: prefix display so the column doesn't dominate.
-function shortFp(fp?: string | null): string {
-  if (!fp) return "—";
-  return fp.length > 30 ? fp.slice(0, 30) + "…" : fp;
-}
 
 /**
  * PubKeyDownload saves the public key as a file, in either of the two encodings
@@ -76,7 +54,7 @@ function shortFp(fp?: string | null): string {
  * Only rendered where a public key exists; a Vault-source credential has none
  * stored (it resolves at run time), so it has nothing to download.
  */
-function PubKeyDownload({ publicKey, label, onError, large }: { publicKey: string; label: string; onError: (text: string) => void; large?: boolean }) {
+function PubKeyDownload({ publicKey, label, onError }: { publicKey: string; label: string; onError: (text: string) => void }) {
   const save = (format: "openssh" | "rfc4716") => {
     let text: string;
     try {
@@ -94,12 +72,12 @@ function PubKeyDownload({ publicKey, label, onError, large }: { publicKey: strin
   };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-      <span style={{ fontSize: large ? c.fontBody : c.fontXs, color: c.textSec }}>Download public key files</span>
-      <Btn small={!large} onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
+      <span style={{ fontSize: c.fontXs, color: c.textSec }}>Download the public key as</span>
+      <Btn small onClick={() => save("openssh")} ariaLabel={`Download OpenSSH format public key for ${label}`}>
         OpenSSH
       </Btn>
-      <Btn small={!large} onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
-        RFC4716
+      <Btn small onClick={() => save("rfc4716")} ariaLabel={`Download RFC 4716 format public key for ${label}`}>
+        RFC 4716
       </Btn>
     </div>
   );
@@ -210,7 +188,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
       label: "Fingerprint",
       width: COL_W.fingerprint,
       tdStyle: { fontFamily: c.mono, fontSize: c.fontXs, color: c.textSec },
-      cell: (v) => <span title={v.fingerprint || ""}>{shortFp(v.fingerprint)}</span>,
+      cell: (v) => <span title={v.fingerprint || ""}>{shortFingerprint(v.fingerprint)}</span>,
     },
     {
       key: "source",
@@ -351,14 +329,16 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                     </tr>
                     {isExp && (
                       <tr style={{ background: rowBg, borderBottom: `1px solid ${c.border}` }}>
-                        <td style={{ borderBottom: "none" }} />
-                        <DetailCell colSpan={cols.visible.length - 1} padding="2px 16px 16px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
+                        <DetailCell colSpan={cols.visible.length} padding="10px 16px 18px" cellStyle={{ borderBottom: "none" }} onClick={(e) => e.stopPropagation()}>
                           {/* EP-4 Shape B — this panel renders the LIST ROW, so
                               "refresh this panel" means reload the list. Uses
                               reloadList, not refetch: refetch also collapses the
                               expansion, which would close the panel the button
                               was asked to refresh. */}
-                          <DetailPanel
+                          {/* 2.7.2: in the job panel's format (panelParts.tsx). No strip:
+                              nothing here has a state of its own to colour. */}
+                          <PanelStack>
+                          <PanelBar
                             also={reloadList}
                             // 2.6.2 — every action on the item, in one strip at the top of its
                             // panel, as a job's are: the row carries none (the owner).
@@ -412,32 +392,28 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                               )
                             }
                           >
-                          <DetailGrid>
-                            {/* The public key fills its column, so the box
-                                runs as long as Details beside it. */}
-                            <div style={{ display: "flex", flexDirection: "column" }}>
-                              <DetailLabel
-                                action={
+                            {v.ownerAgency ? <>Belongs to {v.ownerAgency}</> : null}
+                          </PanelBar>
+                          <Sheet columns>
+                          <SheetColumn>
+                            <Section
+                                title="Public key"
+                                collapseId="keys.publicKey"
+                                unset={!v.publicKey && (isVault ? "Read from the secret store at run time" : "Not recorded")}
+                                actions={
                                   v.publicKey ? (
                                     <CopyButton
                                       text={v.publicKey}
-                                      variant="text"
                                       ariaLabel="Copy public key to clipboard"
                                       onCopied={() => setNotice({ kind: "info", text: "Public key copied" })}
-                                      style={{ fontSize: c.fontSm, flexShrink: 0 }}
                                     />
                                   ) : undefined
                                 }
-                              >
-                                Public Key
-                              </DetailLabel>
+                            >
                               <div
                                 style={{
-                                  ...valueBoxStyle(),
-                                  flex: 1,
+                                  ...valueStyle(),
                                   maxHeight: "none",
-                                  fontFamily: c.mono,
-                                  fontSize: c.fontBody,
                                   color: v.publicKey ? c.text : c.textMuted,
                                   lineHeight: 1.6,
                                 }}
@@ -445,35 +421,34 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 {v.publicKey || (isVault ? "(resolved from the secret store at run time)" : "—")}
                               </div>
                               {v.publicKey && (
-                                <PubKeyDownload large publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
+                                <PubKeyDownload publicKey={v.publicKey} label={v.label} onError={(text) => setNotice({ kind: "error", text })} />
                               )}
-                            </div>
-                            <div>
-                              <DetailLabel>Details</DetailLabel>
-                              <div style={detailBoxStyle()}>
-                                <DetailRow label="Key Type" value={v.keyType || "—"} />
-                                <DetailRow
-                                  label="Fingerprint"
-                                  value={
-                                    v.fingerprint ? (
-                                      <CopyText
-                                        text={v.fingerprint}
-                                        style={{ fontFamily: c.mono, fontSize: c.fontXs, color: c.primary }}
-                                      />
-                                    ) : (
-                                      "—"
-                                    )
-                                  }
-                                />
-                                <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Used By" value={`${uses} host record(s)`} />
-                                <DetailRow label="Bound By" value={<UsageCell {...usage.usageFor("key", v.label)} />} />
-                                <DetailRow label="Last Rotated" value={fmtDate(v.lastModifiedAt)} />
-                                <DetailRow label="Created By" value={v.createdBy || "—"} last />
-                              </div>
-                            </div>
-                          </DetailGrid>
+                            </Section>
+                          <ReferenceField page="keys" reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
+                          <TagsSection collapseId="keys.tags" tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} error={tagState.errors[v.id]} />
+                          </SheetColumn>
+                          <SheetColumn>
+                            <Section title="Details" collapseId="keys.details">
+                              <Facts
+                                items={[
+                                  { label: "Key type", value: v.keyType },
+                                  { label: "Used by", value: count(uses, "host record") },
+                                  { label: "Bound by", value: usageFact(usage.usageFor("key", v.label)) },
+                                  { label: "Last rotated", value: v.lastModifiedAt && fmtStampFull(v.lastModifiedAt) },
+                                  { label: "Created by", value: v.createdBy },
+                                  {
+                                    label: "Fingerprint",
+                                    value: v.fingerprint && <CopyText text={v.fingerprint} style={{ fontFamily: c.mono, fontSize: c.fontXs, color: c.primary }} />,
+                                    wide: true,
+                                  },
+                                  { label: "Description", value: v.description, wide: true },
+                                ]}
+                              />
+                            </Section>
+                          </SheetColumn>
+                          </Sheet>
                           {v.id && (
+                            <Sheet>
                             <KeyRunnersPanel
                               cred={v}
                               onReplace={() => setEditing(v)}
@@ -482,19 +457,12 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                                 reloadList();
                               }}
                             />
+                            </Sheet>
                           )}
-                          </DetailPanel>
-                          <ReferenceField reference={v.reference} semantics="Resolves to a key-file path on the executing host (not the key bytes)." />
-                          <div style={{ marginTop: 12 }}>
-                            <DetailLabel>Tags</DetailLabel>
-                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
-                            {tagState.errors[v.id] && (
-                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[v.id]}</div>
-                            )}
-                          </div>
                           {/* 2.6.2 — what grows or opens comes last in a panel (the owner):
                               the usage history sat between Details and the reference. */}
-                          {v.id && <RowUsagePanel kind="key" id={v.id} />}
+                          {v.id && <Sheet><RowUsagePanel kind="key" id={v.id} /></Sheet>}
+                          </PanelStack>
                         </DetailCell>
                       </tr>
                     )}
@@ -541,7 +509,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
           message={
             usedBy(deleting.id) > 0 ? (
               <>
-                <strong>{deleting.label}</strong> is referenced by <strong>{usedBy(deleting.id)}</strong> host record(s). Deleting it will detach
+                <strong>{deleting.label}</strong> is referenced by <strong>{count(usedBy(deleting.id), "host record")}</strong>. Deleting it will detach
                 it from them (they fall back to no key until reassigned). This cannot be undone.
               </>
             ) : (

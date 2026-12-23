@@ -56,7 +56,7 @@ function SecretOptions({ secretKeys, current }: { secretKeys: string[]; current:
 /**
  * The composer's control. One select while the job names one password with no
  * vault id (most jobs); "Several vault ids…" turns it into rows of id and
- * secret, as `vault_passwords:` in Git. Disabled without Manage Env Vars, the
+ * secret, as `vault_passwords:` in Git. Disabled without Manage variables & secrets, the
  * rule binding a become password carries.
  */
 export function VaultPasswordsField({

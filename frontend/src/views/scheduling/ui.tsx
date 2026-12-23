@@ -2,14 +2,8 @@
 // / Builder). Token-bearing styles are functions so they re-read the mutable `c`
 // palette on each render (theme toggle); see theme.ts.
 import { c } from "../../theme";
-import { fmtInAppZone } from "../../utils/datetime";
+import { fmtStamp } from "../../utils/datetime";
 
-// fmtWhen renders an absolute RFC3339 instant in the application timezone — the
-// same zone the scheduler fires in — so a schedule's next/last run reads as the
-// app-zone wall clock (timezone-update §5.2).
-export function fmtWhen(iso?: string | null): string {
-  return fmtInAppZone(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
 
 // WindowNote renders a schedule's activation window (AW-13) as a short
 // supporting line — "starts Aug 5, 17:00" / "ended Sep 1, 00:00" — beneath the
@@ -21,11 +15,11 @@ export function WindowNote({ startAt, endAt }: { startAt?: string | null; endAt?
   const parts: string[] = [];
   if (startAt) {
     const started = Date.parse(startAt) <= now;
-    parts.push(`${started ? "since" : "starts"} ${fmtWhen(startAt)}`);
+    parts.push(`${started ? "since" : "starts"} ${fmtStamp(startAt)}`);
   }
   if (endAt) {
     const ended = Date.parse(endAt) < now;
-    parts.push(`${ended ? "ended" : "until"} ${fmtWhen(endAt)}`);
+    parts.push(`${ended ? "ended" : "until"} ${fmtStamp(endAt)}`);
   }
   return <span style={{ fontSize: c.fontXs, color: c.textMuted }}>{parts.join(" · ")}</span>;
 }
@@ -98,13 +92,6 @@ export function StateBadge({
   );
 }
 
-export const panel = (): React.CSSProperties => ({
-  background: c.panel,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  padding: 16,
-});
-export const h2 = (): React.CSSProperties => ({ fontSize: c.fontHead, fontWeight: 600, color: c.text, marginTop: 0, marginBottom: 12 });
 export const label = (): React.CSSProperties => ({
   display: "block",
   fontSize: c.fontXs,
@@ -127,40 +114,6 @@ export const input = (): React.CSSProperties => ({
   fontFamily: "inherit",
   outline: "none",
   marginBottom: 14,
-});
-// The one style here that is a plain object rather than a function, so it cannot
-// read `c` — a module-level const would freeze the load-time palette, so this is
-// a function like its siblings below. It was the last radius literal in the app
-// (VU-6) precisely because it was the last plain object.
-export const btn = (): React.CSSProperties => ({
-  padding: "7px 14px",
-  fontSize: c.fontSm,
-  fontWeight: 600,
-  border: "none",
-  borderRadius: c.radiusChip,
-  cursor: "pointer",
-  fontFamily: "inherit",
-});
-export const chipBtn = (): React.CSSProperties => ({
-  padding: "4px 10px",
-  fontSize: c.fontXs,
-  fontWeight: 500,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusChip,
-  cursor: "pointer",
-  fontFamily: "inherit",
-});
-export const pre = (): React.CSSProperties => ({
-  margin: 0,
-  padding: 12,
-  background: c.bg,
-  border: `1px solid ${c.border}`,
-  borderRadius: c.radiusSurface,
-  fontSize: c.fontSm,
-  fontFamily: c.mono,
-  color: c.textSec,
-  lineHeight: 1.6,
-  overflow: "auto",
 });
 export const banner = (color: string): React.CSSProperties => ({
   padding: "10px 14px",

@@ -4,7 +4,6 @@ import { agenciesFor, useMyAccess } from "../../api/access";
 import { useGet, rows } from "../../hooks";
 import type { components } from "../../api/schema";
 import { c } from "../../theme";
-import { fmtInAppZone } from "../../utils/datetime";
 import {
   AlertBanner,
   Btn,
@@ -21,6 +20,9 @@ import {
   tdStyle,
   thStyle,
 } from "../../components/ui";
+import { fmtStampFull } from "../../utils/datetime";
+import { byCount, count } from "../../utils/words";
+import { isReachable } from "./status";
 
 // Runner host keys — the UI (SB band).
 //
@@ -79,13 +81,12 @@ interface RunnerLite {
   kind?: string;
 }
 
-const isReachable = (status?: string | null) => status === "online" || status === "degraded";
 
 // ── Shared bits ──────────────────────────────────────────────────────────────
 
 const mono = (): CSSProperties => ({ fontFamily: c.mono, fontVariantNumeric: "tabular-nums" });
 
-function Chip({ tone, children, title }: { tone: "danger" | "warning" | "success" | "info" | "muted"; children: ReactNode; title?: string }) {
+function ToneBadge({ tone, children, title }: { tone: "danger" | "warning" | "success" | "info" | "muted"; children: ReactNode; title?: string }) {
   const map = {
     danger: { color: c.danger, bg: c.dangerBg },
     warning: { color: c.warning, bg: c.warningBg },
@@ -199,7 +200,7 @@ function StatusCell({ r }: { r: ReviewRow }) {
   if (r.error) {
     return (
       <div>
-        <Chip tone="danger">Cannot accept</Chip>
+        <ToneBadge tone="danger">Cannot accept</ToneBadge>
         <div style={{ marginTop: 3, fontSize: c.fontXs, color: c.danger }}>{r.error}</div>
       </div>
     );
@@ -208,7 +209,7 @@ function StatusCell({ r }: { r: ReviewRow }) {
     const whose = r.previousSource === "server" ? "the key approved for the server (the local runner) for this host" : "the key this runner trusts now";
     return (
       <div>
-        <Chip tone="danger">Changed</Chip>
+        <ToneBadge tone="danger">Changed</ToneBadge>
         <div style={{ marginTop: 3, fontSize: c.fontXs, color: c.textSec }}>
           Differs from {whose}:
           <div style={{ ...mono(), wordBreak: "break-all" }}>{r.previousFingerprint}</div>
@@ -217,9 +218,9 @@ function StatusCell({ r }: { r: ReviewRow }) {
       </div>
     );
   }
-  if (r.status === "match") return <Chip tone="success" title="The same key that is approved for the server itself (the local runner) for this host">Matches server</Chip>;
-  if (r.status === "trusted") return <Chip tone="muted" title="This runner already trusts exactly this key">Already trusted</Chip>;
-  return <Chip tone="info" title="Nothing is known about this host's key yet">New</Chip>;
+  if (r.status === "match") return <ToneBadge tone="success" title="The same key that is approved for the server itself (the local runner) for this host">Matches server</ToneBadge>;
+  if (r.status === "trusted") return <ToneBadge tone="muted" title="This runner already trusts exactly this key">Already trusted</ToneBadge>;
+  return <ToneBadge tone="info" title="Nothing is known about this host's key yet">New</ToneBadge>;
 }
 
 export function KeyReviewTable({
@@ -506,18 +507,17 @@ export function HostKeysDialog({
   const chosenChanged = chosen.filter((r) => r.status === "changed").length;
   const lateUnticked = list.filter((r) => late.has(r.key) && !selected.has(r.key) && bulkSelectable(r)).length;
   const hasErrors = list.some((r) => r.error);
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   const describe = (res: BatchResult): string => {
     const parts: string[] = [];
-    if (res.approved) parts.push(`${plural(res.approved, "key")} trusted`);
-    if (res.rejected) parts.push(`${plural(res.rejected, "key")} rejected`);
+    if (res.approved) parts.push(`${count(res.approved, "key")} trusted`);
+    if (res.rejected) parts.push(`${count(res.rejected, "key")} rejected`);
     if (res.unchanged) parts.push(`${res.unchanged} already trusted`);
     const tail = !res.approved
       ? ""
       : local
-        ? ` ${res.approved === 1 ? "It is" : "They are"} in force now.`
-        : ` ${runner.name} receives ${res.approved === 1 ? "it" : "them"} on its next poll.`;
+        ? ` ${byCount(res.approved, "It is", "They are")} in force now.`
+        : ` ${runner.name} receives ${byCount(res.approved, "it", "them")} on its next poll.`;
     return (parts.join(", ") || "Nothing changed") + "." + tail;
   };
 
@@ -684,14 +684,14 @@ export function HostKeysDialog({
         )}
         {guest && !local && chosenChanged > 0 && (
           <div role="alert" style={{ color: c.danger, fontSize: c.fontSm }}>
-            {plural(chosenChanged, "selected key")} would replace a key {runner.name} already trusts. That is for the runner's owner
-            to decide; untick {chosenChanged === 1 ? "it" : "them"} to trust the rest.
+            {count(chosenChanged, "selected key")} would replace a key {runner.name} already trusts. That is for the runner's owner
+            to decide; untick {byCount(chosenChanged, "it", "them")} to trust the rest.
           </div>
         )}
         {!guest && chosenChanged > 0 && (
           <div style={{ color: c.danger, fontSize: c.fontSm }}>
-            {plural(chosenChanged, "selected key")} {chosenChanged === 1 ? "differs" : "differ"} from a key already trusted. Accepting{" "}
-            {chosenChanged === 1 ? "it" : "them"} replaces the old key on {runner.name}. Only do this if you know why the host's key changed.
+            {count(chosenChanged, "selected key")} {byCount(chosenChanged, "differs", "differ")} from a key already trusted. Accepting{" "}
+            {byCount(chosenChanged, "it", "them")} replaces the old key on {runner.name}. Only do this if you know why the host's key changed.
           </div>
         )}
         {reviewing === "paste" && hasErrors && (
@@ -701,9 +701,9 @@ export function HostKeysDialog({
         )}
         {lateUnticked > 0 && (
           <div style={{ color: c.textSec, fontSize: c.fontSm }}>
-            {plural(lateUnticked, "key")} arrived after this list opened and {lateUnticked === 1 ? "is" : "are"} not selected: nothing is
-            ticked for you once you may be reading. Read {lateUnticked === 1 ? "it" : "them"}, then tick{" "}
-            {lateUnticked === 1 ? "it" : "them"} or use the box at the top of the list.
+            {count(lateUnticked, "key")} arrived after this list opened and {byCount(lateUnticked, "is", "are")} not selected: nothing is
+            ticked for you once you may be reading. Read {byCount(lateUnticked, "it", "them")}, then tick{" "}
+            {byCount(lateUnticked, "it", "them")} or use the box at the top of the list.
           </div>
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -719,7 +719,7 @@ export function HostKeysDialog({
             <Btn primary onClick={onClose}>Done</Btn>
           ) : (
             <Btn primary onClick={accept} disabled={busy || chosen.length === 0 || (reviewing === "paste" && hasErrors) || (guest && chosenChanged > 0) || (guest && local)}>
-              {busy ? "Working…" : `Trust ${plural(chosen.length, "key")} on ${runner.name}`}
+              {busy ? "Working…" : `Trust ${count(chosen.length, "key")} on ${runner.name}`}
             </Btn>
           )}
         </div>
@@ -846,7 +846,7 @@ export function HostKeysDialog({
             <div style={prose()}>
               {queued.hosts.length > 0 ? (
                 <>
-                  Asked {runner.name} to scan {plural(queued.hosts.length, "host")}. Keys appear here as it reports them, usually within a
+                  Asked {runner.name} to scan {count(queued.hosts.length, "host")}. Keys appear here as it reports them, usually within a
                   few seconds. A host it cannot reach never appears.
                 </>
               ) : (
@@ -857,7 +857,7 @@ export function HostKeysDialog({
           {reviewing === "scan" && queued && queued.skipped.length > 0 && (
             <AlertBanner type="warning">
               <div>
-                <strong>{plural(queued.skipped.length, "host")} not scanned.</strong> Provide {queued.skipped.length === 1 ? "its key" : "their keys"}{" "}
+                <strong>{count(queued.skipped.length, "host")} not scanned.</strong> Provide {byCount(queued.skipped.length, "its key", "their keys")}{" "}
                 with <em>Paste keys</em>.
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                   {queued.skipped.map((s) => (
@@ -876,8 +876,8 @@ export function HostKeysDialog({
               {candidates.unverifiable > 0 && (
                 <>
                   {" "}
-                  {plural(candidates.unverifiable, "key")} recorded before this version cannot be verified and{" "}
-                  {candidates.unverifiable === 1 ? "is" : "are"} left out; scan {candidates.unverifiable === 1 ? "that host" : "those hosts"} from{" "}
+                  {count(candidates.unverifiable, "key")} recorded before this version cannot be verified and{" "}
+                  {byCount(candidates.unverifiable, "is", "are")} left out; scan {byCount(candidates.unverifiable, "that host", "those hosts")} from{" "}
                   {runner.name} instead.
                 </>
               )}
@@ -953,7 +953,7 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
           <div style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${c.border}` }}>
             <span style={{ fontSize: c.fontBody, fontWeight: 600, color: c.text }}>Host keys awaiting review</span>
             <span style={{ fontSize: c.fontXs, color: c.warning }}>
-              {total} {total === 1 ? "key" : "keys"}
+              {total} {byCount(total, "key", "keys")}
             </span>
           </div>
           <div style={{ padding: "6px 14px 10px" }}>
@@ -968,7 +968,7 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
                   <div style={{ flex: 1, fontSize: c.fontSm, color: c.text }}>
                     <strong>{g.runner.name}</strong>{" "}
                     <span style={{ color: c.textSec }}>
-                      {g.count} {g.count === 1 ? "key" : "keys"}
+                      {g.count} {byCount(g.count, "key", "keys")}
                     </span>
                   </div>
                   <Btn small primary onClick={() => setReviewing(g.runner)} ariaLabel={`Review host keys for ${g.runner.name}`}>
@@ -1004,20 +1004,20 @@ export function PendingKeysBanner({ refreshKey, onChanged }: { refreshKey: numbe
 
 // ── What one runner trusts ───────────────────────────────────────────────────
 
-const when = (iso?: string | null) => (iso ? fmtInAppZone(iso) : "");
+const when = (iso?: string | null) => (iso ? fmtStampFull(iso) : "");
 
 function FileState({ k, local }: { k: LedgerRow; local?: boolean }) {
-  if (local) return <Chip tone="success" title="The local runner verifies against this record directly: an approved key is in force at once">In force</Chip>;
-  if (!k.deliveredAt) return <Chip tone="info" title="The runner receives it on its next poll">Not yet sent</Chip>;
-  if (k.presentInFile === true) return <Chip tone="success">In the file</Chip>;
+  if (local) return <ToneBadge tone="success" title="The local runner verifies against this record directly: an approved key is in force at once">In force</ToneBadge>;
+  if (!k.deliveredAt) return <ToneBadge tone="info" title="The runner receives it on its next poll">Not yet sent</ToneBadge>;
+  if (k.presentInFile === true) return <ToneBadge tone="success">In the file</ToneBadge>;
   if (k.presentInFile === false) {
     return (
-      <Chip tone="warning" title="The runner's last report of its known_hosts file does not include this key">
+      <ToneBadge tone="warning" title="The runner's last report of its known_hosts file does not include this key">
         Not in the file
-      </Chip>
+      </ToneBadge>
     );
   }
-  return <Chip tone="muted" title="The runner has not reported its known_hosts file since this key was sent">Sent</Chip>;
+  return <ToneBadge tone="muted" title="The runner has not reported its known_hosts file since this key was sent">Sent</ToneBadge>;
 }
 
 /**
@@ -1102,8 +1102,8 @@ export function TrustedHostKeys({
       {note && <AlertBanner type="success" onDismiss={() => setNote(null)}>{note}</AlertBanner>}
       {missing.length > 0 && (
         <AlertBanner type="warning">
-          {missing.length} approved {missing.length === 1 ? "key is" : "keys are"} not in {runner.name}'s known_hosts file. Runs on{" "}
-          {missing.length === 1 ? "that host" : "those hosts"} will fail. Use <em>Send again</em> on each.
+          {missing.length} approved {byCount(missing.length, "key is", "keys are")} not in {runner.name}'s known_hosts file. Runs on{" "}
+          {byCount(missing.length, "that host", "those hosts")} will fail. Use <em>Send again</em> on each.
         </AlertBanner>
       )}
 
@@ -1206,11 +1206,11 @@ export function TrustedHostKeys({
                       <tr key={k.id}>
                         <td style={dense({ whiteSpace: "nowrap" })}>
                           {k.decision === "approved" ? (
-                            <Chip tone="muted" title={`No longer in force since ${when(k.supersededAt)}`}>Replaced</Chip>
+                            <ToneBadge tone="muted" title={`No longer in force since ${when(k.supersededAt)}`}>Replaced</ToneBadge>
                           ) : k.decision === "rejected" ? (
-                            <Chip tone="danger">Rejected</Chip>
+                            <ToneBadge tone="danger">Rejected</ToneBadge>
                           ) : (
-                            <Chip tone="warning">Removed</Chip>
+                            <ToneBadge tone="warning">Removed</ToneBadge>
                           )}
                         </td>
                         <td style={dense({ minWidth: 130 })}>
@@ -1290,17 +1290,17 @@ export function TrustedHostKeys({
                     </td>
                     <td style={dense({ whiteSpace: "nowrap" })}>
                       {e.marker === "revoked" ? (
-                        <Chip tone="danger" title="A @revoked line: the runner refuses this key">Revoked</Chip>
+                        <ToneBadge tone="danger" title="A @revoked line: the runner refuses this key">Revoked</ToneBadge>
                       ) : e.marker === "cert-authority" ? (
-                        <Chip tone="warning" title="A @cert-authority line: the runner trusts any host certificate this authority signed">
+                        <ToneBadge tone="warning" title="A @cert-authority line: the runner trusts any host certificate this authority signed">
                           Certificate authority
-                        </Chip>
+                        </ToneBadge>
                       ) : e.approvedHere ? (
-                        <Chip tone="success">Approved here</Chip>
+                        <ToneBadge tone="success">Approved here</ToneBadge>
                       ) : (
-                        <Chip tone="warning" title="Not approved in Cronomicon: it reached the file some other way">
+                        <ToneBadge tone="warning" title="Not approved in Cronomicon: it reached the file some other way">
                           Not approved here
-                        </Chip>
+                        </ToneBadge>
                       )}
                     </td>
                   </tr>
@@ -1387,7 +1387,7 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {gaps.length === 0 ? (
         <div style={{ fontSize: c.fontSm, color: c.textSec }}>
-          Every bound runner trusts all {hosts.length} {hosts.length === 1 ? "host" : "hosts"} of this scope.
+          Every bound runner trusts all {hosts.length} {byCount(hosts.length, "host", "hosts")} of this scope.
         </div>
       ) : (
         gaps.map((r) => (
@@ -1395,9 +1395,9 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span>
                 <strong>
-                  {r.missing} of {hosts.length} {hosts.length === 1 ? "host" : "hosts"} not yet trusted by {r.name}.
+                  {r.missing} of {hosts.length} {byCount(hosts.length, "host", "hosts")} not yet trusted by {r.name}.
                 </strong>{" "}
-                Its runs on {r.missing === 1 ? "that host" : "those hosts"} fail at the first connection.
+                Its runs on {byCount(r.missing, "that host", "those hosts")} fail at the first connection.
               </span>
               {canConfig && r.registered && (
                 <Btn small onClick={() => setScanFrom({ id: r.runnerId, name: r.name })} ariaLabel={`Scan this scope from ${r.name}`}>
@@ -1444,17 +1444,17 @@ export function ScopeKeyCoverage({ scopeId, bound, canConfig }: { scopeId: strin
                   {runners.map((r) => (
                     <td key={r.runnerId} style={td({ whiteSpace: "nowrap" })}>
                       {r.states[i] === "approved" ? (
-                        <Chip tone="success">Trusted</Chip>
+                        <ToneBadge tone="success">Trusted</ToneBadge>
                       ) : r.states[i] === "queued" ? (
-                        <Chip tone="info" title="Approved here; the runner receives the key on its next poll">
+                        <ToneBadge tone="info" title="Approved here; the runner receives the key on its next poll">
                           Approved, not yet sent
-                        </Chip>
+                        </ToneBadge>
                       ) : r.states[i] === "in-file" ? (
-                        <Chip tone="info" title="In the runner's own known_hosts file; not approved in Cronomicon">
+                        <ToneBadge tone="info" title="In the runner's own known_hosts file; not approved in Cronomicon">
                           In its file
-                        </Chip>
+                        </ToneBadge>
                       ) : (
-                        <Chip tone="warning">Not trusted</Chip>
+                        <ToneBadge tone="warning">Not trusted</ToneBadge>
                       )}
                     </td>
                   ))}
@@ -1553,7 +1553,7 @@ function HostKeyBatchModal({ batchId, onClose }: { batchId: string; onClose: () 
                 {list.map((k) => (
                   <tr key={k.id}>
                     <td style={dense({ whiteSpace: "nowrap" })}>
-                      <Chip tone={k.decision === "approved" ? "success" : k.decision === "rejected" ? "danger" : "warning"}>{k.decision}</Chip>
+                      <ToneBadge tone={k.decision === "approved" ? "success" : k.decision === "rejected" ? "danger" : "warning"}>{k.decision}</ToneBadge>
                       {k.decision === "approved" && k.supersededAt && <div style={under()}>since replaced</div>}
                     </td>
                     <td style={dense({ minWidth: 130 })}>

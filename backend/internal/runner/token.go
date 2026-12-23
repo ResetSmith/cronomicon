@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // hashToken is a local alias for auth.HashToken so this file doesn't need to
@@ -107,7 +109,10 @@ func (s *Service) HandleMintRegistrationToken(w http.ResponseWriter, r *http.Req
 			"request body must be valid JSON (optional: {\"label\": \"...\"})")
 		return
 	}
-	if len(req.Label) > 120 {
+	// 2.7.2 (item 21): a limit is in CHARACTERS, as the field's maxLength in
+	// the browser is and as the message says; it was counted in bytes, so a
+	// non-ASCII text the field accepted could be refused.
+	if utf8.RuneCountInString(req.Label) > 120 {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "validation_failed",
 			"label must be 120 characters or fewer")
 		return
@@ -135,7 +140,7 @@ func (s *Service) HandleMintRegistrationToken(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	ts := now()
+	ts := timetext.Now()
 	expiresAt := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
 	var labelVal any // NULL when empty
 	if req.Label != "" {
@@ -208,7 +213,7 @@ func (s *Service) RegistrationTokens(ctx context.Context) ([]registrationTokenIn
 	}
 	defer rows.Close()
 
-	nowTS := now()
+	nowTS := timetext.Now()
 	out := []registrationTokenInfo{}
 	for rows.Next() {
 		var t registrationTokenInfo
@@ -264,7 +269,7 @@ func (s *Service) HandleRevokeRegistrationToken(w http.ResponseWriter, r *http.R
 		return
 	}
 	if revokedAt == nil || *revokedAt == "" {
-		ts := now()
+		ts := timetext.Now()
 		res, err := s.db.ExecContext(r.Context(), `
 			UPDATE registration_tokens SET revoked_at = ? WHERE id = ? AND used_at IS NULL`,
 			ts, rowID)
@@ -352,7 +357,7 @@ func (s *Service) checkRegistrationToken(ctx context.Context, token string) (reg
 		return regTokenCheck{Code: "token_used", Msg: msg + " — tokens are single-use; mint a new one"}, nil
 	case revokedAt != nil && *revokedAt != "":
 		return regTokenCheck{Code: "unauthorized", Msg: "registration token revoked"}, nil
-	case expiresAt <= now():
+	case expiresAt <= timetext.Now():
 		return regTokenCheck{Code: "token_expired", Msg: "registration token expired (24h) — mint a new one"}, nil
 	case !agencyExists:
 		// LR-33: the agency this token was minted for is gone. There is no

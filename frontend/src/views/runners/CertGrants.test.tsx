@@ -64,7 +64,7 @@ describe("RunnerCertGrantsSection", () => {
     fireEvent.change(screen.getByLabelText("Grant for login"), { target: { value: "app" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove ops on old" }));
-    expect(screen.getByText(/Saving removes 1 grant\(s\), and revokes/)).toBeTruthy();
+    expect(screen.getByText(/Saving removes 1 grant, and revokes/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save grants" }));
     await waitFor(() => expect(PUT).toHaveBeenCalled());
     const [path, init] = PUT.mock.calls[0] as unknown as [string, { body: object }];
@@ -75,7 +75,7 @@ describe("RunnerCertGrantsSection", () => {
         { scopeId: "sc-web", principal: "app" },
       ],
     });
-    expect(await screen.findByText(/2 unexpired certificate\(s\) the removed grants covered were revoked/)).toBeTruthy();
+    expect(await screen.findByText(/2 unexpired certificates the removed grants covered were revoked/)).toBeTruthy();
   });
 
   it("warns that a runner with grants and no source addresses is certified for anywhere, and saves addresses", async () => {
@@ -107,6 +107,8 @@ describe("RunnerCertGrantsSection — each half keeps its own edits", () => {
       return { data: {}, error: undefined };
     });
     render(<RunnerCertGrantsSection runnerId="r1" kind="agent" ownerAgencyId="ag:FIN" canConfig />);
+    // No grant yet: compact, and opened by a click.
+    fireEvent.click(await screen.findByRole("button", { name: /^SSH certificates/ }));
     fireEvent.change(await screen.findByLabelText("Grant for login"), { target: { value: "deploy" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.change(screen.getByLabelText("Certificate source addresses"), { target: { value: "203.0.113.7" } });

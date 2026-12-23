@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 // publishManuals lives in a plain-JS sibling (with a .d.ts) rather than inline
@@ -11,6 +12,12 @@ import { publishManuals } from "./vite-manuals-plugin.js";
 // auth routes are proxied to the running backend on :8080.
 export default defineConfig({
   plugins: [react(), publishManuals()],
+  // 2.7.2: every test runs in UTC, however it is started (the package script,
+  // a bare `npx vitest`, an editor's runner), so a time means the same on
+  // every machine. A test about a zone sets the app zone itself.
+  test: {
+    env: { TZ: "UTC" },
+  },
   build: {
     outDir: "../backend/web/dist",
     emptyOutDir: true,

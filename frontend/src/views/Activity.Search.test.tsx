@@ -42,6 +42,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { Activity } from "./Activity";
+import { setAppZone } from "../utils/datetime";
 
 beforeEach(() => {
   calls.length = 0;
@@ -246,6 +247,21 @@ describe("Activity — custom range (AS-2)", () => {
     expect(q.queryByLabelText("Range start")).toBeNull();
     await pick(q);
     expect(q.getByLabelText("Range end")).toBeTruthy();
+  });
+
+  // 2.7.2 (F7): the digits are read in the APP zone (as every row is drawn),
+  // not the browser's. The tests run in UTC; the app zone here is Tokyo.
+  it("reads the typed range in the application's timezone", async () => {
+    setAppZone("Asia/Tokyo");
+    try {
+      const q = await renderActivity();
+      await pick(q);
+      fireEvent.change(q.getByLabelText("Range start"), { target: { value: "2026-08-14T09:00" } });
+      await waitFor(() => expect(last().from).toBe("2026-08-14T00:00:00Z"));
+      expect(q.getByText(/Times are Asia\/Tokyo/)).toBeTruthy();
+    } finally {
+      setAppZone(undefined);
+    }
   });
 
   it("sends both bounds as absolute instants", async () => {

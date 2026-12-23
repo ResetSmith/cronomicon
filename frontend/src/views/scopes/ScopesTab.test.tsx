@@ -28,6 +28,8 @@ let agencies: { id: string; name: string }[] = [];
 let repoNames: unknown[] = [{ id: "global", agencyId: "global", agencyName: "Global", canSync: true }];
 
 let ACCESS: unknown = null;
+const NO_INVENTORY = { editable: false, hasInventory: false };
+let inventory: unknown = NO_INVENTORY;
 vi.mock("../../api/access", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/access")>();
   return { ...actual, fetchMyAccess: vi.fn(async () => ACCESS), useMyAccess: () => ACCESS };
@@ -49,7 +51,7 @@ vi.mock("../../api/client", async (importOriginal) => {
             ? { data: bindingNotices }
             : path === "/git-repo-names"
               ? { data: { items: repoNames } }
-              : { data: { editable: false, hasInventory: false } },
+              : { data: inventory },
       ),
       DELETE: vi.fn(async (path: string, opts: { params?: unknown }) => {
         deletes.push({ path, params: opts.params });
@@ -338,7 +340,8 @@ describe("ScopesTab — no supported run types", () => {
     expand(q, "prod-web");
     // …and the expanded row says what and where.
     await waitFor(() => expect(q.getByText("infra-platform")).toBeTruthy());
-    expect(q.getByText("prod-web.ini")).toBeTruthy();
+    // The file is named twice since 2.7.2: whose the scope is, and its inventory file.
+    expect(q.getAllByText("prod-web.ini").map((n) => n.parentElement!.textContent)).toEqual(["Managed in Git: prod-web.ini", "Inventory fileprod-web.ini"]);
     expect(q.getByText("inventory/prod-web.cronomicon.yaml")).toBeTruthy();
     expect(q.getByText(/unknown directive/)).toBeTruthy();
     expect(q.getByText("line 2")).toBeTruthy();
@@ -684,9 +687,11 @@ describe("ScopesTab — the expanded panel's layout", () => {
     // 2.6.2: the inventory is a section that opens on demand, with the settings.
     const inventory = q.getByRole("button", { name: /^Inventory/ });
     expect(inventory.getAttribute("aria-expanded")).toBe("false");
-    expect(inventory.textContent).toMatch(/Groups and host variables/);
+    // It has none, and says so in place of what it would hold.
+    expect(inventory.parentElement!.textContent).toMatch(/None/);
     // The summary: the agency, where it runs, how it logs in, and the way to bind runners.
     expect(q.getByText("Any runner of Finance")).toBeTruthy();
+    expect(q.queryByText(/can take its jobs/)).toBeNull(); // unbound: the row does not say which are up
     expect(q.getByText("Keys")).toBeTruthy();
     expect(q.getByRole("button", { name: "Bind runners…" })).toBeTruthy();
     expect(q.getByText("host1.internal")).toBeTruthy();
@@ -697,7 +702,7 @@ describe("ScopesTab — the expanded panel's layout", () => {
     const heads = q.getAllByRole("button").filter((b) => b.hasAttribute("aria-expanded") && named.test(b.textContent ?? ""));
     expect(heads.map((b) => (b.textContent ?? "").match(named)![0])).toEqual(["Inventory", "Placement", "SSH logins"]);
         expect(placement.getAttribute("aria-expanded")).toBe("false");
-    expect(placement.textContent).toMatch(/Not bound to named runners/);
+    expect(placement.parentElement!.textContent).toMatch(/Not bound to named runners/);
     expect(q.getByRole("button", { name: SSH_SECTION }).getAttribute("aria-expanded")).toBe("false");
     expect(q.queryByLabelText("Agency for edge-lab")).toBeNull();
     expect(q.queryByText(/No runner is named for this scope/)).toBeNull();
@@ -709,6 +714,52 @@ describe("ScopesTab — the expanded panel's layout", () => {
     expect(q.getAllByRole("button", { name: "Bind runners…" })).toHaveLength(1);
   });
 
+  // 2.7.2: the page went down when the document arrived (a hook under an early
+  // return), and every test above answers with one that never gets that far.
+  it("opens the inventory of a scope built in the app, with its actions", async () => {
+    inventory = { editable: true, hasInventory: true, raw: "[web]\nhost1.internal", parseStatus: "ok", projection: { groups: [{ name: "web", hosts: ["host1.internal"] }], hosts: [] } };
+    try {
+      const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1, hasInventory: true }], true);
+      const q = within(container);
+      expand(q, "edge-lab");
+      fireEvent.click(await waitFor(() => q.getByRole("button", { name: /^Inventory/ })));
+      expect(await q.findByRole("button", { name: "Upload…" })).toBeTruthy();
+      expect(q.getByRole("button", { name: "Import as SSH targets" })).toBeTruthy();
+      expect(q.getByLabelText("Inventory file to upload")).toBeTruthy();
+    } finally {
+      inventory = NO_INVENTORY;
+    }
+  });
+
+  it("does not fold the inventory over text being edited, and its heading follows what was read", async () => {
+    inventory = { editable: true, hasInventory: true, raw: "[web]\nhost1.internal", parseStatus: "ok", projection: { groups: [], hosts: [] } };
+    try {
+      // The list's row is older than the document: it says there is none.
+      const { container } = renderTab([{ ...LOCAL, agencies: [FIN], hostCount: 1, hasInventory: false }], true);
+      const q = within(container);
+      expand(q, "edge-lab");
+      const heading = () => q.getByRole("button", { name: /^Inventory/ });
+      await waitFor(heading);
+      expect(heading().parentElement!.textContent).toMatch(/None/);
+      fireEvent.click(heading());
+      await q.findByRole("button", { name: "Upload…" });
+      await waitFor(() => expect(heading().parentElement!.textContent).not.toMatch(/None/));
+
+      const bar = q.getByRole("button", { name: "Upload…" }).parentElement!;
+      fireEvent.click(within(bar).getByRole("button", { name: "Edit" }));
+      const box = q.getByPlaceholderText(/ansible_host=/) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: "[web]\nhost2.internal" } });
+      fireEvent.click(heading());
+      expect((q.getByPlaceholderText(/ansible_host=/) as HTMLTextAreaElement).value).toBe("[web]\nhost2.internal");
+      // Cancelled, it folds again.
+      fireEvent.click(within(box.parentElement!).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(heading());
+      expect(heading().getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      inventory = NO_INVENTORY;
+    }
+  });
+
   it("opens Placement by itself when no bound runner can claim work, or the scope is in several agencies", async () => {
     const stuck = { ...LOCAL, agencies: [FIN], boundRunners: [runner({ status: "offline" })] as never };
     const { container } = renderTab([stuck], true);
@@ -716,17 +767,25 @@ describe("ScopesTab — the expanded panel's layout", () => {
     expand(q, "edge-lab");
     const placement = await waitFor(() => q.getByRole("button", { name: PLACEMENT }));
     expect(placement.getAttribute("aria-expanded")).toBe("true");
-    expect(placement.textContent).toMatch(/1 bound, none can claim work/);
+    // The strip says it in the warning colour, naming the runner and its state;
+    // the section's folded heading says it too.
+    expect(q.getByText("No bound runner can take its jobs")).toBeTruthy();
+    expect(q.getByText(/\(offline\)/)).toBeTruthy();
     expect(q.getByText(/No bound runner can claim work right now/)).toBeTruthy();
     expect(q.getByRole("button", { name: "Change…" })).toBeTruthy();
+    fireEvent.click(placement);
+    expect(placement.parentElement!.textContent).toMatch(/1 bound, none can claim work/);
     cleanup();
+    localStorage.clear();
+    resetSectionChoicesForTests();
 
     const healthy = renderTab([{ ...LOCAL, agencies: [FIN], boundRunners: [runner({})] as never }], true);
     const h = within(healthy.container);
     expand(h, "edge-lab");
     const closed = await waitFor(() => h.getByRole("button", { name: PLACEMENT }));
     expect(closed.getAttribute("aria-expanded")).toBe("false");
-    expect(closed.textContent).toMatch(/1 bound runner$/);
+    expect(closed.parentElement!.textContent).toMatch(/1 bound runner▶$/);
+    expect(h.getByText("Its runner is connected")).toBeTruthy();
     cleanup();
 
     const several = renderTab([{ ...LOCAL, agencies: [FIN, { id: "ag-tax", name: "Tax" }] }], true);

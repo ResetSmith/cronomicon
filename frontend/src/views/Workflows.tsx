@@ -1,6 +1,6 @@
 import { Fragment, Suspense, lazy, useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api, csrfHeader, fetchCapabilities } from "../api/client";
+import { api, csrfHeader, fetchCapabilities, errMsg } from "../api/client";
 import { useAgencyOptional } from "../agency";
 import { agenciesFor, isGlobalFor, useMyAccess } from "../api/access";
 import { DownloadFilesButton } from "../components/DownloadFiles";
@@ -13,10 +13,12 @@ import { useGet } from "../hooks";
 import { RefreshScope } from "../components/RefreshScope";
 import { c } from "../theme";
 import { useNameDisambiguator } from "../utils/disambiguate";
-import { badgeStyle, fmtTime, type Workflow } from "./workflows/shared";
+import { badgeStyle, type Workflow } from "./workflows/shared";
 import { StepChain } from "./workflows/StepChain";
 import { normalizeGraph } from "./workflows/graphView";
 import { WorkflowRunsTable } from "./workflows/WorkflowRunsTable";
+import { WorkflowStatusStrip } from "./workflows/WorkflowStatusStrip";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
 import { rollupKey, useCalendarRollupMap } from "./scheduling/calendars";
 import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactions";
 import { ReactionPanels } from "./scheduling/ReactionPanels";
@@ -28,14 +30,16 @@ const WorkflowCanvasLazy = lazy(() =>
 );
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
-import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, RefreshButton, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagEditor, TagFilterSelect, Toast, jobStatusLabel, matchesStatus, matchesTags, statusLabel, statusTone, agencySortKey } from "../components/ui";
+import { AlertBanner, Btn, BtnLink, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagFilterSelect, Toast, statusLabel, matchesStatus, matchesTags, statusTone, agencySortKey } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
 import { RenameDialog } from "../components/RenameDialog";
-import { fmtInAppZone } from "../utils/datetime";
+import { fmtInAppZone, fmtStamp, nextHourInAppZone } from "../utils/datetime";
+import { ZoneDateTimeInput } from "../components/ZoneDateTimeInput";
 import { useInCentral } from "../components/CentralRunsNothing";
 import { TodayForbiddenNote } from "./scheduling/TodayForbiddenNote";
+import { byCount } from "../utils/words";
 
 // F-3: the tabs no longer carry their own predicates. Each one is just its
 // canonical label, matched by `matchesStatus` — the same fold the row's own
@@ -181,10 +185,34 @@ function WorkflowAnnotation({
   );
 }
 
+function WorkflowManaged({ w }: { w: Workflow }) {
+  const [moveState, setMoveState] = useState<string | null>(null);
+  return (
+    <Section title="Where it is managed" collapseId="workflows.managed" defaultOpen={false} keepMounted mark={moveState ?? undefined}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
+        {w.uid && w.id != null && (
+          <MovePanel
+            kind="workflow"
+            uid={w.uid}
+            name={w.name ?? "workflow"}
+            source={w.source}
+            download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }}
+            onState={setMoveState}
+          />
+        )}
+      </div>
+    </Section>
+  );
+}
+
 export function Workflows() {
   const inCentral = useInCentral(); // 2.5.3 CA-12: Central has no create actions
   const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
+  // How many runs the open workflow has had (its strip's count), and whose the
+  // count is: the next row opened must not read the last one's. null while unread.
+  const [runsOf, setRunsOf] = useState<{ id: number; n: number | null } | null>(null);
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
@@ -386,7 +414,7 @@ export function Workflows() {
     });
     setBusyId(null);
     if (err) {
-      setActionError(`Trigger failed for ${wf.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
+      setActionError(`Trigger failed for ${wf.name}: ${errMsg(err)}`);
       return;
     }
     // FX-E2 — the "ops notified" variant is gone with notifyOnTrigger itself:
@@ -399,14 +427,15 @@ export function Workflows() {
   // AR — "Run later": park the trigger as a pending run at a chosen instant.
   // Visible on Schedules → Upcoming (badged ad-hoc, cancellable) until it fires.
   const [laterFor, setLaterFor] = useState<Workflow | null>(null);
-  const [laterAt, setLaterAt] = useState("");
+  // 2.7.2 (F7): an instant, typed in the app zone (ZoneDateTimeInput).
+  const [laterAt, setLaterAt] = useState<string | null>(null);
   const scheduleLater = async () => {
     if (!laterFor) return;
-    const d = new Date(laterAt);
-    if (!laterAt.trim() || Number.isNaN(d.getTime())) {
+    if (!laterAt) {
       setActionError("Pick a valid date and time.");
       return;
     }
+    const d = new Date(laterAt);
     setBusyId(laterFor.id);
     setActionError(null);
     const { error: err } = await api.POST("/workflows/{workflowId}/trigger", {
@@ -415,12 +444,12 @@ export function Workflows() {
     });
     setBusyId(null);
     if (err) {
-      setActionError(`Schedule failed for ${laterFor.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
+      setActionError(`Schedule failed for ${laterFor.name}: ${errMsg(err)}`);
       return;
     }
-    fireToast(`Run scheduled: ${laterFor.name} · ${fmtInAppZone(d.toISOString(), { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`);
+    fireToast(`Run scheduled: ${laterFor.name} · ${fmtInAppZone(d.toISOString(), { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`);
     setLaterFor(null);
-    setLaterAt("");
+    setLaterAt(null);
     setRefresh((n) => n + 1);
   };
 
@@ -433,7 +462,7 @@ export function Workflows() {
     });
     setBusyId(null);
     if (err) {
-      setActionError(`Update failed for ${wf.name}: ${(err as { message?: string })?.message ?? "request failed"}`);
+      setActionError(`Update failed for ${wf.name}: ${errMsg(err)}`);
       return;
     }
     fireToast(wf.disabled ? `Workflow resumed: ${wf.name}` : `Workflow paused: ${wf.name}`);
@@ -513,8 +542,8 @@ export function Workflows() {
             {/* FX-8 — one flag, one word. `w.disabled` used to render as "disabled"
                 here, "Paused" in the Result column and "Pause"/"Resume" on the button,
                 so an operator scanning for the state the button names never found it.
-                jobStatusLabel is the single source, exactly as Jobs uses it. */}
-            {w.disabled && <span style={badgeStyle(c.textSec)}>{jobStatusLabel("paused")}</span>}
+                statusLabel is the single source, exactly as Jobs uses it. */}
+            {w.disabled && <span style={badgeStyle(c.textSec)}>{statusLabel("paused")}</span>}
           </div>
           {w.description && <div style={{ fontSize: c.fontXs, color: c.textSec, marginTop: 2 }}>{w.description}</div>}
         </>
@@ -529,7 +558,7 @@ export function Workflows() {
       tdStyle: { color: c.textSec },
       cell: ({ wf: w }) => {
         const n = (w.steps ?? []).length;
-        return `${n} step${n !== 1 ? "s" : ""}`;
+        return `${n} step${byCount(n, "", "s")}`;
       },
     },
     {
@@ -560,7 +589,7 @@ export function Workflows() {
       width: COL_W.lastRun,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => fmtTime(w.lastRunAt),
+      cell: ({ wf: w }) => fmtStamp(w.lastRunAt),
     },
     {
       key: "nextRun",
@@ -569,7 +598,7 @@ export function Workflows() {
       width: COL_W.nextRun,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => (w.disabled ? <EmptyCell /> : fmtTime(w.nextRunAt)),
+      cell: ({ wf: w }) => (w.disabled ? <EmptyCell /> : fmtStamp(w.nextRunAt)),
     },
     {
       key: "critical",
@@ -590,7 +619,7 @@ export function Workflows() {
       fixed: true,
       cell: ({ wf: w }) => (
         <span style={badgeStyle(w.disabled ? c.textSec : statusTone(w.status).color)}>
-          {w.disabled ? jobStatusLabel("paused") : statusLabel(w.status ?? "") || "—"}
+          {w.disabled ? statusLabel("paused") : statusLabel(w.status ?? "") || "—"}
         </span>
       ),
     },
@@ -608,7 +637,7 @@ export function Workflows() {
       width: COL_W.createdAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => fmtDateTime(w.createdAt),
+      cell: ({ wf: w }) => fmtStamp(w.createdAt),
     },
     {
       key: "lastModifiedAt",
@@ -617,7 +646,7 @@ export function Workflows() {
       width: COL_W.lastModifiedAt,
       fixed: true,
       tdStyle: { color: c.textSec, whiteSpace: "nowrap" },
-      cell: ({ wf: w }) => fmtDateTime(w.lastModifiedAt),
+      cell: ({ wf: w }) => fmtStamp(w.lastModifiedAt),
     },
     {
       key: "actions",
@@ -639,10 +668,7 @@ export function Workflows() {
               disabled={busyId === w.id}
               title="Schedule a one-time run of this workflow"
               onClick={() => {
-                const d = new Date(Date.now() + 60 * 60 * 1000);
-                d.setMinutes(0, 0, 0);
-                const pad = (n: number) => String(n).padStart(2, "0");
-                setLaterAt(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`);
+                setLaterAt(nextHourInAppZone());
                 setLaterFor(w);
               }}
             >
@@ -652,9 +678,7 @@ export function Workflows() {
           {/* Edit only for cronomicon rows the caller may compose (hidden for git
               rows + non-admins). Delete lives in the editor behind a confirm. */}
           {canComposeHere && w.source === "cronomicon" && (
-            <Link to={`/workflow-editor?id=${w.id}`} style={{ textDecoration: "none" }}>
-              <Btn small>Edit</Btn>
-            </Link>
+            <BtnLink to={`/workflow-editor?id=${w.id}`}>Edit</BtnLink>
           )}
           <ExpandChevron open={expanded === w.id} />
         </div>
@@ -698,9 +722,12 @@ export function Workflows() {
                   detail fetch, the runs table and the reaction panels all
                   re-fetch together. Refresh leads the strip. */}
               <RefreshScope>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
-                <RefreshButton />
-                <span style={{ display: "flex", gap: 6 }}>
+              {/* 2.7.2 — the job panel's format (panelParts.tsx): whose it is
+                  and what can be done, how it is doing, its setup, its runs. */}
+              <PanelStack>
+              <PanelBar
+                actions={
+                <>
                   {/* FX-8 — the same gate its siblings carry (Run at :280, Edit/Delete on
                       canCompose): pausing a workflow is a trigger-class action, so a
                       Viewer should not be offered it. No source gate — verified against
@@ -742,30 +769,46 @@ export function Workflows() {
                       Delete
                     </Btn>
                   )}
-                </span>
-              </div>
+                </>
+                }
+              >
+                <OwnerWords source={w.source} sourcePath={w.sourcePath} />
+              </PanelBar>
 
-              <div style={{ display: "flex", gap: 36, flexWrap: "wrap", alignItems: "flex-start", marginTop: 14 }}>
-                <div style={{ flex: "2 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-                  {/* AN-3 — above Steps, for the reason the jobs twin sits above
-                      the overview grid: it says what this is and who owns it,
-                      which you need before the graph underneath means anything. */}
-                  <WorkflowAnnotation
-                    w={w}
-                    resolve={(base) => inlineAnnotation.valueFor(w, base)}
-                    onSave={(next) => inlineAnnotation.save(w, next)}
-                    error={inlineAnnotation.errors[String(w.id)]}
-                  />
+              {/* AN-3 — the notes stay above Steps: they say what this is and
+                  who owns it before the graph underneath means anything. */}
+              <WorkflowStatusStrip w={w} refresh={refresh} onTotal={(n) => setRunsOf((cur) => (cur?.id === w.id && cur.n === n ? cur : { id: w.id, n }))}>
+                <WorkflowAnnotation
+                  w={w}
+                  resolve={(base) => inlineAnnotation.valueFor(w, base)}
+                  onSave={(next) => inlineAnnotation.save(w, next)}
+                  error={inlineAnnotation.errors[String(w.id)]}
+                />
+              </WorkflowStatusStrip>
 
-                  {/* 2.6.0 DS5 — a Git-owned workflow says where it is changed,
-                      which is why the strip above offers no Edit (DS-2). */}
-                  {w.source === "git" && <ManagedInGit kind="workflow" sourcePath={w.sourcePath} agencyId={w.ownerAgency} />}
-                  {/* 2.6.1 HO5 — handed over to its repository, or kept in
-                      the app when its file is removed, staying itself. */}
-                  {w.uid && w.id != null && (
-                    <MovePanel kind="workflow" uid={w.uid} name={w.name ?? "workflow"} source={w.source} download={{ kind: "workflow", id: w.id, name: w.name ?? "workflow" }} />
-                  )}
+              <Sheet columns>
+                <SheetColumn>
+                  {/* 2.7.0 — the step graph has the room of a whole column; the
+                      runs are below both (as on Jobs). */}
+                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps" unset={(w.steps ?? []).length === 0 && "None"}>
+                    {/* WC-R1: the numbered chain for graphs it can draw honestly;
+                        the dagre canvas (pan/zoom/minimap) once the graph nests
+                        containers inside branch arms — which StepChain flattens —
+                        or grows past a single readable horizontal row. */}
+                    {(() => {
+                      const g = normalizeGraph(w.steps ?? []);
+                      return g.useCanvas ? (
+                        <Suspense fallback={<div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading graph…</div>}>
+                          <WorkflowCanvasLazy steps={g.def} height={420} />
+                        </Suspense>
+                      ) : (
+                        <StepChain steps={w.steps ?? []} />
+                      );
+                    })()}
+                  </Section>
+                </SheetColumn>
 
+                <SheetColumn>
                   {/* CAL-12 — "does this workflow run on holidays?" in one place.
                       Taken from the server's roll-up (one /schedules fetch for the
                       page): unlike the Jobs detail, a workflow catalog row carries
@@ -782,39 +825,19 @@ export function Workflows() {
                       CROSS-workflow coupling is not visible anywhere else. */}
                   <ReactionPanels edges={reactionEdges} kind="workflow" source={w.source} name={w.name} />
 
-                  <Section
-                    title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+                  <TagsSection
                     collapseId="workflows.tags"
-                    info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
-                  >
-                    <TagEditor tags={tags} onChange={(next) => inlineTags.save(w, next)} />
-                    {inlineTags.errors[String(w.id)] && (
-                      <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{inlineTags.errors[String(w.id)]}</div>
-                    )}
-                  </Section>
-                </div>
+                    tags={tags}
+                    onChange={(next) => inlineTags.save(w, next)}
+                    error={inlineTags.errors[String(w.id)]}
+                  />
 
-                {/* 2.7.0 — the step graph takes the right column, where it has
-                    the room; the runs are below both columns (as on Jobs). */}
-                <div style={{ flex: "1.9 1 430px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
-                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">
-                    {/* WC-R1: the numbered chain for graphs it can draw honestly;
-                        the dagre canvas (pan/zoom/minimap) once the graph nests
-                        containers inside branch arms — which StepChain flattens —
-                        or grows past a single readable horizontal row. */}
-                    {(() => {
-                      const g = normalizeGraph(w.steps ?? []);
-                      return g.useCanvas ? (
-                        <Suspense fallback={<div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading graph…</div>}>
-                          <WorkflowCanvasLazy steps={g.def} height={420} />
-                        </Suspense>
-                      ) : (
-                        <StepChain steps={w.steps ?? []} />
-                      );
-                    })()}
-                  </Section>
-                </div>
-              </div>
+                  {/* 2.6.0 DS5, 2.6.1 HO5 — whose file it is, and the workflow's
+                      move between its repository and the app. Folded, as a job's:
+                      it is read once. Mounted, so a mark shows on the heading. */}
+                  {(w.source === "git" || (w.uid && w.id != null)) && <WorkflowManaged w={w} />}
+                </SheetColumn>
+              </Sheet>
 
               {/* Recent runs at the panel's full width: the shared
                   WorkflowRunsTable, pinned to this workflow, with History's
@@ -823,8 +846,8 @@ export function Workflows() {
                   "Recent Workflow Runs" table: with the table in the row, the
                   bottom copy only duplicated History → Workflow Runs. One
                   storageKey across all rows, like the Jobs drill-in. */}
-              <div style={{ marginTop: 22 }}>
-                <Section title="Recent runs" collapseId="workflows.runs">
+              <Sheet>
+                <Section title="Recent runs" collapseId="workflows.runs" unset={runsOf?.id !== w.id || runsOf.n == null ? undefined : runsOf.n === 0 && "None yet"}>
                   <WorkflowRunsTable
                     compact
                     wide
@@ -833,7 +856,8 @@ export function Workflows() {
                     storageKey="workflow-panel-runs"
                   />
                 </Section>
-              </div>
+              </Sheet>
+              </PanelStack>
               </RefreshScope>
             </DetailCell>
           </tr>
@@ -881,9 +905,7 @@ export function Workflows() {
           <div>No workflows yet. Workflows are synced from the workflows/ directory of the definitions repo, or authored in the workflow editor.</div>
           {canComposeHere && (
             <div style={{ marginTop: 12 }}>
-              <Link to="/workflow-editor" style={{ textDecoration: "none" }}>
-                <Btn small>Create a workflow</Btn>
-              </Link>
+              <BtnLink to="/workflow-editor">Create a workflow</BtnLink>
             </div>
           )}
         </div>
@@ -935,14 +957,9 @@ export function Workflows() {
           <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 12, lineHeight: 1.5 }}>
             Schedules a <strong>one-time run</strong> of this workflow. It appears under{" "}
             <strong>Schedules → Upcoming</strong> (badged <em>ad-hoc</em>) until it fires, where it can be
-            cancelled. Entered in your timezone.
+            cancelled.
           </div>
-          <input
-            type="datetime-local"
-            value={laterAt}
-            onChange={(e) => setLaterAt(e.target.value)}
-            style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, padding: "6px 8px", fontSize: c.fontSm, width: 220 }}
-          />
+          <ZoneDateTimeInput value={laterAt} onChange={setLaterAt} ariaLabel="Run at" />
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
             <Btn small onClick={() => setLaterFor(null)}>Cancel</Btn>
             <Btn small primary disabled={busyId === laterFor.id} onClick={scheduleLater}>
@@ -980,7 +997,7 @@ export function Workflows() {
               <>
                 <div style={{ color: c.danger, marginBottom: 10 }}>{delBlock}</div>
                 Deleting anyway keeps those reactions rather than removing them: they will show as{" "}
-                <strong>missing</strong> on <Link to="/schedules?tab=reactions">Schedules → Reactions</Link> and can
+                <strong>missing</strong> on <Link to="/schedules?tab=reactions" style={{ color: c.primary }}>Schedules → Reactions</Link> and can
                 never fire until you repoint or delete them.
               </>
             ) : (
@@ -1023,9 +1040,3 @@ const td: React.CSSProperties = { padding: "10px 16px", verticalAlign: "top" };
 // wider than the window.
 const pinnedScroll: React.CSSProperties = { overflowX: "auto" };
 
-// Absolute app-zone datetime for the Created On / Last Edited columns (V1.1-17);
-// `—` when null (git rows). Routes through the shared app-zone formatter (§5.2).
-// Distinct from the compact fmtTime used for run times.
-function fmtDateTime(v?: string | null): string {
-  return fmtInAppZone(v);
-}

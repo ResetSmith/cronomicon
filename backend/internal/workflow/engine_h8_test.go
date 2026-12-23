@@ -46,11 +46,17 @@ func waitWorkflowDone(t *testing.T, pool *sql.DB, wfTraceID string, timeout time
 
 func workflowEndCount(t *testing.T, pool *sql.DB, wfTraceID string) int {
 	t.Helper()
+	// The engine writes the row just after the status waitWorkflowDone waits
+	// for, so give the first one a moment to arrive.
 	var n int
-	if err := pool.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='workflow-end' AND trace_id=?`, wfTraceID).Scan(&n); err != nil {
-		t.Fatalf("count workflow-end: %v", err)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if err := pool.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='workflow-end' AND trace_id=?`, wfTraceID).Scan(&n); err != nil {
+			t.Fatalf("count workflow-end: %v", err)
+		}
+		if n > 0 || time.Now().After(deadline) {
+			return n
+		}
 	}
-	return n
 }
 
 // TestTrigger_DuplicateJobName_NoHalt (PP-H8 a): the same job name in two steps

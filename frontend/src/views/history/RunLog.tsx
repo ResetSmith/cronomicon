@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, errMsg } from "../../api/client";
 import { c } from "../../theme";
-import { CopyButton } from "../../components/ui";
+import { CopyButton, fieldLabelStyle, smallBtnBox } from "../../components/ui";
 import { ErrorMsg, Loading } from "./shared";
+import { readChoice, writeChoice } from "../../utils/storage";
 
 // Shared redacted-log viewer for a single run (WB-O1). The run's trace id is the
 // log key for GET /runs/{traceId}/log — the same endpoint the executions drill-in
@@ -38,18 +39,10 @@ const LOG_HEIGHT = { column: 400, wide: 600 } as const;
 const TALL_KEY = "am_log_tall";
 const TALL_HEIGHT = "calc(100vh - 160px)";
 function readTall(): boolean {
-  try {
-    return localStorage.getItem(TALL_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readChoice(TALL_KEY) === "1";
 }
 function writeTall(v: boolean) {
-  try {
-    localStorage.setItem(TALL_KEY, v ? "1" : "0");
-  } catch {
-    /* private browsing — this visit only */
-  }
+  writeChoice(TALL_KEY, v ? "1" : "0");
 }
 
 export function RunLog({
@@ -92,7 +85,7 @@ export function RunLog({
       if (res.error) {
         // A failed TICK keeps the buffer: a transient blip must not blank a log
         // someone is reading. A failed FIRST load is the real error.
-        if (initial) setError(String((res.error as { message?: string })?.message ?? "request failed"));
+        if (initial) setError(errMsg(res.error));
         return;
       }
       const chunk = (res.data as unknown as string) ?? "";
@@ -114,7 +107,7 @@ export function RunLog({
       else if (initial) setText("");
       setError(null);
     } catch (e) {
-      if (initial) setError(String((e as { message?: string })?.message ?? "request failed"));
+      if (initial) setError(errMsg(e));
     }
   };
 
@@ -170,9 +163,7 @@ export function RunLog({
     <div>
       {label && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textSec, textTransform: "uppercase", letterSpacing: 0.7 }}>
-            {label}
-          </span>
+          <span style={fieldLabelStyle("0")}>{label}</span>
           {active && <TailingChip />}
         </div>
       )}
@@ -196,17 +187,8 @@ export function RunLog({
               onClick={toggleTall}
               aria-pressed={tall}
               title={tall ? "Back to the usual height" : "Make the log nearly as tall as the window"}
-              style={{
-                padding: "5px 12px",
-                borderRadius: c.radiusChip,
-                border: `1px solid ${c.border}`,
-                background: c.panel,
-                color: c.text,
-                fontFamily: c.sans,
-                fontSize: c.fontXs,
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
+              // Over the log's own text, so filled where a Btn is clear.
+              style={{ ...smallBtnBox(), background: c.panel, color: c.text, cursor: "pointer" }}
             >
               {tall ? "Shorter" : "Taller"}
             </button>
@@ -239,19 +221,7 @@ export function RunLog({
             <button
               type="button"
               onClick={() => setFollowing(true)}
-              style={{
-                position: "absolute",
-                right: 12,
-                bottom: 12,
-                padding: "3px 9px",
-                borderRadius: c.radiusChip,
-                border: `1px solid ${c.border}`,
-                background: c.panel,
-                color: c.textSec,
-                fontFamily: c.sans,
-                fontSize: c.fontXs,
-                cursor: "pointer",
-              }}
+              style={{ ...smallBtnBox(), position: "absolute", right: 12, bottom: 12, background: c.panel, color: c.text, cursor: "pointer" }}
             >
               ↓ Resume following
             </button>

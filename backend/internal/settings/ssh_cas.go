@@ -22,6 +22,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/sshca"
 	_ "github.com/ResetSmith/cronomicon/internal/sshca/all" // every issuer kind
 	"github.com/ResetSmith/cronomicon/internal/sshca/builtin"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // SSH certificates (2.5.8 SC): each agency picks who signs its runs'
@@ -237,7 +238,7 @@ func CreateBuiltinSSHCA(ctx context.Context, database *sql.DB, cfg *config.Confi
 	}
 	publicKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 	fingerprint := ssh.FingerprintSHA256(pub)
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {

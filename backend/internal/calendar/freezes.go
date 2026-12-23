@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ResetSmith/cronomicon/internal/agencyid"
 )
 
 // Every freeze in force (2.5.9 FO-4, FO-5, FO-6, FO-8, FO-13): the
@@ -132,11 +134,11 @@ func ReadFreezesNow(ctx context.Context, database *sql.DB, t time.Time, loc *tim
 		out.Installation = &FreezeInForce{Kind: FreezeKindInstallation, SetAt: f.SetAt, Reason: f.Reason, From: f.From, Until: f.Until}
 	}
 	rows, err := database.QueryContext(ctx, `
-		SELECT COALESCE(NULLIF(c.owner_agency, ''), 'global'), COALESCE(a.name, ''), COALESCE(c.uid, ''), c.name, COALESCE(d.label, '')
+		SELECT `+agencyid.Owner("c.owner_agency")+`, COALESCE(a.name, ''), COALESCE(c.uid, ''), c.name, COALESCE(d.label, '')
 		  FROM calendars c
 		  JOIN calendar_days d
 		    ON d.calendar_owner = c.owner_agency AND d.calendar_source = c.source AND d.calendar_name = c.name
-		  LEFT JOIN agencies a ON a.id = COALESCE(NULLIF(c.owner_agency, ''), 'global')
+		  LEFT JOIN agencies a ON a.id = `+agencyid.Owner("c.owner_agency")+`
 		 WHERE c.global = 1 AND d.day = ?
 		 ORDER BY 1, c.name`, out.Day)
 	if err != nil {

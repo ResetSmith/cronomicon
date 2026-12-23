@@ -3,7 +3,8 @@
 // app keeps one visual language. Everything reads the mutable `c` tokens during
 // render (theme.ts), so components repaint on theme toggle via the Outlet
 // remount in Shell.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { Link } from "react-router-dom";
 import { c } from "../theme";
 import { useTheme } from "../theme-context";
 import { useRefreshAction } from "./RefreshScope";
@@ -16,12 +17,12 @@ import shellIconLight from "../assets/shell-tips-light.webp";
 import shellIconDark from "../assets/shell-tips-dark.webp";
 import { globalAgencyName } from "../globalName";
 import { useSectionOpen } from "./sectionChoices";
+// 2.7.2: the one way a moment is drawn (its own module, as sectionChoices is).
+export { When } from "./When";
 
 // ── Status → color/tint ──────────────────────────────────────────────────────
 // Maps semantic run/job statuses onto the palette. `bg` uses the prototype's
 // tinted background tokens so badges/banners match exactly.
-export type Status = "success" | "warning" | "danger" | "running" | "info" | "paused" | "idle";
-
 export function statusTone(status?: string | null): { color: string; bg: string } {
   switch (status) {
     case "success":
@@ -51,7 +52,9 @@ export function statusTone(status?: string | null): { color: string; bg: string 
 
 // statusLabel is the canonical display vocabulary (V1.1-4). One labelled set
 // across the app — Success · Failed · Warn · Skipped · Running · Paused — with
-// the raw wire/DB aliases folded in (killed→Failed, queued→Running, ok→Success).
+// the raw wire/DB aliases folded in (killed→Failed, ok→Success). 2.7.2 (P12-6): queued is
+// its own word, for a run as for a job: a run nobody has taken said "Running"
+// beside a log that said it was waiting to start.
 // `idle` is a job state (never a run result). Unknown values are title-cased.
 export function statusLabel(status?: string | null): string {
   switch (status) {
@@ -72,8 +75,9 @@ export function statusLabel(status?: string | null): string {
     case "cancelled":
       return "Cancelled";
     case "running":
-    case "queued":
       return "Running";
+    case "queued":
+      return "Queued";
     case "paused":
       return "Paused";
     case "idle":
@@ -98,29 +102,8 @@ export const KILL_OUTCOMES: { value: KillOutcome; label: string; hint: string }[
   { value: "killed", label: "Stopped", hint: "Unclassified — a human ended it, nothing asserted about the work. Counts as a failure in health and History filters, exactly as today." },
   { value: "failure", label: "Failed", hint: "The work was going wrong. Same status a genuine failure would record." },
   { value: "success", label: "Success", hint: "The work was effectively done. In a workflow this lets the remaining steps proceed." },
-  { value: "warning", label: "Warning", hint: "Completed, but not cleanly." },
+  { value: "warning", label: "Warn", hint: "Completed, but not cleanly." },
 ];
-
-// jobStatusLabel is statusLabel's sibling for *job* states specifically. It
-// differs in one place: it does NOT fold queued→Running. A job whose next run
-// is merely queued should read "Queued" — the Dashboard can simultaneously show
-// "Running Now: 0", so collapsing the two would be wrong. Idle · Queued ·
-// Paused · Running for job states; anything else (a job surfacing a terminal
-// last-result) delegates to statusLabel.
-export function jobStatusLabel(status?: string | null): string {
-  switch (status) {
-    case "idle":
-      return "Idle";
-    case "queued":
-      return "Queued";
-    case "paused":
-      return "Paused";
-    case "running":
-      return "Running";
-    default:
-      return statusLabel(status);
-  }
-}
 
 // matchesStatus is the canonical *filter* predicate, and the reason there is no
 // second alias table anywhere (VF-9/F-3). A status filter shows the operator a
@@ -357,6 +340,83 @@ export function StatTile({ label, value, color, tint }: { label: string; value: 
       <div style={{ fontSize: c.fontTitle, fontWeight: 700, color: color || c.primary, lineHeight: 1.1 }}>{value}</div>
       <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.6, color: c.textMuted, marginTop: 5 }}>{label}</div>
     </div>
+  );
+}
+
+// ── Para, Mono, SubLabel (2.7.2 F17) ─────────────────────────────────────────
+// A paragraph of explanation in a panel, in a tone; an id or a key in mono;
+// a sub-heading. Two or three screens each had a copy.
+export function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
+  const color =
+    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
+  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
+}
+
+export function Mono({ children }: { children: ReactNode }) {
+  return <span style={{ fontFamily: c.mono, fontVariantNumeric: "tabular-nums", fontSize: c.fontXs, wordBreak: "break-all" }}>{children}</span>;
+}
+
+export function SubLabel({ children }: { children: ReactNode }) {
+  return <div style={fieldLabelStyle("2px 0 4px")}>{children}</div>;
+}
+
+// ── codeBlock (2.7.2 F17) ────────────────────────────────────────────────────
+// A block of code or values: a job's script, a script's body, a schedule's
+// values. Three copies, one without a height limit. With a limit it scrolls
+// both ways (overflowY stated: a browser computes it from overflowX anyway,
+// but saying so is what the next reader needs). Read at render (c.* tokens).
+export const codeBlock = (maxHeight?: number): CSSProperties => ({
+  margin: 0,
+  padding: "12px 14px",
+  background: c.panel2,
+  border: `1px solid ${c.border}`,
+  borderRadius: c.radiusSurface,
+  fontFamily: c.mono,
+  fontSize: c.fontXs,
+  lineHeight: 1.7,
+  color: c.textSec,
+  overflowX: "auto",
+  whiteSpace: "pre-wrap",
+  ...(maxHeight ? { overflowY: "auto" as const, maxHeight } : {}),
+});
+
+// ── ToggleChip (2.7.2 F12) ───────────────────────────────────────────────────
+// A filter toggle: a chip, not a status (B-3/VU-17), that the keyboard can
+// reach and a screen reader can name (role, tabIndex, aria-pressed, Enter and
+// Space). Activity and the settings screens each had one, and the settings
+// one was a bare clickable span. `dot` is the settings look: smaller, with a
+// dot.
+export function ToggleChip({ label, on, onClick, dot }: { label: string; on: boolean; onClick: () => void; dot?: boolean }) {
+  return (
+    <span
+      onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-pressed={on}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 7,
+        padding: dot ? "6px 12px" : "7px 14px",
+        borderRadius: c.radiusChip,
+        cursor: "pointer",
+        userSelect: "none",
+        fontSize: dot ? c.fontXs : c.fontSm,
+        fontWeight: dot ? 500 : 600,
+        border: `1px solid ${on ? c.primary : c.border}`,
+        background: on ? (dot ? `${c.primary}26` : c.primaryBg) : "transparent",
+        color: on ? c.primary : c.textSec,
+      }}
+    >
+      {dot && <span style={{ width: 7, height: 7, borderRadius: "50%", background: on ? c.primary : c.textSec }} />}
+      {label}
+    </span>
   );
 }
 
@@ -814,6 +874,73 @@ export function SourceBadge({ source, owner }: { source?: string; owner?: string
 /** One line height for every small button, so a strip's buttons are one height whatever they hold. */
 const STRIP_LINE = "16px";
 
+// 2.7.2 — the box of every small button (28px high with its border): Btn small,
+// BtnLink, RefreshButton, CopyButton "btn", the pager's. Written once, because
+// each of those had its own and a panel showed four heights side by side.
+export const smallBtnBox = (): CSSProperties => ({
+  padding: "5px 12px",
+  lineHeight: STRIP_LINE,
+  fontFamily: c.sans,
+  fontSize: c.fontXs,
+  fontWeight: 400,
+  border: `1px solid ${c.border}`,
+  borderRadius: c.radiusChip,
+  whiteSpace: "nowrap",
+});
+
+/** A field, select or tag input that stands in an expanded panel beside small buttons: their height and type. */
+export const smallControl = (): CSSProperties => ({
+  ...inputStyle(),
+  width: "auto",
+  padding: "5px 8px",
+  height: 28,
+  lineHeight: STRIP_LINE,
+  fontSize: c.fontXs,
+});
+
+/** A link that is an action ("Edit", "Open job"): drawn as the small button beside it, and still a link. */
+export function BtnLink({
+  to,
+  children,
+  primary,
+  external,
+  title,
+  ariaLabel,
+}: {
+  to: string;
+  children: ReactNode;
+  primary?: boolean;
+  /** Another site (a file in its repository): opens in a new tab. */
+  external?: boolean;
+  title?: string;
+  ariaLabel?: string;
+}) {
+  const [hover, setHover] = useState(false);
+  const shared = {
+    title,
+    "aria-label": ariaLabel,
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+    style: {
+      ...smallBtnBox(),
+      display: "inline-block",
+      textDecoration: "none",
+      ...(primary
+        ? { fontWeight: 600, border: "1px solid transparent", background: hover ? c.primaryHover : c.primary, color: c.onSolid }
+        : { background: hover ? c.panelHover : "transparent", color: c.text }),
+    } satisfies CSSProperties,
+  };
+  return external ? (
+    <a href={to} target="_blank" rel="noreferrer" {...shared}>
+      {children}
+    </a>
+  ) : (
+    <Link to={to} {...shared}>
+      {children}
+    </Link>
+  );
+}
+
 export function Btn({
   children,
   onClick,
@@ -875,17 +1002,15 @@ export function Btn({
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
-        padding: small ? "5px 12px" : "8px 18px",
         // The face and line are stated, not inherited: a <button> does not take
         // its parent's font by default, and a strip's buttons must agree (2.6.2).
-        fontFamily: c.sans,
-        // The small size only: a full-size button's height is matched to the
-        // filters beside it and is left as it was.
-        ...(small ? { lineHeight: STRIP_LINE } : null),
-        fontSize: small ? c.fontXs : c.fontSm,
+        // The small line height is the small size's only: a full-size button's
+        // height is matched to the filters beside it and is left as it was.
+        ...(small ? smallBtnBox() : { padding: "8px 18px", fontFamily: c.sans, fontSize: c.fontSm, borderRadius: c.radiusChip }),
         fontWeight: solid || dangerQuiet ? 600 : 400,
-        border: dangerQuiet ? `1px solid ${c.danger}` : solid ? "none" : `1px solid ${c.border}`,
-        borderRadius: c.radiusChip,
+        // A solid small button keeps the border's pixel, unseen, or Run stands
+        // 2px shorter than the Refresh beside it (2.7.2).
+        border: dangerQuiet ? `1px solid ${c.danger}` : solid ? (small ? "1px solid transparent" : "none") : `1px solid ${c.border}`,
         background,
         color: solid ? c.onSolid : dangerQuiet ? c.danger : c.text,
         cursor: disabled ? "not-allowed" : "pointer",
@@ -1052,7 +1177,16 @@ function useViewportWidth(): number {
 // exported constant so tests and call sites cannot drift.
 const RAIL_BREAKPOINT = 1200;
 
-export function Modal({
+export function Modal(props: Parameters<typeof ModalBody>[0]) {
+  // A dialog opened from an expanded row is not on its sheet.
+  return (
+    <SectionLook.Provider value="rule">
+      <ModalBody {...props} />
+    </SectionLook.Provider>
+  );
+}
+
+function ModalBody({
   title,
   onClose,
   wide,
@@ -1388,7 +1522,8 @@ export function CopyButton({
   };
   const skin: CSSProperties =
     variant === "btn"
-      ? { padding: "5px 12px", fontSize: c.fontXs, border: `1px solid ${c.border}`, borderRadius: c.radiusChip, background: c.panel, color: copied ? c.success : c.text }
+      ? // An overlay sits on code, so it is opaque; any other is the small button beside it.
+        { ...smallBtnBox(), background: overlay ? c.panel : "transparent", color: copied ? c.success : c.text }
       : variant === "text"
         ? { padding: 0, border: "none", background: "none", fontSize: c.fontXs, color: copied ? c.success : c.primary }
         : { padding: 0, border: "none", background: "none", color: copied ? c.success : c.textSec };
@@ -1547,71 +1682,16 @@ export function RefreshButton({ also, title }: { also?: () => void; title?: stri
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        // 2.6.2 — the same box and type as the small Btn it leads the strip of
-        // (it was 3px 9px, a step shorter than every button beside it).
-        padding: "5px 12px",
-        lineHeight: STRIP_LINE,
-        borderRadius: c.radiusChip,
-        border: `1px solid ${c.border}`,
+        // 2.6.2 — the same box and type as the small Btn it leads the strip of.
+        ...smallBtnBox(),
         background: "transparent",
         color: busy ? c.textMuted : c.text,
-        fontFamily: c.sans,
-        fontSize: c.fontXs,
-        fontWeight: 400,
-        whiteSpace: "nowrap",
         cursor: busy ? "default" : "pointer",
       }}
     >
       <IcRefresh size={12} />
       {busy ? "Refreshing…" : "Refresh"}
     </button>
-  );
-}
-
-// DetailPanel (EP-4) — the wrapper every expanded row's content sits in.
-//
-// Two jobs, both of which must be uniform across thirteen panels or the control
-// stops meaning one thing: it opens a RefreshScope (so one button re-fetches
-// everything inside, including nested components' requests), and it renders the
-// panel's action strip top-right — Refresh FIRST, then whatever else the panel
-// offers. Refresh leads because it is the non-destructive one and must not sit
-// beside Delete.
-//
-// `also` is for the five panels that render LIST-ROW data and fetch nothing of
-// their own (Scopes, the three Env Vars tabs, Git Sync): there the button
-// additionally drives the view's own list reload. EP-Q1 — they get the button
-// like everyone else; which shape a panel is stays an implementation detail the
-// operator never has to model. Pass a reload that does NOT collapse the
-// expansion, or the button closes the panel it refreshed.
-//
-// THIS COMPONENT DOES NOT PROVIDE THE SCOPE — <RefreshScope> goes at the CALL
-// SITE, around the detail component. Found the hard way: React context reaches
-// DESCENDANTS, so a provider rendered inside a detail's own `return` leaves that
-// component's own useGet calls OUTSIDE it — they run in the component function,
-// which sits above the provider in the tree. Only the nested children's fetches
-// were covered, and a Jobs panel refresh re-fired 2 of its 5 requests. Nothing
-// caught it: tsc passed and 928 unit tests passed; a browser network trace
-// found it. Keeping the provider out of here is what makes the mistake hard to
-// repeat — placement is now a visible decision at each call site.
-export function DetailPanel({
-  also,
-  actions,
-  children,
-  style,
-}: {
-  also?: () => void;
-  actions?: ReactNode;
-  children: ReactNode;
-  style?: CSSProperties;
-}) {
-  return (
-    <div style={style}>
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-        <RefreshButton also={also} />
-        {actions}
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -2239,7 +2319,7 @@ export function TagEditor({
             }
           }}
           onBlur={() => add(draft)}
-          style={{ ...inputStyle(), width: "auto", flex: "0 1 160px", padding: "4px 8px", fontSize: c.fontXs }}
+          style={{ ...smallControl(), flex: "0 1 160px" }}
         />
       )}
     </div>
@@ -2276,14 +2356,32 @@ export function usePager(initialPageSize = 25): PagerState {
   };
 }
 
+/** One of a few choices side by side (rows a page, a window of days): the small button's box, the chosen one lit. */
+export function ChoiceBtn({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      style={{
+        ...smallBtnBox(),
+        padding: "5px 9px",
+        cursor: "pointer",
+        fontWeight: on ? 600 : 400,
+        background: on ? `${c.primary}1a` : "transparent",
+        color: on ? c.primary : c.textSec,
+        border: `1px solid ${on ? `${c.primary}40` : c.border}`,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 const navBtn = (disabled: boolean): CSSProperties => ({
-  padding: "4px 10px",
-  borderRadius: c.radiusChip,
-  border: `1px solid ${c.border}`,
+  ...smallBtnBox(),
   background: "transparent",
   color: c.textSec,
-  fontSize: c.fontXs,
-  fontFamily: c.sans,
   cursor: disabled ? "default" : "pointer",
   opacity: disabled ? 0.4 : 1,
 });
@@ -2330,24 +2428,9 @@ export function Pager({
         <div role="group" aria-label="Rows per page" style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span>Show</span>
           {sizes.map((n) => (
-            <button
-              key={n}
-              aria-pressed={pageSize === n}
-              onClick={() => setPageSize(n)}
-              style={{
-                padding: "3px 9px",
-                borderRadius: c.radiusChip,
-                cursor: "pointer",
-                fontFamily: c.sans,
-                fontSize: c.fontSm,
-                fontWeight: pageSize === n ? 600 : 400,
-                background: pageSize === n ? `${c.primary}1a` : "transparent",
-                color: pageSize === n ? c.primary : c.textSec,
-                border: `1px solid ${pageSize === n ? `${c.primary}40` : c.border}`,
-              }}
-            >
+            <ChoiceBtn key={n} on={pageSize === n} onClick={() => setPageSize(n)}>
               {n}
-            </button>
+            </ChoiceBtn>
           ))}
           <span>entries</span>
         </div>
@@ -2477,6 +2560,13 @@ export function CappedList({ children, maxHeight = LIST_MAX_H }: { children: Rea
   return <div style={{ maxHeight, overflowY: "auto" }}>{children}</div>;
 }
 
+// 2.7.2 — how a panel's foldable headings are drawn. "rule" is the app's: a
+// chevron, the title, a hairline. "plain" is for sections that sit on a white
+// sheet (an expanded row's: panelParts.tsx): the title alone, the chevron at the
+// far right, no line, so ten headings in a row do not compete with what they
+// hold. A Modal opened from a panel is back to "rule".
+export const SectionLook = createContext<"rule" | "plain">("rule");
+
 export function Section({
   title,
   info,
@@ -2486,6 +2576,9 @@ export function Section({
   collapseId,
   defaultOpen = true,
   mark,
+  summary,
+  unset,
+  editing,
   keepMounted,
 }: {
   title: ReactNode;
@@ -2504,13 +2597,53 @@ export function Section({
   defaultOpen?: boolean;
   /** Shown beside a folded section's title: a warning it holds ("⚠ 1 warning"). */
   mark?: ReactNode;
+  /** Shown at the right of a folded section's heading: what it holds, in a few words, when that is no warning. */
+  summary?: ReactNode;
+  /**
+   * 2.7.2 — words for a section with nothing set, or at its default ("None",
+   * "Any runner of its agency"): it starts as its heading and these words.
+   * `false` when something is set; `undefined` while that is not known yet, so
+   * a section never says "None" of what it has not read. What a reader must act
+   * on is not "nothing set": say it with `mark`, which still shows.
+   *
+   * Opening one is for this visit and is not stored: the stored choice is per
+   * section and not per row, so one opened to add a first tag would open every
+   * empty one. A section that empties while it is on screen stays as it is.
+   * `actions` stay in reach while it is compact, so they must not need the body.
+   */
+  unset?: ReactNode;
+  /** Its form is open: the section is too, whatever was chosen for it (its Edit is reached while it is folded). */
+  editing?: boolean;
   /** Keep the body mounted (hidden) while folded: for a section holding a draft. */
   keepMounted?: boolean;
 }) {
   const [showInfo, setShowInfo] = useState(false);
-  const [open, setOpen] = useSectionOpen(collapseId, defaultOpen);
+  const [chosen, setChosen] = useSectionOpen(collapseId, defaultOpen);
+  const isUnset = unset !== undefined && unset !== null && unset !== false;
+  // Opened (or folded) by hand while unset: this visit's, for this row.
+  const [visit, setVisit] = useState<boolean | null>(null);
+  // Seen with something in it: emptied under the reader's hand, it does not fold.
+  const wasSet = useRef(false);
+  if (unset === false) wasSet.current = true;
+  const compact = isUnset && !wasSet.current;
+  const open = !collapseId || !!editing || (compact ? visit === true : isUnset ? (visit ?? chosen) : visit === true || chosen);
+  const setOpen = (o: boolean) => {
+    // Its form is open, so nothing would move: a choice nobody saw is not kept.
+    if (editing) return;
+    if (isUnset) return setVisit(o);
+    setVisit(null);
+    setChosen(o);
+  };
+  const foldedWords = isUnset ? unset : summary;
+  const showActions = !!actions && (open || compact);
   const bodyId = useId();
+  const plain = useContext(SectionLook) === "plain";
   if (collapseId) {
+    const chevron = (
+      <span onClick={() => setOpen(!open)} style={{ cursor: "pointer", marginRight: plain ? 0 : -2 }}>
+        <ExpandChevron open={open} style={{ width: 10, display: "inline-block" }} />
+      </span>
+    );
     const titleStyle: CSSProperties = { fontSize: c.fontSm, fontWeight: 600, color: c.text };
     return (
       <div style={fill && open ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
@@ -2519,17 +2652,13 @@ export function Section({
             display: "flex",
             alignItems: "center",
             gap: 8,
-            paddingBottom: 6,
-            borderBottom: `1px solid ${c.border}`,
-            marginBottom: open ? 10 : 0,
+            ...(plain ? { minHeight: 24, marginBottom: open ? 8 : 0 } : { paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: open ? 10 : 0 }),
           }}
         >
           {/* The chevron sits beside the button, not in it, so the title is
               the button's own text and the heading keeps the depth an open
               Section has (title → heading row → section). */}
-          <span onClick={() => setOpen(!open)} style={{ cursor: "pointer", marginRight: -2 }}>
-            <ExpandChevron open={open} style={{ width: 10, display: "inline-block" }} />
-          </span>
+          {!plain && chevron}
           <button
             type="button"
             onClick={() => setOpen(!open)}
@@ -2541,7 +2670,9 @@ export function Section({
           </button>
           {!open && mark != null && <span style={{ fontSize: c.fontXs, color: c.warning }}>{mark}</span>}
           {open && info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
-          {open && actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}
+          {!open && foldedWords != null && <span style={{ marginLeft: "auto", fontSize: c.fontXs, color: c.textSec, textAlign: "right" }}>{foldedWords}</span>}
+          {showActions && <span style={{ marginLeft: open || foldedWords == null ? "auto" : 0, display: "inline-flex", gap: 6 }}>{actions}</span>}
+          {plain && <span style={{ marginLeft: showActions || (!open && foldedWords != null) ? 0 : "auto" }}>{chevron}</span>}
         </div>
         {open && info != null && showInfo && <InfoBody>{info}</InfoBody>}
         {/* A folded body is not rendered (it loads nothing), unless it holds a
@@ -2561,7 +2692,14 @@ export function Section({
   }
   return (
     <div style={fill ? { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          ...(plain ? { minHeight: 24, marginBottom: 8 } : { paddingBottom: 6, borderBottom: `1px solid ${c.border}`, marginBottom: 10 }),
+        }}
+      >
         <span style={{ fontSize: c.fontSm, fontWeight: 600, color: c.text }}>{title}</span>
         {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
         {actions && <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>{actions}</span>}
@@ -2588,6 +2726,39 @@ export const fieldLabelStyle = (margin: string = "12px 0 6px"): CSSProperties =>
   letterSpacing: 0.7,
   margin,
 });
+
+// LabelledField (2.7.2 F17) — the authoring forms' field: the small uppercase
+// label, an optional ⓘ with what the thing is (education behind the toggle,
+// consequences inline: EP-7), then the control. The Schedule Builder, the
+// Workflow Editor, the Job Composer and the Calendars editor each had a copy
+// that differed only in the gap under the label (4, or 6 in Calendars).
+export function LabelledField({
+  label,
+  info,
+  children,
+  style,
+  labelGap = 4,
+}: {
+  label: string;
+  info?: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+  labelGap?: number;
+}) {
+  const [showInfo, setShowInfo] = useState(false);
+  return (
+    <div style={style}>
+      {/* The spread comes FIRST: fieldLabelStyle carries display: block, which
+          spread after the flex properties would kill the gap. */}
+      <div style={{ ...fieldLabelStyle(`0 0 ${labelGap}px`), display: "flex", alignItems: "center", gap: 6 }}>
+        <span>{label}</span>
+        {info != null && <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />}
+      </div>
+      {info != null && showInfo && <InfoBody margin="0 0 8px">{info}</InfoBody>}
+      {children}
+    </div>
+  );
+}
 
 // RP-4 — label + control + helper line, the repeating unit of the Run dialog's
 // "Where it runs" fold and the Composer's spec form. `helper` renders in the
@@ -2742,25 +2913,8 @@ export function Field({
 }) {
   return (
     <div title={title}>
-      <div style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color: c.textMuted, textTransform: "uppercase", letterSpacing: 0.7, marginBottom: 3 }}>{label}</div>
+      <div style={fieldLabelStyle("0 0 3px")}>{label}</div>
       <div style={{ fontSize: c.fontSm, color: c.text, fontFamily: mono ? c.mono : c.sans, wordBreak: breakAll ? "break-all" : "break-word" }}>{value}</div>
     </div>
   );
 }
-
-// ── The column model (CO-2) ──────────────────────────────────────────────────
-// Re-exported so an adopting view keeps ONE import for its table vocabulary,
-// the same way it already gets ResizableTh / SortableLabel / thStyle from here.
-// The implementation lives in ./table to keep this file from growing a second
-// subject; importing either path is equivalent.
-export {
-  TableHead,
-  renderCells,
-  minWidthOf,
-  useTableColumns,
-  mergeOrder,
-  type TableColumn,
-  type TableColumnsApi,
-  type TableSortApi,
-  type ColumnWidthsApi,
-} from "./table";

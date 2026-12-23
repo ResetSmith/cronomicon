@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/db"
 	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // EnvVar mirrors the wire shape.
@@ -143,7 +143,7 @@ func CreateEnvVar(ctx context.Context, database *sql.DB, inp EnvVarInput, actor 
 	if secretKeyExists(ctx, database, inp.Key, inp.Scope, inp.OwnerAgency) {
 		return nil, ErrKeyConflict
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	id := db.NewID()
 	_, err := database.ExecContext(ctx,
 		`INSERT INTO env_vars (id, key, value, scope, description, created_by, created_at, last_modified_by, last_modified_at, owner_agency)
@@ -169,7 +169,7 @@ func UpdateEnvVar(ctx context.Context, database *sql.DB, id string, inp EnvVarIn
 	if secretKeyExists(ctx, database, inp.Key, inp.Scope, rowOwner(ctx, database, "env_vars", id)) {
 		return nil, ErrKeyConflict
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := timetext.Now()
 	res, err := database.ExecContext(ctx,
 		`UPDATE env_vars SET key=?, value=?, scope=?, description=?, last_modified_by=?, last_modified_at=? WHERE id=?`,
 		inp.Key, inp.Value, inp.Scope, inp.Description, actor, now, id)

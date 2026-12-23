@@ -27,10 +27,6 @@ import (
 // runner's ledger (1200, 1260) is older.
 const MinSchema260 = 1410
 
-// SchemaDropsBastions is the migration that removes them (1880). A database
-// past it has no bastion to report; its names are read until db.SchemaNameIndex.
-const SchemaDropsBastions = 1880
-
 // BastionUse is one record the upgrade drops or changes.
 type BastionUse struct {
 	Agency, What string
@@ -406,6 +402,9 @@ func nameReferrers(ctx context.Context, pool *sql.DB, c db.NameCollision) ([]str
 	}
 	switch c.Kind {
 	case "job", "workflow":
+		// The owner rule is written out here and below, not agencyid's helpers
+		// (2.7.2 B6): preflight reads the PREVIOUS release's schema and keeps
+		// the text it was checked against.
 		rows, err := pool.QueryContext(ctx, `
 			SELECT w.name, w.source, w.steps,
 			       COALESCE(CASE WHEN w.source = 'git'

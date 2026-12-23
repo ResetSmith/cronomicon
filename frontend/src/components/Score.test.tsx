@@ -177,17 +177,20 @@ describe("Score — coincident marks (VU-21)", () => {
     const text = readout().textContent ?? "";
     expect(text).toContain("t:13:05:00");
     expect(text).toContain("t:13:05:05");
-    expect(text).toContain("by ops@example.com");
-    expect(text).toContain("schedule nightly");
+    expect(text).toContain("ops@example.com");
+    expect(text).toContain("Schedule nightly");
     expect(text).toContain("nv-dmz-01");
     expect(text).not.toContain("Runner · ");
     expect(text).toContain("Server (SSH)");
     // The trace id is shortened on screen but the full value is what copies.
-    expect(text).toContain("0192abcd");
+    // 2.7.2 (F8): two runs of the same minute are told apart (their first
+    // block, "0192abcd", is the shared timestamp: shortId drops it).
+    expect(text).toContain("1111-7000…00001");
+    expect(text).toContain("2222-7000…00002");
     expect(text).not.toContain("000000000001");
     // SR-2 — every column has a head naming it.
     const heads = within(readout()).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads).toEqual(["Job", "Status", "Started", "Trigger", "Runner", "Duration", "Trace", "Open"]);
+    expect(heads).toEqual(["Job", "Status", "Started", "Triggered By", "Runner", "Duration", "Trace", "Open"]);
     const links = within(readout()).getAllByRole("link", { name: "View run" });
     expect(links).toHaveLength(2);
     // Members list worst-first, so assert on the set of hrefs, not the order.

@@ -13,6 +13,301 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
+## [2.7.2] - 2026-12-23
+
+One way to say each thing (UN): times, permissions, and how a run was started
+are shown the same way everywhere, and each person chooses a 24-hour or
+12-hour clock. Every expanded row has a new layout, a run and its alert say why
+it ended, a workflow that fails with no failed job to show for it sends an
+alert of its own, and an agency's administrators change what its scripts
+declare. Fixes to false "did not run" alerts, reactions, script tags and
+references, and warned jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
+15. See UPGRADING.md.
+
+### Added
+
+- **Your clock.** The account menu has a Clock choice, 24-hour (what everyone
+  has until they choose) or 12-hour. It applies at once to the times the app
+  shows, the Score's axis and a cron expression's plain words included, and is
+  kept with the person's sign-in (migration 2020; `clock` on
+  `GET /me/context` and `PUT /me/preferences`). Text the server writes
+  (alerts, logs, the audit export) does not follow it.
+- **A Warn tab on Jobs**, with its count. See Fixed.
+- **A Next run for each entry** in a job's Schedules list.
+- **History's Triggered By filter has Setup run.**
+- **A notice for a reaction whose interval cannot hold**
+  (`reaction_interval_unanchored`): its minimum interval is longer than runs
+  are kept. See Fixed.
+- The API spec declares `TriggerKind`, and `triggerKind` on a run (sent
+  before, never declared).
+- **A failed job says which workflow it is part of.** Its alert has a
+  `Workflow:` line (the subject is unchanged); the Dashboard's Recent errors
+  and, where the workflow itself is not listed as failed, Needs attention say
+  "load-customers · in nightly-load"; History's row
+  has the same words on its chip and *Workflow step of nightly-load* under
+  Triggered By, and the run's detail links to the workflow's run. On the API,
+  `workflowName` on a run and on an attention item, absent for a job that ran
+  on its own.
+- **The Dashboard lists a workflow that failed with no failed job to show for
+  it** (a step never started, or a restart cut it off), under Recent errors and
+  in the line at the top, with the reason. The page could say "All 40 jobs
+  healthy" beside it. These are the workflows an alert is sent for; the runs
+  ended with one are told by its row. On the API,
+  `GET /workflow-runs?ownFailure=true` and `endedFrom`.
+- **A job's alert says why the run ended** where Cronomicon knows it: a
+  `Reason:` line in the body, and a `Note:` where the end of the log was not
+  kept. A script that failed by itself has none. The subject is unchanged.
+- **A run ended by its timeout says so** (`timed_out`), on its page, in its
+  alert and in Activity; only its log did. A run on an agent says it once the
+  agent is 2.7.2.
+- **An address the app has no page for says so** and links to the Dashboard. It
+  was blank.
+- **Activity names a step's workflow and says why a run or a workflow
+  failed**, on older entries too; its search finds a step by its workflow
+  (`workflowName`, `reason`, `note`). Needs attention, on the all-agencies
+  Dashboard, says why as well.
+- **An alert for a workflow that failed because a step never started**: "[Cronomicon]
+  nightly-load FAILED", with the reason. No job run failed, so nothing told
+  anyone. It is sent once, for the workflow that was started and not for its
+  sub-workflows, to the *Job fails* rules (and `any`) whose target is All
+  Jobs; a rule that names one job does not hear of it. A step that ran and
+  failed has its job's own alert and adds none; a workflow in which one step
+  ran and failed beside another that never started has both.
+- **The same alert for a workflow that a restart of Cronomicon cut off**, that
+  ran past the 24 hours a workflow is followed for, or that gave up on a step
+  still running a minute past its job's timeout. It was marked failed,
+  the first two with their jobs, and nobody was told. A job the local runner was running at
+  the time has its own alert as well, so that case may send two: the job was
+  cut off, and the workflow will not go on.
+
+### Changed
+
+- **An agency's administrators change what its scripts declare.** The secrets,
+  variables and key files a script declares were a global administrator's to
+  change, from when every agency shared one set of scripts. It takes *Manage
+  variables & secrets* on the script's agency now; a script of the built-in
+  agency's repository stays a global administrator's. A script's row says whether
+  the caller may (`canManageReferences`).
+- **A job's panel opens with how the job is doing.** A strip at the top has the
+  last run in its result's color (with the reason, where one is known), the last
+  20 finished runs, the next run and the job's notes. The runs are drawn as bars
+  or as a line, a choice kept in the browser. The setup is below it on one plain
+  sheet and the recent runs on another; the ten headings of equal weight on one
+  tint are gone. *Analytics* and the new *Where it is managed* (the managed in
+  Git notice and the job's move) start folded; the second says on its heading
+  when the job is marked to move or has something to check. A reference that
+  resolves no longer spells out where it was found, except on hover, and the
+  *Not recorded* line is gone.
+- **Every other expanded row is laid out as the job's.** A first line says what
+  the row is or whose it is, with Refresh and its actions; the rest is on plain
+  sheets, with none of the bordered boxes inside a tinted panel there were.
+  Where the thing has a state, a strip says it first, in its color: a workflow's
+  last run (with its last runs, next run and notes), a runner's status (with its
+  last runs, load and sandbox), whether a scope's bound runners can take its
+  jobs, whether an agency has an online runner, and the result of a run or a
+  workflow run in History. Variables, secrets, SSH keys, schedules, scripts and
+  Git syncs have no state of their own, so no strip and no color. A workflow's
+  and a schedule's managed in Git notice and move are under *Where it is
+  managed*, folded, as a job's are. A runner's *Reliability* section is the
+  strip's now.
+- **A setting with nothing set takes one line in an expanded row.** A section
+  that is empty or at its default (Tags, Concurrency cap, Managed settings, a
+  job that any runner may take) starts folded, with *None* or what the default
+  is beside its title and its Edit still in reach. Opening one is for that visit
+  only. Facts with nothing set share one line. A section never says *None* of
+  something it could not read.
+- **The expanded rows' buttons, fields and text match.** One size of button and
+  field, one size for each kind of text, and one wording: a section's button is
+  *Edit*, *Add* or *Assign…*, without the section's name, a gear, an arrow or a
+  plus. *Edit in Composer*, *⚙ Settings*, *Edit groups*, *Edit cap* and *Edit
+  Vault paths* are *Edit*; *Import hosts → SSH* is *Import as SSH targets*; a
+  run's note box opens from *Add note*.
+- **One form for a time.** A moment is written *Dec 21, 14:22*, with the year
+  only when it is not this year, in the application's timezone; a run's
+  detail has the year and the seconds. A job panel's facts, tables and lists
+  that said "3h ago" show the date and time, and the other form on hover.
+  The Dashboard and a runner's last contact stay relative, and now tick.
+  The search results on the all-agencies Dashboard and the audit export's
+  time were drawn in the browser's timezone; they are in the application's.
+- **Every date-and-time field reads the application's timezone** and names
+  it: Run later for a job and a workflow, a schedule's active period, a
+  service account's expiry, the Activity range. They read the browser's; the
+  installation freeze already read the application's.
+- **One name for each permission**: Run jobs (was Trigger jobs), Stop and
+  pause (Kill jobs), Manage variables & secrets (Manage env vars), Configure
+  (Configure app, Configure application), Manage access (Manage roles, Manage
+  roles & access). A message that asked for the *Compose* permission names it
+  Create jobs & workflows, as the role editor does. The API's keys and what
+  each allows are unchanged.
+- **A reason is said in words.** "Failed (executor lost)" is now "Failed
+  (Cronomicon restarted, or lost track of the run, while the local runner was
+  running it)", in History, on a job's and a workflow's page and in alerts. The
+  code it is stored as is the words' tooltip in most places, and the administrator manual lists them. On the API `statusReason` and `lastSkipReason` are as before;
+  `statusReasonText` and `lastSkipReasonText` hold the words.
+- **A run the local runner had in hand when Cronomicon was stopped says so**
+  (`executor_lost`). Only one that a crash left behind did; after an ordinary
+  stop, an upgrade for one, it was a failure with no reason.
+- **A waiting run reads Queued in History** and has its own choice in the
+  Result filter. It read Running, and was listed under it, beside a log that
+  said it was waiting to start.
+- **One name for how a run was started, Triggered By.** The column was User on
+  Executions, By on Recent runs and Trigger on the Score, and the filter was
+  Trigger. A run a reaction started says so once in its detail.
+- **One set of words for how a run was started**, in History's filter, the
+  Triggered By columns (which sort by the words they show), a
+  run's detail and the Score: a person, *Schedule nightly*, *Reaction*,
+  *Workflow step*, *Token ci*, *File arrival*, *Setup run by …*. The filter's
+  *Webhook* is *Token or file*.
+- **Schedule Pushes is offered in History only while it has records**, since
+  nothing has been added to it since 2.6.0.
+- **`PUT /me/preferences` keeps what is left out.** A field sent as `null` is
+  cleared; a body that names no known field is 422 (`{}` used to clear the
+  default agency); field names are matched exactly.
+- **An agency is never shown by its id.** One you may not see reads *an
+  agency you cannot see*.
+- The Schedule Builder, Workflow Editor, Job Composer and Calendars use the
+  same fields and buttons as the rest of the app, so a disabled button looks
+  disabled. History's and the workflow runs' columns fit a 1600-pixel window.
+
+### Fixed
+
+- **A script of an agency's repository takes tags and declared references.**
+  Setting its tags, reading or changing the secrets, variables and key files it
+  declares, and *Suggest from body* answered "script not found": the routes
+  looked in the built-in agency's repository only, and since 2.5.3 it has none,
+  so no script had them. A job's panel, the composer and the Run dialog, which
+  list what the job's script declares, did not say they could not read it. These
+  routes take `repo`, as `GET /scripts/{name}` does; without it, all of them mean
+  the repository of the agency in use.
+- **A reference that resolves could read *missing*.** The check beside a
+  script's references, and beside those of a job on a scope whose name two
+  agencies both have, asked about the built-in agency's secrets and variables.
+  It asks about the agency in use (`POST /references/validate`, which also
+  documents the `agencyId` it takes). A run was never affected.
+- **What a job or script declares read as out of scope to whoever does not
+  manage variables.** An operator or viewer saw a cross and "belongs to a
+  department you do not have manageEnvVars on" beside each secret, variable and
+  key in the panels, and the Run dialog counted them as unresolved, though the
+  run receives them. That question is asked only of a reference one adds to a
+  run (`declared` on `POST /references/validate`). The Run dialog's *What the
+  script receives* also counts what is declared, where it read "none declared".
+- **A reference check could confirm a name another agency holds.** Someone in
+  one agency could ask whether another agency holds a secret, variable or SSH
+  key of a given name, though never see its value. An agency one does not read
+  now answers as if it held nothing, and the scan of a script names only its
+  own agency's secrets, variables and keys. `GET /reference-usage` also counted
+  what another agency's job declares where both agencies have a job of one name.
+- **A job whose last run warned read Failed.** It is Warn, on the list, in its
+  panel and on the API (`status: "warning"`, was `danger`), so
+  `GET /jobs?status=danger` no longer lists it.
+- **A reaction's minimum interval was judged against the wrong window.** The
+  save compared it with `CRONOMICON_RETENTION_RUNS_DAYS`, and the clean-up that
+  deletes the record it is measured from uses the stored *Run History* window
+  (Settings → Audit & Compliance). Both use the stored one now; a file with a
+  longer interval syncs with a warning.
+- **The installation Vault card showed the environment's connection as if it
+  were stored**, and a save wrote the environment's address over the stored
+  one. It shows the stored connection, says which is in force (`source`,
+  `environmentAddr`, `environmentNamespace` on the API), and is read-only
+  while the environment's is (its Namespace alone while
+  `CRONOMICON_VAULT_NAMESPACE` is set, which applies to either connection).
+  Test logs in with the connection in force. `CRONOMICON_VAULT_ADDR` without an AppRole is
+  ignored, as before, and the card and a start-up warning now say so.
+- **A workflow started by a service account was recorded as a person's**
+  (`triggerKind: manual`). It is `webhook`, as its job runs are, a deferred
+  start included; migration 2030 relabels past ones.
+- **A workflow whose step met its job already running failed without a word**:
+  no run under it and no reason. The step still fails (and is still retried
+  where it has retries); its run is now listed as *skipped*, "a run for this
+  job is already active".
+- **A workflow run says why it stopped at a step that never started**: "load
+  did not start: a run for this job is already active", and likewise for a job
+  that is disabled or in the recycle bin and for a sub-workflow that cannot
+  run (`statusReason`, now on the run's detail too), for one that no runner took
+  before the workflow stopped waiting, for one still running then, and for one
+  whose run could not be recorded. Each step that did not run states its own reason (`detail`). A
+  step in the arm a branch did not take no longer says that an earlier step
+  failed, on its own run and in older ones too.
+- **A false "did not run" alert.** A workflow that skipped a job, because its
+  branch took the other arm, left a record that hid the next *skipped* row of
+  the job's own schedule. So where that schedule came due while the job was
+  still running, and was rightly skipped, it was reported as a missed run. So
+  was a rightly skipped start of a job that had been running since the day
+  before, or that shares its overlap key with another job. Each schedule now
+  leaves a *skipped* run on each day its job is held back.
+- **A "did not run" alert for a start due before the schedule was there.** The
+  check looks a few minutes back, so a job or workflow made at 21:38 was reported
+  as missing its 21:30 start. So was one whose schedule had just been edited, or
+  that had just been enabled or restored. Cronomicon now keeps since when it has
+  watched each schedule (within a minute), and expects nothing from before.
+- **A job refused for a credential its agency may not use** left a *skipped* run
+  at every start of its schedule, or, under Forbid or Queue, only one, and was
+  reported as missed from the next day on. It leaves one a day.
+- **A workflow cancelled while its last step waited for a runner** could be
+  stored as a success. It is stored as cancelled and failed, as any other.
+- **A workflow retried a step whose job was still running.** Once it gave up on
+  a step past its timeout, a step with retries was started again: refused as
+  "already active", which then stood as the reason, or, where the first run
+  ended in between, run a second time. It is not retried; the job is left to
+  finish, and the reason is that it was still running.
+- **Activity showed a workflow's service account as `svc:name`.** It reads
+  *Token name*, as in History; hover for the stored name.
+- **Two people running one Forbid or Queue job in the same moment**: the second
+  was answered 500, and a scheduled fire that lost such a race left only an
+  error in the log. Under Forbid they are now the 409 `concurrency_conflict`
+  and the *skipped* run they were meant to be; under Queue they wait in line. A
+  file arrival is answered the same way, and a run already waiting that lost
+  the race when its turn came was deleted; it now goes on waiting.
+- **A workflow ended at 24 hours could go on starting jobs**: a retry, the
+  steps after one it may fail, a sub-workflow. It starts nothing more, and its
+  sub-workflows end with it.
+- **The runs of a workflow deleted for good left its agency's Workflow Runs**,
+  since the list asked the workflow, which was gone, whose they were. It asks
+  the run, as History's other lists do.
+- **A workflow gave up on a step that a runner took late.** Where a job has a
+  timeout, the workflow waits that long and a minute more. The time was counted
+  from when the step was queued, so a step that waited for a busy runner could
+  be given up on while it ran: the workflow failed, and the job went on. It is
+  now for the wait, and again for the run.
+- **A step that no runner took in that time stayed queued** after its workflow
+  had failed, so a runner could still run it, and it blocked its own retry. It
+  is closed (*skipped*, with the reason and, where it is known, why it waited).
+- **A workflow run ended by a restart says so** ("Why it failed"), where it
+  read Failed with no reason; so does one ended at 24 hours.
+- **A workflow started in Cronomicon's first moments could be marked failed
+  while it ran.** The start-up clean-up of workflows a restart cut off also
+  took those the scheduler had just started, a deferred start that came due
+  while the server was down for one. It leaves them alone.
+- **A link from one History tab to another changed the address and nothing
+  else** (a reaction's *as workflow run*). It opens the tab, and the workflow
+  run it names is opened, with the chip that says one run is shown.
+- **A certificate scope's links to its setup run opened a blank page** (since
+  2.5.8). They open the run in History.
+- A scope's agency on Activity and on a script's panel could be another
+  agency's when two agencies hold a scope of that name, and a scope in two
+  agencies showed one joined name. An activity row that records no agency
+  shows one only when a single scope of the installation has that name.
+- Limits on a contact, notes, a freeze's reason and a registration token's
+  label are counted in characters; an accented letter counted as two or more.
+- The Score's readout and two of History's links showed the first
+  characters of a run's id, which runs of one minute share. They show the
+  part that differs, as History's list does.
+- The Settings filter chips are buttons a keyboard reaches, and say whether
+  they are on.
+- The filters of Git Sync and Schedule Pushes show the words their badges do.
+- The first page is drawn once the application's timezone is known (or after
+  three seconds without an answer), so times are not shown in the browser's
+  zone first.
+
+### Removed
+
+- The metric `cronomicon_schedule_publishes_total`, which nothing had
+  incremented since 2.6.0.
+- Code that nothing reached: the older unreachable Go functions and unused
+  frontend exports, and the config field that held
+  `CRONOMICON_GITLAB_BASE_URL` (ignored since 2.5.3; start-up still says so
+  when it is set).
+
 ## [2.7.1] - 2026-12-20
 
 Renaming a job or a workflow built in the app, and renaming a scope or an

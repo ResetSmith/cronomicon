@@ -220,10 +220,10 @@ func (s *Server) secretsReport(ctx context.Context, id auth.Identity, agency str
 	var items []item
 	q, err := s.db.QueryContext(ctx, `
 		SELECT 'secret', id, key, COALESCE(scope, ''), COALESCE(NULLIF(source, ''), 'stored'), COALESCE(vault_ref, ''), COALESCE(last_modified_at, created_at), reveal_locked
-		  FROM secrets WHERE COALESCE(NULLIF(owner_agency, ''), 'global') = ?
+		  FROM secrets WHERE `+agencyid.Owner("owner_agency")+` = ?
 		UNION ALL
 		SELECT 'key', id, label, '', COALESCE(NULLIF(source, ''), 'stored'), COALESCE(vault_ref, ''), COALESCE(last_modified_at, created_at), 0
-		  FROM ssh_credentials WHERE COALESCE(NULLIF(owner_agency, ''), 'global') = ?
+		  FROM ssh_credentials WHERE `+agencyid.Owner("owner_agency")+` = ?
 		ORDER BY 1, 3`, agency, agency)
 	if err != nil {
 		return nil, err

@@ -250,3 +250,45 @@ func TestListSchedulePushesSortRejection(t *testing.T) {
 		t.Fatalf("unknown sort = %d, want 400", resp.StatusCode)
 	}
 }
+
+// 2.7.2 (the review of phase 6) — the By column sorts by the words it shows
+// (runVocabulary.runTrigger), not by triggered_by: "Workflow step" rows do
+// not scatter among people by a hidden actor, and scheduled runs order by
+// their schedule's name. Both lists, so the SQL resolves against each query.
+func TestTheByColumnSortsByWhatItShows(t *testing.T) {
+	ts, pool := newTestServer(t)
+	client, _ := devLogin(t, ts.URL)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(i int) string { return time.Date(2026, 8, 1, 10, i, 0, 0, time.UTC).Format(time.RFC3339) }
+	for i, r := range []struct{ id, kind, by, sched string }{
+		{"r-z", "manual", "zed@x", ""},
+		{"r-step", "workflow", "aaron@x", ""},
+		{"r-sched", "scheduled", "scheduler", "backups"},
+		{"r-tok", "webhook", "svc:ci", ""},
+	} {
+		exec(`INSERT INTO runs (id, job_name, job_source, run_type, status, triggered_by, trigger_kind, schedule_name, created_at)
+		      VALUES (?, ?, 'git', 'bash', 'success', ?, ?, NULLIF(?, ''), ?)`, r.id, "job-"+r.id, r.by, r.kind, r.sched, at(i))
+		exec(`INSERT INTO workflow_runs (id, workflow_name, status, triggered_by, trigger_kind, schedule_name, created_at)
+		      VALUES (?, ?, 'success', ?, ?, NULLIF(?, ''), ?)`, "w"+r.id, "wf-"+r.id, r.by, r.kind, r.sched, at(i))
+	}
+	order := func(url, key string) string {
+		var out []string
+		for _, it := range getItems(t, client, ts.URL+url) {
+			out = append(out, fmt.Sprint(it[key]))
+		}
+		return fmt.Sprint(out)
+	}
+	// Schedule backups < Token ci < Workflow step < zed@x
+	want := "[job-r-sched job-r-tok job-r-step job-r-z]"
+	if got := order("/api/v1/runs?sort=user&order=asc", "jobName"); got != want {
+		t.Errorf("runs by By = %s, want %s", got, want)
+	}
+	if got := order("/api/v1/workflow-runs?sort=user&order=asc", "workflowName"); got != "[wf-r-sched wf-r-tok wf-r-step wf-r-z]" {
+		t.Errorf("workflow runs by By = %s, want [wf-r-sched wf-r-tok wf-r-step wf-r-z]", got)
+	}
+}

@@ -3,8 +3,12 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/ResetSmith/cronomicon/internal/auditlog"
@@ -12,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/cronutil"
 	"github.com/ResetSmith/cronomicon/internal/metrics"
 	"github.com/ResetSmith/cronomicon/internal/notify"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // SLA monitoring and the missed-run detector (SL,
@@ -58,6 +63,10 @@ const (
 	missedCatchUp = 24 * time.Hour
 
 	settingsKeyMissedCursor = "slaMissedCursor"
+
+	// settingsKeyMissedWatch holds since when each schedule entry has been
+	// watched (missedWatch).
+	settingsKeyMissedWatch = "slaMissedWatch"
 )
 
 // reasonMissedFire is the queued_reason recorded for a silent miss. It is one of
@@ -88,6 +97,9 @@ func (s *Scheduler) slaLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.ScanSLA(ctx)
+			// Each minute rather than at the slower missed scan, so that an entry
+			// made shortly before an outage is already known when it ends.
+			s.noteWatched(ctx)
 		}
 	}
 }
@@ -259,6 +271,12 @@ func (s *Scheduler) ScanMissedRuns(ctx context.Context) {
 	now := time.Now().UTC()
 	windowEnd := now.Add(-missedGrace)
 
+	// Before the cursor is read or written: a first pass must see that it is one.
+	entries, watch, loc, err := s.noteWatched(ctx)
+	if err != nil {
+		return // logged; the cursor stays, so the next pass judges these fires
+	}
+
 	cursor, ok := s.missedCursor(ctx)
 	if !ok {
 		// First pass EVER: anchor and scan nothing. Copied from the reactor, and
@@ -277,14 +295,9 @@ func (s *Scheduler) ScanMissedRuns(ctx context.Context) {
 		return // nothing has aged past the grace window yet
 	}
 
-	loc := s.location()
-	entries, err := s.scheduleEntriesForDetection(ctx)
-	if err != nil {
-		s.log.Error("sla: load schedule entries", "err", err)
-		return
-	}
-
 	for _, e := range entries {
+		// Nothing was expected of an entry before it was there as it is now.
+		since := parseStamp(watch[e.watchKey(loc)])
 		// ParseSpec is the SAME resolver the engine fires by (and the Score
 		// projects by), so "expected" here cannot drift from "actual" — including
 		// activation windows, which must be honoured or every fire outside a
@@ -307,6 +320,11 @@ func (s *Scheduler) ScanMissedRuns(ctx context.Context) {
 		// (Before/After) are zone-independent; only the enumeration is not.
 		for t := sched.Next(cursor.In(loc)); !t.IsZero() && t.Before(windowEnd); t = sched.Next(t) {
 			fired := t.UTC()
+			// Not After, rather than Before: since is to the second, so a start due in
+			// that very second may have been due just before the entry was made.
+			if !fired.After(since) {
+				continue
+			}
 			explained, err := s.fireExplained(ctx, e, fired, loc)
 			if err != nil {
 				s.log.Error("sla: check expected fire", "job", e.ownerName, "err", err)
@@ -342,6 +360,89 @@ type detectionEntry struct {
 	name, cron, interval string
 	startAt, endAt       string
 	scope                string
+}
+
+// watchKey is the entry as the detector expects fires of it: whose it is, its
+// name, everything that decides its fire times, and, for a cron, the zone it is
+// read in (an interval's and a one-time start's moments do not move with it). An
+// edited schedule is therefore another entry, as a new one is.
+func (e detectionEntry) watchKey(loc *time.Location) string {
+	owner := e.ownerUID
+	if owner == "" {
+		owner = e.ownerSource + "/" + e.ownerName
+	}
+	zone := ""
+	if e.cron != "" && e.interval == "" {
+		zone = loc.String()
+	}
+	return strings.Join([]string{e.ownerKind, owner, e.name, e.cron, e.interval, e.startAt, e.endAt, zone}, "|")
+}
+
+// noteWatched reads the entries the detector watches and records since when it
+// has watched each (settingsKeyMissedWatch: watchKey -> RFC3339). An entry that
+// was not on the record is new: just made, edited, resumed, enabled or restored
+// from the bin, by a person or a sync. The scan looks back past the grace, so
+// without this every start that was due shortly BEFORE such a change was
+// reported as missed. A definition's created_at would not do: it says nothing of
+// an entry added or changed later.
+//
+// The moment is when it was first SEEN, up to a minute late; a start missed in
+// that minute goes unreported, which is the side this detector errs on. With no
+// record yet (the first start of a release that keeps one) every entry counts as
+// watched all along, as before, except on an installation's very first pass.
+//
+// The zone it returns is the one the record's keys were made in: the scan reads
+// the record with it, since another read could find a zone changed in between.
+func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[string]string, *time.Location, error) {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	loc := s.location()
+	entries, err := s.scheduleEntriesForDetection(ctx)
+	if err != nil {
+		s.log.Error("sla: load schedule entries", "err", err)
+		return nil, nil, nil, err
+	}
+	var stored string
+	err = s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, settingsKeyMissedWatch).Scan(&stored)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.log.Error("sla: read the watched schedules", "err", err)
+		return nil, nil, nil, err
+	}
+	var before map[string]string
+	if stored != "" {
+		if err := json.Unmarshal([]byte(stored), &before); err != nil {
+			s.log.Warn("sla: the record of watched schedules is unreadable; starting it again", "err", err)
+			before = nil
+		}
+	}
+	firstSeen := timetext.Now()
+	if _, scanned := s.missedCursor(ctx); before == nil && scanned {
+		firstSeen = ""
+	}
+
+	watch := make(map[string]string, len(entries))
+	for _, e := range entries {
+		k := e.watchKey(loc)
+		if since, known := before[k]; known {
+			watch[k] = since
+		} else {
+			watch[k] = firstSeen
+		}
+	}
+	if before != nil && maps.Equal(before, watch) {
+		return entries, watch, loc, nil
+	}
+	b, err := json.Marshal(watch)
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `
+			INSERT INTO settings(key, value) VALUES(?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, settingsKeyMissedWatch, string(b))
+	}
+	if err != nil {
+		s.log.Error("sla: write the watched schedules", "err", err)
+		return nil, nil, nil, err
+	}
+	return entries, watch, loc, nil
 }
 
 // scheduleEntriesForDetection returns every entry belonging to a live, enabled,

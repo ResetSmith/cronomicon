@@ -43,7 +43,7 @@ vi.mock("../../api/client", async (importOriginal) => {
       GET: vi.fn(async (path: string, init?: { params?: { path?: { name?: string }; query?: Record<string, unknown> } }) => {
         gets.push({ path, query: init?.params?.query });
         if (path === "/schedule-defs") return { data: [FIN_SCHEDULE, TAX_SCHEDULE, ...EXTRA] };
-        if (path === "/schedule-defs/{name}") return { data: init?.params?.path?.name === "weekly" ? TAX_SCHEDULE : FIN_SCHEDULE };
+        if (path === "/schedule-defs/{name}") return { data: [TAX_SCHEDULE, ...EXTRA].find((x) => x.name === init?.params?.path?.name) ?? FIN_SCHEDULE };
         if (path === "/calendars") return { data: { items: CALENDARS, expiryWarningDays: 30 } };
         if (path === "/calendars/{name}") return { data: CALENDARS.find((x) => x.name === init?.params?.path?.name) };
         if (path === "/agencies") return { data: [{ id: "global", name: "Global" }, { id: "ag-fin", name: "Finance" }, { id: "ag-tax", name: "Tax" }] };
@@ -90,7 +90,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
   };
   const expandRow = async (name: string) => {
     fireEvent.click(screen.getByText(name));
-    await waitFor(() => expect(screen.getByText(/Tags are stored in Cronomicon only/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Tags/ })).toBeTruthy());
   };
 
   // 2.6.0 DS5: a Git schedule's detail says where it is changed, with its
@@ -100,6 +100,9 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     EXTRA = [{ name: "yearly", source: "git", cron: "0 0 1 1 *", tags: [], usedBy: [], ownerAgency: "ag-fin", sourcePath: "schedules/yearly.yaml" }];
     await openCatalog();
     fireEvent.click(screen.getByText("yearly.yaml"));
+    // 2.7.2: the bar names the file; the whole sentence is under a fold, as on a job's panel.
+    await waitFor(() => expect(screen.getAllByText("schedules/yearly.yaml").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole("button", { name: "Where it is managed" }));
     const note = await waitFor(() => screen.getAllByRole("note").find((n) => /managed in Git/.test(n.textContent ?? ""))!);
     // In the same branch as the row's Edit and Delete (Schedules.tsx), so its
     // presence is their absence for this row.
@@ -111,7 +114,8 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await expandRow("nightly");
     expect(screen.queryByRole("button", { name: "+ New schedule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByText(/changing it requires the Compose permission on its agency/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
+    expect(screen.getByText(/changing it requires the Create jobs & workflows permission on its agency/)).toBeTruthy();
   });
 
   it("lets a Finance composer author Finance's schedule, naming the agency, and not Tax's", async () => {
@@ -123,7 +127,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     expect(add.closest("a")?.getAttribute("href")).toBe("/schedule-builder");
 
     await expandRow("nightly");
-    await waitFor(() => expect(btn("Edit").closest("a")?.getAttribute("href")).toBe("/schedule-builder?name=nightly&agencyId=ag-fin"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/schedule-builder?name=nightly&agencyId=ag-fin"));
     expect(btn("Delete").disabled).toBe(false);
     expect(gets.find((g) => g.path === "/schedule-defs/{name}")?.query).toMatchObject({ agencyId: "ag-fin" });
     cleanup();
@@ -131,7 +135,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await openCatalog();
     await expandRow("weekly");
     await waitFor(() => expect(btn("Edit").disabled).toBe(true));
-    expect(btn("Edit").title).toBe("This schedule belongs to Tax — only that agency's composers can change it.");
+    expect(btn("Edit").title).toBe("This schedule belongs to Tax — only someone with Create jobs & workflows on it can change it.");
     expect(btn("Delete").disabled).toBe(true);
     expect(screen.getByRole("note").textContent).toMatch(/belongs to Tax/);
   });
@@ -140,7 +144,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     caps = COMPOSE_ADMIN;
     await openCatalog();
     await expandRow("weekly");
-    await waitFor(() => expect(btn("Edit").closest("a")?.getAttribute("href")).toBe("/schedule-builder?name=weekly&agencyId=ag-tax"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/schedule-builder?name=weekly&agencyId=ag-tax"));
     expect(btn("Delete").disabled).toBe(false);
     expect(screen.queryByRole("note")).toBeNull();
   });
@@ -150,7 +154,7 @@ describe("Schedule Builder — the page itself (I2; R8)", () => {
   it("says what it takes to a caller who composes nowhere", async () => {
     at("/schedule-builder", <ScheduleBuilder />);
     const note = await waitFor(() => screen.getByRole("note"));
-    expect(note.textContent).toMatch(/Compose permission on the agency the schedule belongs to/);
+    expect(note.textContent).toMatch(/Create jobs & workflows permission on the agency the schedule belongs to/);
     expect(screen.queryByRole("button", { name: /Create schedule|Save/ })).toBeNull();
   });
 
@@ -193,7 +197,7 @@ describe("Calendars tab — a calendar is its agency's (I2; R8)", () => {
 
     fireEvent.click(rowButton("freeze"));
     await waitFor(() => expect(screen.getByText(/Viewing the working calendar/)).toBeTruthy());
-    await waitFor(() => expect(screen.getByRole("note").textContent).toMatch(/Tax's — only that agency's composers/));
+    await waitFor(() => expect(screen.getByRole("note").textContent).toMatch(/Tax's — only someone with Create jobs & workflows on it/));
     expect(gets.find((g) => g.path === "/calendars/{name}")?.query).toMatchObject({ agencyId: "ag-tax" });
     // Its "global" reaches Tax's schedules only (2.4.0): the box says whose.
     expect(screen.getByText(/Freeze: forbid its days to every start of Tax/)).toBeTruthy();

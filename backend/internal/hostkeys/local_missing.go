@@ -32,13 +32,13 @@ func LocalRunnerMissingKeys(ctx context.Context, database *sql.DB) ([]notices.Fi
 		return nil, err
 	}
 	rows, err := database.QueryContext(ctx, `
-		SELECT sc.id, sc.name, COALESCE(NULLIF(sc.owner_agency, ''), ?) -- its owner (1410)
+		SELECT sc.id, sc.name, `+agencyid.Owner("sc.owner_agency")+` -- its owner (1410)
 		  FROM scopes sc
 		 WHERE EXISTS (SELECT 1 FROM scope_agencies sa JOIN runner_agencies ra ON ra.agency_id = sa.agency_id
 		                WHERE sa.scope_id = sc.id AND ra.runner_id = ?)
 		   AND (NOT EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = sc.id)
 		        OR EXISTS (SELECT 1 FROM scope_runners sr WHERE sr.scope_id = sc.id AND sr.runner_id = ?))
-		 ORDER BY sc.name`, agencyid.Global, localID, localID)
+		 ORDER BY sc.name`, localID, localID)
 	if err != nil {
 		return nil, err
 	}

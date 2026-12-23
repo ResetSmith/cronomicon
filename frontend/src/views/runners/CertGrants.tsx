@@ -3,8 +3,9 @@ import { api, csrfHeader, errMsg } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useGet } from "../../hooks";
 import { c } from "../../theme";
-import { Btn, InfoBody, InfoToggle, InlineLoading, Section, inputStyle } from "../../components/ui";
+import { Btn, InfoBody, InfoToggle, InlineLoading, Section, fieldLabelStyle, inputStyle, smallControl, Para } from "../../components/ui";
 import { GLOBAL_AGENCY } from "../../api/access";
+import { byCount, count } from "../../utils/words";
 
 // A runner's SSH certificate grants and source addresses (2.5.8 SC6c; SC-9,
 // SC-15, SC-25): which logins it may be certified for on which scopes of its
@@ -15,11 +16,6 @@ type Grants = components["schemas"]["RunnerCertGrants"];
 type GrantIn = components["schemas"]["CertGrantInput"];
 type Scope = { id?: string; scope?: string; name?: string | null; agencies?: { id: string; name: string }[] };
 
-function Para({ children, tone }: { children: ReactNode; tone?: "muted" | "warning" | "danger" | "success" }) {
-  const color =
-    tone === "warning" ? c.warning : tone === "danger" ? c.danger : tone === "success" ? c.success : tone === "muted" ? c.textMuted : c.textSec;
-  return <div style={{ fontSize: tone === "muted" ? c.fontXs : c.fontSm, color, lineHeight: 1.6 }}>{children}</div>;
-}
 
 // A sub-heading and, behind its ⓘ, what the thing is (2.7.0). The two
 // explanations were paragraphs above each control, on every expansion of
@@ -29,7 +25,7 @@ function Label({ children, info }: { children: ReactNode; info?: ReactNode }) {
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, textTransform: "uppercase", letterSpacing: 0.4, color: c.textMuted }}>{children}</span>
+        <span style={fieldLabelStyle("0")}>{children}</span>
         {info != null && <InfoToggle open={open} onToggle={() => setOpen((v) => !v)} />}
       </div>
       {info != null && open && <InfoBody margin="0 0 8px">{info}</InfoBody>}
@@ -57,6 +53,7 @@ export function RunnerCertGrantsSection({
   canConfig: boolean;
 }) {
   const [gone, setGone] = useState(0);
+  const [holds, setHolds] = useState<boolean | null>(null);
   if (!ownerAgencyId || !runnerShowsCertGrants({ kind, ownerAgencyId, canConfig })) return null;
   return (
     // Kept mounted while folded: the grants and addresses are a draft until
@@ -65,14 +62,26 @@ export function RunnerCertGrantsSection({
       title="SSH certificates"
       collapseId="runners.certificates"
       keepMounted
-      mark={gone > 0 ? `⚠ ${gone} grant${gone === 1 ? "" : "s"} for a scope that is gone` : undefined}
+      mark={gone > 0 ? `⚠ ${gone} grant${byCount(gone, "", "s")} for a scope that is gone` : undefined}
+      unset={holds == null ? undefined : !holds && "No grants"}
     >
-      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} onGone={setGone} />
+      <Body runnerId={runnerId} ownerAgencyId={ownerAgencyId} onGone={setGone} onHolds={setHolds} />
     </Section>
   );
 }
 
-function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgencyId: string; onGone?: (n: number) => void }) {
+function Body({
+  runnerId,
+  ownerAgencyId,
+  onGone,
+  onHolds,
+}: {
+  runnerId: string;
+  ownerAgencyId: string;
+  onGone?: (n: number) => void;
+  /** Whether anything is stored for it (a grant, an address, or a list that cannot be read); null while unread. */
+  onHolds?: (holds: boolean | null) => void;
+}) {
   const [bump, setBump] = useState(0);
   const q = useGet<Grants>(() => api.GET("/runners/{id}/cert-grants", { params: { path: { id: runnerId } } }), [runnerId, bump]);
   const scopes = useGet<Scope[]>(() => api.GET("/scopes"), []);
@@ -106,6 +115,12 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
   useEffect(() => {
     onGone?.(goneCount);
   }, [goneCount, onGone]);
+  const holds = stored
+    ? (stored.grants ?? []).length > 0 || (stored.certSourceAddresses ?? []).length > 0 || !!stored.certSourceAddressesUnreadable
+    : null;
+  useEffect(() => {
+    onHolds?.(holds);
+  }, [holds, onHolds]);
 
   if (q.loading && !stored) return <InlineLoading what="the runner's certificate grants" />;
   if (q.error || !stored) return <Para tone="danger">{q.error ?? "Not available."}</Para>;
@@ -136,7 +151,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
       setErr(errMsg(error));
       return;
     }
-    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${data?.revoked} unexpired certificate(s) the removed grants covered were revoked.`);
+    if ((data?.revoked ?? 0) > 0) setNote(`Saved. ${count(data?.revoked ?? 0, "unexpired certificate")} the removed grants covered ${byCount(data?.revoked ?? 0, "was", "were")} revoked.`);
     else setNote("Saved.");
     setBump((b) => b + 1);
   }
@@ -197,7 +212,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginTop: 8 }}>
           <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
             Scope
-            <select aria-label="Grant on scope" value={addScope} onChange={(e) => setAddScope(e.target.value)} style={{ ...inputStyle(), width: 220 }}>
+            <select aria-label="Grant on scope" value={addScope} onChange={(e) => setAddScope(e.target.value)} style={{ ...smallControl(), width: 220 }}>
               <option value="">Every scope of the agency</option>
               {ownScopes.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -208,7 +223,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
           </label>
           <label style={{ fontSize: c.fontSm, display: "flex", flexDirection: "column", gap: 4 }}>
             Login
-            <input aria-label="Grant for login" value={addLogin} onChange={(e) => setAddLogin(e.target.value)} placeholder="deploy" style={{ ...inputStyle(), width: 140 }} />
+            <input aria-label="Grant for login" value={addLogin} onChange={(e) => setAddLogin(e.target.value)} placeholder="deploy" style={{ ...smallControl(), width: 140 }} />
           </label>
           <Btn small onClick={add} disabled={!addLogin.trim()}>
             Add
@@ -217,7 +232,7 @@ function Body({ runnerId, ownerAgencyId, onGone }: { runnerId: string; ownerAgen
             {busy ? "Saving…" : "Save grants"}
           </Btn>
         </div>
-        {removing > 0 && <Para tone="warning">Saving removes {removing} grant(s), and revokes the unexpired certificates they covered.</Para>}
+        {removing > 0 && <Para tone="warning">Saving removes {count(removing, "grant")}, and revokes the unexpired certificates they covered.</Para>}
       </div>
 
       <div>
