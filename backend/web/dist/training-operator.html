@@ -3184,7 +3184,8 @@
         as though it were going to happen.</li>
     <li id="dash-5"><strong>Recent errors — below the picture's edge.</strong> It appears beneath Up next only
         when something has actually failed or warned, listing each with a link into History filtered to that
-        job. On a day with nothing to report the section is absent rather than sitting there empty. That is
+        job. A workflow that failed because a step never started, or because a restart cut it off, is listed
+        too, with the reason. On a day with nothing to report the section is absent rather than sitting there empty. That is
         the pattern across the app: a section with nothing to say gets out of the way.</li>
 </ol>
 
@@ -3825,10 +3826,10 @@
         longer writes to a repository.</li>
     <li id="hist-2"><strong>Search takes a job name or a trace ID.</strong> If someone hands you a trace ID
         from an alert or a ticket, paste it here and you are looking at exactly that run.</li>
-    <li id="hist-3"><strong>Four filters.</strong> Type (bash, ansible, python…), Result, <em>Trigger</em> —
+    <li id="hist-3"><strong>Four filters.</strong> Type (bash, ansible, python…), Result, <em>Triggered By</em> —
         which of M6's six ways started the run — and <em>Stopped</em>, for runs someone intervened in.
         Its words are <em>Schedule</em>, <em>Manual</em>, <em>Reaction</em>, <em>Workflow step</em>,
-        <em>Token or file</em> (M6's fifth and sixth together) and <em>Setup run</em>. Filtering by Trigger is
+        <em>Token or file</em> (M6's fifth and sixth together) and <em>Setup run</em>. Filtering by it is
         the fastest way to answer "did a person do this, or did the schedule?"</li>
     <li id="hist-4"><strong>Every run has a trace ID</strong>, shown truncated with a copy button. It is the
         one identifier that ties the run's row, its log, its audit records and its activity entry together.
@@ -3856,7 +3857,7 @@
 <p>Most of it is self-explanatory. Five fields repay a closer look:</p>
 
 <details class="tr-reveal">
-    <summary><strong>Triggered by</strong> — who or what caused this</summary>
+    <summary><strong>Triggered By</strong> — who or what caused this</summary>
     <div class="tr-body">
         <p>Names the cause in words: <em>Schedule verify-4h</em>, a person's address for a run someone
             started, <em>Reaction</em>, <em>Workflow step of nightly-load</em> (with a link to that workflow's

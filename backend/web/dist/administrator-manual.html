@@ -3081,7 +3081,7 @@
                         <code>executor_lost</code>. This releases the concurrency slot that they would block. Both
                         sweeps operate when the local runner is on and when it is off, because a run that it
                         started can continue after you turn it off. <code>executor_lost</code> shows a plain
-                        Failed badge, with the reason in the Status field. This is not the same as
+                        Failed badge, with the reason in words in the Status field. This is not the same as
                         <code>runner_lost</code>, which is an agent that stopped its heartbeat and which shows
                         the amber &ldquo;Lost&rdquo; badge.</p>
                 </div>
@@ -9775,6 +9775,13 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         never started, or because a restart cut it off (<a href="#alert-never-started">what sends
                             it</a>). It is a new message for the people those rules reach. The upgrade is a restart too:
                         its first start sends one for each workflow it cut off.</li>
+                    <li><strong>Reasons are said in words</strong>, where a screen showed a code such as
+                        <em>executor lost</em>; the code is the tooltip, and <a href="#status-reasons">Status
+                            reasons</a> lists both. A job's alert has a <code>Reason:</code> line when there is one.</li>
+                    <li><strong>The Dashboard lists the workflows that alert is sent for</strong>, so it may ask for
+                        attention on a day it would have called healthy.</li>
+                    <li><strong>A waiting run reads Queued</strong> in History, and the columns and the filter
+                        named User, By and Trigger are <strong>Triggered By</strong>.</li>
                 </ul>
                 <p><strong>For a script or a monitor:</strong></p>
                 <ul>
@@ -9785,6 +9792,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         <code>manual</code>.</li>
                     <li>A run that was a workflow's step has <code>workflowName</code> on
                         <code>GET /api/v1/runs</code> and its detail; the key is absent on any other run.</li>
+                    <li><code>statusReason</code> keeps its codes. <code>statusReasonText</code>, beside it, holds the
+                        words where they differ.</li>
                     <li><code>PUT /api/v1/me/preferences</code> keeps a field that is left out. <code>{}</code>, which
                         cleared the default agency, is refused (<code>422</code>); send
                         <code>"defaultAgencyId": null</code>. Field names are matched exactly.</li>
@@ -11674,6 +11683,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <li><strong>A workflow step's alert names its workflow</strong> (since 2.7.2): a
                         <code>Workflow:</code> line under <code>Job:</code>, by the name the workflow ran under. The
                         subject is unchanged.</li>
+                    <li><strong>A run's alert says why it ended, where Cronomicon knows</strong> (since 2.7.2): a
+                        <code>Reason:</code> line, in the words of <a href="#status-reasons">Status reasons</a>, for
+                        a run whose runner was lost, that a restart cut off, or that was refused something it needed.
+                        A script that failed by itself has none: its log says why. A <code>Note:</code> line says when
+                        the end of a log was not kept because it could not be checked for secrets.</li>
                     <li id="alert-never-started"><strong>A workflow that failed because a step never started</strong>
                         (since 2.7.2) has an alert of its own: the step's job was already active, is disabled or in
                         the recycle bin, or no runner took it before the workflow stopped waiting. No job run failed, so
@@ -14191,13 +14205,18 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                             </tr>
                             <tr>
                                 <td><span class="pill run"><span class="dot"></span>Running</span></td>
-                                <td><code>running</code>, <code>queued</code></td>
-                                <td>In flight; the dot pulses while the run is active. A <em>job</em> whose next run is
-                                    only enqueued reads <strong>Queued</strong></td>
+                                <td><code>running</code></td>
+                                <td>In flight; the dot pulses while the run is active</td>
                             </tr>
                             <tr>
-                                <td><span class="pill mut"><span class="dot"></span>Paused</span> / Idle / Queued</td>
-                                <td><code>paused</code>, <code>idle</code>, <code>queued</code></td>
+                                <td><span class="pill run"><span class="dot"></span>Queued</span></td>
+                                <td><code>queued</code></td>
+                                <td>Waiting: no runner has taken the run. Its own word for a run since 2.7.2 (History
+                                    said Running), as it was for a job</td>
+                            </tr>
+                            <tr>
+                                <td><span class="pill mut"><span class="dot"></span>Paused</span> / Idle</td>
+                                <td><code>paused</code>, <code>idle</code></td>
                                 <td>Job and workflow <em>states</em>, not run results. A paused workflow reads Paused,
                                     not &ldquo;Disabled&rdquo;; the API field is still <code>disabled</code></td>
                             </tr>
@@ -14213,22 +14232,217 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                 <p class="muted" style="font-size:13.5px">One function produces these labels, and a build-time guard
                     fails if a status word is written by hand anywhere else, so the printed text cannot drift
                     between screens. Wire values are the API enum; only the printed text is mapped.</p>
-                <p><strong>Status reasons</strong> that can show next to a failed run: <code>killed</code> (an operator
-                    stop, left unclassified), <code>runner_lost</code> (an agent reaped mid-run; the amber
-                    &ldquo;Lost&rdquo; badge), <code>executor_lost</code> (a run on the local runner that a crash or restart
-                    left <code>running</code>, reconciled by the startup sweep or the stale-run reaper; a <em>plain</em>
-                    Failed badge with the reason, <strong>not</strong> the amber Lost badge),
-                    <code>host_key_unverified</code> (a host with no approved host key for the runner,
-                    &sect;7.12),
-                    <code>orchestrator_lost</code> (a workflow run, and its queued and running child runs, that the
-                    workflow orphan reaper reclaimed after a mid-workflow restart or the 24h stale limit; a plain Failed
-                    badge), <code>drain_timeout</code> (force-killed at the drain deadline),
-                    <code>vault_unreachable</code>, <code>log_stream_lost</code> (a runner's final, non-partial log
-                    upload arrived without a parseable trailing envelope; mid-run <code>X-Log-Partial: 1</code> chunks
-                    are exempt by design, &sect;7.5), <code>log_not_redactable</code> (a run given a secret whose
-                    output could no longer be redacted: the outcome is kept, the end of its output is not),
-                    <code>cronomicon: job timed out</code>.
-                </p>
+                <p id="status-reasons"><strong>Status reasons.</strong> Cronomicon records why a run ended when it
+                    knows, as a code in <code>statusReason</code>. Since 2.7.2 every screen, a job's alert
+                    (<code>Reason:</code>) and a workflow's own reason say it in words; in History and on a job's page the
+                    code is the words' tooltip. The API returns both (<code>statusReason</code> as before,
+                    <code>statusReasonText</code> the words, present where they differ). A script that failed by
+                    itself has no code: its log says why. An operator's stop is <code>killed</code>, with who
+                    under <strong>Killed By</strong>.</p>
+                <div class="tbl-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Code</th>
+                                <th>Words</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code>runner_lost</code></td>
+                                <td>Its runner stopped answering, restarted or was removed while the job was running</td>
+                            </tr>
+                            <tr>
+                                <td><code>executor_lost</code></td>
+                                <td>Cronomicon restarted, or lost track of the run, while the local runner was running it</td>
+                            </tr>
+                            <tr>
+                                <td><code>orchestrator_lost</code></td>
+                                <td>Its workflow was cut off, and the run was ended with it</td>
+                            </tr>
+                            <tr>
+                                <td><code>drain_timeout</code></td>
+                                <td>Its runner was being drained, and the run did not finish in time</td>
+                            </tr>
+                            <tr>
+                                <td><code>log_stream_lost</code></td>
+                                <td>The runner's log ended without saying how the run finished</td>
+                            </tr>
+                            <tr>
+                                <td><code>log_not_redactable</code></td>
+                                <td>The end of its log was not kept: it could not be checked for secrets</td>
+                            </tr>
+                            <tr>
+                                <td><code>output_secret_leak</code></td>
+                                <td>One of its outputs contained a secret</td>
+                            </tr>
+                            <tr>
+                                <td><code>local_runner_read_failed</code></td>
+                                <td>The local runner could not read what the run needs</td>
+                            </tr>
+                            <tr>
+                                <td><code>host_key_unverified</code></td>
+                                <td>The runner has no approved host key for &lt;hosts&gt;</td>
+                            </tr>
+                            <tr>
+                                <td><code>target_local_inventory</code></td>
+                                <td>The run names its hosts, and its runner uses an inventory of its own, which cannot be limited to them</td>
+                            </tr>
+                            <tr>
+                                <td><code>invalid_target_host</code></td>
+                                <td>The host it is limited to is not a valid name</td>
+                            </tr>
+                            <tr>
+                                <td><code>invalid_target_group</code></td>
+                                <td>A group it is limited to is not a valid name</td>
+                            </tr>
+                            <tr>
+                                <td><code>no_inventory</code></td>
+                                <td>Its scope has no inventory to run against</td>
+                            </tr>
+                            <tr>
+                                <td><code>no_checkout_sha</code></td>
+                                <td>Its project could not be fetched: no synced commit is recorded for it</td>
+                            </tr>
+                            <tr>
+                                <td><code>no_checkout_repo</code></td>
+                                <td>Its project could not be fetched: no repository is recorded for it, or its repository has no address</td>
+                            </tr>
+                            <tr>
+                                <td><code>job_gone</code></td>
+                                <td>Its job no longer exists</td>
+                            </tr>
+                            <tr>
+                                <td><code>job_ambiguous</code></td>
+                                <td>More than one job has its name</td>
+                            </tr>
+                            <tr>
+                                <td><code>script_gone</code></td>
+                                <td>The script its job is built on has been removed</td>
+                            </tr>
+                            <tr>
+                                <td><code>script_unreadable</code></td>
+                                <td>Its script could not be read</td>
+                            </tr>
+                            <tr>
+                                <td><code>repo_scope_mismatch</code></td>
+                                <td>Its job or script is one agency's, and its scope is not that agency's</td>
+                            </tr>
+                            <tr>
+                                <td><code>setup_run_scope_changed</code></td>
+                                <td>The scope this setup run was started on was renamed, or deleted and made again</td>
+                            </tr>
+                            <tr>
+                                <td><code>setup_run_scope_switched</code></td>
+                                <td>The scope this setup run was started on was switched from certificates to keys</td>
+                            </tr>
+                            <tr>
+                                <td><code>key_not_assigned</code></td>
+                                <td>It needs an SSH key its runner is not assigned</td>
+                            </tr>
+                            <tr>
+                                <td><code>secret_injection_not_allowed</code></td>
+                                <td>Its runner may not be handed secrets</td>
+                            </tr>
+                            <tr>
+                                <td><code>secrets_injection_disabled</code></td>
+                                <td>It needs a password, and this installation hands no secret to any runner</td>
+                            </tr>
+                            <tr>
+                                <td><code>file_delivery_local_only</code></td>
+                                <td>It is given a secret as a file, which only an Ansible or Terraform run can use</td>
+                            </tr>
+                            <tr>
+                                <td><code>reference_injection_failed</code></td>
+                                <td>A variable, secret or key it uses could not be resolved</td>
+                            </tr>
+                            <tr>
+                                <td><code>unbound_references</code></td>
+                                <td>A variable, secret or key it uses is not one its agency can use</td>
+                            </tr>
+                            <tr>
+                                <td><code>vault_password_required</code></td>
+                                <td>It needs an Ansible Vault password that it does not name</td>
+                            </tr>
+                            <tr>
+                                <td><code>audit_failed</code></td>
+                                <td>The use of its secrets could not be recorded, so none were handed over</td>
+                            </tr>
+                            <tr>
+                                <td><code>run_not_running</code></td>
+                                <td>The run had already ended when its runner asked for it</td>
+                            </tr>
+                            <tr>
+                                <td><code>conflict</code></td>
+                                <td>The server refused to hand the run to its runner (the run's log says why)</td>
+                            </tr>
+                            <tr>
+                                <td><code>not_found</code></td>
+                                <td>The server no longer had the run when its runner asked for it</td>
+                            </tr>
+                            <tr>
+                                <td><code>internal</code>, <code>db_error</code></td>
+                                <td>The server failed while handing the run to its runner (the server's log says why)</td>
+                            </tr>
+                            <tr>
+                                <td><code>local_keys_disallowed</code></td>
+                                <td>It needs a key kept on its runner, and that runner may not use one</td>
+                            </tr>
+                            <tr>
+                                <td><code>storage_refused</code></td>
+                                <td>Its agency does not allow its secrets on a runner that writes them to disk</td>
+                            </tr>
+                            <tr>
+                                <td><code>ssh_certificates_off</code></td>
+                                <td>SSH certificates are turned off for this installation</td>
+                            </tr>
+                            <tr>
+                                <td><code>no_certificate_grant</code></td>
+                                <td>Its runner has no SSH certificate grant for the scope</td>
+                            </tr>
+                            <tr>
+                                <td><code>no_ssh_issuer</code></td>
+                                <td>Its agency has no SSH certificate issuer</td>
+                            </tr>
+                            <tr>
+                                <td><code>issuer_failed</code></td>
+                                <td>Its agency's SSH certificate issuer did not sign</td>
+                            </tr>
+                            <tr>
+                                <td><code>ssh_ca_retired</code></td>
+                                <td>The certificate authority that would have signed was retired</td>
+                            </tr>
+                            <tr>
+                                <td><code>scope_not_certificate</code></td>
+                                <td>Its scope no longer uses SSH certificates</td>
+                            </tr>
+                            <tr>
+                                <td><code>run_takes_no_certificate</code></td>
+                                <td>A run of its type takes no SSH certificate</td>
+                            </tr>
+                            <tr>
+                                <td><code>run_past_timeout</code></td>
+                                <td>The run was already past its timeout when its certificate was asked for</td>
+                            </tr>
+                            <tr>
+                                <td><code>wrong_key_type</code></td>
+                                <td>Its runner made an SSH key of a type its agency's certificate authority does not sign</td>
+                            </tr>
+                            <tr>
+                                <td><code>validation_failed</code></td>
+                                <td>The server could not read what its runner asked for</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p class="muted" style="font-size:13.5px"><code>runner_lost</code> shows the amber
+                    &ldquo;Lost&rdquo; badge; every other reason a plain Failed badge. <code>executor_lost</code>
+                    is set by the start-up sweep and the stale-run reaper (&sect;4.2), <code>orchestrator_lost</code>
+                    by the workflow orphan reaper on the queued and running runs of a workflow it reclaims.
+                    <code>log_stream_lost</code> is a final, non-partial log upload without a readable envelope;
+                    chunks marked <code>X-Log-Partial: 1</code> are exempt by design (&sect;7.5).
+                    <code>log_not_redactable</code> is a note and not a cause: the run's own result is kept.
+                    <code>cronomicon: job timed out</code> is written in the log.</p>
                 <p><strong>Trigger kinds</strong> (<code>runs.trigger_kind</code> /
                     <code>workflow_runs.trigger_kind</code>): <code>manual</code> (a click),
                     <code>scheduled</code> (a cron/interval/one-shot fire), <code>workflow</code> (a workflow step,
