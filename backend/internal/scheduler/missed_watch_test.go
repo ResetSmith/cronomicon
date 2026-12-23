@@ -47,6 +47,10 @@ func TestAStartDueBeforeItsScheduleWasThereIsNotMissed(t *testing.T) {
 				seed(t, pool)
 				exec(t, pool, `UPDATE `+table+` SET enabled = 0`)
 			}, func(t *testing.T, pool *sql.DB) { exec(t, pool, `UPDATE `+table+` SET enabled = 1`) }},
+			{"resumed", func(t *testing.T, pool *sql.DB) {
+				seed(t, pool)
+				pauseDef(t, pool, "git", kind, "it")
+			}, func(t *testing.T, pool *sql.DB) { exec(t, pool, `DELETE FROM paused_jobs`) }},
 			{"restored from the bin", func(t *testing.T, pool *sql.DB) {
 				seed(t, pool)
 				exec(t, pool, `UPDATE `+table+` SET deleted_at = ?`, ago(60))

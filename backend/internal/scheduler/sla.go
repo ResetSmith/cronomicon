@@ -16,6 +16,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/cronutil"
 	"github.com/ResetSmith/cronomicon/internal/metrics"
 	"github.com/ResetSmith/cronomicon/internal/notify"
+	"github.com/ResetSmith/cronomicon/internal/timetext"
 )
 
 // SLA monitoring and the missed-run detector (SL,
@@ -404,7 +405,7 @@ func (s *Scheduler) noteWatched(ctx context.Context) ([]detectionEntry, map[stri
 			before = nil
 		}
 	}
-	firstSeen := time.Now().UTC().Format(time.RFC3339)
+	firstSeen := timetext.Now()
 	if _, scanned := s.missedCursor(ctx); before == nil && scanned {
 		firstSeen = ""
 	}
