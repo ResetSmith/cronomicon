@@ -3507,7 +3507,9 @@
                         <tbody>
                             <tr>
                                 <td><strong>Failed (24h)</strong></td>
-                                <td>Runs that failed (<code>danger</code>) in the last 24 hours.</td>
+                                <td>Runs that failed (<code>danger</code>) in the last 24 hours. It counts every one, as the
+                                    list it opens does; the status strip can say fewer, because it leaves out the runs
+                                    that ended only because their workflow was cut off (since 2.7.2).</td>
                                 <td><code>/runs?result=fail</code></td>
                             </tr>
                             <tr>

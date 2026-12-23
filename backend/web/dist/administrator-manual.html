@@ -13264,8 +13264,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <dd>The reason set on a run whose agent was reaped offline mid-run. The run becomes a failure, with
                         an amber &ldquo;Lost&rdquo; badge.</dd>
                     <dt>executor_lost</dt>
-                    <dd>The reason set on a run that the local runner had claimed and that a server crash or restart
-                        left <code>running</code>, or that the stale-run reaper found after
+                    <dd>The reason set on a run that the local runner had claimed when the server stopped (since
+                        2.7.2) or that a crash left <code>running</code>, or that the stale-run reaper found after
                         <code>CRONOMICON_SSH_EXECUTOR_STALE_AFTER</code>. A plain Failed badge (&sect;4.2).</dd>
                     <dt>Schedule (definition)</dt>
                     <dd>A first-class named timing (a cron, an interval, or once) for use by more than one job (+
