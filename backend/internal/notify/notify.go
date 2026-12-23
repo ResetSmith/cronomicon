@@ -25,6 +25,7 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/config"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
+	"github.com/ResetSmith/cronomicon/internal/runreason"
 	"github.com/ResetSmith/cronomicon/internal/secrets"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 	"github.com/ResetSmith/cronomicon/internal/timetext"
@@ -45,8 +46,9 @@ type RunEvent struct {
 	OwnerKind string
 	Status    string // "success" | "failure" | "skipped"
 	// Reason carries WHY, for a status that has no exit code to explain itself.
-	// Set for suppressions ("Skipped: the job is paused"); empty for executions,
-	// which are explained by their status and exit code.
+	// Set for suppressions ("Skipped: the job is paused") and for a workflow that
+	// stopped. Empty for a job's run that ended: the dispatcher reads what the
+	// run recorded, if anything (2.7.2 P12-3), so no emitter has to pass it.
 	Reason   string
 	ExitCode *int
 }
@@ -229,12 +231,15 @@ func alertDispatchEvent(ev AlertEvent) dispatchEvent {
 // msgContext is what a message says that only the dispatcher can know (2.5.2
 // OP-5, OP-6): whose the event is, by the agency's current name, and the link
 // to its run; and the workflow a job's run was a step of (2.7.2), so that a
-// failed job's message says it belongs to something larger. Empty fields add no
-// line.
+// failed job's message says it belongs to something larger; and what the run
+// recorded of its end (P12-3): why it failed, or a note on its log. Empty fields
+// add no line.
 type msgContext struct {
 	agencyName   string
 	link         string
 	workflowName string
+	reason       string
+	note         string
 }
 
 // dispatchEvent is what the dispatcher actually works on: a subject, a body, and
@@ -349,8 +354,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, ev dispatchEvent) error {
 	//
 	// Below the rules check on purpose: an event nobody subscribed to returns
 	// above, so an un-alerted job never pays for these lookups.
-	subject, body := ev.render(msgContext{agencyName: d.agencyName(ctx, ev.agency), link: d.runLink(ctx, ev),
-		workflowName: d.workflowOfRun(ctx, ev)})
+	mc := msgContext{agencyName: d.agencyName(ctx, ev.agency), link: d.runLink(ctx, ev), workflowName: d.workflowOfRun(ctx, ev)}
+	mc.reason, mc.note = d.endReason(ctx, ev)
+	subject, body := ev.render(mc)
 	body += d.annotationLines(ctx, ev)
 
 	if wantEmail {
@@ -789,8 +795,15 @@ func renderMessage(ev RunEvent, mc msgContext) (subject, body string) {
 		fmt.Fprintf(&b, "Agency: %s\n", mc.agencyName)
 	}
 	fmt.Fprintf(&b, "Status: %s\n", ev.Status)
-	if ev.Reason != "" {
-		fmt.Fprintf(&b, "Reason: %s\n", ev.Reason)
+	reason := runreason.Words(ev.Reason)
+	if reason == "" {
+		reason = mc.reason
+	}
+	if reason != "" {
+		fmt.Fprintf(&b, "Reason: %s\n", reason)
+	}
+	if mc.note != "" {
+		fmt.Fprintf(&b, "Note:   %s\n", mc.note)
 	}
 	if ev.Scope != "" {
 		fmt.Fprintf(&b, "Scope:  %s\n", ev.Scope)
@@ -951,6 +964,34 @@ func (d *Dispatcher) workflowOfRun(ctx context.Context, ev dispatchEvent) string
 		d.log.Warn("workflow name lookup failed; sending without it", "trace_id", ev.traceID, "error", err)
 	}
 	return name.String
+}
+
+// endReason is what the event's run recorded of its end, in words (2.7.2
+// P12-3): why it failed or warned, or a note that is no cause of its outcome
+// (its log's end was not kept). "" for a workflow's own event, which brings its
+// reason; for a run that recorded nothing, whose exit code says it; and for a
+// run a person stopped, whose row may still hold the hint of why it once waited.
+func (d *Dispatcher) endReason(ctx context.Context, ev dispatchEvent) (reason, note string) {
+	if ev.traceID == "" || !ev.isRunOutcome || strings.EqualFold(ev.ownerKind, "workflow") {
+		return "", ""
+	}
+	var stored sql.NullString
+	var status string
+	err := d.db.QueryRowContext(ctx, `SELECT status, queued_reason FROM runs
+		WHERE id = ? AND COALESCE(killed_by, '') = ''`, ev.traceID).Scan(&status, &stored)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			d.log.Warn("run reason lookup failed; sending without it", "trace_id", ev.traceID, "error", err)
+		}
+		return "", ""
+	}
+	switch words := runreason.Words(stored.String); {
+	case runreason.IsNote(stored.String):
+		return "", words
+	case status == "failure" || status == "warning":
+		return words, ""
+	}
+	return "", ""
 }
 
 // runLink is where a person opens the event's run (2.5.2 OP-6): History in the
