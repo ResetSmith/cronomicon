@@ -112,6 +112,9 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 			Kind string `json:"kind"`
 			Name string `json:"name"`
 			As   string `json:"as"`
+			// Declared: the job or its script declares it already, so the caller
+			// attaches nothing and only whether it resolves is asked (2.7.2).
+			Declared bool `json:"declared"`
 		} `json:"references"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -161,13 +164,17 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 	//
 	// Downgraded rather than dropped: the operator still sees the row and is told
 	// why it will be refused, which is what makes the dialog actionable.
+	//
+	// Not a reference the job or script declares already: the trigger asks this
+	// of the run's own references only, and whoever may run the job receives the
+	// declared ones. Until 2.7.2 an operator read each of them as a failure.
 	runAgencies, aerr := execspec.ScopeAgencies(r.Context(), s.db, agency, body.Scope)
 	if aerr != nil {
 		httpx.Fail500(w, s.log, "db_error", aerr)
 		return
 	}
 	for i := range results {
-		if !results[i].OK {
+		if !results[i].OK || body.References[i].Declared {
 			continue
 		}
 		// Entitlement is judged on the ROW (kind+name), never the alias — the alias is
@@ -181,8 +188,7 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 		if !permitted {
 			results[i].OK = false
 			results[i].Outcome = runref.OutcomeOutOfScope
-			results[i].Reason = "belongs to a department you do not have " +
-				auth.PermManageEnvVars + " on, so it cannot be attached to a run"
+			results[i].Reason = "adding it to a run takes the Manage variables & secrets permission on its agency"
 		}
 	}
 

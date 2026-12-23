@@ -11019,6 +11019,13 @@ export interface components {
                  *     dialog shows the clash before the trigger refuses it.
                  */
                 as?: string;
+                /**
+                 * @description v2.7.2 — the job or its script declares it already, so only
+                 *     whether it resolves is asked. Otherwise the caller is taken to
+                 *     be attaching it, and one they may not attach (ManageEnvVars on
+                 *     its agency) answers `out_of_scope`.
+                 */
+                declared?: boolean;
             }[];
         };
         /** @description The authoring-time verdict for one declared reference. Carries no value, ever. */

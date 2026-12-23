@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -262,6 +263,43 @@ func TestNoReferenceCheckTellsAnotherAgencysNames(t *testing.T) {
 	// Who reads both is still told whose the key is.
 	if got := ask(gRoot, "ag:FIN", `"scope":"prod",`, "key", "TAX_KEY"); !strings.Contains(got, "the key belongs to") {
 		t.Errorf("a global administrator is not told whose the key is: %s", got)
+	}
+}
+
+// 2.7.2 — a reference the job or script declares is asked only whether it
+// resolves: an operator or viewer who manages no variables read every one as
+// out of scope, in the panels and in the Run dialog. One being added is still
+// asked whether the caller may, and a declared name tells nobody more than the
+// reading rule does.
+func TestADeclaredReferenceIsNotAskedWhoMayAttachIt(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	const at = "2026-01-01T00:00:00Z"
+	for _, a := range []string{"ag:FIN", "ag:TAX"} {
+		exec(`INSERT INTO env_vars(id, key, value, owner_agency, created_by, created_at, last_modified_by, last_modified_at) VALUES (?, 'ONLY_'||substr(?,4), 'v', ?, 't', ?, 't', ?)`, "v-"+a, a, a, at, at)
+		exec(`INSERT INTO env_var_agencies (env_var_id, agency_id) VALUES (?,?)`, "v-"+a, a)
+	}
+	ask := func(who, agency, name string, declared bool) string {
+		rec := gateReqWithHeader(t, h, "POST", "/api/v1/references/validate", who,
+			fmt.Sprintf(`{"scope":"","references":[{"kind":"var","name":%q,"declared":%v}]}`, name, declared), agencyctx.Header, agency)
+		var out struct {
+			Results []refVerdict `json:"results"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Results) != 1 {
+			t.Fatalf("%s asks %s of %s: %d %s", who, name, agency, rec.Code, rec.Body)
+		}
+		return out.Results[0].Outcome
+	}
+	for _, c := range []struct{ who, declared, adding string }{
+		{gFinOperator, "resolved", "out_of_scope"}, {gFinViewer, "resolved", "out_of_scope"},
+		{gFinAdmin, "resolved", "resolved"}, {gTaxAdmin, "not_found", "not_found"},
+	} {
+		if d, a := ask(c.who, "ag:FIN", "ONLY_FIN", true), ask(c.who, "ag:FIN", "ONLY_FIN", false); d != c.declared || a != c.adding {
+			t.Errorf("%s reads a declared one %s and one being added %s, want %s and %s", c.who, d, a, c.declared, c.adding)
+		}
+	}
+	if got := ask(gFinOperator, "ag:FIN", "ONLY_TAX", true); got != "not_found" {
+		t.Errorf("another agency's name, called declared, answers %s", got)
 	}
 }
 

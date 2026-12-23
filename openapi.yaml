@@ -15988,6 +15988,13 @@ components:
                   `outcome: invalid`, and two different rows aliased to one
                   destination come back as `invalid` on BOTH participants, so the
                   dialog shows the clash before the trigger refuses it.
+              declared:
+                type: boolean
+                description: |
+                  v2.7.2 — the job or its script declares it already, so only
+                  whether it resolves is asked. Otherwise the caller is taken to
+                  be attaching it, and one they may not attach (ManageEnvVars on
+                  its agency) answers `out_of_scope`.
     ReferenceValidation:
       type: object
       required: [kind, name, reference, injectReference, ok, outcome, reason]

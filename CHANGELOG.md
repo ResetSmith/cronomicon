@@ -181,6 +181,12 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   agencies both have, asked about the built-in agency's secrets and variables.
   It asks about the agency in use (`POST /references/validate`, which also
   documents the `agencyId` it takes). A run was never affected.
+- **What a job or script declares read as out of scope to whoever does not
+  manage variables.** An operator or viewer saw a cross and "belongs to a
+  department you do not have manageEnvVars on" beside each secret, variable and
+  key in the panels, and the Run dialog counted them as unresolved, though the
+  run receives them. That question is asked only of a reference one adds to a
+  run (`declared` on `POST /references/validate`).
 - **A reference check could confirm a name another agency holds.** Someone in
   one agency could ask whether another agency holds a secret, variable or SSH
   key of a given name, though never see its value. An agency one does not read

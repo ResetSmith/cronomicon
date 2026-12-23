@@ -458,8 +458,8 @@ describe("ReferencePreflight", () => {
     // DB_PASS appears in BOTH sets and must be validated once (dispatch dedupes by
     // kind+name); REGION comes only from the script.
     expect(postedBodies[0].references).toEqual([
-      { kind: "secret", name: "DB_PASS" },
-      { kind: "var", name: "REGION" },
+      { kind: "secret", name: "DB_PASS", declared: true },
+      { kind: "var", name: "REGION", declared: true },
     ]);
   });
 
@@ -770,5 +770,28 @@ describe("a run's references in History (2.7.0)", () => {
     expect(q.getByText("SSH key file")).toBeTruthy();
     rerender(<RunReferences refs={[]} error="forbidden" />);
     expect(q.getByText(/Could not load what this run was handed: forbidden/)).toBeTruthy();
+  });
+});
+
+// 2.7.2 — an operator who manages no variables read every declared reference as
+// out of scope: the check took each for one they were adding to the run.
+describe("what is declared is not asked who may attach it", () => {
+  type Ref = { name: string; declared?: boolean };
+  it("the Run dialog's check names the declared ones, and not those added for the run", async () => {
+    getResponses["/job-reference-bindings/{jobId}"] = { bindings: [binding("secret", "DB_PASS")] };
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("var", "REGION")] };
+    const added = [{ ...binding("var", "EXTRA"), kind: "var" as const }];
+    function Host() {
+      useRunReferencePreflight({ jobId: 1, scriptRef: "s", scope: "prod", added });
+      return null;
+    }
+    render(<Host />);
+    await waitFor(() => expect((postedBodies.at(-1)?.references as Ref[] | undefined)?.map((r) => [r.name, !!r.declared])).toEqual([["DB_PASS", true], ["REGION", true], ["EXTRA", false]]));
+  });
+
+  it("a panel's list is all declared", async () => {
+    getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("var", "REGION")] };
+    render(<ReferenceBindingsEditor owner={{ script: "s" }} scope="" />);
+    await waitFor(() => expect((postedBodies.at(-1)?.references as Ref[] | undefined)?.map((r) => [r.name, !!r.declared])).toEqual([["REGION", true]]));
   });
 });

@@ -71,18 +71,23 @@ const SR_ONLY: CSSProperties = {
 
 // useReferenceValidation resolves a binding set against `scope` ("" = global).
 // Pass scope=null to skip validation entirely (nothing to resolve against).
-export function useReferenceValidation(refs: { kind: string; name: string; as?: string }[], scope: string | null) {
+// `declared`: how many of the first refs the job or its script declares already
+// (all of them, omitted as true). Those are asked only whether they resolve; the
+// rest also whether the caller may attach them, which an operator who may run the
+// job need not be able to (2.7.2).
+export function useReferenceValidation(refs: { kind: string; name: string; as?: string }[], scope: string | null, declared: number | boolean) {
+  const isDeclared = (i: number) => (typeof declared === "number" ? i < declared : declared);
   // The refs array is a fresh object every render; its sorted key list is the
   // stable identity, so the POST re-fires only when the SET or the scope changes
   // — which is exactly what the Run dialog needs when its override moves.
-  const sig = refs.map(bkey).sort().join("|");
+  const sig = refs.map((r, i) => `${bkey(r)}${isDeclared(i) ? "+" : ""}`).sort().join("|");
   const enabled = scope !== null && refs.length > 0;
   const q = useGet<{ results?: ReferenceValidation[] }>(
     () =>
       enabled
         ? api.POST("/references/validate", {
             params: { header: csrfHeader },
-            body: { scope: scope ?? "", references: refs.map((r) => ({ kind: r.kind as Kind, name: r.name, as: r.as || undefined })) },
+            body: { scope: scope ?? "", references: refs.map((r, i) => ({ kind: r.kind as Kind, name: r.name, as: r.as || undefined, declared: isDeclared(i) || undefined })) },
           })
         : Promise.resolve({ data: { results: [] } }),
     [sig, enabled ? `s:${scope}` : "off"],
@@ -632,7 +637,7 @@ export function ReferenceBindingsEditor({
   // T1.4/T1.5 — resolve the SERVER-stored set, not the draft: an unsaved chip has
   // no dispatch meaning yet, and validating each keystroke would POST per character.
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts, error: verdictErr } = useReferenceValidation(serverBindings, effScope);
+  const { byKey: verdicts, error: verdictErr } = useReferenceValidation(serverBindings, effScope, true);
   const saved = useMemo(() => new Set(serverBindings.map(bkey)), [serverBindings]);
 
   // Keys are no longer exempt: useKnownKeys gives them the same name list the other
@@ -839,7 +844,7 @@ export function JobKeyField({
   );
   const labels = useKnownKeys();
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(keys, effScope);
+  const { byKey: verdicts } = useReferenceValidation(keys, effScope, true);
 
   const write = async (next: ReferenceBinding[]) => {
     setBusy(true);
@@ -984,7 +989,8 @@ export function ComposeKeyPicker({
     [sig],
   );
   const effScope = scope === undefined ? null : (scope ?? "");
-  const { byKey: verdicts } = useReferenceValidation(bindings, effScope);
+  // One who may not change the list reads what the job already declares.
+  const { byKey: verdicts } = useReferenceValidation(bindings, effScope, !canManage);
   const unbound = labels.filter((l) => !keys.includes(l));
   if (part === "rows" && keys.length === 0) return null;
 
@@ -1106,7 +1112,7 @@ export function ComposeReferencePicker({
 
   const effScope = scope === undefined ? null : (scope ?? "");
   // The "add" half draws no rows, so it validates none.
-  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope);
+  const { byKey: verdicts } = useReferenceValidation(part === "add" ? NO_REFS : bindings, effScope, !canManage);
   const unresolvedCount = part === "add" ? 0 : bindings.filter((b) => verdicts[bkey(b)] && !verdicts[bkey(b)].ok).length;
   useEffect(() => {
     onUnresolved?.(unresolvedCount);
@@ -1293,7 +1299,7 @@ export function useRunReferencePreflight({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [declared, addedList.map(bkey).sort().join("|")]);
 
-  const { byKey, loading, error } = useReferenceValidation(refs, scope);
+  const { byKey, loading, error } = useReferenceValidation(refs, scope, declared.length);
   const verdicts = refs.map((b) => byKey[bkey(b)]).filter(Boolean) as ReferenceValidation[];
   return {
     refs,

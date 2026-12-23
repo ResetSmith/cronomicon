@@ -98,7 +98,7 @@ export function JobReceives({
     return out;
   }, [jobQ.data, scriptQ.data, fromGit]);
   const refs = useMemo(() => effective.map((e) => e.b), [effective]);
-  const { byKey } = useReferenceValidation(refs, job.scope ?? "");
+  const { byKey } = useReferenceValidation(refs, job.scope ?? "", true);
   const vk = refKey;
 
   const ready = loaded && !jobQ.loading && !scriptQ.loading;
