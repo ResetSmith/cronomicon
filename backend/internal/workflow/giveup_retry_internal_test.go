@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ func TestAStepIsWhatItsRunWasLeftAs(t *testing.T) {
 	for id, want := range map[string]struct {
 		status string
 		goesOn bool
-	}{"running": {"danger", true}, "success": {"success", false}, "warning": {"success", false}, "failure": {"danger", false}, "": {"danger", false}} {
+	}{"running": {"danger", true}, "success": {"success", false}, "warning": {"success", false}, "failure": {"danger", false}, "skipped": {"danger", false}, "": {"danger", false}} {
 		if id != "" {
 			if _, err := e.db.Exec(`INSERT INTO runs (id, job_name, run_type, status, triggered_by, trigger_kind, created_at)
 				VALUES (?1, 'load', 'bash', ?1, 't', 'workflow', 't')`, id); err != nil {
@@ -110,6 +111,37 @@ func TestAStepGivenUpOnWhileItRunsIsNotRetried(t *testing.T) {
 				t.Errorf("reason = %q, want %q", reason, want)
 			}
 		})
+	}
+}
+
+// A step no runner took in its time is a failed attempt: it is retried, and its
+// workflow fails with that reason. The walk closes its run as skipped, which is
+// not how the step ended.
+func TestAStepNoRunnerTookIsRetriedAndFailsItsWorkflow(t *testing.T) {
+	e := identityPool(t)
+	e.waitGrace = 0
+	if _, err := e.db.Exec(`INSERT INTO jobs (uid, name, run_type, timeout_seconds, synced_at) VALUES ('uid-load', 'load', 'bash', 1, 't')`); err != nil {
+		t.Fatal(err)
+	}
+	one := 1
+	res, err := e.Trigger(context.Background(), TriggerParams{WorkflowName: "nightly", WorkflowID: 1, TriggeredBy: "t@example.com",
+		Steps: []Step{{Type: "job", Name: "load", Retries: &one}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, reason := "running", ""
+	for end := time.Now().Add(20 * time.Second); status == "running" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if err := e.db.QueryRow(`SELECT status, COALESCE(queued_reason, '') FROM workflow_runs WHERE id = ?`, res.TraceID).Scan(&status, &reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows, closed int
+	if err := e.db.QueryRow(`SELECT COUNT(*), COUNT(CASE WHEN status = 'skipped' AND concurrency_key IS NULL THEN 1 END) FROM runs WHERE workflow_run_id = ?`,
+		res.TraceID).Scan(&rows, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failure" || !strings.Contains(reason, haltNotTaken) || rows != 2 || closed != 2 {
+		t.Errorf("the workflow is %s (%q), %d attempts, %d closed; want failure, %q, 2 and 2", status, reason, rows, closed, haltNotTaken)
 	}
 }
 

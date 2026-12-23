@@ -925,9 +925,10 @@ func (e *Engine) runJob(
 // asLeft is a step's status once the walk has stopped waiting for its run, and
 // whether that run goes on. A step whose run goes on is not retried: the next
 // attempt would be refused as already active (a step holds its job's key), or,
-// once this one had ended, run the job again. One that ended just as the walk
-// gave up is what it ended as. A run that cannot be read is taken to go on; one
-// that is gone does not.
+// once this one had ended, run the job again. One that succeeded just as the
+// walk gave up has succeeded. A skipped one is a failed step still: the walk
+// closed it itself, since no runner took it (waitMore). A run that cannot be
+// read is taken to go on; one that is gone does not.
 func (e *Engine) asLeft(ctx context.Context, traceID string) (status string, goesOn bool) {
 	var stored string
 	err := e.db.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, traceID).Scan(&stored)
@@ -938,8 +939,8 @@ func (e *Engine) asLeft(ctx context.Context, traceID string) (status string, goe
 		e.log.Error("workflow: read a step the walk stopped waiting for", "trace", traceID, "err", err)
 		return "danger", true
 	}
-	if ended := stepOutcome(stored); ended != "" {
-		return ended, false
+	if stepOutcome(stored) == "success" {
+		return "success", false
 	}
 	return "danger", stored == "running"
 }
