@@ -53,7 +53,7 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   // What was last read of THIS run. The read when a run ends is a first load to
   // useGet, which clears the data if it fails; the notes below hold a draft.
   const kept = useRef<{ traceId: string; data: RunDetailResp } | null>(null);
-  if (read) kept.current = { traceId, data: read };
+  if (read && !loading) kept.current = { traceId, data: read };
   const data = read ?? (kept.current?.traceId === traceId ? kept.current.data : null);
   const steps = data?.steps ?? [];
   const graph = data?.graph ?? [];

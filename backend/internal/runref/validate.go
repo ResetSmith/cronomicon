@@ -3,6 +3,7 @@ package runref
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
@@ -137,10 +138,13 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	}
 	table, nameCol, scoped, _ := refTable(kind)
 
-	// Keys have no scope axis at all (resolve.go's resolveKey documents why), so
-	// the verdict is pure existence against the SAME predicate dispatch uses —
-	// sshkeys.ResolveMaterialByName's `SELECT id FROM ssh_credentials WHERE label = ?`.
-	// Existence only: validation must never decrypt material.
+	// An agency the caller does not read is not looked in: nothing found there,
+	// not even two rows of one name, may answer otherwise than nothing.
+	reads := readsAgency(agency)
+
+	// Keys have no scope axis at all (resolve.go's resolveKey documents why): the
+	// verdict is whether the run's agency holds the key, by the predicate dispatch
+	// uses. Validation must never decrypt material.
 	if !scoped {
 		// AG-Q5 (Phase 3): keys carry agency membership. The run's own question
 		// first, as for a secret or a variable below; whose it is otherwise is said
@@ -153,12 +157,12 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 		if err != nil {
 			return v, err
 		}
-		if !inAgency || !readsAgency(agency) {
+		if !inAgency || !reads {
 			owners, err := keyAgencyNames(ctx, database, name, readsAgency)
 			if err != nil {
 				return v, err
 			}
-			if len(owners) == 0 || !readsAgency(agency) {
+			if len(owners) == 0 || !reads {
 				v.Outcome = OutcomeNotFound
 				// G-2 (VF-6): kindNoun, not a retyped noun: the UI's word for the
 				// thing is SSH key and nothing else.
@@ -179,11 +183,20 @@ func Validate(ctx context.Context, database *sql.DB, kind Kind, name, agency, ru
 	if err != nil {
 		return v, err
 	}
-	_, rowScope, found, err := lookupScoped(ctx, database, table, name, runScope, runAgencies)
-	if err != nil {
-		return v, err
+	var rowScope string
+	var found bool
+	if reads {
+		_, rowScope, found, err = lookupScoped(ctx, database, table, name, runScope, runAgencies)
+		if errors.Is(err, ErrAmbiguousReference) {
+			// The run would refuse it, saying the same.
+			v.Outcome, v.Reason = OutcomeInvalid, err.Error()
+			return v, nil
+		}
+		if err != nil {
+			return v, err
+		}
 	}
-	if found && readsAgency(agency) {
+	if found {
 		// A row can resolve and still be one the caller may not read (a global row
 		// is readable by everyone, so in practice this only bites a restricted actor
 		// previewing another scope's run). Report the ✓ — dispatch WILL inject it —

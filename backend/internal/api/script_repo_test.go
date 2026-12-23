@@ -214,6 +214,20 @@ func TestNoReferenceCheckTellsAnotherAgencysNames(t *testing.T) {
 			}
 		}
 	}
+	// Two rows of one name (damage: nothing here writes them) are a verdict to
+	// those who read the agency, and nothing to anyone else.
+	for _, id := range []string{"v-d1", "v-d2"} {
+		exec(`INSERT INTO env_vars (id, key, value, owner_agency, created_by, created_at, last_modified_by, last_modified_at) VALUES (?,'DUP_LEVEL','v','ag:TAX','t',?,'t',?)`, id, at, at)
+		exec(`INSERT OR IGNORE INTO env_var_agencies (env_var_id, agency_id) VALUES (?,'ag:TAX')`, id)
+	}
+	inTax := `"agencyId":"ag:TAX","scope":"",`
+	if held, absent := ask(gFinAdmin, "ag:FIN", inTax, "var", "DUP_LEVEL"), ask(gFinAdmin, "ag:FIN", inTax, "var", "NO_LEVEL"); held != absent {
+		t.Errorf("a name held twice tells itself from one nobody holds:\n %s\n %s", held, absent)
+	}
+	if got := ask(gRoot, "ag:FIN", inTax, "var", "DUP_LEVEL"); !strings.HasPrefix(got, "OK") || !strings.Contains(got, `"invalid"`) {
+		t.Errorf("a name held twice, to one who reads the agency: %s", got)
+	}
+
 	// The preview resolves exactly what the run would (runref.LookupEntityID, the
 	// dispatch lookup), the built-in agency's rows included, for one who reads
 	// their own agency only; and still says where in it a name is held.
