@@ -188,6 +188,11 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   was a rightly skipped start of a job that had been running since the day
   before, or that shares its overlap key with another job. Each schedule now
   leaves a *skipped* run on each day its job is held back.
+- **A "did not run" alert for a start due before the schedule was there.** The
+  check looks a few minutes back, so a job or workflow made at 21:38 was reported
+  as missing its 21:30 start. So was one whose schedule had just been edited, or
+  that had just been enabled or restored. Cronomicon now keeps since when it has
+  watched each schedule (within a minute), and expects nothing from before.
 - **A job refused for a credential its agency may not use** left a *skipped* run
   at every start of its schedule, or, under Forbid or Queue, only one, and was
   reported as missed from the next day on. It leaves one a day.

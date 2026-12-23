@@ -3900,7 +3900,9 @@
                     so a fresh deploy does not alert on every fire since the epoch. It reports a miss only when
                     <em>nothing</em> explains the gap: no run row near the instant, no recorded suppression for that
                     definition and entry anywhere that day, the definition not paused, disabled, or binned, and no
-                    parked Queue row waiting on the gate. The day-wide suppression clause has a known cost &mdash; a
+                    parked Queue row waiting on the gate. Nor does it expect a fire from before the schedule was there
+                    as it is now: one just added, edited, enabled, resumed or restored is watched from the minute it is
+                    first seen. The day-wide suppression clause has a known cost &mdash; a
                     real miss can go unreported on a day that also had a suppression &mdash; bought deliberately to
                     avoid false pages. Workflow schedules are covered; per-<em>workflow</em> SLAs (a deadline on a
                     whole graph) are not in this version.</p>
