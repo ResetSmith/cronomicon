@@ -304,8 +304,9 @@ export function AnnotationSection({
     <div role="group" aria-label="Notes" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       {value.critical && <CriticalChip title={`This ${kind} is marked critical`} />}
       {value.contact && (
-        <span title="Contact" style={{ fontWeight: 600, color: c.text }}>
-          {value.contact}
+        <span style={{ color: c.text }}>
+          <span style={{ color: c.textMuted }}>Contact: </span>
+          <strong>{value.contact}</strong>
         </span>
       )}
       <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>

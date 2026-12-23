@@ -736,7 +736,7 @@ describe("ScopesTab — the expanded panel's layout", () => {
     const closed = await waitFor(() => h.getByRole("button", { name: PLACEMENT }));
     expect(closed.getAttribute("aria-expanded")).toBe("false");
     expect(closed.parentElement!.textContent).toMatch(/1 bound runner▶$/);
-    expect(h.getByText("Its runner can take its jobs")).toBeTruthy();
+    expect(h.getByText("Its runner is connected")).toBeTruthy();
     cleanup();
 
     const several = renderTab([{ ...LOCAL, agencies: [FIN, { id: "ag-tax", name: "Tax" }] }], true);

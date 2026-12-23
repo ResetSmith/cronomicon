@@ -57,7 +57,12 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   const g = useMemo(() => normalizeGraph(graph), [graph]);
 
   if (loading) return <div style={muted()}>Loading steps…</div>;
-  if (error) return <div style={{ ...muted(), color: c.danger }}>Error loading run: {error}</div>;
+  if (error) {
+    const why = <div style={{ ...muted(), color: c.danger }}>Error loading run: {error}</div>;
+    // On a sheet of its own, unless it stands on the workflow's already: danger
+    // ink is under 4.5:1 on the row's dark tint.
+    return showOwner ? <Sheet>{why}</Sheet> : why;
+  }
   // 2.5.2 OP4 — the run's acknowledgement and notes, beside who to call.
   const notes = (
     <RunNotesPanel

@@ -53,4 +53,11 @@ describe("the run detail of a run started during a freeze", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(/^Started during/)).toBeNull();
   });
+
+  it("names a setup run by what it does, never by its reserved name", async () => {
+    RUN = { traceId: "t-3", jobName: "cronomicon:setup:prepare_new", setupAction: "prepare_new", status: "success" };
+    render(<MemoryRouter><RunDetail traceId="t-3" /></MemoryRouter>);
+    expect(await screen.findByText(/^Setup: /)).toBeTruthy();
+    expect(screen.queryByText(/cronomicon:setup/)).toBeNull();
+  });
 });

@@ -871,7 +871,9 @@ export function RunDetail({ traceId }: { traceId: string }) {
       >
         {d && (
           <>
-            {d.jobName && <strong style={{ color: c.text, marginRight: 10 }}>{d.jobName}</strong>}
+            {(d.setupAction || d.jobName) && (
+              <strong style={{ color: c.text, marginRight: 10 }}>{d.setupAction ? `Setup: ${setupActionWords(d.setupAction)}` : d.jobName}</strong>
+            )}
             {d.jobNameNow && (
               <span style={{ marginRight: 10 }}>
                 called {d.jobNameNow} now; this run was made as {d.jobName}
@@ -882,7 +884,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
         )}
       </PanelBar>
       {detail.loading && <Loading />}
-      {detail.error && <ErrorMsg msg={detail.error} />}
+      {/* On a sheet: danger ink is under 4.5:1 on the row's dark tint. */}
+      {detail.error && <Sheet><ErrorMsg msg={detail.error} /></Sheet>}
       {d && (
         <StatusStrip>
           {/* E-4: statusLabel, not the wire value. The reason in words, a stored

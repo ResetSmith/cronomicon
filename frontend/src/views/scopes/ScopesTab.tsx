@@ -583,7 +583,10 @@ export function ScopesTab({
                                     : serving === 0
                                       ? `${bound.length} bound, none can claim work`
                                       : `${bound.length} bound runner${byCount(bound.length, "", "s")}`;
-                            // The state is what the row knows: its bound runners.
+                            // The state is what the row knows: its bound runners, and
+                            // whether each is connected. Whether one can take a job is
+                            // decided at the claim (its run type, a certificate scope's
+                            // grant), so only that it CANNOT is ever said here.
                             // Unbound, which runners are up is not in it, so no
                             // colour is claimed.
                             const names = bound.map((b) => (boundRunnerState(b) ? `${b.name} (${boundRunnerState(b)})` : b.name)).join(", ");
@@ -597,8 +600,8 @@ export function ScopesTab({
                                     : serving === 0
                                       ? { tone: c.warning, title: "No bound runner can take its jobs", why: names }
                                       : serving < bound.length
-                                        ? { tone: c.warning, title: `${serving} of its ${bound.length} runners can take its jobs`, why: names }
-                                        : { tone: c.success, title: bound.length === 1 ? "Its runner can take its jobs" : `All ${bound.length} of its runners can take its jobs`, why: names };
+                                        ? { tone: c.warning, title: `${bound.length - serving} of its ${bound.length} runners cannot take its jobs`, why: names }
+                                        : { tone: c.success, title: bound.length === 1 ? "Its runner is connected" : `All ${bound.length} of its runners are connected`, why: names };
                             const bindButton = mayConfigure && s.id != null && (
                               <div style={{ marginTop: 8 }}>
                                 <Btn small onClick={() => setBinding(s)}>

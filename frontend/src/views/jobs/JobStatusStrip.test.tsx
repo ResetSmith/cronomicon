@@ -47,6 +47,17 @@ describe("JobStatusStrip", () => {
     expect(screen.getByRole("img", { name: "How long the last 3 runs took, oldest first; 1 succeeded" })).toBeTruthy();
   });
 
+  it("counts a finished run that has no duration, and draws and averages without it", () => {
+    show([run("danger", null), run("success", 1000), run("success", 3000)]);
+    expect(screen.getByText("Last run failed")).toBeTruthy();
+    expect(screen.getByText("2 of the last 3").parentElement!.textContent).toBe("2 of the last 3 succeeded, 2s on average");
+    expect(screen.getByRole("img", { name: "How long 2 of the last 3 runs took, oldest first; 2 succeeded" })).toBeTruthy();
+    cleanup();
+    show([run("danger", null)]);
+    expect(screen.getByText("0 of the last 1").parentElement!.textContent).toBe("0 of the last 1 succeeded");
+    expect(form()).toBeUndefined();
+  });
+
   it("says why the last run failed, in words", () => {
     show([run("danger", 1000, { statusReason: "timed_out", statusReasonText: "it ran past its timeout, and was ended" } as Partial<Run>)]);
     expect(screen.getByText("Last run failed")).toBeTruthy();
