@@ -104,7 +104,7 @@ export interface Fact {
 const unsetFact = (f: Fact) => f.value == null || f.value === "" || f.value === false;
 
 /** Facts side by side, and one quiet line naming those with nothing set. */
-export function Facts({ items, none = "Not set" }: { items: Fact[]; none?: string }) {
+export function Facts({ items, none = "None" }: { items: Fact[]; none?: string }) {
   const set = items.filter((f) => !unsetFact(f));
   const missing = items.filter(unsetFact).map((f) => f.label);
   return (

@@ -495,7 +495,7 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                           </SheetColumn>
                           <SheetColumn>
                             <Section title="Details" collapseId="secrets.details">
-                                <Facts none="None"
+                                <Facts
                                   items={[
                                     { label: "Scope", value: v.scope || agencyWideLabel(v.ownerAgency) },
                                     { label: "Used by", value: usageFact(usage.usageFor("secret", v.key)) },

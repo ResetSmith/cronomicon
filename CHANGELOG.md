@@ -162,6 +162,19 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 
 ### Fixed
 
+- **A script of an agency's repository takes tags and declared references.**
+  Setting its tags, reading or changing the secrets, variables and key files it
+  declares, and *Suggest from body* answered "script not found": the routes
+  looked in the built-in agency's repository only, and since 2.5.3 it has none,
+  so no script had them. A job's panel, the composer and the Run dialog, which
+  list what the job's script declares, did not say they could not read it. These
+  routes take `repo`, as `GET /scripts/{name}` does; without it, all of them mean
+  the repository of the agency in use.
+- **A reference that resolves could read *missing*.** The check beside a
+  script's references, and beside those of a job on a scope whose name two
+  agencies both have, asked about the built-in agency's secrets and variables.
+  It asks about the agency in use (`POST /references/validate`, which also
+  documents the `agencyId` it takes). A run was never affected.
 - **A job whose last run warned read Failed.** It is Warn, on the list, in its
   panel and on the API (`status: "warning"`, was `danger`), so
   `GET /jobs?status=danger` no longer lists it.

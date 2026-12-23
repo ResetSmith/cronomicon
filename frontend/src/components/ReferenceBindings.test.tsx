@@ -608,7 +608,7 @@ describe("alias (RA-1)", () => {
 // bindings are judged against the job's scope, and the flat flag is still the
 // right question there — the job editor must not have narrowed with it.
 describe("script reference bindings need a global manager (GC-3)", () => {
-  const WHY = /A script's references are inherited by every job that runs it, in every agency\. Only a global administrator \(a role on every agency\) can change them\./;
+  const WHY = /A script's references are inherited by every job that runs it\. Only a global administrator \(a role on every agency\) can change them\./;
   const stub = () => {
     getResponses["/script-reference-bindings/{name}"] = { bindings: [binding("secret", "DB_PASS")] };
     getResponses["/job-reference-bindings/{jobId}"] = { bindings: [binding("secret", "DB_PASS")] };

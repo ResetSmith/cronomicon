@@ -947,7 +947,6 @@ export function RunDetail({ traceId }: { traceId: string }) {
       <Sheet columns>
         <SheetColumn>
         <Facts
-          none="None"
           items={[
             { label: "Queued at", value: d.queuedAt && fmtStampFull(d.queuedAt) },
             // Not "none" on a run that has yet to start or end: not there.
@@ -988,7 +987,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
             <Field label="Setup run">
               {setupActionWords(d.setupAction)} on scope {d.scope || "—"}: the published setup playbook, with no job behind
               it. What it found on each host is on{" "}
-              <Link to="/scopes" style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
+              <Link to="/scopes" style={{ color: c.primary }}>
                 Scopes
               </Link>
               , in the scope's readiness table.

@@ -54,6 +54,14 @@ describe("a section with nothing set", () => {
     expect(isOpen()).toBe(true);
   });
 
+  it("keeps no choice made on its title while its form is open", () => {
+    const { rerender } = render(S({ unset: false, editing: true }));
+    fireEvent.click(head());
+    expect(isOpen()).toBe(true);
+    rerender(S({ unset: false, editing: false }));
+    expect(isOpen()).toBe(true);
+  });
+
   it("does not fold under the hand that empties it, and folds a set one as chosen before", () => {
     const { rerender, unmount } = render(S({ unset: false }));
     rerender(S({ unset: "None" }));
@@ -82,12 +90,12 @@ describe("Facts", () => {
     expect(screen.getByText("ops")).toBeTruthy();
     // Zero is a value.
     expect(screen.getByText("0")).toBeTruthy();
-    expect(screen.getByText("Not set: Description, Limit")).toBeTruthy();
+    expect(screen.getByText("None: Description, Limit")).toBeTruthy();
   });
 
   it("has no such line when all are set", () => {
     render(<Facts items={[{ label: "Owner", value: "ops" }]} />);
-    expect(screen.queryByText(/^Not set/)).toBeNull();
+    expect(screen.queryByText(/^None/)).toBeNull();
   });
 });
 

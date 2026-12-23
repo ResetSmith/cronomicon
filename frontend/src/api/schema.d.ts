@@ -733,7 +733,7 @@ export interface paths {
         /**
          * List a script's reference bindings
          * @description Returns the Env Vars references a script declares it consumes
-         *     (vault-integration.md P1.1). Scripts are keyed by name only. Same shape as
+         *     (vault-integration.md P1.1). A name is a script in each repository that has one. Same shape as
          *     the job bindings endpoint.
          */
         get: operations["getScriptReferenceBindings"];
@@ -10985,11 +10985,17 @@ export interface components {
         /**
          * @description A set of references to validate against one scope. `scope` is the run scope
          *     to resolve from — the job's own scope, or the Run dialog's effective scope
-         *     when an override is in play. Omit or send "" for the global scope.
+         *     when an override is in play. Omit or send "" for a run with no scope.
+         *
+         *     v2.7.2 — whose run it is: `agencyId`, else the agency in use
+         *     (`X-Cronomicon-Agency`) for no scope or a scope of its own, else the
+         *     agency of the one scope of that name.
          */
         ReferenceValidateRequest: {
-            /** @description The run scope to resolve from; "" (or omitted) is the global scope. */
+            /** @description The run scope to resolve from; "" (or omitted) is no scope. */
             scope?: string;
+            /** @description The agency whose run is previewed; see above when omitted. */
+            agencyId?: string;
             references: {
                 /** @enum {string} */
                 kind: "secret" | "var" | "key";
@@ -14751,8 +14757,9 @@ export interface operations {
             query?: {
                 /**
                  * @description v2.4.0 — which repository's script of this name (see
-                 *     `GET /git-repos`); omitted, Global's. A name is a script in each
-                 *     repository that has one. 404 when the caller does not read that
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`, since v2.7.2), else the built-in agency's.
+                 *     A name is a script in each repository that has one. 404 when the caller does not read that
                  *     repository, as when it is not there (GR-26).
                  */
                 repo?: string;
@@ -14789,8 +14796,9 @@ export interface operations {
             query?: {
                 /**
                  * @description v2.4.0 — which repository's script of this name (see
-                 *     `GET /git-repos`); omitted, Global's. A name is a script in each
-                 *     repository that has one. 404 when the caller does not read that
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`, since v2.7.2), else the built-in agency's.
+                 *     A name is a script in each repository that has one. 404 when the caller does not read that
                  *     repository, as when it is not there (GR-26).
                  */
                 repo?: string;
@@ -14825,7 +14833,15 @@ export interface operations {
     };
     updateScriptTags: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header: {
                 /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
                 "X-CSRF-Token": components["parameters"]["csrf"];
@@ -15001,7 +15017,15 @@ export interface operations {
     };
     getScriptReferenceBindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header?: never;
             path: {
                 /**
@@ -15031,7 +15055,15 @@ export interface operations {
     };
     setScriptReferenceBindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header: {
                 /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
                 "X-CSRF-Token": components["parameters"]["csrf"];
@@ -15070,7 +15102,15 @@ export interface operations {
     };
     scanScriptReferences: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header?: never;
             path: {
                 /**

@@ -14,7 +14,6 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
-	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/tagutil"
 	"github.com/ResetSmith/cronomicon/internal/workflow"
 )
@@ -75,22 +74,49 @@ type scriptContent struct {
 	RunType    string  `json:"runType"`
 }
 
-// scriptUID resolves a script's NAME to its uid, in Global's repository.
+// scriptRepo is the repository a script route means, which the caller may read
+// (GR-26; readableRepo answers 404 otherwise). A script is addressed by name,
+// and since migration 1290 a name is unique per repository: ?repo= names it,
+// else it is the repository of the agency the request works in, else (a
+// request that names neither, as scripts and service accounts send) Global's.
 //
-// The script routes address a script by name, and since migration 1290 a name
-// is unique per repository, not per installation. Until a route can say which
-// repository it means (2.4.0, Phase R6) it means Global's, which is the only
-// one an installation has. Every statement after this lookup keys on the uid,
-// so that none of them can come to mean "every repository's script of this
-// name" when a second repository arrives.
-func (s *Server) scriptUID(r *http.Request, name string) (string, bool) {
-	return s.scriptUIDIn(r, repoid.Global, name)
+// Until 2.7.2 the routes for a script's tags, references and scan meant
+// Global's whatever was asked, and since 2.5.3 (CA-6) Global's repository is
+// never synced: they answered 404 for every script there is.
+func (s *Server) scriptRepo(w http.ResponseWriter, r *http.Request) (string, bool) {
+	repo := r.URL.Query().Get("repo")
+	if repo == "" {
+		if agency, named := agencyctx.From(r); named {
+			if !agencyctx.Readable(agency) {
+				httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+				return "", false
+			}
+			if repo = s.agencyRepo(r.Context(), agency); repo == "" { // no repository, no scripts
+				httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+				return "", false
+			}
+		}
+	}
+	return s.readableRepo(w, r, repo)
 }
 
-// scriptUIDIn is scriptUID for a named repository: the two routes that READ a
-// script, body and all, say which repository they mean (?repo=, GR-26), and
-// the caller has decided who may read it. The routes that WRITE a script's
-// tags and bindings still mean Global's.
+// namedScript resolves the script a route names (scriptRepo) to its uid, or
+// answers 404. Every statement after it keys on the uid, so that none can mean
+// "every repository's script of this name".
+func (s *Server) namedScript(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	repo, ok := s.scriptRepo(w, r)
+	if !ok {
+		return "", false
+	}
+	uid, found := s.scriptUIDIn(r, repo, name)
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+		return "", false
+	}
+	return uid, true
+}
+
+// scriptUIDIn is the uid of a repository's script of a name.
 func (s *Server) scriptUIDIn(r *http.Request, repoID, name string) (string, bool) {
 	var uid string
 	err := s.db.QueryRowContext(r.Context(),
@@ -100,9 +126,8 @@ func (s *Server) scriptUIDIn(r *http.Request, repoID, name string) (string, bool
 
 func (s *Server) getScriptContent(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	// Which repository's script of the name (?repo=; none is Global's), and
-	// whether the caller reads it (GR-26).
-	repo, ok := s.readableRepo(w, r, r.URL.Query().Get("repo"))
+	// Which repository's script of the name, and whether the caller reads it.
+	repo, ok := s.scriptRepo(w, r)
 	if !ok {
 		return
 	}
@@ -367,15 +392,10 @@ func (s *Server) listScripts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getScript(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	// Which repository's script of the name (?repo=; none is Global's), and
-	// whether the caller reads it (GR-26): this answer carries the body.
-	repo, ok := s.readableRepo(w, r, r.URL.Query().Get("repo"))
+	// Which repository's script of the name, and whether the caller reads it:
+	// this answer carries the body.
+	uid, ok := s.namedScript(w, r, name)
 	if !ok {
-		return
-	}
-	uid, found := s.scriptUIDIn(r, repo, name)
-	if !found {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
 		return
 	}
 	row := s.db.QueryRowContext(r.Context(), `
@@ -532,9 +552,8 @@ func deriveSourceKind(command, script, scriptPath *string) string {
 // 200 with the body).
 func (s *Server) updateScriptTags(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	uid, found := s.scriptUID(r, name)
-	if !found || !readsAgency(r, s.ownerBy(r.Context(), `SELECT `+agencyid.ScriptOwnerSQL("sx")+` FROM scripts sx WHERE sx.uid = ?`, uid)) {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+	uid, ok := s.namedScript(w, r, name)
+	if !ok {
 		return
 	}
 

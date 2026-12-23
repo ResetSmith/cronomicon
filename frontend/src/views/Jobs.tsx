@@ -1138,7 +1138,7 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
   // SB — which runners this job's scope is bound to. The job says nothing about
   // it (that was the runner-tag pin, retired): where it runs is the scope's fact,
   // shown here because "where will this run" is asked of the job.
-  const { bound: boundRunners, certificate: certScopeOfJob, loading: scopesLoading } = useBoundRunners(j.scope);
+  const { bound: boundRunners, certificate: certScopeOfJob, known: scopesKnown, error: scopesError } = useBoundRunners(j.scope);
   // RX-16 — the whole edge list in one fetch; both directions are derived from
   // it. Safe here because exactly one JobDetail is mounted at a time (`expanded`
   // is a single id, not a set).
@@ -1267,15 +1267,23 @@ function JobDetail({ jobId, fallback, tags, onSaveTags, tagErr, actions, canEdit
           <Section
             title="Where it runs"
             collapseId="jobs.where"
+            mark={scopesError ? "⚠ could not be read" : undefined}
             unset={
-              scopesLoading ? undefined : boundRunners.length === 0 && !certScopeOfJob && (j.targetGroups ?? []).length === 0
+              !scopesKnown ? undefined : boundRunners.length === 0 && !certScopeOfJob && (j.targetGroups ?? []).length === 0
                 ? runsAnywhereWords(j.scope, j.type)
                 : false
             }
           >
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
               <div style={{ gridColumn: "1 / -1" }}>
-                <Field label="Runs on" value={<RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />} />
+                <Field label="Runs on" value={
+                    scopesError ? (
+                      <span style={{ color: c.danger }}>Could not read which runners its scope is bound to: {scopesError}</span>
+                    ) : (
+                      <RunsOn bound={boundRunners} scope={j.scope} runType={j.type} certificate={certScopeOfJob} />
+                    )
+                  }
+                />
               </div>
               {(j.targetGroups ?? []).length > 0 && (
                 // The whole row: up to 32 names, wrapped across the column, past

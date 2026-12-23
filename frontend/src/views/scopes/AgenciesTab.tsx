@@ -898,7 +898,7 @@ function AgencyElsewhere({ agencyId }: { agencyId: string }) {
     <div style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: c.fontSm, marginBottom: 6 }}>
       <span style={{ ...fieldLabelStyle("0"), flex: "0 0 86px" }}>{label}</span>
       <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{body}</span>
-      <Link to={there(tab)} style={{ color: c.primary, fontSize: c.fontXs, whiteSpace: "nowrap" }}>
+      <Link to={there(tab)} style={{ color: c.primary, whiteSpace: "nowrap" }}>
         {linkLabel}
       </Link>
     </div>
@@ -1064,6 +1064,7 @@ function VaultPathsEditor({ agencyId, globalAdmin }: { agencyId: string; globalA
               ))}
             </div>
           )}
+          {why && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>{why}</div>}
         </>
       ) : (
         <>
@@ -1183,6 +1184,7 @@ function GroupsEditor({ agencyId, rolesAdmin }: { agencyId: string; rolesAdmin: 
               ))}
             </div>
           )}
+          {why && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>{why}</div>}
         </>
       ) : (
         <>
@@ -1283,6 +1285,7 @@ function ConcurrencyEditor({ agencyId, value, globalAdmin, onSaved }: {
       {draft === null ? (
         <div style={{ fontSize: c.fontSm, color: c.text }}>
           {value == null ? "None of its own: the installation's cap alone." : `${value} ${byCount(value, "run", "runs")} at a time`}
+          {why && <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>{why}</div>}
         </div>
       ) : (
         <>

@@ -74,6 +74,9 @@ const DETAILS: Record<number, object> = {
   },
 };
 
+// Paths that answer an error, and the words it carries.
+let failing: Record<string, string> = {};
+
 const laterTick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -82,6 +85,7 @@ vi.mock("../api/client", async (importOriginal) => {
     ...actual,
     api: {
       GET: vi.fn(async (path: string, opts?: { params?: { path?: { jobId?: number; name?: string } } }) => {
+        if (failing[path]) return { error: { code: "x", message: failing[path] } };
         if (path === "/jobs") {
           await laterTick();
           return { data: JOBS };
@@ -115,6 +119,7 @@ import { Jobs } from "./Jobs";
 
 beforeEach(() => {
   composeOn = true;
+  failing = {};
 });
 afterEach(cleanup);
 
@@ -162,6 +167,27 @@ describe("Jobs — effective references (JP-4b)", () => {
     expandRow(q, "job-script-refs");
     await waitFor(() => expect(q.getByText("CRONOMICON_VAR_REGION")).toBeTruthy());
     expect(q.getByText("from the script")).toBeTruthy();
+  });
+
+  // 2.7.2 — a read that failed is not "nothing", folded or open.
+  it.each([
+    ["/job-reference-bindings/{jobId}", "job-no-refs"],
+    ["/script-reference-bindings/{name}", "job-script-refs"],
+  ])("never says Nothing when %s could not be read", async (path, name) => {
+    failing = { [path]: "boom" };
+    const q = await renderJobs(name);
+    expandRow(q, name);
+    expect(await q.findByText(/Could not read what .*boom/)).toBeTruthy();
+    expect(q.queryByText("Nothing")).toBeNull();
+    expect(q.queryByText(/Nothing declared/)).toBeNull();
+  });
+
+  it("does not say any runner may take a job when its scope could not be read", async () => {
+    failing = { "/scopes": "boom" };
+    const q = await renderJobs("job-no-refs");
+    expandRow(q, "job-no-refs");
+    expect(await q.findByText(/Could not read which runners its scope is bound to: boom/)).toBeTruthy();
+    expect(q.queryByText(/Any runner that serves/i)).toBeNull();
   });
 
   it("offers Edit only for an cronomicon row the caller may compose", async () => {

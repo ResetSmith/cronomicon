@@ -68,6 +68,9 @@ export function offences(region: ts.Node, sf: ts.SourceFile): string[] {
     if (isTag(n)) {
       const name = n.tagName.getText(sf);
       if (name === "Btn" && !has(n, "small")) say(n, "a Btn that is not small");
+      // The line of what is not set says "None", or that it was never told: not a third wording.
+      const none = name === "Facts" && n.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === "none");
+      if (none && !/^none="(Not recorded|From the agent's own config)"$/.test(none.getText(sf))) say(n, "a wording of its own for what is not set");
       // Its own but uniform: a chip's ✕, a link that acts on this page, and one drawn on the shared box.
       const bare = name === "button" && (/>\s*[✕×]\s*<\/button>$/.test(n.parent.getText(sf)) || /textDecoration: "underline"|\.\.\.smallBtnBox\(\)/.test(n.getText(sf)));
       if (name === "button" && !bare) say(n, "a <button> of its own: use Btn small, or a shared control");

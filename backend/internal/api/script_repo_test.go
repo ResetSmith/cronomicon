@@ -1,0 +1,152 @@
+package api_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/ResetSmith/cronomicon/internal/agencyctx"
+)
+
+// 2.7.2 — a script's tags, references and scan are those of the script the
+// request means: ?repo=, else the repository of the agency in use, else
+// Global's. Until then they meant Global's whatever was asked, and since 2.5.3
+// (CA-6) Global's is never synced: 404 for every script an agency had.
+func TestAScriptRouteMeansTheRepositoryAsked(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	for _, a := range []string{"FIN", "TAX"} {
+		r := "repo-" + a
+		exec(`INSERT INTO git_repos (id, agency_id, url, created_at) VALUES (?,?,?,'2026-01-01T00:00:00Z')`, r, "ag:"+a, "https://git.example/"+a+".git")
+		exec(`INSERT INTO scripts(uid, repo_id, name, run_type, script, content_hash, synced_at)
+		      VALUES(?,?,'ops/deploy','bash',?,'sha256:x','2026-01-01T00:00:00Z')`, "s-"+a, r, "echo $CRONOMICON_SECRET_OF_"+a)
+	}
+	const name = "ops%2Fdeploy"
+	one := func(q string) string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(q).Scan(&s); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return s
+	}
+	in := func(method, path, who, body, agency string) *httptest.ResponseRecorder {
+		if agency == "" {
+			return gateReq(t, h, method, path, who, body)
+		}
+		return gateReqWithHeader(t, h, method, path, who, body, agencyctx.Header, agency)
+	}
+	want := func(rec *httptest.ResponseRecorder, code int, what string) {
+		t.Helper()
+		if rec.Code != code {
+			t.Errorf("%s = %d, want %d (%s)", what, rec.Code, code, rec.Body)
+		}
+	}
+
+	// Tags: by the repository named, by the agency in use, and not another's.
+	want(in("PUT", "/api/v1/script-tags/"+name+"?repo=repo-FIN", gFinViewer, `{"tags":["a"]}`, ""), 200, "tags, repo named")
+	want(in("PUT", "/api/v1/script-tags/"+name, gFinViewer, `{"tags":["b"]}`, "ag:FIN"), 200, "tags, agency in use")
+	if got := one(`SELECT tags FROM scripts WHERE uid='s-FIN'`); got != `["b"]` {
+		t.Errorf("FIN's tags = %s", got)
+	}
+	// The repository named wins over the agency in use, and is still judged.
+	want(in("PUT", "/api/v1/script-tags/"+name+"?repo=repo-TAX", gFinAdmin, `{"tags":["x"]}`, "ag:FIN"), 404, "tags on TAX's by FIN")
+	want(in("PUT", "/api/v1/script-tags/"+name, gFinAdmin, `{"tags":["x"]}`, "ag:TAX"), 404, "tags in TAX by FIN")
+	want(in("PUT", "/api/v1/script-tags/"+name, gFinAdmin, `{"tags":["x"]}`, ""), 404, "tags, nothing named")
+	if got := one(`SELECT tags FROM scripts WHERE uid='s-TAX'`); got != `[]` {
+		t.Errorf("TAX's tags were changed: %s", got)
+	}
+
+	// References: a global administrator's write, on the one script.
+	set := `{"bindings":[{"kind":"var","name":"LOG_LEVEL"}]}`
+	want(in("PUT", "/api/v1/script-reference-bindings/"+name+"?repo=repo-FIN", gRoot, set, "ag:TAX"), 200, "references, repo named")
+	if got := one(`SELECT group_concat(owner_uid) FROM reference_bindings WHERE owner_kind='script'`); got != "s-FIN" {
+		t.Errorf("references filed under %s, want s-FIN alone", got)
+	}
+	if got := one(`SELECT agency_id FROM change_log WHERE category='Scripts' ORDER BY rowid DESC LIMIT 1`); got != "ag:FIN" {
+		t.Errorf("the change is logged as %s's, want ag:FIN", got)
+	}
+	want(in("PUT", "/api/v1/script-reference-bindings/"+name+"?repo=repo-FIN", gFinAdmin, set, "ag:FIN"), 403, "references by one agency's administrator")
+	count := func(rec *httptest.ResponseRecorder) int {
+		t.Helper()
+		var b struct {
+			Bindings []any `json:"bindings"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &b); rec.Code != 200 || err != nil {
+			t.Fatalf("references = %d %s", rec.Code, rec.Body)
+		}
+		return len(b.Bindings)
+	}
+	if n := count(in("GET", "/api/v1/script-reference-bindings/"+name, gFinViewer, "", "ag:FIN")); n != 1 {
+		t.Errorf("FIN's script shows %d references, want 1", n)
+	}
+	if n := count(in("GET", "/api/v1/script-reference-bindings/"+name, gRoot, "", "ag:TAX")); n != 0 {
+		t.Errorf("TAX's script of the name shows %d references, want 0", n)
+	}
+
+	// Every read: one's own is found, another agency's is absent, without its body.
+	for _, p := range []string{"/api/v1/scripts/", "/api/v1/script-content/", "/api/v1/script-reference-bindings/", "/api/v1/script-reference-scan/"} {
+		want(in("GET", p+name, gFinViewer, "", "ag:FIN"), 200, p+" in FIN")
+		want(in("GET", p+name+"?repo=repo-FIN", gFinViewer, "", ""), 200, p+" repo named")
+		for _, rec := range []*httptest.ResponseRecorder{
+			in("GET", p+name+"?repo=repo-TAX", gFinViewer, "", "ag:FIN"),
+			in("GET", p+name, gFinViewer, "", "ag:TAX"),
+		} {
+			want(rec, http.StatusNotFound, p+" TAX's by FIN")
+			if strings.Contains(rec.Body.String(), "OF_TAX") {
+				t.Errorf("%s leaked TAX's body", p)
+			}
+		}
+	}
+	// The scan reads the body of the script asked for.
+	if b := in("GET", "/api/v1/script-reference-scan/"+name, gRoot, "", "ag:TAX").Body.String(); !strings.Contains(b, "OF_TAX") || strings.Contains(b, "OF_FIN") {
+		t.Errorf("the scan in TAX read another body: %s", b)
+	}
+}
+
+// 2.7.2 — a preview that names no agency is for the agency in use: no scope is
+// that agency's (a script's references), and so is a scope name two agencies
+// both have. Both were judged as the built-in agency's, and read "missing".
+func TestAReferenceIsPreviewedInTheAgencyInUse(t *testing.T) {
+	h, pool := gateServer(t)
+	exec := mustExec(t, pool)
+	for _, a := range []string{"FIN", "TAX"} {
+		exec(`INSERT INTO scopes (id,name,source,created_at) VALUES (?,'prod','cronomicon','2026-01-01T00:00:00Z')`, "sc:prod-"+a)
+		exec(`INSERT INTO scope_agencies (scope_id,agency_id) VALUES (?,?)`, "sc:prod-"+a, "ag:"+a)
+		exec(`INSERT INTO env_vars (id, key, value, owner_agency, created_by, created_at, last_modified_by, last_modified_at)
+		      VALUES (?,?,'v',?,'t','2026-01-01T00:00:00Z','t','2026-01-01T00:00:00Z')`, "v-"+a, a+"_LEVEL", "ag:"+a)
+		exec(`INSERT INTO env_var_agencies (env_var_id, agency_id) VALUES (?,?)`, "v-"+a, "ag:"+a)
+	}
+	ask := func(who, agency, scope, name string) string {
+		t.Helper()
+		rec := gateReqWithHeader(t, h, "POST", "/api/v1/references/validate", who,
+			`{"scope":"`+scope+`","references":[{"kind":"var","name":"`+name+`"}]}`, agencyctx.Header, agency)
+		var b struct {
+			Results []struct {
+				Outcome string `json:"outcome"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &b); rec.Code != 200 || err != nil || len(b.Results) != 1 {
+			return http.StatusText(rec.Code)
+		}
+		return b.Results[0].Outcome
+	}
+	for _, c := range []struct{ who, agency, scope, name, want string }{
+		{gRoot, "ag:FIN", "", "FIN_LEVEL", "resolved"},
+		{gRoot, "ag:FIN", "prod", "FIN_LEVEL", "resolved"},
+		{gFinAdmin, "ag:FIN", "", "FIN_LEVEL", "resolved"},
+		{gFinAdmin, "ag:FIN", "prod", "FIN_LEVEL", "resolved"},
+		{gRoot, "ag:TAX", "prod", "FIN_LEVEL", "not_found"},
+		{gRoot, "ag:TAX", "", "FIN_LEVEL", "not_found"},
+		// A scope that is another agency's is judged as that agency's.
+		{gRoot, "ag:FIN", "tax-hosts", "TAX_LEVEL", "resolved"},
+		// Naming an agency one does not read opens nothing.
+		{gFinAdmin, "ag:TAX", "", "TAX_LEVEL", "not_found"},
+	} {
+		if got := ask(c.who, c.agency, c.scope, c.name); got != c.want {
+			t.Errorf("%s in %s, scope %q, %s = %s, want %s", c.who, c.agency, c.scope, c.name, got, c.want)
+		}
+	}
+}

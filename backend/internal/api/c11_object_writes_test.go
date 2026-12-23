@@ -49,10 +49,8 @@ var objectWriteProbes = map[string]objectWrite{
 	"PUT /api/v1/schedule-tags/{name}": {http.MethodPut, func(o map[string]string, k string) string {
 		return "/api/v1/schedule-tags/s0-" + k + "-sched?source=cronomicon"
 	}, `{"tags":[]}`},
-	// The route addresses Global's repository only (an agency's own scripts are
-	// the review's section F), so the probe is on Global's script.
 	"PUT /api/v1/script-tags/{name...}": {http.MethodPut, func(o map[string]string, k string) string {
-		return "/api/v1/script-tags/" + url.PathEscape("s0-"+k+"-script.sh")
+		return "/api/v1/script-tags/" + url.PathEscape("s0-"+k+"-script.sh") + o["scriptRepo:"+k]
 	}, `{"tags":[]}`},
 }
 
@@ -113,8 +111,12 @@ func TestC11_NoObjectWriteAnswersAnotherAgency(t *testing.T) {
 		"wf:fin":   id(`SELECT rowid FROM workflows WHERE uid = ?`, "w-fin"),
 		"wf:tax":   id(`SELECT rowid FROM workflows WHERE uid = ?`, "w-tax"),
 		"wf:glob":  id(`SELECT rowid FROM workflows WHERE uid = ?`, "w-glob"),
+		// A script is named with its repository; "" is the built-in agency's.
+		"scriptRepo:fin": "?repo=repo-fin",
+		"scriptRepo:tax": "?repo=repo-tax",
 	}
-	leaks := []string{"TAX-BODY", "TAX0-BODY", "GLOB-BODY", "GLOB-SCRIPT-BODY"}
+	exec(`UPDATE scripts SET command = 'echo TAX-SCRIPT-BODY' WHERE uid = 'sx-tax'`)
+	leaks := []string{"TAX-SCRIPT-BODY", "TAX-BODY", "TAX0-BODY", "GLOB-BODY", "GLOB-SCRIPT-BODY"}
 	state := func() string {
 		var b strings.Builder
 		for _, q := range []string{
@@ -142,9 +144,6 @@ func TestC11_NoObjectWriteAnswersAnotherAgency(t *testing.T) {
 	for route, p := range objectWriteProbes {
 		for _, who := range []string{gFinAdmin, gFinOperator, gFinViewer} {
 			for _, k := range []string{"tax", "glob"} {
-				if route == "PUT /api/v1/script-tags/{name...}" && k == "tax" {
-					continue // the route addresses Global's scripts only
-				}
 				before := state()
 				rec := gateReq(t, h, p.method, p.path(obj, k), who, p.body)
 				if rec.Code != http.StatusNotFound {
@@ -163,13 +162,9 @@ func TestC11_NoObjectWriteAnswersAnotherAgency(t *testing.T) {
 	}
 
 	// The control: FIN's administrator on FIN's own object is not told it is
-	// absent (the routes answer as they did). Global's script is a global
-	// administrator's.
+	// absent (the routes answer as they did).
 	for route, p := range objectWriteProbes {
 		who, k := gFinAdmin, "fin"
-		if route == "PUT /api/v1/script-tags/{name...}" {
-			who, k = gRoot, "glob"
-		}
 		if rec := gateReq(t, h, p.method, p.path(obj, k), who, p.body); rec.Code == http.StatusNotFound {
 			t.Errorf("%s by %s on its own object = 404, want it found (%s)", route, who, rec.Body)
 		}

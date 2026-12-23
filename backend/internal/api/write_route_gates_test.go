@@ -195,7 +195,7 @@ var writeRouteGates = map[string]routeGate{
 	"POST /api/v1/scope-runners/replace":                                  {clsObject, "the replacement runner, and every scope the old one is bound to (GC-6)"},
 	"POST /api/v1/notices/dismiss":                                        {clsObject, "configureApp on each notice's agency (a global administrator for Global's); a retired pin by its scope"},
 	"POST /api/v1/scope-binding-notices/dismiss":                          {clsObject, "configureApp on each notice's scope; a notice with no scope is a global administrator's"},
-	"PUT /api/v1/script-tags/{name...}":                                   {clsOpen, "any signed-in user, on a script of an agency they read (CF-1, C11); Global's repository's scripts only"},
+	"PUT /api/v1/script-tags/{name...}":                                   {clsOpen, "any signed-in user, on a script of an agency they read (CF-1, C11)"},
 	"POST /api/v1/service-accounts":                                       {clsObject, "requireGrantWritable — minting is granting (GC-5)"},
 	"DELETE /api/v1/service-accounts/{id}":                                {clsObject, "requireGrantWritable on the existing row (GC-5)"},
 	"POST /api/v1/trigger/jobs/{name}":                                    {clsToken, "a service-account token; delegates to runJob's own gates"},

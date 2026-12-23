@@ -2628,6 +2628,8 @@ export function Section({
   const compact = isUnset && !wasSet.current;
   const open = !collapseId || !!editing || (compact ? visit === true : isUnset ? (visit ?? chosen) : visit === true || chosen);
   const setOpen = (o: boolean) => {
+    // Its form is open, so nothing would move: a choice nobody saw is not kept.
+    if (editing) return;
     if (isUnset) return setVisit(o);
     setVisit(null);
     setChosen(o);

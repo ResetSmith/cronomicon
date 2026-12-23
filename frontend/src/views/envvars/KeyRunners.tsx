@@ -584,7 +584,8 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
     onChanged(text);
   };
 
-  const read = !q.loading && !!answer;
+  // What was read stands while it is read again: the section must not open and fold.
+  const read = !!answer;
   return (
     <>
     <Section
@@ -607,8 +608,11 @@ export function KeyRunnersPanel({ cred, onChanged, onReplace }: { cred: Credenti
           ) : undefined
         }
       >
-        {q.loading && <div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading…</div>}
-        {!q.loading && !answer?.restricted && (
+        {q.loading && !answer && <div style={{ color: c.textSec, fontSize: c.fontSm }}>Loading…</div>}
+        {!q.loading && !answer && q.error && (
+          <div style={{ color: c.danger, fontSize: c.fontSm }}>Could not read its runners: {q.error}</div>
+        )}
+        {!q.loading && answer && !answer.restricted && (
           <div style={{ fontSize: c.fontSm, color: c.warning }}>
             Any runner of {cred.ownerAgency ?? "its agency"} can be handed this key. Assign runners to restrict it to them.
           </div>

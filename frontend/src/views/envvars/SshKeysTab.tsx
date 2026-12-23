@@ -429,7 +429,7 @@ export function SshKeysTab({ canEdit }: { canEdit: boolean }) {
                           </SheetColumn>
                           <SheetColumn>
                             <Section title="Details" collapseId="keys.details">
-                              <Facts none="None"
+                              <Facts
                                 items={[
                                   { label: "Key type", value: v.keyType },
                                   { label: "Used by", value: count(uses, "host record") },

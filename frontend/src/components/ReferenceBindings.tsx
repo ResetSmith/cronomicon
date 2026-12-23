@@ -3,7 +3,7 @@ import { api, csrfHeader, errMsg, fetchCapabilities } from "../api/client";
 import { globalAdminOnly } from "../api/globalAdmin";
 import { useGet, rows } from "../hooks";
 import { c } from "../theme";
-import { Btn, InlineLoading, fieldLabelStyle, smallControl } from "./ui";
+import { Btn, InfoBody, InfoToggle, InlineLoading, fieldLabelStyle, smallControl } from "./ui";
 import type { components } from "../api/schema";
 import { isRunnerOnly } from "../runtypes";
 import { refKindTag } from "./receivesParts";
@@ -408,7 +408,10 @@ function DeliverAs({ kind, runType, value, onChange }: { kind: string; runType?:
 }
 
 // Owner discriminates the endpoint: a job (by numeric id) or a script (by name).
-type Owner = { job: number } | { script: string };
+// A script's name is one per repository: `repo` says whose. Without it the server
+// means the repository of the agency in use (2.7.2), which is a job's own script's.
+type Owner = { job: number } | { script: string; repo?: string };
+const scriptParams = (o: { script: string; repo?: string }) => ({ path: { name: o.script }, query: o.repo ? { repo: o.repo } : {} });
 
 const derived = (kind: Kind, name: string) =>
   `CRONOMICON_${kind === "secret" ? "SECRET" : kind === "key" ? "KEY" : "VAR"}_${name}`;
@@ -432,7 +435,7 @@ async function fetchBindings(owner: Owner): Promise<{ bindings: ReferenceBinding
   const r =
     "job" in owner
       ? await api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job } } })
-      : await api.GET("/script-reference-bindings/{name}", { params: { path: { name: owner.script } } });
+      : await api.GET("/script-reference-bindings/{name}", { params: scriptParams(owner) });
   if (r.error) return { bindings: [], error: errMsg(r.error) };
   return { bindings: (r.data as { bindings?: ReferenceBinding[] })?.bindings ?? [] };
 }
@@ -458,7 +461,7 @@ export async function putBindings(
   const { error } =
     "job" in owner
       ? await api.PUT("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job }, header: csrfHeader }, body })
-      : await api.PUT("/script-reference-bindings/{name}", { params: { path: { name: owner.script }, header: csrfHeader }, body });
+      : await api.PUT("/script-reference-bindings/{name}", { params: { ...scriptParams(owner), header: csrfHeader }, body });
   return error ? errMsg(error) : null;
 }
 
@@ -513,7 +516,7 @@ export function ReferenceBindingsEditor({
   const [refresh, setRefresh] = useState(0);
   // GC-3 (v2.2.2) — a JOB's bindings are judged against the job's scope, so the
   // flat manageEnvVars flag is the right question there. A SCRIPT has no scope:
-  // its bindings are inherited by every job that runs it, in every agency, so
+  // its bindings are inherited by every job that runs it, whatever its scope, so
   // the server takes that write only from a global administrator for
   // manageEnvVars (one grant covering every agency AND carrying the verb — the
   // permission-blind `unrestricted` it used to ask let a viewer-everywhere who
@@ -526,7 +529,7 @@ export function ReferenceBindingsEditor({
       setCanManage(isJob ? caps.manageEnvVars : !!caps.manageEnvVarsGlobal);
       setScriptWhy(
         !isJob && caps.manageEnvVars && !caps.manageEnvVarsGlobal
-          ? `Read-only. A script's references are inherited by every job that runs it, in every agency. ${globalAdminOnly("change them")}`
+          ? `Read-only. A script's references are inherited by every job that runs it. ${globalAdminOnly("change them")}`
           : "",
       );
     });
@@ -536,8 +539,8 @@ export function ReferenceBindingsEditor({
     () =>
       isJob
         ? api.GET("/job-reference-bindings/{jobId}", { params: { path: { jobId: owner.job } } })
-        : api.GET("/script-reference-bindings/{name}", { params: { path: { name: owner.script } } }),
-    [isJob ? owner.job : owner.script, refresh],
+        : api.GET("/script-reference-bindings/{name}", { params: scriptParams(owner) }),
+    [isJob ? owner.job : owner.script, isJob ? "" : owner.repo, refresh],
   );
   // Only the kinds this instance owns reach the draft, the rows and the verdict
   // POST; the rest are preserved by putBindings from a fresh read at save time.
@@ -615,7 +618,7 @@ export function ReferenceBindingsEditor({
   const scan = async () => {
     if (isJob) return;
     setErr(null);
-    const { data, error } = await api.GET("/script-reference-scan/{name}", { params: { path: { name: owner.script } } });
+    const { data, error } = await api.GET("/script-reference-scan/{name}", { params: scriptParams(owner) });
     if (error) {
       setErr(errMsg(error));
       return;
@@ -823,6 +826,7 @@ export function JobKeyField({
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [showInfo, setShowInfo] = useState(false);
   const [canManage, setCanManage] = useState(false);
   useEffect(() => {
     fetchCapabilities().then((caps) => setCanManage(caps.manageEnvVars));
@@ -857,21 +861,25 @@ export function JobKeyField({
   };
 
   const unbound = labels.filter((l) => !keys.some((k) => k.name === l));
-  if (q.loading) return null;
+  if (q.loading && !q.data) return null;
 
   return (
     <div style={{ gridColumn: "span 2", minWidth: 0 }}>
-      <div
-        style={fieldLabelStyle("0 0 3px")}
-        title="For a playbook or script that reads CRONOMICON_KEY_<label>. The connection to a host uses the host record's own key, not one declared here."
-      >
+      <div style={{ ...fieldLabelStyle("0 0 3px"), display: "flex", alignItems: "center", gap: 6 }}>
         {/* 2.7.0: "SSH key files", as the composer calls this kind. "SSH key"
             read as the key the run logs in with, which is another field. */}
         SSH key files
+        <InfoToggle open={showInfo} onToggle={() => setShowInfo((v) => !v)} />
       </div>
+      {showInfo && (
+        <InfoBody>
+          For a playbook or script that reads <span style={{ fontFamily: c.mono }}>CRONOMICON_KEY_&lt;label&gt;</span>. The
+          connection to a host uses the host record&rsquo;s own key, not one declared here.
+        </InfoBody>
+      )}
       {keys.length === 0 ? (
-        // 2.7.2: with the picker below, that says it; what they are for is the
-        // label's tooltip.
+        // 2.7.2: with the picker below, that says it; what they are for is
+        // behind the label's toggle.
         !canManage && <div style={{ fontSize: c.fontSm, color: c.textMuted }}>None</div>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1297,6 +1305,9 @@ export function useRunReferencePreflight({
     verdicts,
     loading,
     error,
+    // 2.7.2 — why the declared list is not whole, when it could not be read: the
+    // run receives what the server holds, so the dialog must not say "nothing".
+    unread: (!jobQ.data && jobQ.error) || (!scriptQ.data && scriptQ.error) || null,
     // The count the dialog folds into its collapsed summary and uses to spring the
     // fold open, so a collapsed fold can never hide a run that will fail closed
     // at dispatch.

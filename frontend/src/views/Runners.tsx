@@ -383,7 +383,7 @@ function ScopesServed({
   onSaved,
 }: {
   runner: Runner;
-  scopes: string[];
+  scopes: string[] | null;
   /** The caller holds configureApp somewhere. Replace is judged by the server on the
    *  SCOPES this runner is bound to (LR-62), not on who owns the runner, so the
    *  button follows the flat permission and the server decides. */
@@ -449,6 +449,8 @@ function ScopesServed({
       )}
     </div>
   );
+  // Not read yet, or not readable: neither is "none".
+  if (scopes == null) return <span style={{ color: c.textMuted }}>{handover}<Toast message={done} /></span>;
   if (scopes.length === 0) {
     // The confirmation outlives the list it describes: after a hand-over this
     // runner serves nothing, and that is exactly when the message is wanted.
@@ -855,6 +857,7 @@ function RunnerDetail({
   runner,
   serverVersion,
   servedScopes,
+  servedError,
   successor,
   onSuccessor,
   canConfig,
@@ -868,7 +871,9 @@ function RunnerDetail({
   runner: Runner;
   serverVersion?: string | null;
   /** SB — the scopes bound to this runner, by name. */
-  servedScopes: string[];
+  /** null until the scopes were read (servedError: why they were not). */
+  servedScopes: string[] | null;
+  servedError?: string | null;
   /** SB — the runner this one's scopes were just handed to; see ScopesServed. */
   successor: KeyRunner | null;
   onSuccessor: (to: KeyRunner | null) => void;
@@ -1139,9 +1144,9 @@ function RunnerDetail({
             collapseId="runners.scopes"
             // Kept mounted: Replace's dialog and the hand-over notice live here.
             keepMounted
-            mark={successor ? `⚠ host keys to copy to ${successor.name}` : undefined}
-            unset={servedScopes.length === 0 && !successor && "None bound to it"}
-            title={`Scopes served${servedScopes.length ? ` (${servedScopes.length})` : ""}`}
+            mark={successor ? `⚠ host keys to copy to ${successor.name}` : servedError ? "⚠ could not be read" : undefined}
+            unset={servedScopes == null ? undefined : servedScopes.length === 0 && !successor && "None bound to it"}
+            title={`Scopes served${servedScopes?.length ? ` (${servedScopes.length})` : ""}`}
             info={
               <>
                 A scope can be bound to the runners that reach its hosts (Scopes page). Only bound runners run a bound
@@ -1150,6 +1155,9 @@ function RunnerDetail({
               </>
             }
           >
+            {servedError && (
+              <div style={{ fontSize: c.fontSm, color: c.danger, marginBottom: 6 }}>Could not read the scopes bound to it: {servedError}</div>
+            )}
             <ScopesServed runner={runner} scopes={servedScopes} canReplace={canConfigAnywhere} successor={successor} onSuccessor={onSuccessor} onSaved={onSaved} />
           </Section>
 
@@ -1605,7 +1613,7 @@ export function Runners() {
   const scopesQ = useGet<unknown>(() => api.GET("/scopes"), [refresh]);
   const boundScopes = rows<BindableScope>(scopesQ.data);
   const servedBy = (runnerId?: string) =>
-    boundScopes
+    scopesQ.data == null ? null : boundScopes
       .filter((s) => (s.boundRunners ?? []).some((b) => b.runnerId === String(runnerId)))
       .map((s) => s.scope)
       .sort();
@@ -2037,6 +2045,7 @@ export function Runners() {
                                 runner={r}
                                 serverVersion={serverBuild?.version}
                                 servedScopes={servedBy(r.id)}
+                                servedError={scopesQ.data == null ? scopesQ.error : null}
                                 successor={handover && handover.from === String(r.id) ? handover.to : null}
                                 onSuccessor={(to) => setHandover(to ? { from: String(r.id), to } : null)}
                                 canConfig={canConfig && (r.canManage ?? true)}

@@ -76,7 +76,7 @@ function StepNum({ n }: { n: number }) {
 function BranchArm({ label, color, jobs }: { label: string; color: string; jobs: WfStep[] }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingLeft: 10, borderLeft: `2px solid ${color}` }}>
-      <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 700, color, textTransform: "uppercase", letterSpacing: 0.7 }}>{label}</span>
+      <span style={{ fontSize: c.fontXs, fontFamily: c.sansCond, fontWeight: 600, color, textTransform: "uppercase", letterSpacing: 0.7 }}>{label}</span>
       {jobs.map((j, k) => (
         <JobChip key={k} step={j} />
       ))}
@@ -103,7 +103,7 @@ function StepBody({ step }: { step: WfStep }) {
           style={{
             fontSize: c.fontXs,
             fontFamily: c.sansCond,
-            fontWeight: 700,
+            fontWeight: 600,
             color: c.textSec,
             letterSpacing: 0.7,
             textTransform: "uppercase",
@@ -221,7 +221,7 @@ function StepBody({ step }: { step: WfStep }) {
           style={{
             fontSize: c.fontXs,
             fontFamily: c.sansCond,
-            fontWeight: 700,
+            fontWeight: 600,
             color: c.textSec,
             letterSpacing: 0.7,
             textTransform: "uppercase",

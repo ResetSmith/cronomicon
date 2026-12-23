@@ -69,7 +69,7 @@ export function RunReceives({
   const runValueNames = envRows.map((r) => r.key.trim()).filter(Boolean);
   const fixed = Object.entries(jobEnv);
   const hasRefs = preflight.refs.length > 0;
-  const nothing = !inputs && !hasRefs && fixed.length === 0 && envRows.length === 0;
+  const nothing = !preflight.unread && !inputs && !hasRefs && fixed.length === 0 && envRows.length === 0;
   const patch = (i: number, p: Partial<EnvKV>) => onEnvRows(envRows.map((r, j) => (j === i ? { ...r, ...p } : r)));
 
   const pick = (k: AddKind | "") => {
@@ -83,6 +83,11 @@ export function RunReceives({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {preflight.unread && (
+        <div role="alert" style={{ fontSize: c.fontSm, color: c.danger, overflowWrap: "anywhere" }}>
+          Could not read all this run receives: {preflight.unread}
+        </div>
+      )}
       {nothing && (
         <div style={{ fontSize: c.fontSm, color: c.textMuted }}>
           Nothing declared: this run receives no stored secrets, variables or key files, no fixed values, and asks for nothing.

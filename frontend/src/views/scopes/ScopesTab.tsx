@@ -153,6 +153,8 @@ export function ScopesTab({
   const [busy, setBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  // Whether a scope has an inventory, where its panel read (or saved) it after the list did.
+  const [inventoryOf, setInventoryOf] = useState<Record<string, boolean>>({});
   // The scopes whose every host is shown, and the scope whose runners are being
   // bound from its panel's strip.
   const [hostsOpen, setHostsOpen] = useState<Record<string, boolean>>({});
@@ -161,6 +163,7 @@ export function ScopesTab({
   // search and tag filter that could hide it, expand it and bring it into
   // view; a scope not in this agency's list says so.
   const [focusShown, setFocusShown] = useState<string | null>(null);
+  useEffect(() => setInventoryOf({}), [dep]);
   useEffect(() => {
     if (!focusId || loading) return;
     if (scopes.some((x) => x.id === focusId)) {
@@ -705,10 +708,14 @@ export function ScopesTab({
                                     title="Inventory"
                                     collapseId="scopes.inventory"
                                     defaultOpen={false}
-                                    unset={!s.hasInventory && "None"}
+                                    unset={!(inventoryOf[String(s.id)] ?? s.hasInventory) && "None"}
                                     summary="Groups and host variables"
                                   >
-                                    <InventoryPanel scopeId={s.id as string} sayEmpty />
+                                    <InventoryPanel
+                                      scopeId={s.id as string}
+                                      sayEmpty
+                                      onRead={(has) => setInventoryOf((cur) => (cur[String(s.id)] === has ? cur : { ...cur, [String(s.id)]: has }))}
+                                    />
                                   </Section>
                                 )}
 
@@ -965,7 +972,16 @@ const HOSTS_SHOWN = 50;
 // to a height and scrolls within it: a reference view that is scanned, not paged.
 const scrollBox = (maxHeight: number): React.CSSProperties => ({ maxHeight, overflowY: "auto", paddingRight: 4 });
 
-function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boolean }) {
+function InventoryPanel({
+  scopeId,
+  sayEmpty,
+  onRead,
+}: {
+  scopeId: string;
+  sayEmpty?: boolean;
+  /** Whether the scope has an inventory, as last read here: newer than the list's row after a save. */
+  onRead?: (has: boolean) => void;
+}) {
   const [doc, setDoc] = useState<InventoryDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -998,6 +1014,10 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
       live = false;
     };
   }, [scopeId]);
+  const has = doc ? !!doc.hasInventory : null;
+  useEffect(() => {
+    if (has != null) onRead?.(has);
+  }, [has, onRead]);
 
   if (loading) return <InlineLoading what="inventory" />;
   if (err) return <div style={{ marginTop: 14, color: c.danger, fontSize: c.fontSm }}>Inventory: {err}</div>;

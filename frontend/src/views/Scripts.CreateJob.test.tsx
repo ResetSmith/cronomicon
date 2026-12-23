@@ -21,7 +21,8 @@ const SCRIPTS = {
       sourceKind: "file",
       sourcePath: "scripts/tools/backup.sh",
       usedByCount: 0,
-      tags: [],
+      tags: ["old"],
+      repoId: "repo-fin",
     },
   ],
   totalItems: 1,
@@ -67,6 +68,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { Scripts } from "./Scripts";
+import { api } from "../api/client";
 
 beforeEach(() => {
   composeOn = true;
@@ -90,6 +92,23 @@ const renderAndExpand = async () => {
   await waitFor(() => expect(q.getByText("Run type")).toBeTruthy());
   return q;
 };
+
+// 2.7.2 — a script's name is one per repository, so what the panel reads and
+// writes says whose. Without it the server meant the built-in agency's, which
+// has none: every agency's script answered 404.
+describe("Scripts — the row's own repository", () => {
+  it("reads the script's references and saves its tags in it", async () => {
+    const q = await renderAndExpand();
+    const repoOf = (fn: unknown, path: string) =>
+      (fn as { mock: { calls: [string, { params?: { query?: { repo?: string } } }][] } }).mock.calls
+        .filter((a) => a[0] === path)
+        .map((a) => a[1]?.params?.query?.repo);
+    await waitFor(() => expect(repoOf(api.GET, "/script-reference-bindings/{name}")).toContain("repo-fin"));
+    expect(repoOf(api.GET, "/script-reference-bindings/{name}").every((r) => r === "repo-fin")).toBe(true);
+    fireEvent.click(q.getByRole("button", { name: /remove tag old/i }));
+    await waitFor(() => expect(repoOf(api.PUT, "/script-tags/{name}")).toEqual(["repo-fin"]));
+  });
+});
 
 describe("Scripts — detail-pane Create job", () => {
   it("links to the composer with the script preset (URL-encoded name)", async () => {

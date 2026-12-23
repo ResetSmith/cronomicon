@@ -115,7 +115,7 @@ export function Scripts() {
     (s) => s.name ?? "",
     (s) => s.tags,
     (s, next) =>
-      api.PUT("/script-tags/{name}", { params: { path: { name: s.name ?? "" }, header: csrfHeader }, body: { tags: next } }),
+      api.PUT("/script-tags/{name}", { params: { path: { name: s.name ?? "" }, query: s.repoId ? { repo: s.repoId } : {}, header: csrfHeader }, body: { tags: next } }),
   );
 
   const { items, total, capped, loading, error } = useAllScripts(search, bump, tagFilter, tagMatch);
@@ -528,19 +528,18 @@ function ScriptDetail({ listRow, tags, onSaveTags, tagErr, canCompose }: { listR
         collapseId="scripts.receives"
         keepMounted
         unset={declared == null ? undefined : declared === 0 && "Nothing"}
+        info={
+          <>
+            Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
+            such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
+            run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the{" "}
+            {PERMISSIONS.manageEnvVars.label} permission. A script has no scope of its own, so each reference is checked
+            against the <strong>agency-wide</strong> rows (those with no scope): the answer that holds for every job. A
+            reference marked as living only in a named scope still resolves for jobs in that scope.
+          </>
+        }
       >
-        <ReferenceBindingsEditor owner={{ script: name }} scope="" runType={s.runType} onCount={setDeclared} />
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 6 }}>
-          Stored secrets, stored variables and SSH key files this script is handed, on every job that runs it: each
-          such job&apos;s list shows them, marked &ldquo;from the script&rdquo;. Only what is declared is handed to a
-          run. Use &ldquo;Suggest from body&rdquo; to prefill from the script text; changing them needs the{" "}
-          {PERMISSIONS.manageEnvVars.label} permission.
-        </div>
-        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>
-          A script has no scope of its own, so each reference is checked against the <strong>agency-wide</strong> rows
-          (those with no scope) — the answer that holds for every job. A reference marked as living only in a named scope still resolves for
-          jobs in that scope.
-        </div>
+        <ReferenceBindingsEditor owner={{ script: name, repo }} scope="" runType={s.runType} onCount={setDeclared} />
       </Section>
 
       <Section

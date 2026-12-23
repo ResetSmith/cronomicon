@@ -56,8 +56,10 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
   // per-node status map so the canvas tints each job by its child run's outcome.
   const g = useMemo(() => normalizeGraph(graph), [graph]);
 
-  if (loading) return <div style={muted()}>Loading steps…</div>;
-  if (error) {
+  // Only with nothing read yet: the notes below hold a draft, and a run that ends
+  // (it is read again) or a refresh that fails must not take it away.
+  if (loading && !data) return <div style={muted()}>Loading steps…</div>;
+  if (error && !data) {
     const why = <div style={{ ...muted(), color: c.danger }}>Error loading run: {error}</div>;
     // On a sheet of its own, unless it stands on the workflow's already: danger
     // ink is under 4.5:1 on the row's dark tint.

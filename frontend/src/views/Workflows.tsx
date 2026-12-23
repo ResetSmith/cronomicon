@@ -210,8 +210,9 @@ export function Workflows() {
   const inCentral = useInCentral(); // 2.5.3 CA-12: Central has no create actions
   const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
-  // How many runs the open workflow has had (its strip's count): null while unread.
-  const [expandedRuns, setExpandedRuns] = useState<number | null>(null);
+  // How many runs the open workflow has had (its strip's count), and whose the
+  // count is: the next row opened must not read the last one's. null while unread.
+  const [runsOf, setRunsOf] = useState<{ id: number; n: number | null } | null>(null);
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
@@ -776,7 +777,7 @@ export function Workflows() {
 
               {/* AN-3 — the notes stay above Steps: they say what this is and
                   who owns it before the graph underneath means anything. */}
-              <WorkflowStatusStrip w={w} refresh={refresh} onTotal={setExpandedRuns}>
+              <WorkflowStatusStrip w={w} refresh={refresh} onTotal={(n) => setRunsOf((cur) => (cur?.id === w.id && cur.n === n ? cur : { id: w.id, n }))}>
                 <WorkflowAnnotation
                   w={w}
                   resolve={(base) => inlineAnnotation.valueFor(w, base)}
@@ -846,7 +847,7 @@ export function Workflows() {
                   bottom copy only duplicated History → Workflow Runs. One
                   storageKey across all rows, like the Jobs drill-in. */}
               <Sheet>
-                <Section title="Recent runs" collapseId="workflows.runs" unset={expandedRuns == null ? undefined : expandedRuns === 0 && "None yet"}>
+                <Section title="Recent runs" collapseId="workflows.runs" unset={runsOf?.id !== w.id || runsOf.n == null ? undefined : runsOf.n === 0 && "None yet"}>
                   <WorkflowRunsTable
                     compact
                     wide
