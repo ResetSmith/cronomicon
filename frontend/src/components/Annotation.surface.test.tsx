@@ -27,7 +27,7 @@ describe("AnnotationSection — no surface of its own (2.7.2)", () => {
 
   it("offers a note where there is none", () => {
     const { container } = show({ critical: false, contact: "", notes: "" });
-    expect(screen.getByText("+ Add a note")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add note" })).toBeTruthy();
     expect(surfaces(container)).toHaveLength(0);
   });
 

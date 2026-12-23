@@ -6,9 +6,9 @@ import { useGet, paged, useColumnWidths, useTableSort } from "../../hooks";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { EmptyRow, ErrorMsg, Field, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
+import { EmptyRow, ErrorMsg, FilterSelect, Pager, SearchInput, StatusBadge, filterBar, mono, td, th, usePager } from "./shared";
 import { Btn, DetailCell, SkeletonRows, TableSurface, Section, CopyText, LIST_MAX_H } from "../../components/ui";
-import { PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
 import { fmtStamp } from "../../utils/datetime";
 import { statusLabel } from "../../components/ui";
 import { agencyLabel } from "../../globalName";
@@ -298,15 +298,15 @@ export function GitSyncTab() {
                             <PanelBar also={refetch}>{g.commit ? <CopyText text={g.commit} /> : "No commit recorded"}</PanelBar>
                             <Sheet columns>
                               <SheetColumn>
-                                <Section title="Message">
-                                  <div style={{ overflowWrap: "anywhere" }}>{g.message ?? "—"}</div>
+                                <Section title="Message" collapseId="gitsync.message" unset={!g.message && !g.changes && "None"}>
+                                  {g.message && <div style={{ fontSize: c.fontSm, overflowWrap: "anywhere" }}>{g.message}</div>}
                                   {g.changes && <div style={{ ...mono(), fontSize: c.fontXs, marginTop: 4 }}>{g.changes}</div>}
                                 </Section>
-                                <Field label="Author">{g.author ?? "—"}</Field>
+                                <Facts none="Not recorded" items={[{ label: "Author", value: g.author }]} />
                               </SheetColumn>
                               {g.files && (
                                 <SheetColumn>
-                                  <Section title={`Files changed (${g.files.split(",").length})`}>
+                                  <Section title={`Files changed (${g.files.split(",").length})`} collapseId="gitsync.files">
                                     <div style={{ maxHeight: LIST_MAX_H, overflowY: "auto" }}>
                                       {g.files.split(",").map((file, idx) => (
                                         <div key={idx} style={{ padding: "3px 0", ...mono(), overflowWrap: "anywhere" }}>

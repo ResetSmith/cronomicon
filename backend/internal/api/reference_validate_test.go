@@ -170,19 +170,19 @@ func TestReferenceUsageCounts(t *testing.T) {
 		}
 	}
 	// Two jobs in different scopes, both binding SEC_GLOBAL; plus a script binding.
-	exec(`INSERT INTO jobs (source, name, run_type, scope, command, synced_at)
-	      VALUES ('cronomicon','prod-job','bash','prod','true',?)`, now)
-	exec(`INSERT INTO jobs (source, name, run_type, scope, command, synced_at)
-	      VALUES ('cronomicon','staging-job','bash','staging','true',?)`, now)
-	exec(`INSERT INTO scripts (name, run_type, script, content_hash, synced_at)
-	      VALUES ('deploy','bash','true','sha256:x',?)`, now)
+	exec(`INSERT INTO jobs (uid, source, name, run_type, scope, command, synced_at)
+	      VALUES ('j-prod-job','cronomicon','prod-job','bash','prod','true',?)`, now)
+	exec(`INSERT INTO jobs (uid, source, name, run_type, scope, command, synced_at)
+	      VALUES ('j-staging-job','cronomicon','staging-job','bash','staging','true',?)`, now)
+	exec(`INSERT INTO scripts (uid, name, run_type, script, content_hash, synced_at)
+	      VALUES ('s-deploy','deploy','bash','true','sha256:x',?)`, now)
 	for _, b := range []struct{ ok, os, on, rk, rn string }{
 		{"job", "cronomicon", "prod-job", "secret", "SEC_GLOBAL"},
 		{"job", "cronomicon", "staging-job", "secret", "SEC_GLOBAL"},
 		{"script", "", "deploy", "secret", "SEC_GLOBAL"},
 	} {
-		exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, ref_kind, ref_name, created_by, created_at)
-		      VALUES (?,?,?,?,?,'seed',?)`, b.ok, b.os, b.on, b.rk, b.rn, now)
+		exec(`INSERT INTO reference_bindings (owner_kind, owner_source, owner_name, owner_uid, ref_kind, ref_name, created_by, created_at)
+		      VALUES (?1,?2,?3,CASE ?1 WHEN 'job' THEN 'j-'||?3 ELSE 's-'||?3 END,?4,?5,'seed',?6)`, b.ok, b.os, b.on, b.rk, b.rn, now)
 	}
 
 	get := func(group string) map[string]refUsage {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// The Scripts detail pane's "Create Job" hand-off into JobComposer. What is worth
+// The Scripts detail pane's "Create job" hand-off into JobComposer. What is worth
 // pinning: the link carries the selected script's NAME (URL-encoded — script names
 // contain slashes) as ?script=, and it is compose-gated like every other create
 // affordance (never offer a button that dead-ends on the composer's notice).
@@ -21,7 +21,8 @@ const SCRIPTS = {
       sourceKind: "file",
       sourcePath: "scripts/tools/backup.sh",
       usedByCount: 0,
-      tags: [],
+      tags: ["old"],
+      repoId: "repo-fin",
     },
   ],
   totalItems: 1,
@@ -67,6 +68,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { Scripts } from "./Scripts";
+import { api } from "../api/client";
 
 beforeEach(() => {
   composeOn = true;
@@ -91,23 +93,40 @@ const renderAndExpand = async () => {
   return q;
 };
 
-describe("Scripts — detail-pane Create Job", () => {
+// 2.7.2 — a script's name is one per repository, so what the panel reads and
+// writes says whose. Without it the server meant the built-in agency's, which
+// has none: every agency's script answered 404.
+describe("Scripts — the row's own repository", () => {
+  it("reads the script's references and saves its tags in it", async () => {
+    const q = await renderAndExpand();
+    const repoOf = (fn: unknown, path: string) =>
+      (fn as { mock: { calls: [string, { params?: { query?: { repo?: string } } }][] } }).mock.calls
+        .filter((a) => a[0] === path)
+        .map((a) => a[1]?.params?.query?.repo);
+    await waitFor(() => expect(repoOf(api.GET, "/script-reference-bindings/{name}")).toContain("repo-fin"));
+    expect(repoOf(api.GET, "/script-reference-bindings/{name}").every((r) => r === "repo-fin")).toBe(true);
+    fireEvent.click(q.getByRole("button", { name: /remove tag old/i }));
+    await waitFor(() => expect(repoOf(api.PUT, "/script-tags/{name}")).toEqual(["repo-fin"]));
+  });
+});
+
+describe("Scripts — detail-pane Create job", () => {
   it("links to the composer with the script preset (URL-encoded name)", async () => {
     const q = await renderAndExpand();
     const link = await waitFor(() => {
-      const el = q.getByRole("link", { name: "+ Create Job" });
+      const el = q.getByRole("link", { name: "Create job" });
       expect(el).toBeTruthy();
       return el;
     });
     expect(link.getAttribute("href")).toBe("/compose?script=tools%2Fbackup.sh");
   });
 
-  it("hides Create Job without the compose capability", async () => {
+  it("hides Create job without the compose capability", async () => {
     composeOn = false;
     const q = await renderAndExpand();
     // The detail pane rendered (Run type is on screen), so the absence is the
     // gate, not a loading race.
-    expect(q.queryByRole("link", { name: "+ Create Job" })).toBeNull();
+    expect(q.queryByRole("link", { name: "Create job" })).toBeNull();
   });
 });
 
@@ -163,4 +182,23 @@ describe("Scripts — Git Pull needs a global administrator (GC)", () => {
     expect(empty.disabled).toBe(false);
     expect(empty.title).toBe("");
   });
+});
+
+// 2.7.2 — the row says whether the caller may change what the script declares,
+// and the panel must hand it on: without it the editor is read-only for everyone.
+describe("what the script receives is edited where its row says so", () => {
+  for (const may of [true, false]) {
+    it(may ? "offers the editor" : "offers none", async () => {
+      const item = SCRIPTS.items[0] as { canManageReferences?: boolean };
+      item.canManageReferences = may;
+      try {
+        const q = await renderAndExpand();
+        fireEvent.click(await waitFor(() => q.getByText(/^What this script receives/)));
+        await waitFor(() => expect(q.getByText(/Nothing declared: jobs that run this script/)).toBeTruthy());
+        expect(!!q.queryByPlaceholderText("reference name…")).toBe(may);
+      } finally {
+        delete item.canManageReferences;
+      }
+    });
+  }
 });

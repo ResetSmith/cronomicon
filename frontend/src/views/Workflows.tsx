@@ -18,7 +18,7 @@ import { StepChain } from "./workflows/StepChain";
 import { normalizeGraph } from "./workflows/graphView";
 import { WorkflowRunsTable } from "./workflows/WorkflowRunsTable";
 import { WorkflowStatusStrip } from "./workflows/WorkflowStatusStrip";
-import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn } from "../components/panelParts";
+import { OwnerWords, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../components/panelParts";
 import { rollupKey, useCalendarRollupMap } from "./scheduling/calendars";
 import { reactionsWatchingRefusal, useReactionEdges } from "./scheduling/reactions";
 import { ReactionPanels } from "./scheduling/ReactionPanels";
@@ -30,7 +30,7 @@ const WorkflowCanvasLazy = lazy(() =>
 );
 import { FolderBrowser } from "../components/FolderBrowser";
 import { parentOf } from "../utils/tree";
-import { AlertBanner, Btn, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagEditor, TagFilterSelect, Toast, statusLabel, matchesStatus, matchesTags, statusTone, agencySortKey } from "../components/ui";
+import { AlertBanner, Btn, BtnLink, ConfirmDialog, DerivedAgencies, DetailCell, EmptyCell, ExpandChevron, HoverTr, Modal, InlineTags, Pager, SearchBar, Section, SkeletonRows, TabBar, TagFilterSelect, Toast, statusLabel, matchesStatus, matchesTags, statusTone, agencySortKey } from "../components/ui";
 import { ColumnsMenu, TableHead, renderCells, useTableColumns, type TableColumn } from "../components/table";
 import { type SortColumn } from "../utils/sort";
 import { RevisionHistory } from "./RevisionHistory";
@@ -210,6 +210,9 @@ export function Workflows() {
   const inCentral = useInCentral(); // 2.5.3 CA-12: Central has no create actions
   const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
+  // How many runs the open workflow has had (its strip's count), and whose the
+  // count is: the next row opened must not read the last one's. null while unread.
+  const [runsOf, setRunsOf] = useState<{ id: number; n: number | null } | null>(null);
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
@@ -675,9 +678,7 @@ export function Workflows() {
           {/* Edit only for cronomicon rows the caller may compose (hidden for git
               rows + non-admins). Delete lives in the editor behind a confirm. */}
           {canComposeHere && w.source === "cronomicon" && (
-            <Link to={`/workflow-editor?id=${w.id}`} style={{ textDecoration: "none" }}>
-              <Btn small>Edit</Btn>
-            </Link>
+            <BtnLink to={`/workflow-editor?id=${w.id}`}>Edit</BtnLink>
           )}
           <ExpandChevron open={expanded === w.id} />
         </div>
@@ -776,7 +777,7 @@ export function Workflows() {
 
               {/* AN-3 — the notes stay above Steps: they say what this is and
                   who owns it before the graph underneath means anything. */}
-              <WorkflowStatusStrip w={w} refresh={refresh}>
+              <WorkflowStatusStrip w={w} refresh={refresh} onTotal={(n) => setRunsOf((cur) => (cur?.id === w.id && cur.n === n ? cur : { id: w.id, n }))}>
                 <WorkflowAnnotation
                   w={w}
                   resolve={(base) => inlineAnnotation.valueFor(w, base)}
@@ -789,7 +790,7 @@ export function Workflows() {
                 <SheetColumn>
                   {/* 2.7.0 — the step graph has the room of a whole column; the
                       runs are below both (as on Jobs). */}
-                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps">
+                  <Section title={`Steps (${(w.steps ?? []).length})`} collapseId="workflows.steps" unset={(w.steps ?? []).length === 0 && "None"}>
                     {/* WC-R1: the numbered chain for graphs it can draw honestly;
                         the dagre canvas (pan/zoom/minimap) once the graph nests
                         containers inside branch arms — which StepChain flattens —
@@ -824,16 +825,12 @@ export function Workflows() {
                       CROSS-workflow coupling is not visible anywhere else. */}
                   <ReactionPanels edges={reactionEdges} kind="workflow" source={w.source} name={w.name} />
 
-                  <Section
-                    title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+                  <TagsSection
                     collapseId="workflows.tags"
-                    info="Tags are stored in Cronomicon only — they are not written back to Git, and they are kept across syncs."
-                  >
-                    <TagEditor tags={tags} onChange={(next) => inlineTags.save(w, next)} />
-                    {inlineTags.errors[String(w.id)] && (
-                      <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{inlineTags.errors[String(w.id)]}</div>
-                    )}
-                  </Section>
+                    tags={tags}
+                    onChange={(next) => inlineTags.save(w, next)}
+                    error={inlineTags.errors[String(w.id)]}
+                  />
 
                   {/* 2.6.0 DS5, 2.6.1 HO5 — whose file it is, and the workflow's
                       move between its repository and the app. Folded, as a job's:
@@ -850,7 +847,7 @@ export function Workflows() {
                   bottom copy only duplicated History → Workflow Runs. One
                   storageKey across all rows, like the Jobs drill-in. */}
               <Sheet>
-                <Section title="Recent runs" collapseId="workflows.runs">
+                <Section title="Recent runs" collapseId="workflows.runs" unset={runsOf?.id !== w.id || runsOf.n == null ? undefined : runsOf.n === 0 && "None yet"}>
                   <WorkflowRunsTable
                     compact
                     wide
@@ -908,9 +905,7 @@ export function Workflows() {
           <div>No workflows yet. Workflows are synced from the workflows/ directory of the definitions repo, or authored in the workflow editor.</div>
           {canComposeHere && (
             <div style={{ marginTop: 12 }}>
-              <Link to="/workflow-editor" style={{ textDecoration: "none" }}>
-                <Btn small>Create a workflow</Btn>
-              </Link>
+              <BtnLink to="/workflow-editor">Create a workflow</BtnLink>
             </div>
           )}
         </div>

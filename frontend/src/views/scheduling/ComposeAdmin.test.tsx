@@ -90,7 +90,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
   };
   const expandRow = async (name: string) => {
     fireEvent.click(screen.getByText(name));
-    await waitFor(() => expect(screen.getByText(/Tags are stored in Cronomicon only/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Tags/ })).toBeTruthy());
   };
 
   // 2.6.0 DS5: a Git schedule's detail says where it is changed, with its
@@ -114,6 +114,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     await expandRow("nightly");
     expect(screen.queryByRole("button", { name: "+ New schedule" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
     expect(screen.getByText(/changing it requires the Create jobs & workflows permission on its agency/)).toBeTruthy();
   });
 
@@ -126,7 +127,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     expect(add.closest("a")?.getAttribute("href")).toBe("/schedule-builder");
 
     await expandRow("nightly");
-    await waitFor(() => expect(btn("Edit").closest("a")?.getAttribute("href")).toBe("/schedule-builder?name=nightly&agencyId=ag-fin"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/schedule-builder?name=nightly&agencyId=ag-fin"));
     expect(btn("Delete").disabled).toBe(false);
     expect(gets.find((g) => g.path === "/schedule-defs/{name}")?.query).toMatchObject({ agencyId: "ag-fin" });
     cleanup();
@@ -143,7 +144,7 @@ describe("Schedules catalog — a schedule is its agency's (I2; R8)", () => {
     caps = COMPOSE_ADMIN;
     await openCatalog();
     await expandRow("weekly");
-    await waitFor(() => expect(btn("Edit").closest("a")?.getAttribute("href")).toBe("/schedule-builder?name=weekly&agencyId=ag-tax"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("/schedule-builder?name=weekly&agencyId=ag-tax"));
     expect(btn("Delete").disabled).toBe(false);
     expect(screen.queryByRole("note")).toBeNull();
   });

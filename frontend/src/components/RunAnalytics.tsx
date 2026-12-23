@@ -1,6 +1,7 @@
 import { Reason } from "./Reason";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api } from "../api/client";
+import { ChoiceBtn, SectionLook, fieldLabelStyle } from "./ui";
 import { c } from "../theme";
 import { fmtDuration } from "../utils/datetime";
 import { byCount } from "../utils/words";
@@ -39,21 +40,12 @@ const WINDOWS = [
 ];
 
 function Stat({ label, value, tone, hint }: { label: string; value: string; tone?: string; hint?: string }) {
+  // On a job's panel, figures at the size of the panel's strip, not of a page's tiles.
+  const inPanel = useContext(SectionLook) === "plain";
   return (
     <div style={{ minWidth: 92 }} title={hint}>
-      <div
-        style={{
-          fontSize: c.fontXs,
-          fontFamily: c.sansCond,
-          fontWeight: 700,
-          letterSpacing: 0.6,
-          textTransform: "uppercase",
-          color: c.textSec,
-        }}
-      >
-        {label}
-      </div>
-      <div style={{ fontSize: c.fontTitle, fontWeight: 700, color: tone ?? c.text }}>{value}</div>
+      <div style={fieldLabelStyle("0 0 3px")}>{label}</div>
+      <div style={{ fontSize: inPanel ? c.fontHead : c.fontTitle, fontWeight: 600, color: tone ?? c.text }}>{value}</div>
     </div>
   );
 }
@@ -97,21 +89,9 @@ export function RunAnalytics({ job, source, jobUid }: { job?: string; source?: "
         </span>
         <div style={{ display: "flex", gap: 4 }}>
           {WINDOWS.map((wd) => (
-            <button
-              key={wd.days}
-              onClick={() => setDays(wd.days)}
-              style={{
-                fontSize: c.fontXs,
-                padding: "3px 9px",
-                cursor: "pointer",
-                borderRadius: c.radiusChip,
-                border: `1px solid ${days === wd.days ? c.primary : c.border}`,
-                background: days === wd.days ? `${c.primary}1a` : "transparent",
-                color: days === wd.days ? c.primary : c.textSec,
-              }}
-            >
+            <ChoiceBtn key={wd.days} on={days === wd.days} onClick={() => setDays(wd.days)}>
               {wd.label}
-            </button>
+            </ChoiceBtn>
           ))}
         </div>
       </div>

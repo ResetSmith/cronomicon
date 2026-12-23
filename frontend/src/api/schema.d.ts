@@ -733,14 +733,16 @@ export interface paths {
         /**
          * List a script's reference bindings
          * @description Returns the Env Vars references a script declares it consumes
-         *     (vault-integration.md P1.1). Scripts are keyed by name only. Same shape as
+         *     (vault-integration.md P1.1). A name is a script in each repository that has one. Same shape as
          *     the job bindings endpoint.
          */
         get: operations["getScriptReferenceBindings"];
         /**
          * Set a script's reference bindings (full replace)
          * @description Replaces the script's declared reference-binding set. Gated ManageEnvVars
-         *     (+ CSRF); validation as for the job endpoint.
+         *     on the script's agency (v2.7.2; a global administrator's until then, and
+         *     still for a script of the built-in agency's repository) (+ CSRF);
+         *     validation as for the job endpoint.
          */
         put: operations["setScriptReferenceBindings"];
         post?: never;
@@ -831,8 +833,12 @@ export interface paths {
          *     because the payload is a binding SET — a job resolves every chip in one
          *     round-trip and the Run dialog re-resolves the set on every scope override.
          *
-         *     Values are NEVER returned; SSH keys carry no scope column, so a key verdict
-         *     is pure existence and `resolvedScope` is always null for them.
+         *     Values are NEVER returned; SSH keys carry no scope column, so
+         *     `resolvedScope` is always null for them.
+         *
+         *     v2.7.2 — an agency the caller does not read holds nothing for them: its
+         *     rows and keys answer `not_found`, as a name nobody holds, and a key's
+         *     verdict names only agencies the caller reads.
          */
         post: operations["validateReferences"];
         delete?: never;
@@ -854,9 +860,8 @@ export interface paths {
          *     declare a binding to it (agencies plan T1.9), so an admin can see what an
          *     Env Vars row is actually wired into before editing its scope. Counts only
          *     — never values, and never WHICH job. Job counts are scope-filtered to the
-         *     caller's grants; script bindings carry no scope (scripts are a single
-         *     shared catalog) and are counted for every session, matching the existing
-         *     `GET /script-reference-bindings` read gate. References nothing binds are
+         *     caller's grants, and a script's binding is counted for who reads the
+         *     script's agency. References nothing binds are
          *     absent from the list rather than reported as zero.
          */
         get: operations["getReferenceUsage"];
@@ -8267,6 +8272,11 @@ export interface components {
              *     name is a script in each repository that has one.
              */
             readonly repoId?: string;
+            /**
+             * @description v2.7.2 — the caller may change what the script declares
+             *     (`PUT /script-reference-bindings/{name}`): ManageEnvVars on its agency.
+             */
+            readonly canManageReferences?: boolean;
             readonly description?: string | null;
             runType?: components["schemas"]["RunType"];
             /** @description Inline one-liner executable source. Exactly one of command/script/scriptPath is set. */
@@ -10985,11 +10995,17 @@ export interface components {
         /**
          * @description A set of references to validate against one scope. `scope` is the run scope
          *     to resolve from — the job's own scope, or the Run dialog's effective scope
-         *     when an override is in play. Omit or send "" for the global scope.
+         *     when an override is in play. Omit or send "" for a run with no scope.
+         *
+         *     v2.7.2 — whose run it is: `agencyId`, else the agency in use
+         *     (`X-Cronomicon-Agency`) for no scope, a scope of its own or a scope
+         *     nobody holds, else the agency of the one scope of that name.
          */
         ReferenceValidateRequest: {
-            /** @description The run scope to resolve from; "" (or omitted) is the global scope. */
+            /** @description The run scope to resolve from; "" (or omitted) is no scope. */
             scope?: string;
+            /** @description The agency whose run is previewed; see above when omitted. */
+            agencyId?: string;
             references: {
                 /** @enum {string} */
                 kind: "secret" | "var" | "key";
@@ -11002,6 +11018,13 @@ export interface components {
                  *     dialog shows the clash before the trigger refuses it.
                  */
                 as?: string;
+                /**
+                 * @description v2.7.2 — the job or its script declares it already, so only
+                 *     whether it resolves is asked. Otherwise the caller is taken to
+                 *     be attaching it, and one they may not attach (ManageEnvVars on
+                 *     its agency) answers `out_of_scope`.
+                 */
+                declared?: boolean;
             }[];
         };
         /** @description The authoring-time verdict for one declared reference. Carries no value, ever. */
@@ -11048,7 +11071,7 @@ export interface components {
             name: string;
             /** @description Jobs declaring a binding to this reference, filtered to the scopes the caller may read. */
             jobs: number;
-            /** @description Scripts declaring a binding to this reference (scripts are a single shared catalog, so unfiltered). */
+            /** @description Scripts declaring a binding to this reference, of the agencies the caller reads. */
             scripts: number;
         };
         ReferenceUsageList: {
@@ -11112,7 +11135,7 @@ export interface components {
             configureAppGlobal?: boolean;
             /** @description Global administrator for manageRoles — may edit role templates and write all-agencies grants and service accounts. */
             manageRolesGlobal?: boolean;
-            /** @description Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and edit script reference bindings. */
+            /** @description Global administrator for manageEnvVars — may create, edit or migrate Vault-backed secrets that are Global's (an agency's own are its administrators', inside its Vault path prefixes, since v2.3.0) and change what a script of the built-in agency's repository declares (another script's is its agency's, since v2.7.2). */
             manageEnvVarsGlobal?: boolean;
             /** @description v2.5.9 — union: the caller may manage freezes SOMEWHERE. Never a route gate: a calendar row's canManage and a refusal's overridable are the per-object answers. */
             manageFreezes: boolean;
@@ -14751,8 +14774,9 @@ export interface operations {
             query?: {
                 /**
                  * @description v2.4.0 — which repository's script of this name (see
-                 *     `GET /git-repos`); omitted, Global's. A name is a script in each
-                 *     repository that has one. 404 when the caller does not read that
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`, since v2.7.2), else the built-in agency's.
+                 *     A name is a script in each repository that has one. 404 when the caller does not read that
                  *     repository, as when it is not there (GR-26).
                  */
                 repo?: string;
@@ -14789,8 +14813,9 @@ export interface operations {
             query?: {
                 /**
                  * @description v2.4.0 — which repository's script of this name (see
-                 *     `GET /git-repos`); omitted, Global's. A name is a script in each
-                 *     repository that has one. 404 when the caller does not read that
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`, since v2.7.2), else the built-in agency's.
+                 *     A name is a script in each repository that has one. 404 when the caller does not read that
                  *     repository, as when it is not there (GR-26).
                  */
                 repo?: string;
@@ -14825,7 +14850,15 @@ export interface operations {
     };
     updateScriptTags: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header: {
                 /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
                 "X-CSRF-Token": components["parameters"]["csrf"];
@@ -15001,7 +15034,15 @@ export interface operations {
     };
     getScriptReferenceBindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header?: never;
             path: {
                 /**
@@ -15031,7 +15072,15 @@ export interface operations {
     };
     setScriptReferenceBindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header: {
                 /** @description CSRF double-submit token mirroring the csrf-token cookie (T8). Required on all state-changing operator requests. */
                 "X-CSRF-Token": components["parameters"]["csrf"];
@@ -15070,7 +15119,15 @@ export interface operations {
     };
     scanScriptReferences: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description v2.7.2 — which repository's script of this name (see
+                 *     `GET /git-repos`); omitted, that of the agency in use
+                 *     (`X-Cronomicon-Agency`), else the built-in agency's. 404 when the
+                 *     caller does not read that repository, as when it is not there.
+                 */
+                repo?: string;
+            };
             header?: never;
             path: {
                 /**

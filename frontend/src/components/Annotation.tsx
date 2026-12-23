@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { c } from "../theme";
-import { Btn, InfoBody, inputStyle } from "./ui";
+import { Btn, InfoBody, fieldLabelStyle, inputStyle } from "./ui";
 import { fmtStamp } from "../utils/datetime";
 
 // AN-3 (the annotations plan) — the operator annotation surface,
@@ -231,8 +231,8 @@ export function AnnotationSection({
         </span>
       </label>
 
-      <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
-        Contact
+      <label>
+        <span style={fieldLabelStyle("0 0 4px")}>Contact</span>
         <input
           value={contact}
           maxLength={MAX_CONTACT}
@@ -242,8 +242,8 @@ export function AnnotationSection({
         />
       </label>
 
-      <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: c.fontXs, color: c.textMuted }}>
-        Notes
+      <label>
+        <span style={fieldLabelStyle("0 0 4px")}>Notes</span>
         <textarea
           value={notes}
           maxLength={MAX_NOTES}
@@ -266,21 +266,9 @@ export function AnnotationSection({
     </div>
   );
   const addNote = (
-    <button
-      onClick={start}
-      style={{
-        background: "none",
-        border: `1px dashed ${c.border}`,
-        borderRadius: c.radiusChip,
-        color: c.textMuted,
-        fontSize: c.fontXs,
-        fontFamily: c.sans,
-        padding: "4px 10px",
-        cursor: "pointer",
-      }}
-    >
-      + Add a note
-    </button>
+    <Btn small onClick={start}>
+      Add note
+    </Btn>
   );
   const byline =
     value.notesBy || value.notesAt ? (

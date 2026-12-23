@@ -75,8 +75,8 @@ describe("an agency's panel: what is edited elsewhere (C7.4)", () => {
     expect(href(/Repositories/)).toBe("/settings?tab=repositories&agency=ag-tax");
     expect(href(/Users & Access/)).toBe("/settings?tab=users&agency=ag-tax");
     expect(href(/Alerts/)).toBe("/settings?tab=alerts&agency=ag-tax");
-    // Read-only: no editor of its own.
-    expect(q.queryByRole("button")).toBeNull();
+    // Read-only: no editor of its own. The one button is the section's fold.
+    expect(q.getAllByRole("button").map((b) => b.getAttribute("aria-expanded"))).toEqual(["true"]);
   });
 
   it("says a read it may not make is not the reader's, rather than failing", async () => {

@@ -8,13 +8,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ResetSmith/cronomicon/internal/agencyctx"
 	"github.com/ResetSmith/cronomicon/internal/agencyid"
 	"github.com/ResetSmith/cronomicon/internal/auth"
 	"github.com/ResetSmith/cronomicon/internal/envref"
 	"github.com/ResetSmith/cronomicon/internal/execspec"
 	"github.com/ResetSmith/cronomicon/internal/gitlab"
 	"github.com/ResetSmith/cronomicon/internal/httpx"
-	"github.com/ResetSmith/cronomicon/internal/repoid"
 	"github.com/ResetSmith/cronomicon/internal/runref"
 	"github.com/ResetSmith/cronomicon/internal/settings"
 )
@@ -68,6 +68,30 @@ func (s *Server) mountBindings(mux *http.ServeMux) {
 		requireSession(http.HandlerFunc(s.getReferenceUsage)))
 }
 
+// previewAgency is whose run a preview that names no agency is for: the agency
+// in use, for no scope, a scope of its own or one nobody holds; else the agency of the one
+// scope of that name (execspec.ScopeOwnerByName), as before 2.7.2. By name
+// alone, no scope (what the Scripts page asks) and a scope two agencies both
+// have were the built-in agency's, which holds neither's rows: a reference
+// that resolves read "missing".
+func (s *Server) previewAgency(r *http.Request, scope string) (string, error) {
+	if a, named := agencyctx.From(r); named && agencyctx.Readable(a) {
+		if scope == "" {
+			return a, nil
+		}
+		// A scope nobody holds is free text on a job, and its run is the
+		// job's agency's (execspec.ScopeAgencies).
+		var held, own int
+		if err := s.db.QueryRowContext(r.Context(), `SELECT COUNT(*), COUNT(CASE WHEN owner_agency = ? THEN 1 END) FROM scopes WHERE name = ?`, a, scope).Scan(&held, &own); err != nil {
+			return "", err
+		}
+		if own > 0 || held == 0 {
+			return a, nil
+		}
+	}
+	return execspec.ScopeOwnerByName(r.Context(), s.db, scope)
+}
+
 // validateReferences answers the authoring-time question dispatch answers vaguely:
 // would each declared reference resolve for a run in `scope`? See runref/validate.go
 // for the oracle-safety contract — precision is bounded ROW BY ROW by the caller's
@@ -82,24 +106,25 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Scope string `json:"scope"`
 		// AgencyID is whose run the preview is for: a scope's name is unique
-		// within an agency only (I2). Absent, it is the agency of the one scope
-		// of that name (execspec.ScopeOwnerByName).
+		// within an agency only (I2). Absent, see previewAgency.
 		AgencyID   string `json:"agencyId"`
 		References []struct {
 			Kind string `json:"kind"`
 			Name string `json:"name"`
 			As   string `json:"as"`
+			// Declared: the job or its script declares it already, so the caller
+			// attaches nothing and only whether it resolves is asked (2.7.2).
+			Declared bool `json:"declared"`
 		} `json:"references"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "invalid_json", "request body is not valid JSON")
 		return
 	}
-	// Whose run the preview is for (I2): the agency named, else the agency of
-	// the one scope of that name.
+	// Whose run the preview is for (I2).
 	agency := strings.TrimSpace(body.AgencyID)
 	if agency == "" {
-		a, aerr := execspec.ScopeOwnerByName(r.Context(), s.db, body.Scope)
+		a, aerr := s.previewAgency(r, body.Scope)
 		if aerr != nil {
 			httpx.Fail500(w, s.log, "db_error", aerr)
 			return
@@ -122,7 +147,8 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 	for _, b := range body.References {
 		in = append(in, runref.Binding{Kind: runref.Kind(b.Kind), Name: b.Name, As: strings.TrimSpace(b.As)})
 	}
-	results, err := runref.ValidateAll(r.Context(), s.db, in, agency, body.Scope, auth.ReaderIn(actor, agency))
+	results, err := runref.ValidateAll(r.Context(), s.db, in, agency, body.Scope, auth.ReaderIn(actor, agency),
+		func(a string) bool { return readsAgency(r, a) })
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -138,13 +164,17 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 	//
 	// Downgraded rather than dropped: the operator still sees the row and is told
 	// why it will be refused, which is what makes the dialog actionable.
+	//
+	// Not a reference the job or script declares already: the trigger asks this
+	// of the run's own references only, and whoever may run the job receives the
+	// declared ones. Until 2.7.2 an operator read each of them as a failure.
 	runAgencies, aerr := execspec.ScopeAgencies(r.Context(), s.db, agency, body.Scope)
 	if aerr != nil {
 		httpx.Fail500(w, s.log, "db_error", aerr)
 		return
 	}
 	for i := range results {
-		if !results[i].OK {
+		if !results[i].OK || body.References[i].Declared {
 			continue
 		}
 		// Entitlement is judged on the ROW (kind+name), never the alias — the alias is
@@ -158,27 +188,24 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 		if !permitted {
 			results[i].OK = false
 			results[i].Outcome = runref.OutcomeOutOfScope
-			results[i].Reason = "belongs to a department you do not have " +
-				auth.PermManageEnvVars + " on, so it cannot be attached to a run"
+			results[i].Reason = "adding it to a run takes the Manage variables & secrets permission on its agency"
 		}
 	}
 
-	// RA-24, authoring half — the same rule the trigger enforces, applied where it
-	// is cheap to obey. With NO scope bound, the run's agency snapshot is empty, so
-	// an agency-owned row resolves for nobody and the trigger will 422. Without this
-	// the Run dialog would show a green chip for exactly that reference: the
-	// discover-the-rule-via-an-error shape RB-29 exists to eliminate, and the same
-	// lesson RF-4 applied to the permission half two releases ago.
+	// RA-24, authoring half: with no scope, the question the trigger asks
+	// (runref.UnboundRunBlocked), with the same agencies. A run with no scope is
+	// its agency's (2.5.3, CA-5) and resolves that agency's agency-wide rows;
+	// until 2.7.2 this asked with no agency at all, and refused every one.
 	//
-	// Only for the unbound case, and only for references that otherwise passed —
-	// a verdict already downgraded has a more specific reason worth keeping.
+	// Only for references that otherwise passed: a verdict already downgraded
+	// has a more specific reason worth keeping.
 	if body.Scope == "" {
 		for i := range results {
 			if !results[i].OK {
 				continue
 			}
 			_, found, err := runref.LookupEntityID(r.Context(), s.db,
-				results[i].Kind, results[i].Name, "", nil)
+				results[i].Kind, results[i].Name, "", runAgencies)
 			if err != nil && !errors.Is(err, runref.ErrAmbiguousReference) {
 				httpx.Fail500(w, s.log, "db_error", err)
 				return
@@ -186,8 +213,7 @@ func (s *Server) validateReferences(w http.ResponseWriter, r *http.Request) {
 			if err != nil || !found {
 				results[i].OK = false
 				results[i].Outcome = runref.OutcomeOutOfScope
-				results[i].Reason = "is owned by a department, so it resolves for nobody on a run " +
-					"with no scope; bind a scope to use it"
+				results[i].Reason = "does not resolve on a run with no scope; bind a scope to use it"
 			}
 		}
 	}
@@ -204,9 +230,10 @@ const maxValidateReferences = 200
 // getReferenceUsage returns, per reference (kind + bare name), how many jobs and
 // scripts declare a binding to it (T1.9). Job counts are SCOPE-FILTERED to the
 // caller's grants — an unfiltered count would let a restricted actor infer that an
-// out-of-scope job binds a given name. Script bindings carry no scope (scripts are
-// a single shared catalog) and are counted for every session, matching the existing
-// GET /script-reference-bindings read gate.
+// out-of-scope job binds a given name. Every binding is its owner's agency's
+// (CF-1), a script's included. The job is found by its uid: by name, a binding of
+// one agency's job was told to whoever reads another agency's job of that name
+// (2.7.2).
 func (s *Server) getReferenceUsage(w http.ResponseWriter, r *http.Request) {
 	actor, ok := auth.IdentityFrom(r.Context())
 	if !ok {
@@ -221,7 +248,7 @@ func (s *Server) getReferenceUsage(w http.ResponseWriter, r *http.Request) {
 		                ELSE (SELECT `+agencyid.ScriptOwnerSQL("sx")+` FROM scripts sx WHERE sx.uid = rb.owner_uid) END, '')
 		FROM reference_bindings rb
 		LEFT JOIN jobs j
-		  ON rb.owner_kind = 'job' AND j.source = rb.owner_source AND j.name = rb.owner_name`)
+		  ON rb.owner_kind = 'job' AND j.uid = rb.owner_uid`)
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
 		return
@@ -491,16 +518,15 @@ func (s *Server) putJobBindings(w http.ResponseWriter, r *http.Request) {
 }
 
 // A script's reference bindings are filed under its uid (migration 1290), so
-// both handlers below resolve the name first (Server.scriptUID: in Global's
-// repository, until a route can name another) and hand the store an owner that
-// carries the uid. An owner with the name alone reads nothing and cannot write.
+// both handlers below resolve the name first (Server.namedScript: in the
+// repository the request means) and hand the store an owner that carries the
+// uid. An owner with the name alone reads nothing and cannot write.
 // owner_source stays "" for a script: it has no source dimension.
 
 func (s *Server) getScriptBindings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	uid, found := s.scriptUID(r, name)
-	if !found {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+	uid, ok := s.namedScript(w, r, name)
+	if !ok {
 		return
 	}
 	bs, err := runref.ListBindings(r.Context(), s.db, runref.Owner{Kind: "script", Name: name, UID: uid})
@@ -517,21 +543,21 @@ func (s *Server) putScriptBindings(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "login required")
 		return
 	}
-	// M1/DEC-3: scripts have no scope column and are shared across jobs of many
-	// scopes, so a per-scope gate is not well-defined. Require an UNRESTRICTED
-	// manager to edit script bindings — the simplest safe rule (a restricted manager
-	// rarely authors shared scripts). A restricted actor is refused with 403.
-	if !actor.GlobalAdmin(auth.PermManageEnvVars) { // GC-3: the grant must carry the verb
-		// The requirement is not a scope but "any scope", so this audits with the
-		// AllScopes target rather than a scope name (see denyUnrestricted).
-		s.denyUnrestricted(w, r,
-			"script bindings are shared across scopes; only an unrestricted manager may edit them")
+	name := r.PathValue("name")
+	uid, ok := s.namedScript(w, r, name)
+	if !ok {
 		return
 	}
-	name := r.PathValue("name")
-	uid, found := s.scriptUID(r, name)
-	if !found {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
+	// The permission on the script's agency, on one grant (2.7.2). A script is
+	// its repository's agency's, only that agency's jobs run it (GR-14), and a
+	// run resolves its own agency's rows: what the script declares reaches
+	// nothing the grant does not. Until then scripts were shared by every
+	// agency, and this was a global administrator's (M1/DEC-3), as it still is
+	// for a script of the built-in agency (CanAgency).
+	agency := s.ownerBy(r.Context(), `SELECT `+agencyid.ScriptOwnerSQL("sx")+` FROM scripts sx WHERE sx.uid = ?`, uid)
+	if !actor.CanAgency(auth.PermManageEnvVars, agency) {
+		s.denyEntityAgency(w, r, actor, auth.PermManageEnvVars, agency,
+			"changing what a script declares takes "+auth.PermManageEnvVars+" on the script's agency")
 		return
 	}
 	in, ok := decodeBindings(w, r)
@@ -555,92 +581,84 @@ func (s *Server) putScriptBindings(w http.ResponseWriter, r *http.Request) {
 // suggestions prefill a script's binding set (W5 → D2 handoff).
 func (s *Server) scanScriptBindings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	body, ok := s.loadScriptBody(w, r, name)
+	body, agency, ok := s.loadScriptBody(w, r, name)
 	if !ok {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"suggested":      runref.ScanBody(body),
-		"bareReferences": runref.LintBareNames(body, s.knownReferenceNames(r)),
+		"bareReferences": runref.LintBareNames(body, s.knownReferenceNames(r, agency)),
 	})
 }
 
 // loadScriptBody resolves a script's executable body (inline command/script, or a
 // repo file read from the synced clone). Mirrors getScriptContent's resolution;
-// writes the response and returns ok=false on a missing/unreadable script.
-func (s *Server) loadScriptBody(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+// writes the response and returns ok=false on a missing/unreadable script. agency
+// is whose script it is.
+func (s *Server) loadScriptBody(w http.ResponseWriter, r *http.Request, name string) (body, agency string, ok bool) {
+	repo, ok := s.scriptRepo(w, r)
+	if !ok {
+		return "", "", false
+	}
 	var command, script, scriptPath sql.NullString
 	err := s.db.QueryRowContext(r.Context(),
-		`SELECT command, script, script_path FROM scripts WHERE repo_id = ? AND name = ?`, repoid.Global, name).
-		Scan(&command, &script, &scriptPath)
+		`SELECT command, script, script_path, `+agencyid.ScriptOwnerSQL("scripts")+` FROM scripts WHERE repo_id = ? AND name = ?`, repo, name).
+		Scan(&command, &script, &scriptPath, &agency)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "script not found")
-		return "", false
+		return "", "", false
 	}
 	if err != nil {
 		httpx.Fail500(w, s.log, "db_error", err)
-		return "", false
+		return "", "", false
 	}
 	switch {
 	case command.Valid && command.String != "":
-		return command.String, true
+		return command.String, agency, true
 	case script.Valid && script.String != "":
-		return script.String, true
+		return script.String, agency, true
 	case scriptPath.Valid && scriptPath.String != "":
-		data, _, rerr := execspec.ReadSyncedFile(r.Context(), s.db, gitlab.CloneDirFor, repoid.Global, scriptPath.String, scriptBodyDisplayCap)
+		data, _, rerr := execspec.ReadSyncedFile(r.Context(), s.db, gitlab.CloneDirFor, repo, scriptPath.String, scriptBodyDisplayCap)
 		if rerr != nil {
 			httpx.Fail(w, http.StatusConflict, "script_unreadable",
 				"script file could not be read from the synced repository")
-			return "", false
+			return "", "", false
 		}
-		return string(data), true
+		return string(data), agency, true
 	default:
-		return "", true // empty body — nothing to scan
+		return "", agency, true // empty body — nothing to scan
 	}
 }
 
-// knownReferenceNames maps every Env Vars row's bare name → its reference kind,
-// for the bare-name migration lint. Three small standalone queries (never nested
+// knownReferenceNames maps the names a script of this agency could reference to
+// their kinds, for the bare-name migration lint: its own agency's rows, in the
+// scopes the caller reads. Three small standalone queries (never nested
 // iterators — pool deadlock, see db.maxOpenConns).
 //
-// M3(a): the scan endpoint echoes matches back (LintBareNames), so an UNFILTERED
-// map lets any session confirm out-of-scope secret/var names by planting tokens in
-// a script body — a cross-scope existence oracle in tension with P1.7's
-// scope-filtered lists. Secrets and env_vars carry a scope column, so they are
-// filtered by the caller's grants (global always visible; unrestricted "*" ⇒ all;
-// empty grants ⇒ global only, A5 fix). ssh_credentials has NO scope column (access
-// is the host record FK — the accepted §8 limitation), so key labels are not
-// scope-filtered.
-func (s *Server) knownReferenceNames(r *http.Request) map[string]runref.Kind {
+// The scan echoes matches back (LintBareNames), so a name of another agency
+// would confirm its existence to anyone who can commit a script (M3(a)); a run
+// of the script could not resolve it either. Until 2.7.2 every agency's
+// agency-wide names and every key label were in the map. The caller reads the
+// agency: scriptRepo has asked.
+func (s *Server) knownReferenceNames(r *http.Request, agency string) map[string]runref.Kind {
 	id, _ := auth.IdentityFrom(r.Context())
 	known := map[string]runref.Kind{}
-	loadScoped := func(query string, kind runref.Kind) {
-		rows, err := s.db.QueryContext(r.Context(), query)
+	load := func(query string, kind runref.Kind) {
+		rows, err := s.db.QueryContext(r.Context(), query, agency)
 		if err != nil {
 			return
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var name, owner string
-			var scope sql.NullString
-			if rows.Scan(&name, &scope, &owner) == nil && name != "" && auth.ScopeReadableIn(id, owner, scope.String) {
+			var name, scope string
+			if rows.Scan(&name, &scope) == nil && name != "" && auth.ScopeReadableIn(id, agency, scope) {
 				known[name] = kind
 			}
 		}
 	}
-	// A row's scope is its owner's scope of that name (I2).
-	loadScoped(`SELECT key, scope, owner_agency FROM secrets`, runref.KindSecret)
-	loadScoped(`SELECT key, scope, owner_agency FROM env_vars`, runref.KindVar)
-	// Keys: no scope column (§8) — labels are not scope-filtered.
-	rows, err := s.db.QueryContext(r.Context(), `SELECT label FROM ssh_credentials`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var name string
-			if rows.Scan(&name) == nil && name != "" {
-				known[name] = runref.KindKey
-			}
-		}
-	}
+	own := ` WHERE ` + agencyid.Owner("owner_agency") + ` = ?`
+	load(`SELECT key, COALESCE(scope,'') FROM secrets`+own, runref.KindSecret)
+	load(`SELECT key, COALESCE(scope,'') FROM env_vars`+own, runref.KindVar)
+	load(`SELECT label, '' FROM ssh_credentials`+own, runref.KindKey)
 	return known
 }

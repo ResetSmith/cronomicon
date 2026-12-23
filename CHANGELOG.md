@@ -13,12 +13,15 @@ before 1.0.0 are kept in their original prose form.
 
 ---
 
-## [2.7.2] - Unreleased
+## [2.7.2] - 2026-12-23
 
 One way to say each thing (UN): times, permissions, and how a run was started
 are shown the same way everywhere, and each person chooses a 24-hour or
-12-hour clock. Fixes to reactions, the installation Vault card and warned
-jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
+12-hour clock. Every expanded row has a new layout, a run and its alert say why
+it ended, a workflow that fails with no failed job to show for it sends an
+alert of its own, and an agency's administrators change what its scripts
+declare. Fixes to false "did not run" alerts, reactions, script tags and
+references, and warned jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 15. See UPGRADING.md.
 
 ### Added
@@ -79,6 +82,12 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 
 ### Changed
 
+- **An agency's administrators change what its scripts declare.** The secrets,
+  variables and key files a script declares were a global administrator's to
+  change, from when every agency shared one set of scripts. It takes *Manage
+  variables & secrets* on the script's agency now; a script of the built-in
+  agency's repository stays a global administrator's. A script's row says whether
+  the caller may (`canManageReferences`).
 - **A job's panel opens with how the job is doing.** A strip at the top has the
   last run in its result's color (with the reason, where one is known), the last
   20 finished runs, the next run and the job's notes. The runs are drawn as bars
@@ -101,6 +110,18 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
   and a schedule's managed in Git notice and move are under *Where it is
   managed*, folded, as a job's are. A runner's *Reliability* section is the
   strip's now.
+- **A setting with nothing set takes one line in an expanded row.** A section
+  that is empty or at its default (Tags, Concurrency cap, Managed settings, a
+  job that any runner may take) starts folded, with *None* or what the default
+  is beside its title and its Edit still in reach. Opening one is for that visit
+  only. Facts with nothing set share one line. A section never says *None* of
+  something it could not read.
+- **The expanded rows' buttons, fields and text match.** One size of button and
+  field, one size for each kind of text, and one wording: a section's button is
+  *Edit*, *Add* or *Assign…*, without the section's name, a gear, an arrow or a
+  plus. *Edit in Composer*, *⚙ Settings*, *Edit groups*, *Edit cap* and *Edit
+  Vault paths* are *Edit*; *Import hosts → SSH* is *Import as SSH targets*; a
+  run's note box opens from *Add note*.
 - **One form for a time.** A moment is written *Dec 21, 14:22*, with the year
   only when it is not this year, in the application's timezone; a run's
   detail has the year and the seconds. A job panel's facts, tables and lists
@@ -150,6 +171,32 @@ jobs. Two migrations (2020 and 2030, schema v2030); the runner protocol stays
 
 ### Fixed
 
+- **A script of an agency's repository takes tags and declared references.**
+  Setting its tags, reading or changing the secrets, variables and key files it
+  declares, and *Suggest from body* answered "script not found": the routes
+  looked in the built-in agency's repository only, and since 2.5.3 it has none,
+  so no script had them. A job's panel, the composer and the Run dialog, which
+  list what the job's script declares, did not say they could not read it. These
+  routes take `repo`, as `GET /scripts/{name}` does; without it, all of them mean
+  the repository of the agency in use.
+- **A reference that resolves could read *missing*.** The check beside a
+  script's references, and beside those of a job on a scope whose name two
+  agencies both have, asked about the built-in agency's secrets and variables.
+  It asks about the agency in use (`POST /references/validate`, which also
+  documents the `agencyId` it takes). A run was never affected.
+- **What a job or script declares read as out of scope to whoever does not
+  manage variables.** An operator or viewer saw a cross and "belongs to a
+  department you do not have manageEnvVars on" beside each secret, variable and
+  key in the panels, and the Run dialog counted them as unresolved, though the
+  run receives them. That question is asked only of a reference one adds to a
+  run (`declared` on `POST /references/validate`). The Run dialog's *What the
+  script receives* also counts what is declared, where it read "none declared".
+- **A reference check could confirm a name another agency holds.** Someone in
+  one agency could ask whether another agency holds a secret, variable or SSH
+  key of a given name, though never see its value. An agency one does not read
+  now answers as if it held nothing, and the scan of a script names only its
+  own agency's secrets, variables and keys. `GET /reference-usage` also counted
+  what another agency's job declares where both agencies have a job of one name.
 - **A job whose last run warned read Failed.** It is Warn, on the list, in its
   panel and on the API (`status: "warning"`, was `danger`), so
   `GET /jobs?status=danger` no longer lists it.

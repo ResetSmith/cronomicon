@@ -210,7 +210,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     await expand("tax-agent");
     // Every write on the row is its owner's: the three in the detail's action
     // strip, the two on the compact row, the managed-settings editor.
-    for (const name of ["Resync", "Drain", "Scan keys", "Test", "Deregister", "⚙ Edit"]) {
+    for (const name of ["Resync", "Drain", "Scan keys", "Test", "Deregister", "Edit managed settings"]) {
       const btn = (await screen.findByRole("button", { name })) as HTMLButtonElement;
       expect(btn.disabled, name).toBe(true);
       expect(btn.title, name).toMatch(/This runner belongs to Tax — only that agency's administrators can manage it\./);
@@ -228,7 +228,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [{ ...AGENT, toolchains: { sandboxed: false } }];
     renderRunners();
     await expand("fin-agent");
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     expect(await screen.findByText(/This runner reports no sandbox, so these caps do nothing on it\./)).toBeTruthy();
     // And it points at what does limit the runner: the section below.
     expect(screen.getByText("Unit limits", { selector: "strong" })).toBeTruthy();
@@ -238,7 +238,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [{ ...AGENT, toolchains: { sandboxed: true } }];
     renderRunners();
     await expand("fin-agent");
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     expect(await screen.findByPlaceholderText("memory (2G)")).toBeTruthy();
     expect(screen.queryByText(/these caps do nothing on it/)).toBeNull();
   });
@@ -260,7 +260,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [{ ...AGENT, managedSettings: { checkoutRepos: ["https://gitlab.example.org/fin/defs"] } }];
     renderRunners();
     await expand("fin-agent");
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     const fin = (await screen.findByRole("checkbox", { name: /Finance's repository/ })) as HTMLInputElement;
     expect(fin.checked).toBe(false);
     expect(screen.queryByRole("checkbox", { name: /Global repository/ })).toBeNull();
@@ -281,7 +281,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     await expand("fin-agent");
     // The summary shows what is in force.
     expect(await screen.findByText("30s")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     const field = (await screen.findByLabelText("Poll interval in seconds")) as HTMLInputElement;
     expect(field.value).toBe("30");
     // The field says what the number buys. The server holds a poll for 30
@@ -317,7 +317,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [{ ...AGENT, managedSettings: { pollIntervalSeconds: 30, localKeys: false } }];
     renderRunners();
     await expand("fin-agent");
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     fireEvent.change(await screen.findByLabelText("Poll interval in seconds"), { target: { value: "45" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(PATCH).toHaveBeenCalledTimes(1));
@@ -332,7 +332,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [{ ...AGENT, managedSettings: { pollIntervalSeconds: 30 } }];
     renderRunners();
     await expand("fin-agent");
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     const box = (await screen.findByLabelText("Allow keys kept on this runner")) as HTMLInputElement;
     expect(box.checked).toBe(true);
     expect(screen.getAllByText(/default keys in ~\/\.ssh/).length).toBeGreaterThan(0);
@@ -348,7 +348,7 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [{ ...AGENT, id, toolchains: { sandboxed: false } }];
     renderRunners();
     await expand("fin-agent");
-    fireEvent.click(await screen.findByRole("button", { name: "⚙ Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit managed settings" }));
     expect(await screen.findByText("Unit limits", { selector: "div" })).toBeTruthy();
     expect(screen.getByText(/Save does not apply this section\./)).toBeTruthy();
     // The server is not told whether a runner is a container, so the section
@@ -405,9 +405,11 @@ describe("Runners — owner and serves (MA-26)", () => {
     RUNNERS = [unflagged];
     renderRunners();
     await expand("tax-agent");
-    for (const name of ["Resync", "Drain", "Scan keys", "Test", "Deregister", "⚙ Edit"]) {
+    for (const name of ["Resync", "Drain", "Scan keys", "Test", "Deregister", "Edit managed settings"]) {
       expect(((await screen.findByRole("button", { name })) as HTMLButtonElement).disabled, name).toBe(false);
     }
+    // No tags: compact, and opened by a click.
+    fireEvent.click(screen.getByRole("button", { name: /^Tags/ }));
     expect(screen.getByPlaceholderText("Add a tag…")).toBeTruthy();
   });
 
@@ -476,10 +478,13 @@ describe("Runners — the local runner's row (LR-38)", () => {
     expect(sec.getByText(/serves one agency, or none and is off\. A global administrator chooses its\s+agency and turns it on or off under/)).toBeTruthy();
     expect(sec.queryByRole("button", { name: /Stop serving/ })).toBeNull();
     expect(sec.queryByText("Legacy placement")).toBeNull();
-    for (const name of ["Resync", "Drain", "⚙ Edit"]) expect(screen.queryByRole("button", { name }), name).toBeNull();
+    for (const name of ["Resync", "Drain", "Edit managed settings"]) expect(screen.queryByRole("button", { name }), name).toBeNull();
     // It is bound to scopes like any runner, and its row says which.
     expect(screen.getByText(/Scopes served/)).toBeTruthy();
     expect(screen.queryByText("Copy upgrade command")).toBeNull();
+    // Its one state, so it is compact: the words beside the heading, the rest behind it.
+    expect(screen.getByText("Always on")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Secret injection/ }));
     expect(screen.getByText(/Always on\. This server is the secret store/)).toBeTruthy();
   });
 

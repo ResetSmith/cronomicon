@@ -6,9 +6,9 @@ import { CreationAgencyPicker, useCreationAgencies } from "../../components/Crea
 import { MoveAgency } from "./MoveAgency";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags, Section } from "../../components/ui";
-import { PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
-import { Btn, Chevron, ConfirmDialog, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, csrfHeader, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueStyle } from "./ui";
+import { DetailCell, EmptyCell, InlineTags, SkeletonRows, TagFilterSelect, matchesTags, Section } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../../components/panelParts";
+import { Btn, Chevron, ConfirmDialog, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, usageFact, csrfHeader, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { agencyWideLabel, pickedAgencyName, useAgencyWide } from "./scopeOption";
 import { useInCentral } from "../../components/CentralRunsNothing";
@@ -345,27 +345,23 @@ export function VariablesTab({ scopeNames, canEdit }: { scopeNames: string[]; ca
                           </PanelBar>
                           <Sheet columns>
                           <SheetColumn>
-                            <Section title="Value">
-                              <div style={{ ...valueStyle(), color: v.value ? c.text : c.textMuted }}>{v.value || "—"}</div>
+                            <Section title="Value" collapseId="variables.value" unset={!v.value && "Empty"}>
+                              <div style={{ ...valueStyle(), color: v.value ? c.text : c.textMuted }}>{v.value || "Empty"}</div>
                             </Section>
-                          <ReferenceField reference={v.reference} semantics="Resolves to the variable's plaintext value at run time (log-safe)." />
-                          <Section title={`Tags${tagState.tagsFor(v).length ? ` (${tagState.tagsFor(v).length})` : ""}`}>
-                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
-                            {tagState.errors[String(v.id)] && (
-                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(v.id)]}</div>
-                            )}
-                          </Section>
+                          <ReferenceField page="variables" reference={v.reference} semantics="Resolves to the variable's plaintext value at run time (log-safe)." />
+                          <TagsSection collapseId="variables.tags" tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} error={tagState.errors[String(v.id)]} />
                           </SheetColumn>
                           <SheetColumn>
-                            <Section title="Details">
-                                <DetailRow label="Scope" value={v.scope || agencyWideLabel(v.ownerAgency)} />
-                                <DetailRow
-                                  label="Used by"
-                                  value={<UsageCell {...usage.usageFor("var", v.key)} />}
-                                />
-                                <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow label="Last Modified" value={fmtStampFull(v.lastModifiedAt)} />
-                                <DetailRow label="Created By" value={v.createdBy || "—"} last />
+                            <Section title="Details" collapseId="variables.details">
+                              <Facts
+                                items={[
+                                  { label: "Scope", value: v.scope || agencyWideLabel(v.ownerAgency) },
+                                  { label: "Used by", value: usageFact(usage.usageFor("var", v.key)) },
+                                  { label: "Last modified", value: v.lastModifiedAt && fmtStampFull(v.lastModifiedAt) },
+                                  { label: "Created by", value: v.createdBy },
+                                  { label: "Description", value: v.description, wide: true },
+                                ]}
+                              />
                             </Section>
                           </SheetColumn>
                           </Sheet>

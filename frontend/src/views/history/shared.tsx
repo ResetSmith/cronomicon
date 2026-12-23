@@ -277,21 +277,20 @@ export function definitionHref(kind: "job" | "workflow", uid: string, agency?: s
  */
 export function RunContact({ contact, critical, agencyContact }: { contact: string; critical: boolean; agencyContact?: string }) {
   return (
-    <>
-      {contact ||
-        (agencyContact ? (
-          <>
-            {agencyContact} <span style={{ color: c.textMuted }}>(agency)</span>
-          </>
-        ) : (
-          <span style={{ color: c.textMuted }}>None set</span>
-        ))}
-      {critical && (
-        <span style={{ marginLeft: 8, display: "inline-flex", verticalAlign: "middle" }}>
-          <CriticalChip />
-        </span>
-      )}
-    </>
+    // A wrapping row: in a narrow cell the chip goes under the name, flush with it.
+    <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px" }}>
+      <span>
+        {contact ||
+          (agencyContact ? (
+            <>
+              {agencyContact} <span style={{ color: c.textMuted }}>(agency)</span>
+            </>
+          ) : (
+            <span style={{ color: c.textMuted }}>None set</span>
+          ))}
+      </span>
+      {critical && <CriticalChip />}
+    </span>
   );
 }
 

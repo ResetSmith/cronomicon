@@ -9,8 +9,8 @@ import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
 import { RUN_TYPES } from "../../runtypes";
 import { EmptyRow, ErrorMsg, Field, FilterSelect, Loading, Pager, SearchInput, StatusBadge, RunnerCell, LostBadge, StoppedBadge, isRunnerLost, filterBar, fmtDuration, mono, RunContact, RunPivotChip, definitionHref, TraceId, td, th, usePager } from "./shared";
-import { Btn, CappedList, CopyText, DetailCell, Section, When, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel, statusTone } from "../../components/ui";
-import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
+import { Btn, BtnLink, CappedList, CopyText, fieldLabelStyle, DetailCell, Section, When, EmptyCell, HoverTr, SkeletonRows, TableSurface, TypeBadge, matchesStatus, statusLabel, statusTone } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
 import { KindTag, dot, rowStyle } from "../../components/receivesParts";
 import { RunReferences, useRunReferences } from "../../components/ReferenceBindings";
 import { CalendarFilterSelect } from "../scheduling/CalendarFilterSelect";
@@ -196,18 +196,17 @@ export function TriggeredRunsLink({ runId }: { runId: string }) {
   const link = { color: c.primary, textDecoration: "none" } as const;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <Link to={`/runs?reactedTo=${q}`} style={link} title="Jobs this run set off through a reaction">
-        jobs →
+      <Link to={`/runs?reactedTo=${q}`} style={link} title="Jobs this run set off through a reaction (none unless one watches it)">
+        Jobs
       </Link>
       <span style={{ color: c.textMuted }}>·</span>
       <Link
         to={`/runs?tab=workflow-runs&reactedTo=${q}`}
         style={link}
-        title="Workflows this run set off through a reaction"
+        title="Workflows this run set off through a reaction (none unless one watches it)"
       >
-        workflows →
+        Workflows
       </Link>
-      <span style={{ fontSize: c.fontXs, color: c.textMuted }}>(none unless a reaction watches this run)</span>
     </span>
   );
 }
@@ -863,9 +862,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
       <PanelBar
         actions={
           d?.jobUid && (
-            <Link to={definitionHref("job", d.jobUid, d.ownerAgency)} style={{ color: c.primary, fontWeight: 600, textDecoration: "none", marginLeft: 8 }}>
-              Open job
-            </Link>
+            <BtnLink to={definitionHref("job", d.jobUid, d.ownerAgency)}>Open job</BtnLink>
           )
         }
       >
@@ -949,34 +946,40 @@ export function RunDetail({ traceId }: { traceId: string }) {
       {d && (
       <Sheet columns>
         <SheetColumn>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
-          <Field label="Queued at">{fmtStampFull(d.queuedAt)}</Field>
-          <Field label="Started at">{fmtStampFull(d.startedAt)}</Field>
-          <Field label="Completed at">{fmtStampFull(d.completedAt)}</Field>
-          {/* 2.5.2 OP-2 — who to call about this run. */}
-          {d.annotation && (
-            <Field label="Contact">
-              <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />
-            </Field>
-          )}
-          {/* RX-17 — the other direction: a reaction's coupling is invisible
-              everywhere else, and an operator mid-incident needs whichever one
-              they are standing on. */}
-          <Field label="Set off">
-            <TriggeredRunsLink runId={d.traceId} />
-          </Field>
-          {/* RT-3 — the pin this run was DISPATCHED with, frozen at trigger time:
-              one is intent, the runner that took it the outcome. */}
-          {d.runnerTag && <Field label="Pinned to runner tag" isMono>{d.runnerTag}</Field>}
-          {d.scheduleName && <Field label="Schedule">{d.scheduleName}</Field>}
-          {/* CAL — the structured provenance of the suppression, named so the
-              audit answer is legible on the row itself and not only in the filter. */}
-          {d.suppressedByCalendar && <Field label="Suppressed by calendar">{d.suppressedByCalendar}</Field>}
-          {/* SL-3 — the log below may be served from the archive tier once the
-              local file is reaped; naming the moment it was copied is what lets
-              an operator trust a log that outlived its disk. */}
-          {d.logArchivedAt && <Field label="Log archived to S3">{fmtStampFull(d.logArchivedAt)}</Field>}
-        </div>
+        <Facts
+          items={[
+            { label: "Queued at", value: d.queuedAt && fmtStampFull(d.queuedAt) },
+            // Not "none" on a run that has yet to start or end: not there.
+            ...(d.startedAt ? [{ label: "Started at", value: fmtStampFull(d.startedAt) }] : []),
+            ...(d.completedAt ? [{ label: "Completed at", value: fmtStampFull(d.completedAt) }] : []),
+            // 2.5.2 OP-2 — who to call about this run.
+            ...(d.annotation
+              ? [
+                  {
+                    label: "Contact",
+                    value: (d.annotation.contact || d.annotation.agencyContact || d.annotation.critical) && (
+                      <RunContact contact={d.annotation.contact} critical={d.annotation.critical} agencyContact={d.annotation.agencyContact} />
+                    ),
+                  },
+                ]
+              : []),
+            // RX-17 — the other direction: a reaction's coupling is invisible
+            // everywhere else, and an operator mid-incident needs whichever one
+            // they are standing on.
+            { label: "Set off", value: <TriggeredRunsLink runId={d.traceId} /> },
+            // RT-3 — the pin this run was DISPATCHED with, frozen at trigger time:
+            // one is intent, the runner that took it the outcome.
+            ...(d.runnerTag ? [{ label: "Pinned to runner tag", value: d.runnerTag, mono: true }] : []),
+            ...(d.scheduleName ? [{ label: "Schedule", value: d.scheduleName }] : []),
+            // CAL — the structured provenance of the suppression, named so the
+            // audit answer is legible on the row itself and not only in the filter.
+            ...(d.suppressedByCalendar ? [{ label: "Suppressed by calendar", value: d.suppressedByCalendar }] : []),
+            // SL-3 — the log below may be served from the archive tier once the
+            // local file is reaped; naming the moment it was copied is what lets
+            // an operator trust a log that outlived its disk.
+            ...(d.logArchivedAt ? [{ label: "Log archived to S3", value: fmtStampFull(d.logArchivedAt) }] : []),
+          ]}
+        />
         {/* What needs the column's width stands under the grid. */}
           {/* 2.5.8 SC-19: a setup run has no job; what it did and where its
               findings are. */}
@@ -984,7 +987,7 @@ export function RunDetail({ traceId }: { traceId: string }) {
             <Field label="Setup run">
               {setupActionWords(d.setupAction)} on scope {d.scope || "—"}: the published setup playbook, with no job behind
               it. What it found on each host is on{" "}
-              <Link to="/scopes" style={{ color: c.primary, fontWeight: 600, textDecoration: "none" }}>
+              <Link to="/scopes" style={{ color: c.primary }}>
                 Scopes
               </Link>
               , in the scope's readiness table.
@@ -1058,9 +1061,8 @@ export function RunDetail({ traceId }: { traceId: string }) {
 function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof RunReferences>[0]["refs"]; refsError?: string | null }) {
   const o = d.overrides ?? {};
   const line = (label: string, value: React.ReactNode, key?: string) => (
-    <div key={key} style={{ fontSize: c.fontSm, color: c.text, marginBottom: 6 }}>
-      <span style={{ color: c.textSec }}>{label}: </span>
-      {value}
+    <div key={key} style={{ marginBottom: 10 }}>
+      <Field label={label}>{value}</Field>
     </div>
   );
   const mono = (v: string) => <code style={{ fontFamily: c.mono }}>{v}</code>;
@@ -1128,7 +1130,7 @@ function RunReceived({ d, refs, refsError }: { d: Run; refs: Parameters<typeof R
           )}
           {given.length > 0 && (
             <div style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: c.fontSm, color: c.textSec, marginBottom: 4 }}>Values it was given ({given.length})</div>
+              <div style={fieldLabelStyle("0 0 4px")}>Values it was given ({given.length})</div>
               <CappedList>
                 <ul aria-label="Values the run was given" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
                   {given.map(([k, v]) => (

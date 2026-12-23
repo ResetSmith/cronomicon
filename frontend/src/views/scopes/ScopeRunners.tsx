@@ -5,7 +5,7 @@ import type { components } from "../../api/schema";
 import { c } from "../../theme";
 import { Link } from "react-router-dom";
 import { isRunnerOnly } from "../../runtypes";
-import { AlertBanner, Btn, InlineLoading, Modal } from "../../components/ui";
+import { AlertBanner, Btn, InlineLoading, Modal, fieldLabelStyle } from "../../components/ui";
 import { globalAgencyName } from "../../globalName";
 import { byCount, count } from "../../utils/words";
 import { isReachable, runnerStatusWord } from "../runners/status";
@@ -154,7 +154,7 @@ export function ScopeRunnersField({
   return (
     <div style={{ marginTop: showEdit ? 12 : 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ fontFamily: c.sansCond, textTransform: "uppercase", fontSize: c.fontXs, letterSpacing: 0.5, color: c.textSec }}>
+        <span style={fieldLabelStyle("0")}>
           Runners{bound.length ? ` (${bound.length})` : ""}
         </span>
         {bound.length === 0 ? (
@@ -626,7 +626,7 @@ export function BindingNotices({ dep }: { dep: number; onChanged?: () => void })
           </>
         ) : null}
         . Bind the scope's runners below to confine {byCount(notices.length, "it", "them")} again.{" "}
-        <Link to="/notices" style={{ color: c.primary, fontWeight: 600 }}>
+        <Link to="/notices" style={{ color: c.primary }}>
           Review in Notices
         </Link>
       </span>
@@ -646,19 +646,24 @@ export function UnboundHostKeysNote() {
     <div style={{ fontSize: c.fontSm, color: c.textSec, lineHeight: 1.5, maxWidth: 760 }}>
       No runner is named for this scope, so any runner that serves its agency may take its jobs, and each connects only
       to hosts whose key was approved <strong>for that runner</strong>. An agent's keys are reviewed on the agent:{" "}
-      <Link to="/runners" style={{ color: c.primary, fontWeight: 600 }}>
+      <Link to="/runners" style={{ color: c.primary }}>
         Runners
       </Link>{" "}
       → the agent → Trusted host keys. The local runner (this server, where it is switched on) belongs to the agency a
       global administrator chooses in Settings → Local runner: <strong>that agency&rsquo;s administrators approve its
       host keys</strong>, and{" "}
-      <Link to="/notices" style={{ color: c.primary, fontWeight: 600 }}>
+      <Link to="/notices" style={{ color: c.primary }}>
         Notices
       </Link>{" "}
       lists the hosts it has none for. Binding this scope to the agency's own agents keeps its jobs off the local
       runner.
     </div>
   );
+}
+
+/** Where a job runs when its scope is bound to no runner: the default, in words. */
+export function runsAnywhereWords(scope?: string | null, runType?: string | null): string {
+  return `Any ${isRunnerOnly(runType) ? "agent" : "runner"} that serves ${scope ? "its scope" : "the job's agency"}`;
 }
 
 // RunsOn is the job detail's answer to "where does this run": the bound runners
@@ -705,7 +710,7 @@ export function RunsOn({
             : "An agent, or the local runner (this server) where it is switched on and belongs to the agency. A job that binds an SSH key is taken by an agent only, and only by one that may be handed the key: a restricted key's assigned runners (Env Vars → SSH Keys)."
         }
       >
-        Any {agent ? "agent" : "runner"} that serves {scope ? "its scope" : "the job's agency"}
+        {runsAnywhereWords(scope, runType)}
       </span>
     );
   }
@@ -730,11 +735,17 @@ export function RunsOn({
 // hold only a scope NAME — the job detail and the Run dialog. It reads the same
 // GET /scopes every scope picker already uses, so it shows nothing a caller who
 // can see the scope could not already see. An empty name, an unknown one, and a
-// scope with no binding all yield [].
-export function useBoundRunners(scope: string | null | undefined): { bound: BoundRunner[]; certificate: boolean; loading: boolean } {
+// scope with no binding all yield []. `known` is false until the scopes were
+// read: until then (and after a failure, `error`) [] means nothing.
+export function useBoundRunners(scope: string | null | undefined): {
+  bound: BoundRunner[];
+  certificate: boolean;
+  known: boolean;
+  error: string | null;
+} {
   const q = useGet<unknown>(() => api.GET("/scopes"), []);
   const row = useMemo(() => (scope ? rows<BindableScope>(q.data).find((s) => s.scope === scope) : undefined), [q.data, scope]);
   const bound = useMemo(() => row?.boundRunners ?? [], [row]);
   // 2.5.8 SC6d: a certificate scope's run is an agent's with a grant for it.
-  return { bound, certificate: row?.sshAuth === "certificate", loading: q.loading };
+  return { bound, certificate: row?.sshAuth === "certificate", known: q.data != null, error: q.data == null ? q.error : null };
 }

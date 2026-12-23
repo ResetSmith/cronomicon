@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { components } from "../../api/schema";
 import { paged, useLiveGet } from "../../hooks";
@@ -12,7 +12,18 @@ import type { Workflow } from "./shared";
 
 type WorkflowRun = components["schemas"]["WorkflowRun"];
 
-export function WorkflowStatusStrip({ w, refresh, children }: { w: Workflow; refresh: number; children?: ReactNode }) {
+export function WorkflowStatusStrip({
+  w,
+  refresh,
+  onTotal,
+  children,
+}: {
+  w: Workflow;
+  refresh: number;
+  /** How many runs it has had, for the heading of the table below, which may be folded; null while unread. */
+  onTotal?: (n: number | null) => void;
+  children?: ReactNode;
+}) {
   const q = useLiveGet<unknown>(
     () =>
       api.GET("/workflow-runs", {
@@ -28,6 +39,10 @@ export function WorkflowStatusStrip({ w, refresh, children }: { w: Workflow; ref
     (d) => paged<WorkflowRun>(d).items.some((r) => r.status === "running" || r.status === "queued"),
   );
   const pg = paged<WorkflowRun>(q.data);
+  const total = q.data && !q.error ? pg.totalItems : null;
+  useEffect(() => {
+    onTotal?.(total);
+  }, [total, onTotal]);
   return (
     <StatusStrip>
       <LastRunCell

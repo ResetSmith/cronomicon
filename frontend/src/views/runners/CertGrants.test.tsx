@@ -107,6 +107,8 @@ describe("RunnerCertGrantsSection — each half keeps its own edits", () => {
       return { data: {}, error: undefined };
     });
     render(<RunnerCertGrantsSection runnerId="r1" kind="agent" ownerAgencyId="ag:FIN" canConfig />);
+    // No grant yet: compact, and opened by a click.
+    fireEvent.click(await screen.findByRole("button", { name: /^SSH certificates/ }));
     fireEvent.change(await screen.findByLabelText("Grant for login"), { target: { value: "deploy" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.change(screen.getByLabelText("Certificate source addresses"), { target: { value: "203.0.113.7" } });

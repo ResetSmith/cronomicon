@@ -91,24 +91,6 @@ import { Section, SectionLabel } from "../../components/ui";
 import { administrationLabel, globalAgencyName } from "../../globalName";
 export { SectionLabel as DetailLabel };
 
-export function DetailRow({ label, value, last }: { label: string; value: ReactNode; last?: boolean }) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        gap: 12,
-        padding: "5px 0",
-        borderBottom: last ? "none" : `1px solid ${c.borderLight}`,
-      }}
-    >
-      <span style={{ color: c.textMuted, whiteSpace: "nowrap" }}>{label}</span>
-      <span style={{ color: c.textSec, textAlign: "right", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{value}</span>
-    </div>
-  );
-}
-
 // NamespaceHelp is the per-tab explainer (namespace contract, W5): how to
 // reference a row's value in a run — the reserved CRONOMICON_ prefix plus the
 // value-vs-path semantics of the section. Rendered as a subtle info banner above
@@ -137,19 +119,11 @@ export function NamespaceHelp({ children }: { children: ReactNode }) {
 // read-only — the row keeps its bare name; this is only the injectable form an
 // operator copies into a script or inventory. Renders nothing when the API did
 // not supply a reference (older server).
-export function ReferenceField({ reference, semantics }: { reference?: string | null; semantics: string }) {
+export function ReferenceField({ page, reference, semantics }: { page: "variables" | "secrets" | "keys"; reference?: string | null; semantics: string }) {
   if (!reference) return null;
   return (
-    <Section title="Reference">
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <code style={{ flex: 1, fontFamily: c.mono, fontSize: c.fontSm, color: c.text, wordBreak: "break-all" }}>{reference}</code>
-        <CopyButton
-          text={reference}
-          variant="text"
-          ariaLabel="Copy reference to clipboard"
-          style={{ fontSize: c.fontSm, flexShrink: 0 }}
-        />
-      </div>
+    <Section title="Reference" collapseId={`${page}.reference`} actions={<CopyButton text={reference} ariaLabel="Copy reference to clipboard" />}>
+      <code style={{ display: "block", fontFamily: c.mono, fontSize: c.fontSm, color: c.text, wordBreak: "break-all" }}>{reference}</code>
       <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: 4 }}>{semantics}</div>
     </Section>
   );
@@ -274,6 +248,9 @@ export function useReferenceUsage(dep: unknown) {
 // UsageCell renders one row's binding count. Zero is stated rather than blanked:
 // "nothing binds this" is a real, actionable answer (it means editing the scope is
 // free), and a blank cell reads as missing data.
+/** The same count as a fact of an expanded row: null (named on the "None" line) at zero. */
+export const usageFact = (u: { jobs: number; scripts: number }) => (u.jobs + u.scripts > 0 ? <UsageCell {...u} /> : null);
+
 export function UsageCell({ jobs, scripts }: { jobs: number; scripts: number }) {
   const total = jobs + scripts;
   const parts = [

@@ -11,9 +11,9 @@ import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../comp
 import { CreationAgencyPicker, useCreationAgencies } from "../../components/CreationAgencyPicker";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, EmptyCell, InlineTags, SkeletonRows, TagEditor, TagFilterSelect, matchesTags, Section } from "../../components/ui";
-import { PanelBar, PanelStack, Sheet, SheetColumn } from "../../components/panelParts";
-import { Btn, Chevron, ConfirmDialog, DetailRow, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, csrfHeader, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueStyle } from "./ui";
+import { DetailCell, EmptyCell, InlineTags, SkeletonRows, TagFilterSelect, matchesTags, Section } from "../../components/ui";
+import { Facts, PanelBar, PanelStack, Sheet, SheetColumn, TagsSection } from "../../components/panelParts";
+import { Btn, Chevron, ConfirmDialog, Modal, NamespaceHelp, Notice, ReferenceField, ScopeFilterSelect, SearchBar, UsageCell, usageFact, csrfHeader, errMsg, inputStyle, labelStyle, ALL_SCOPE_OPTION, matchesScope, scopeCell, scopeForWrite, AmbiguityBadge, OwnerChip, ShadowBadge, useAmbiguityWarnings, useReferenceUsage, useShadowWarnings, valueStyle } from "./ui";
 import { AgencyCell, rowFlagWhy, useEntityAgencies } from "./ui";
 import { agencyWideLabel, pickedAgencyName, useAgencyWide } from "./scopeOption";
 import { globalAgencyName } from "../../globalName";
@@ -462,21 +462,19 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                           <SheetColumn>
                             <Section
                                 title={isVault ? "External reference" : "Secret value"}
+                                collapseId="secrets.value"
                                 actions={
                                   !isVault && v.revealLocked ? (
                                     <span
                                       title={`Made unrevealable${v.revealLockedBy ? ` by ${v.revealLockedBy}` : ""}${v.revealLockedAt ? ` on ${fmtStampFull(v.revealLockedAt)}` : ""}: runs still use it, and nobody reveals it.`}
-                                      style={{ color: c.textMuted, fontSize: c.fontSm, whiteSpace: "nowrap", flexShrink: 0 }}
+                                      style={{ color: c.textMuted, fontSize: c.fontXs, whiteSpace: "nowrap", flexShrink: 0 }}
                                     >
                                       Not revealable
                                     </span>
                                   ) : !isVault && canEdit ? (
-                                    <span
-                                      onClick={() => toggleReveal(v)}
-                                      style={{ cursor: "pointer", color: c.primary, fontSize: c.fontSm, whiteSpace: "nowrap", flexShrink: 0 }}
-                                    >
-                                      {revealBusy === v.id ? "…" : shown !== undefined ? "Hide" : "Reveal"}
-                                    </span>
+                                    <Btn small onClick={() => toggleReveal(v)} disabled={revealBusy === v.id}>
+                                      {shown !== undefined ? "Hide" : "Reveal"}
+                                    </Btn>
                                   ) : undefined
                                 }
                             >
@@ -492,44 +490,27 @@ export function SecretsTab({ scopeNames, canEdit }: { scopeNames: string[]; canE
                                 {isVault ? v.vaultPath || "—" : shown !== undefined ? shown : MASK}
                               </div>
                             </Section>
-                          <ReferenceField reference={v.reference} semantics="Resolves to the secret value at run time (always redacted in logs)." />
-                          <Section title={`Tags${tagState.tagsFor(v).length ? ` (${tagState.tagsFor(v).length})` : ""}`}>
-                            <TagEditor tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} />
-                            {tagState.errors[String(v.id)] && (
-                              <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(v.id)]}</div>
-                            )}
-                          </Section>
+                          <ReferenceField page="secrets" reference={v.reference} semantics="Resolves to the secret value at run time (always redacted in logs)." />
+                          <TagsSection collapseId="secrets.tags" tags={tagState.tagsFor(v)} onChange={(next) => tagState.save(v, next)} disabled={!canEdit} error={tagState.errors[String(v.id)]} />
                           </SheetColumn>
                           <SheetColumn>
-                            <Section title="Details">
-                                <DetailRow label="Scope" value={v.scope || agencyWideLabel(v.ownerAgency)} />
-                                <DetailRow label="Used by" value={<UsageCell {...usage.usageFor("secret", v.key)} />} />
-                                <DetailRow label="Description" value={v.description || "—"} />
-                                <DetailRow
-                                  label="Source"
-                                  value={
-                                    <span
-                                      style={{
-                                        display: "inline-flex",
-                                        padding: "2px 7px",
-                                        borderRadius: c.radiusChip,
-                                        fontSize: c.fontXs,
-                                        fontWeight: 600,
-                                        background: isVault ? `${c.primary}22` : c.panel2,
-                                        color: isVault ? c.primary : c.textMuted,
-                                      }}
-                                    >
-                                      {isVault ? "External (secret store)" : "Stored in Cronomicon"}
-                                    </span>
-                                  }
+                            <Section title="Details" collapseId="secrets.details">
+                                <Facts
+                                  items={[
+                                    { label: "Scope", value: v.scope || agencyWideLabel(v.ownerAgency) },
+                                    { label: "Used by", value: usageFact(usage.usageFor("secret", v.key)) },
+                                    { label: "Source", value: isVault ? "External (secret store)" : "Stored in Cronomicon" },
+                                    { label: isVault ? "Last resolved" : "Last rotated", value: v.lastModifiedAt && fmtStampFull(v.lastModifiedAt) },
+                                    { label: "Created by", value: v.createdBy },
+                                    { label: "Description", value: v.description, wide: true },
+                                  ]}
                                 />
-                                <DetailRow label={isVault ? "Last Resolved" : "Last Rotated"} value={fmtStampFull(v.lastModifiedAt)} />
-                                <DetailRow label="Created By" value={v.createdBy || "—"} last />
                                 {!isVault && canEdit && !v.revealLocked && (
-                                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${c.borderLight}`, display: "flex", alignItems: "center", gap: 10 }}>
+                                  <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                                     {/* The row's own flag, as Edit and Delete: the lock is its
                                         owner's (2.5.1 SG-42), not the page's verb anywhere. */}
                                     <Btn
+                                      small
                                       onClick={() => setLocking(v)}
                                       disabled={!!rowFlagWhy(v.canEdit, v.ownerAgency, "secret")}
                                       title={rowFlagWhy(v.canEdit, v.ownerAgency, "secret") || undefined}

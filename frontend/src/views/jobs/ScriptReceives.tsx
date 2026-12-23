@@ -131,7 +131,10 @@ export function ScriptReceives({
     setPtDraft("");
   };
 
+  // Not read is not "declares nothing": the run is handed whatever it is.
+  const scriptUnread = script && scriptQ.error && !scriptQ.data ? scriptQ.error : null;
   const nothing =
+    !scriptUnread &&
     refBindings.length === 0 && sshKeys.length === 0 && envRows.length === 0 && prompts.length === 0 &&
     (!runnerOnly || passthrough.length === 0) && scriptBindings.length === 0 && scheduleValues.length === 0;
 
@@ -140,6 +143,11 @@ export function ScriptReceives({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div role="group" aria-label="What the script receives" style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+        {scriptUnread && (
+          <div style={{ fontSize: c.fontSm, color: c.danger, overflowWrap: "anywhere" }}>
+            Could not read what the script {script} declares: {scriptUnread}
+          </div>
+        )}
         {nothing && (
           <div style={{ fontSize: c.fontSm, color: c.textMuted, maxWidth: "70ch" }}>
             Nothing declared: this job&rsquo;s runs receive no stored secrets, variables or key files, no fixed values, and ask for

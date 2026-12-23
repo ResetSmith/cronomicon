@@ -74,9 +74,10 @@ func TestJobBindingReadScopeEnforced(t *testing.T) {
 	}
 }
 
-// TestScriptBindingWriteRequiresUnrestricted (M1/DEC-3): scripts have no scope, so
-// only an unrestricted manager may edit their (cross-scope shared) bindings.
-func TestScriptBindingWriteRequiresUnrestricted(t *testing.T) {
+// TestBuiltInAgencysScriptBindingWriteRequiresUnrestricted (M1/DEC-3): a script of
+// the built-in agency's repository is an unrestricted manager's to change; an
+// agency's own is TestAScriptsReferencesAreItsAgencysToChange's.
+func TestBuiltInAgencysScriptBindingWriteRequiresUnrestricted(t *testing.T) {
 	seedScript := func(pool *sql.DB) {
 		if _, err := pool.Exec(`INSERT INTO scripts(name, run_type, command, executor, content_hash, source_path, synced_at)
 			VALUES('shared.yaml', 'bash', 'echo hi', 'ssh', 'h1', 'scripts/shared.yaml', '2026-01-01T00:00:00Z')`); err != nil {
@@ -85,11 +86,12 @@ func TestScriptBindingWriteRequiresUnrestricted(t *testing.T) {
 	}
 	body := `{"bindings":[{"kind":"secret","name":"SEC_GLOBAL"}]}`
 
-	// Restricted manager → 403.
+	// Restricted manager → 404: they do not read that agency's scripts (403 until
+	// 2.7.2, when the permission was asked before the script was looked for).
 	hR, poolR := secretRBACServer(t, map[string]string{"admin": "prod"})
 	seedScript(poolR)
-	if rec := reqAs(t, hR, http.MethodPut, "/api/v1/script-reference-bindings/shared.yaml", "sec-admins", body); rec.Code != http.StatusForbidden {
-		t.Errorf("restricted script-binding write = %d, want 403; body: %s", rec.Code, rec.Body.String())
+	if rec := reqAs(t, hR, http.MethodPut, "/api/v1/script-reference-bindings/shared.yaml", "sec-admins", body); rec.Code != http.StatusNotFound {
+		t.Errorf("restricted script-binding write = %d, want 404; body: %s", rec.Code, rec.Body.String())
 	}
 
 	// Unrestricted manager → 200.
@@ -106,11 +108,19 @@ func TestScriptBindingWriteRequiresUnrestricted(t *testing.T) {
 func TestScanBareNamesScopeFiltered(t *testing.T) {
 	h, pool := secretRBACServer(t, map[string]string{"viewer": "prod"})
 	// A script body mentioning all three seeded secret keys as bare words.
-	if _, err := pool.Exec(`INSERT INTO scripts(name, run_type, command, executor, content_hash, source_path, synced_at)
-		VALUES('probe.yaml', 'bash', 'echo SEC_GLOBAL SEC_PROD SEC_STAGING', 'ssh', 'h1', 'scripts/probe.yaml', '2026-01-01T00:00:00Z')`); err != nil {
-		t.Fatalf("seed script: %v", err)
+	// It is in the repository of the viewer's own agency, and one of the name is
+	// in the built-in agency's, which they do not read (2.7.2: absent to them,
+	// as its text is; until then the scan answered for it).
+	mustExec(t, pool)(`INSERT INTO git_repos (id, agency_id, url, created_at)
+		SELECT 'repo-prod', owner_agency, 'https://git.example/prod.git', '2026-01-01T00:00:00Z' FROM scopes WHERE name = 'prod'`)
+	for uid, repo := range map[string]string{"s-prod": "repo-prod", "s-glob": "global"} {
+		mustExec(t, pool)(`INSERT INTO scripts(uid, repo_id, name, run_type, command, executor, content_hash, source_path, synced_at)
+			VALUES(?, ?, 'probe.yaml', 'bash', 'echo SEC_GLOBAL SEC_PROD SEC_STAGING', 'ssh', 'h1', 'scripts/probe.yaml', '2026-01-01T00:00:00Z')`, uid, repo)
 	}
-	rec := reqAs(t, h, http.MethodGet, "/api/v1/script-reference-scan/probe.yaml", "sec-viewers", "")
+	if rec := reqAs(t, h, http.MethodGet, "/api/v1/script-reference-scan/probe.yaml", "sec-viewers", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("scan of the built-in agency's script by one who does not read it = %d, want 404", rec.Code)
+	}
+	rec := reqAs(t, h, http.MethodGet, "/api/v1/script-reference-scan/probe.yaml?repo=repo-prod", "sec-viewers", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("scan = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
@@ -126,8 +136,12 @@ func TestScanBareNamesScopeFiltered(t *testing.T) {
 	for _, b := range got.BareReferences {
 		seen[b.Name] = true
 	}
-	if !seen["SEC_GLOBAL"] || !seen["SEC_PROD"] {
-		t.Errorf("in-scope/global names missing from scan: %v", seen)
+	if !seen["SEC_PROD"] {
+		t.Errorf("the agency's own name is missing from the scan: %v", seen)
+	}
+	// The built-in agency's name is nothing to this agency's script (2.7.2).
+	if seen["SEC_GLOBAL"] {
+		t.Errorf("another agency's agency-wide name leaked via scan lint: %v", seen)
 	}
 	if seen["SEC_STAGING"] {
 		t.Errorf("out-of-scope secret name leaked via scan lint: %v", seen)

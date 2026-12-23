@@ -2309,7 +2309,7 @@
                         name, and optionally the AD group whose members administer it (put on the agency's group
                         list and granted the role <code>admin</code> on that agency, together). Before 2.5.6 the card
                         wrote the grant without listing the group, so that grant raised <code>grant_group_unlisted</code>
-                        at once: list the group under the agency's <strong>Edit groups</strong> to clear it.
+                        at once: list the group under the agency's <strong>Groups</strong> (<strong>Edit</strong>) to clear it.
                         <strong>Dismiss</strong> hides it in your browser.
                         A solo administrator or a small team renames it and works there, with nothing else to set
                         up; people are added with grants on it in Settings &rarr; Users &amp; Access. A second
@@ -2405,7 +2405,7 @@
                         the <strong>Reference Bindings</strong> editor on the Job and Script detail views. Without it,
                         that editor is read-only.</li>
                     <li><code>configureApp</code> enables the Scopes page and most Settings panels. This includes a
-                        runner's per-row <strong>⚙ Settings</strong> drawer (managed overrides) and its warning-colored
+                        runner's <strong>Managed settings</strong> drawer (overrides) and its warning-colored
                         <strong>Secret injection</strong> control. It also enables a scope's <strong>Bind
                             runners&hellip;</strong> control and the notice banner on the Scopes view
                         (&sect;7.10), and a runner's <strong>Scan keys</strong> dialog and <strong>Trusted host
@@ -2511,7 +2511,7 @@
                     grant must also name a directory group that is on the agency's <strong>group list</strong>,
                     matched exactly, letter case included; any other is refused with <code>403
                         group_not_listed</code>. A global administrator keeps the list (Scopes &rarr; Agencies,
-                    the agency's panel, <strong>Edit groups</strong>) and is not bound by it. The lists start
+                    the agency's panel, <strong>Groups</strong>) and is not bound by it. The lists start
                     empty, so after the upgrade an agency's administrators cannot grant access to any group until
                     a global administrator lists it. A grant that names a group that is not listed keeps working:
                     its agency's delegates may delete it and may not change it, and the Notices inbox lists it
@@ -5750,7 +5750,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                     <li><strong>Vault paths</strong>: the prefixes that the agency's Vault-backed rows may name
                         (&sect;6.4).</li>
                     <li><strong>Groups</strong> (since 2.5.0): the directory groups that the agency's grants may
-                        name, with <strong>Edit groups</strong> (&sect;3).</li>
+                        name (&sect;3).</li>
                     <li><strong>Concurrency cap</strong> (since 2.5.0): the most runs of the agency at once,
                         waiting and running, beside the installation's cap (&sect;4.4). Empty means no cap of its
                         own. The API is <code>PUT
@@ -6089,7 +6089,7 @@ cronomicon validate .                # any checkout, without the -agency checks
                     SSH key that names the path can have delivered to a run. Thus a global administrator gives each
                     agency that uses it (each agency without a Vault of its own) the <strong>path prefixes</strong>
                     that it can name: Scopes &rarr; Agencies &rarr; expand the agency &rarr; <strong>Vault paths</strong>
-                    &rarr; <strong>Edit Vault paths</strong>, one prefix on each line (for example
+                    &rarr; <strong>Vault paths</strong> &rarr; <strong>Edit</strong>, one prefix on each line (for example
                     <code>secret/data/tax</code>). The agency's administrators can then create, edit and migrate
                     Vault-backed secrets and SSH keys that the agency owns, at any path inside one of its
                     prefixes, with no help from a global administrator.</p>
@@ -6920,8 +6920,7 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                         <code>~/.ssh/authorized_keys</code> of the login account on every target. A key belongs to one
                             agency, and only that agency's runs can use it. <strong>Pick its runners</strong> in the same
                             form (<em>Runners</em>): since 2.5.7 a new key is handed only to the runners it is assigned
-                            to, and a key assigned to none reaches no runner (&sect;7.5c). <strong>Assign
-                                runners&hellip;</strong> on the key's row changes the list later.</li>
+                            to, and a key assigned to none reaches no runner (&sect;7.5c). <strong>Runners</strong> &rarr; <strong>Assign&hellip;</strong> on the key's row changes the list later.</li>
                     <li><strong>Turn on Secret injection on the agent.</strong> <strong>Runners</strong> &rarr;
                         expand the agent &rarr; <strong>Secret injection</strong> (<code>PUT
                             /api/v1/runners/{id}/secret-injection</code>). This is the trust decision: an agent with
@@ -7032,7 +7031,7 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                                     it is assigned to, and none of them can take this run&rdquo;</em></td>
                             <td>The key is restricted and none of its runners can take the run (not assigned, offline,
                                 not bound to the scope, or without Secret injection).</td>
-                            <td><strong>Assign runners&hellip;</strong> on the key (&sect;7.5c), to a runner that
+                            <td><strong>Runners</strong> &rarr; <strong>Assign&hellip;</strong> on the key (&sect;7.5c), to a runner that
                                 serves the scope.</td>
                         </tr>
                         <tr>
@@ -7109,7 +7108,7 @@ docker run -d --name cronomicon-runner-01 --restart unless-stopped --stop-timeou
                         its agency may be handed it. The column marks it <em>Unrestricted</em>, and the notice
                         <code>key_unrestricted</code> (one per agency, with the count, &sect;8.10) lists them until
                         none is left.</li>
-                    <li><strong>Assign runners&hellip;</strong> (expand the key) sets the list: the agency's agents,
+                    <li><strong>Runners</strong> &rarr; <strong>Assign&hellip;</strong> (expand the key) sets the list: the agency's agents,
                         and the local runner while it is the agency's. The first assignment of an unrestricted key
                         asks first, and names the runners that lose it: <strong>restriction cannot be
                             undone</strong>. A key meant for every runner is assigned to every runner, and a new
@@ -7233,7 +7232,7 @@ sudo ls -la /var/lib/cronomicon-runner-&lt;instance&gt;/.ssh   # one per --insta
                         covered either: the agent cannot tell it from any other file.</p>
                 </div>
                 <p><strong>The switch.</strong> With that limit in mind: <strong>Runners</strong> &rarr; expand the
-                    agent &rarr; <strong>Settings &rarr; ⚙ Edit</strong> &rarr; <em>Keys kept on this runner</em>:
+                    agent &rarr; <strong>Managed settings &rarr; Edit</strong> &rarr; <em>Keys kept on this runner</em>:
                     <strong>Allow keys kept on this runner</strong>. Off, the agent uses no key from
                     its key map, its key directory, its environment or its ssh-agent, only the keys Cronomicon
                     delivers; a run that needed one ends with <code>local_keys_disallowed</code>, the log naming the
@@ -8479,7 +8478,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                         unit: <code>runner-install.sh --memory-max</code>, <code>--cpu-quota</code> and
                         <code>--tasks-max</code> (<em>Add a Runner</em> has the fields), or
                         <code>systemctl set-property</code> on an installed agent (the runner's
-                        <strong>⚙ Edit</strong> &rarr; <em>Unit limits</em> gives you the command to run on the
+                        <strong>Managed settings &rarr; Edit</strong> &rarr; <em>Unit limits</em> gives you the command to run on the
                         machine). A unit limit applies to the agent and all its runs together. On a machine with
                         more than one agent, give each agent a limit. An agent in a container has no unit: limit
                         the container (<code>--memory</code> with <code>--memory-swap</code> equal to it,
@@ -8512,8 +8511,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     (universally unique identifier) string and not an integer; the full capability list; its resolvable
                     <strong>Key names</strong> chips (a host's <code>authKeyEnvVar</code> must match one); an
                     agent-vs-bundled <em>Upgrade available</em> badge; recent runs
-                    (<code>GET /runs?runnerId=&lt;uuid&gt;</code>); and the action strip: <strong>⚙ Settings, Resync,
-                        Scan keys, Drain</strong>. Since 2.2.0 it also holds <strong>Scopes served</strong> (the
+                    (<code>GET /runs?runnerId=&lt;uuid&gt;</code>); and the action strip: <strong>Resync, Scan keys, Drain</strong>. Since 2.2.0 it also holds <strong>Scopes served</strong> (the
                     scopes bound to this runner, with <strong>Replace this runner&hellip;</strong>; &sect;7.10) and,
                     for a caller who can configure that runner, the <strong>Trusted host keys</strong> panel
                     (&sect;7.12). The <strong>Owner</strong> and <strong>Serves</strong> rows show whose the
@@ -8528,7 +8526,7 @@ path "ssh-&lt;agency&gt;-next/sign/cronomicon" { capabilities = ["create", "upda
                     injection row reads <em>Always on</em>, and its <strong>Trusted host keys</strong> panel is
                     where its host keys are approved.</p>
                 <p><strong>Server-managed settings</strong> let an operator override a runner's operational controls
-                    with no SSH, no restart, and no env edit. Use the <strong>⚙ Settings</strong> drawer &rarr;
+                    with no SSH, no restart, and no env edit. Use the <strong>Managed settings</strong> drawer &rarr;
                     <code>PATCH /api/v1/runners/{id}/settings</code> (ConfigureApp + CSRF, activity-audited; migration
                     560). Managed keys are <strong>tri-state overrides</strong> (present = the server wins; absent = the
                     runner's local value holds): <code>maxConcurrent</code>; <code>pollIntervalSeconds</code> (from
@@ -10331,7 +10329,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                     <li><strong>An agency's first administrators' group is now listed.</strong> Before 2.5.6 the
                         <em>Name your agency</em> card granted the group without listing it on the agency, so the
                         grant raised <code>grant_group_unlisted</code> at once. The upgrade changes no row: list the
-                        group under the agency's <strong>Edit groups</strong> (Scopes &rarr; Agencies) to clear
+                        group under the agency's <strong>Groups</strong> (Scopes &rarr; Agencies) to clear
                         it.</li>
                     <li><strong>The allowed Git hosts list stays on.</strong> It can now be switched off
                         (&sect;5.6); an upgraded installation keeps it on until a global administrator switches it
@@ -10584,7 +10582,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://cronomicon.example.com/metrics<
                         it (<a href="#upgrade-2-5-3">From 2.5.2 to 2.5.3</a>, step 3, gives each kind's way
                         out).</li>
                     <li><strong>List each agency's directory groups</strong> (Scopes &rarr; Agencies, the agency's
-                        panel, <strong>Edit groups</strong>, &sect;3). The lists start empty, so an agency's
+                        panel, <strong>Groups</strong>, &sect;3). The lists start empty, so an agency's
                         administrators cannot grant access to any group until a global administrator lists it. The
                         grants already made keep working.</li>
                     <li><strong>Give each agency its repository</strong> (Settings &rarr; Repositories, working in

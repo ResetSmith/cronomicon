@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { c } from "../theme";
-import { InlineLoading, RefreshButton, SectionLook, When, statusLabel, statusTone } from "./ui";
+import { Field, InlineLoading, RefreshButton, Section, SectionLook, TagEditor, When, statusLabel, statusTone } from "./ui";
 import { DurationChart, finishedRuns, type TrendForm, type TrendRun } from "./RecentRuns";
 import { Reason } from "./Reason";
 import { fmtDuration } from "../utils/datetime";
@@ -16,6 +16,16 @@ import { byCount } from "../utils/words";
 // own (a variable, a schedule, a script) has no strip, and no tint is borrowed
 // for it. A sheet holds no box: what was a bordered card in a panel is a part
 // of a sheet.
+//
+// 2.7.2 (the owner) — what is not set, or stands at its default, is compact: a
+// section says so on its folded heading (Section's `unset`), a fact joins the
+// one "Not set" line (Facts). One size and one style for each thing in a panel:
+//   · an action is a small button (Btn small, BtnLink, CopyButton), never a
+//     bare link and never full size; "…" only when it opens a dialog;
+//   · a section's button does not name the section again ("Edit", not "Edit cap");
+//   · a heading is a Section's; a label inside one is a Field's (fieldLabelStyle);
+//   · a field that stands beside small buttons is smallControl.
+// panel-uniformity.test.ts holds the panels to it.
 
 /** The panel: its parts under one another, their headings plain. */
 export function PanelStack({ children, style }: { children: ReactNode; style?: CSSProperties }) {
@@ -79,6 +89,77 @@ export function Sheet({ children, columns = false, style }: { children: ReactNod
 
 export function SheetColumn({ children, style }: { children: ReactNode; style?: CSSProperties }) {
   return <div style={{ flex: "1 1 420px", minWidth: 0, display: "flex", flexDirection: "column", gap: 22, ...style }}>{children}</div>;
+}
+
+export interface Fact {
+  label: string;
+  /** null, "" or undefined: nothing is set. */
+  value: ReactNode;
+  mono?: boolean;
+  title?: string;
+  /** Takes the row: a sentence, or a list. */
+  wide?: boolean;
+}
+
+const unsetFact = (f: Fact) => f.value == null || f.value === "" || f.value === false;
+
+/** Facts side by side, and one quiet line naming those with nothing set. */
+export function Facts({ items, none = "None" }: { items: Fact[]; none?: string }) {
+  const set = items.filter((f) => !unsetFact(f));
+  const missing = items.filter(unsetFact).map((f) => f.label);
+  return (
+    <div>
+      {set.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "14px 24px" }}>
+          {set.map((f) => (
+            <div key={f.label} style={f.wide ? { gridColumn: "1 / -1" } : { minWidth: 0 }}>
+              <Field label={f.label} value={f.value} mono={f.mono} title={f.title} />
+            </div>
+          ))}
+        </div>
+      )}
+      {missing.length > 0 && (
+        <div style={{ fontSize: c.fontXs, color: c.textMuted, marginTop: set.length > 0 ? 10 : 0 }}>
+          {none}: {missing.join(", ")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A thing's tags: the same section on every panel, compact while there are none. */
+export function TagsSection({
+  collapseId,
+  tags,
+  onChange,
+  disabled,
+  title,
+  error,
+  info = "Tags are labels kept in Cronomicon only: never written to Git, and kept across syncs. Nothing runs, or is refused, because of a tag.",
+}: {
+  collapseId: string;
+  tags: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+  /** Why they cannot be changed, on hover. */
+  title?: string;
+  error?: string | null;
+  info?: ReactNode;
+}) {
+  return (
+    <Section
+      title={`Tags${tags.length ? ` (${tags.length})` : ""}`}
+      collapseId={collapseId}
+      info={info}
+      unset={tags.length === 0 && "None"}
+      mark={error ? "⚠ not saved" : undefined}
+    >
+      <div title={title}>
+        <TagEditor tags={tags} onChange={onChange} disabled={disabled} />
+      </div>
+      {error && <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{error}</div>}
+    </Section>
+  );
 }
 
 /** The strip: cells side by side, then full-width rows. */
@@ -246,7 +327,7 @@ export function TrendCell({ runs }: { runs: TrendRun[] }) {
               title={f.label}
               style={{
                 display: "inline-flex",
-                padding: 5,
+                padding: 6,
                 cursor: "pointer",
                 borderRadius: c.radiusChip,
                 border: `1px solid ${form === f.form ? c.primary : c.border}`,

@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ItemRenameDialog } from "../../components/ItemRenameDialog";
-import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState } from "../../components/panelParts";
+import { PanelBar, PanelStack, Sheet, SheetColumn, StatusStrip, StripFact, StripRow, StripState, TagsSection } from "../../components/panelParts";
 import { api } from "../../api/client";
 import { RepoSelect, repoLabel, useRepoAdmin, useRepos } from "../../components/RepoPicker";
 import { GLOBAL_AGENCY, type AgencyRef } from "../../api/access";
@@ -11,7 +11,7 @@ import { useColumnWidths, useGet, useInlineTags, rows, useTableSort } from "../.
 import { ColumnsMenu, TableHead, renderCells, useTableColumns } from "../../components/table";
 import { type SortColumn } from "../../utils/sort";
 import { c } from "../../theme";
-import { DetailCell, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagEditor, TagFilterSelect, matchesTags } from "../../components/ui";
+import { BtnLink, DetailCell, EmptyCell, ExpandChevron, Field, HoverTr, InlineLoading, InlineTags, Section, SkeletonRows, TagFilterSelect, fieldLabelStyle, matchesTags, smallControl } from "../../components/ui";
 import { Btn, ConfirmDialog, Modal, Notice, SearchBar, csrfHeader, errMsg, inputStyle, labelStyle, tdStyle } from "../envvars/ui";
 import { BindingNotices, BoundRunnersCell, ScopeRunnersDialog, ScopeRunnersField, UnboundHostKeysNote, boundRunnerState, canServe, scopePoolName, type BoundRunner } from "./ScopeRunners";
 import { ScopeCertificatesField } from "./ScopeCertificates";
@@ -153,6 +153,8 @@ export function ScopesTab({
   const [busy, setBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  // Whether a scope has an inventory, where its panel read (or saved) it after the list did.
+  const [inventoryOf, setInventoryOf] = useState<Record<string, boolean>>({});
   // The scopes whose every host is shown, and the scope whose runners are being
   // bound from its panel's strip.
   const [hostsOpen, setHostsOpen] = useState<Record<string, boolean>>({});
@@ -161,6 +163,10 @@ export function ScopesTab({
   // search and tag filter that could hide it, expand it and bring it into
   // view; a scope not in this agency's list says so.
   const [focusShown, setFocusShown] = useState<string | null>(null);
+  useEffect(() => setInventoryOf({}), [dep]);
+  // The scope whose inventory is being edited: its section stays open, since
+  // folding it would drop the text.
+  const [inventoryEdit, setInventoryEdit] = useState<string | null>(null);
   useEffect(() => {
     if (!focusId || loading) return;
     if (scopes.some((x) => x.id === focusId)) {
@@ -515,27 +521,13 @@ export function ScopesTab({
                                 {isLocal ? (
                                   (s.canEdit ?? canEdit) ? <Btn small onClick={() => setEditing(s)}>Edit</Btn> : null
                                 ) : s.gitlabUrl ? (
-                                <a
-                                href={s.gitlabUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
-                                style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                padding: "5px 12px",
-                                    lineHeight: "16px",
-                                border: `1px solid ${c.border}`,
-                                borderRadius: c.radiusChip,
-                                background: "transparent",
-                                color: c.text,
-                                fontSize: c.fontXs,
-                                fontWeight: 400,
-                                textDecoration: "none",
-                                }}
-                                >
-                                Edit in GitLab ↗
-                                </a>
+                                  <BtnLink
+                                    external
+                                    to={s.gitlabUrl}
+                                    title="This scope is managed in Git: read-only here. Change its inventory file in its repository."
+                                  >
+                                    Edit in GitLab ↗
+                                  </BtnLink>
                                 ) : null}
                                 {/* 2.7.1 SR: a scope built in the app is renamed and moves what names it. */}
                                 {isLocal && s.id != null && (s.canEdit ?? canEdit) && (
@@ -689,16 +681,13 @@ export function ScopesTab({
                                         reader can fix, so the editor goes read-only rather
                                         than disabled-with-a-reason. */}
                                     {s.id != null && (
-                                      <Section title={`Tags${tags.length ? ` (${tags.length})` : ""}`}>
-                                        {mayConfigure || tags.length > 0 ? (
-                                          <TagEditor tags={tags} onChange={(next) => tagState.save(s, next)} disabled={!mayConfigure} />
-                                        ) : (
-                                          <span style={{ color: c.textSec, fontStyle: "italic" }}>No tags</span>
-                                        )}
-                                        {tagState.errors[String(s.id)] && (
-                                          <div style={{ fontSize: c.fontXs, color: c.danger, marginTop: 6 }}>{tagState.errors[String(s.id)]}</div>
-                                        )}
-                                      </Section>
+                                      <TagsSection
+                                        collapseId="scopes.tags"
+                                        tags={tags}
+                                        onChange={(next) => tagState.save(s, next)}
+                                        disabled={!mayConfigure}
+                                        error={tagState.errors[String(s.id)]}
+                                      />
                                     )}
                                     {(s.owner || s.name || s.sidecarPath) && (
                                       <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 32px" }}>
@@ -718,8 +707,20 @@ export function ScopesTab({
                                     are a section that opens on demand, with the two below.
                                     It is read (one request) only when it is opened. */}
                                 {showInventory && (
-                                  <Section title="Inventory" collapseId="scopes.inventory" defaultOpen={false} summary="Groups and host variables">
-                                    <InventoryPanel scopeId={s.id as string} sayEmpty />
+                                  <Section
+                                    title="Inventory"
+                                    collapseId="scopes.inventory"
+                                    defaultOpen={false}
+                                    unset={!(inventoryOf[String(s.id)] ?? s.hasInventory) && "None"}
+                                    summary="Groups and host variables"
+                                    editing={inventoryEdit === String(s.id)}
+                                  >
+                                    <InventoryPanel
+                                      scopeId={s.id as string}
+                                      sayEmpty
+                                      onEditing={(on) => setInventoryEdit((cur) => (on ? String(s.id) : cur === String(s.id) ? null : cur))}
+                                      onRead={(has) => setInventoryOf((cur) => (cur[String(s.id)] === has ? cur : { ...cur, [String(s.id)]: has }))}
+                                    />
                                   </Section>
                                 )}
 
@@ -747,8 +748,8 @@ export function ScopesTab({
                                       )}
                                       {!mayRepair(s) ? (
                                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                          <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
-                                          <span style={{ fontFamily: c.mono, fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
+                                          <span style={fieldLabelStyle("0")}>Agency</span>
+                                          <span style={{ fontSize: c.fontSm }}>{current.map((a) => a.name).join(", ") || "none"}</span>
                                           <span style={{ color: c.textSec, fontSize: c.fontSm }}>
                                             {effect} {REPAIR_HINT}
                                           </span>
@@ -758,7 +759,7 @@ export function ScopesTab({
                                           const options = agencyOptionsFor(current);
                                           return (
                                             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                              <span style={{ ...labelStyle(), margin: 0 }}>Agency</span>
+                                              <span style={fieldLabelStyle("0")}>Agency</span>
                                               <select
                                                 aria-label={`Agency for ${s.scope}`}
                                                 value={single}
@@ -769,7 +770,7 @@ export function ScopesTab({
                                                   setRepairError("");
                                                   setScopeRepair({ scope: s, target });
                                                 }}
-                                                style={{ ...inputStyle(), cursor: "pointer", maxWidth: 260 }}
+                                                style={{ ...smallControl(), cursor: "pointer", maxWidth: 260 }}
                                               >
                                                 {current.length !== 1 && <option value="">Choose its one agency…</option>}
                                                 {options.map((a) => (
@@ -808,7 +809,7 @@ export function ScopesTab({
                                           agency's (2.5.9 FOa: the row's flag). */}
                                       {canEdit && bound.length > 0 && (
                                         <div>
-                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys on the bound runners</div>
+                                          <div style={fieldLabelStyle("0 0 6px")}>Host keys on the bound runners</div>
                                           <ScopeKeyCoverage scopeId={String(s.id)} bound={bound.length} canConfig={mayConfigure} />
                                         </div>
                                       )}
@@ -818,7 +819,7 @@ export function ScopesTab({
                                           reader who needs it is the one who cannot act. */}
                                       {bound.length === 0 && (
                                         <div>
-                                          <div style={{ ...labelStyle(), marginBottom: 6 }}>Host keys</div>
+                                          <div style={fieldLabelStyle("0 0 6px")}>Host keys</div>
                                           <UnboundHostKeysNote />
                                         </div>
                                       )}
@@ -976,17 +977,37 @@ const HOSTS_SHOWN = 50;
 // to a height and scrolls within it: a reference view that is scanned, not paged.
 const scrollBox = (maxHeight: number): React.CSSProperties => ({ maxHeight, overflowY: "auto", paddingRight: 4 });
 
-function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boolean }) {
+function InventoryPanel({
+  scopeId,
+  sayEmpty,
+  onRead,
+  onEditing,
+}: {
+  scopeId: string;
+  sayEmpty?: boolean;
+  /** Whether the scope has an inventory, as last read here: newer than the list's row after a save. */
+  onRead?: (has: boolean) => void;
+  /** Whether its text is being edited here; false again when this goes away. */
+  onEditing?: (on: boolean) => void;
+}) {
   const [doc, setDoc] = useState<InventoryDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // M5 authoring state (cronomicon scopes).
   const [editing, setEditing] = useState(false);
+  const sayEditing = useRef(onEditing);
+  sayEditing.current = onEditing;
+  useEffect(() => {
+    if (!editing) return;
+    sayEditing.current?.(true);
+    return () => sayEditing.current?.(false);
+  }, [editing]);
   const [rawText, setRawText] = useState("");
   const [busy, setBusy] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [lineErrs, setLineErrs] = useState<{ line?: number; message?: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const load = () =>
     api.GET("/scopes/{scopeId}/inventory", { params: { path: { scopeId } } }).then(({ data, error: e }) => {
@@ -1008,6 +1029,10 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
       live = false;
     };
   }, [scopeId]);
+  const has = doc ? !!doc.hasInventory : null;
+  useEffect(() => {
+    if (has != null) onRead?.(has);
+  }, [has, onRead]);
 
   if (loading) return <InlineLoading what="inventory" />;
   if (err) return <div style={{ marginTop: 14, color: c.danger, fontSize: c.fontSm }}>Inventory: {err}</div>;
@@ -1100,8 +1125,8 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
 
   return (
     <div style={{ marginTop: 14 }}>
-      <div style={{ ...labelStyle(), marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        Ansible inventory
+      <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={fieldLabelStyle("0")}>Ansible inventory</span>
         {doc.hasInventory && (
           <span
             title="The parsed view is a navigational aid. Execution always uses the raw inventory file via ansible -i."
@@ -1113,6 +1138,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
         {editable && !editing && (
           <div style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
             <Btn
+              small
               onClick={() => {
                 setRawText(doc.raw ?? "");
                 setEditing(true);
@@ -1122,15 +1148,20 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             >
               {doc.hasInventory ? "Edit" : "Add inventory"}
             </Btn>
-            <label
-              style={{ fontSize: c.fontSm, padding: "6px 12px", border: `1px solid ${c.border}`, borderRadius: c.radiusChip, color: c.textSec, cursor: "pointer", background: c.panel2 }}
-            >
-              Upload
-              <input type="file" accept=".ini,.txt" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
-            </label>
+            <Btn small onClick={() => fileInput.current?.click()}>
+              Upload…
+            </Btn>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".ini,.txt"
+              aria-label="Inventory file to upload"
+              style={{ display: "none" }}
+              onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
+            />
             {doc.hasInventory && doc.parseStatus !== "unavailable" && (
-              <Btn onClick={importHosts} disabled={busy}>
-                Import hosts → SSH
+              <Btn small onClick={importHosts} disabled={busy} title="Makes a record on Settings → SSH Targets for each host of the inventory">
+                Import as SSH targets
               </Btn>
             )}
           </div>
@@ -1162,10 +1193,11 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </div>
           )}
           <div style={{ display: "flex", gap: 6 }}>
-            <Btn primary onClick={save} disabled={busy}>
+            <Btn small primary onClick={save} disabled={busy}>
               {busy ? "Saving…" : "Save inventory"}
             </Btn>
             <Btn
+              small
               onClick={() => {
                 setEditing(false);
                 setLineErrs([]);
@@ -1176,7 +1208,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
             </Btn>
           </div>
           <div style={{ fontSize: c.fontXs, color: c.textSec }}>
-            INI format only. Secret <em>values</em> are rejected — reference keys by env-var NAME. After saving, “Import hosts → SSH” materializes dialable hosts.
+            INI format only. Secret <em>values</em> are rejected — reference keys by env-var NAME. After saving, “Import as SSH targets” makes a record for each of its hosts.
           </div>
         </div>
       ) : !doc.hasInventory ? (
@@ -1242,7 +1274,7 @@ function InventoryPanel({ scopeId, sayEmpty }: { scopeId: string; sayEmpty?: boo
           </div>
           {hostsWithVars.length > 0 && (
             <div>
-              <div style={{ ...labelStyle(), marginBottom: 6 }}>Host vars ({hostsWithVars.length})</div>
+              <div style={fieldLabelStyle("0 0 6px")}>Host variables ({hostsWithVars.length})</div>
               {/* Host and its variables in two aligned columns. */}
               <div role="region" aria-label="Host variables" tabIndex={0} style={{ ...scrollBox(260), display: "grid", gridTemplateColumns: "max-content 1fr", gap: "3px 16px", fontSize: c.fontXs, fontFamily: c.mono }}>
                 {hostsWithVars.map((h) => (
