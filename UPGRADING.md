@@ -55,7 +55,7 @@ A change of image with two migrations (schema v2030), which apply themselves at 
 - **A waiting run reads Queued in History**, not Running, and is a choice of its own in the Result filter.
 - **The columns and the filter named User, By and Trigger are Triggered By.**
 - **One new alert.** A workflow that fails because a step never started (its job was already active, is disabled, no runner took it in time), or that Cronomicon stopped following (a restart cut it off, it ran past 24 hours, or a step was still running well past its timeout), used to tell nobody. Alert rules for *Job fails* (or `any`) whose target is **All Jobs** now get one message for the workflow, with the reason: `[Cronomicon] nightly-load FAILED`. A rule that names one job does not. A step that ran and failed has its job's alert, as before, and the workflow adds none.
-- **Fewer false "did not run" alerts, and a few more *skipped* runs.** A schedule that rightly did not start its job, because the job was still running, could be reported as missed. Each schedule a running job holds back now leaves at least one *skipped* run a day.
+- **Fewer false "did not run" alerts, and a few more *skipped* runs.** A schedule that rightly did not start its job, because the job was still running, could be reported as missed, and so could a start that was due just before its schedule was added or changed. Each schedule a running job holds back now leaves at least one *skipped* run a day.
 - **The upgrade is itself a restart.** The first start of 2.7.2 sends that alert for each workflow the upgrade cut off. Upgrade when no workflow is running, or expect the messages; a job that the local runner was running sends its own as well, as it did before.
 
 Check these after the upgrade:

@@ -81,6 +81,7 @@ type Scheduler struct {
 	// twice, and every job on the default concurrency policy enqueued twice at
 	// each of its times, until the next reload. Taken before mu, never after.
 	reloadMu sync.Mutex
+	watchMu  sync.Mutex // noteWatched: both SLA loops read and rewrite the record
 
 	mu                sync.Mutex
 	loc               *time.Location       // effective app zone the engine fires in (never nil)
