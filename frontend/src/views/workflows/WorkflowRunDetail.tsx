@@ -13,7 +13,7 @@ import { RunContact, definitionHref, shortTrace } from "../history/shared";
 import { RunNotesPanel } from "../history/RunNotes";
 import { fmtStamp } from "../../utils/datetime";
 import { Reason } from "../../components/Reason";
-import { TRIGGERED_BY, isFailed, runTrigger } from "../../components/runVocabulary";
+import { isFailed } from "../../components/runVocabulary";
 
 // WC-R1: the dagre canvas loads on demand (xyflow + dagre share the editor's chunk).
 const WorkflowCanvasLazy = lazy(() => import("./WorkflowCanvas").then((m) => ({ default: m.WorkflowCanvas })));
@@ -24,9 +24,6 @@ interface RunDetailResp {
   queuedAt?: string | null;
   startedAt?: string | null;
   durationMs?: number | null;
-  triggerKind?: string | null;
-  triggeredBy?: string | null;
-  scheduleName?: string | null;
   /** 2.7.2: why it was suppressed, or which step never started and why. */
   statusReason?: string | null;
   statusReasonText?: string;
@@ -142,7 +139,8 @@ export function WorkflowRunDetail({ traceId, live, showOwner = true }: { traceId
           <When iso={data?.startedAt ?? data?.queuedAt} />
           {data?.durationMs != null && <>, took {fmtDuration(data.durationMs)}</>}
         </StripState>
-        <StripFact label={TRIGGERED_BY} value={runTrigger({ kind: data?.triggerKind, by: data?.triggeredBy, schedule: data?.scheduleName })} />
+        {/* How it was started is the row's to say: this answer has no
+            triggerKind, and the name alone reads a scheduled run as a person's. */}
         {data?.annotation && (
           <StripFact label="Contact" value={<RunContact contact={data.annotation.contact} critical={data.annotation.critical} agencyContact={data.annotation.agencyContact} />} />
         )}

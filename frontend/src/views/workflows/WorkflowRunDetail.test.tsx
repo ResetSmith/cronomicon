@@ -21,11 +21,11 @@ vi.mock("../../api/client", async (importOriginal) => {
 
 import { WorkflowRunDetail } from "./WorkflowRunDetail";
 
-const show = (run: Record<string, unknown>) => {
+const show = (run: Record<string, unknown>, showOwner = true) => {
   RUN = run;
   render(
     <MemoryRouter>
-      <WorkflowRunDetail traceId="wr-1" />
+      <WorkflowRunDetail traceId="wr-1" showOwner={showOwner} />
     </MemoryRouter>,
   );
 };
@@ -51,5 +51,17 @@ describe("WorkflowRunDetail", () => {
     show({ status: "danger", statusReason: null, steps: [step({ status: "danger", detail: "its runner stopped answering, restarted or was removed while the job was running" })] });
     expect(await screen.findByText("its runner stopped answering, restarted or was removed while the job was running")).toBeTruthy();
     expect(screen.queryByText(/Why it failed/)).toBeNull();
+  });
+
+  it("leaves how it was started to the row: the answer does not say", async () => {
+    show({ status: "success", triggeredBy: "alice@example.com", scheduleName: "default", steps: [step({ status: "success" })] });
+    await screen.findByText("Steps");
+    expect(screen.queryByText("Triggered By")).toBeNull();
+    expect(screen.queryByText("alice@example.com")).toBeNull();
+  });
+
+  it("still says why it failed inside the workflow's own panel, which has no strip", async () => {
+    show({ status: "danger", statusReason: "importer did not start", steps: [step({ status: "skipped" })] }, false);
+    expect((await screen.findByText(/Why it failed/)).closest('[role="note"]')!.textContent).toMatch(/importer did not start/);
   });
 });
