@@ -880,7 +880,7 @@ function Verdict({
           <span style={{ fontWeight: 600, color: c.danger }}>
             {who} need{byCount(attentionCount, "s", "")} attention.
           </span>
-          <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.</span>
+          <span style={{ fontSize: c.fontSm, color: c.textSec }}>{parts.join(" · ")} in the last 24 hours.{known ? "" : " Not everything could be checked."}</span>
         </button>
         <button
           onClick={onDismiss}
@@ -921,7 +921,7 @@ function Verdict({
     return (
       <div style={shell} aria-label="Status">
         <span style={{ fontWeight: 600, color: c.text }}>Could not check for failures.</span>
-        <span style={{ fontSize: c.fontSm, color: c.textSec }}>Cronomicon did not answer. Reload the page to try again.</span>
+        <span style={{ fontSize: c.fontSm, color: c.textSec }}>One of the lists could not be read. This page keeps trying.</span>
       </div>
     );
   }

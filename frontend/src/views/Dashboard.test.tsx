@@ -121,6 +121,8 @@ const feeds = vi.hoisted(() => ({
   warned: [] as unknown[],
   // 2.7.2 P12-5: GET /workflow-runs?ownFailure=true; null = it does not answer.
   stopped: [] as unknown[] | null,
+  // Set, that answer waits for it.
+  stoppedAfter: null as Promise<void> | null,
   upcoming: [] as unknown[],
   // The Score's own read (2.4.4): set, /runs with a page answers one run a
   // page, of this many in all.
@@ -161,6 +163,7 @@ vi.mock("../api/client", async (importOriginal) => {
         if (path === "/workflow-runs") {
           const q = opts?.params?.query;
           if (!q?.ownFailure || !q.endedFrom) throw new Error("the Dashboard asks for the workflows that failed by themselves, by when they ended");
+          if (feeds.stoppedAfter) await feeds.stoppedAfter;
           return feeds.stopped ? { data: { items: feeds.stopped, totalItems: feeds.stopped.length } } : { error: { message: "no" } };
         }
         return { data: { items: [], totalItems: 0 } };
@@ -190,6 +193,7 @@ beforeEach(() => {
   feeds.failed = [];
   feeds.warned = [];
   feeds.stopped = [];
+  feeds.stoppedAfter = null;
   feeds.upcoming = [];
   feeds.scoreTotal = null;
   resetScoreRunsCache();
@@ -554,6 +558,7 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     traceId: "wr-1", workflowUid: "wf-1", workflowName: "nightly", status: "danger", completedAt: ago(60_000), statusReason: why, ...over,
   });
   const strip = () => screen.getByLabelText("Status");
+  const failed = (name: string, over: Record<string, unknown>) => ({ jobName: name, jobUid: name, status: "danger", completedAt: ago(90_000), workflowName: "nightly", ...over });
 
   it("is said in the strip and listed with its reason, and opens its own run", async () => {
     feeds.stopped = [stopped()];
@@ -568,7 +573,6 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
 
   it("speaks for the step a restart ended with it, not for a job that failed by itself", async () => {
     feeds.stopped = [stopped({ statusReason: "Cronomicon restarted", endedRuns: ["r-cut", "r-nested"] }), stopped({ traceId: "wr-0", completedAt: ago(3600_000), statusReason: "older" })];
-    const failed = (name: string, over: Record<string, unknown>) => ({ jobName: name, jobUid: name, status: "danger", completedAt: ago(90_000), workflowName: "nightly", ...over });
     feeds.failed = [
       failed("cut-off", { traceId: "r-cut", statusReason: "orchestrator_lost", workflowTraceId: "wr-1" }),
       // A step of a sub-workflow: its workflow run is not the listed one.
@@ -609,6 +613,25 @@ describe("Dashboard → a workflow no failed job speaks for", () => {
     await renderDashboard();
     await screen.findByText("Could not check for failures.");
     expect(screen.queryByText(/healthy/)).toBeNull();
+  });
+
+  it("says that a list is missing beside what the others hold", async () => {
+    feeds.stopped = null;
+    feeds.failed = [failed("alone", { traceId: "r-alone" })];
+    await renderDashboard();
+    await waitFor(() => expect(strip().textContent).toContain("1 failed in the last 24 hours. Not everything could be checked."));
+  });
+
+  it("waits for every list, so a dismissed strip does not come back while they load", async () => {
+    let answer = () => {};
+    feeds.stoppedAfter = new Promise<void>((r) => { answer = r; });
+    feeds.failed = [failed("alone", { traceId: "r-alone" })];
+    await renderDashboard();
+    await screen.findByText("alone");
+    expect(screen.queryByLabelText("Status")).toBeNull();
+    answer();
+    await waitFor(() => expect(strip().textContent).toContain("1 job needs attention."));
+    expect(strip().textContent).not.toContain("Not everything");
   });
 
   it("is said where there is no job left at all", async () => {

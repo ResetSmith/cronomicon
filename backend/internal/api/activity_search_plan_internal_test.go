@@ -8,10 +8,23 @@ import (
 	"github.com/ResetSmith/cronomicon/internal/db"
 )
 
-// 2.7.2 phase 12 (the review): a search of Activity also finds a step's row by
+// 2.7.2 phase 12 (the reviews): a search of Activity also finds a step's row by
 // its workflow's name. Written as a join, SQLite read all of `runs` for every
 // search, whatever was searched for: two seconds at a million runs.
 func TestTheActivitySearchDoesNotReadEveryRun(t *testing.T) {
+	seeksRuns(t, "sr", "SELECT id FROM activity WHERE trace_id IN ("+stepRunsOfWorkflowSQL+")", "%x%")
+}
+
+// The Dashboard asks which runs ended with each stopped workflow every few
+// seconds, and the join chose the same way.
+func TestTheDashboardsPollDoesNotReadEveryRun(t *testing.T) {
+	seeksRuns(t, "r", runsEndedWithSQL(2), "a", "b")
+}
+
+// seeksRuns fails unless the statement finds the runs it calls `alias` by
+// index. Nothing runs ANALYZE, so a new database plans as a large one does.
+func seeksRuns(t *testing.T, alias, query string, args ...any) {
+	t.Helper()
 	pool, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -20,7 +33,7 @@ func TestTheActivitySearchDoesNotReadEveryRun(t *testing.T) {
 	if err := db.Migrate(pool); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := pool.Query("EXPLAIN QUERY PLAN SELECT id FROM activity WHERE trace_id IN ("+stepRunsOfWorkflowSQL+")", "%x%")
+	rows, err := pool.Query("EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +47,11 @@ func TestTheActivitySearchDoesNotReadEveryRun(t *testing.T) {
 		}
 		plan = append(plan, step)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	all := strings.Join(plan, "\n")
-	if strings.Contains(all, "SCAN sr") || !strings.Contains(all, "SEARCH sr USING") {
-		t.Errorf("the search reads every run:\n%s", all)
+	if strings.Contains(all, "SCAN "+alias) || !strings.Contains(all, "SEARCH "+alias+" USING INDEX idx_runs_workflow") {
+		t.Errorf("every run is read:\n%s", all)
 	}
 }

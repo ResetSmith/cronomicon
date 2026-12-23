@@ -4225,22 +4225,29 @@ func (s *Server) cancelWorkflowRun(eng *workflow.Engine) http.HandlerFunc {
 	}
 }
 
+// runsEndedWithSQL is runsEndedWith's statement for n workflow runs. CROSS JOIN
+// holds the order: left to choose, with no statistics to choose by, SQLite read
+// every run for each poll of the Dashboard (TestTheDashboardsPollDoesNotReadEveryRun).
+func runsEndedWithSQL(n int) string {
+	return `
+		WITH RECURSIVE tree(top, agency, id) AS (
+			SELECT id, ` + agencyid.Owner("agency_id") + `, id FROM workflow_runs WHERE id IN (?` + strings.Repeat(",?", n-1) + `)
+			UNION
+			SELECT t.top, t.agency, c.id FROM tree t JOIN workflow_runs c ON c.parent_workflow_run_id = t.id)
+		SELECT t.top, r.id FROM tree t CROSS JOIN runs r ON r.workflow_run_id = t.id
+		 WHERE r.queued_reason = '` + runreason.OrchestratorLost + `' AND ` + agencyid.Owner("r.owner_agency") + ` = t.agency`
+}
+
 // runsEndedWith is, for each of these workflow runs, the job runs that were ended
 // only because it was cut off, those of its sub-workflows included (2.7.2
-// P12-5): what the Dashboard's one row for it stands for. The agency's own runs
-// only, as StepWorkflowNameSQL names them.
+// P12-5): what the Dashboard's one row for it stands for. Only runs of the
+// workflow run's own agency: one from before 2.4.2 may hold another's.
 func (s *Server) runsEndedWith(ctx context.Context, ids []any) (map[string][]string, error) {
 	out := map[string][]string{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		WITH RECURSIVE tree(top, id) AS (
-			SELECT id, id FROM workflow_runs WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`)
-			UNION
-			SELECT t.top, c.id FROM tree t JOIN workflow_runs c ON c.parent_workflow_run_id = t.id)
-		SELECT t.top, r.id FROM tree t JOIN runs r ON r.workflow_run_id = t.id
-		 WHERE r.queued_reason = '`+runreason.OrchestratorLost+`' AND `+agencyid.StepWorkflowNameSQL("r")+` IS NOT NULL`, ids...)
+	rows, err := s.db.QueryContext(ctx, runsEndedWithSQL(len(ids)), ids...)
 	if err != nil {
 		return nil, err
 	}

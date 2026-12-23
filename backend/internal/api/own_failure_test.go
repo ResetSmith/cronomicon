@@ -72,6 +72,9 @@ func TestTheWorkflowsNoFailedJobSpeaksFor(t *testing.T) {
 	run("r-lost", "stopped", "runner_lost", "ag:FIN")
 	run("r-theirs", "stopped", "orchestrator_lost", "ag:TAX")
 	run("r-old", "old", "", "ag:FIN")
+	// From before 2.4.2: a sub-workflow that was another agency's.
+	add("their-child", "failure", "", "stopped", 0, day, "ag:TAX")
+	run("r-their-child", "their-child", "orchestrator_lost", "ag:TAX")
 	for query, want := range map[string][]string{"&ownFailure=true": {"r-cut", "r-nested"}, "": nil} {
 		rec := gateReq(t, h, http.MethodGet, "/api/v1/workflow-runs?pageSize=100"+query, gFinAdmin, "")
 		var page struct {
